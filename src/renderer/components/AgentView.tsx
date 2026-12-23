@@ -1022,6 +1022,46 @@ function AgentViewBody({
                 </div>
             ) : null}
 
+            {/* THE NOTICES OF THE STREAM (Tynn #1251), over the full width: in the work stream's own column, between Turns and the Active
+                plan, one had 66 px at a 1280 px window with the chat open: a letter to a line. A tall one scrolls here. */}
+            {active === 'stream' ? (
+                <div data-view-notices="" className="max-h-[60%] shrink-0 overflow-y-auto border-b border-[var(--border-1)] empty:hidden">
+                    {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
+                        : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
+                    {/* THE ERROR CARD (the board): the turn did not finish, and nothing after the break was received. */}
+                    {session?.failure?.start ? (
+                        <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
+                            <StartFailureCard key={agent.id} failure={session.failure.start} onFix={onFixStart ? (fix) => onFixStart(agent.id, fix) : undefined} />
+                        </div>
+                    ) : session?.failure ? (
+                        <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">
+                            <div className="flex items-center gap-2 font-mono text-[12px] text-[var(--danger)]">
+                                <Icon name="circle-alert" size="xs" />
+                                <span>{session.failure.reason}</span>
+                                {session.providerStop?.code === session.failure.reason && session.providerStop.count > 1 ? <span data-stream-stop-count="">{session.providerStop.count} times</span> : null}
+                            </div>
+                            <p className="mt-1 text-[var(--fg-3)]">{session.providerStop?.code === session.failure.reason ? session.providerStop.words : 'The turn did not finish. The last tool call has no result.'}</p>
+                            {session.providerStop?.code === session.failure.reason ? <ProviderQuote message={session.providerStop.providerMessage} details={session.providerStop.providerDetails} /> : null}
+                        </div>
+                    ) : null}
+
+                    {/* The question it stopped at. The bar does not scroll with the ledger, so it is never parked out of sight. */}
+                    {approval && placement === 'stream' ? (
+                        <ApprovalCard
+                            approval={approval}
+                            answering={answeringApproval ?? null}
+                            refusal={approvalRefusal ?? null}
+                            onAnswer={(id, note) => onAnswerApproval?.(id, note)}
+                            agentName={agent.name}
+                            onTrustWorkspace={onTrustWorkspace}
+                        />
+                    ) : null}
+
+                    {approval && placement === 'chat' ? <ApprovalMarker where="the chat" /> : null}
+                    {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" /> : null}
+                </div>
+            ) : null}
+
             {/* A container: the Active plan column yields when the view itself is narrow (Tynn #1062). */}
             <div className="@container flex min-h-0 flex-1">
                 {index && indexCollapsed ? (
@@ -1107,47 +1147,6 @@ function AgentViewBody({
                                 />
                                 )}
                             </div>
-
-                            {/*
-                             * THE ERROR CARD (the board): the turn did not finish. The last tool call has no result,
-                             * and nothing after the break was received. Inline, at the end — where the reader is.
-                             */}
-                            {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
-                                : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
-                            {session?.failure?.start ? (
-                                <div data-stream-error="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
-                                    <StartFailureCard key={agent.id} failure={session.failure.start} onFix={onFixStart ? (fix) => onFixStart(agent.id, fix) : undefined} />
-                                </div>
-                            ) : session?.failure ? (
-                                <div data-stream-error="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">
-                                    <div className="flex items-center gap-2 font-mono text-[12px] text-[var(--danger)]">
-                                        <Icon name="circle-alert" size="xs" />
-                                        <span>{session.failure.reason}</span>
-                                        {session.providerStop?.code === session.failure.reason && session.providerStop.count > 1 ? <span data-stream-stop-count="">{session.providerStop.count} times</span> : null}
-                                    </div>
-                                    <p className="mt-1 text-[var(--fg-3)]">{session.providerStop?.code === session.failure.reason ? session.providerStop.words : 'The turn did not finish. The last tool call has no result.'}</p>
-                                    {session.providerStop?.code === session.failure.reason ? <ProviderQuote message={session.providerStop.providerMessage} details={session.providerStop.providerDetails} /> : null}
-                                </div>
-                            ) : null}
-
-                            {/*
-                             * Inline, at the END of the stream — where the reader already is
-                             * when the agent stops. A question parked at the top of a long
-                             * ledger is a question nobody sees.
-                             */}
-                            {approval && placement === 'stream' ? (
-                                <ApprovalCard
-                                    approval={approval}
-                                    answering={answeringApproval ?? null}
-                                    refusal={approvalRefusal ?? null}
-                                    onAnswer={(id, note) => onAnswerApproval?.(id, note)}
-                                    agentName={agent.name}
-                                    onTrustWorkspace={onTrustWorkspace}
-                                />
-                            ) : null}
-
-                            {approval && placement === 'chat' ? <ApprovalMarker where="the chat" /> : null}
-                            {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" /> : null}
                         </>
                     ) : null}
 
