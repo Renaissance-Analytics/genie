@@ -52,7 +52,7 @@ function files(dir: string): string[] {
     });
 }
 const READABLE = /(?:^|\/)(?:LICENSE|NOTICE)$|\.(?:md|txt|json|ya?ml|toml|html|css|nsh|rs|sh|ps1|[cm]?[jt]sx?)$/i;
-const linesWith = (what: RegExp) => files('.').filter((f) => READABLE.test(f)).flatMap((f) => text(f).split('\n').flatMap((line, i) => (what.test(line) ? [{ file: f, line: i + 1, text: line.trim() }] : [])));
+const linesWith = (what: Pick<RegExp, 'test'>) => files('.').filter((f) => READABLE.test(f)).flatMap((f) => text(f).split('\n').flatMap((line, i) => (what.test(line) ? [{ file: f, line: i + 1, text: line.trim() }] : [])));
 
 describe('the licensor\'s name', () => {
     it('is written by hand in one place; the rest is written from it', () => {
@@ -81,9 +81,21 @@ describe('the licensor\'s name', () => {
     });
 });
 
+/** The words, however they are written. `openSource` is a name in the code (a source that is opened), not text. */
+const OPEN_SOURCE = { test: (line: string) => (line.match(/open[- ]?sourced?\b/gi) ?? []).some((said) => !said.startsWith('openSource')) };
+
 describe('what Genie is called', () => {
+    it.each(['open source', 'open-source', 'Open Source', 'opensource', 'open-sourced'])('"%s" is found in a text', (said) => {
+        expect(OPEN_SOURCE.test(`Genie is ${said}.`)).toBe(true);
+        expect(OPEN_SOURCE.test(`this.#openSource = openSource; // ${said}`)).toBe(true);
+    });
+
+    it('the identifier openSource is not text', () => {
+        expect(OPEN_SOURCE.test('constructor(openSource?: BlobOpener) { this.#openSource = openSource; }')).toBe(false);
+    });
+
     it('no text calls it open source: the only one that says the words is LICENSE, to say it is not', () => {
-        const said = linesWith(/open[- ]?sourced?\b/i).filter((l) => !l.file.startsWith('test/'));
+        const said = linesWith(OPEN_SOURCE).filter((l) => !l.file.startsWith('test/'));
         expect(said.map((l) => `${l.file}: ${l.text}`)).toEqual([
             'LICENSE: This makes Genie\'s source available to everyone. It is not an "open source"',
             'LICENSE: licence as the Open Source Initiative defines one, because it leaves out',
