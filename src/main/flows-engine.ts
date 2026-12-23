@@ -6,6 +6,7 @@ import { FileTriggerWatches, nodeWatch } from './flow-file-watch.js';
 import { agentPrompter, createFlowRunner, deliverKeptOnNextRun, flowSender, supervisedCommand, type AgentSessionsPort } from './flow-runner.js';
 import { FlowScheduler } from './flow-scheduler.js';
 import type { FlowStore } from './flow-store.js';
+import type { ReviewSessions } from './review-session.js';
 import { ensureFlowToolKinds, questionWaiter, type FlowToolCall } from './flow-tools.js';
 
 /**
@@ -37,7 +38,7 @@ export interface FlowsEngineDeps {
      */
     readonly escapesPromptValues?: (address: string) => boolean;
     /** Where a Flow that Genie brings hands in its report, and by what its agent hears (Tynn #513). Absent = none runs here. */
-    readonly builtins?: Pick<BuiltinFlowsDeps, 'report' | 'mail'>;
+    readonly builtins?: Pick<BuiltinFlowsDeps, 'report' | 'mail'> & { readonly review?: ReviewSessions };
 }
 
 export interface FlowsEngine {

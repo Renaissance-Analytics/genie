@@ -73,3 +73,6 @@ export function leftoverProviders(
     }
     return out;
 }
+
+/** Shape only (Tynn #514). */
+export function processTreesOf(_rows: readonly ProcessRow[], _is: (row: ProcessRow) => boolean, _selfPid: number | null = null): number[] { return []; }
