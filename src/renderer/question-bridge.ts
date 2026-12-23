@@ -33,6 +33,7 @@ export interface QuestionPreload {
     later(): Promise<void>;
     select?(id: string): Promise<void>;
     draft?(id: string, draft: QuestionDraft): Promise<void>;
+    done?(id: string): Promise<void>;
     onShow(listener: (view: QuestionView) => void): () => void;
     openInFiles?(id: string, path: string): Promise<boolean>;
     drawer?(open: boolean): Promise<void>;
@@ -45,9 +46,10 @@ export interface QuestionPreload {
 export interface QuestionBridge {
     current(): Promise<QuestionView | null>;
     /** `images` (Tynn #1105): pasted or dropped into the notes, each under its question; they go with the answer. */
-    answer(selections: string[][], notes: string[], id?: string, images?: readonly QuestionImageDraft[]): Promise<Outcome>;
+    answer(selections: string[][], notes: string[], id?: string, images?: readonly QuestionImageDraft[], revision?: number): Promise<Outcome>;
     later(): Promise<void>;
     dismiss(notes: string[], id?: string): Promise<Outcome>;
+    tell(agentId: string, text: string): Promise<Outcome>;
     select?(id: string): Promise<void>;
     draft?(id: string, draft: QuestionDraft): Promise<void>;
     onShow(listener: (view: QuestionView) => void): () => void;
@@ -141,6 +143,7 @@ export function questionBridge(preload: QuestionPreload, connect: () => Question
             // The Deck's own answer (Tynn #861): the item by id and revision, the picks, one note per question, no overall note.
             return act({ kind: 'deck.answerForm', item: deckItemRef(item), selections, notes, note: '', ...withImages } as unknown as FeatureAction);
         },
+        tell: async () => ({ ok: false, reason: 'not yet' }),
         dismiss: async (notes, id) => {
             const target = id ?? view?.item.id;
             if (target !== undefined && isRemoteQuestionId(target)) return outcomeOf(await preload.remote({ kind: 'dismiss', id: target, notes }).catch((e: unknown) => ({ ok: false, reason: reasonOf(e) })));

@@ -21,6 +21,9 @@ export interface QuestionDraft {
     readonly notes: readonly string[];
     /** The question's revision it was written for (its agent may update it; an updated question starts a clean draft). */
     readonly revision?: number;
+    /** The question as the person read it, and the images in its notes (Tynn #1250). Nothing reads them yet. */
+    readonly item?: import('./deck.js').DeckItem;
+    readonly images?: readonly import('./question-images.js').QuestionImageDraft[];
 }
 
 export type QuestionDrafts = Readonly<Record<string, QuestionDraft>>;

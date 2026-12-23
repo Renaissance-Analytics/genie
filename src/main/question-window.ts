@@ -182,6 +182,9 @@ export class QuestionWindow {
         return this.#settle(id, (item) => this.#deps.dismiss(item, notes));
     }
 
+    /** The person is done with a question (Tynn #1250). Nothing is kept for it yet. */
+    done(_id: string): void {}
+
     /** Later: park the shown question (it stays in Pending Questions and in the queue) and show the next, or close. */
     later(): void {
         this.#parkCurrent();
