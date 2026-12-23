@@ -189,7 +189,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
                 <ApprovalMarker where="the toast at the bottom left" />
             ) : null}
             {item.answer.kind === 'inline' && item.source === 'agent-question' && !toastIds?.has(item.id) ? (
-                <ApprovalCard noNote={item.noNote} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
+                <ApprovalCard noNote={item.noNote} noteHint={item.noteHint} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
             {/*
