@@ -36,7 +36,7 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
         // The agent's workspace colour beside its address (genie#1300).
         const color = snapshot.workspaces?.find((w) => w.id === alert.workspace)?.color;
         // A notice of Genie's own that needs the person is its own toast already (Tynn #1068): in front, only its sound.
-        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(alert.kind === 'genieneeds' ? { osOnly: true } : {}) });
+        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(alert.kind === 'genieneeds' ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}) });
     };
     useEffect(() => {
         const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: snapshot.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) };
@@ -65,9 +65,24 @@ export interface AlertShown { title: string; body: string; color?: string; actio
 
 /**
  * AN ALERT'S TOAST (genie#1211): Genie in front → its own, bottom-left, clear of the chat; behind → the OS notification.
+ *
+ * IT GOES WHEN WHAT IT IS ABOUT IS SETTLED (Tynn #866), however that came: the item is not on the Deck of the next snapshot,
+ * which every client of the host is sent. A Deck that is not read yet (null) says nothing of what waits.
  */
 export function useAlertToasts(deckItems: GenieSnapshot['deckItems']) {
     const [alertToasts, setAlertToasts] = useState<readonly AlertToast[]>([]);
+    /** The system's notifications of what waits. */
+    const outside = useRef(new Map<Notification, string>());
+    useEffect(() => {
+        if (deckItems === null) return;
+        const waiting = new Set(deckItems.map((i) => i.id));
+        const still = (id: string | undefined): boolean => id === undefined || waiting.has(id);
+        setAlertToasts((prev) => (prev.every((t) => still(t.deckId)) ? prev : prev.filter((t) => still(t.deckId))));
+        for (const [n, id] of outside.current) {
+            if (still(id)) continue;
+            n.close(); outside.current.delete(n);
+        }
+    }, [deckItems]);
     const dismissAlert = useCallback((id: string) => setAlertToasts((prev) => prev.filter((t) => t.id !== id)), []);
     const showAlert = useCallback((toast: AlertShown) => {
         // `osOnly` (Tynn #1068): what the alert is about already has its own toast here (a notice), so only the OS notification.
@@ -79,7 +94,10 @@ export function useAlertToasts(deckItems: GenieSnapshot['deckItems']) {
             setAlertToasts((prev) => withAlert(prev, { id, ...shown }));
             setTimeout(() => dismissAlert(id), shown.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
         } else if (typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
-            try { new Notification(toast.title, { body: toast.body }); } catch { /* no notification surface here */ }
+            try {
+                const n = new Notification(toast.title, { body: toast.body });
+                if (toast.deckId !== undefined) outside.current.set(n, toast.deckId);
+            } catch { /* no notification surface here */ }
         }
     }, [dismissAlert]);
     return { alertToasts, setAlertToasts, dismissAlert, showAlert };
