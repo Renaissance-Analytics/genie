@@ -175,6 +175,7 @@ import { resolveAddress as resolveOnRoster } from '../core/inbox.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { createThroughAddAgent } from './mcp-tools-agents.js';
 import { startTynnApprovals, TynnApprovals } from './tynn-approvals.js';
+import { TYNN_APPROVAL_DECK_PREFIX } from '../core/tynn-approvals.js';
 import { tynnApprovedAgent } from './tynn-approved-agent.js';
 import { pidAlive } from './engine-launch.js';
 import { hostBrowserStart } from './host-browser-start.js';
@@ -2410,6 +2411,8 @@ async function main(): Promise<void> {
         asker: askerLiveFrom({ known: () => true, engine: () => host, takeOvers: () => takeOverHost }),
     });
     phoneRegistry.setDeckSource(featureDeckItems);
+    // From here what is not on the Deck has left it (Tynn #1188), except a request to Tynn whose list is not read yet.
+    activityRecorder.deckReadable((id) => !id.startsWith(TYNN_APPROVAL_DECK_PREFIX) || tynnApprovals.isRead());
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
