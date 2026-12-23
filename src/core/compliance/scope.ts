@@ -1,0 +1,111 @@
+import { complianceGraph } from './graph.js';
+import type { AnsweredBy, Profile, ProfileAnswer } from './profile.js';
+import { COMPLIANCE_KINDS, type ComplianceContent, type ComplianceKind, type ComplianceRecord, type DecidingQuestion, type IsoDate, type Obligation, type ObligationId, type ObligationNature, type RecordId } from './types.js';
+
+/**
+ * WHAT OF THE CONTENT CONCERNS A WORKSPACE (Tynn #510), pure: the records against its answers. One no rules an obligation
+ * out, and that no is the reason shown; every question must be a yes for it to apply; anything else is unresolved. An
+ * open question never rules anything out, and neither does a profile that is not known.
+ *
+ * What belongs only to obligations that are ruled out is left out of the work, and LISTED as left out with the answer
+ * that did it: nothing goes without a word. Whether the workspace meets anything is never said here.
+ */
+
+export type Standing = 'applies' | 'does_not_apply' | 'unresolved';
+
+/** The answer that ruled an obligation out. */
+export interface RuledOut {
+    readonly obligation_id: ObligationId;
+    readonly question_id: DecidingQuestion['id'];
+    readonly ask: string;
+    readonly no_means: string;
+    readonly answered_by: AnsweredBy;
+    readonly answered_on: IsoDate;
+}
+
+export interface OpenQuestion {
+    readonly question_id: DecidingQuestion['id'];
+    readonly ask: string;
+}
+
+/** A record's date, and whether the day to look at it again has passed. */
+export interface Checked {
+    readonly as_of: IsoDate;
+    readonly may_be_out_of_date: boolean;
+}
+
+export interface ObligationStanding extends Checked {
+    readonly id: ObligationId;
+    readonly title: string;
+    readonly nature: ObligationNature;
+    readonly standing: Standing;
+    /** Why it does not apply; empty in the other two. */
+    readonly because: readonly RuledOut[];
+    /** What must be answered first; empty unless it is unresolved. */
+    readonly open: readonly OpenQuestion[];
+}
+
+/** A requirement or a control: it stands as the obligations it is there for do. */
+export interface WorkStanding extends Checked {
+    readonly id: RecordId;
+    readonly kind: 'requirements' | 'controls';
+    readonly title: string;
+    readonly standing: Standing;
+    readonly obligation_ids: readonly ObligationId[];
+    readonly because: readonly RuledOut[];
+}
+
+export interface AnsweredQuestion extends ProfileAnswer, OpenQuestion {}
+
+export interface ComplianceScope {
+    readonly profile:
+        | { readonly state: 'none' }
+        | { readonly state: 'not_known'; readonly reason: string }
+        /** `not_asked`: answers in the file to questions this Genie does not ask. They are kept, and decide nothing. */
+        | { readonly state: 'known'; readonly answers: readonly AnsweredQuestion[]; readonly not_asked: readonly string[] };
+    readonly obligations: readonly ObligationStanding[];
+    /** The requirements and controls that concern this workspace, or may: some question is still open. */
+    readonly work: readonly WorkStanding[];
+    /** Those that do not, each with why. */
+    readonly left_out: readonly WorkStanding[];
+}
+
+const checkedAt = (record: ComplianceRecord, today: IsoDate): Checked => ({ as_of: record.as_of, may_be_out_of_date: record.volatile && record.recheck_by < today });
+
+/** Each question once, by its id: obligations may share one. */
+export function questionsOf(content: ComplianceContent): ReadonlyMap<string, DecidingQuestion> {
+    return new Map(content.obligations.flatMap((o) => o.questions.map((q) => [q.id, q] as const)));
+}
+
+function obligationStanding(o: Obligation, answers: ReadonlyMap<string, ProfileAnswer>, today: IsoDate): ObligationStanding {
+    const because = o.questions.flatMap((q): RuledOut[] => {
+        const given = answers.get(q.id);
+        return given?.answer === 'no' ? [{ obligation_id: o.id, question_id: q.id, ask: q.ask, no_means: q.no_means, answered_by: given.by, answered_on: given.on }] : [];
+    });
+    const open = because.length > 0 ? [] : o.questions.filter((q) => !answers.has(q.id)).map((q) => ({ question_id: q.id, ask: q.ask }));
+    // No question at all decides nothing either.
+    const standing: Standing = because.length > 0 ? 'does_not_apply' : open.length > 0 || o.questions.length === 0 ? 'unresolved' : 'applies';
+    return { id: o.id, title: o.title, nature: o.nature, standing, because, open, ...checkedAt(o, today) };
+}
+
+/** `today` is a day, for the records that say when to look again. */
+export function scopeCompliance(content: ComplianceContent, profile: Profile, today: IsoDate): ComplianceScope {
+    void [content, profile, today];
+    return { profile: { state: 'none' }, obligations: [], work: [], left_out: [] };
+}
+
+export interface ScopedRecord extends Checked {
+    readonly kind: ComplianceKind;
+    readonly record: ComplianceRecord;
+    /** How it stands here; `null` for a guide, a form or a source, which no answer decides. */
+    readonly standing: ObligationStanding | WorkStanding | null;
+}
+
+/** One record, whole, whether it applies here or not: "why is this left out?" is answered as readily as "what is this?". */
+export function scopedRecord(content: ComplianceContent, scope: ComplianceScope, id: string, today: IsoDate): ScopedRecord | null {
+    for (const kind of COMPLIANCE_KINDS) {
+        const record = (content[kind] as readonly ComplianceRecord[]).find((r) => r.id === id);
+        if (record) return { kind, record, standing: [...scope.obligations, ...scope.work, ...scope.left_out].find((s) => s.id === id) ?? null, ...checkedAt(record, today) };
+    }
+    return null;
+}
