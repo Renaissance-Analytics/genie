@@ -47,10 +47,24 @@ export interface ReportInput {
 type Refused = { readonly ok: false; readonly reason: string };
 const refuse = (reason: string): Refused => ({ ok: false, reason: `${reason} Nothing was written.` });
 
+/** A file's own words, in a finding: any word in them that gives a result is left out, so no report says it. */
+function quoted(words: string): string {
+    const all = oneLine(words.normalize('NFKC'));
+    // Cut before it is masked: a cut can make a word.
+    let text = all.length > MAX.quote ? `${all.slice(0, MAX.quote)}…` : all;
+    for (let word = resultWord(text); word !== null; word = resultWord(text)) {
+        const without = text.replace(new RegExp(`(?<![a-z])${word}(?![a-z])`, 'gi'), '[…]');
+        // Never for ever on a file's words. The finding is refused then, for that word.
+        if (without === text) break;
+        text = without;
+    }
+    return `The file says: "${text}". That is the file's word, and this review does not show it.`;
+}
+
 const FLOW = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const LISTS = [['seen', 'Seen:'], ['missing', 'Missing:'], ['ask', 'Ask a person:']] as const;
 const LIST_OF: Readonly<Record<FindingState, (typeof LISTS)[number][0]>> = { seen: 'seen', not_seen: 'missing', not_assessed: 'ask' };
-const MAX = { controls: 500, items: 50, text: 500, where: 300 } as const;
+const MAX = { controls: 500, items: 50, text: 500, where: 300, quote: 200 } as const;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** One line, without the characters that show nothing and could hide or split a word. */
@@ -64,10 +78,11 @@ const resultWord = (text: string): string | null => { const read = oneLine(text.
 
 function findingOf(given: unknown, id: string): { readonly ok: true; readonly finding: Finding } | Refused {
     if (!isRecord(given) || typeof given.text !== 'string') return refuse(`${id} has a finding without a text.`);
-    const text = oneLine(given.text);
+    if (given.quotes !== undefined && typeof given.quotes !== 'string') return refuse(`A finding of ${id} has quotes that are no text.`);
+    const own = oneLine(given.text), text = given.quotes === undefined || own === '' ? own : `${own.replace(/\.$/, '')}. ${quoted(given.quotes)}`;
     if (text === '' || text.length > MAX.text) return refuse(`A finding of ${id} is empty or longer than ${MAX.text} characters.`);
     const word = resultWord(text);
-    if (word !== null) return refuse(`A finding of ${id} uses "${word}", which reads as a result. Say what is there and what is not.`);
+    if (word !== null) return refuse(`A finding of ${id} uses "${word}", which reads as a result. Say what is there and what is not, and put a file's own words in "quotes".`);
     if (given.where === undefined) return { ok: true, finding: { text } };
     if (typeof given.where !== 'string' || given.where.length > MAX.where || oneLine(given.where) !== given.where || !/[./\\]/.test(given.where)) return refuse(`A finding of ${id} does not say where as a file.`);
     return { ok: true, finding: { text, where: given.where } };

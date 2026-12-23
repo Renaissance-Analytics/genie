@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
 import { controlOf, readReport, reportInputOf, reportText } from '../src/core/compliance/report.js';
 import { codexServerNames, reviewPrompt, reviewRefusal } from '../src/core/compliance/review-rules.js';
+import type { AcpProvider } from '../src/core/engine.js';
 import { agentRecord, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import { processTreesOf, type ProcessRow } from '../src/core/leftover-providers.js';
 import { META_MCP_SERVERS } from '../src/core/mcp-missing.js';
@@ -12,7 +13,7 @@ import type { DriverEvents } from '../src/core/session.js';
 
 /*
  * TYNN #514: THE SESSION A REVIEW IS DONE IN. Its CLI is a stand-in here; what the real ones refuse when launched like this
- * is measured in a VM by test/live/review-session.live.ts.
+ * was measured in a test VM, and is measured there again when a launch changes.
  */
 const captured = vi.hoisted(() => [] as Array<{ provider: string; options: Record<string, unknown> }>);
 vi.mock('@particle-academy/prism-acp', async (original) => ({
@@ -23,10 +24,10 @@ vi.mock('@particle-academy/prism-acp', async (original) => ({
 import { codexServersOf, reviewDriverFor, ReviewSessions, type ReviewSessionsPorts } from '../src/main/review-session.js';
 
 const ID = '11111111-2222-4333-8444-555555555555';
-const agent = (id: string, workspaceId = 'shop', provider = 'claude'): AgentRecord => agentRecord({ id: id as AgentId, workspaceId, provider, name: id });
+const agent = (id: string, workspaceId = 'shop', provider: AcpProvider = 'claude'): AgentRecord => agentRecord({ id: id as AgentId, workspaceId, provider, name: id });
 
 describe('how it is launched', () => {
-    const launch = (provider: string, extras: Parameters<typeof reviewDriverFor>[3] = {}, over: Partial<AgentRecord> = {}) => {
+    const launch = (provider: AcpProvider, extras: Parameters<typeof reviewDriverFor>[3] = {}, over: Partial<AgentRecord> = {}) => {
         reviewDriverFor({ ...agent('a', 'shop', provider), ...over }, '/shop', ID, extras)({ cwd: '/shop', events: {} });
         return captured.at(-1)!;
     };

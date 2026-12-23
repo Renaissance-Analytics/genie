@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BuiltinFlow } from '../src/core/builtin-flows.js';
 import { BUILTIN_FLOWS, RUN_AGENT } from '../src/core/builtin-flows.js';
+import type { AcpProvider } from '../src/core/engine.js';
 import { reviewPrompt } from '../src/core/compliance/review-rules.js';
 import { FLOW_SCHEMA_URL } from '../src/core/flow-form.js';
 import { agentRecord, type AgentId } from '../src/core/identity.js';
@@ -60,7 +61,7 @@ async function until(what: string, is: () => boolean): Promise<void> {
 }
 
 /** One run of the host: agents a and a2 in `shop`, b in `other`. */
-async function run(over: { files?: Partial<ComplianceFilePorts>; trust?: 'trusted' | 'untrusted' | 'unread' | 'nobody says'; provider?: string } = {}) {
+async function run(over: { files?: Partial<ComplianceFilePorts>; trust?: 'trusted' | 'untrusted' | 'unread' | 'nobody says'; provider?: AcpProvider } = {}) {
     const mails: { to: string; text: string }[] = [];
     /** What the agents' own sessions were asked: nothing, by any review. */
     const agentsAsked: { to: string; text: string; by: string }[] = [];

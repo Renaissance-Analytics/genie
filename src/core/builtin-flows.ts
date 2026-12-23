@@ -2,11 +2,11 @@
  * THE FLOWS GENIE BRINGS ITSELF (Tynn #513), pure: read-only reviews, each ending in one report.
  *
  * THIS SOURCE IS THE EXCEPTION TO ARMING, AND ALL OF IT. A flow in the store runs only once a person armed it. One of
- * these runs when an agent asks, because it can do nothing but prompt that agent and hand in a report. It is looked up
- * by its id in the list below, which is compiled into Genie: the store is never asked, and nothing in a stored flow
- * (its id, its name, a field) makes it one of these.
+ * these runs when an agent asks, because it can do nothing but ask a session that only reads, and hand in a report. It is
+ * looked up by its id in the list below, which is compiled into Genie: the store is never asked, and nothing in a stored
+ * flow (its id, its name, a field) makes it one of these.
  *
- * None ships yet. The first is "Which obligations apply" (Tynn #515), once #514 has settled what the agent may do in one.
+ * None ships yet. The first is "Which obligations apply" (Tynn #515), on what #514 settled: the session a run is done in.
  */
 export interface BuiltinFlow {
     readonly id: `builtin:${string}`;
@@ -21,7 +21,7 @@ export interface BuiltinFlow {
 
 export const BUILTIN_FLOWS: readonly BuiltinFlow[] = [];
 
-/** The agent a run is for: the only one its steps can prompt. */
+/** Whom every prompt of one names: the run's own session, in place of the agent that asked. */
 export const RUN_AGENT = 'the-agent-that-runs-it';
 
 /** What one may be made of: none of these runs a program, calls a tool, moves a file or writes knowledge. */

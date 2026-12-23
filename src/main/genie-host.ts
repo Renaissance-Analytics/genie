@@ -216,6 +216,7 @@ import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
+import { codexServersOf, reviewDriverFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
@@ -3129,6 +3130,21 @@ async function main(): Promise<void> {
             // The scheduled tasks earlier betas imported as FLOWS move to the processes they were in Genie 1 — once, by a marker.
             if (processBookNow) await moveScheduledTasksOutOfFlows(store, processBookNow, (id) => hostRegistry.workspace(id)?.path ?? null).catch((error: unknown) => say(`scheduled tasks could not be moved out of Flows: ${error instanceof Error ? error.message : String(error)}`));
             const cwdOf = (r: AgentRecord): string => hostRegistry.workspace(r.workspaceId)?.path ?? osaHome;
+            // The session a review is done in (Tynn #514): one at a time in a workspace, gone with its run, and with this host.
+            const reviews = new ReviewSessions({
+                file: join(home, 'review-sessions.json'), log: say,
+                agent: (id) => hostRegistry.find(id as AgentId) ?? null,
+                agentsIn: (workspaceId) => hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId),
+                folder: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null,
+                trusted: (workspaceId) => hostTrustState(workspaceId) === 'trusted',
+                blocked: (provider) => {
+                    const dir = isAcpProvider(provider) ? accounts.activeFor(provider).configDir : undefined;
+                    return dir !== undefined && claudeSignIns.busy(dir) ? 'That account is signing in. Try again once the sign-in is over.' : null;
+                },
+                run: (provider, read) => cliReadings.run(provider, read),
+                driver: async (record, cwd, id) => reviewDriverFor(record, cwd, id, { account: accounts.activeFor(record.provider), ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) }),
+            });
+            void reviews.sweep();
             const engineFlows = startFlowsEngine({
                 store,
                 now: Date.now,
@@ -3173,7 +3189,7 @@ async function main(): Promise<void> {
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
                 // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
-                builtins: { report: (workspaceId, given, agentId) => compliance.writeReport(workspaceId, given, agentId), mail: complianceMail },
+                builtins: { report: (workspaceId, given, agentId) => compliance.writeReport(workspaceId, given, agentId), mail: complianceMail, review: reviews },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];
