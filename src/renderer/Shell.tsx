@@ -325,6 +325,8 @@ export interface ShellProps {
     /** `Resume now` while the agent's provider login is held for its rate limit (Tynn #794). */
     onResumeLimit?: ((agentId: string) => void) | undefined;
     onProviderLogin?: ((agentId: string) => void) | undefined;
+    /** Claude Code did not start (Tynn #1218): the button of its card. */
+    onFixStart?: ((agentId: string, fix: import('../core/claude-start-failure.js').StartFix) => Promise<import('./components/StartFailureCard.js').StartFixAnswer>) | undefined;
     /** `Try again` for an agent whose account the provider paused (core/account-pause.ts). */
     onAccountRetry?: ((agentId: string) => void) | undefined;
     /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
@@ -511,6 +513,7 @@ export function Shell({
     onStopToolCall,
     onResumeLimit,
     onProviderLogin,
+    onFixStart,
     onAccountRetry,
     onDesignLogin,
     onMoveNow,
@@ -1192,6 +1195,7 @@ export function Shell({
                                 onStopToolCall={readOnly ? undefined : onStopToolCall}
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
+                                onFixStart={scoped ? undefined : onFixStart}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onDesignLogin={scoped ? undefined : onDesignLogin}
                                 onMoveNow={scoped ? undefined : onMoveNow}
@@ -1429,7 +1433,8 @@ export function Shell({
                         onInterruptAndSend={chatTurnStop && chatThread && !readOnly ? () => onCancelTurn?.(chatThread.agentId, 'interrupt') : undefined}
                         loadAttachment={loadAttachment}
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
-                        onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
+                        onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
+                        onFixStart={scoped ? undefined : onFixStart}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}
                         onDesignLogin={chatThread && onDesignLogin && !scoped && chatSession?.designLogin ? () => onDesignLogin(chatThread.agentId) : undefined}
                         onMoveNow={chatThread && onMoveNow && !scoped && chatSession?.account?.movesTo ? () => onMoveNow(chatThread.agentId) : undefined}
