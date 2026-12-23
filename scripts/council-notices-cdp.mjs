@@ -39,7 +39,7 @@ if (process.platform === 'win32') { console.error('refused: Linux test VMs only 
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'council-notices'));
-const PORT = Number(process.env.COUNCIL_NOTICES_CDP_PORT ?? 9471);
+const PORT = Number(process.env.COUNCIL_NOTICES_CDP_PORT ?? 9479);
 const WIDTH = 1440;
 const HEIGHT = 900;
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
@@ -384,9 +384,15 @@ try {
     check(await press('member/', 'remove-member') && Boolean(await gone('member/')), '5b-removing-it-takes-it-away');
     const next = await propose('gated');
     await shown(`${next}/start`);
+    /** Every passing notice of an approval, drawn or behind "+N more". */
+    const passingNow = () => ev(`(() => { document.querySelector('[data-alert-more]')?.click(); return new Promise((r) => setTimeout(() => r([...document.querySelectorAll('[data-alert-toast]')].map((t) => t.textContent).filter((t) => t.includes('Waits for approval'))), 300)); })()`);
+    const before = await passingNow();
+    check(before.length === 1 && before[0].includes(next), '6b-only-what-still-waits-has-a-passing-notice', JSON.stringify(before));
     // DECIDED ELSEWHERE: its own agent takes it back.
     await council('planner', { action: 'withdraw', ref: next });
     check(Boolean(await gone(`${next}/start`)) && (await waitingHere()).length === 0, '6-taken-back-by-its-agent-it-leaves-by-itself');
+    // Well inside the 8 seconds it would pass away by itself.
+    check((await passingNow()).length === 0, '6c-and-its-passing-notice-goes-with-it');
     const tools = (await rpc('planner', 'tools/list', {}))?.result?.tools ?? [];
     check(tools.length > 5 && !/council_|let-run|remove-member|deck\.answer/.test(JSON.stringify(tools)), '7-no-tool-of-an-agent-answers-one', `${tools.length} tools`);
     await shot('6-nothing-waits');
