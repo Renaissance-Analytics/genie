@@ -1,4 +1,6 @@
+import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { PROFILE_PATH, type YesNo } from './compliance/profile.js';
+import type { DeckItem } from './deck.js';
 import type { ComplianceScope, ObligationStanding, RuledOut, ScopedRecord } from './compliance/scope.js';
 import type { IsoDate } from './compliance/types.js';
 
@@ -77,6 +79,11 @@ export function complianceView(scope: ComplianceScope): ComplianceView {
         outOfDate: records.filter((r) => r.may_be_out_of_date).length,
         leftOut: [...groups.values()],
     };
+}
+
+/** What waits for a person before it is saved in this workspace (Tynn #519): the host's own Deck item (compliance/consent.ts). */
+export function waitingHere(items: readonly DeckItem[] | null, workspaceId: string | null): DeckItem | null {
+    return items?.find((i) => i.workspaceId === workspaceId && i.id.startsWith(COMPLIANCE_DECK_PREFIX)) ?? null;
 }
 
 /** What an agent is asked about a profile that does not read. It mends the file; the answers stay the person's. */

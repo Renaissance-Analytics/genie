@@ -27,6 +27,7 @@ const review = (seen = 'A list is kept in docs/services.md') => ({ flow: 'gap-re
 const NO = { 'Q-CARD-DATA': 'no' };
 const REPORT = '.ai/compliance/reports/2026-12-23-gap-review.md';
 const PROFILE = '.ai/compliance/profile.json';
+const OLD = '{"version":1,"answers":{}}';
 const HUB = 'https://github.com/example/shop.git';
 
 let dir: string, folder: string;
@@ -214,14 +215,26 @@ describe('the line in .gitignore', () => {
         git('add', PROFILE);
         const g = run({ 'example/shop': false });
         await g.host.answer('shop', NO, 'person');
-        expect(g.options()).toEqual(['Write anyway', 'Don’t save']);
+        expect(g.options()).toEqual(['Take out of git', 'Write anyway', 'Don’t save']);
         await g.write();
-        expect(g.options()).toContain('Add to .gitignore');
+        expect(g.options()).toEqual(['Add to .gitignore', 'Take out of git', 'Write anyway', 'Don’t save']);
         await g.press('ignore');
         expect(existsSync(at(REPORT))).toBe(true);
         expect(await readFile(at(PROFILE), 'utf8')).toBe('{"version":1,"answers":{}}');
         // What the line did not help waits on, without that button.
-        expect(g.options()).toEqual(['Write anyway', 'Don’t save']);
+        expect(g.options()).toEqual(['Take out of git', 'Write anyway', 'Don’t save']);
+    });
+
+    it('that could not be written can be tried again', async () => {
+        repo(HUB);
+        await mkdir(at('.gitignore'));
+        const g = run({ 'example/shop': false });
+        await g.write();
+        await expect(g.press('ignore')).rejects.toThrow('could not add the line');
+        expect(g.options()).toEqual(['Add to .gitignore', 'Write anyway', 'Don’t save']);
+        await rm(at('.gitignore'), { recursive: true });
+        await g.press('ignore');
+        expect([existsSync(at(REPORT)), g.held.items()]).toEqual([true, []]);
     });
 
     it('goes into the repository the folder is in: `.ai` of its own, or the workspace inside a larger one', async () => {
@@ -268,7 +281,76 @@ describe('the line in .gitignore', () => {
     });
 });
 
+describe('files git already has (Tynn #519)', () => {
+    const commit = () => git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-m', 'x');
+    const had = async () => {
+        repo(HUB);
+        await mkdir(at('.ai/compliance/reports'), { recursive: true });
+        await writeFile(at(PROFILE), OLD);
+        await writeFile(at('.ai/compliance/reports/old.md'), 'old');
+        await writeFile(at('shop.txt'), 'one');
+        git('add', '.');
+        commit();
+        return git('rev-parse', 'HEAD');
+    };
+
+    it('"Take out of git": they stay here, git leaves them out from the next commit, and Genie commits nothing', async () => {
+        const head = await had();
+        await writeFile(at('shop.txt'), 'two');
+        git('add', 'shop.txt');
+        await writeFile(at('shop.txt'), 'three');
+        const g = run({ 'example/shop': false });
+        await g.host.answer('shop', NO, 'person');
+        // What it does somewhere else, before the click: a pull is not only git forgetting them.
+        for (const said of ['They stay on this machine', 'deletes them from other people\'s copies', 'Earlier commits still have them']) expect(g.held.items()[0]!.why).toContain(said);
+        await g.press('untrack');
+        expect(g.held.items()).toEqual([]);
+        expect(JSON.parse(await readFile(at(PROFILE), 'utf8')).answers['Q-CARD-DATA'].answer).toBe('no');
+        expect(await readFile(at('.ai/compliance/reports/old.md'), 'utf8')).toBe('old');
+        expect(await readFile(at('.gitignore'), 'utf8')).toBe('/.ai/compliance/\n');
+        expect(git('ls-files')).toBe('shop.txt\n');
+        // The person's own staged and unstaged work is as it was.
+        expect(git('rev-parse', 'HEAD')).toBe(head);
+        expect([git('show', ':shop.txt'), await readFile(at('shop.txt'), 'utf8')]).toEqual(['two', 'three']);
+        expect(await g.write()).toMatchObject({ ok: true });
+        expect(git('status', '--porcelain', '-uall')).not.toMatch(/^(?:\?\?| ?[AM]).*\.ai/m);
+    });
+
+    it('when git does not do it: said in git\'s words, nothing is saved, and it can be tried again', async () => {
+        await had();
+        const g = run({ 'example/shop': false });
+        await g.host.answer('shop', NO, 'person');
+        await writeFile(at('.git/index.lock'), '');
+        await expect(g.press('untrack')).rejects.toThrow(/index\.lock/);
+        expect(await readFile(at(PROFILE), 'utf8')).toBe(OLD);
+        expect(g.options()).toEqual(['Take out of git', 'Write anyway', 'Don’t save']);
+        await rm(at('.git/index.lock'));
+        await g.press('untrack');
+        expect(g.held.items()).toEqual([]);
+        // The line was there from the first try.
+        expect((await readFile(at('.gitignore'), 'utf8')).match(/compliance/g)).toHaveLength(1);
+    });
+
+    it('it is not offered for a file git does not have, nor taken for an answer there', async () => {
+        repo(HUB);
+        const g = run({ 'example/shop': false });
+        await g.write();
+        expect(g.options()).toEqual(['Add to .gitignore', 'Write anyway', 'Don’t save']);
+        await expect(g.door.answer(g.held.items()[0]!.id, 'untrack')).rejects.toThrow('not an answer');
+    });
+});
+
 describe('what waits', () => {
+    it('leaves the Deck once it is written, so whoever sees it go can read it', async () => {
+        repo(HUB);
+        const g = run({ 'example/shop': false });
+        await g.host.answer('shop', NO, 'person');
+        const seen: boolean[] = [];
+        g.held.onChange(() => { if (g.held.items().length === 0) seen.push(existsSync(at(PROFILE))); });
+        await g.press('write');
+        expect(seen).toEqual([true]);
+    });
+
     it('is written in the order it was given, on what is there when the person answers', async () => {
         repo(HUB);
         const g = run({ 'example/shop': false });
@@ -310,7 +392,7 @@ describe('what waits', () => {
         for (let i = 0; i < 52; i++) said.push(await host.writeReport('shop', review()));
         expect(said.map((r) => !r.ok && r.reason.includes('this was not kept'))).toEqual([...Array(50).fill(false), true, true]);
         const gone = new ComplianceHeld({ file: null, workspaceName: () => null });
-        gone.hold('x', { key: 'k', what: 'w', folder, name: 'n', run: async () => ({ ok: true, path: '', changed: false }) }, { told: 'public', repo: '', line: null });
+        gone.hold('x', { key: 'k', what: 'w', folder, name: 'n', run: async () => ({ ok: true, path: '', changed: false }) }, { told: 'public', repo: '', line: null, tracked: false });
         expect(gone.items()).toEqual([]);
     });
 });
@@ -324,11 +406,27 @@ describe('who may answer', () => {
             await g.write();
             Object.assign(f.service.ports, { deck: { ...f.service.ports.deck!, deckItems: () => g.held.items(), complianceDoor: g.door } });
             const act = (over: object, optionId = 'write') => f.act({ kind: 'deck.answer', item: g.held.items()[0]!, optionId }, { ...CALLER_A, ...over });
-            for (const optionId of ['write', 'ignore', 'drop']) {
-                await expect(act({ isOwner: false, origin: 'relay', connectionId: 'g1' }, optionId)).rejects.toThrow('only the owner');
-                await expect(act({ readonly: true, connectionId: 'g2' }, optionId)).rejects.toThrow('only the owner');
-            }
-            expect([existsSync(at('.ai')), existsSync(at('.gitignore')), g.held.items().length]).toEqual([false, false, 1]);
+            /** Everything this item can be answered with. What it does not offer is refused to anybody. */
+            const refused = async (offered: string[]) => {
+                const { answer } = g.held.items()[0]!;
+                expect(answer.kind === 'inline' ? answer.options.map((o) => o.id) : []).toEqual(offered);
+                for (const optionId of offered) {
+                    await expect(act({ isOwner: false, origin: 'relay', connectionId: 'g1' }, optionId)).rejects.toThrow('only the owner');
+                    await expect(act({ readonly: true, connectionId: 'g2' }, optionId)).rejects.toThrow('only the owner');
+                }
+                expect(g.held.items()).toHaveLength(1);
+            };
+            await refused(['ignore', 'write', 'drop']);
+            expect([existsSync(at('.ai')), existsSync(at('.gitignore'))]).toEqual([false, false]);
+            await act({}, 'drop');
+            // The other card: git has the file.
+            await mkdir(at('.ai/compliance'), { recursive: true });
+            await writeFile(at(PROFILE), OLD);
+            git('add', '.');
+            await g.host.answer('shop', NO, 'person');
+            await refused(['untrack', 'write', 'drop']);
+            expect([await readFile(at(PROFILE), 'utf8'), existsSync(at('.gitignore')), git('ls-files')]).toEqual([OLD, false, `${PROFILE}\n`]);
+            await g.write();
             await act({});
             expect(existsSync(at(REPORT))).toBe(true);
         } finally { await f.close(); }
