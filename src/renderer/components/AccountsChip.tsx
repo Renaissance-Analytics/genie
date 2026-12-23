@@ -2,7 +2,7 @@ import { Avatar, Badge, Button, Callout, Icon, Popover, Progress } from '@partic
 import { useEffect, useRef, useState } from 'react';
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
 import { shortDateTime } from '../../core/clock-words.js';
-import { PAID_PER_USE, type PerUseQuestion } from '../../core/account-payment.js';
+import { apartOf, noneWords, type PerUseQuestion } from '../../core/account-payment.js';
 import { limitLevel, usedPct, usedWords, resetsIn, windowWords, type LimitLevel, type WindowReading } from '../../core/headroom.js';
 import { offerWords, targetWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { rankSwitchNext } from '../../core/switch-next.js';
@@ -13,7 +13,7 @@ import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { DesignAuthRow } from './DesignAuthRow.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
-import { PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
+import { PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
 import { confirmedAction, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import type { DesignAuthView } from '../../core/design-auth.js';
@@ -120,6 +120,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
     const others = rankSwitchNext(view.accounts.filter((a) => a.id !== active.id && a.perUse === undefined), now);
     // Never suggested as the next one (Tynn #1205): listed apart, for the person to choose.
     const perUse = rankSwitchNext(view.accounts.filter((a) => a.id !== active.id && a.perUse !== undefined), now);
+    const apart = apartOf(perUse.map((a) => a.perUse!));
     /*
      * HOW AN ACCOUNT IS SWITCHED TO (Tynn #1011, Codex too since #1190). One its provider reports signed in where it lives (its own
      * folder, or the main home it is signed in to now) becomes the active account with one click: no terminal, no login. Any
@@ -155,7 +156,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                     {...(offer ? { 'data-offer': offer.id } : {})}
                     aria-haspopup="dialog"
                     aria-expanded={open}
-                    aria-label={`${name}: signed in as ${active.label}${tight ? `, ${tight.over ? 'over the limit' : `${usedPct(tight)}% used`} ${windowWords(tight.window)}` : ''}${active.perUse ? ', paid per use' : ''}${offer ? '. A switch is offered' : ''}`}
+                    aria-label={`${name}: signed in as ${active.label}${tight ? `, ${tight.over ? 'over the limit' : `${usedPct(tight)}% used`} ${windowWords(tight.window)}` : ''}${active.perUse ? `, ${perUseName(active.perUse).toLowerCase()}` : ''}${offer ? '. A switch is offered' : ''}`}
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}
                     className={`max-w-[22rem] hover:bg-[var(--bg-2)] ${open ? 'bg-[var(--bg-2)]' : ''} ${offer ? 'ring-1 ring-[var(--warning)]' : ''}`}
                 >
@@ -190,7 +191,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                             <p>{offerWords(offer)}</p>
                             {offer.targets.length > 0
                                 ? <p className="text-[var(--fg-3)]">Room: {offer.targets.map(targetWords).join(', ')}</p>
-                                : <p className="text-[var(--fg-3)]">No other signed-in {name} {perUse.length > 0 ? 'subscription' : 'account'} has room.</p>}
+                                : <p className="text-[var(--fg-3)]">No other signed-in {name} {noneWords(apart)} has room.</p>}
                             <div className="mt-1.5 flex gap-1.5">
                                 {offer.targets.length > 0 ? <Button type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" onClick={switchToOffer}>Switch</Button> : null}
                                 <Button type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" onClick={() => onDismissOffer?.(offer.id)}>Not now</Button>
@@ -243,11 +244,11 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                         640 px window it had scrolled out of the popover). */}
                     <div data-accounts-others-list="" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3">
                         <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--fg-3)]">{others.length > 0 ? 'Switch to next' : 'Other accounts'}</span>
-                        {others.length === 0 ? <span className="text-[var(--fg-3)]">No other {name} {perUse.length > 0 ? 'subscription' : 'account'} yet.</span> : null}
+                        {others.length === 0 ? <span className="text-[var(--fg-3)]">No other {name} {noneWords(apart)} yet.</span> : null}
                         {others.map((a, i) => other(a, i + 1))}
                         {perUse.length > 0 ? (
                             <div data-accounts-per-use="" className="flex min-w-0 flex-col gap-2 pt-1">
-                                <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--fg-3)]">{PAID_PER_USE}</span>
+                                <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--fg-3)]">{perUse.every((a) => a.perUse === apart) ? perUseName(apart!) : 'Paid per use or not known'}</span>
                                 {perUse.map((a) => other(a))}
                             </div>
                         ) : null}
@@ -367,7 +368,7 @@ function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() 
             {!reading && account.usage?.state === 'failed'
                 ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} />
                 : null}
-            {paid ? <PaidUsageRead unread={account.read === false} reading={reading} onCheck={onCheck} />
+            {paid ? <PaidUsageRead perUse={account.perUse} unread={account.read === false} reading={reading} onCheck={account.live?.signedIn === false ? undefined : onCheck} />
                 : onCheck ? <Button type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" className="self-start" disabled={reading} onClick={onCheck}>Check usage now</Button> : null}
         </>
     );

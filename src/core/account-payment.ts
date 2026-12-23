@@ -58,6 +58,17 @@ export interface PerUseQuestion {
 }
 
 export const PAID_PER_USE = 'Paid per use';
+/** Treated as paid per use, but never called so: Genie says only what it knows. */
+export const PAYMENT_UNKNOWN = 'Payment not known';
+
+/** What is known of accounts that are kept apart from the subscriptions, one or several: `undefined` for none. */
+export function apartOf(perUse: readonly ('known' | 'unknown')[]): 'known' | 'unknown' | undefined {
+    return perUse.length === 0 ? undefined : perUse.includes('unknown') ? 'unknown' : 'known';
+}
+/** What there is none of ("No other Claude ... has room"), when such accounts were left out of the looking. */
+export function noneWords(apart: 'known' | 'unknown' | undefined): string {
+    return apart === undefined ? 'account' : apart === 'known' ? 'subscription' : 'account known to be a subscription';
+}
 
 const NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
 

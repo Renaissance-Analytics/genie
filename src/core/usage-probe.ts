@@ -1,7 +1,7 @@
 import type { AccountRecord } from './accounts.js';
 import type { CliReading } from './cli-readings.js';
 import type { Headroom } from './headroom.js';
-import { usageFailureCode, type UsageFailure } from './usage-failure.js';
+import { USAGE_FAILURE, usageFailureCode, type UsageFailure } from './usage-failure.js';
 
 /** A reading of an account younger than this needs no probe; and no account is probed twice in it (Tynn #1084). */
 export const PROBE_STALE_MS = 15 * 60_000;
@@ -58,7 +58,8 @@ export type UsageProbeOutcome = 'read' | 'skipped' | 'failed';
  *  - no account is asked twice in 15 min, whichever triggers asked and whether the last read worked;
  *  - one read at a time per account: triggers that arrive together share it.
  * "Check usage now" (`manual`) asks at once, whatever the 15-min rules say; it still shares a read under way.
- * WHERE A READ IS PAID FOR BY USE (Tynn #1205) none of the triggers reads it: only `manual`, which is the person's own click.
+ * WHERE A READ IS PAID FOR BY USE (Tynn #1205) none of the triggers reads it: only `manual`, which is the person's own click. One click
+ * is one read: if an update of the CLI ends it once it was sent, it is not sent again, and the panel says it was ended.
  */
 export class UsageProbes {
     readonly #p: UsageProbePorts;
@@ -106,11 +107,14 @@ export class UsageProbes {
     }
 
     async #read(account: AccountRecord): Promise<UsageProbeOutcome> {
+        let sent = false;
         try {
             const once = async (reading?: CliReading): Promise<{ refused: UsageFailure } | { room: Headroom }> => {
+                if (sent && await this.#isPaid(account)) return { refused: { code: USAGE_FAILURE.ended, detail: 'An update of the CLI ended this reading. A second one costs, or may cost, so it was not made again.' } };
                 const refused = await this.#p.canRead(account);
                 if (refused !== null) return { refused };
                 reading?.signal.throwIfAborted();
+                sent = true;
                 return { room: await this.#p.read(account, reading) };
             };
             const got = await (this.#p.turn ? this.#p.turn(account, once) : once());
@@ -123,6 +127,11 @@ export class UsageProbes {
             this.#failed.set(account.id, { code: usageFailureCode(error), reason: error instanceof Error ? error.message : String(error), at: this.#p.now() });
             return 'failed';
         }
+    }
+
+    /** Whether a read of it costs; when that cannot be told, it does. */
+    async #isPaid(account: AccountRecord): Promise<boolean> {
+        try { return await this.#p.costs?.(account) ?? false; } catch { return true; }
     }
 
     state(accountId: string): UsageProbeState | null {

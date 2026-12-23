@@ -71,7 +71,7 @@ export function claudeSignedInByView(account: Pick<AccountRecord, 'id' | 'provid
 
 /** What an offer of a switch needs of each account: only one the last read says is signed in is offered (Tynn #1160; Codex, issue #860), and paid by a subscription (Tynn #1205). */
 export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<Partial<Record<string, Readonly<Record<string, NonNullable<PaymentFacts['live']> & { readonly signedIn: boolean }>>>>>): KnownAccount[] {
-    return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, signedIn: claudeSignedInByView(a, all, views[a.provider] ?? {}), payment: accountPayment({ live: views[a.provider]?.[a.id], plan: a.identity.plan, method: a.method }) }));
+    return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, signedIn: claudeSignedInByView(a, all, views[a.provider] ?? {}), payment: accountPayment({ live: views[a.provider]?.[a.id], plan: a.identity.plan, method: a.method }), ...(a.identity.email === null && a.configDir === undefined && views[a.provider]?.[a.id] === undefined ? { nobody: true as const } : {}) }));
 }
 
 /** What a read of every account of one provider says, kept and read again (the class below); `read` never rejects for one account. */

@@ -211,7 +211,7 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                 {account.usage?.state === 'reading'
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
                     : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
-                {usageReadPaid(account) ? <PaidUsageRead unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct ? () => run('check-usage') : undefined} /> : null}
+                {usageReadPaid(account) ? <PaidUsageRead perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => run('check-usage') : undefined} /> : null}
                 {/* Signed out is why it could not be read, and the line above says that. */}
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}

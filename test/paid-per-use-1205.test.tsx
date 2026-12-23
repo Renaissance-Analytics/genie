@@ -310,8 +310,9 @@ describe('reading its usage is a turn somebody pays for: only the person asks fo
         answer(false);
         expect([await own, w.read]).toEqual(['skipped', [B]]);
     });
-    it.each<[string, boolean, 'sent' | 'before', [string, number, string | undefined]]>([
+    it.each<[string, boolean | null, 'sent' | 'before', [string, number, string | undefined]]>([
         ['a paid one is not sent a second time by itself, and says it was ended', true, 'sent', ['failed', 1, 'ended']],
+        ['nor is one that cannot be told to be free', null, 'sent', ['failed', 1, 'ended']],
         ['a paid one ended before anything was sent is made after the update', true, 'before', ['read', 1, undefined]],
         ['CONTROL: a subscription is read again, whole', false, 'sent', ['read', 2, undefined]],
     ])('the person\'s read is ended by an update of Claude Code: %s', async (_name, costly, when, expected) => {
@@ -320,7 +321,7 @@ describe('reading its usage is a turn somebody pays for: only the person asks fo
             const room = { plan: null, window: '7d', leftPct: 60, resetsAtMs: RESET, over: false, windows: [] };
             const readings = new CliReadings(new ProviderHold(() => {}), () => {});
             let sent = 0, asked = 0, answer!: () => void;
-            const w = probes(async () => costly, {
+            const w = probes(async () => { if (costly === null) throw new Error('no answer'); return costly; }, {
                 turn: (a, read) => readings.run(a.provider, read),
                 canRead: () => { asked += 1; return when === 'before' && asked === 1 ? new Promise<null>((done) => { answer = () => done(null); }) : null; },
                 read: (_a, r) => new Promise((ok, fail) => { sent += 1; if (when === 'before' || sent === 2) ok(room); else r!.signal.addEventListener('abort', () => fail(new Error('ended'))); }),

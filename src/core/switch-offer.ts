@@ -43,8 +43,9 @@ export function nearLimit(r: WindowReading): boolean {
  * `signedIn` (Tynn #1160, Codex too since issue #860): whether the provider's CLI says somebody is signed in to it, `null` when that is
  * not known. Absent: nobody was asked, and it is offered.
  * `payment` (Tynn #1205): how it is paid. Absent is not known, which is treated as paid per use.
+ * `nobody`: nobody has ever signed in to it (the provider's own folder before its first sign-in).
  */
-export interface KnownAccount { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null; readonly payment?: AccountPayment }
+export interface KnownAccount { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null; readonly payment?: AccountPayment; readonly nobody?: true }
 
 /**
  * An account the offer suggests, and what is known of its room in the window: `reported` (its last reading, with the figure),

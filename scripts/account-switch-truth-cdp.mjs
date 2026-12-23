@@ -254,7 +254,9 @@ try {
     await sleep(1_500);
     check('T6i', active() === ROOMY, 'Roomy is still the active account', active());
     // T6j: its usage is a turn somebody pays for, so only the person asks for one (Tynn #1205). Roomy's own is the control: the same gauge.
-    const turnsOn = (dir) => calls().filter((c) => c.probe && c.dir === dir).length;
+    // The stand-in writes one line for a launch and one for each message it is sent: a turn is a message, never the launch before it.
+    const turnsOn = (dir) => calls().filter((c) => c.probe && c.dir === dir && c.said !== undefined).length;
+    const launchesOn = (dir) => calls().filter((c) => c.probe && c.dir === dir && c.args !== undefined).length;
     check('T6j', turnsOn(roomyDir) > 0 && turnsOn(meteredDir) === 0, 'the open panel read Roomy by itself, and never Metered', { Roomy: turnsOn(roomyDir), Metered: turnsOn(meteredDir) });
     const PAID = `${POP} [data-account="${METERED}"] [data-account-usage-paid]`;
     check('T6k', /^Paid per use: read only when you ask/.test((await text(PAID)) ?? '') && /costs a little/.test((await text(`${PAID} [data-action="check-usage"]`)) ?? ''), 'Metered says it is read only when asked for, and what that costs', await text(PAID));
@@ -262,7 +264,7 @@ try {
     await sleep(300); await shot('08-paid-per-use-usage');
     check('T6l', await press(`${PAID} [data-action="check-usage"]`) && Boolean(await maybe('Metered read', async () => turnsOn(meteredDir) === 1, 30_000)), 'its button reads it');
     await sleep(3_000);
-    check('T6m', turnsOn(meteredDir) === 1, 'once', turnsOn(meteredDir));
+    check('T6m', turnsOn(meteredDir) === 1 && launchesOn(meteredDir) === 1, 'one press, one paid read: one launch, one turn', { turns: turnsOn(meteredDir), launches: launchesOn(meteredDir) });
     await closePopover();
 
     // T7: the TUI of a Take Over is the active account's too. The stand-in logs each launch with its folder; only a TUI has no arguments.
