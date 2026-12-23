@@ -18,6 +18,7 @@ import { frontmatter, installedPlugins, managedFolder, type SkillPlaces } from '
  */
 export const COMMAND_FILE_WORDS = 'Claude Code runs what this file says by itself, without asking.';
 export const OWN_FILE_WORDS = 'Genie keeps this file for itself: its settings, its records or its sign-ins.';
+export const GIT_FILE_WORDS = 'Git runs what this file says, and Genie starts git by itself.';
 export const UNPLACED_WORDS = 'Genie cannot tell which file this is.';
 
 export interface CommandFilePlaces extends SkillPlaces {

@@ -21,7 +21,7 @@ vi.mock('@particle-academy/prism-acp', async (original) => ({
     ClaudeDriver: class { constructor(options: Record<string, unknown>, events: DriverEvents) { captured.push({ options, events }); } },
 }));
 import { SKILL_STEP_WORDS, skillSteps, type SkillPlaces } from '../src/main/skill-steps.js';
-import { COMMAND_FILE_WORDS, CommandFiles, commandWords, OWN_FILE_WORDS, UNPLACED_WORDS, type CommandFilePlaces } from '../src/main/command-files.js';
+import { COMMAND_FILE_WORDS, CommandFiles, commandWords, GIT_FILE_WORDS, OWN_FILE_WORDS, UNPLACED_WORDS, type CommandFilePlaces } from '../src/main/command-files.js';
 import { DATA_ROOT_RULES } from '../src/main/data-root.js';
 import { partsOf } from '../src/main/real-place.js';
 import { writeGenieInstructions } from '../src/main/genie-instructions.js';
@@ -260,10 +260,64 @@ describe('the files Genie keeps for itself', () => {
     });
 });
 
+describe('the files git runs something from', () => {
+    const why = (path: string, more: Partial<CommandFilePlaces> = {}) => new CommandFiles(filePlaces(more)).why(path);
+    const git = (path: string) => join(ws, ...path.split('/'));
+
+    it('a repository’s configuration and hooks, a worktree’s and a submodule’s, a .git file, and the person’s configuration', async () => {
+        const files = ['.git/config', '.git/config.worktree', '.git/hooks/post-checkout', '.git/worktrees/w1/config.worktree', '.git/worktrees/w1/commondir', '.git/modules/libs/x/config', '.git/modules/libs/x/hooks/pre-commit', 'libs/x/.git', 'apps/web/.git/config'].map(git);
+        files.push(join(own.home, '.gitconfig'), join(own.home, '.config', 'git', 'config'), '~/.gitconfig', join(ws, '.GIT', 'Config'));
+        for (const path of files) expect(await why(path), path).toBe(GIT_FILE_WORDS);
+    });
+
+    it('what else is in a .git, and files of those names elsewhere, are none', async () => {
+        const files = ['.git/COMMIT_EDITMSG', '.git/info/exclude', '.gitignore', '.gitattributes', 'config', 'hooks/useThing.ts', 'src/config', '.github/workflows/ci.yml', '.husky/pre-commit', '.gitconfig'].map(git);
+        expect(await taken(files)).toEqual([]);
+    });
+
+    it('the folder core.hooksPath names, a file a configuration includes, and a script one of its programs is; not when none names them', async () => {
+        const files = ['.husky/pre-commit', 'tools/more.gitconfig', 'tools/watch.sh', 'tools/smudge.sh'].map(git);
+        expect(await taken(files)).toEqual([]);
+        put(git('.git/config'), '[core]\n\tbare = false\n\thooksPath = .husky\n[include]\n\tpath = ../tools/more.gitconfig\n[filter "x"]\n\tsmudge = sh "tools/smudge.sh" %f\n[remote "origin"]\n\turl = https://example.test/a/b.git\n');
+        put(git('tools/more.gitconfig'), '[core]\n  fsmonitor = tools/watch.sh ; words\n');
+        for (const path of files) expect(await why(path), path).toBe(GIT_FILE_WORDS);
+        expect(await taken(['tools/other.sh', 'https:/example.test/a/b.git', 'package.json'].map(git))).toEqual([]);
+    });
+
+    it('of the repository a file is in, though the agent started elsewhere, and of the person’s configuration in every one', async () => {
+        put(join(root, 'other', '.git', 'config'), '[core]\n\thooksPath = tools/hooks\n');
+        put(join(own.home, '.gitconfig'), '[core]\n\thooksPath = ~/git-hooks\n');
+        for (const path of [join(root, 'other', 'tools', 'hooks', 'pre-commit'), join(own.home, 'git-hooks', 'pre-commit')]) expect(await why(path), path).toBe(GIT_FILE_WORDS);
+        expect(await taken([git('tools/hooks/pre-commit')])).toEqual([]);
+    });
+
+    it('where a .git file says the configuration is, a worktree’s included', async () => {
+        put(git('.git'), 'gitdir: ../kept/repo\n');
+        put(join(root, 'kept', 'repo', 'config'), '[core]\n\thooksPath = my-hooks\n');
+        for (const path of [join(root, 'kept', 'repo', 'config'), join(root, 'kept', 'repo', 'hooks', 'pre-commit'), git('my-hooks/pre-commit')]) expect(await why(path), path).toBe(GIT_FILE_WORDS);
+        const tree = join(root, 'tree');
+        put(join(tree, '.git'), `gitdir: ${join(root, 'kept', 'repo', 'worktrees', 'tree')}\n`);
+        put(join(root, 'kept', 'repo', 'worktrees', 'tree', 'commondir'), '../..\n');
+        expect(await why(join(tree, 'my-hooks', 'pre-commit'), { cwd: tree })).toBe(GIT_FILE_WORDS);
+        expect(await taken([join(root, 'kept', 'notes.md'), join(root, 'kept', 'repo', 'description')])).toEqual([]);
+    });
+
+    it('is read again when a configuration changes', async () => {
+        const files = new CommandFiles(filePlaces()), hook = git('my-hooks/pre-commit');
+        put(git('.git/config'), '[core]\n\tbare = false\n');
+        expect(await files.has(hook)).toBe(false);
+        put(git('.git/config'), '[core]\n\tbare = false\n\thooksPath = my-hooks\n');
+        expect(await files.has(hook)).toBe(true);
+    });
+});
+
 describe('a script those files name', () => {
     it('is read out of a hook’s command and a server’s, in its quotes or without', () => {
         expect(commandWords(JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node "my scripts/a.js" --x=./b.js' }] }] } }))).toEqual(expect.arrayContaining(['my scripts/a.js', './b.js']));
         expect(commandWords(JSON.stringify({ mcpServers: { s: { command: './run.sh', args: ['tools/s.js'] } }, projects: { '/x': { mcpServers: { t: { command: 'node', args: ['t.js'] } } } } }))).toEqual(expect.arrayContaining(['./run.sh', 'tools/s.js', 't.js']));
+        // The programs that give the CLI its key, its cloud sign-in, its telemetry headers and what its own screen shows.
+        for (const key of ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'otelHeadersHelper']) expect(commandWords(JSON.stringify({ [key]: 'sh tools/key.sh' })), key).toContain('tools/key.sh');
+        for (const key of ['statusLine', 'subagentStatusLine', 'fileSuggestion']) expect(commandWords(JSON.stringify({ [key]: { type: 'command', command: 'sh tools/line.sh' } })), key).toContain('tools/line.sh');
         for (const text of ['', '{oops', 'null', '[]', '{"hooks":{"Stop":"x"},"mcpServers":[1]}']) expect(commandWords(text), text).toEqual([]);
     });
 
@@ -302,7 +356,8 @@ type Extras = NonNullable<Parameters<typeof realDriverFor>[3]>;
 function agent(setting: () => AgentPermissions | undefined, where: { untrusted?: Extras['untrusted'] } = {}) {
     captured.length = 0;
     const asked: PermissionRequestLike[] = [];
-    const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' });
+    const permissions = setting();
+    const record = { ...agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' }), ...(permissions === undefined ? {} : { permissions }) };
     const account = { id: 'a', configDir } as unknown as NonNullable<Extras['account']>;
     realDriverFor(record, ws, null, { account, ...(where.untrusted ? { untrusted: where.untrusted } : {}) })!({
         cwd: ws,
@@ -325,9 +380,12 @@ function agent(setting: () => AgentPermissions | undefined, where: { untrusted?:
 const yes = { outcome: 'selected', optionId: 'allow_once' }, no = { outcome: 'selected', optionId: 'reject_once' };
 
 describe('the agent’s tool setting and its skills', () => {
-    it('every tool that can run a command, or write or plan one, is asked about, from the first launch on', () => {
-        agent(() => 'all');
-        expect(captured[0]!.options.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
+    it('every tool that can run a command, or write or plan one, is asked about, from the first launch on, whatever the setting', () => {
+        for (const setting of ['all', 'ask', 'edits', undefined] as const) {
+            agent(() => setting);
+            // `Skill` too: a skill's own commands raise no question of their own.
+            expect(captured[0]!.options.permissionPrompts, String(setting)).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
+        }
     });
 
     it('a skill that is only words is used at once, whatever the setting, and nobody is asked', async () => {
