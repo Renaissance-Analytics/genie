@@ -687,7 +687,7 @@ row_genie-mail() {
     need_build && need_display && need_keyring || return 1
     say_docker
     case "$docker_state" in "DOCKER server"*) ;; *) blocked="$docker_state"; return 1 ;; esac
-    on_display timeout 660 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/genie-mail-cdp.mjs
+    on_display timeout 840 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/genie-mail-cdp.mjs
 }
 
 # IT PACKAGES: ci.yml's Linux leg of `it packages` (on a push there): the pinned Caddy fetched, the AppImage built with
@@ -894,7 +894,7 @@ ceiling() {
         connect-roles|compliance-write|council-notices) echo 540 ;;
         tynn-approvals) echo 720 ;;
         councils-page) echo 900 ;;
-        genie-mail) echo 720 ;;
+        genie-mail) echo 900 ;;
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         compliance-page) echo 480 ;;

@@ -14,6 +14,9 @@
  * Every other docker call, the containers, the app, its host and Mailpit are real. Docker's start is Linux's own (a system
  * service, so it asks for the password; the VM's sudo takes any).
  *
+ * Last, a set-up cut off between making the container and recording it: Genie ended, its record taken out of services.json,
+ * the container left; the next Genie takes that very one up, with its mail.
+ *
  * One picture of each state. Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -94,6 +97,16 @@ class Cdp {
 
 let app, page, main, root, hostRecord, failure = null, code = 1, dockerMine = false;
 const proof = { checks };
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** The app and the host this row started, and no other. */
+async function endGenie() {
+    // Ended, not quit (Tynn #916): a quit asks first when anything runs.
+    try { await main?.evaluate("process.getBuiltinModule('node:module').createRequire(process.execPath)('electron').app.exit(0);true"); } catch { /* gone */ }
+    for (const s of sessions.splice(0)) try { s.socket.close(); } catch { /* gone */ }
+    await sleep(1000); if (app?.exitCode === null) { try { app.kill('SIGTERM'); } catch { /* gone */ } }
+    const record = root ? json(join(root, '.genie', 'runtime', 'host.json')) : null;
+    if (hostRecord && record?.pid === hostRecord.pid && record.startedAt === hostRecord.startedAt && Number.isFinite(record.startedAt) && record.startedAt >= started) { try { process.kill(record.pid, 'SIGTERM'); } catch { /* gone */ } }
+}
 try {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and stops Docker, and runs only on CI or a test machine'); process.exit(2); }
     if (process.platform !== 'linux') { console.error('refused: Linux test VMs only (it stops Docker as a system service)'); process.exit(2); }
@@ -130,18 +143,22 @@ try {
     const genie1Id = idOf(GENIE1);
     const own = () => (json(SERVICES)?.instances ?? []).find((i) => i.engine === 'mailpit' && i.scope.kind === 'shared' && i.adopted !== 'v1') ?? null;
 
-    const fd = openSync(join(OUT, 'electron.log'), 'w'), electron = resolve('node_modules/electron/dist/electron');
+    const electron = resolve('node_modules/electron/dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`, '--no-sandbox'];
     if (['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
-    app = spawn(electron, args, { env, detached: true, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(`the app did not start: ${e.message}`));
-    page = await Cdp.connect((await until('the main window', async () => mainWindow(await targets(PORT)), 240_000)).webSocketDebuggerUrl);
-    main = await Cdp.connect((await until('the main inspector', async () => (await targets(INSPECT))[0], 30_000)).webSocketDebuggerUrl);
-    await waitForPageProbe(page);
-    await until('the page connection', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60_000);
-    hostRecord = json(join(runtime, 'host.json'));
-    await page.send('Page.enable');
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
-    await closeWhatsNew((expression) => page.evaluate(expression));
+    const launch = async () => {
+        const began = Date.now(), fd = openSync(join(OUT, 'electron.log'), 'a');
+        app = spawn(electron, args, { env, detached: true, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(`the app did not start: ${e.message}`));
+        page = await Cdp.connect((await until('the main window', async () => mainWindow(await targets(PORT)), 240_000)).webSocketDebuggerUrl);
+        main = await Cdp.connect((await until('the main inspector', async () => (await targets(INSPECT))[0], 30_000)).webSocketDebuggerUrl);
+        await waitForPageProbe(page);
+        await until('the page connection', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60_000);
+        hostRecord = await until("this start's host", () => { const r = json(join(runtime, 'host.json')); return r?.startedAt >= began ? r : null; }, 30_000);
+        await page.send('Page.enable');
+        await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+        await closeWhatsNew((expression) => page.evaluate(expression));
+    };
+    await launch();
 
     const shot = async (name) => {
         const s = await page.send('Page.captureScreenshot', { format: 'png' });
@@ -185,17 +202,27 @@ try {
     await sleep(500); await shot('3-a-mail-arrives');
     check('5', caught.subjects?.length === 1, "mail sent to it shows in the open Inbox by itself, and Genie 1's does not", caught.subjects ?? caught);
 
+    // OPEN INBOX on Genie's own row in Services: this same drawer, and never Genie 1's web inbox at mail.gen.
+    await go('genie://hosting?tab=services');
+    const opener = (id) => page.evaluate((s) => document.querySelector(`[data-service="${s}"] [data-open-inbox]`)?.getAttribute('data-open-inbox') ?? null, id);
+    await until("Genie's own row in Services", () => opener(mine.id), 20_000);
+    const leads = { own: await opener(mine.id), genie1: await opener(genie1.id) };
+    await sleep(500); await shot('4-services-open-inbox');
+    await page.evaluate((s) => { document.querySelector(`[data-service="${s}"] [data-open-inbox]`).click(); return true; }, mine.id);
+    const fromRow = await drawn((d) => d.subjects.some((s) => s.includes('Your receipt')), 20_000);
+    check('5b', fromRow.subjects?.length === 1 && leads.genie1 === 'https://mail.gen/' && /inbox=you/.test(await page.evaluate(() => window.location.hash)), "Open inbox on Genie's own opens the Inbox with its mail; Genie 1's still opens its web inbox", { leads, ...fromRow.never });
+
     // 2. DOCKER STOPPED: one button, which starts it.
     await go('genie://dashboard');
     await dockerOff();
     await openInbox();
     const off = await drawn((d) => d.setup === 'docker', 60_000);
-    await sleep(500); await shot('4-docker-off');
+    await sleep(500); await shot('5-docker-off');
     check('6', off.setup === 'docker' && off.buttons.length === 1 && off.buttons[0] === 'Start Docker' && /Docker is not running/.test(off.text), 'with Docker stopped it says so, with one button', off);
     check('6b', !docker('version').ok, 'looking at the Inbox did not start Docker');
     await page.evaluate(() => { document.querySelector('[data-action="mail-setup"]').click(); return true; });
     const asked = await wait(() => page.evaluate(() => Boolean(document.querySelector('[data-elevation-password]'))), 60_000);
-    await sleep(500); await shot('5-start-docker-asks-for-the-password');
+    await sleep(500); await shot('6-start-docker-asks-for-the-password');
     check('7', asked === true, 'the button asks for the password Linux needs to start Docker');
     if (asked) {
         await page.evaluate(() => { document.querySelector('[data-elevation-password]').focus(); return true; });
@@ -203,7 +230,7 @@ try {
         await page.evaluate(() => { document.querySelector('[data-action="elevation-allow"]').click(); return true; });
     }
     const back = await drawn((d) => d.setup === null && d.subjects.some((s) => s.includes('Your receipt')), 120_000);
-    await sleep(500); await shot('6-back-with-its-mail');
+    await sleep(500); await shot('7-back-with-its-mail');
     check('8', Array.isArray(back.subjects) && docker('version').ok, 'Docker is up, and the Inbox is back with the mail it had, with nothing more pressed', back);
 
     // 3. DOCKER STARTED BY SOMEBODY ELSE: the Inbox goes on by itself.
@@ -216,15 +243,24 @@ try {
     check('9', again.setup === 'docker' && Array.isArray(itself.subjects), 'Docker started elsewhere: the Inbox goes on by itself', { seconds: Math.round((Date.now() - from) / 1000), ...(itself.never ? { never: itself.never } : {}) });
     const said = await page.evaluate(() => window.__mailSaid);
     check('10', said.length >= 4 && !said.some((t) => /not there to read|shared Mailpit/i.test(t)), 'no words of it, at any moment, say Mailpit is not there to read', { said: said.length });
+
+    // 4. CUT OFF between making the container and recording it: the container is there, and no record of it.
+    const ownId = idOf(OWN);
+    await endGenie();
+    const gone = await wait(async () => !(await targets(PORT).then(() => true, () => false)) && (app.exitCode !== null || app.signalCode !== null) && !alive(hostRecord.pid), 30_000);
+    demand(gone, 'Genie did not end');
+    const book = json(SERVICES); writeFileSync(SERVICES, JSON.stringify({ ...book, instances: book.instances.filter((i) => i.id !== mine.id) }, null, 2), { mode: 0o600 });
+    await launch();
+    check('11', own() === null && idOf(OWN) === ownId, "CONTROL: Genie's container is there, and Genie has no record of it");
+    await openInbox();
+    const taken = await drawn((d) => d.setup === null && d.subjects.some((s) => s.includes('Your receipt')), 90_000);
+    await sleep(500); await shot('8-a-cut-off-set-up-goes-on');
+    const again2 = own();
+    check('12', taken.subjects?.length === 1 && idOf(OWN) === ownId && again2?.publishedPort === mine.publishedPort && again2.publishedPorts.ui === mine.publishedPorts.ui, 'opening the Inbox takes that container up, with its ports and its mail', { same: idOf(OWN) === ownId, ...taken.never });
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) { failure = e.stack ?? String(e); console.error(failure); try { if (page) { const s = await page.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, '99-failed.png'), Buffer.from(s.data, 'base64')); } } catch { /* no window */ } }
 finally {
-    // Ended, not quit (Tynn #916): a quit asks first when anything runs.
-    try { await main?.evaluate("process.getBuiltinModule('node:module').createRequire(process.execPath)('electron').app.exit(0);true"); } catch { /* gone */ }
-    for (const s of sessions) try { s.socket.close(); } catch { /* gone */ }
-    await sleep(1000); if (app?.exitCode === null) { try { app.kill('SIGTERM'); } catch { /* gone */ } }
-    const record = root ? json(join(root, '.genie', 'runtime', 'host.json')) : null;
-    if (hostRecord && record?.pid === hostRecord.pid && record.startedAt === hostRecord.startedAt && Number.isFinite(record.startedAt) && record.startedAt >= started) { try { process.kill(record.pid, 'SIGTERM'); } catch { /* gone */ } }
+    await endGenie();
     if (root && code !== 0) { try { for (const line of readFileSync(join(root, '.genie', 'logs', 'genie-host.log'), 'utf8').split('\n').slice(-60)) console.log(line.slice(0, 240)); } catch { /* no host log */ } }
     // Docker as it was found: up, and without what this row made.
     if (dockerMine) { try { dockerOn(); await wait(() => docker('version').ok, 60_000); docker('rm', '-f', '-v', GENIE1, OWN); docker('volume', 'rm', `${OWN}-data`); } catch (e) { console.error(`cleaning up Docker: ${e.message}`); } }

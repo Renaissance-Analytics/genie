@@ -228,6 +228,26 @@ describe('1b. a set-up cut off between making the container and recording it', (
         }
     });
 
+    it('removed once with its data kept, then cut off while it was made again: the ports it is remembered by are its own, and it is taken up', async () => {
+        const docker = fakeDocker();
+        const first = await registryOver(docker);
+        await first.ensureMail();
+        const was = first.list().find(isOwn)!;
+        await first.remove(was.id, { deleteData: false });
+        // What was written before the second making: no record of the engine, and what is remembered of it.
+        const before = await readFile(join(runtimeDir(dir), 'services.json'), 'utf8');
+        await first.ensureMail();
+        await writeFile(join(runtimeDir(dir), 'services.json'), before, 'utf8');
+        docker.calls.length = 0;
+        let port = 50_000;
+        const registry = await ServiceRegistry.open(dir, new ServiceDriver(docker.run), {
+            allocatePort: () => ++port, randomPassword: () => 'invented-000002', sleep: async () => {}, now: () => 0, mail: { authDir: join(dir, 'auth'), credentialsFor: () => null },
+        });
+        await registry.ensureMail();
+        expect(registry.list().find(isOwn)).toMatchObject({ publishedPort: was.publishedPort, publishedPorts: was.publishedPorts, credentials: was.credentials });
+        expect(changes(docker)).toEqual([`start ${OWN}`]);
+    });
+
     it('it ran, and another engine has its port since: left as it is, and said', async () => {
         const { docker, was } = await cutOff('exited');
         const registry = await next(docker, [genie1, { ...beta, publishedPort: was.publishedPort }]);
