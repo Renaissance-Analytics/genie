@@ -60,7 +60,7 @@ import type { RepoListing } from '../core/github.js';
 import { TynnProjectPicker, type TynnProjectsView } from './components/TynnProjectPicker.js';
 import { WorkspaceRuntimeModal } from './components/WorkspaceRuntimeModal.js';
 import { CouncilsSurface } from './components/CouncilsPage.js';
-import { isCouncilRoute } from '../core/council-page.js';
+import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
 import { GenieMailInbox } from './components/PersonInbox.js';
@@ -692,11 +692,14 @@ export function Shell({
     // The clock the rate limits are read against: a window past its reset reads Refreshed, not its last figure (Tynn #478).
     const limitsNow = useNow(true, now, 30_000);
     const insertSeq = useRef(Date.now());
-    const discussStep = (agentId: string, step: string): void => {
+    const insertInto = (agentId: string, insert: (seq: number) => ChatInsert): void => {
         insertSeq.current += 1;
-        setChatInsert(planStepInsert(agentId, step, insertSeq.current));
+        setChatInsert(insert(insertSeq.current));
         if (chatThread?.agentId !== agentId && !(parsed.surface === 'agent' && parsed.agentId === agentId)) onNavigate(`genie://agent/${encodeURIComponent(agentId)}`);
     };
+    const discussStep = (agentId: string, step: string): void => insertInto(agentId, (seq) => planStepInsert(agentId, step, seq));
+    /** The Councils page's "Ask an agent" (Tynn #867): its chat opens with the ask in its box, and nothing is sent. */
+    const askForCouncil = (agentId: string): void => insertInto(agentId, (seq) => ({ agentId, seq, pill: { id: `ask-council-${seq}`, ...ASK_FOR_COUNCIL }, focus: true }));
     const onInserted = useCallback((seq: number) => setChatInsert((now) => (now?.seq === seq ? null : now)), []);
     // The SAVED width (the person's), and the width it is DRAWN at: derived from it and the window on every paint and resize,
     // never written back (Tynn #787: the dock opened at 520 in a 1024 px window and squeezed the view under its 560 px).
@@ -1047,7 +1050,7 @@ export function Shell({
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
-                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={askForCouncil} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updateState, onCheck: () => { void updates.check(); } }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 

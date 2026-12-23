@@ -109,6 +109,7 @@ import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type H
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
+import { ASK_FOR_COUNCIL } from '../core/council-page.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm } from './deck-answer.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
@@ -923,6 +924,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         return () => window.removeEventListener('hashchange', onHash);
     }, []);
     const view = mobileView(hash);
+    /** The agent asked for a council from its page (Tynn #867): the ask is in its box until it is sent. */
+    const [askedFor, setAskedFor] = useState<string | null>(null);
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
     const { detail } = useAgentDetail(bridge, agentId);
@@ -991,6 +994,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 loadAttachment={attachment}
                 sending={sending}
                 reconnecting={reconnecting}
+                draft={askedFor === agentId ? ASK_FOR_COUNCIL.text : undefined}
                 needs={(snapshot.deckItems ?? []).filter((i) => i.agentId === agentId)}
                 answering={inFlight}
                 onAnswer={answer}
@@ -999,6 +1003,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onSend={(text, files) => {
                     setSending(true);
                     setSendRefusal(null);
+                    setAskedFor(null);
                     // What became of it: the page keeps the words and files of a send that did not go (Tynn #1159).
                     return Promise.all(files.map(photoForChat))
                         .then((attachments) => bridge.prompt(agentId, text, attachments.length > 0 ? attachments : undefined))
@@ -1019,7 +1024,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         );
     }
     if (view.kind === 'councils') {
-        return <MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onLeave={() => go({ kind: 'home', workspaceId: null })} />;
+        return <MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onAsk={(id) => { setAskedFor(id); go({ kind: 'agent', agentId: id }); }} onLeave={() => go({ kind: 'home', workspaceId: null })} />;
     }
     if (view.kind === 'files') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);

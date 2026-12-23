@@ -1,12 +1,14 @@
 import {
-    FINISHED, councilActionOf, isOpen, missingIn, moreFinishedOf, needsReason, barOf, ruleOf, rulesFor, toAcknowledge,
+    FINISHED, charterLines, councilActionOf, isOpen, missingIn, moreFinishedOf, needsReason, barOf, ruleOf, rulesFor, silenceWords, toAcknowledge, workflowLines,
     type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type Face, type MemberFace, type MoreFinished, type NewCouncil, type ProposalRow, type ProposalSaid, type ProposalView, type Said, type VoteRow, type VoteSaid,
 } from '../core/council-page.js';
 import { oneLine } from '../core/council-deck.js';
-import type { Proposal } from '../core/council/index.js';
+import { editOf, type CouncilSettings } from '../core/council-settings.js';
+import type { Charter, Proposal } from '../core/council/index.js';
 import { COUNCILS_METHODS, type CallContext, type CouncilsMethod, type RemoteMethod } from '../core/remote-protocol.js';
 import { secretIn } from '../core/secret-scan.js';
 import { flagsIn, heldBack, wordsIn, wordsOf, type CouncilDesk, type DeskPorts } from './council-desk.js';
+import { makeCouncil } from './council-maker.js';
 import { REASONS } from './council-notices.js';
 import type { Council, CouncilOwner, CouncilStore, Member, SaidVote } from './council-store.js';
 
@@ -31,6 +33,9 @@ export interface CouncilPagePorts {
     /** Why they stand still, and to look again. */
     stopped(): string | null;
     check(): Promise<void>;
+    /** Of councils that have stopped: a copy of their file, or the file itself out of the way. Each answers the folder. */
+    saveCopy(): string;
+    setAside(): string;
     /** An agent of this host, one in a hibernated workspace too; null when Genie has none by that id. */
     agent(id: string): PageAgent | null;
     /** The agents a person can choose from. */
@@ -55,6 +60,7 @@ const NOT_YOURS = 'Only the owner of this Genie decides here; you can read.';
 const SIGN_IN = 'Sign in to Tynn first: a council belongs to a person.';
 const UNSURE = 'Genie cannot confirm who is signed in to Tynn right now.';
 const NOT_NAMED = 'Only an owner its charter names decides here, and you are not one.';
+const NO_VOTE = 'This council’s charter asks for a council vote on a change of its rules, and Genie cannot take one yet.';
 const NO_CHECK = 'This council’s charter asks for a second check of who you are, and Genie cannot do that yet.';
 
 export class CouncilPage {
@@ -90,6 +96,12 @@ export class CouncilPage {
             const cannot = this.#mayNot(context);
             if (cannot !== null) return no(cannot);
             const { store, stopped } = this.#open();
+            if (action.kind === 'save-copy' || action.kind === 'set-aside') {
+                if (stopped === null) return no('The councils have not stopped, so there is nothing to put away.');
+                const folder = action.kind === 'save-copy' ? this.#p.saveCopy() : this.#p.setAside();
+                if (action.kind === 'set-aside') await this.#p.check();
+                return { ok: true, said: action.kind === 'save-copy' ? `A copy is in ${folder}` : `The councils that stopped are in ${folder}. You start with none.` };
+            }
             if (stopped !== null) return no(`The councils have stopped: ${stopped}`);
             if (action.kind === 'create') return await this.#create(action.council);
             const council = store?.council(action.council);
@@ -152,8 +164,20 @@ export class CouncilPage {
             })),
             earlier: done.length - shown.size,
             cannot: cannot ?? (charter.owner_step_up.member_change === 'required' ? NO_CHECK : null),
+            settings: this.#settings(store, council, charter, cannot),
         };
     }
+
+    /** Whose council it is, by Tynn id, is in no part of this: a guest reads it too. */
+    #settings(store: CouncilStore, council: Council, charter: Charter, cannot: string | null): CouncilSettings {
+        return {
+            cannot: cannot ?? this.#mayNotChange(charter), version: charter.version,
+            charter: { default_weight: charter.default_weight, default_silence_policy: charter.default_silence_policy, ballot_visibility: charter.ballot_visibility },
+            lines: [{ label: 'Silent', text: silenceWords(charter.default_silence_policy) }, ...charterLines(charter)],
+            workflows: store.workflows(council.id).map((w) => ({ version: w.version, rules: editOf(w), lines: workflowLines(w, (id) => this.#face(store, id).name) })),
+        };
+    }
+    #mayNotChange(charter: Charter): string | null { return charter.owner_step_up.rules_change === 'required' ? NO_CHECK : charter.amendment !== 'owners' ? NO_VOTE : null; }
 
     #member(store: CouncilStore, council: Council, m: Member, weight: number, owed: ReturnType<CouncilStore['owed']>): MemberFace {
         const lapse = owed.find((o) => o.kind === 'member' && o.member === m.member);
@@ -210,13 +234,7 @@ export class CouncilPage {
         const rule = secretIn([input.name, input.domain, input.subjects, input.kind]);
         if (rule !== null) return { ok: false, reason: `This holds what looks like ${rule}, and agents would read it. Nothing was made.` };
         const store = this.#p.create();
-        const council = await store.createCouncil({ name: input.name, domain: input.domain, subjects: input.subjects, charter: rules.charter });
-        // From here it is there: what failed is said beside it, and can be done again on it.
-        const failed: string[] = [];
-        try { await store.setWorkflow(council.id, rules.workflow); } catch (error) { failed.push(`it takes no proposals yet: ${words(error)}`); }
-        for (const agent of input.members) {
-            try { await this.#admit(store, council, agent); } catch (error) { failed.push(`${this.#face(store, agent).name} is not a member: ${words(error)}`); }
-        }
+        const { council, failed } = await makeCouncil(store, this.#p.desk, { name: input.name, domain: input.domain, subjects: input.subjects, members: input.members.map((id) => ({ id })), ...rules }, (id) => this.#face(store, id).name);
         return failed.length ? { ok: false, reason: `${council.name} was made, but ${failed.join('; ')}`, council: council.slug } : { ok: true, council: council.slug };
     }
 
@@ -226,11 +244,41 @@ export class CouncilPage {
         await this.#p.desk.admit(council.id, { agent, subjects: Object.fromEntries(projects.map((p) => [p, council.subjects])) });
     }
 
-    async #on(store: CouncilStore, council: Council, action: Exclude<CouncilAction, { kind: 'create' | 'check' }>, context: CallContext): Promise<CouncilAnswer> {
+    async #setWorkflow(store: CouncilStore, council: Council, charter: Charter, { version, workflow }: Extract<CouncilAction, { kind: 'set-workflow' }>): Promise<CouncilAnswer> {
         const no = (reason: string): CouncilAnswer => ({ ok: false, reason });
-        if (action.kind === 'add-member' || action.kind === 'remove-member') {
-            const cannot = this.#mayNotIn(store, council.id, context) ?? (store.charter(council.id)!.owner_step_up.member_change === 'required' ? NO_CHECK : null);
+        const all = store.workflows(council.id), now = all.find((w) => w.project === workflow.project && w.kind === workflow.kind);
+        if (!now && !this.#p.workspaces().some((w) => w.slug === workflow.project)) return no(`There is no workspace ${workflow.project} here.`);
+        const rule = secretIn(workflow.kind);
+        if (rule !== null) return no(`The kind holds what looks like ${rule}, and agents would read it. Nothing was changed.`);
+        const members = store.members(council.id).filter((m) => m.state !== 'removed'), named = typeof workflow.initiation === 'string' ? [] : workflow.initiation.members;
+        if (named.some((id) => !members.some((m) => m.member === id))) return no('Only a member can start a vote. Choose again.');
+        // Who it goes to and what follows a ruling are not on the page to change: they stay, or are what a new council gets.
+        await store.setWorkflow(council.id, { ...workflow, escalate_to: now?.escalate_to ?? { persons: charter.owners }, after: now?.after ?? ['notify'] }, version);
+        if (all.some((w) => w.project === workflow.project)) return { ok: true };
+        // The first of this project: who must vote elsewhere must vote here too, or nobody would be asked.
+        const failed: string[] = [];
+        for (const m of members.filter((x) => !x.subjects[workflow.project] && Object.values(x.subjects).some((s) => s.length))) {
+            try { await store.updateMember(council.id, m.member, { subjects: { ...m.subjects, [workflow.project]: council.subjects } }); } catch (error) { failed.push(`${this.#face(store, m.member).name}: ${words(error)}`); }
+        }
+        return failed.length ? no(`The rules are kept, but these are not asked in ${workflow.project} yet: ${failed.join('; ')}`) : { ok: true };
+    }
+
+    async #on(store: CouncilStore, council: Council, action: Exclude<CouncilAction, { kind: 'create' | 'check' | 'save-copy' | 'set-aside' }>, context: CallContext): Promise<CouncilAnswer> {
+        const no = (reason: string): CouncilAnswer => ({ ok: false, reason });
+        const charter = store.charter(council.id)!, notMine = this.#mayNotIn(store, council.id, context);
+        if (action.kind === 'set-charter' || action.kind === 'set-workflow') {
+            const cannot = notMine ?? this.#mayNotChange(charter);
             if (cannot !== null) return no(cannot);
+            if (action.kind === 'set-workflow') return this.#setWorkflow(store, council, charter, action);
+            const { schema: _s, protocol: _p, council: _c, version: _v, key_id: _k, signature: _g, ...rules } = charter;
+            await store.amendCharter(council.id, { ...rules, ...action.charter }, action.version);
+            return { ok: true };
+        }
+        if (action.kind === 'add-member' || action.kind === 'remove-member' || action.kind === 'set-weight' || action.kind === 'set-steward') {
+            const cannot = notMine ?? (charter.owner_step_up.member_change === 'required' ? NO_CHECK : null);
+            if (cannot !== null) return no(cannot);
+            if (action.kind === 'set-weight') { await store.updateMember(council.id, action.member, { weight: action.weight }, action.was); return { ok: true }; }
+            if (action.kind === 'set-steward') { await store.setSteward(council.id, action.member); return { ok: true }; }
             await (action.kind === 'add-member' ? this.#admit(store, council, action.member) : this.#p.desk.remove(council.id, action.member));
             return { ok: true };
         }

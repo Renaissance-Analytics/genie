@@ -1,4 +1,5 @@
 import { CouncilError, generateKey, keyIdOf, publicKeyOf, type Ballot, type Charter, type Impact, type Proposal, type Ruling, type Verdict, type Workflow } from '../core/council/index.js';
+import type { CouncilAskInput } from '../core/council-request.js';
 import { instructionShaped } from '../core/instruction-shape.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
 import type { Council, CouncilStore, Member, NewMember, NewProposal, PutTo, RoundView, Vote } from './council-store.js';
@@ -53,6 +54,8 @@ export interface CouncilsForAgents {
     revise(me: Me, ref: string, approach: string): Promise<Proposal & PutTo>;
     withdraw(me: Me, ref: string): Promise<Proposal>;
     ruling(me: Me, ref: string): Promise<{ readonly ruling: Ruling; readonly fault: string | null }>;
+    /** Asks the person for a new council. It makes nothing: a person approves it, or not. */
+    request(me: Me, input: CouncilAskInput): Promise<{ readonly name: string }>;
 }
 
 const NO_KEEP = 'This computer’s keychain did not keep the member’s ballot key, so it was not admitted';
@@ -78,7 +81,7 @@ export async function heldBack(workspace: string | null, said: unknown, env: Des
     return rule === null ? null : `it holds what looks like ${rule.replace('in your workspace’s', 'in its workspace’s')}`;
 }
 
-export class CouncilDesk implements CouncilsForAgents {
+export class CouncilDesk implements Omit<CouncilsForAgents, 'request'> {
     readonly #p: DeskPorts;
     constructor(ports: DeskPorts) { this.#p = ports; }
 

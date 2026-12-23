@@ -16,7 +16,7 @@ import type { Caller } from '../src/main/mcp-tools.js';
 const PERSON = 'person-1';
 const START = Date.parse('2026-12-01T10:00:00Z');
 const HOUR = 3_600_000;
-const ACTIONS = ['list', 'get', 'propose', 'vote', 'revise', 'withdraw', 'ruling'];
+const ACTIONS = ['list', 'get', 'propose', 'vote', 'revise', 'withdraw', 'ruling', 'request'];
 
 const open: HostCouncils[] = [];
 const dirs: string[] = [];
@@ -312,7 +312,7 @@ describe('who is acting', () => {
 describe('what only the owner does', () => {
     const OWNER_CALLS = ['createCouncil', 'amendCharter', 'setWorkflow', 'setSteward', 'admit', 'updateMember', 'removeMember', 'openRound', 'recordBallot', 'settle', 'decide', 'override', 'revoke', 'approve', 'reject', 'charter', 'recheck'];
 
-    it('THE OWNER’S CALLS ARE NOT THE TOOL’S: seven actions, and neither the tool nor what it is given has another', async () => {
+    it('THE OWNER’S CALLS ARE NOT THE TOOL’S: eight actions, and neither the tool nor what it is given has another', async () => {
         const r = await rig();
         const schema = COUNCIL_TOOL.inputSchema as unknown as { properties: { action: { enum: string[] } } };
         expect(schema.properties.action.enum).toEqual(ACTIONS);

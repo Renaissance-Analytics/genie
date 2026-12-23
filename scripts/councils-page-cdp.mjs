@@ -179,7 +179,7 @@ async function finish() {
     console.log(`### councils-page=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
-setTimeout(() => { check(false, 'the-8-min-cap'); void finish(); }, 8 * 60_000).unref();
+setTimeout(() => { check(false, 'the-11-min-cap'); void finish(); }, 11 * 60_000).unref();
 
 let proxyPort = 0;
 let caFile = '';
@@ -301,8 +301,14 @@ try {
     await ev(`window.location.hash = '#genie://dashboard'; true`);
     // 1. NO COUNCIL.
     check(await press('[data-nav="genie://councils"]') && Boolean(await says('[data-council-none]', 'agents who vote on a change')), '1-with-none-it-says-what-one-is-for');
-    check((await ev(`document.querySelectorAll('[data-surface="councils"] button').length`)) === 1, '1a-with-one-button');
+    check((await ev(`document.querySelectorAll('[data-surface="councils"] button').length`)) === 2, '1a-with-two-ways-to-get-one');
+    await press('[data-council-ask]');
+    check(Boolean(await seen(`[data-council-ask-agent="${AGENTS.planner}"]`)), '1b-ask-an-agent-shows-whom');
     await shot('1-no-council');
+    await press(`[data-council-ask-agent="${AGENTS.planner}"]`);
+    check(Boolean(await until('the ask in its box', () => ev(() => document.body.textContent.includes('Set up a council')))) && /planner|agent_1/.test(await ev(`window.location.hash`)), '1c-its-chat-opens-with-the-ask-in-its-box-unsent', await ev(`window.location.hash`));
+    await shot('1-ask-an-agent');
+    await goTo('genie://councils');
 
     // 2. A PERSON MAKES ONE, on the page alone.
     await press('[data-council-new]');
@@ -368,6 +374,18 @@ try {
     await top();
     await shot('8-approved-by-the-owner');
 
+    // AN AGENT ASKS FOR A COUNCIL, with a heavier vote for itself: one card, and Approve makes what it says.
+    const wanted = await council('planner', { action: 'request', name: 'Error codes', decides: 'Which error codes the API returns', subjects: ['errors'], kind: 'error-code', members: ['planner', 'checker'], preset: 'majority', start: 'all_members', weights: { planner: 3 }, why: 'We each added codes the other did not know.' });
+    check(wanted.asked === 'Error codes' && (await ev(`window.genieTest.councils.overview()`)).councils.length === 2, '5e-asking-makes-nothing', JSON.stringify(wanted));
+    await goTo('genie://dashboard');
+    const card = '[data-approval-toast^="council_ask:"]';
+    if (!(await seen(card, 30_000))) await press('[data-toast-more]');
+    const cardSays = await textOf(card);
+    check(['Error codes', 'own vote weighs 3', 'alone could approve', 'Time to vote', 'Second check of you'].every((w) => cardSays?.includes(w)), '5f-the-card-says-all-of-it-and-what-is-unusual', cardSays?.slice(0, 500));
+    await shot('9-an-agent-asks-for-a-council');
+    check(await press(`${card} [data-approval-option="approve"]`) && Boolean(await until('it to be made', async () => (await ev(`window.genieTest.councils.overview()`)).councils.some((c) => c.name === 'Error codes' && c.members.some((m) => m.name === 'planner' && m.weight === 3)))), '5g-approve-makes-exactly-that');
+    check(!(await waitingHere()).some((id) => id.startsWith('council_ask:')), '5h-and-the-card-is-gone');
+
     // 6. TEXT THAT READS LIKE INSTRUCTIONS.
     await goTo(`genie://councils/${slug}/${other}`);
     check(Boolean(await says('[data-council-words="Approach"] [data-council-flagged]', 'only what planner says')), '6-it-is-marked-where-it-stands');
@@ -411,6 +429,10 @@ try {
     await seen('[data-council-bar]');
     check((await fits()) === 'true', '8e-nor-is-a-proposal');
     await shot('13-phone-proposal');
+    await goTo(`councils=${encodeURIComponent(slug)}&ref=settings`);
+    await seen('[data-council-part="charter"]');
+    check((await fits()) === 'true', '8h-nor-are-its-settings');
+    await shot('13-phone-settings');
     await goTo(`councils=${encodeURIComponent(slug)}&ref=${encodeURIComponent(other)}`);
     check(await press('[data-council-decision="reject"]') && Boolean(await seen('[data-council-state="rejected"]')), '8f-the-person-decides-on-the-phone', await textOf('[data-council-says]'));
     cdp.close();
@@ -435,6 +457,41 @@ try {
     check(await press('[data-council-older]') && Boolean(await seen(`[data-council-proposal="${ref}"]`)) && !(await has('[data-council-older]')), '9c-and-then-they-are-there');
     const tools = (await rpc('planner', 'tools/list', {}))?.result?.tools ?? [];
     check(tools.length > 5 && !/councils\.|remove-member|"revoke"/.test(JSON.stringify(tools)), '9d-no-tool-of-an-agent-decides-for-the-person', `${tools.length} tools`);
+
+    // 10. ITS SETTINGS.
+    await goTo(`genie://councils/${slug}`);
+    await press('[data-council-settings]');
+    check(Boolean(await seen('[data-council-part="charter"]')) && await press('[data-council-pick="votes/owner_only"]') && !(await off('[data-council-save="charter"]')), '10-its-own-rules-can-be-changed');
+    await shot('16-settings');
+    check(await press('[data-council-save="charter"]') && Boolean(await until('version 2', async () => (await ev(`window.genieTest.councils.overview()`)).councils.find((c) => c.slug === slug)?.settings.version === 2)), '10a-saving-makes-the-next-version');
+    const stale = await ev(async (council) => { const c = (await window.genieTest.councils.overview()).councils.find((x) => x.slug === council); return window.genieTest.councils.act({ kind: 'set-charter', council: c.id, version: 1, charter: c.settings.charter }); }, slug);
+    check(stale?.ok === false && /have changed/.test(stale.reason), '10b-an-older-page-does-not-write-over-it', JSON.stringify(stale));
+    await press(`[data-council-edit="${project}/convention"]`);
+    check(Boolean(await seen('[data-council-workflow="change"]')), '10c-a-workflow-opens-with-its-rules');
+    await ev(() => { document.querySelector('[data-council-workflow]').scrollIntoView({ block: 'start' }); return true; });
+    await shot('17-settings-workflow');
+    await press(`[data-council-edit="${project}/convention"]`);
+    await press('[data-council-edit="new"]');
+    check(Boolean(await seen('[data-council-workflow="new"]')) && await off('[data-council-save="workflow"]') && !(await has('[data-council-workflow] [aria-checked="true"]')), '10d-a-new-kind-starts-with-nothing-chosen', await textOf('[data-council-missing]'));
+    await top(true);
+    await shot('18-settings-new-kind');
+    await press('[data-council-from="unanimous"]'); await press('[data-council-pick="start/owner_gate"]'); await fill('input[name="workflow-kind"]', 'icon');
+    check(await press('[data-council-save="workflow"]') && Boolean(await seen(`[data-council-part="${project}/icon"]`)), '10e-and-it-is-kept', await textOf('[data-council-missing]'));
+
+    // 11. A RECORD THAT DOES NOT CHECK OUT: one event is written twice behind Genie's back.
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(join(runtime, 'councils.db'));
+    db.exec('INSERT INTO events (seq, text, hash, signature) SELECT max(seq) + 1, text, hash, signature FROM events');
+    db.close();
+    await ev(`window.genieTest.councils.act({ kind: 'check' })`);
+    await goTo('genie://councils');
+    check(Boolean(await seen('[data-council-says="stopped"]', 45_000)), '11-they-stop', await textOf('[data-council-says="stopped"]'));
+    check(await press('[data-council-copy]') && Boolean(await says('[data-council-says="done"]', 'councils-kept')), '11a-a-copy-is-kept', await textOf('[data-council-says="done"]'));
+    await press('[data-council-aside]');
+    await seen('[data-council-aside-sure]');
+    await shot('19-stopped');
+    check(await press('[data-council-aside-sure]') && Boolean(await seen('[data-council-none]', 45_000)), '11b-set-aside-starts-with-none', await textOf('[data-council-says="done"]'));
+    await shot('20-set-aside');
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
     try { await shot('failed'); } catch { /* no window */ }
