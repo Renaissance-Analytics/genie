@@ -300,7 +300,7 @@ try {
     const mode = async (label, value) => await page.call((s, l) => { const b = [...document.querySelectorAll(`${s} button, ${s} [role="radio"]`)].find((e) => e.textContent.trim() === l); b?.click(); return Boolean(b); }, FOLLOW, label) && Boolean(await maybe(label, () => has(`${FOLLOW}[data-mode="${value}"]`), 15_000));
     await toFollow();
     const same = await text(FOLLOW);
-    check('C9e', await has(`${FOLLOW}[data-mode="same"]`) && /Your hooks, the notify command, environment variables and your own MCP servers stay with Main\./.test(same ?? '') && await has(`${FOLLOW} [data-follow-missing]`) && await has(`${SERVER}[data-on="false"]`), 'Settings: Same on every account; what stays with Main; the plugin\'s MCP server by name, off', same);
+    check('C9e', await has(`${FOLLOW}[data-mode="same"]`) && /Your hooks, the notify command, your saved presets, environment variables and your own MCP servers stay with Main\./.test(same ?? '') && await has(`${FOLLOW} [data-follow-missing]`) && await has(`${SERVER}[data-on="false"]`), 'Settings: Same on every account; what stays with Main; the plugin\'s MCP server by name, off', same);
     await page.shot('13-settings-same');
     check('C9f', await press(`${SERVER} button, ${SERVER} [role="switch"], ${SERVER} input`) && await maybe('it is on', () => has(`${SERVER}[data-on="true"]`), 15_000) && /mcp_servers\.notebook\]\nenabled = true/.test(inStudio('config.toml') ?? ''), 'its switch turns it on in Studio\'s folder', inStudio('config.toml'));
     await toFollow(); await page.shot('14-plugin-server-on');
