@@ -298,6 +298,8 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         const record = (over: Partial<AgentRecord> = {}): AgentRecord => ({ ...agentRecord({ id, workspaceId: 'w', provider, name: 'atlas' }), threadId: THREAD, lastTurn: 1, ...over });
         const text = (n: number) => runs[n]!.prompts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p)));
         const notices = () => host.rowsFor(id).flatMap((r) => (r.event.kind === 'notice' ? [r.event.message] : []));
+        /** What the agent's chat and work stream show: the earlier runs' rows too, where a move says that it restarts. */
+        const shown = () => host.ledgerFor(id).flatMap((r) => (r.event.kind === 'notice' ? [r.event.message] : []));
         const gone = () => { for (const at of Object.keys(w.found)) w.found[at] = 'absent'; };
         const stop = async () => { host.stop(id, { graceful: false }); await host.ended(id); await host.settled(); };
         const reply = async (n: number, words: string) => {
@@ -314,7 +316,7 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
             // As the registry has it by then.
             w.current = record({ lastTurn: (over.lastTurn ?? 0) + 1 });
         };
-        return Object.assign(w, { A, B, host, id, runs, record, text, notices, gone, stop, reply, talk });
+        return Object.assign(w, { A, B, host, id, runs, record, text, notices, shown, gone, stop, reply, talk });
     }
     const HEAD = 'Conversation so far, from Genie\'s record:';
     const SAID = 'The earlier chat is no longer on this computer, so atlas started a new one. It starts with the last turn Genie recorded.';
@@ -462,7 +464,8 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         w.host.accountChanged('claude');
         await vi.waitFor(() => expect(w.runs).toHaveLength(2));
         await w.host.moved();
-        expect([w.runs[1]!.account, w.runs[1]!.resume, w.notices()]).toEqual([w.B.id, null, ['Restarting on Account 2.', 'Running on Account 2 now.']]);
+        expect([w.runs[1]!.account, w.runs[1]!.resume]).toEqual([w.B.id, null]);
+        await vi.waitFor(() => expect(w.shown()).toEqual(['Restarting on Account 2.', 'Running on Account 2 now.']), { timeout: 10_000 });
     });
 
     it('a move that did not come up, its chat gone: back where it ran, with the record', async () => {
@@ -512,7 +515,7 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         expect(told).not.toContain(on === NEW ? SAME : NEW);
         expect(told.includes(HEAD)).toBe(chat === 'gone');
         if (chat === 'gone') carriesTheRecord(w.text(1)[0]);
-        expect(w.notices().filter((n) => n.startsWith('Restarting on'))).toEqual([step]);
+        await vi.waitFor(() => expect(w.shown().filter((n) => n.startsWith('Restarting on'))).toEqual([step]), { timeout: 10_000 });
     });
 
     it.each([['gone', null, NEW], ['there', THREAD, SAME]] as const)('a move that did not come up, its chat %s: the run back where it was is told which chat it goes on in', async (chat, resume, on) => {

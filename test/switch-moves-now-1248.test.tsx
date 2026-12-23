@@ -48,7 +48,7 @@ const shell = [
 const spent = { sessionUpdate: 'notice', notice: { level: 'warning', message: 'Rate limit' }, _meta: { 'particle.academy/rate_limit': { status: 'rejected', rateLimitType: 'seven_day', resetsAtMs: Date.now() + 9e8, windows: { seven_day: { utilization: 1, resetsAtMs: Date.now() + 9e8 } }, raw: {} } } };
 const byLimit = { stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'rate_limit', reason: 'rate_limit' } } as TurnOutcomeLike;
 
-interface Run { agent: string; account: string | undefined; resume: string | null; prompts: unknown[]; events: DriverEvents; killed: boolean; at: number; ready: (ok: boolean) => void }
+interface Run { agent: string; account: string | undefined; resume: string | null; prompts: unknown[]; events: DriverEvents; killed: boolean; at: number; ready: (ok: boolean) => void; up: (ok: boolean) => void }
 
 /** Ends every host. While the clock is faked it goes on: a write waiting for the thread's lock waits on it, and would wait for ever on a clock put away. */
 const endHosts = async (hosts: SessionHost[]): Promise<void> => {
@@ -73,7 +73,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { provider?: Provider; failOn?: string; deferred?: boolean; keepsRunning?: boolean; blocked?: () => string | null } = {}) {
+    function world(options: { provider?: Provider; failOn?: string; deferred?: boolean; initializes?: boolean; keepsRunning?: boolean; blocked?: () => string | null } = {}) {
         const provider = options.provider ?? 'claude';
         const acct = (n: string): AccountRecord => ({
             id: `account_${n.repeat(32)}`, provider, label: `Account ${n}`, labelEdited: true, home: `/home/.${provider}`, legacy: false,
@@ -95,7 +95,11 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             let running = false, settle!: (ok: boolean) => void;
             const ready = new Promise<void>((ok, no) => { settle = (up) => { if (up) ok(); else no(new Error('it did not come up')); }; });
             ready.catch(() => undefined);
-            const run: Run = { agent: agent.id, account: extras?.account?.label, resume, prompts: [], events, killed: false, at: clock, ready: settle };
+            // Claude's driver is ready before Claude is up: its answer to `initialize` is what its models come from.
+            let answer!: (ok: boolean) => void;
+            const models = new Promise<never>((ok, no) => { answer = (up) => { if (up) ok({ models: [], current: null } as never); else no(new Error('it exited before answering')); }; });
+            models.catch(() => undefined);
+            const run: Run = { agent: agent.id, account: extras?.account?.label, resume, prompts: [], events, killed: false, at: clock, ready: settle, up: answer };
             runs.push(run);
             const driver: SessionDriver = {
                 start: () => {
@@ -106,6 +110,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
                 kill: () => { run.killed = true; if (!options.keepsRunning) { running = false; processes = processes.filter((p) => p.pid !== pid); } },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
                 ...(options.deferred && run.account === B.label ? { ready } : {}),
+                ...(options.initializes && run.account === B.label ? { modelState: () => models } : {}),
             };
             return driver;
         };
@@ -413,6 +418,47 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             expect(w.chat(id).join('\n')).toMatch(/could not start on Account 2/);
             expect(JSON.stringify(w.account(id)?.['stays'])).toContain('its command was not found');
             expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
+        });
+
+        it('Claude quits before it has answered on the new account: never called running there, back on the old one, and why', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.host.prompt(id, 'work', 'you');
+            w.runs[0]!.events.onUpdate?.(says('Looking'));
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(3_000);
+            // Its driver is ready; Claude itself has not answered yet.
+            expect(w.account(id)).toEqual({ id: w.B.id, label: 'Account 2', restarting: true });
+            expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
+            w.runs[1]!.events.onStderr?.('This account may not be used here');
+            w.runs[1]!.events.onProtocolError?.('Claude exited before permission-hook initialization completed', { recoverable: false });
+            w.runs[1]!.up(false);
+            await step(100);
+            w.runs[1]!.events.onExit?.(1, null);
+            await comes(() => w.runs.length === 3);
+            expect(w.runs.map((r) => [r.account, r.resume]).slice(2)).toEqual([['Account 1', THREAD]]);
+            await arrives(() => w.chat(id).join('\n'), 'could not start on Account 2: This account may not be used here');
+            expect(JSON.stringify(w.account(id)?.['stays'])).toContain('This account may not be used here');
+            expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
+            // What the move cut goes on there.
+            await arrives(() => w.said(w.runs[2]), 'carry on from where you left off');
+        });
+
+        it('CONTROL: Claude answers on the new account: then it is running there, and is told what the move cut', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.host.prompt(id, 'work', 'you');
+            w.runs[0]!.events.onUpdate?.(says('Looking'));
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(3_000);
+            w.runs[1]!.up(true);
+            await arrives(() => w.chat(id).join('\n'), 'Running on Account 2 now.');
+            await arrives(() => w.said(w.runs[1]), 'carry on from where you left off');
+            expect([w.runs.length, w.account(id)]).toEqual([2, { id: w.B.id, label: 'Account 2' }]);
         });
 
         it('a turn cut for a move that failed carries on where it came back', async () => {
