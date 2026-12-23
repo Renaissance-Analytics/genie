@@ -287,6 +287,19 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             if (!tc) throw new Error('no toolchain runner is wired into this Genie; the scan cannot run');
             if (shouldCheckUpdates(state.toolchainCheckedAt ?? null, tc.now(), action.force === true)) {
                 await rescanToolchain(next, tc, sitePins(services));
+            } else {
+                // An agent CLI that could not run is read again at every opening (Tynn #1229): the person may have installed it
+                // elsewhere meanwhile, and the last scan's "not installed" is not said again until the next one.
+                // One being repaired is left to its repair, which reads the row itself.
+                const unread = (next.toolStatuses ?? []).filter((t) => (t.tone === 'broken' || t.unanswered) && !repairingCli.has(t.tool)).map((t) => t.tool);
+                try {
+                    for (const tool of unread) {
+                        tc.updating?.({ tool, step: 'Checking' });
+                        await reprobeRows(next, tc, [tool]);
+                    }
+                } finally {
+                    if (unread.length > 0) tc.updating?.(null);
+                }
             }
             break;
         }
@@ -302,7 +315,8 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             checkControl.stop = false;
             const rows: CheckRows = {};
             let statuses = [...(state.toolStatuses ?? [])];
-            const targets = statuses.filter((t) => t.installed !== null).map((t) => t.tool);
+            // `broken` with no version: an agent CLI that was not there, or did not run. It may be now (Tynn #1229).
+            const targets = statuses.filter((t) => t.installed !== null || t.tone === 'broken' || t.unanswered).map((t) => t.tool);
             for (const tool of targets) rows[tool] = { state: 'waiting' };
             const publish = (running: boolean) => {
                 next.toolchainCheckRun = { running, rows: { ...rows } };

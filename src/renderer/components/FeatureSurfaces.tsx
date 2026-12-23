@@ -20,7 +20,7 @@ import { PairGuide } from './PairGuide.js';
 import { toneLabel, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
-import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
+import { INSTALL_KIND, REMOVE_KIND, askOnOpen, cardKeyOfTool, cardOfAction, cliMissing, cliUnread, copiesWords, formatElapsed, installNote, langView, noVersionWords, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
@@ -1157,8 +1157,8 @@ export function CliRepairAction({ t, busy, updating, onAction }: { t: ToolStatus
         );
     }
     return (
-        <Button type="button" size="sm" color="red" className="ml-auto" disabled={busy || (updating ?? null) !== null} data-action="toolchain-repair-cli" onClick={() => onAction({ kind: 'toolchain.repairCli', tool: t.tool })}>
-            Repair
+        <Button type="button" size="sm" color={cliMissing(t) ? 'blue' : 'red'} className="ml-auto" disabled={busy || (updating ?? null) !== null} data-action="toolchain-repair-cli" onClick={() => onAction({ kind: 'toolchain.repairCli', tool: t.tool })}>
+            {cliMissing(t) ? 'Install' : 'Repair'}
         </Button>
     );
 }
@@ -1290,6 +1290,22 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
     );
 }
 
+/** One check for as long as the page is open, asked the first time it is `due`. */
+function useCheckOnce(due: boolean, onAction: SurfaceProps['onAction']): void {
+    const asked = useRef(false);
+    useEffect(() => {
+        if (!due || asked.current) return;
+        asked.current = true;
+        onAction({ kind: 'toolchain.check' });
+    }, [due, onAction]);
+}
+
+/** The Providers page says what the Toolchain's last scan found, so it has a CLI that could not run read again too (Tynn #1229). */
+function ReadCliAgain({ tc, onAction }: { tc: ToolchainData | null; onAction: SurfaceProps['onAction'] }) {
+    useCheckOnce(tc !== null && cliUnread(tc), onAction);
+    return null;
+}
+
 /**
  * THE TOOLCHAIN (Tynn #962 — the redesign the owner approved on the ArtBoard, 2026-11-20; mockup
  * .ai/sandbox/958-toolchain-mockup.html). A problems strip with one button per problem, logo cards grouped by type with
@@ -1325,14 +1341,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         const tick = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(tick);
     }, [running]);
-    // First run: the surface has never been scanned — scan once on open instead of drawing skeletons until a click.
-    const asked = useRef(false);
-    useEffect(() => {
-        if (tc === null && !asked.current) {
-            asked.current = true;
-            onAction({ kind: 'toolchain.check' });
-        }
-    }, [tc, onAction]);
+    // First run: the surface has never been scanned — scan once on open instead of drawing skeletons until a click. And an
+    // agent CLI that could not run is read again (Tynn #1229), so "not installed" never outlives an install made elsewhere.
+    useCheckOnce(askOnOpen(tc), onAction);
     const servicesWaiting = (data.services?.instances ?? []).filter((s) => s.status === 'docker-not-running').length;
     const groups = tc ? toolchainCards(tc) : [];
     const problems = tc ? toolchainProblems(tc, servicesWaiting) : [];
@@ -1590,7 +1601,7 @@ function InUse({ card }: { card: ToolCard }) {
     const chip = card.version !== null ? card.chips.find((c) => c.version === card.version) : undefined;
     return (
         <span data-in-use={card.key} data-in-use-kind={card.inUse ?? 'none'} className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span {...(chip ? { 'data-version-chip': `${card.key}:${chip.version}`, 'data-default': chip.isDefault ? 'true' : 'false' } : {})} className={card.version === null ? 'text-xs text-[var(--fg-3)]' : 'font-mono text-xs text-[var(--fg-1)]'}>{card.version ?? 'Not installed'}</span>
+            <span {...(chip ? { 'data-version-chip': `${card.key}:${chip.version}`, 'data-default': chip.isDefault ? 'true' : 'false' } : {})} className={card.version === null ? 'text-xs text-[var(--fg-3)]' : 'font-mono text-xs text-[var(--fg-1)]'}>{card.version ?? noVersionWords(card)}</span>
             {card.inUse === 'default' ? (
                 <Badge variant="soft" size="sm" color="blue" data-in-use-badge="default" title={`Genie's copy, the default: what ${card.title} commands run`} className="inline-flex items-center gap-1"><Icon name="star" size="xs" />Default</Badge>
             ) : card.inUse === 'system' ? (
@@ -1664,6 +1675,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     let actions: React.ReactNode = null;
     if (t && t.tone === 'broken') {
         actions = <span data-card-primary="repair" className="contents"><CliRepairAction t={t} busy={busy} updating={updating} onAction={onAction} /></span>;
+    } else if (t && t.unanswered) {
+        actions = <Button type="button" size="sm" color="blue" data-card-primary="check" data-action="toolchain-check-again" disabled={busy} onClick={() => onAction({ kind: 'toolchain.check' })}>Check again</Button>;
     } else if (t && t.installed !== null && t.daemon) {
         // Tynn #970: Docker installed and not usable says so, ahead of any version talk; Start is one password prompt.
         const words = DOCKER_DAEMON_WORDS[t.daemon];
@@ -1798,7 +1811,7 @@ function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCar
     const dir = (view?.managed.find((m) => m.version === current) as { dir?: string } | undefined)?.dir;
     // WHERE IT COMES FROM, in words (Tynn #1062: "php → 8.4.27 · C:\Users\<name>\.g…" was cut off and showed the home
     // folder). The folder is only behind the copy button.
-    const origin = card.inUse === 'default' ? 'Installed by Genie · the default' : card.inUse === 'system' ? 'On your system' : card.version === null ? 'Not installed' : null;
+    const origin = card.inUse === 'default' ? 'Installed by Genie · the default' : card.inUse === 'system' ? 'On your system' : card.version === null ? noVersionWords(card) : null;
     const copied = useCopyText();
     return (
         <div data-toolchain-panel={card.key} className="flex flex-col">
@@ -1836,7 +1849,7 @@ function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCar
             ) : (
                 <section data-tool-panel={card.key} className="flex flex-col gap-1 px-5 py-3.5 text-sm">
                     <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">On this machine</h4>
-                    <p className="text-[var(--fg-2)]">{card.tool?.installed ? `${card.title} ${card.tool.installed}` : `${card.title} is not on this machine.`}</p>
+                    <p className="text-[var(--fg-2)]">{card.tool?.installed ? `${card.title} ${card.tool.installed}` : card.tool?.present ? card.tool.problem ?? `${card.title} is on this machine.` : `${card.title} is not on this machine.`}</p>
                     {card.tool?.latest && card.tool.latest !== card.tool.installed ? <p className="text-xs text-[var(--fg-3)]">Newest: {card.tool.latest}</p> : null}
                     {card.tool?.source ? <p className="text-xs text-[var(--fg-3)]">Updates from {card.tool.source}.</p> : null}
                     {card.tool?.signedOut ? <p className="text-xs text-[var(--warning)]">Signed out: its agents start once you log in.</p> : null}
@@ -2267,7 +2280,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             {active === 'appearance' ? <SetSection title="Appearance" desc="How Genie looks on this device.">{rows('appearance')}</SetSection> : null}
                             {active === 'tynn' ? <SetSection title="Tynn" desc="Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out." data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
                             {active === 'github' ? <SetSection title="GitHub" desc="Sign in to the Genie AOS app: who you are on GitHub, where the app is installed, and what it may do there." data-settings-github=""><GithubBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
-                            {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><ProvidersBlock providers={providers} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} /> : null}</SetSection> : null}
+                            {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><ReadCliAgain tc={data.toolchain} onAction={onAction} /><ProvidersBlock providers={providers} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} /> : null}</SetSection> : null}
                             {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}</SetSection> : null}
                             {active === 'prompts' ? <SavedPrompts raw={values === null ? undefined : values['saved_prompts']} bindings={bindingsFrom(values)} onAction={onAction} /> : null}
                             {active === 'agent-mcp' ? (

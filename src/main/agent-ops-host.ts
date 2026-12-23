@@ -112,6 +112,8 @@ export interface AgentOpsPorts {
     /** Systems this agent is registered with beyond Genie (Tynn, …) — listed in the delete plan, kept unless opted in. */
     linkedSystems(record: AgentRecord): string[];
     providerInstalled(provider: string): boolean;
+    /** Why an agent on it cannot run, in words, read again when the last reading said so (Tynn #1229); `null` when it can. */
+    providerProblem?(provider: string): Promise<string | null>;
     signedIn(provider: string): boolean;
     /** A setting read at start changed: when it takes effect (`SettingApplier.requested`). Absent = the next start, said so. */
     applyOnStart?(id: AgentRecord['id']): ApplyWhen;
@@ -300,7 +302,11 @@ export async function switchDriver(ports: AgentOpsPorts, agentId: string, to: st
     if (!decision.ok || decision.noop) return decision;
     // Refused BEFORE anything is stopped: a provider that cannot run here would leave the agent on nothing.
     const name = providerLogin(to)?.name ?? to;
-    if (!ports.providerInstalled(to)) return { ok: false, reason: `${name} is not installed on this machine, so ${record.name} cannot switch to it. Install it, then switch again.` };
+    const problem = await ports.providerProblem?.(to) ?? null;
+    if (!ports.providerInstalled(to)) {
+        const missing = problem === null || /\bis not installed\b/.test(problem);
+        return { ok: false, reason: `${problem ?? `${name} is not installed on this machine`}, so ${record.name} cannot switch to it. ${missing ? 'Install' : 'Repair'} it, then switch again.` };
+    }
     if (!ports.signedIn(to)) return { ok: false, reason: `${name} is not signed in on this machine, so ${record.name} cannot switch to it. Log in to ${name}, then switch again.` };
     /*
      * THE AGENT GOES, ITS CONVERSATION WITH IT (Tynn story #380; the owner: "I should be able to switch providers and models
@@ -620,6 +626,7 @@ export async function setAccessAgents(ports: AgentOpsPorts, agentId: string, ids
 export async function diagnose(ports: AgentOpsPorts, agentId: string): Promise<{ ok: true; diagnosis: Diagnosis } | Refusal> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
+    const providerProblem = await ports.providerProblem?.(record.provider) ?? null;
     const probe = ports.host.probe(record.id);
     const session: Parameters<typeof diagnoseAgent>[0]['session'] =
         probe === null ? null
@@ -633,6 +640,7 @@ export async function diagnose(ports: AgentOpsPorts, agentId: string): Promise<{
             lastUsedAt: record.lastUsedAt,
             session,
             providerInstalled: ports.providerInstalled(record.provider),
+            providerProblem,
             signedIn: ports.signedIn(record.provider),
             provider: record.provider,
         }),

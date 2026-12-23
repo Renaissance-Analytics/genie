@@ -3091,6 +3091,7 @@ async function main(): Promise<void> {
         headroom: headroomFeed,
         models: providerModels,
         providerInstalled: (provider) => providerHealth.installed(provider),
+        providerProblem: (provider) => providerHealth.problem(provider),
         signedIn: (provider) => providerHealth.signedIn(provider),
         attention: own.attention,
         approvals,

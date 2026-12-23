@@ -167,8 +167,9 @@ export interface ToolStatus {
     readonly upgrade?: string;
     /** `broken` only (Tynn #698): what the health check found, in words. */
     readonly problem?: string;
-    /** An agent CLI whose program is here though no version is known (Tynn #1229), and one that did not answer in time. */
+    /** An agent CLI whose program is here though no version is known (Tynn #1229): it is never called not installed. */
     readonly present?: boolean;
+    /** …because it did not answer in time: said, with Check again. */
     readonly unanswered?: boolean;
     /** An agent CLI that runs and says it is signed out (Tynn #698): "Not signed in" and Log in, never Broken. */
     readonly signedOut?: boolean;
@@ -191,12 +192,14 @@ const PROVIDER_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code',
  * its version print said (an npm placeholder answers nothing; another copy on PATH answered 2.1.316). Signed out is a login
  * matter, not the tool's state: that row keeps its tone and is marked `signedOut` ("Not signed in", Log in).
  */
-export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly version?: string | null; readonly copy?: ProviderCopy } | null>): T[] {
+export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly fault?: string | null; readonly version?: string | null; readonly copy?: ProviderCopy } | null>): T[] {
     return statuses.map((plain) => {
         const found = health.find((h) => h !== null && PROVIDER_TOOL[h.provider] === plain.tool) ?? null;
         if (found === null) return plain;
         const { copy } = found;
         const status: T = copy && copy.others.length > 0 ? { ...plain, copies: { using: copy.using, path: copy.path, others: copy.others } } : plain;
+        const problem = found.words ? { problem: found.words } : {};
+        if (found.fault === 'no-answer') return { ...status, installed: null, tone: 'unknown', present: true, unanswered: true, ...problem };
         if (found.installed) {
             // The version of the program the AGENTS run (Tynn #734), not of whichever `claude` cmd.exe found first: with two copies
             // on one machine the row read the old one while the agent refused to start on it.
@@ -204,7 +207,7 @@ export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[],
             const row: T = measured === null || measured === status.installed ? status : { ...status, installed: measured, tone: status.latest === null ? 'unknown' : compareVersions(status.latest, measured) > 0 ? 'update-available' : 'up-to-date' };
             return found.signedIn === false ? { ...row, signedOut: true } : row;
         }
-        return { ...status, tone: 'broken', ...(found.words ? { problem: found.words } : {}) };
+        return { ...status, tone: 'broken', ...(status.installed === null && found.fault !== undefined && found.fault !== 'missing' ? { present: true } : {}), ...problem };
     });
 }
 

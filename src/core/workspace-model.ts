@@ -161,6 +161,7 @@ export interface DiagnoseInput {
     readonly lastUsedAt: string | null;
     readonly session: { state: 'starting'; sinceMs: number } | { state: 'running' } | { state: 'crashed'; exitCode: number | null } | null;
     readonly providerInstalled: boolean;
+    /** Why its CLI cannot run, as the health check found it (Tynn #1229): one that is there is not called not installed. */
     readonly providerProblem?: string | null;
     readonly signedIn: boolean;
     readonly provider?: string;
@@ -184,7 +185,7 @@ const RESUMABLE = /^[A-Za-z0-9._:-]{1,200}$/;
 
 export function diagnoseAgent(input: DiagnoseInput): Diagnosis {
     const provider = input.provider ?? 'claude';
-    if (!input.providerInstalled) return { state: 'broken', fault: true, cause: `${provider} is not installed`, repair: { action: 'install-provider' } };
+    if (!input.providerInstalled) return { state: 'broken', fault: true, cause: input.providerProblem ?? `${provider} is not installed`, repair: { action: 'install-provider' } };
     if (!input.signedIn) return { state: 'signed-out', fault: true, cause: `${provider} is not signed in`, repair: { action: 'sign-in' } };
     const s = input.session;
     if (s === null) {

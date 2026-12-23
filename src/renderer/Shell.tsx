@@ -402,7 +402,7 @@ function providerStatuses(features: FeatureData, agents: readonly { id: string; 
     ].map(({ provider, name, tool }) => {
         const t = tools.find((x) => x.tool === tool);
         const out = agents.find((a) => a.provider === provider && a.signedOut === true);
-        return { provider, name, installed: t ? t.installed !== null : null, version: t?.installed ?? null, signedOut: out ? { agentId: out.id, agentName: out.name } : null, ...(onLogin ? { onLogin } : {}) };
+        return { provider, name, installed: t ? t.installed !== null || t.present === true : null, version: t?.installed ?? null, signedOut: out ? { agentId: out.id, agentName: out.name } : null, ...(onLogin ? { onLogin } : {}) };
     });
 }
 
@@ -990,7 +990,7 @@ export function Shell({
                                 workspaces: snapshot.workspaces.length,
                                 agents: snapshot.agents.length,
                                 // Providers come from the toolchain scan when one has run; until then NOT a line.
-                                providers: features.toolchain ? features.toolchain.tools.filter((t) => (t.tool === 'claude-code' || t.tool === 'codex') && t.installed !== null).map((t) => t.tool) : null,
+                                providers: features.toolchain ? features.toolchain.tools.filter((t) => (t.tool === 'claude-code' || t.tool === 'codex') && (t.installed !== null || t.present === true)).map((t) => t.tool) : null,
                                 // Signed in to GitHub as the GitHub sign-in read it (main/github-account.ts); `null` until read.
                                 githubConnected: features.integrations ? features.integrations.github.status === 'signed-in' : null,
                                 // Signed in to Tynn when the integrations section says so; `null` until it has been read.

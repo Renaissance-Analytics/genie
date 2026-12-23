@@ -90,7 +90,7 @@ export function patchFor(lang: LangKey, version: string, view: View): string | n
 }
 
 const stateOfTool = (t: ToolStatus): CardState =>
-    t.tone === 'broken' || t.tone === 'security-update' || t.signedOut === true || t.daemon !== undefined ? 'problem'
+    t.tone === 'broken' || t.unanswered === true || t.tone === 'security-update' || t.signedOut === true || t.daemon !== undefined ? 'problem'
     : t.tone === 'not-installed' ? 'missing'
     : t.tone === 'update-available' ? 'update'
     : t.tone === 'up-to-date' ? 'ok'
@@ -220,6 +220,21 @@ export function copiesWords(copies: ToolStatus['copies']): string | null {
     return `Uses ${used} · ${n} other${n === 1 ? '' : 's'} left alone`;
 }
 
+/**
+ * NOT INSTALLED IS NOT BROKEN (Tynn #1066): an agent CLI the health check found nowhere is offered Install; one that is there
+ * and does not run ("installed but cannot run") reads no version either, and is offered Repair. The check's words say which.
+ */
+export const cliMissing = (t: ToolStatus): boolean => t.tone === 'broken' && t.installed === null && /\bis not installed\b|^there is no `/i.test(t.problem ?? '');
+
+/** An agent CLI the last reading could not run, or got no answer from: it may be installed, or answer, by now. */
+export const cliUnread = (tc: ToolchainSection): boolean => tc.tools.some((t) => t.tone === 'broken' || t.unanswered === true);
+
+/** What stands for a version that is not known: a program that is here is not "Not installed" (Tynn #1229). */
+export const noVersionWords = (card: Pick<ToolCard, 'tool'>): string => (card.tool?.present ? 'Version not known' : 'Not installed');
+
+/** Whether the page asks for a check as it opens: a first scan, or an agent CLI that could not run read again (Tynn #1229). */
+export const askOnOpen = (tc: ToolchainSection | null): boolean => tc === null || cliUnread(tc);
+
 export interface ToolchainProblem {
     /** Stable: the tool, or `<lang>:<version>` for one installed version. */
     readonly key: string;
@@ -273,13 +288,10 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
     }
     for (const c of cards.values()) {
         if (!c.tool) continue;
+        if (c.tool.unanswered) out.push({ key: c.key, card: c.key, title: `${c.title} did not answer`, why: c.tool.problem ?? null, label: 'Check again', action: { kind: 'toolchain.check' } });
         if (c.tool.tone !== 'broken') continue;
-        // NOT INSTALLED IS NOT BROKEN (Tynn #1066, the fresh-Windows shots): "Repair" on a CLI that is not there read as
-        // fixing something. It is offered "Install" — its install plan when there is one, else the vendor's installer
-        // (repairCli installs it); "Repair" stays for an install that is there and does not run.
-        // The health check's own words say which (main/provider-health: "… is not installed: there is no `claude` program"); a
-        // CLI that is there but cannot run ("installed but cannot run") reads no version either, and stays a Repair.
-        if (c.tool.installed === null && /\bis not installed\b|^there is no `/i.test(c.tool.problem ?? '')) {
+        // Not there: "Install", its install plan when there is one, else the vendor's installer (repairCli installs it).
+        if (cliMissing(c.tool)) {
             const plan = tc.installs?.[c.tool.tool];
             out.push({ key: c.key, card: c.key, title: `${c.title} isn't installed`, why: c.tool.problem ?? null, label: 'Install', action: plan && 'label' in plan ? { kind: 'toolchain.install', tool: c.tool.tool, consent: true } : { kind: 'toolchain.repairCli', tool: c.tool.tool } });
         } else out.push({ key: c.key, card: c.key, title: `${c.title} can't run`, why: c.tool.problem ?? null, label: 'Repair', action: { kind: 'toolchain.repairCli', tool: c.tool.tool } });
