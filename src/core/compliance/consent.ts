@@ -69,7 +69,7 @@ export function consentItem(a: Asked): DeckItem {
             `${a.workspaceName}: not saved yet: ${a.waiting.join(', ')}.`,
             ...(a.told === 'not_known' ? ['Genie knows a repo is private when GitHub says so on your GitHub sign-in.'] : []),
             ...(a.line === null ? [] : [`Add to .gitignore: Genie adds ${a.line} and saves; git leaves it out.`]),
-            ...(a.tracked ? ['Take out of git: git has these files already. They stay on this machine, and git drops them with the next commit, for everybody who pulls it. Earlier commits still have them.'] : []),
+            ...(a.tracked ? ['Take out of git: git has these files already. They stay on this machine. After the next commit, pulling it deletes them from other people\'s copies. Earlier commits still have them.'] : []),
             ...(a.line === null && !a.tracked ? ['Git already has these files, or does not answer here, so a line in .gitignore would not keep them out.'] : []),
             'Write anyway: Genie saves it where git will commit it, and remembers that for this workspace.',
         ].join(' '),
