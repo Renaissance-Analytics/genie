@@ -98,6 +98,42 @@ describe('rules, one by one', () => {
     });
 });
 
+describe('a rules file Codex would not load stops every turn, so Genie never writes one', () => {
+    const rest = rule(['npm'], 'allow') + rule(['rm'], 'forbidden');
+    it.each([['a decision Codex does not know', rule(['a'], 'maybe')], ['no pattern', 'prefix_rule(decision="allow")\n'], ['an empty one', rule([], 'allow')], ['an empty choice', 'prefix_rule(pattern=["a", []])\n'], ['a choice in a choice', 'prefix_rule(pattern=["a", [["b"]]])\n'], ['a text for a pattern', 'prefix_rule(pattern="a")\n'],
+        ['a protocol it does not know', 'network_rule(host="example.invalid", protocol="gopher", decision="allow")\n'], ['every host', 'network_rule(host="*", protocol="https", decision="allow")\n'], ['a program by a relative path', 'host_executable(name="git", paths=["git"])\n']])('%s: the file stays, and no allow rule follows', (_, bad) => {
+        expect(codexRulesOf([bad, rest])).toMatchObject({ text: rule(['rm'], 'forbidden'), unread: 1, heldAllow: 1 });
+    });
+    it('a blank reason is left out', () => {
+        expect(codexRulesOf(['prefix_rule(pattern=["a"], decision="prompt", justification=" ")\n']).text).toBe(rule(['a'], 'prompt'));
+    });
+    it('main\'s rules break later: what stopped something here goes on doing so, nothing is allowed, and the looser settings go', () => {
+        config('approval_policy = "never"\n');
+        put(join(main, 'rules', 'default.rules'), rest);
+        apply();
+        expect([read(RULES_FILE), at('approval_policy')]).toEqual([rest, 'never']);
+        put(join(main, 'rules', 'default.rules'), 'prefix_rule(pattern=[');
+        apply(); apply();
+        expect([read(RULES_FILE), at('approval_policy')]).toEqual([rule(['rm'], 'forbidden'), undefined]);
+        put(join(main, 'rules', 'default.rules'), rule(['npm'], 'allow'));
+        apply();
+        expect([read(RULES_FILE), at('approval_policy')]).toEqual([rule(['npm'], 'allow'), 'never']);
+    });
+});
+
+describe('a setting Genie does not know is left out and said', () => {
+    it('Codex would not start with an approval value it does not know', () => {
+        config('approval_policy = "probe"\nsandbox_mode = "other"\nmodel = "local"\nmodel_provider = "p"\n');
+        apply();
+        expect([at('approval_policy'), at('sandbox_mode'), at('model')]).toEqual([undefined, undefined, undefined]);
+        const words = 'The default model of your own model provider, an approval setting Genie does not know and a sandbox setting Genie does not know stayed with Main';
+        expect(host().s.view('codex')!.missing).toBe(`${words}, so your other accounts run without them.`);
+        expect(host().s.view('codex')!.left!.words).toBe(`${words}, so agents on Studio run without them.`);
+        config('default_permissions = "mine"\napproval_policy = { granular = {} }\n');
+        expect(host().s.view('codex')!.missing).toBe('Your permission profile stayed with Main, so your other accounts run without it.');
+    });
+});
+
 describe('no key, variable, hook or personal MCP server of the main account reaches another, and nothing is written in the main one', () => {
     const planted = `model = "gpt-6.1-sol"\nmodel_reasoning_effort = "high"\napproval_policy = "on-request"\nsandbox_mode = "workspace-write"\nnotify = ["say", "${SECRET}1"]\nexperimental_bearer_token = "${SECRET}2"\nsomething_new = "${SECRET}3"
 [sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = ["/tmp/shared"]\nother = "${SECRET}4"
@@ -348,10 +384,10 @@ describe('the choice, and what stayed behind', () => {
         config(`notify = ["x"]\n[mcp_servers.a]\ncommand = "x"\n[mcp_servers.b]\ncommand = "x"\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ncommand = "x"\n${on('p@m')}`);
         put(join(plugin('p@m'), '.mcp.json'), '{'); put(join(main, 'AGENTS.md'), `API_KEY=${SECRET}`);
         const { s } = host(), view = s.view('codex')!;
-        expect(view.left!.words).toBe('1 hook, the notify command, 2 MCP servers, the instructions that may hold a key and 1 plugin Genie could not check for keys stayed with Main, so agents on Studio run without them.');
+        expect(view.left!.words).toBe('1 hook, the notify command, 2 MCP servers, the instructions that may hold a key and 1 plugin Genie could not check for keys stayed with Main, so agents on Studio run without them. Hooks are off there, a project\'s too.');
         expect(view.missing).toBe('The instructions that may hold a key and 1 plugin Genie could not check for keys stayed with Main, so your other accounts run without them.');
         put(join(main, 'rules', 'x.rules'), 'def f(): pass\n');
-        expect(host().s.view('codex')!.missing).toContain('1 rules file Genie cannot read stayed with Main: nothing on your other accounts stops what it stops.');
+        expect(host().s.view('codex')!.missing).toContain('1 rules file Genie cannot read stayed with Main: what it stops may run on your other accounts.');
     });
     it('a plugin\'s MCP server turned on is on in the account at once, and only that one is kept', async () => {
         config(on('p@m')); plugin('p@m', { mcp: { a: { command: 'x' }, b: { command: 'x' } } });
@@ -371,6 +407,10 @@ describe('the choice, and what stayed behind', () => {
     });
 });
 
+it('the folder of the account switched to is ready with the switch, not only when an agent starts there', () => {
+    expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/const announceSwitch = [^\n]*\n(?:.*\n){0,3}?\s*settingsFollow\.prepare\(account\);/);
+});
+
 describe('in Settings', () => {
     const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     let place: HTMLDivElement, tree: Root;
@@ -383,6 +423,7 @@ describe('in Settings', () => {
         act(() => tree.render(<AccountsSettings snapshot={{ providers: [view], offers: [] }} offerWindows="both" onSetOfferWindows={() => {}} onAct={onAct} now={0} />));
         const block = place.querySelector('[data-account-settings-follow="codex"]')!;
         expect(block.textContent).toContain('Your hooks, the notify command, environment variables and your own MCP servers stay with Main.');
+        expect(block.textContent).toContain('Hooks are off on your other accounts, a project\'s and a plugin\'s too, and');
         expect(block.textContent).toContain('a plugin\'s MCP server is off there until you turn it on.');
         const row = block.querySelector('[data-follow-server="pack@m/notes"]')!;
         expect([row.textContent, row.getAttribute('data-on')]).toEqual(['notes from pack', 'false']);
