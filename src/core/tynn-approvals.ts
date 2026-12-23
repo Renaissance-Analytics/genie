@@ -35,6 +35,30 @@ export interface TynnApproval {
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 const list = (v: unknown): string => (Array.isArray(v) ? v.map(text).filter((s) => s !== '').join(', ') : '');
 
+/**
+ * AN APPROVE THE PERSON PRESSED, kept on disk from before it is sent until its agent runs (Tynn #1196). It is what Tynn needs
+ * to be asked again, and nothing secret: no key (Tynn's answer has none; the agent's first start mints it into the keychain),
+ * no sign-in, none of the agent's instructions. `person`: the Tynn user who pressed it, since only they may ask again.
+ */
+export interface KeptApprove {
+    readonly id: string;
+    readonly digest: string;
+    readonly projectId: string;
+    readonly name: string;
+    readonly person: string;
+    readonly at: number;
+}
+
+/** The kept file, read: a row with a piece missing is not one, and nothing else in a row is carried on. */
+export function readKeptApproves(raw: unknown): KeptApprove[] {
+    if (!Array.isArray(raw)) return [];
+    return raw.flatMap((row: Record<string, unknown> | null): KeptApprove[] => {
+        const [id, digest, projectId, name, person] = [text(row?.id), text(row?.digest), text(row?.projectId), text(row?.name), text(row?.person)];
+        const at = row?.at;
+        return [id, digest, projectId, name, person].includes('') || typeof at !== 'number' ? [] : [{ id, digest, projectId, name, person, at }];
+    });
+}
+
 /** Tynn's list, read: requests for a new agent only. A row of another kind, or one with a piece missing, is not shown. */
 export function readTynnApprovals(body: unknown): TynnApproval[] {
     const rows = (body as { approvals?: unknown } | null)?.approvals;
@@ -52,11 +76,17 @@ export function readTynnApprovals(body: unknown): TynnApproval[] {
             { text: text(r?.note) },
             { label: `${by ?? 'The agent'} says`, text: text(r?.reason) },
         ];
-        return [{ id, projectId, digest, name, role, by, at: Number.isNaN(at) ? 0 : at, lines: [...lines.filter((l) => l.text !== ''), { text: 'Approving creates it, and Genie starts it with its own key; there is nothing to copy.' }] }];
+        return [{ id, projectId, digest, name, role, by, at: Number.isNaN(at) ? 0 : at, lines: lines.filter((l) => l.text !== '') }];
     });
 }
 
-export interface TynnApprovalPlace { readonly workspaceId: string; readonly agentId: string | null }
+/** `exists`: an agent of the name it asks for is already in that workspace. */
+export interface TynnApprovalPlace { readonly workspaceId: string; readonly agentId: string | null; readonly exists: boolean }
+
+/** What Approve does, before it is pressed: with an agent of that name here, that one runs, not the one described (Tynn #1196). */
+const outcome = (name: string, exists: boolean): DeckLine => ({ text: exists
+    ? `An agent named ${name} is already here. Approving uses that one, with the instructions it has now. No new agent is made.`
+    : 'Approving creates it, and Genie starts it with its own key; there is nothing to copy.' });
 
 /** `why`: why an earlier answer did not reach Tynn. `n`: counts those, so the toast's buttons are live again. */
 export function tynnApprovalItem(a: TynnApproval, place: TynnApprovalPlace, why: string | null, n: number): DeckItem {
@@ -67,7 +97,7 @@ export function tynnApprovalItem(a: TynnApproval, place: TynnApprovalPlace, why:
         agentName: a.by ?? 'Tynn',
         workspaceId: place.workspaceId,
         title: `${a.by ?? 'An agent'} asks for a new agent: ${a.name} (${a.role})`,
-        lines: a.lines,
+        lines: place.exists ? [outcome(a.name, true), ...a.lines] : [...a.lines, outcome(a.name, false)],
         blocking: true,
         priority: 'high',
         at: a.at,

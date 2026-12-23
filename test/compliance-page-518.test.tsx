@@ -50,7 +50,7 @@ const file = () => join(folder, '.ai', 'compliance', 'profile.json');
 const put = async (text: string) => { await mkdir(join(folder, '.ai', 'compliance'), { recursive: true }); await writeFile(file(), text); };
 const answered = (answers: Record<string, 'yes' | 'no'>, by = 'person') => JSON.stringify({ version: 1, answers: Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, { answer, by, on: '2026-12-20' }])) });
 const saved = async (id: string) => (JSON.parse(await readFile(file(), 'utf8')) as { answers: Record<string, { answer: string; by: string }> }).answers[id];
-const real = () => new ComplianceHost({ folderOf: (id) => (id === 'shop' ? folder : id === 'other' ? join(dir, 'other') : null), today: () => today, files: new ComplianceFiles({ gitIgnored: async () => git }) });
+const real = () => new ComplianceHost({ folderOf: (id) => (id === 'shop' ? folder : id === 'other' ? join(dir, 'other') : null), today: () => today, files: new ComplianceFiles({ gitIgnored: async () => git, tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) }) });
 const bridgeTo = (host = real()): ComplianceBridge => ({ scope: (id) => host.scope(id), record: (id, what) => host.record(id, what), answer: (id, given) => host.answer(id, given, 'person') });
 
 beforeEach(async () => {
@@ -288,8 +288,8 @@ describe('a save that does not go through', () => {
         await click(at('[data-compliance-next] [data-answer="yes"]'));
         await until('the hold', () => at('[data-compliance-unsaved]') !== null);
         const hold = () => at('[data-compliance-unsaved]');
-        expect(hold()!.getAttribute('data-compliance-unsaved')).toBe('git_would_commit_it');
-        expect(hold()!.textContent).toMatch(/\.gitignore/);
+        expect(hold()!.getAttribute('data-compliance-unsaved')).toBe('public');
+        expect(hold()!.textContent).toContain('This repo is public.');
         // Which answer, and that nothing on the page took it as given.
         expect(hold()!.textContent).toContain(FIRST.ask);
         expect(asking()).toBe(FIRST.id);

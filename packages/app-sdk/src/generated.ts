@@ -17,7 +17,7 @@ export interface GenieElements {
         refresh?: boolean;
         action?: 'list' | 'handled';
         ref?: string;
-        outcome?: 'dismissed' | 'fixed' | 'handled';
+        outcome?: 'dismissed' | 'fixed' | 'handled' | 'needs-person';
         note?: string;
     };
     knowledge: {

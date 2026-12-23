@@ -318,3 +318,21 @@ describe('what an older Genie sealed moves to the keychain', () => {
         expect(await githubSealedSources({ file, cipher })).toEqual([]);
     });
 });
+
+describe('whether a repository is private (Tynn #511)', () => {
+    it('is GitHub\'s word on the sign-in there is; signed out, not visible or no answer is null, never a guess', async () => {
+        writeFileSync(file, record());
+        const gh = fakeGithub(), base = gh.fetch;
+        const says: Record<string, unknown> = { 'ada/one': { private: true }, 'ada/two': { private: false }, 'ada/odd': { private: 'yes' } };
+        gh.fetch = (async (url, init) => {
+            const name = /^https:\/\/api\.github\.com\/repos\/(.+)$/.exec(url)?.[1];
+            if (name === 'ada/down') throw new Error('offline');
+            return name !== undefined && name in says ? { ok: true, status: 200, text: async () => JSON.stringify(says[name]) } as never : base(url, init);
+        }) as GithubAccountPorts['fetch'];
+        const account = await GithubAccount.open(portsWith(keychain({ 'github/access': TOKEN }), gh));
+        const asked = async (a: GithubAccount) => Promise.all(['one', 'two', 'odd', 'none', 'down'].map((r) => a.repoIsPrivate('ada', r)));
+        expect(await asked(account)).toEqual([true, false, null, null, null]);
+        await rm(file);
+        expect(await asked(await GithubAccount.open(portsWith(keychain(), gh)))).toEqual([null, null, null, null, null]);
+    });
+});

@@ -8,6 +8,7 @@ import { ATTACH_DECK_PREFIX } from './attach-report.js';
 import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
 import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
+import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
 import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
@@ -59,6 +60,8 @@ export type DeckCommand =
     /** A security alert (core/security-notices.ts, Tynn #1118): Open on GitHub opens its page and keeps it; Dismiss puts it away. */
     | { kind: 'open-security-alert'; id: string; url: string }
     | { kind: 'dismiss-security-alert'; id: string }
+    /** Compliance files git would commit (core/compliance/consent.ts, Tynn #511): the person's answer, which the door acts on. */
+    | { kind: 'answer-compliance'; id: string; optionId: string }
     /** Something a host could not restore on a rebuilt machine (core/attach-report.ts, Tynn #419): its action, or Dismiss. */
     | { kind: 'attach'; id: string; optionId: string }
     /** A turn Genie ended as stalled (core/hung-call.ts, Tynn #855): Stop the agent, Restart it, or put the item away. */
@@ -214,6 +217,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
                 if (optionId === COPY_DETAIL_OPTION) return refuse('the block is copied in the window that shows it; nothing was answered');
             }
             if (item.id.startsWith(LIMIT_NOTICE_DECK_PREFIX)) return { kind: 'dismiss-limit-alert', id: item.id };
+            if (item.id.startsWith(COMPLIANCE_DECK_PREFIX)) return { kind: 'answer-compliance', id: item.id, optionId };
             if (item.id.startsWith(ATTACH_DECK_PREFIX)) return { kind: 'attach', id: item.id, optionId };
             if (item.id.startsWith(STALLED_DECK_PREFIX)) {
                 const agentId = item.id.slice(STALLED_DECK_PREFIX.length);

@@ -52,6 +52,14 @@ export const ACTIVITY_LOG_METHODS = ['activityLog.list', 'activityLog.see', 'act
 export type ActivityLogMethod = (typeof ACTIVITY_LOG_METHODS)[number];
 
 /**
+ * THE COUNCILS PAGE (Tynn #867): what the host's councils are, one of their proposals, and the owner's decisions. The reads
+ * are for the owner's clients and a guest of the whole host; a guest of one workspace is refused all three, since a council
+ * holds what agents of other workspaces said. `act` is the owner's alone, and main/council-page.ts checks it again.
+ */
+export const COUNCILS_METHODS = ['councils.overview', 'councils.proposal', 'councils.act'] as const;
+export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
+
+/**
  * COMPLIANCE (Tynn #510): what concerns one workspace, one record of it, and answering its questions. The host reads and
  * writes the workspace's own profile (main/compliance-protocol.ts).
  */
@@ -252,6 +260,7 @@ export const REMOTE_METHODS = [
     ...GAPP_METHODS,
     ...ACCOUNTS_METHODS,
     ...ACTIVITY_LOG_METHODS,
+    ...COUNCILS_METHODS,
     ...COMPLIANCE_METHODS,
 ] as const;
 export type RemoteMethod = (typeof REMOTE_METHODS)[number];
@@ -308,10 +317,15 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     // its browser sessions, site panels, cookie bridge and GApp windows (Tynn #1046, 2g-4d-D1).
     frontdoor: 'local-frontdoor',
     // That genie-host's activity log changed (Tynn #1139): every window of this machine reads it again.
-    activityLog: 'local-activity-log' } as const;
+    activityLog: 'local-activity-log',
+    // That something of the councils changed (Tynn #867): every window of this machine reads them again.
+    councils: 'local-councils' } as const;
 
 /** That genie-host's activity log changed (Tynn #1139), to another machine's window: it reads it again. A signal, no rows. */
 export const ACTIVITY_LOG_EVENT = 'activity-log';
+
+/** That something of the councils changed (Tynn #867), to another machine's window or a phone: it reads them again. A signal, no rows. */
+export const COUNCILS_EVENT = 'councils';
 
 /** What another window on an agent is typing (Tynn #730), to a remote connection; this machine's windows hear LOCAL_EVENTS.typing. */
 export const TYPING_EVENT = 'agent-typing';
@@ -519,6 +533,9 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'accounts.act': 'write',
     'accounts.dismissOffer': 'write',
     // The activity history (Tynn #1139): reading it and marking what this person saw are reads; the probe is local.
+    'councils.overview': 'read',
+    'councils.proposal': 'read',
+    'councils.act': 'write',
     'activityLog.list': 'read',
     'activityLog.see': 'read',
     'activityLog.probe': 'local',

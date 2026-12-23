@@ -101,8 +101,16 @@ describe('the Rules add no wire method: the page and its writes ride the tab\'s 
         expect(RULE_WRITES.map((w) => w.action).every((a) => Object.hasOwn(RULES_API, a))).toBe(true);
     });
 
-    it('no wire method is about rules or proposals; the page doors are on the wire', () => {
-        expect(REMOTE_METHODS.filter((m) => /rule|proposal/i.test(m))).toEqual([]);
+    // Tynn's rules and rule proposals. A council's proposal (Tynn #867) is another thing: the owner's agents' own, read from
+    // this host and never from Tynn. That one method is named; any other, a second one of the councils too, is refused.
+    const OF_A_COUNCIL = 'councils.proposal';
+    const aboutRules = (methods: readonly string[]) => methods.filter((m) => /rule|proposal/i.test(m) && m !== OF_A_COUNCIL);
+
+    it('no wire method is about Tynn’s rules or their proposals; the page doors are on the wire', () => {
+        expect(aboutRules(REMOTE_METHODS)).toEqual([]);
+        expect(REMOTE_METHODS).toContain(OF_A_COUNCIL);
+        const others = ['rules.list', 'tynn.proposal', 'workspaces.ruleProposals', 'councils.proposals', 'councils.rules'];
+        expect(aboutRules([...others, OF_A_COUNCIL])).toEqual(others);
         expect(REMOTE_METHODS).toEqual(expect.arrayContaining(['workspaces.tynnPage', 'workspaces.tynnPageAction']));
     });
 });

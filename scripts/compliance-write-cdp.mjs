@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+/**
+ * COMPLIANCE FILES GIT WOULD COMMIT WAIT FOR A PERSON (Tynn #511), in the real app on a TEST MACHINE, never a desktop.
+ *
+ *   npm ci && node node_modules/electron/install.js && npm run build
+ *   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-write-cdp.mjs [out-dir]
+ *
+ * The app, its genie-host, the OS keyring and git are real, on a home of their own. GitHub is a small fake over real TLS that
+ * says which repo is public, on a test sign-in. The writes are answers about a workspace, sent on the window's own
+ * connection as a page would send them. One picture a state:
+ *   1 a public repo: the warning waits      2 Add to .gitignore: saved, git leaves it out, nothing waits
+ *   3 not known to be public or private     4 Write anyway: saved, and the next write asks nobody
+ *   5 git already has the file: no line is offered                6 the warning in a narrow window
+ *
+ * Prints a PASS/FAIL line per check, then `### compliance-write=PASS|FAIL`; exits non-zero on FAIL.
+ */
+import { callFunction } from './cdp-call.mjs';
+import { mainWindow } from './cdp-main-window.mjs';
+import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import { createRequire } from 'node:module';
+import { connect as netConnect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+process.env.GENIE_PAGE_PROBE ??= '1';
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and writes a keychain entry; it runs only on CI or a test machine'); process.exit(2); }
+if (process.platform === 'win32') { console.error('refused: Linux test VMs only (the keychain is a throwaway Secret Service)'); process.exit(2); }
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'compliance-write'));
+const PORT = Number(process.env.COMPLIANCE_WRITE_CDP_PORT ?? 9497);
+const WIDTH = 1440;
+const HEIGHT = 900;
+const TOKEN = 'ghu_testtoken00000000000000000000000000';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
+const require = createRequire(import.meta.url);
+mkdirSync(OUT, { recursive: true });
+const failures = [];
+const check = (ok, name, detail = '') => { console.log(`### compliance-write ${name}=${ok ? 'PASS' : 'FAIL'}${detail ? `  ${detail}` : ''}`); if (!ok) failures.push(name); };
+
+
+// ── A HOME OF ITS OWN, three workspaces that are git repositories ──
+const root = mkdtempSync(join(tmpdir(), 'compliance-write-'));
+const home = join(root, 'home');
+const data = join(root, 'user-data');
+const genieHome = join(home, '.genie');
+const runtime = join(genieHome, 'runtime');
+const temp = join(root, 'tmp');
+for (const d of [runtime, data, temp]) mkdirSync(d, { recursive: true });
+const git = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`); return r.stdout; };
+const PROFILE = join('.ai', 'compliance', 'profile.json');
+const folders = Object.fromEntries(['storefront', 'notes', 'ledger'].map((name) => {
+    const at = join(root, name);
+    mkdirSync(at);
+    writeFileSync(join(at, 'project.json'), `${JSON.stringify({ name, repos: [{ name, slug: 'host', path: '.' }] }, null, 2)}\n`);
+    git(at, 'init');
+    git(at, 'remote', 'add', 'origin', `https://github.com/example/${name}.git`);
+    return [name, at];
+}));
+mkdirSync(join(folders.ledger, '.ai', 'compliance'), { recursive: true });
+writeFileSync(join(folders.ledger, PROFILE), '{"version":1,"answers":{}}\n');
+git(folders.ledger, 'add', '.ai');
+writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(Object.entries(folders).map(([id, path]) => ({ id, path })), null, 2));
+writeFileSync(join(runtime, 'agents.json'), '[]');
+writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
+seedWhatsNewSeen(genieHome);
+writeFileSync(join(genieHome, 'github.json'), JSON.stringify({ version: 1, state: 'signed-in', login: 'example', name: null, source: 'sign-in' }), { mode: 0o600 });
+
+// ── THE FAKE GITHUB: two public repos; of `notes` it says what GitHub says of a repo this sign-in does not see ──
+const asked = [];
+function githubAnswers(req, res) {
+    const path = (req.url ?? '/').split('?')[0];
+    const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
+    if (req.headers.authorization !== `Bearer ${TOKEN}`) return reply(401, { message: 'Bad credentials' });
+    if (path === '/user') return reply(200, { login: 'example', name: null });
+    if (path === '/user/installations') return reply(200, { total_count: 0, installations: [] });
+    if (path.startsWith('/repos/')) asked.push(path);
+    if (path === '/repos/example/storefront' || path === '/repos/example/ledger') return reply(200, { private: false });
+    return reply(404, { message: 'Not Found' });
+}
+
+class Cdp {
+    #socket; #next = 1; #pending = new Map();
+    static async connect(url) {
+        const cdp = new Cdp();
+        cdp.#socket = new WebSocket(url);
+        cdp.#socket.addEventListener('message', (event) => {
+            const frame = JSON.parse(event.data);
+            const done = cdp.#pending.get(frame.id);
+            if (typeof done === 'function') { cdp.#pending.delete(frame.id); done(frame); }
+        });
+        await new Promise((ok, no) => { cdp.#socket.addEventListener('open', ok, { once: true }); cdp.#socket.addEventListener('error', () => no(new Error('CDP socket error')), { once: true }); });
+        return cdp;
+    }
+    send(method, params = {}, ms = 15_000) {
+        const id = this.#next++;
+        return new Promise((ok, no) => {
+            const timer = setTimeout(() => { this.#pending.delete(id); no(new Error(`no answer to ${method} within ${ms} ms`)); }, ms);
+            this.#pending.set(id, (frame) => { clearTimeout(timer); ok(frame); });
+            this.#socket.send(JSON.stringify({ id, method, params }));
+        });
+    }
+    /** Fixed code text, or a function run in the page with its values as CDP arguments (scripts/cdp-call.mjs), never spliced in. */
+    async evaluate(expression, ...args) {
+        const frame = typeof expression === 'function'
+            ? await callFunction((method, params) => this.send(method, params, 30_000), expression, args)
+            : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+        if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
+        if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
+        return frame.result?.result?.value;
+    }
+    close() { try { this.#socket.close(); } catch { /* gone */ } }
+}
+
+let app = null;
+let cdp = null;
+const servers = [];
+const ev = (expression, ...args) => cdp.evaluate(expression, ...args);
+async function until(label, read, ms = 60_000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        try { const v = await read(); if (v) return v; } catch { /* no document yet */ }
+        await sleep(300);
+    }
+    say(`NOTE timed out waiting for ${label}`);
+    return null;
+}
+const waitFor = (label, expression, ms) => until(label, () => ev(expression), ms);
+async function shot(name) {
+    await sleep(900);
+    const r = await cdp.send('Page.captureScreenshot', { format: 'png' }, 30_000);
+    if (!r.result?.data) throw new Error(`${name}: no image came back`);
+    writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
+    say(`shot ${name}.png`);
+}
+const processes = () => (spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** The window, everything under it, and its genie-host (detached by design): ended and checked gone. */
+async function endApp() {
+    cdp?.close();
+    cdp = null;
+    let hostPid = null;
+    try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+    const ours = () => processes().filter((p) => p.args.includes(data) || p.args.includes(genieHome) || p.pid === hostPid).map((p) => p.pid).filter((pid) => pid !== process.pid);
+    for (const pid of ours()) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
+    if (app?.pid) { try { process.kill(-app.pid, 'SIGTERM'); } catch { /* gone */ } }
+    await sleep(2000);
+    for (const pid of ours()) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (app?.pid) { try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (hostPid && alive(hostPid)) { try { process.kill(hostPid, 'SIGKILL'); } catch { /* gone */ } }
+    await sleep(1000);
+    app = null;
+    return ours().length === 0 && !(hostPid && alive(hostPid));
+}
+async function finish() {
+    if (!(await endApp())) check(false, 'z-everything-started-is-ended');
+    for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* gone */ } }
+    if (failures.length > 0) {
+        try { for (const line of readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8').split('\n').slice(-60)) console.log(line.slice(0, 240)); }
+        catch (error) { console.log(`--- no host log: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
+    console.log(`### compliance-write=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
+    process.exit(failures.length === 0 ? 0 : 1);
+}
+setTimeout(() => { check(false, 'the-7-min-cap'); void finish(); }, 7 * 60_000).unref();
+
+let proxyPort = 0;
+let caFile = '';
+async function launch(tag) {
+    const env = {
+        ...process.env,
+        HOME: home, GENIE_HOME: genieHome,
+        XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
+        TMPDIR: temp, GENIE_PAGE_PROBE: '1',
+        HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`, SSL_CERT_FILE: caFile,
+        PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
+    };
+    for (const name of ['https_proxy', 'NO_PROXY', 'no_proxy', 'HTTP_PROXY', 'http_proxy']) delete env[name];
+    const logFd = openSync(join(OUT, `electron-${tag}.log`), 'a');
+    app = spawn(require('electron'), ['.', '--no-sandbox', '--password-store=basic', `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: true });
+    const page = await (async () => { const end = Date.now() + 90_000; while (Date.now() < end) { try { const p = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
+    if (!page) throw new Error(`${tag}: the window never appeared on its debugger port`);
+    cdp = await Cdp.connect(page.webSocketDebuggerUrl);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+    await waitForPageProbe(cdp);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    if (await waitFor("the What's new window (if it shows)", `Boolean(document.querySelector('[data-action="whats-new-close"]'))`, 5_000)) await closeWhatsNew(ev);
+}
+
+const card = () => ev(() => {
+    const t = [...document.querySelectorAll('[data-notice-toast^="genie:compliance:"]')];
+    if (t.length !== 1) return t.length === 0 ? null : { many: t.length };
+    const r = t[0].getBoundingClientRect();
+    return { id: t[0].dataset.noticeToast, text: t[0].textContent, cls: t[0].dataset.noticeClass, buttons: [...t[0].querySelectorAll('button')].map((b) => b.textContent.trim()).filter(Boolean), box: { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) } };
+});
+const shown = (words) => until(`the card that says "${words}"`, async () => { const c = await card(); return c?.text?.includes(words) ? c : null; }, 30_000);
+const gone = () => until('the card to leave', async () => (await card()) === null, 30_000);
+/** A real press on the card's own button. */
+const press = (label) => ev((want) => { const b = [...document.querySelectorAll('[data-notice-toast^="genie:compliance:"] button')].find((x) => x.textContent.trim() === want); if (!b) return false; b.click(); return true; }, label);
+/** A call on the window's own connection to its host. */
+const call = (method, ...args) => ev(async (name, given) => {
+    const port = window.genieLocalProtocol;
+    const wire = window.__complianceWire ??= (() => {
+        const w = { handle: null, next: 9_000_000, answers: new Map() };
+        port.onFrame((action, handle, text) => { if (action !== 'frame') return; w.handle = handle; const m = JSON.parse(text); if (m.kind === 'result') w.answers.get(m.id)?.(m); });
+        return w;
+    })();
+    if (wire.handle === null) await window.genieTest.snapshot();
+    for (let i = 0; i < 100 && wire.handle === null; i++) await new Promise((r) => setTimeout(r, 50));
+    if (wire.handle === null) throw new Error('the window has no connection to its host');
+    const id = ++wire.next;
+    return await new Promise((done, no) => {
+        const timer = setTimeout(() => no(new Error(`no answer to ${name}`)), 20_000);
+        wire.answers.set(id, (m) => { clearTimeout(timer); wire.answers.delete(id); done(m); });
+        port.send('frame', wire.handle, JSON.stringify({ kind: 'call', id, method: name, args: given }));
+    });
+}, method, args);
+const answer = async (workspace, given) => (await call('compliance.answer', workspace, given)).value;
+const saved = (workspace) => { try { return JSON.parse(readFileSync(join(folders[workspace], PROFILE), 'utf8')).answers; } catch { return null; } };
+
+try {
+    // A CA and a leaf for GitHub's API, by Genie's own builder.
+    const out = join(root, 'x509.mjs');
+    require('esbuild').buildSync({ entryPoints: [join(ROOT, 'src/main/x509.ts')], bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'silent' });
+    const { issueCa, issueLeaf } = await import(pathToFileURL(out).href);
+    const notBefore = new Date(Date.now() - 86_400_000);
+    const notAfter = new Date(Date.now() + 30 * 86_400_000);
+    const ca = issueCa({ commonName: 'Compliance Write Test CA', organization: 'Genie Test', notBefore, notAfter });
+    const leaf = issueLeaf(ca, ['api.github.com'], notBefore, notAfter);
+    caFile = join(root, 'ca.crt');
+    writeFileSync(caFile, ca.certPem);
+    const fake = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, githubAnswers);
+    servers.push(fake);
+    await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+    const fakePort = fake.address().port;
+    const proxy = createHttpServer();
+    servers.push(proxy);
+    proxy.on('connect', (req, client, head) => {
+        if (req.url !== 'api.github.com:443') { client.end('HTTP/1.1 502 Only GitHub Here\r\n\r\n'); return; }
+        const up = netConnect(fakePort, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
+        up.on('error', () => client.destroy());
+        client.on('error', () => up.destroy());
+    });
+    await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+    proxyPort = proxy.address().port;
+
+    const { AsyncEntry } = require('@napi-rs/keyring');
+    await new AsyncEntry('Genie', 'github/access', { linux: { store: 'secret-service' } }).setPassword(TOKEN);
+
+    say('launching');
+    await launch('a');
+    await ev(`window.location.hash = '#genie://dashboard'; true`);
+
+    const signedIn = await waitFor('the GitHub sign-in to be read', "window.genieTest.features.snapshot().then((d) => JSON.stringify(d?.integrations?.github ?? null).includes('signed-in'))");
+    check(signedIn === true, '0-the-host-is-signed-in-to-github');
+
+    // 1. A PUBLIC REPO: held, with the warning.
+    const first = await until('the host to answer for compliance', async () => { const r = await answer('storefront', { 'Q-CARD-DATA': 'no' }); return r && (r.ok || r.held) ? r : null; });
+    check(first?.ok === false && first.held === 'public' && asked.includes('/repos/example/storefront'), '1a-github-says-public-and-the-write-is-held', JSON.stringify(first));
+    const warned = await shown('This repo is public. A gap review committed here publishes its weak spots.');
+    check(warned?.cls === 'action' && warned.text.includes('storefront') && ['Add to .gitignore', 'Write anyway', 'Don’t save'].every((b) => warned.buttons.includes(b)), '1b-one-card-says-the-warning-names-the-workspace-and-has-the-three-answers', JSON.stringify(warned));
+    check(!existsSync(join(folders.storefront, '.ai')), '1c-nothing-is-written');
+    await shot('1-public-repo-the-warning-waits');
+
+    // 6. THE SAME CARD, NARROW.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 760, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(800);
+    const box = (await card())?.box ?? null;
+    check(box !== null && box.left >= 0 && box.right <= 760 && box.top >= 0 && box.bottom <= 900, '6-the-whole-card-fits-a-narrow-window', JSON.stringify(box));
+    await shot('6-narrow-window');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+
+    // 2. ADD TO .GITIGNORE.
+    check(await press('Add to .gitignore'), '2a-the-button-was-pressed');
+    check((await gone()) === true && saved('storefront')?.['Q-CARD-DATA']?.answer === 'no', '2b-the-answer-is-saved-and-the-card-is-gone', JSON.stringify(saved('storefront')));
+    check(readFileSync(join(folders.storefront, '.gitignore'), 'utf8').split('\n').includes('/.ai/compliance/') && !git(folders.storefront, 'status', '--porcelain', '-uall').includes('.ai/compliance'), '2c-genie-added-the-line-and-git-leaves-it-out');
+    await shot('2-added-to-gitignore-nothing-waits');
+
+    // 3. NOT KNOWN: treated as public, and said so.
+    const unknown = await answer('notes', { 'Q-CARD-DATA': 'no' });
+    const unsure = await shown('Genie cannot tell whether this repo is public.');
+    check(unknown?.held === 'not_known' && unsure?.text.includes('notes'), '3-not-known-is-held-too-and-says-so', JSON.stringify(unsure));
+    await shot('3-not-known-public-or-private');
+
+    // 4. WRITE ANYWAY, and it is remembered.
+    check(await press('Write anyway'), '4a-the-button-was-pressed');
+    check((await gone()) === true && saved('notes')?.['Q-CARD-DATA']?.answer === 'no' && !(existsSync(join(folders.notes, '.gitignore')) && readFileSync(join(folders.notes, '.gitignore'), 'utf8').includes('compliance')), '4b-saved-where-git-will-commit-it');
+    const next = await answer('notes', { 'Q-SOC2-ASKED': 'yes' });
+    await sleep(1_500);
+    check(next?.ok === true && (await card()) === null, '4c-the-next-write-asks-nobody', JSON.stringify(next));
+    await shot('4-written-anyway-nothing-waits');
+
+    // 5. GIT ALREADY HAS THE FILE: a line would not help, so it is not offered.
+    await answer('ledger', { 'Q-CARD-DATA': 'no' });
+    const tracked = await shown('ledger');
+    check(Boolean(tracked) && !tracked.buttons.includes('Add to .gitignore') && tracked.buttons.includes('Write anyway'), '5-a-file-git-has-gets-no-ignore-button', JSON.stringify(tracked));
+    await shot('5-git-already-has-the-file');
+} catch (error) {
+    check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
+}
+await finish();

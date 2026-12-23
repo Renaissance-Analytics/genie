@@ -50,11 +50,11 @@ function session(decide: () => AgentPermissions) {
 }
 
 describe('every Claude agent starts the same way, whatever its setting', () => {
-    it('bypass + both shell tools through the hook, for all, ask, edits and no setting — the command line carries no setting', () => {
+    it('bypass + every tool that can run a command through the hook, for all, ask, edits and no setting — the command line carries no setting', () => {
         const argvs = (['all', 'ask', 'edits', undefined] as const).map((p) => {
             const o = claudeOptionsFor(record(p), '/w/tynn', null);
             expect(o.permissionMode, String(p)).toBe('bypassPermissions');
-            expect(o.permissionPrompts, String(p)).toEqual({ tools: ['Bash', 'PowerShell'] });
+            expect(o.permissionPrompts, String(p)).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
             return claudeArgs(o).join(' ');
         });
         // The same argv for all four: nothing about the setting is fixed when the process starts.

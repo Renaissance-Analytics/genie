@@ -27,7 +27,7 @@ const clocks = (id: ObligationId, who: RegExp, notify: RegExp) => obligation(id)
 describe('what ships', () => {
     it('is the code and these content files, nothing else', () => {
         expect(readdirSync('src/core/compliance', { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).sort()).toEqual([
-            'ask.ts', 'claims.ts', 'content', 'content/controls.ts', 'content/forms.ts', 'content/guides.ts', 'content/index.ts', 'content/obligations.ts', 'content/requirements.ts', 'content/sources.ts', 'forms.ts', 'graph.ts', 'plans.ts', 'profile.ts', 'scope.ts', 'types.ts', 'validate.ts',
+            'ask.ts', 'claims.ts', 'consent.ts', 'content', 'content/NOTICE', 'content/controls.ts', 'content/forms.ts', 'content/guides.ts', 'content/index.ts', 'content/notices.ts', 'content/obligations.ts', 'content/requirements.ts', 'content/sources.ts', 'forms.ts', 'graph.ts', 'plans.ts', 'profile.ts', 'report.ts', 'scope.ts', 'types.ts', 'validate.ts',
         ]);
     });
 

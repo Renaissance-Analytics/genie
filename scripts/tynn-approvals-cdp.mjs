@@ -13,6 +13,8 @@
  *   5 Tynn did not take the answer: it stays and says why        6 the request in a narrow window
  * The sidebar's hand on the workspace (Tynn #1188) is there while a request waits and gone once it is answered from the toast
  * with the Dashboard open: 7 while it waits, 8 after; with two waiting, the hand stays for the second.
+ * An Approve whose answer is lost (Tynn #1196): 9 Genie says it cannot confirm it yet, with Try again; Genie is then ended and
+ * started again, and 10 the agent runs by itself, once. 11 the card when an agent of that name is already here.
  * And the agent's own door to Genie (its MCP server, with its real key) lists no tool that answers one.
  *
  * Prints a PASS/FAIL line per check, then `### tynn-approvals=PASS|FAIL`; exits non-zero on FAIL.
@@ -22,7 +24,7 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { createRequire } from 'node:module';
@@ -81,7 +83,15 @@ const iso = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
 const request = (id, name, role, reason) => ({ id, kind: 'agent', project_id: PROJECT, project_name: 'Sample Project', digest: `digest-${id}`, requested_at: iso(-1), expires_at: iso(7 * 24 * 60),
     agent_request: { name, agent: 'planner', role, reason, description: 'Reviews finished Slices and records what it found.', note: 'It never reviews its own work.',
         can: ['reading the project', 'commenting', 'recording a review'], cannot: ['building Slices', 'accepting work', 'managing releases'] } });
-const tynn = { waiting: [request('ask-1', 'reviewer', 'Reviewer', 'Two Slices are waiting for an independent review.')], agents: [], minted: [], posts: [], down: false };
+const tynn = { waiting: [request('ask-1', 'reviewer', 'Reviewer', 'Two Slices are waiting for an independent review.')], agents: [], minted: [], posts: [], decided: new Map(), down: false };
+/** What Tynn does with an answer: the first one decides, and it says how the request stands. */
+function decideInTynn(row, status) {
+    tynn.waiting = tynn.waiting.filter((r) => r !== row);
+    const agent = status === 'executed' ? { id: `remote-${row.id}`, name: row.agent_request.name, role: 'reviewer', purpose: row.agent_request.description } : null;
+    if (agent && !tynn.agents.some((a) => a.name === agent.name)) tynn.agents.push({ id: agent.id, name: agent.name, external_id: `tynn-request:${row.id}`, status: 'active', tokens: [] });
+    tynn.decided.set(row.id, { digest: row.digest, approval: { id: row.id, status, error: null, agent } });
+    return tynn.decided.get(row.id);
+}
 function tynnAnswers(req, res) {
     let sent = '';
     req.on('data', (chunk) => { sent += chunk; });
@@ -99,13 +109,11 @@ function tynnAnswers(req, res) {
         if (decide) {
             tynn.posts.push({ id: decide[1], verb: decide[2], body });
             if (tynn.down) return reply(503, { message: 'Service Unavailable' });
-            const row = tynn.waiting.find((r) => r.id === decide[1]);
+            // A repeat is answered as it stands (Tynn's ApprovalService), under the digest that was read.
+            const row = tynn.waiting.find((r) => r.id === decide[1]) ?? tynn.decided.get(decide[1]);
             if (!row) return reply(404, { message: 'Not Found' });
             if (body?.digest !== row.digest) return reply(409, { message: 'It changed.' });
-            tynn.waiting = tynn.waiting.filter((r) => r !== row);
-            const agent = { id: `remote-${row.id}`, name: row.agent_request.name, role: 'reviewer', purpose: row.agent_request.description };
-            if (decide[2] === 'approve') tynn.agents.push({ id: agent.id, name: agent.name, external_id: `tynn-request:${row.id}`, status: 'active', tokens: [] });
-            return reply(200, { approval: { id: row.id, status: decide[2] === 'approve' ? 'executed' : 'rejected', error: null, agent: decide[2] === 'approve' ? agent : null } });
+            return reply(200, { approval: (row.approval ? row : decideInTynn(row, decide[2] === 'approve' ? 'executed' : 'rejected')).approval });
         }
         if (path === `/api/v1/projects/${PROJECT}/agents` && req.method === 'GET') return reply(200, { project_id: PROJECT, agents: tynn.agents });
         if (path === `/api/v1/projects/${PROJECT}/agents` && req.method === 'POST') {
@@ -212,7 +220,7 @@ async function finish() {
     console.log(`### tynn-approvals=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
-setTimeout(() => { check(false, 'the-7-min-cap'); void finish(); }, 7 * 60_000).unref();
+setTimeout(() => { check(false, 'the-10-min-cap'); void finish(); }, 10 * 60_000).unref();
 
 let proxyPort = 0;
 let caFile = '';
@@ -359,11 +367,46 @@ try {
     check(Boolean(refused) && live && !(await agents()).some((a) => a.name === 'auditor'), '6-it-stays-says-why-and-can-be-answered-again', String(refused).slice(0, 220));
     await shot('5-tynn-did-not-take-the-answer');
 
-    // 6. A NARROW WINDOW.
+    // 9. THE ANSWER WAS LOST (Tynn #1196): Tynn did approve it, no answer reaches Genie. It is said, with Try again.
+    const keptFile = join(genieHome, 'tynn-approves.json');
+    decideInTynn(tynn.waiting[0], 'executed');
+    const sentBefore = tynn.posts.length;
+    const lost = await until('the notice', async () => { const t = await toast('left_'); return t?.includes('cannot confirm yet that auditor was approved') ? t : null; });
+    check(Boolean(lost) && lost.includes('Try again') && lost.includes('Dismiss') && (await toast('ask-4')) === null, '8a-what-cannot-be-confirmed-is-said-with-try-again', String(lost).slice(0, 260));
+    await shot('9-cannot-confirm-yet');
+    const autoSent = tynn.posts.length;
+    check(await press('left_', 'retry') && Boolean(await until('Try again to ask Tynn', () => tynn.posts.length > autoSent, 10_000)), '8b-try-again-asks-tynn-at-once', `${sentBefore} -> ${autoSent} -> ${tynn.posts.length}`);
+    check(Boolean(await shown('left_')) && !(await agents()).some((a) => a.name === 'auditor'), '8c-still-no-answer-it-is-said-again-and-nothing-was-made');
+    const onDisk = readFileSync(keptFile, 'utf8');
+    const rows = JSON.parse(onDisk);
+    check(rows.length === 1 && Object.keys(rows[0]).sort().join() === 'at,digest,id,name,person,projectId' && !/rpk_|gpk_|Bearer/.test(onDisk) && !onDisk.includes('ab'.repeat(32)) && (statSync(keptFile).mode & 0o777) === 0o600,
+        '8d-the-kept-file-has-the-request-and-no-key', onDisk.slice(0, 300));
+
+    // 10. GENIE QUITS AND STARTS AGAIN, and Tynn answers: the agent runs, with nothing pressed.
+    check(await endApp(), '9a-genie-is-ended');
     tynn.down = false;
-    tynn.waiting = [request('ask-5', 'auditor', 'Reviewer', 'Two Slices are waiting for an independent review.')];
+    check((await launch('b')) === USER.name, '9b-genie-is-back');
+    await ev(`window.location.hash = '#genie://dashboard'; true`);
+    const runs = await until('the approved agent to start with its key', () => records().find((r) => r.servers?.tynn?.enabled && r.servers.tynn.bearer === tynn.minted.find((m) => m.agent === 'auditor')?.token));
+    await until('the kept file to be empty', () => JSON.parse(readFileSync(keptFile, 'utf8')).length === 0, 15_000);
+    const auditors = (await agents()).filter((a) => a.name === 'auditor');
+    check(Boolean(runs) && auditors.length === 1 && tynn.minted.filter((m) => m.agent === 'auditor').length === 1, '9c-after-the-restart-the-agent-runs-once-with-one-key', `${JSON.stringify(auditors)}; mints: ${tynn.minted.map((m) => m.agent).join(',')}`);
+    check((await waitingHere()) === 0 && readFileSync(keptFile, 'utf8').trim() === '[]', '9d-it-is-over-nothing-is-left-to-answer', readFileSync(keptFile, 'utf8').slice(0, 200));
+    await shot('10-started-after-the-restart');
+
+    // 11. AN AGENT OF THAT NAME IS ALREADY HERE: the card says so before Approve.
+    tynn.waiting = [request('ask-7', 'auditor', 'Reviewer', 'Before the release.')];
+    const here = await shown('ask-7') ?? '';
+    check(here.includes('An agent named auditor is already here') && !here.includes('Approving creates it') && here.includes('Approve'), '10a-the-card-says-one-is-already-here', here.slice(0, 260));
+    await shot('11-an-agent-of-that-name-is-here');
+    await press('ask-7', 'approve');
+    await gone('ask-7');
+    await sleep(2_000);
+    check((await agents()).filter((a) => a.name === 'auditor').length === 1 && (await waitingHere()) === 0, '10b-approving-it-makes-no-second-one');
+
+    // 6. A NARROW WINDOW.
+    tynn.waiting = [request('ask-5', 'checker', 'Reviewer', 'Two Slices are waiting for an independent review.')];
     await shown('ask-5');
-    await gone('ask-4');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 760, height: 900, deviceScaleFactor: 1, mobile: false });
     await sleep(800);
     const box = await ev(`(() => { const r = document.querySelector('[data-approval-toast^="tynnreq_ask-5"]')?.getBoundingClientRect(); return r ? { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) } : null; })()`);
