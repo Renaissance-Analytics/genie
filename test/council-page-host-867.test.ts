@@ -7,7 +7,7 @@ import { BLOCKER, MADE, PERSON, caller, councilPageRig, endCouncilRigs } from '.
  */
 afterEach(endCouncilRigs);
 const ONE_ROUND = { workflow: { rounds: 1, round_hours: [72] } };
-const GUEST = caller({ isOwner: false }), READER = caller({ readonly: true });
+const GUEST = caller({ isOwner: false, workspaceId: 'ui' }), VIEWS = caller({ isOwner: false, viewOnly: true }), FULL = caller({ isOwner: false }), READER = caller({ readonly: true });
 
 describe('what is shown', () => {
     it('with no council: none, no file made by looking, and what one can be made of', async () => {
@@ -148,7 +148,7 @@ describe('what is shown', () => {
 });
 
 describe('who may', () => {
-    it.each([['a guest', GUEST, null], ['one who only reads', READER, null], ['nobody signed in', caller(), { kind: 'none' }], ['a sign-in that is not confirmed', caller(), { kind: 'unknown' }], ['another person', caller(), { kind: 'person', id: 'person-2' }]] as const)('%s sees them and changes nothing', async (_who, who, owner) => {
+    it.each([['a guest of one workspace', GUEST, null], ['a guest on View', VIEWS, null], ['one who only reads', READER, null], ['nobody signed in', caller(), { kind: 'none' }], ['a sign-in that is not confirmed', caller(), { kind: 'unknown' }], ['another person', caller(), { kind: 'person', id: 'person-2' }]] as const)('%s sees them and changes nothing', async (_who, who, owner) => {
         const r = await councilPageRig(ONE_ROUND);
         const ref = await r.blocked();
         const actions = [await r.decision('approve', ref), await r.decision('reject', ref), { kind: 'add-member', council: r.council.id, member: 'agent-d' }, { kind: 'remove-member', council: r.council.id, member: 'agent-c' }];
@@ -163,7 +163,16 @@ describe('who may', () => {
         expect(r.store().members(r.council.id).map((m) => m.state)).toEqual(['active', 'active', 'active']);
     });
 
-    it('a guest cannot start a council, and is not told of the agents one could have', async () => {
+    it('a guest with full control decides as the owner does, and sees the votes the owner sees', async () => {
+        const r = await councilPageRig({ ...ONE_ROUND, charter: { ballot_visibility: 'owner_only' } });
+        const ref = await r.blocked();
+        expect(await r.see(ref, FULL)).toEqual(await r.see(ref));
+        expect((await r.page.overview(FULL)).councils[0]!.cannot).toBeNull();
+        expect(await r.act(await r.decision('reject', ref), FULL)).toEqual({ ok: true });
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('rejected');
+    });
+
+    it('a guest without it cannot start a council, and is not told of the agents one could have', async () => {
         const r = await councilPageRig({ empty: true });
         expect(await r.page.overview(GUEST)).toMatchObject({ cannot: expect.any(String), agents: [], projects: [] });
         expect(await r.act({ kind: 'create', council: MADE }, GUEST)).toMatchObject({ ok: false });

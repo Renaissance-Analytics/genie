@@ -74,11 +74,19 @@ describe('a relay connection is what the relay admitted, never more', () => {
         expect(await pilot(OWNER).hello()).toMatchObject({ kind: 'welcome', isOwner: true });
     });
 
-    it('a guest never gains owner rights (control: the owner has them)', async () => {
-        const guest = pilot({ ...GUEST, workspaceId: null });
+    it.each([['of one workspace', {}], ['of the whole host that only reads', { workspaceId: null, readonly: true }]] as const)('a guest %s never gains the host’s rights', async (_who, over) => {
+        const guest = pilot({ ...GUEST, ...over });
         expect(await guest.hello()).toMatchObject({ kind: 'welcome', isOwner: false });
         await guest.call('baton.take');
         expect(await guest.call('workspaces.confirmAdd', {})).toMatchObject({ kind: 'result', ok: false });
+    });
+
+    it('a guest of the whole host with Control changes it as its owner does, and is still no owner', async () => {
+        const guest = pilot({ ...GUEST, workspaceId: null });
+        expect(await guest.hello()).toMatchObject({ kind: 'welcome', isOwner: false });
+        await guest.call('baton.take');
+        expect(await guest.call('workspaces.confirmAdd', {})).toMatchObject({ kind: 'result', ok: true });
+        expect(await guest.call('host.lock')).toMatchObject({ kind: 'result', ok: false });
         const owner = pilot(OWNER);
         await owner.hello();
         await guest.call('baton.release');

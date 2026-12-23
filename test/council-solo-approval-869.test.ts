@@ -110,7 +110,7 @@ describe('an owner approves alone', () => {
         const r = await councilPageRig({ ...GATE, check: p.check });
         const ref = await r.propose();
         const action = await r.decision('approve', ref);
-        for (const who of [caller({ isOwner: false }), caller({ readonly: true })]) expect(await r.act(action, who)).toMatchObject({ ok: false });
+        for (const who of [caller({ isOwner: false, workspaceId: 'ws-b' }), caller({ isOwner: false, viewOnly: true }), caller({ isOwner: false, readonly: true }), caller({ readonly: true })]) expect(await r.act(action, who)).toMatchObject({ ok: false });
         expect(await r.act({ ...action, reason: ['use gh', 'p_', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('') })).toMatchObject({ ok: false, reason: expect.stringContaining('looks like') });
         expect(await r.act({ ...action, shown: { round: 1, digest: 'sha256:x' } })).toMatchObject({ ok: false, reason: expect.stringContaining('has changed') });
         r.world.owner = { kind: 'person', id: 'person-2' };

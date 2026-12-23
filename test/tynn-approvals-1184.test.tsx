@@ -257,14 +257,14 @@ describe('no agent decides one', () => {
         await g.approvals.tick();
         const item = g.approvals.items()[0]!;
         const act = (over: Partial<DeckAnswerPorts>, i: Partial<DeckItem>, optionId: string) => answerDeck({ kind: 'deck.answer', item: i, optionId } as DeckAnswerAction, { ...g.ports, ...over });
-        await expect(act({ tynnApprovals: undefined }, item, 'approve')).rejects.toThrow('only the owner');
+        await expect(act({ tynnApprovals: undefined }, item, 'approve')).rejects.toThrow('only someone with full control');
         await expect(act({}, item, 'allow')).rejects.toThrow('not one of this item');
         await expect(act({}, { ...item, id: 'tynnreq_other' }, 'approve')).rejects.toThrow('no longer waiting');
         await expect(g.approvals.answer(item.id, 'allow', '')).rejects.toThrow('not an answer');
         expect(g.posts()).toEqual([]);
     });
 
-    it('the features door gives it to the owner\'s callers only: a guest and a read-only link are refused, the owner\'s phone decides', async () => {
+    it.each([['the owner’s phone', { profile: 'mobile' }], ['a guest with full control', { isOwner: false }]] as const)('the features door gives it to who has full control only: a one-workspace link, View and a read-only link are refused, %s decides', async (_who, over) => {
         const f = await presentationFixture();
         try {
             const g = genie();
@@ -272,10 +272,12 @@ describe('no agent decides one', () => {
             const item = g.approvals.items()[0]!;
             Object.assign(f.service.ports, { deck: { ...f.service.ports.deck!, deckItems: () => g.approvals.items(), tynnApprovals: g.approvals } });
             const act = (over: object) => f.act({ kind: 'deck.answer', item, optionId: 'approve' }, { ...CALLER_A, ...over });
-            await expect(act({ isOwner: false, origin: 'relay', connectionId: 'g1' })).rejects.toThrow('only the owner');
-            await expect(act({ readonly: true, connectionId: 'g2' })).rejects.toThrow('only the owner');
+            await expect(act({ isOwner: false, workspaceId: 'shared', origin: 'relay', connectionId: 'g1' })).rejects.toThrow('only someone with full control');
+            await expect(act({ readonly: true, connectionId: 'g2' })).rejects.toThrow('only someone with full control');
+            await expect(act({ isOwner: false, readonly: true, origin: 'relay', connectionId: 'g3' })).rejects.toThrow('only someone with full control');
+            await expect(act({ isOwner: false, viewOnly: true, origin: 'relay', connectionId: 'g4' })).rejects.toThrow('only someone with full control');
             expect(g.posts()).toEqual([]);
-            await act({ origin: 'relay', profile: 'mobile', connectionId: 'phone' });
+            await act({ origin: 'relay', connectionId: 'phone', ...over });
             expect(g.posts()).toHaveLength(1);
         } finally { await f.close(); }
     });

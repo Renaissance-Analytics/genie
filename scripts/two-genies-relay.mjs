@@ -14,7 +14,12 @@
  *   const remote = await g.dial(); await g.allow();   the same in two steps: nothing answers for the person at the host
  *   g.state.grant = {...}; g.state.seconds = 5;       what the next grant says, and how long it lasts
  *   g.revoke();                                       the grant is no longer active, and none is given
+ *   tynn: (method, path, body) => [status, answer] or null   what else the stand-in Tynn answers
  *   await g.end();                                    true when everything it started is gone
+ *
+ * ON WINDOWS it runs in the signed-in person's session. One Windows user has one Credential Manager, so each side's entries carry
+ * its own home's name there (`ownNamesInCredentialManager`, written into THIS machine's node_modules), and the stand-in Tynn's
+ * certificate is given to the processes of this run by a file they load first. Neither touches what a site's certificate is judged by.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -29,7 +34,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { appVersion, closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { endOwnRun } from './end-own-tree.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+
+const WIN = process.platform === 'win32';
+const BEGAN = Date.now();
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = resolve(dirname(SELF), '..');
@@ -55,7 +64,7 @@ if (process.argv[2] === '--side') {
     const side = JSON.parse(readFileSync(process.argv[3], 'utf8'));
     const { AsyncEntry } = require('@napi-rs/keyring');
     await new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(side.pairing);
-    const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), ['.', '--no-sandbox', '--password-store=basic', `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
+    const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=gnome-libsecret']), `--genie-browser-debug-port=${side.port + 100}`, `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
     process.exit(await new Promise((r) => { app.on('exit', (code) => r(code ?? 1)); }));
 }
 
@@ -161,13 +170,40 @@ async function startRelay() {
     return { url: `ws://127.0.0.1:${server.address().port}`, hosts, sessions, largest, close: () => { clearInterval(beat); for (const c of server.clients) c.terminate(); server.close(); } };
 }
 
+const KEYRING_MARK = '// two-genies-relay: each home its own names';
+/** Windows only, and only on a test machine: the keyring package of `app` puts the home's own word before every service name. */
+function ownNamesInCredentialManager(app) {
+    const file = join(app, 'node_modules', '@napi-rs', 'keyring', 'index.js'), was = readFileSync(file, 'utf8');
+    if (was.includes(KEYRING_MARK)) return;
+    writeFileSync(file, `${was}
+${KEYRING_MARK}
+;(() => {
+    const home = process.env.GENIE_HOME;
+    if (!home) return;
+    const own = require('node:crypto').createHash('sha256').update(home.toLowerCase().split(String.fromCharCode(92)).join('/')).digest('hex').slice(0, 8);
+    for (const name of ['AsyncEntry', 'Entry']) {
+        const Real = module.exports[name];
+        if (Real) module.exports[name] = new Proxy(Real, { construct: (T, [service, ...rest]) => new T(own + '-' + service, ...rest) });
+    }
+})();
+`);
+}
+/** Loaded first by this run's processes on Windows: Genie reads the machine's roots there, and the stand-in Tynn's is added. */
+const STAND_IN_ROOT = `const tls = require('node:tls'), { readFileSync } = require('node:fs'), { syncBuiltinESMExports } = require('node:module');
+if (process.env.STAND_IN_CA && typeof tls.getCACertificates === 'function') {
+    const real = tls.getCACertificates;
+    tls.getCACertificates = (kind) => (kind === 'system' ? [...real(kind), readFileSync(process.env.STAND_IN_CA, 'utf8')] : real(kind));
+    syncBuiltinESMExports();
+}
+`;
+
 /**
  * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
  * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `agents`: rows for its agents.json (id, name, and more).
  */
-export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, say = console.log }) {
+export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
-    if (process.platform !== 'linux') throw new Error('refused: Linux test machines only (each side has a throwaway Secret Service)');
+    if (!WIN && process.platform !== 'linux') throw new Error('refused: Linux and Windows test machines only');
     process.env.GENIE_PAGE_PROBE ??= '1';
     mkdirSync(out, { recursive: true });
     const root = mkdtempSync(join(tmpdir(), 'two-genies-'));
@@ -213,6 +249,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
             if (person.side === 'viewer' && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant` && state.active) {
                 return reply(201, { token: mint(person, body.pop_jwk), relay_endpoint: relay.url, host_public_key: state.enrolled.get(HOST_WORKSTATION) ?? null });
             }
+            const given = more?.(req.method, path, body);
+            if (given) return reply(given[0], given[1]);
             state.unknown.add(`${req.method} ${path}`);
             return reply(404, { message: 'Not Found' });
         });
@@ -225,6 +263,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
     const leaf = issueLeaf(ca, ['tynn.ai'], notBefore, notAfter);
     const caFile = join(root, 'ca.crt');
     writeFileSync(caFile, ca.certPem);
+    const standInRoot = join(root, 'stand-in-root.cjs');
+    writeFileSync(standInRoot, STAND_IN_ROOT);
     const tynn = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, tynnAnswers);
     await new Promise((r) => tynn.listen(0, '127.0.0.1', r));
     const proxy = createHttpServer();
@@ -260,6 +300,10 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
             GENIE2_CODEX_BINARY: stub, TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
             PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
         };
+        if (WIN) {
+            ownNamesInCredentialManager(app);
+            Object.assign(env, { USERPROFILE: home, TEMP: temp, TMP: temp, STAND_IN_CA: caFile, NODE_OPTIONS: `--require "${standInRoot.replaceAll('\\', '/')}"` });
+        }
         for (const n of ['https_proxy', 'NO_PROXY', 'no_proxy', 'HTTP_PROXY', 'http_proxy']) delete env[n];
         const spec = join(dir, 'side.json');
         writeFileSync(spec, JSON.stringify({ app, port, data, pairing }));
@@ -268,7 +312,9 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
             name, ...dirs, port, app, version: appVersion(app), page: null,
             async start() {
                 const log = openSync(join(out, `electron-${name}.log`), 'a');
-                me.child = spawn('dbus-run-session', ['--', 'bash', join(ROOT, 'scripts', 'with-test-keyring.sh'), process.execPath, SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], detached: true });
+                me.child = WIN
+                    ? spawn(process.execPath, [SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], windowsHide: true })
+                    : spawn('dbus-run-session', ['--', 'bash', join(ROOT, 'scripts', 'with-test-keyring.sh'), process.execPath, SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], detached: true });
                 const target = await until(async () => mainWindow(await targets()), 120_000, 500);
                 if (!target) throw new Error(`${name}: the window never appeared on its debugger port`);
                 me.page = await Page.connect(target.webSocketDebuggerUrl);
@@ -286,6 +332,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
                 me.page?.close();
                 let hostPid = null;
                 try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+                if (WIN) return (await endOwnRun({ app: me.child?.pid ?? null, hostPid, since: BEGAN, log: say })).ok;
                 const ours = () => processes().filter((p) => p.pid !== process.pid && (p.args.includes(dir) || p.pid === hostPid)).map((p) => p.pid);
                 for (const signal of ['SIGTERM', 'SIGKILL']) {
                     for (const pid of ours()) { try { process.kill(pid, signal); } catch { /* gone */ } }
@@ -331,7 +378,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
             const gone = [await sides.viewer.end(), await sides.host.end()].every(Boolean);
             relay.close();
             for (const s of [tynn, proxy]) { s.closeAllConnections?.(); s.close(); }
-            rmSync(root, { recursive: true, force: true });
+            try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch (error) { say(`the run's own folder stays: ${error.code}`); }
             return gone;
         },
     };

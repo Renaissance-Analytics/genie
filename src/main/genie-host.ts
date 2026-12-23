@@ -787,7 +787,7 @@ async function main(): Promise<void> {
     /** Linux: the hosting's elevation asks this machine's own window, as it always did, now in Genie's prompt (Tynn #973). */
     const linuxHostingElevate = async (steps: readonly PrivilegedStep[]): Promise<ElevationOutcome> => {
         const connectionId = promptHost?.localPromptConnection() ?? null;
-        const result = await elevationRun({ batch: privilegedBatch(steps), ask: elevationBroker.askerFor(connectionId === null ? null : { connectionId, isOwner: true, readonly: false }) });
+        const result = await elevationRun({ batch: privilegedBatch(steps), ask: elevationBroker.askerFor(connectionId === null ? null : { connectionId, isOwner: true, workspaceId: null, readonly: false }) });
         return privilegedOutcome(result, steps);
     };
     const hostingElevation = new WindowElevation({

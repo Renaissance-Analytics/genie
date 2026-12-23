@@ -603,14 +603,17 @@ describe('the host’s own hosting, end to end over a fake Docker', () => {
             resolveAddress: () => ({ kind: 'none' }) as never, mailRefusal: () => null, workspaceIds: () => [], runFlow: async () => {}, refreshPlugins: async () => {}, applyRemote: async () => {},
             mail: { reader: () => null, inboxes: () => [], workspaceName: () => null, setup: { view: () => null, open: async (by) => { opened.push(by); }, onChange: () => () => {} } } });
         const owner: CallContext = Object.freeze({ connectionId: 'owner-1242', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'fixture owner' });
-        const guest: CallContext = Object.freeze({ ...owner, connectionId: 'guest-1242', isOwner: false });
+        const guest: CallContext = Object.freeze({ ...owner, connectionId: 'guest-1242', isOwner: false, workspaceId: 'shared' });
+        const full: CallContext = Object.freeze({ ...owner, connectionId: 'full-1242', isOwner: false });
         try {
             await service.act({ kind: 'mail.list' }, guest);
-            await expect(service.act({ kind: 'mail.setUp' }, guest)).rejects.toThrow(/owner/);
+            await expect(service.act({ kind: 'mail.setUp' }, guest)).rejects.toThrow('only someone with full control of this machine');
             expect(opened).toEqual([]);
             await service.act({ kind: 'mail.list' }, owner);
             await service.act({ kind: 'mail.setUp' }, owner);
             expect(opened).toEqual(['inbox', 'person']);
+            await service.act({ kind: 'mail.setUp' }, full);
+            expect(opened).toEqual(['inbox', 'person', 'person']);
         } finally {
             service.close();
             knowledge.close();
