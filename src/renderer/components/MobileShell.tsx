@@ -438,7 +438,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, readOnly = false, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -449,7 +449,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (draft !== '') onDraftTaken?.(); }, []);
     const [heldSend, setHeldSend] = useState<{ reason: string; down: boolean; started: boolean } | null>(null);
-    const up = detail !== null && detail.session !== null;
+    const up = detail?.session?.running === true;
     useEffect(() => { setHeldSend((h) => (h === null || h.started || h.down !== up ? h : up ? { ...h, started: true } : { ...h, down: true })); }, [up, heldSend]);
     const [panel, setPanel] = useState<MobilePanel>(initialPanel);
     const [selectedRow, setSelectedRow] = useState<string | null>(null);
@@ -480,10 +480,17 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             </div>
         );
     }
-    const running = detail.session !== null;
+    // A session that has ended is still here, with what it ended on: only one that runs is running (Tynn #1220).
+    const running = up;
     // The list's own word for it (Tynn #1164); the row can lag a session that runs.
     const coming = comingSaid && detail.session?.running !== true ? comingStatus(comingSaid).cell : null;
+    // Its last turn failed, or it never got through its start: the list's word, never the green one.
+    const broken = !coming && detail.session?.turnState === 'failed';
+    /** Claude Code did not start: the desktop chat's own card, above the composer where it is always in view. */
+    const start = coming ? null : detail.session?.failure?.start ?? null;
     const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming?.tone === 'muted' && !detail.refusal ? coming.detail : null;
+    // One way to start it: the card's own button when it has one, and none on a phone that only reads.
+    const startHere = !running && !readOnly && !(panel === 'chat' && start && onFixStart);
     // Held by its provider's limit (Tynn #794): the same words as every surface, and Resume now.
     const held = limitWords(detail.session?.limit);
     const step = (s: -1 | 0 | 1) => { if (s !== 0) setPanel((p) => panelAfter(p, s)); };
@@ -535,7 +542,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                 <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} pr-2 text-sm text-[var(--fg-3)]`}>← back</Button>
                 <span className="truncate text-sm font-semibold">{detail.agent.name}</span>
                 <ProviderLogo provider={detail.agent.provider} />
-                <span data-running={running ? 'true' : 'false'} className={`ml-auto font-mono text-[11px] ${coming ? (coming.tone === 'bad' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]') : running ? 'text-[var(--success)]' : 'text-[var(--fg-4)]'}`}>{coming ? coming.word : running ? 'running' : 'not running'}</span>
+                <span data-running={running && !broken ? 'true' : 'false'} className={`ml-auto font-mono text-[11px] ${coming ? (coming.tone === 'bad' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]') : broken ? 'text-[var(--danger)]' : running ? 'text-[var(--success)]' : 'text-[var(--fg-4)]'}`}>{coming ? coming.word : broken ? 'broken' : running ? 'running' : 'not running'}</span>
             </header>
             {/* THE PANELS' TABS — react-fancy Tabs (a menu, not buttons: the owner, 2026-11-01), thumb-sized. */}
             <nav data-mobile-panel-tabs aria-label="Panels" className="shrink-0 border-b border-[var(--border-1)] px-2 py-1">
@@ -606,6 +613,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     </div>
                 </main>
             )}
+            {panel === 'chat' && start ? (
+                <section data-mobile-start-failure="" className="max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain border-t border-[var(--danger)] px-4 py-3 [&_button]:min-h-11 [&_button]:px-4 [&_button]:text-sm">
+                    <StartFailureCard key={detail.agent.id} failure={start} onFix={readOnly ? undefined : onFixStart} />
+                </section>
+            ) : null}
             {panel !== 'agents' && needs.length > 0 ? (
                 <section data-mobile-waiting className="flex max-h-[40dvh] shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain border-t border-[var(--warning)]/40 bg-[var(--warning)]/5 px-4 py-3">
                     <h2 className="text-xs font-semibold text-[var(--warning)]">Waiting on you</h2>
@@ -616,7 +628,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ))}
                 </section>
             ) : null}
-            {panel !== 'agents' ? (
+            {panel !== 'agents' && (running || unsent || startHere) ? (
                 <footer className="shrink-0 border-t border-[var(--border-1)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                     {running || unsent ? (
                         <form data-mobile-composer onSubmit={submit} className="flex flex-col gap-2">
@@ -651,7 +663,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                             </div>
                         </form>
                     ) : null}
-                    {running ? null : <Button size="xs" type="button" data-action="start-agent" onClick={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</Button>}
+                    {!startHere ? null : <Button size="xs" type="button" data-action="start-agent" onClick={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</Button>}
                 </footer>
             ) : null}
         </div>

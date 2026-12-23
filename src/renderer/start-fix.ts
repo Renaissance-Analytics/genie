@@ -22,9 +22,15 @@ export interface StartFixActions {
 }
 
 /** What a PHONE does for the same buttons (Tynn #1220). `bridge` is its connection to the host, `host` that machine's name. */
-export function phoneStartFixes(_bridge: PhoneBridge, _host: string): StartFixActions {
-    const no = () => Promise.reject(new Error('not built'));
-    return { restart: no, fresh: no, signIn: no, act: no };
+export function phoneStartFixes(bridge: PhoneBridge, host: string): StartFixActions {
+    return {
+        restart: (agentId) => bridge.agents.restart(agentId, 'graceful'),
+        fresh: (agentId) => bridge.agents.restart(agentId, 'fresh'),
+        // The sign-in page opens in the browser of the machine Genie runs on, which hands the answer to Claude Code there: asked
+        // for from a phone, it would start a sign-in nobody can finish.
+        signIn: () => Promise.resolve({ ok: false, reason: `The sign-in page opens on ${host}. Press Sign in again in Genie there.` }),
+        act: (action) => bridge.features.act(action),
+    };
 }
 
 /** The button of "Claude Code did not start" (Tynn #1218). A refusal comes back as words for the card. */
