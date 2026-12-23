@@ -11,13 +11,15 @@
  *       the crates linked into the launcher on Windows and on Linux, from `cargo metadata` (scripts/build-track-packages.mjs)
  *
  * IT FAILS THE BUILD on a part whose licence is not on the allowed list (scripts/third-party-licences.json), or that brings
- * no whole licence text. A person settles such a part: they add its exact version to `accepted`, with the reason, and the
- * reason is written in the file.
+ * no whole licence text. A person settles such a part: they add its exact version to `accepted`, with the licence it is taken
+ * under and the reason, which is written in the file. That licence is then good for that part alone. One that brings no text
+ * needs its own repository's, from that version's commit, kept in scripts/third-party-licences and held by its hash.
  *
  * THE SAME COMMIT GIVES THE SAME BYTES on Windows and Linux: sorted by code point, LF alone, no path and no date, and
  * a package that is only for one system is listed on all of them. The file counts in the tracks' fingerprints.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -29,6 +31,7 @@ export const LAUNCHER_NOTICES = 'build/third-party/launcher/THIRD-PARTY-NOTICES'
 /** The app's list as the window reads it (src/renderer/components/LicenceRow.tsx). */
 const WINDOW_NOTICES = 'dist/renderer/assets/third-party-notices.json';
 const RULES = 'scripts/third-party-licences.json';
+const KEPT = 'scripts/third-party-licences';
 const BUNDLES = ['renderer', 'main', 'preload'];
 
 /** The browser's: its package holds no program, so nobody else's either. */
@@ -39,8 +42,9 @@ What others made in it is listed in the client's THIRD-PARTY-NOTICES file, and i
 LICENSE.electron.txt and LICENSES.chromium.html beside the client's program.
 `;
 
-export const APP_UNLISTED = '';
-export const LAUNCHER_UNLISTED = '';
+/** What is in the package and not in the list, said in it. */
+export const APP_UNLISTED = "Caddy's program contains Go modules that are not listed here one by one.";
+export const LAUNCHER_UNLISTED = 'The launcher contains the Rust standard library, whose parts are not listed here one by one.';
 
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const slashes = (path) => path.replaceAll(String.fromCharCode(92), '/');
@@ -156,17 +160,23 @@ const kindsOf = (part) => [...new Set(part.texts.flatMap((t) => kindsIn(t.text))
 /** What it is under: what it names, or, when it names nothing, the licence whose whole text it brings. */
 const licenceOf = (part) => part.licence ?? kindsOf(part).join(' AND ');
 
+/** The texts a part is listed with: its own, with its repository's licence file in place of one it lacks or has cut short. */
+const textsOf = (part, rules) => {
+    const upstream = rules.accepted[keyOf(part)]?.upstream;
+    return upstream ? [{ file: 'LICENSE', text: upstream.text }, ...part.texts.filter((t) => !LICENCE.test(t.file))] : part.texts;
+};
+
 /** Everything that stops the build, a line per part; empty when every part's licence is allowed and its text is there. */
 export function problemsOf(parts, rules) {
     const out = [];
     for (const part of parts) {
-        if (rules.accepted[keyOf(part)]) continue;
+        const accepted = rules.accepted[keyOf(part)];
         const licence = licenceOf(part);
         const why = [];
         if (!licence) why.push('names no licence');
-        else if (!satisfied(licence, rules.allowed)) why.push(`its licence, ${licence}, is not on the allowed list`);
-        if (!part.texts.some((t) => LICENCE.test(t.file))) why.push('brings no licence text');
-        else if (why.length === 0 && !satisfied(licence, kindsOf(part).filter((k) => rules.allowed.includes(k)))) why.push(`its licence text is not whole (${licence})`);
+        else if (!satisfied(licence, [...rules.allowed, ...(accepted ? [accepted.licence] : [])])) why.push(`its licence, ${licence}, is not on the allowed list${accepted ? `, and it is accepted under ${accepted.licence}` : ''}`);
+        if (!textsOf(part, rules).some((t) => LICENCE.test(t.file))) why.push('brings no licence text');
+        else if (why.length === 0 && !accepted && !satisfied(licence, kindsOf(part).filter((k) => rules.allowed.includes(k)))) why.push(`its licence text is not whole (${licence})`);
         if (why.length) out.push(`${keyOf(part)}: ${why.join('; ')}`);
     }
     return out;
@@ -178,9 +188,17 @@ const byName = (a, b) => compare(a.name, b.name) || compare(a.version, b.version
 const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const declared = (p) => (typeof p.license === 'string' && p.license) || (typeof p.license?.type === 'string' && p.license.type) || (Array.isArray(p.licenses) && p.licenses.map((l) => l.type ?? l).join(' OR ')) || null;
 
-/** The committed decisions. NOT BUILT YET: the tests come first. */
-export function readRules() {
-    return { rules: { allowed: [], accepted: {} }, problems: [] };
+/** The committed decisions, each upstream text read and held to its hash. */
+export function readRules(root) {
+    const rules = read(join(root, RULES));
+    const problems = [];
+    for (const [key, { upstream }] of Object.entries(rules.accepted)) {
+        if (!upstream) continue;
+        const bytes = readFileSync(join(root, KEPT, upstream.file));
+        if (createHash('sha256').update(bytes).digest('hex') !== upstream.sha256) problems.push(`${key}: ${KEPT}/${upstream.file} is not the file of ${upstream.from}`);
+        upstream.text = plain(bytes.toString('utf8'));
+    }
+    return { rules, problems };
 }
 
 /** The npm packages in the app: those the bundles hold, and the production packages, which are packed whole. */
@@ -236,16 +254,16 @@ export function crateParts(metadatas) {
 const RULE = '='.repeat(72);
 
 /** The whole file: what is in it and under what, then each licence text once, with the parts it came with. */
-export function noticesText({ parts, rules, whose, source }) {
+export function noticesText({ parts, rules, whose, source, also }) {
     const sorted = [...parts].sort(byName);
     const line = (part) => {
         const accepted = rules.accepted[keyOf(part)];
         const licence = part.licence ?? (licenceOf(part) ? `${licenceOf(part)} (by its licence text)` : 'no licence named');
-        return `${part.name} ${part.version}: ${licence}${part.of ? ` (for one system; its licence is that of ${part.of})` : ''}${accepted ? `. ${accepted}` : ''}`;
+        return `${part.name} ${part.version}: ${licence}${part.of ? ` (for one system; its licence is that of ${part.of})` : ''}${accepted ? `. ${accepted.reason}` : ''}`;
     };
     const groups = new Map();
     for (const part of sorted) {
-        for (const { text } of part.texts) {
+        for (const { text } of textsOf(part, rules)) {
             const key = text.replace(/\s+/g, ' ');
             const group = groups.get(key) ?? { text, names: new Set() };
             // Two layouts of one text: the same one is shown whichever came first.
@@ -255,7 +273,7 @@ export function noticesText({ parts, rules, whose, source }) {
         }
     }
     const sections = [...groups.values()].map((g) => `${RULE}\n${[...g.names].join('\n')}\n${RULE}\n\n${g.text}`);
-    return `${[`Third-party notices\n\n${whose}\nEach part stays under its own licence. ${source}`, `${RULE}\nWhat others made\n${RULE}\n\n${sorted.map(line).join('\n')}`, ...sections].join('\n\n')}\n`;
+    return `${[`Third-party notices\n\n${whose}\nEach part stays under its own licence. ${source}${also ? `\n${also}` : ''}`, `${RULE}\nWhat others made\n${RULE}\n\n${sorted.map(line).join('\n')}`, ...sections].join('\n\n')}\n`;
 }
 
 /** The packages under a `node_modules` folder that `notices` does not name. */
@@ -295,16 +313,17 @@ const sayKinds = (what, parts) => {
 /** Writes the app's list, unless something stops it; returns what does. A list of an earlier build never stays. */
 export function writeAppNotices(root) {
     for (const f of [APP_NOTICES, WINDOW_NOTICES]) rmSync(join(root, f), { force: true });
-    const rules = read(join(root, RULES));
+    const { rules, problems: kept } = readRules(root);
     const bundles = BUNDLES.map((b) => read(join(root, 'build', 'third-party', `bundle-${b}.json`)));
     const parts = npmParts({ root, bundles });
     sayKinds('the app', parts);
-    const problems = [...bundles.flatMap((b) => b.unknown).map((id) => `${JSON.stringify(id)}: a bundled module of no known package`), ...problemsOf(parts, rules)];
+    const problems = [...kept, ...bundles.flatMap((b) => b.unknown).map((id) => `${JSON.stringify(id)}: a bundled module of no known package`), ...problemsOf(parts, rules)];
     if (problems.length) return problems;
     const text = noticesText({
         parts, rules,
         whose: 'What others made in the Genie app: its client and its host. The launcher\'s own\nlist is in its folder.',
         source: 'The source of each is at\nhttps://www.npmjs.com/package/<name>/v/<version>. Where one brings a\nLICENSE.third-party.md, that file is beside it in the app.',
+        also: APP_UNLISTED,
     });
     write(join(root, APP_NOTICES), text);
     write(join(root, WINDOW_NOTICES), JSON.stringify({ text }));
@@ -321,18 +340,19 @@ function cargo() {
 /** Writes the launcher's list, unless something stops it; returns what does. */
 export function writeLauncherNotices(root, out = LAUNCHER_NOTICES) {
     rmSync(join(root, out), { force: true });
-    const rules = read(join(root, RULES));
+    const { rules, problems: kept } = readRules(root);
     const crate = join(root, 'native', 'launcher');
     // Both systems' crates on either, so that both builds write one file.
     const metadata = (target) => JSON.parse(execFileSync(cargo(), ['metadata', '--format-version', '1', '--locked', '--filter-platform', target, '--manifest-path', join(crate, 'Cargo.toml')], { cwd: crate, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] }));
     const parts = crateParts(['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu'].map(metadata));
     sayKinds('the launcher', parts);
-    const problems = problemsOf(parts, rules);
+    const problems = [...kept, ...problemsOf(parts, rules)];
     if (problems.length) return problems;
     write(join(root, out), noticesText({
         parts, rules,
         whose: 'What others made in the Genie launcher, on Windows and on Linux.',
         source: 'The source of each is at\nhttps://crates.io/crates/<name>/<version>.',
+        also: LAUNCHER_UNLISTED,
     }));
     return [];
 }
