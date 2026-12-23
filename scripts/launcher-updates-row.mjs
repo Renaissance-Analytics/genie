@@ -241,6 +241,8 @@ async function brokenHostPackage() {
 async function newLauncherPackage() {
     const tree = join(HOME, 'launcher-next-tree');
     mkdirSync(tree, { recursive: true });
+    // Its licence and notices are this build's (Tynn #1202): the package is the launcher's own, with the second program in it.
+    cpSync(join(TREES, 'launcher'), tree, { recursive: true });
     const program = join(tree, WIN ? 'Genie.exe' : 'genie');
     copyFileSync(NEW_LAUNCHER, program);
     if (!WIN) chmodSync(program, 0o755);
@@ -1043,6 +1045,9 @@ async function launcherSelfUpdate() {
     const oldLauncher = launcherPid();
     const exeBefore = WIN ? sha256(LAUNCHER) : null;
 
+    const beside = ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES'];
+    // As an older launcher's installer left them: only then does it show that the update brings its own (Tynn #1202).
+    if (WIN) for (const f of beside) writeFileSync(join(dirname(LAUNCHER), f), 'as the old installer left it\n');
     step('11', `launcher.apply launcher: the endpoint handed to ${NEW}`);
     const applied = await wireCall(RUNTIME, 'launcher.apply', [{ track: 'launcher' }], 30_000);
     check(applied.ok && applied.value?.handingOver === true && applied.value?.build === NEW, `11. the launcher hands over to ${NEW}`, applied.reason ?? JSON.stringify(applied.value));
@@ -1065,6 +1070,9 @@ async function launcherSelfUpdate() {
         check(sha256(LAUNCHER) === sha256(NEW_LAUNCHER) && sha256(LAUNCHER) !== exeBefore, `13a. ${LAUNCHER} holds the NEW launcher's bytes`);
         const cleared = await until(() => (!existsSync(join(dirname(LAUNCHER), 'Genie.exe.old')) ? true : null), 90_000);
         check(cleared === true, '13b. Genie.exe.old (the old program, set aside) is cleared once the old launcher has gone');
+        const theNew = (f) => sha256(join(CODE_ROOT, 'launcher', NEW, f));
+        const same = await until(() => (beside.every((f) => sha256(join(dirname(LAUNCHER), f)) === theNew(f)) ? true : null), 30_000);
+        check(same === true, `13c. the licence and notices beside Genie.exe are the new launcher's (${beside.join(', ')})`);
     } else {
         let to = '';
         try { to = readlinkSync(LAUNCHER); } catch (e) { to = `(unread: ${e.code})`; }

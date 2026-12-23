@@ -10,6 +10,9 @@ export function launcherInstallerConfig(base: Record<string, unknown>, options: 
 export function bridgeConfig(base: Record<string, unknown>, options: { version: string; os: 'win' | 'linux'; feed?: string }): Record<string, unknown>;
 export const BROWSER_JSON: { runs: string; args: string[] };
 export const LICENCE_FILES: string[];
+export const CADDY_LICENCE: string;
+export const ELECTRON_LICENCES: string[];
+export function launcherNotices(options: { from: string; to: string; platform: Platform; arch?: string }): Promise<void>;
 export function licencePaths(track: Track): string[];
 export function copyLicences(from: string, to: string): Promise<void>;
 export function layoutLauncher(options: { program: string; out: string; platform: Platform; root: string }): Promise<void>;

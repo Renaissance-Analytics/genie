@@ -33,7 +33,7 @@ describe('third-party parts keep their own licences', () => {
         expect([...NOTICE_PARTS].sort()).toEqual(PARTS);
         for (const p of PARTS) expect(notice, p).toContain(text(p).trim());
         expect(notice).toContain(noticeFile().trim());
-        for (const s of ['MIT License', 'Creative Commons Zero, CC0', 'SIL OPEN FONT LICENSE Version 1.1', 'https://www.apache.org/licenses/LICENSE-2.0']) expect(notice, s).toContain(s);
+        for (const s of ['MIT License', 'Creative Commons Zero, CC0', 'SIL OPEN FONT LICENSE Version 1.1', 'LICENSE.caddy.txt', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'THIRD-PARTY-NOTICES']) expect(notice, s).toContain(s);
     });
 
     it('NOTICE is what `npm run write:notices` writes: one text, not two', () => {
@@ -100,16 +100,25 @@ describe('what Genie is called', () => {
 describe('the files get into what is installed', () => {
     const base = require('js-yaml').load(text('electron-builder.yml')) as Record<string, unknown>;
 
+    it('electron-builder puts the list of third-party parts beside the app too, and beside the launcher the single app holds', () => {
+        const app = { from: 'build/third-party/THIRD-PARTY-NOTICES', to: 'THIRD-PARTY-NOTICES' };
+        for (const config of [base, clientBuilderConfig(base)]) expect(config['extraResources']).toEqual(expect.arrayContaining([app]));
+        expect(base['extraResources']).toEqual(expect.arrayContaining([
+            { from: 'build/runtime', to: 'runtime', filter: ['caddy', 'caddy.exe', 'LICENSE.caddy.txt', 'NOTICE.caddy.txt'] },
+            { from: 'build/win-launcher', to: 'bin', filter: ['genie-launch.exe', 'THIRD-PARTY-NOTICES'] },
+        ]));
+    });
+
     it('electron-builder puts both beside the app, in the single app and in the client', () => {
         const both = [{ from: 'LICENSE', to: 'LICENSE' }, { from: 'NOTICE', to: 'NOTICE' }];
         for (const config of [base, clientBuilderConfig(base)]) expect(config['extraResources']).toEqual(expect.arrayContaining(both));
     });
 
-    it('the installer and the bridge put both beside the launcher', () => {
+    it('the installer and the bridge put all three beside the launcher', () => {
         const script = text('scripts/build-track-packages.mjs');
         for (const fn of ['installer', 'bridge']) {
             const body = script.slice(script.indexOf(`async function ${fn}(a)`)).split('\n}\n')[0]!;
-            expect(body, fn).toMatch(/await copyLicences\(ROOT, dir\);[\s\S]*prepackaged: dir/);
+            expect(body, fn).toMatch(/await copyLicences\(ROOT, dir\);\s+await launcherNotices\(\{ from, to: dir, platform, arch \}\);[\s\S]*prepackaged: dir/);
         }
     });
 
@@ -137,5 +146,15 @@ describe('a changed licence is released', () => {
         put(name, 'two');
         const after = fingerprints();
         expect(Object.keys(before).filter((t) => after[t] === before[t])).toEqual([]);
+    }, 60_000);
+
+    it('a changed list of third-party parts releases the tracks that carry it', () => {
+        const app = 'build/third-party/THIRD-PARTY-NOTICES';
+        for (const [path, body] of Object.entries({ 'dist/main/host.js': '', 'dist/main/main.js': '', 'package.json': '{}', 'package-lock.json': '{}', 'build/tray-icon.png': 'png', LICENSE: 'one', NOTICE: 'one', [app]: 'one', 'scripts/third-party-notices.mjs': 'one', 'scripts/third-party-licences.json': 'one' })) put(path, body);
+        const changed = (path: string) => { const before = fingerprints(); put(path, 'two'); const after = fingerprints(); return Object.keys(before).filter((t) => after[t] !== before[t]).sort(); };
+        expect(changed(app)).toEqual(['client', 'host']);
+        // The launcher's own list is made from its Cargo.lock by this script, and needs cargo: these two stand for it.
+        expect(changed('scripts/third-party-notices.mjs')).toEqual(['launcher']);
+        expect(changed('scripts/third-party-licences.json')).toEqual(['launcher']);
     }, 60_000);
 });

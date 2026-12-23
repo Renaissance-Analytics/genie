@@ -117,6 +117,14 @@ for f in LICENSE NOTICE; do
         echo "INSTALLED $at"
     done
 done
+for at in "launcher/$BUILD:launcher/" "client/$BUILD/resources:" "host/$BUILD:"; do
+    cmp "$ROOT/build/third-party/${at#*:}THIRD-PARTY-NOTICES" "$CODE/${at%%:*}/THIRD-PARTY-NOTICES" || fail "the installed ${at%%:*} has not this build's third-party notices"
+    echo "INSTALLED ${at%%:*}/THIRD-PARTY-NOTICES"
+done
+for f in LICENSE.electron.txt LICENSES.chromium.html resources/runtime/LICENSE.caddy.txt; do
+    [ -s "$CODE/host/$BUILD/$f" ] || fail "the installed host has no $f"
+    echo "INSTALLED host/$BUILD/$f"
+done
 [ "$(readlink "$H/.local/bin/genie")" = "$CODE/launcher/$BUILD/genie" ] || fail "~/.local/bin/genie does not point at the installed launcher ($(readlink "$H/.local/bin/genie"))"
 ENTRY="$H/.local/share/applications/genie.desktop"
 [ -f "$ENTRY" ] || fail "no desktop entry"

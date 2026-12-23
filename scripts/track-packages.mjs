@@ -22,6 +22,7 @@
 import { chmod, copyFile, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { asarTopProblems, leftovers } from './packed-tree-check.mjs';
+import { THIRD_PARTY_FILE } from './third-party-notices.mjs';
 
 /** The tracks packed from the app build, each its own package and manifest. GApps join as tracks of their own later. */
 export const COMPONENT_TRACKS = ['client', 'browser', 'host'];
@@ -44,6 +45,11 @@ export function hostRuntimeFiles(platform) {
 
 export const HOST_ENTRY = 'app/dist/main/host.js';
 const CADDY = ['caddy', 'caddy.exe'];
+/** Caddy's own licence, beside it (scripts/caddy-licence.ts), and its NOTICE should it ever have one. */
+export const CADDY_LICENCE = 'LICENSE.caddy.txt';
+const WITH_CADDY = [...CADDY, CADDY_LICENCE, 'NOTICE.caddy.txt'];
+/** Electron's licence and Chromium's credits, which go wherever Electron's program does. electron-builder unpacks them with it. */
+export const ELECTRON_LICENCES = ['LICENSE.electron.txt', 'LICENSES.chromium.html'];
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
 /**
@@ -236,15 +242,18 @@ export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, root,
 /** Genie's licence and the notices of the parts others made: in every package and beside every launcher (Tynn #1202). */
 export const LICENCE_FILES = ['LICENSE', 'NOTICE'];
 
-/** Where a package of `track` keeps them: the app's are resources (electron-builder.yml), the others' at the top. */
+/** Where a package of `track` keeps them and its list of third-party parts: the app's are resources (electron-builder.yml), the others' at the top. */
 export function licencePaths(track) {
-    return LICENCE_FILES.map((f) => (track === 'client' ? `resources/${f}` : f));
+    return [...LICENCE_FILES, THIRD_PARTY_FILE].map((f) => (track === 'client' ? `resources/${f}` : f));
 }
 
 /** Both files of the repository `from`, at the top of `to`. One that is not there fails the build. */
 export async function copyLicences(from, to) {
     for (const f of LICENCE_FILES) await copyInto(join(from, f), join(to, f));
 }
+
+/** The launcher's third-party notices, for a folder it is installed from. NOT BUILT YET. */
+export async function launcherNotices() { /* the tests first */ }
 
 /** The launcher's package: the launcher and the licence files (`root`: the repository). */
 export async function layoutLauncher({ program, out, platform, root }) {
@@ -255,7 +264,8 @@ export async function layoutLauncher({ program, out, platform, root }) {
 
 /** What a package of `track` must hold on `platform`-`arch`. */
 function requiredOf(track, platform, arch) {
-    return [...programsOf(track, platform, arch), ...licencePaths(track)];
+    const others = track === 'host' ? [...ELECTRON_LICENCES, `resources/runtime/${CADDY_LICENCE}`] : track === 'client' ? ELECTRON_LICENCES : [];
+    return [...programsOf(track, platform, arch), ...licencePaths(track), ...others];
 }
 
 function programsOf(track, platform, arch) {
@@ -292,7 +302,7 @@ export function trackTreeProblems({ track, platform, arch = 'x64', files: list, 
     }
     if (track === 'browser') {
         // No second copy of the app: anything but browser.json and the licence files is the client's, and the browser runs the client's build.
-        for (const f of list) if (f !== 'browser.json' && !LICENCE_FILES.includes(f)) problems.push({ file: f, why: 'the client\'s: the browser runs the installed client build' });
+        for (const f of list) if (f !== 'browser.json' && !licencePaths('browser').includes(f)) problems.push({ file: f, why: 'the client\'s: the browser runs the installed client build' });
     }
     if (track === 'client') {
         // What the client's app.asar may hold: the app (dist, package.json) and its production modules. Anything else at its
@@ -303,7 +313,7 @@ export function trackTreeProblems({ track, platform, arch = 'x64', files: list, 
         }
         for (const f of list) {
             if (f === 'resources/bin/genie-launch.exe') problems.push({ file: f, why: 'a copy of the launcher: the launcher is its own program' });
-            if (CADDY.some((c) => f === `resources/runtime/${c}`)) problems.push({ file: f, why: 'Caddy is the host\'s' });
+            if (WITH_CADDY.some((c) => f === `resources/runtime/${c}`)) problems.push({ file: f, why: 'Caddy is the host\'s' });
         }
         if (platform === 'win32') problems.push(...leftovers(list, { platform, arch }));
     }
