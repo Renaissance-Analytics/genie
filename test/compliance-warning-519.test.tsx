@@ -352,9 +352,9 @@ describe('who may choose', () => {
         expect(toast()).not.toBeNull();
     });
 
-    it('the window and the phone give the answer to the host\'s owner only', () => {
+    it('the window and the phone give the answer to whoever has full control of the host only', () => {
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
-        expect(app).toMatch(/onAnswerCompliance=\{remote\.state\?\.connected === true && !remote\.state\.isOwner \? undefined : /);
-        expect(app).toMatch(/<ComplianceBody [^]*?waiting=\{waitingHere\(snapshot\.deckItems, view\.workspaceId\)\}[^]*?onAnswerWaiting=\{remote\.state\?\.isOwner === true \? /);
+        expect(app).toMatch(/onAnswerCompliance=\{remote\.state\?\.connected === true && !hasFullControl\(remote\.state\) \? undefined : /);
+        expect(app).toMatch(/<ComplianceBody [^]*?waiting=\{waitingHere\(snapshot\.deckItems, view\.workspaceId\)\}[^]*?onAnswerWaiting=\{remote\.state && hasFullControl\(remote\.state\) \? /);
     });
 });

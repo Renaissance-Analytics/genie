@@ -40,9 +40,9 @@ describe('Genie’s own scratch terminal', () => {
         expect(isGenieOwnScratch(null)).toBe(true);
     });
 
-    it('stays the host owner’s: the remote refusal covers Genie’s own id too, not only null', () => {
+    it('takes full control of the host: the remote refusal covers Genie’s own id too, not only null', () => {
         const src = readFileSync('src/main/remote-host.ts', 'utf8');
-        expect(src).toMatch(/if \(!auth\.isOwner && method === 'terminals\.scratch' && isGenieOwnScratch\(typeof args\[0\] === 'string' \? args\[0\] : null\)\) return refuse\(/);
+        expect(src).toMatch(/if \(!full && method === 'terminals\.scratch' && isGenieOwnScratch\(typeof args\[0\] === 'string' \? args\[0\] : null\)\) return refuse\(/);
     });
 
     it('the Dashboard’s genie row opens it (its window menu: the terminal, no Files); a scoped window’s does not', () => {

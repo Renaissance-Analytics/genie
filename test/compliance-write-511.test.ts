@@ -470,7 +470,7 @@ describe('what waits', () => {
 });
 
 describe('who may answer', () => {
-    it('the owner\'s own Deck; a guest and a read-only link are refused, and it still waits', async () => {
+    it('whoever has full control; a one-workspace link, View and a read-only link are refused, and it still waits', async () => {
         const f = await presentationFixture();
         try {
             repo(HUB);
@@ -483,8 +483,7 @@ describe('who may answer', () => {
                 const { answer } = g.held.items()[0]!;
                 expect(answer.kind === 'inline' ? answer.options.map((o) => o.id) : []).toEqual(offered);
                 for (const optionId of offered) {
-                    await expect(act({ isOwner: false, origin: 'relay', connectionId: 'g1' }, optionId)).rejects.toThrow('only the owner');
-                    await expect(act({ readonly: true, connectionId: 'g2' }, optionId)).rejects.toThrow('only the owner');
+                    for (const who of [{ isOwner: false, workspaceId: 'shop' }, { isOwner: false, viewOnly: true }, { isOwner: false, readonly: true }, { readonly: true }]) await expect(act({ ...who, origin: 'relay', connectionId: 'g1' }, optionId)).rejects.toThrow('only someone with full control');
                 }
                 expect(g.held.items()).toHaveLength(1);
             };
@@ -499,7 +498,8 @@ describe('who may answer', () => {
             await refused(['untrack', 'write', 'drop']);
             expect([await readFile(at(PROFILE), 'utf8'), existsSync(at('.gitignore')), git('ls-files')]).toEqual([OLD, false, `${PROFILE}\n`]);
             await g.write();
-            await act({});
+            // A guest with full control answers it as the owner does.
+            await act({ isOwner: false, origin: 'relay', connectionId: 'full' });
             expect(existsSync(at(REPORT))).toBe(true);
         } finally { await f.close(); }
     });

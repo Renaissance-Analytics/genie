@@ -49,6 +49,8 @@ export interface DeckAnswerPorts {
     /** `retryHostCopy`, `openLog` (Tynn #693): the window's. `openLog` answers why it could not open, or `null`. */
     /** A rate-limit alert's kept notice (Tynn #748): Dismiss forgets it. */
     readonly limitNotices?: { dismiss(id: string): boolean };
+    /** The agents that stay after a switch that did not take (Tynn #1248): Dismiss puts the card away. */
+    readonly accountStays?: { dismiss(id: string): boolean };
     /** A Playwright install Genie could not finish (Tynn #846): Retry installs it again, Dismiss puts it away. */
     readonly playwrightNotices?: { retry(id: string): Promise<boolean>; dismiss(id: string): boolean };
     /** A PHP security patch Genie installed by itself, or could not (Tynn #1066): Dismiss puts it away. */
@@ -257,6 +259,10 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
         case 'dismiss-limit-alert':
             if (!ports.limitNotices) throw new Error(NEEDS_WINDOW('dismissing a rate-limit alert'));
             if (!ports.limitNotices.dismiss(command.id)) throw new Error(`no rate-limit notice ${command.id}`);
+            break;
+        case 'dismiss-account-stays':
+            if (!ports.accountStays) throw new Error(NEEDS_WINDOW('dismissing the note about a switch'));
+            if (!ports.accountStays.dismiss(command.id)) throw new Error(`no note about a switch ${command.id}`);
             break;
         case 'dismiss-main-error':
             // Read, and put aside. Refused with its reason when nothing is wired or the item is already gone.

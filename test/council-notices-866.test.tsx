@@ -460,7 +460,7 @@ describe('a record that does not check out', () => {
         vi.spyOn(next.councils.store(), 'verify').mockResolvedValue({ ok: false, reason: 'event 4 is missing' });
         await r.told();
         expect(r.genie.notices.notices()).toHaveLength(1);
-        await expect(answerDeck({ kind: 'deck.answer', item: notice, optionId: 'dismiss' } as DeckAnswerAction, { deckItems: () => [notice!] } as unknown as DeckAnswerPorts)).rejects.toThrow('only the owner');
+        await expect(answerDeck({ kind: 'deck.answer', item: notice, optionId: 'dismiss' } as DeckAnswerAction, { deckItems: () => [notice!] } as unknown as DeckAnswerPorts)).rejects.toThrow('only someone with full control');
     });
 
     it('is noticed while Genie runs too: another program writes to the log', async () => {
@@ -1103,14 +1103,14 @@ describe('only the person decides', () => {
         const ref = await escalate(r);
         await r.told();
         const [item] = r.items();
-        await expect(answerDeck({ kind: 'deck.answer', item, optionId: 'approve' } as DeckAnswerAction, { deckItems: r.items } as unknown as DeckAnswerPorts)).rejects.toThrow('only the owner');
+        await expect(answerDeck({ kind: 'deck.answer', item, optionId: 'approve' } as DeckAnswerAction, { deckItems: r.items } as unknown as DeckAnswerPorts)).rejects.toThrow('only someone with full control');
         await expect(r.press(item!, 'acknowledge')).rejects.toThrow('not one of this item');
         await expect(r.genie.notices.answer(item!.id, 'let-run', '')).rejects.toThrow('not an answer');
         await expect(r.press({ ...item!, id: 'council_other' }, 'approve')).rejects.toThrow('no longer waiting');
         expect(r.store().proposal(r.council.id, ref)!.state).toBe('escalated');
     });
 
-    it('the features door gives it to the owner’s callers only', async () => {
+    it.each([['the owner’s phone', { profile: 'mobile' }], ['a guest with full control', { isOwner: false }]] as const)('the features door gives it to who has full control only: %s decides', async (_who, over) => {
         const f = await presentationFixture();
         try {
             const r = await rig({ workflow: ONE_ROUND });
@@ -1119,10 +1119,12 @@ describe('only the person decides', () => {
             const item = r.items()[0]!;
             Object.assign(f.service.ports, { deck: { ...f.service.ports.deck!, deckItems: r.items, councilNotices: r.genie.notices } });
             const act = (over: object) => f.act({ kind: 'deck.answer', item, optionId: 'reject' }, { ...CALLER_A, ...over });
-            await expect(act({ isOwner: false, origin: 'relay', connectionId: 'g1' })).rejects.toThrow('only the owner');
-            await expect(act({ readonly: true, connectionId: 'g2' })).rejects.toThrow('only the owner');
+            await expect(act({ isOwner: false, workspaceId: 'shared', origin: 'relay', connectionId: 'g1' })).rejects.toThrow('only someone with full control');
+            await expect(act({ readonly: true, connectionId: 'g2' })).rejects.toThrow('only someone with full control');
+            await expect(act({ isOwner: false, readonly: true, origin: 'relay', connectionId: 'g3' })).rejects.toThrow('only someone with full control');
+            await expect(act({ isOwner: false, viewOnly: true, origin: 'relay', connectionId: 'g4' })).rejects.toThrow('only someone with full control');
             expect(r.store().proposal(r.council.id, ref)!.state).toBe('escalated');
-            await act({ origin: 'relay', profile: 'mobile', connectionId: 'phone' });
+            await act({ origin: 'relay', connectionId: 'phone', ...over });
             expect(r.store().proposal(r.council.id, ref)!.state).toBe('rejected');
         } finally { await f.close(); }
     });

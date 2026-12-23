@@ -145,7 +145,7 @@ describe('the baton', () => {
         const f = fakeApi();
         const source = serve(f.api);
         const bridge = bridgeOn(source.framePort().port);
-        baton.take('someone-else', 'pat', { isOwner: true });
+        baton.take('someone-else', 'pat', { fullControl: true });
         await bridge.prompt('a1', 'hi');
         await vi.waitFor(() => expect(f.invoke).toHaveBeenCalledOnce());
     });

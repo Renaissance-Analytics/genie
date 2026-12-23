@@ -5,6 +5,7 @@ import { applyMerge, diffFiles, mergeElements, planSave, type LiveModel, type Me
 export type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { withinGitLimit } from './git-ports.js';
 import { gitMayRun } from './git-read-policy.js';
+import type { SaveFolders } from './workspace-save-folders.js';
 
 /**
  * "SAVE TO REPO" IN MAIN (Tynn #756): the half that touches disk and git.
@@ -15,7 +16,7 @@ import { gitMayRun } from './git-read-policy.js';
  * git change in the person's working tree.
  */
 
-export interface SaveFs {
+export interface SaveFs extends SaveFolders {
     /** The file's text, or `null` when it does not exist. */
     readText(path: string): Promise<string | null>;
     /** Replace the file whole (temp + rename); the old file stays if this throws. */
@@ -45,6 +46,27 @@ export interface WorkspaceSaveOptions {
 
 const inFolder = (workspacePath: string, name: string): string => `${workspacePath.replace(/[\\/]+$/, '')}/${name}`;
 
+/** The folder of a file a save writes (`.flows` of `.flows/a.json`), or null for one directly in the workspace. */
+const folderOf = (path: string): string | null => (path.includes('/') ? path.slice(0, path.indexOf('/')) : null);
+const foldersOf = (files: readonly { readonly path: string }[]): string[] => [...new Set(files.map((f) => folderOf(f.path)).filter((f): f is string => f !== null))];
+
+const NOT_ALLOWED = 'it is not allowed to write there, or another program is holding it';
+const WHY: Readonly<Record<string, string>> = { ENOSPC: 'the disk is full', EDQUOT: 'the disk is full', EROFS: 'the disk is read-only', EACCES: NOT_ALLOWED, EPERM: NOT_ALLOWED, EBUSY: NOT_ALLOWED };
+
+/** Why the disk refused, for a person: never its own message, which names a temp file and a path of this machine. */
+function diskWords(error: unknown): string {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return (code === undefined ? undefined : WHY[code]) ?? `the disk refused it${code === undefined ? '' : ` (${code})`}`;
+}
+
+/** A save that stopped: what is in the repo now, what is not, and why. A copy kept of the old project.json is not something saved. */
+function stopped(what: string, error: unknown, wanted: readonly { readonly path: string }[], written: readonly string[]): SaveResult {
+    const saved = written.filter((path) => wanted.some((f) => f.path === path));
+    const missing = wanted.map((f) => f.path).filter((path) => !written.includes(path));
+    const state = saved.length === 0 ? 'Nothing was saved.' : `Only part of it was saved. Saved: ${saved.join(', ')}. Not saved: ${missing.join(', ')}.`;
+    return { ok: false, reason: `${state} Genie could not ${what}: ${diskWords(error)}. Put that right, then save again.`, written: [...written] };
+}
+
 const refusedPreview = (reason: string): SavePreview => ({ plan: { ok: false, reason, violations: [] }, files: [], upstream: { fetched: false, ref: null }, decisions: [], conflicts: [] });
 
 export class WorkspaceSave {
@@ -65,6 +87,12 @@ export class WorkspaceSave {
         if (model === null) return { ...refusedPreview('this workspace has no project.json'), upstream };
         const plan = planSave(model, this.#options.revision === undefined ? {} : { revision: this.#options.revision });
         if (!plan.ok) return { plan, files: [], upstream, decisions: [], conflicts: [] };
+
+        // Before anything in them is read: a link is not followed, not even to compare.
+        for (const folder of foldersOf(plan.files)) {
+            const problem = await fs.folderProblem(workspacePath, folder);
+            if (problem !== null) return { ...refusedPreview(`Nothing was saved. ${problem}`), upstream };
+        }
 
         const onDisk = new Map<string, string | null>();
         for (const f of plan.files) onDisk.set(f.path, await fs.readText(inFolder(workspacePath, f.path)));
@@ -100,12 +128,17 @@ export class WorkspaceSave {
         }
         const status = new Map(preview.files.map((f) => [f.path, f.status]));
         const written: string[] = [];
-        const out = [...plan.backups, ...texts.filter((t) => status.get(t.path) !== 'unchanged' || t.text !== plan.files.find((f) => f.path === t.path)?.text)];
+        const wanted = texts.filter((t) => status.get(t.path) !== 'unchanged' || t.text !== plan.files.find((f) => f.path === t.path)?.text);
+        const out = [...plan.backups, ...wanted];
+        // Every folder first, so one that cannot be made stops the save before project.json is changed (#1262).
+        for (const folder of foldersOf(wanted)) {
+            try { await this.#options.fs.makeFolder(workspacePath, folder); } catch (error) { return stopped(`make the folder ${folder}`, error, wanted, written); }
+        }
         for (const file of out) {
             try {
                 await this.#options.fs.writeTextAtomic(inFolder(workspacePath, file.path), file.text);
             } catch (error) {
-                return { ok: false, reason: `could not write ${file.path}: ${error instanceof Error ? error.message : String(error)}`, written };
+                return stopped(`write ${file.path}`, error, wanted, written);
             }
             written.push(file.path);
         }

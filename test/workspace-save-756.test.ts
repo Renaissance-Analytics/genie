@@ -324,6 +324,7 @@ describe('Save to repo, in main', () => {
         const disk: Record<string, string> = { [file('project.json')]: json(BASE), ...(options.onDisk ?? {}) };
         const writes: [string, string][] = [];
         const fs: SaveFs = {
+            async folderProblem() { return null; }, async makeFolder() {},
             async readText(path) { calls.push(`read ${path}`); return disk[path] ?? null; },
             async writeTextAtomic(path, text) {
                 if (options.failWriteOf !== undefined && path.endsWith(options.failWriteOf)) throw new Error('disk full');

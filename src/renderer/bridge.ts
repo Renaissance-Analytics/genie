@@ -880,12 +880,21 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     return bridge;
 }
 
+/** What a native probe reads of a window's connection to another machine: who the host says it is, and its calls. */
+export interface ProbedRemote { readonly bridge: GenieBridge; state(): { readonly connected: boolean; readonly isOwner: boolean; readonly workspaceId: string | null } }
+/** Gives that connection to a main-enabled native probe, and to nothing else; `null` takes it back. */
+export function probeRemote(client: ProbedRemote | null): void {
+    if (typeof window !== 'undefined' && window.genieTestMode === true) window.genieTestRemote = client ?? undefined;
+}
+
 declare global {
     interface Window {
         /** Immutable preload value supplied by main's GENIE_PAGE_PROBE flag. */
         readonly genieTestMode?: boolean;
         /** The app's same local bridge, exposed only for a main-enabled native probe. */
         genieTest?: GenieBridge;
+        /** The same for a window of ANOTHER machine: its connection to that host. `genieTest` there is still this machine's own Genie. */
+        genieTestRemote?: ProbedRemote | undefined;
         /**
          * Present only in the real app. It is optional on purpose: a renderer that assumes a
          * bridge cannot be rendered in a test, and the surfaces are then only ever checked by
