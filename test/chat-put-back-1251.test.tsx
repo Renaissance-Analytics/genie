@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -15,15 +15,18 @@ import { DESIGN_LOGIN_RAN } from '../src/core/design-login.js';
 import { rateLimitWarning } from '../src/core/headroom.js';
 import { agentRecord, mintAgentId, threadKeyFor, type AgentId } from '../src/core/identity.js';
 import { reminderText } from '../src/core/inbox-reminders.js';
+import { ledgerCut } from '../src/core/older-chat.js';
 import { keepGoingPrompt } from '../src/core/plan-keepalive.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import { readSaid, saidIn, SAID_ROWS } from '../src/core/provider-chat.js';
 import { SIGNED_IN_AGAIN } from '../src/core/provider-login.js';
 import { providerStopNote } from '../src/core/provider-stops.js';
-import { putBackMissed, SETTLE_MS } from '../src/core/put-back.js';
+import { missing, putBackMissed, SETTLE_MS } from '../src/core/put-back.js';
 import { redockReorientation } from '../src/core/redock.js';
 import { LIMIT_RESUME_PROMPT, OVERLOAD_RESUME_PROMPT, type DriverEvents } from '../src/core/session.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
+import type { TimedEvent } from '../src/core/stream-view.js';
+import { readMessagesBefore } from '../src/core/thread-pages.js';
 import { readHistory, readWholeHistory, RECOVERED_FIELD, ThreadStore } from '../src/core/thread-store.js';
 import { recordLate, unsavedRowsOf } from '../src/core/unsaved-chat.js';
 import { RESUME_AFTER_RESTART } from '../src/core/upgrade-drain.js';
@@ -32,6 +35,7 @@ import { providerChatFile } from '../src/main/provider-chat-file.js';
 import { classifyDataPath } from '../src/main/data-root.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
+import { OlderChat } from '../src/renderer/older-chat.js';
 
 /**
  * WHAT A CHAT MISSED IS PUT BACK (Tynn #1251, part 2). Two chats were not saved for weeks while the provider kept its own file of the same
@@ -180,6 +184,116 @@ describe('a gap in the record', () => {
     });
 });
 
+describe('while the chat goes on', () => {
+    const places = (path = log()) => lines(path).map((l) => (JSON.parse(l) as { position: number }).position);
+    const grows = (all: readonly number[]) => all.every((p, n) => n === 0 || p > all[n - 1]!);
+    /** The store says each step by name; `at` runs right after one, with nothing done in between. */
+    const stepping = (at: (step: string) => void, options: { rotateBytes?: number } = {}) => new ThreadStore(dir, { ...options, slowMs: 0, onSlow: (line) => { const step = /step=(put-in-\w+)/.exec(line)?.[1]; if (step !== undefined) at(step); } });
+
+    it.each([['the file being written', undefined, ['put-in-copy', 'put-in-swap']], ['a part that was put away', 1500, ['put-in-copy', 'put-in-count', 'put-in-swap']]] as const)('a host killed after any step leaves a chat that reads whole and goes on, in %s', async (_where, rotateBytes, steps) => {
+        const size = rotateBytes === undefined ? {} : { rotateBytes };
+        const first = new ThreadStore(dir, size);
+        for (let n = 1; n <= 8; n += 1) await recordLate(first, key, exchange(n, T + (n > 3 ? 10 * DAY : 0) + n * MINUTE, `question ${n}`, `answer ${n} ${'.'.repeat(300)}`));
+        await first.indexing(key);
+        const file = claudeChat(said(1, T + DAY, 'missed one', 'missed answer one'));
+        const before = await chat(first), kills: Array<{ step: string; dir: string }> = [];
+        expect(await look(stepping((step) => { const to = join(root, `killed-${step}`); cpSync(dir, to, { recursive: true }); kills.push({ step, dir: to }); }, size), file)).toEqual({ rows: 2, cut: false });
+        expect(kills.map((k) => k.step)).toEqual(steps);
+        for (const killed of kills) {
+            // The lock is the killed host's: core/thread-lock-guard.ts has its own tests.
+            for (const name of readdirSync(killed.dir)) if (name.endsWith('.lock')) rmSync(join(killed.dir, name), { recursive: true });
+            const next = new ThreadStore(killed.dir, size), found = await chat(next);
+            expect(found.filter((t) => !t.startsWith('+'))).toEqual(before);
+            await recordLate(next, key, exchange(9, T + 10 * DAY + 9 * MINUTE, 'question 9', 'answer 9'));
+            await look(next, file);
+            const all = await readWholeHistory(next, id), whole = await chat(next), at = whole.indexOf('+missed one');
+            expect(grows(all.rows.map((r) => r.position))).toBe(true);
+            expect(whole.slice(at - 1, at + 3).map((t) => t.slice(0, 18))).toEqual(['answer 3 .........', '+missed one', '+missed answer one', 'question 4']);
+            expect(whole.filter((t) => !t.startsWith('+'))).toEqual([...before, 'question 9', 'answer 9']);
+            await next.indexing(key);
+        }
+    });
+
+    it('what is written while the copy is made is in it: the chat is not kept waiting for the copy', async () => {
+        const { file } = await stopped();
+        const added = `${JSON.stringify({ position: 11, message: { kind: 'message', speaker: 'you', peerName: null, text: 'written meanwhile' }, run_id: null, recorded_at: iso(T + 11 * DAY) })}\n`;
+        const locked: boolean[] = [];
+        const store = stepping((step) => { if (step === 'put-in-copy') { locked.push(readdirSync(dir).some((n) => n.endsWith('.lock'))); appendFileSync(log(), added); } });
+        expect(await look(store, file)).toEqual({ rows: 4, cut: false });
+        expect(locked).toEqual([false]);
+        expect((await chat(store)).slice(-3)).toEqual(['after the gap', 'answer after the gap', 'written meanwhile']);
+        expect(grows(places())).toBe(true);
+    });
+
+    it('a chat cleared while the copy is made stays cleared', async () => {
+        const { file } = await stopped();
+        let copies = 0;
+        const store = stepping((step) => { if (step === 'put-in-copy') { copies += 1; rmSync(log()); } });
+        await look(store, file);
+        expect([copies, existsSync(log())]).toEqual([1, false]);
+        expect(readdirSync(dir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+    });
+
+    it('the host goes on with its other work while thousands of messages are compared', async () => {
+        const all = Array.from({ length: SAID_ROWS }, (_, n) => ({ at: T + n * 1000, prompt: false, event: { kind: 'message' as const, speaker: 'agent' as const, peerName: null, text: `n${n} ${'some words '.repeat(100)}` } }));
+        let turns = 0, going = true;
+        const count = () => { if (going) { turns += 1; setImmediate(count); } };
+        setImmediate(count);
+        const gaps = await missing(all, { gaps: [{ after: 1, from: T - DAY, to: T + 30 * DAY }], told: [] }, T + 30 * DAY);
+        going = false;
+        expect(gaps.map((g) => g.said.length)).toEqual([SAID_ROWS]);
+        expect(turns).toBeGreaterThan(2);
+    });
+});
+
+describe('a chat paged back past rows that were put back', () => {
+    const row = (position: number, message: Record<string, unknown>) => `${JSON.stringify({ position, message: { ...message, writtenByRun: 'run-1' }, run_id: null, recorded_at: iso(T + position * 1000) })}\n`;
+    const words = (text: string, back = false) => ({ kind: 'message', speaker: 'agent', peerName: null, text, ...(back ? { [RECOVERED_FIELD]: 'claude' } : {}) });
+    const tool = (n: number) => ({ kind: 'tool', toolCallId: `c${n}`, name: 'Bash', title: 'ls', status: 'completed' });
+
+    it('a ledger that begins with one: back to the beginning, every message once and in order', async () => {
+        const store = new ThreadStore(dir), old = Array.from({ length: 40 }, (_, n) => row(n + 1, words(`m${n + 1}`)));
+        const rows = [...old, row(40.25, words('back 1', true)), row(40.5, words('back 2', true)), row(40.75, words('back 3', true)), ...Array.from({ length: 2998 }, (_, n) => row(41 + n, n === 2997 ? words('the last') : tool(n)))];
+        writeFileSync(log(), rows.join(''));
+        const host = new SessionHost({ userData: root, driverFor: () => () => { throw new Error('nothing starts'); }, store: () => store, currentRecord: () => null, chatHomes: () => [] });
+        await vi.waitFor(() => { expect(host.ledgerFor(id).length).toBeGreaterThan(2000); }, { timeout: 20_000 });
+        const ledger = host.ledgerFor(id), textsOf = (all: readonly TimedEvent[]) => all.flatMap((r) => (r.event.kind === 'message' ? [r.event.text] : []));
+        // CONTROL: the ledger was cut inside what was put back.
+        expect(textsOf(ledger)).toEqual(['back 2', 'back 3', 'the last']);
+        expect(ledgerCut(ledger)).toEqual({ before: 40.5 });
+        const pages = new OlderChat((agentId, ask) => host.olderMessages(agentId as AgentId, { ...ask, lines: 25 }));
+        pages.sync(id, ledger);
+        for (let n = 0; n < 20 && pages.pages.more; n += 1) { pages.load(); await vi.waitFor(() => { expect(pages.pages.loading).toBe(false); }, { timeout: 10_000 }); }
+        expect(pages.pages).toMatchObject({ more: false, problem: null });
+        expect([...textsOf(pages.pages.rows), ...textsOf(ledger)]).toEqual([...old.map((_, n) => `m${n + 1}`), 'back 1', 'back 2', 'back 3', 'the last']);
+        await host.settled();
+    });
+
+    it('the place to start is found among them too: what is after it is not read', async () => {
+        writeFileSync(log(), [row(1, words('one')), row(2, words('two')), ...Array.from({ length: 999 }, (_, n) => row(2 + (n + 1) / 1000, words(`back ${n}`, true))), row(3, words('three'))].join(''));
+        const real = JSON.parse;
+        let parsed = 0;
+        const spy = vi.spyOn(JSON, 'parse').mockImplementation(((text: string, reviver?: never) => { if (typeof text === 'string' && text.startsWith('{"position":')) parsed += 1; return real(text, reviver); }) as typeof JSON.parse);
+        try {
+            const page = await readMessagesBefore(new ThreadStore(dir), id, { before: 2.003 });
+            expect(page.rows.map((r) => r.position)).toEqual([1, 2, 2.001, 2.002]);
+        } finally { spy.mockRestore(); }
+        expect(parsed).toBeLessThan(20);
+    });
+
+    it('pages already read are read again when something was put back in them', async () => {
+        const ledger = (count: number) => [{ id: `${id}:earlier`, event: { kind: 'earlier', count, turns: 0 }, at: null }, { id: `${id}:h50`, event: words('newest'), at: null }] as unknown as TimedEvent[];
+        let asked = 0;
+        const pages = new OlderChat(async () => { asked += 1; return { ok: true, rows: [], before: null }; });
+        const read = async (count: number) => { pages.sync(id, ledger(count)); pages.load(); await vi.waitFor(() => { expect(pages.pages.loading).toBe(false); }); };
+        await read(49);
+        await read(49);
+        expect(asked).toBe(1);
+        await read(53);
+        expect(asked).toBe(2);
+    });
+});
+
 describe('what is not put back', () => {
     it('anything from before the first row, or for a record with none: it was never there, or the person cleared it', async () => {
         const store = new ThreadStore(dir);
@@ -287,6 +401,15 @@ describe('the file of a conversation', () => {
         mkdirSync(day, { recursive: true });
         writeFileSync(join(day, `rollout-x-${THREAD}.jsonl`), '');
         expect(await providerChatFile('codex', THREAD, [join(root, 'c')])).toBe(join(day, `rollout-x-${THREAD}.jsonl`));
+    });
+
+    it('a Codex chat is looked for first in the day its id was made, however many days came after', async () => {
+        const made = new Date(2024, 1, 3, 12), stamp = made.getTime().toString(16).padStart(12, '0'), thread = `${stamp.slice(0, 8)}-${stamp.slice(8)}-7a6b-8c7d-12510000cccc`;
+        const sessions = join(root, 'long', 'sessions'), day = (d: Date) => join(sessions, String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0'));
+        for (let n = 0; n < 1000; n += 1) mkdirSync(day(new Date(2024, 1, 3 + n)), { recursive: true });
+        const file = join(day(made), `rollout-x-${thread}.jsonl`);
+        writeFileSync(file, '');
+        expect(await providerChatFile('codex', thread, [join(root, 'long')])).toBe(file);
     });
 
     it('the note of how far it was compared is among the files Genie knows', () => {
