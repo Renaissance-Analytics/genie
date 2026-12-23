@@ -944,6 +944,11 @@ export class AgentSession {
         return this.promptable && !this.#held && this.#coolingCancel === null;
     }
 
+    /** Work handed over now would open a turn here: alive, up, with no turn running and nothing parked. A turn that failed or was stopped is over too. */
+    get opensTurn(): boolean {
+        return this.running && !this.#needsNewDriver && !this.#starting && !this.#inTurn && !this.#held && this.#approval === null;
+    }
+
     get turnState(): TurnState {
         return this.#turnState;
     }

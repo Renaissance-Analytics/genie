@@ -79,7 +79,19 @@ const WORDS: Readonly<Record<string, UsageFailureWords>> = {
 
 const GENERIC: UsageFailureWords = { words: "Claude Code couldn't read this account's usage.", next: 'Try Check usage now; if it keeps failing, open the details below.' };
 
+/** The same for Codex (Tynn #1190), which gives no reasons of its own: only Genie's codes. */
+const CODEX_WORDS: Readonly<Record<string, UsageFailureWords>> = {
+    [USAGE_FAILURE.timeout]: { words: "Codex didn't answer in time, so this account's usage couldn't be read.", next: CHECK_AGAIN },
+    [USAGE_FAILURE.ended]: { words: "Codex stopped before it reported this account's usage.", next: CHECK_AGAIN },
+    [USAGE_FAILURE.cannotAsk]: { words: "Genie couldn't start Codex to read this account's usage.", next: 'Check that Codex is installed, then Check usage now.' },
+    [USAGE_FAILURE.noReading]: { words: "Codex answered but didn't report this account's usage.", next: CHECK_AGAIN },
+    [USAGE_FAILURE.whoUnknown]: { words: "Genie couldn't ask Codex which account is signed in, so this one wasn't read.", next: CHECK_AGAIN },
+    [USAGE_FAILURE.signedOut]: { words: "This account isn't signed in to Codex, so its usage can't be read.", next: 'Sign in to this account.' },
+};
+const CODEX_GENERIC: UsageFailureWords = { words: "Codex couldn't read this account's usage.", next: GENERIC.next };
+
 /** A failed read's code, in words. Any code not known here (a reason the provider added since) reads as the generic sentence. */
-export function usageFailureWords(code: string): UsageFailureWords {
+export function usageFailureWords(code: string, provider = 'claude'): UsageFailureWords {
+    if (provider === 'codex') return Object.hasOwn(CODEX_WORDS, code) ? CODEX_WORDS[code]! : CODEX_GENERIC;
     return Object.hasOwn(WORDS, code) ? WORDS[code]! : GENERIC;
 }

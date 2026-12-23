@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { doctorMayStart, type GenieRunning } from '../core/genie-running.js';
 import { ToolDefinition, type McpToolResult } from '@particle-academy/prism-mcp';
+import type { AccountRecord } from '../core/accounts.js';
 import type { AgentRecord } from '../core/identity.js';
 import type { ProcessTree } from '../core/process-tree.js';
 import { workspaceDisplayName } from '../core/workspace-name.js';
@@ -21,6 +22,7 @@ import { clearDoctorHold, writeDoctorHold } from './genie-running-file.js';
 import { legacyProviderHomes, runtimeDir } from './paths.js';
 import type { Registration } from './mcp-tools.js';
 import { OS_WORKSPACE, Registry } from './registry.js';
+import { accountStartRefusal } from './codex-account-dirs.js';
 import { sessionAccountsOf, type SessionAccounts } from './session-accounts.js';
 import { SessionHost, type DriverFor } from './session-host.js';
 import { SettingsStore } from './settings-store.js';
@@ -119,10 +121,12 @@ export class DoctorRun {
      * Genie's account book, read (Tynn #1142): never made (no book, no lookup: the provider's default home, as before), and a
      * book that cannot be read never stops doctor, which is there to repair a broken install.
      */
-    async #accounts(home: string): Promise<SessionAccounts | null> {
+    async #accounts(home: string): Promise<(SessionAccounts & { readonly accountReady: (account: AccountRecord) => string | null }) | null> {
         if (!existsSync(join(runtimeDir(home), 'accounts.json'))) return null;
         try {
-            return sessionAccountsOf(await AccountsHost.open({ root: home, legacyHomes: legacyProviderHomes() }));
+            const book = await AccountsHost.open({ root: home, legacyHomes: legacyProviderHomes() });
+            // A Codex account's links are looked at before its start here too (Tynn #1190).
+            return { ...sessionAccountsOf(book), accountReady: (account) => accountStartRefusal(account, (dir) => book.prepareCodexDir(dir)) };
         } catch {
             return null;
         }

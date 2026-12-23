@@ -65,7 +65,7 @@ import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
 import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
-import { ClaudeAccountsLive, claudeSignedInByView, claudeSignedInNow } from './claude-accounts-live.js';
+import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive } from './claude-accounts-live.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
@@ -260,8 +260,7 @@ import { nodePhpVersionsFs } from './php-versions.js';
 import { checkProviderHealth, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
 import { AccountIdentityReader } from './account-identity.js';
 import { headroomArrival, IdentityWatch, identityReadHooks } from './identity-watch.js';
-import { AccountSwitchFlow, type AccountSwitchStart } from './account-switch-host.js';
-import { accountSwitchSignal } from '../core/account-switch.js';
+import type { AccountRecord } from '../core/accounts.js';
 import { afterSignedIn, LoginHost, statusCommandFor } from './login-host.js';
 import { accountIdentityFrom, SIGNED_IN_AGAIN } from '../core/provider-login.js';
 import { tellDesignLoginRan } from '../core/design-login.js';
@@ -885,10 +884,23 @@ async function main(): Promise<void> {
     const terminalHost = new TerminalHost(terminalsClient.ptyPort(), { terminals: (workspaceId) => limitOf(settings.snapshotFor(workspaceId), 'terminals') });
     const terminalsService = new TerminalsService(terminalHost);
     terminalHost.onExit(() => { hostingNow?.processEnded(); });
+    /** Trust is given once (Tynn #1190): a workspace trusted in Genie is trusted in the Codex account something starts on there. */
+    const trustForLaunch = (account: AccountRecord, cwd: string): void => {
+        if (account.provider !== 'codex' || account.configDir === undefined) return;
+        try { if (accounts.trustInCodexDir(account.configDir, cwd) === 'left') say(`accounts: ${account.label}: its config.toml was left as it is, so the workspace's trust was not added to it`); } catch (error) { say(`accounts: ${account.label}: the workspace's trust could not be added: ${error instanceof Error ? error.message : String(error)}`); }
+    };
     // TAKE OVER'S ONE OWNER (Tynn #553, P5d.5c): who has a TUI open. This host opens no window; whoever clicked opens its own.
     const takeOverHost = new TakeOverHost({
         accountFor: record => accounts.activeFor(record.provider),
-        prepareAccount: (record) => { settingsFollow.prepare(accounts.activeFor(record.provider)); },
+        prepareAccount: (record, cwd) => {
+            const account = accounts.activeFor(record.provider);
+            // As an agent's start does (Tynn #1190): the conversations are there, or nothing opens; the workspace is a trusted one.
+            const refused = accountStartRefusal(account, (dir) => accounts.prepareCodexDir(dir));
+            if (refused !== null) return refused;
+            settingsFollow.prepare(account);
+            trustForLaunch(account, cwd);
+            return null;
+        },
         terminals: terminalHost,
         openWindow: () => {},
         mcp: () => { const e = mcp?.endpoint() ?? null; return e ? { mcpUrl: e.url, token: e.token } : null; },
@@ -932,7 +944,7 @@ async function main(): Promise<void> {
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).
-        heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir)),
+        heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)),
         onChange: (view) => engineRef?.takeOverEvent(view),
     });
     /** This host's own spawn-host children (no window reaches them): their frames, and their "ready". */
@@ -1628,18 +1640,16 @@ async function main(): Promise<void> {
     // whenever a provider's status is measured again.
     // A sign-in per ACCOUNT runs here, in this host; a window only shows its terminal (Tynn #479). Composed once the sessions exist.
     let logins: LoginHost | null = null;
-    // Switching accounts = the provider's own login in its one home; no agent is touched (Tynn #753). Composed once the sessions exist.
-    let switchAccount: ((provider: string) => AccountSwitchStart) | null = null;
-    let switchFlow: AccountSwitchFlow | null = null;
     // SIGN-INS FOR WHOEVER ASKED (Tynn #896): the provider's own login, started here; this machine's window that asked
     // opens it (terminal.window) and its closing cancels the login. Another machine's opens its own with a ticket.
     const signIns = hostSignIns({
         login: (provider, accountId) => logins?.start(provider, accountId) ?? { ok: false, reason: 'Genie’s sign-in is not ready yet; try again in a moment.' },
-        switchLogin: (provider) => switchAccount?.(provider) ?? { ok: false, reason: 'Genie’s accounts are not ready yet; try again in a moment.' },
         providerOf: (agentId) => hostRegistry.find(agentId)?.provider ?? null,
         // CLAUDE SIGNS IN IN THE BROWSER (Tynn #1011): an agent's Log in signs the active account in; a switch naming an account
         // signs that one in and makes it active; a switch naming none is Use another account. No terminal.
         claudeBrowser: (choose, context, switching) => claudeSignInFor(choose, context, switching),
+        // CODEX TOO (Tynn #1190); only the main account's own sign-in is still Codex's in a terminal.
+        codexBrowser: (choose, context, switching) => codexSignInFor(choose, context, switching),
         cancel: (terminalId) => logins?.cancel(terminalId),
         openWindow: (context, route, closed) => openCallersTerminalWindow(terminalWindowPorts, context, route, { startedHere: false, ended: closed }),
     });
@@ -1664,11 +1674,18 @@ async function main(): Promise<void> {
         changed: () => { accountsChangedNow?.(); checkActiveOutNow?.(); },
     });
     void claudeLive.refresh();
-    /** Every known account, and for Claude whether somebody is signed in to it, by the last read (Tynn #1160). */
-    const accountsToSwitchTo = () => {
-        const all = accounts.list(), view = claudeLive.view();
-        return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, ...(a.provider === 'claude' ? { signedIn: claudeSignedInByView(a, all, view) } : {}) }));
-    };
+    // Each Codex account's too (Tynn #1190), asked of Codex in its own folder and once in the main home.
+    const codexLive = new CodexAccountsLive({
+        accounts: () => accounts.list(),
+        describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex),
+        recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
+        changed: () => { accountsChangedNow?.(); checkActiveOutNow?.(); },
+    });
+    void codexLive.refresh();
+    /** Who is signed in is read again, for the provider something changed in. */
+    const readLive = (provider: string): void => { void (provider === 'codex' ? codexLive : claudeLive).refresh(); };
+    /** Every known account, and whether somebody is signed in to it, by the last read (Tynn #1160; Codex, issue #860). */
+    const accountsToSwitchTo = () => accountsToOffer(accounts.list(), { claude: claudeLive.view(), codex: codexLive.view() });
     /*
      * EACH ACCOUNT'S USAGE, READ WHEN IT IS NEEDED (Tynn #1084). A Claude reading only came from an agent's turn in that account's
      * folder, so an account switched to with no agent on it yet read "Usage unknown" for good. A switch, an account's first use
@@ -1678,12 +1695,16 @@ async function main(): Promise<void> {
      */
     const usageProbes = new UsageProbes({
         turn: (account, read) => cliReadings.run(account.provider, read),
-        read: (account, reading) => account.provider === 'codex' ? readCodexUsage(account.configDir!, realCodexCliOptions(), reading?.signal) : readClaudeUsage({ configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }),
+        read: (account, reading) => account.provider === 'codex' ? readCodexUsage(account.configDir ?? legacyProviderHomes().codex, realCodexCliOptions(), reading?.signal) : readClaudeUsage({ configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }),
         // Asked of Claude Code afresh (`claude auth status`, credentials withheld), as a Switch asks: the default home holds ONE
         // sign-in, and is read for a default-home account only while it is that account's.
         canRead: async (account) => {
-            // A Codex account is asked in its own folder, and says itself when it is signed out (Tynn #1190).
-            if (account.provider === 'codex') return null;
+            // A Codex account of its own is asked there, and says itself when it is signed out (Tynn #1190); in the main home, only the one signed in.
+            if (account.provider === 'codex') {
+                const there = account.configDir !== undefined || await codexSignedInNow(account);
+                if (there === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Codex could not be asked who is signed in' };
+                return there ? null : { code: USAGE_FAILURE.signedOut, detail: 'Codex says this account is not signed in' };
+            }
             const signedIn = await claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) });
             if (signedIn === true) return null;
             if (signedIn === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Claude Code could not be asked who is signed in' };
@@ -1718,7 +1739,7 @@ async function main(): Promise<void> {
             announceSwitch(provider, id);
             host.accountChanged(provider);
             void providerHealth.refresh(provider);
-            void claudeLive.refresh();
+            readLive(provider);
         },
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); designAuthNow?.forget(id); saveBoardNow?.(); },
@@ -1727,7 +1748,7 @@ async function main(): Promise<void> {
             if (!ui?.openExternal) throw new Error('Open Genie on this machine to sign in: the sign-in page opens in this machine\'s browser.');
             await ui.openExternal(url);
         },
-        changed: () => { void claudeLive.refresh(); accountsChangedNow?.(); },
+        changed: () => { readLive(own); accountsChangedNow?.(); },
         tell: (words, retry, about) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}), ...(about !== undefined ? { about } : {}) } }); },
         platform: process.platform,
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
@@ -1742,7 +1763,7 @@ async function main(): Promise<void> {
         signedInActive: claudeSignedInActive({
             attribution: (provider) => { readingAttribution.signedIn(provider); },
             refreshHealth: (provider) => { void providerHealth.refresh(provider); },
-            refreshLive: () => { void claudeLive.refresh(); },
+            refreshLive: () => { readLive(own); },
             signedOutAgents: (provider, id) => host.signedOutAgents(provider, id),
             restart: (id) => { void trustRestart(id as AgentId, 'signed-in').then((r) => { if (r.ok) host.prompt(id as AgentId, SIGNED_IN_AGAIN, 'genie'); }); },
             resumeLimit: (provider, id) => { host.resumeLimit(provider, id); },
@@ -1761,7 +1782,11 @@ async function main(): Promise<void> {
     });
     // A CODEX ACCOUNT WITH A FOLDER OF ITS OWN (Tynn #1190): the same steps, Codex's own sign-in in that folder. The main
     // account is asked in the main home, so switching back to it needs no sign-in.
-    const describeCodex = (configDir: string) => cliReadings.run('codex', (reading) => describeCodexAccount(configDir, realCodexCliOptions(), reading.signal));
+    // (`describeCodex` is a function declaration: the first read of the accounts above asks through it.)
+    function describeCodex(configDir: string) { return cliReadings.run('codex', (reading) => describeCodexAccount(configDir, realCodexCliOptions(), reading.signal)); }
+    function codexSignedInNow(account: AccountRecord): Promise<boolean | null> {
+        return claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => describeCodexAccount(dir ?? legacyProviderHomes().codex, realCodexCliOptions()), defaultDir: () => legacyProviderHomes().codex });
+    }
     const codexSignIns = new ClaudeSignIns({
         ...signInPorts('codex'),
         cli: CODEX_SIGN_IN,
@@ -1789,6 +1814,20 @@ async function main(): Promise<void> {
         accountsChangedNow?.();
         return switched;
     };
+    /** The same for Codex (Tynn #1190). `null`: the main account's own sign-in, which stays Codex's in a terminal. */
+    const codexSignInFor = async (choose: string | undefined, context: CallContext | undefined, switching: boolean): Promise<AccountsActResult | null> => {
+        if (choose === undefined) {
+            if (switching) return codexSignIns.useAnother('subscription', context);
+            const active = accounts.activeFor('codex');
+            return active.configDir === undefined ? null : codexSignIns.signIn(active.id, context);
+        }
+        const named = claudeAccountNamed(accounts.list(), choose, 'codex');
+        if (named === 'several') return { ok: false, reason: `More than one Codex account answers to "${choose}". Switch to the one you mean in the Codex account menu.` };
+        if (named === null) return codexSignIns.useAnother('subscription', context);
+        const switched = await codexSignIns.switchTo(named.id, context);
+        accountsChangedNow?.();
+        return switched;
+    };
     const accountsAct = async (action: AccountsAction, context?: CallContext): Promise<AccountsActResult> => {
         try {
             if (action.kind === 'rename') await accounts.rename(action.id, action.label);
@@ -1810,7 +1849,7 @@ async function main(): Promise<void> {
                 announceSwitch(target.provider, target.id);
                 host.accountChanged(target.provider);
                 void providerHealth.refresh(target.provider);
-                void claudeLive.refresh();
+                readLive(target.provider);
                 accountsChangedNow?.();
             }
             else if (action.kind === 'read-usage') {
@@ -1839,7 +1878,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), claudeLive.current(20_000), { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(accounts.activeFor('claude').id), signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(accounts.activeFor('claude').id), signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2209,11 +2248,7 @@ async function main(): Promise<void> {
         launchHeld: (provider) => providerHold.words(provider),
         prepareAccount: (account) => { settingsFollow.prepare(account); },
         accountReady: (account) => accountStartRefusal(account, (dir) => accounts.prepareCodexDir(dir)),
-        // Trust is given once (Tynn #1190): a workspace trusted in Genie is trusted in the Codex account it starts on.
-        trustedLaunch: (account, cwd) => {
-            if (account.provider !== 'codex' || account.configDir === undefined) return;
-            try { if (accounts.trustInCodexDir(account.configDir, cwd) === 'left') say(`accounts: ${account.label}: its config.toml was left as it is, so the workspace's trust was not added to it`); } catch (error) { say(`accounts: ${account.label}: the workspace's trust could not be added: ${error instanceof Error ? error.message : String(error)}`); }
-        },
+        trustedLaunch: (account, cwd) => { trustForLaunch(account, cwd); },
         // An account's first use (Tynn #1084): its usage is read when it has none of its own, and the panel's "still on" count moves.
         onAccountUsed: (account) => { void usageProbes.request(account); accountsChangedNow?.(); },
         // An agent turned out to stay on its account (or stopped): the Accounts panel's count changes (Tynn #1084).
@@ -2327,11 +2362,6 @@ async function main(): Promise<void> {
         await host.deliverOwed(id);
         return { ok: true };
     };
-    // SWITCH ACCOUNT (Tynn #753): the provider's own login, in its one home, in a terminal with the steps on screen. No agent is
-    // stopped or started again; when the login ends the identity read (onSignedIn below) records which account is signed in.
-    // S9 (Tynn #482): the switch runs through the flow, which reads who is signed in once its login is over and tells every
-    // window which account is active, or that nothing changed (with Retry).
-    switchAccount = (provider) => switchFlow?.start(provider) ?? { ok: false, reason: 'Genie’s sign-in is not ready yet; try again in a moment.' };
     hostVerdicts = new TrustVerdicts({
         agentsOf: (workspaceId) => hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId).map((a) => a.id),
         untrustedNow: (id) => { const record = hostRegistry.find(id); return record ? hostUntrustedNow(record) : false; },
@@ -2386,19 +2416,6 @@ async function main(): Promise<void> {
         },
         // CLAUDE DESIGN (#1081): no status to ask, so the agents that waited are told it was RUN and to retry.
         onDesignLoginEnded: (accountId) => { designAuth.apply({ kind: 'login-ended' }, accountId ?? accounts.activeFor('claude').id); tellDesignLoginRan(host); },
-        // A switch's login is over (Tynn #482): the flow reads who is signed in and says so.
-        onSwitchEnded: (provider, signedIn) => { void switchFlow?.settle(provider, signedIn); },
-    });
-    const switchLogin = logins;
-    switchFlow = new AccountSwitchFlow({
-        login: switchLogin,
-        active: (provider) => { const a = isAcpProvider(provider) ? accounts.activeFor(provider) : null; return a ? { id: a.id, label: a.label } : { id: '', label: provider }; },
-        readIdentity: (provider) => { if (!isAcpProvider(provider)) return Promise.resolve(); readingAttribution.signedIn(provider); return readIdentity(provider); },
-        emit: (outcome) => {
-            // A switch by signing in again (Tynn #753) is a switch too: the agents are told their new room (Tynn #1011).
-            if (outcome.kind === 'switched') announceSwitch(outcome.provider, outcome.accountId);
-            engine.callback({ name: 'toolSignal', signal: accountSwitchSignal(outcome) });
-        },
     });
     const phoneRegistry = phoneRegistryNow = new Registry(new HostRegistryStore({ call: (store, method, args) => stores.call(store, method, args), registryDropped: () => registryStore.dropped }));
     await phoneRegistry.load({ name: hostname(), healthy: true });
