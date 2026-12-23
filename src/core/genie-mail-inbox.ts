@@ -59,10 +59,20 @@ export type GenieMailStep = 'docker' | 'download' | 'start';
 export type DockerHow = 'start' | 'password' | 'install';
 
 /** What the button does about a Docker that does not answer (core/docker-keeper.ts `canStart`; Linux's own engine is a system service). */
-export function dockerHow(_input: { readonly canStart: boolean; readonly installed: boolean; readonly platform: string }): DockerHow { return 'start'; }
+export function dockerHow(input: { readonly canStart: boolean; readonly installed: boolean; readonly platform: string }): DockerHow {
+    if (input.canStart) return 'start';
+    return input.installed && input.platform === 'linux' ? 'password' : 'install';
+}
 
 /** The same in one line, for a window too old to draw it. */
-export function setupWords(_s: GenieMailSetup): string { return ''; }
+export function setupWords(s: GenieMailSetup): string {
+    switch (s.state) {
+        case 'working': return 'Setting up Genie Mail. Open the Inbox again in a moment.';
+        case 'docker': return s.how === 'install' ? 'Genie Mail needs Docker, which is not installed.' : 'Genie Mail needs Docker, which is not running.';
+        case 'stopped': return 'Genie Mail is stopped. Start Mailpit in Services.';
+        case 'failed': return `Genie Mail could not be set up: ${s.reason}`;
+    }
+}
 
 export interface GenieMailList {
     readonly items: readonly GenieMailItem[];

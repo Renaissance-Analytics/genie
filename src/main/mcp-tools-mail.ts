@@ -88,7 +88,7 @@ const DEFAULT_WAIT_SECONDS = 60;
 const MAX_WAIT_SECONDS = 300;
 const NOT_HERE = 'this Genie has no Genie Mail (doctor mode runs none); nothing was done';
 const NO_MAIL = 'this workspace has no Genie Mail: its mail is not the shared Mailpit. Add one with `services add` (engine mailpit), then call mail again. Nothing was done';
-const NO_MAILPIT = "Genie's shared Mailpit is not there to read (`services list` shows it); nothing was read";
+const NO_MAILPIT = 'Genie Mail is not set up on this workstation yet, so there is no mail to read. `services add` (engine mailpit) sets it up for this workspace. Nothing was read';
 const PAGE = 200;
 /** How far back a lookup reads: past every inbox's cap (500 each, decision 5), never the whole store unbounded. */
 const SCAN_LIMIT = 20_000;

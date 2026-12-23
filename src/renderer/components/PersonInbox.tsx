@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Drawer, Icon } from '@particle-academy/react-fancy';
+import { Button, Drawer, Icon, Progress } from '@particle-academy/react-fancy';
 import { ago } from '../../core/inbox-threads.js';
-import type { GenieMailItem, GenieMailList, GenieMailMessage, GenieMailSetup } from '../../core/genie-mail-inbox.js';
+import type { GenieMailItem, GenieMailList, GenieMailMessage, GenieMailSetup, GenieMailStep } from '../../core/genie-mail-inbox.js';
+import { formatElapsed } from '../toolchain-view.js';
 
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135; the owner, 2026-12-18: "The fucking Inbox is for the genie hosted
@@ -27,8 +28,56 @@ export interface GenieMailInboxViewProps {
     now: number;
     onOpen: (id: string | null) => void;
     onClose: () => void;
+    /** Genie Mail is not ready, and this is how it stands (Tynn #1242); absent/null = it is. */
     setup?: GenieMailSetup | null | undefined;
+    /** The one button of what stands in the way. */
     onSetup?: (() => void) | undefined;
+    /** That button was pressed and is not answered yet. */
+    setupBusy?: boolean | undefined;
+    /** Why the last press came to nothing. */
+    setupProblem?: string | null | undefined;
+}
+
+const STEP_WORDS: Record<GenieMailStep, string> = { docker: 'Starting Docker', download: 'Downloading', start: 'Starting' };
+
+/** GENIE MAIL ON ITS WAY (Tynn #1242): what Genie is doing, or the one thing the person can press. */
+function SetupPane({ setup, onPress, busy, problem }: { setup: GenieMailSetup; onPress?: (() => void) | undefined; busy: boolean; problem: string | null }) {
+    const working = setup.state === 'working';
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (!working) return undefined;
+        setNow(Date.now());
+        const tick = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(tick);
+    }, [working]);
+    if (setup.state === 'working') {
+        return (
+            <div data-mail-setup="working" data-mail-step={setup.step} className="flex flex-col gap-3 px-6 py-10">
+                <span className="flex items-center gap-2 text-[14px] font-semibold text-[var(--fg-1)]">
+                    <Icon name="loader-circle" size="sm" className="shrink-0 animate-spin" />
+                    Setting up Genie Mail
+                </span>
+                <Progress indeterminate size="sm" color="blue" aria-label="Setting up Genie Mail" />
+                <span className="flex items-center text-[12px] text-[var(--fg-3)]">
+                    <span>{STEP_WORDS[setup.step]}</span>
+                    <span data-mail-elapsed="" className="ml-auto font-mono">{formatElapsed(Math.max(0, now - setup.since))}</span>
+                </span>
+            </div>
+        );
+    }
+    const say = setup.state === 'docker'
+        ? setup.how === 'install' ? { icon: 'server', title: 'Genie Mail needs Docker', button: 'Get Docker', go: 'arrow-right' } : { icon: 'server', title: 'Docker is not running', button: 'Start Docker', go: 'play' }
+        : setup.state === 'stopped' ? { icon: 'inbox', title: 'Genie Mail is stopped', button: 'Start', go: 'play' }
+        : { icon: 'triangle-alert', title: 'Genie Mail did not start', button: 'Try again', go: 'rotate-cw' };
+    const why = problem ?? (setup.state === 'failed' ? setup.reason : null);
+    return (
+        <div data-mail-setup={setup.state} className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+            <Icon name={say.icon} size="lg" className="text-[var(--fg-3)]" />
+            <span className="text-[14px] font-semibold text-[var(--fg-1)]">{say.title}</span>
+            {why ? <span data-mail-setup-why="" className="max-w-full break-words text-[12px] text-[var(--fg-3)]">{why}</span> : null}
+            <Button type="button" size="sm" color="blue" icon={say.go} loading={busy} disabled={busy} data-action="mail-setup" onClick={onPress}>{say.button}</Button>
+        </div>
+    );
 }
 
 function sizeWords(bytes: number): string {
@@ -110,7 +159,9 @@ export function GenieMailInboxView(p: GenieMailInboxViewProps) {
                     <Icon name="x" size="sm" />
                 </Button>
             </div>
-            {list === null ? (
+            {p.setup ? (
+                <SetupPane setup={p.setup} onPress={p.onSetup} busy={p.setupBusy === true} problem={p.setupProblem ?? null} />
+            ) : list === null ? (
                 <p data-mail-loading="" className="px-4 py-6 text-center text-[13px] text-[var(--fg-4)]">Reading Genie Mail…</p>
             ) : list.problem ? (
                 <p data-mail-problem="" className="px-4 py-6 text-center text-[13px] text-[var(--fg-3)]">{list.problem}</p>
@@ -140,7 +191,9 @@ export interface GenieMailInboxProps {
     list: () => Promise<GenieMailList>;
     read: (id: string) => Promise<GenieMailMessage>;
     onClose: () => void;
+    /** How Genie Mail's set-up stands now, as the host pushes it (`features.mail.setup`). */
     setup?: GenieMailSetup | null | undefined;
+    /** Do the one thing `setup` offers. Answers why it came to nothing, or null. */
     onSetup?: ((setup: GenieMailSetup) => Promise<string | null>) | undefined;
     /** The clock the list reads `ago` from; absent = now. */
     now?: number | undefined;
@@ -157,6 +210,8 @@ export function GenieMailInbox(p: GenieMailInboxProps) {
     const [openId, setOpenId] = useState<string | null>(null);
     const [message, setMessage] = useState<GenieMailMessage | null>(null);
     const [messageProblem, setMessageProblem] = useState<string | null>(null);
+    const [setupBusy, setSetupBusy] = useState(false);
+    const [setupProblem, setSetupProblem] = useState<string | null>(null);
     const listRef = useRef(p.list);
     listRef.current = p.list;
 
@@ -168,6 +223,14 @@ export function GenieMailInbox(p: GenieMailInboxProps) {
     }, [p.open, p.changed]);
 
     if (!p.open) return null;
+    // The host's word as it stands now; before its first push, what the list was answered with.
+    const setup = p.setup ?? list?.setup ?? null;
+    const onSetup = p.onSetup;
+    const pressSetup = onSetup && setup ? (): void => {
+        setSetupBusy(true);
+        setSetupProblem(null);
+        onSetup(setup).then(setSetupProblem, (error: unknown) => setSetupProblem(why(error))).finally(() => setSetupBusy(false));
+    } : undefined;
     const onOpen = (id: string | null): void => {
         setOpenId(id);
         setMessage(null);
@@ -181,7 +244,7 @@ export function GenieMailInbox(p: GenieMailInboxProps) {
     };
     return (
         <Drawer open onClose={p.onClose} side="left" attach="container" className="w-[min(420px,92%)] bg-[var(--surface)] text-[var(--fg-1)]" data-person-inbox-drawer="">
-            <GenieMailInboxView list={list} openId={openId} message={message} messageProblem={messageProblem} now={p.now ?? Date.now()} onOpen={onOpen} onClose={p.onClose} />
+            <GenieMailInboxView list={list} openId={openId} message={message} messageProblem={messageProblem} now={p.now ?? Date.now()} onOpen={onOpen} onClose={p.onClose} setup={setup} onSetup={pressSetup} setupBusy={setupBusy} setupProblem={setupProblem} />
         </Drawer>
     );
 }

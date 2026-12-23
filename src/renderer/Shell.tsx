@@ -70,6 +70,7 @@ import { InboxFlyout } from './components/InboxFlyout.js';
 import { GenieMailInbox } from './components/PersonInbox.js';
 import { isPersonInbox, PERSON_INBOX } from '../core/person-inbox.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
+import { pressMailSetup } from './mail-setup.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import { TynnTooOldContext, useTynnTooOldFocusRecheck, type TynnTooOldView } from './components/TynnTooOldNotice.js';
 import type { ProviderStatus } from './components/FeatureSurfaces.js';
@@ -1382,6 +1383,8 @@ export function Shell({
                         open={personOpen}
                         changed={features.mail?.changed ?? 0}
                         list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
+                        setup={features.mail?.setup ?? null}
+                        onSetup={(setup) => pressMailSetup(setup, featureAsk, onNavigate)}
                         read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
                         onClose={() => openInbox(null)}
                     />

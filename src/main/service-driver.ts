@@ -59,6 +59,7 @@ const DOCKER_QUERIES: ReadonlySet<string> = new Set(['version', 'image', 'contai
 
 /** The exit code a runner answers when the `docker` binary is not on this machine (the shell's own "command not found"). */
 export const DOCKER_NOT_INSTALLED_EXIT = 127;
+export const DOCKER_NOT_INSTALLED = 'Docker is not installed on this machine; service engines need it';
 
 /** Genie 1's DEFAULT_LOG_TAIL (argv.ts): how many lines a log read gives when none is asked for. */
 export const DEFAULT_LOG_TAIL = 500;
@@ -289,20 +290,22 @@ export class ServiceDriver {
     async #askAvailable(): Promise<Availability> {
         try {
             const r = await this.#run(['version', '--format', '{{.Server.Version}}']);
-            if (r.exitCode === DOCKER_NOT_INSTALLED_EXIT) return { ok: false, reason: 'Docker is not installed on this machine; service engines need it' };
+            if (r.exitCode === DOCKER_NOT_INSTALLED_EXIT) return { ok: false, reason: DOCKER_NOT_INSTALLED };
             if (r.exitCode !== 0 || /cannot connect/i.test(r.stdout)) {
                 return { ok: false, reason: 'Docker is installed but its daemon is not running; start Docker Desktop (or dockerd) and try again' };
             }
             return { ok: true, version: r.stdout.trim() };
         } catch {
-            return { ok: false, reason: 'Docker is not installed on this machine; service engines need it' };
+            return { ok: false, reason: DOCKER_NOT_INSTALLED };
         }
     }
 
-    async ensureImage(image: string, options: { consent: boolean }): Promise<{ kind: 'present' | 'pulled' | 'needs-consent'; image: string; note?: string }> {
+    /** `onPull`: it is not here and is being downloaded now. */
+    async ensureImage(image: string, options: { consent: boolean; onPull?: () => void }): Promise<{ kind: 'present' | 'pulled' | 'needs-consent'; image: string; note?: string }> {
         const have = await this.#run(['image', 'inspect', image]);
         if (have.exitCode === 0) return { kind: 'present', image };
         if (!options.consent) return { kind: 'needs-consent', image, note: `${image} is not on this machine; pulling it downloads the image from ${registryOf(image)}.` };
+        options.onPull?.();
         const pulled = await this.#run(['pull', image]);
         if (pulled.exitCode !== 0) throw new Error(pulled.stdout.trim() || `docker pull ${image} failed`);
         return { kind: 'pulled', image };

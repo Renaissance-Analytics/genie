@@ -1,4 +1,4 @@
-import { GENIE_MAIL_LIST_MAX, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailSection, type GenieMailSetup } from '../core/genie-mail-inbox.js';
+import { GENIE_MAIL_LIST_MAX, setupWords, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailSection, type GenieMailSetup } from '../core/genie-mail-inbox.js';
 import type { Inbox } from '../core/mail.js';
 import { routeMessage, type MailSource, type MailSummary } from '../core/mail-routing.js';
 import type { MailEventsSource, MailEventsSubscription } from './mailpit-events.js';
@@ -27,21 +27,22 @@ export interface PersonMailPort {
     workspaceName(workspaceId: string): string | null;
     /** Mailpit's websocket (G7): new mail. Absent/null = only what is asked is read. */
     events?(): MailEventsSource | null;
-    /** Makes and starts Genie's own Mailpit (Tynn #1242). Not used yet. */
+    /** Makes and starts Genie's own Mailpit when there is none to read (Tynn #1242). Absent = nobody here can. */
     readonly setup?: Pick<MailSetup, 'view' | 'open' | 'onChange'> | undefined;
 }
 
 /** The port as the host composes it: the `mail` tool's own port (its reader, its book, its websocket), for every workspace. */
-export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'events'>, workspaces: () => ReadonlyArray<{ readonly id: string; readonly name?: string | undefined }>): PersonMailPort {
+export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'events'>, workspaces: () => ReadonlyArray<{ readonly id: string; readonly name?: string | undefined }>, setup?: MailSetup | null): PersonMailPort {
     return {
         reader: () => mail.reader(),
         inboxes: () => workspaces().flatMap((w) => mail.inboxes(w.id).filter((i) => i.workspaceId === w.id)),
         workspaceName: (id) => workspaces().find((w) => w.id === id)?.name ?? null,
         events: () => mail.events?.() ?? null,
+        ...(setup ? { setup } : {}),
     };
 }
 
-const NO_MAILPIT = 'Genie Mail is not running: Genie’s shared Mailpit is not there to read (Services shows it).';
+const NOT_RUNNING = 'Genie Mail is not running here.';
 const ID_MAX = 200;
 const addresses = (list: ReadonlyArray<{ readonly Address: string }> | null | undefined): string[] => (list ?? []).map((a) => a.Address);
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
@@ -131,18 +132,23 @@ export class PersonMail {
     #socketDown = false;
     /** Which watch is current: an older watch's stop never stops a newer one (its subscription may have been renewed). */
     #watchToken = 0;
+    /** Genie Mail was being set up when last looked: ready now, an open drawer lists. */
+    #settingUp = false;
+    readonly #offSetup: (() => void) | undefined;
 
     constructor(port: PersonMailPort | null, onChange: () => void) {
         this.#port = port;
         this.#onChange = onChange;
         this.#told = this.#says();
+        this.#offSetup = port?.setup?.onChange(() => this.#setupMoved());
     }
 
     /** What the snapshot carries. The first call with a Mailpit configured reads the count, and the window is told once it is known. */
     section(): Pick<GenieMailSection, 'unread' | 'available' | 'changed' | 'setup'> {
         // Once a read has failed its retries carry on by themselves; a snapshot never adds one.
         if (!this.#succeeded && !this.#closed && this.#refreshing === null && this.#retries === 0 && this.#port?.reader()) this.#refreshAndTell();
-        return { unread: this.#unread, available: this.#available, changed: this.#changed };
+        const setup = this.#port?.setup?.view() ?? null;
+        return { unread: this.#unread, available: this.#available, changed: this.#changed, ...(setup ? { setup } : {}) };
     }
 
     /** Read Mailpit's unread count again. One read at a time; a failure is no count, never a made-up 0. */
@@ -165,17 +171,26 @@ export class PersonMail {
         return work;
     }
 
-    /** What Mailpit caught, newest first (its own order), every workspace's. */
-    async setUp(): Promise<GenieMailSetup | null> { return null; }
-
-    async list(limit: number = GENIE_MAIL_LIST_MAX, _options: { readonly setUp?: boolean } = {}): Promise<GenieMailList> {
+    /**
+     * What Mailpit caught, newest first (its own order), every workspace's. None to read: Genie sets its own up (Tynn #1242)
+     * and the answer is how that stands. `setUp: false`: a caller who may not have it done.
+     */
+    async list(limit: number = GENIE_MAIL_LIST_MAX, options: { readonly setUp?: boolean } = {}): Promise<GenieMailList> {
         const reader = this.#port?.reader() ?? null;
-        if (!reader) {
+        const setup = options.setUp === false ? undefined : this.#port?.setup;
+        let page: Awaited<ReturnType<MailpitReader['page']>> | null = null;
+        try {
+            page = await reader?.page({ start: 0, limit: Math.max(1, Math.min(GENIE_MAIL_LIST_MAX, Math.floor(limit))) }) ?? null;
+        } catch (error) {
+            if (!setup) throw error;
+        }
+        if (!reader || !page) {
             this.#available = false;
             this.#unread = null;
-            return { items: [], total: 0, problem: NO_MAILPIT };
+            await setup?.open('inbox');
+            const now = setup?.view() ?? null;
+            return { items: [], total: 0, problem: now ? setupWords(now) : NOT_RUNNING, ...(now ? { setup: now } : {}) };
         }
-        const page = await reader.page({ start: 0, limit: Math.max(1, Math.min(GENIE_MAIL_LIST_MAX, Math.floor(limit))) });
         this.#count(page);
         this.#available = true;
         this.#readOnce();
@@ -185,11 +200,18 @@ export class PersonMail {
         return { items: page.messages.map((s) => mailItemOf(s, inboxes, reader.source, name)), total: page.total };
     }
 
+    /** The person's press on what the drawer offers (Start, Try again): how it stands then. */
+    async setUp(): Promise<GenieMailSetup | null> {
+        if (!this.#port?.setup) throw new Error(NOT_RUNNING);
+        await this.#port.setup.open('person');
+        return this.#port.setup.view();
+    }
+
     /** One message, as text. Mailpit marks it read; the count is read again and the window told. */
     async read(id: string): Promise<GenieMailMessage> {
         if (typeof id !== 'string' || id.trim() === '' || id.length > ID_MAX) throw new Error('mail.read needs a message id, from the Inbox’s list');
         const reader = this.#port?.reader() ?? null;
-        if (!reader) throw new Error(NO_MAILPIT);
+        if (!reader) throw new Error(NOT_RUNNING);
         const message = await reader.message(id);
         const view = mailMessageOf(message, this.#port!.inboxes(), reader.source, (w) => this.#port!.workspaceName(w));
         await this.refresh();
@@ -210,7 +232,19 @@ export class PersonMail {
     close(): void {
         this.#closed = true;
         if (this.#retry) { clearTimeout(this.#retry); this.#retry = null; }
+        this.#offSetup?.();
         this.#stopWatching();
+    }
+
+    /** Each step is told. Ready: the count is read, and an open drawer lists. */
+    #setupMoved(): void {
+        if (this.#closed) return;
+        const now = this.#port?.setup?.view() ?? null;
+        const ready = this.#settingUp && now === null;
+        this.#settingUp = now !== null;
+        if (!ready) { this.#tell(); return; }
+        this.#changed += 1;
+        this.#refreshAndTell();
     }
 
     #subscribe(): MailEventsSubscription | null {
@@ -261,7 +295,7 @@ export class PersonMail {
     }
 
     /** What section() reports, as one string to compare. */
-    #says(): string { return JSON.stringify([this.#unread, this.#available, this.#changed]); }
+    #says(): string { return JSON.stringify([this.#unread, this.#available, this.#changed, this.#port?.setup?.view() ?? null]); }
 
     /** Tell the window, when what section() reports is not what it was last told (`always`: whatever it was). */
     #tell(always = false): void {
