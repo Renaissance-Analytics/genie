@@ -14,7 +14,7 @@
  *
  * Prints a PASS/FAIL line per check, then `### full-control=PASS|FAIL`; exits non-zero on FAIL.
  */
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
 import { HOST_WORKSTATION, WORKSPACE, twoGenies, until } from './two-genies-relay.mjs';
@@ -64,12 +64,21 @@ const finish = async () => {
 const over = async () => { await finish().catch((error) => check(false, 'z-the-end', error.message)); console.log(`### full-control=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`); process.exit(failures.length === 0 ? 0 : 1); };
 setTimeout(() => { check(false, 'the-18-min-cap'); void over(); }, 18 * 60_000).unref();
 
-/** The host's agent asks through the real ForceTheQuestion (scripts/stub-codex.mjs, ASK mode), and its turn ends. */
-async function asks(g, question) {
-    for (const end of ['', '.asked', '.result']) rmSync(`${asker}${end}`, { force: true });
-    writeFileSync(asker, JSON.stringify({ owner: process.pid, quiet: true, questions: [{ header: 'Import job', question, options: [{ label: 'Now', description: 'It takes a minute' }, { label: 'Tonight', description: 'With the backup' }] }] }));
-    await onHost(g, (id) => (window.genieTest ?? window.genie).prompt(id, 'Ask when to start the import.').then((r) => JSON.stringify(r)), ATLAS);
-    const asked = await until(() => onHost(g, () => (window.genieTest ?? window.genie).snapshot().then((s) => (s.deckItems ?? []).find((d) => d.source === 'agent-question' && d.answer?.kind === 'form')?.id ?? null)), 60_000);
+/**
+ * The host's agent asks through the real ForceTheQuestion (scripts/stub-codex.mjs, ASK mode), and its turn ends. `after`: a
+ * question it asked before; the next is asked from its own process, in no turn, so the mail of that answer may be in one.
+ */
+async function asks(g, question, after = null) {
+    const questions = [{ header: 'Import job', question, options: [{ label: 'Now', description: 'It takes a minute' }, { label: 'Tonight', description: 'With the backup' }] }];
+    if (after) {
+        writeFileSync(`${asker}.then.part`, JSON.stringify({ questions }));
+        renameSync(`${asker}.then.part`, `${asker}.then`);
+    } else {
+        for (const end of ['', '.asked', '.result']) rmSync(`${asker}${end}`, { force: true });
+        writeFileSync(asker, JSON.stringify({ owner: process.pid, quiet: true, questions }));
+        await onHost(g, (id) => (window.genieTest ?? window.genie).prompt(id, 'Ask when to start the import.').then((r) => JSON.stringify(r)), ATLAS);
+    }
+    const asked = await until(() => onHost(g, (not) => (window.genieTest ?? window.genie).snapshot().then((s) => (s.deckItems ?? []).find((d) => d.source === 'agent-question' && d.answer?.kind === 'form' && d.id !== not)?.id ?? null), after), 60_000);
     let said = ''; try { said = readFileSync(`${asker}.result`, 'utf8'); } catch { /* none */ }
     return { asked, said: said.slice(-300) };
 }
@@ -191,7 +200,7 @@ try {
         // ON VIEW, set on the host's own screen: the next question is named, cannot be answered, and Open goes to its agent.
         const watched = await click(g.host.page, '[data-connected-mode] [role="radio"]') && await until(() => page.evaluate(() => window.genieTestRemote.state()?.viewOnly === true), 20_000);
         check(watched === true, '7a-the-person-is-put-on-View');
-        const { asked: next, said: tool7 } = await asks(g, 'When should the export start?');
+        const { asked: next, said: tool7 } = await asks(g, 'When should the export start?', asked);
         check(next !== null && next !== asked, '7b-the-agent-asked-again', tool7);
         const named = `[data-lane-waiting="${next}"]`, tab = `[data-workspace-tab="agent:${ATLAS}"][aria-selected="true"]`;
         const there = await has(page, named), form = await page.evaluate((sel) => Boolean(document.querySelector(sel)), `[data-deck-item="${next}"]`), early = await page.evaluate((sel) => Boolean(document.querySelector(sel)), tab);
