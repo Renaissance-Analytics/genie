@@ -17,7 +17,11 @@
  * And the acceptance: three agents vote, a stopped one is woken by its mail, no item is there while nobody has to decide, and
  * the ruling is checked with Genie ended, by another program that has only the ruling and the public key.
  *
- * Prints a PASS/FAIL line per check, then `### council-notices=PASS|FAIL`; exits non-zero on FAIL.
+ * `--cards` (the row approval-cards, Tynn #1255; the owner, 2026-12-23: three council approvals covered the page and did not go
+ * away after Approve): eleven members, 20 MB of mail, three proposals as long as real ones and one long command. How much of the
+ * page the cards take, that nothing scrolls inside something that scrolls, and how long a card is there after its press.
+ *
+ * Prints a PASS/FAIL line per check, then `### council-notices=PASS|FAIL` (`approval-cards` with --cards); exits non-zero on FAIL.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -38,10 +42,12 @@ if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { conso
 if (process.platform === 'win32') { console.error('refused: Linux test VMs only (the keychain is a throwaway Secret Service)'); process.exit(2); }
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'council-notices'));
+const CARDS = process.argv.includes('--cards');
+const ROW = CARDS ? 'approval-cards' : 'council-notices';
+const OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? join(ROOT, 'ci-out', ROW));
 const PORT = Number(process.env.COUNCIL_NOTICES_CDP_PORT ?? 9479);
-const WIDTH = 1440;
-const HEIGHT = 900;
+const WIDTH = CARDS ? 1280 : 1440;
+const HEIGHT = CARDS ? 800 : 900;
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
 const USER = { id: 'vm-user-1', name: 'Test Person', email: 'person@example.invalid' };
 const PROJECT = 'proj-sample-1';
@@ -52,10 +58,10 @@ const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] $
 const require = createRequire(import.meta.url);
 mkdirSync(OUT, { recursive: true });
 const failures = [];
-const check = (ok, name, detail = '') => { console.log(`### council-notices ${name}=${ok ? 'PASS' : 'FAIL'}${detail ? `  ${detail}` : ''}`); if (!ok) failures.push(name); };
+const check = (ok, name, detail = '') => { console.log(`### ${ROW} ${name}=${ok ? 'PASS' : 'FAIL'}${detail ? `  ${detail}` : ''}`); if (!ok) failures.push(name); };
 
 // ── A HOME OF ITS OWN, one workspace with three agents ──
-const root = mkdtempSync(join(tmpdir(), 'council-notices-'));
+const root = mkdtempSync(join(tmpdir(), `${ROW}-`));
 const home = join(root, 'home');
 const data = join(root, 'user-data');
 const genieHome = join(home, '.genie');
@@ -70,10 +76,17 @@ writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: WORKSPACE,
 const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
 chmodSync(stub, 0o755);
 /** planner starts things; it and builder must vote on `style`; checker only watches it; none of them runs yet. */
-const AGENTS = Object.fromEntries(['planner', 'builder', 'checker'].map((name, i) => [name, `agent_${String(i + 1).repeat(32)}`]));
+const NAMES = ['planner', 'builder', 'checker', ...(CARDS ? ['watcher-1', 'watcher-2', 'watcher-3', 'watcher-4', 'watcher-5', 'watcher-6', 'watcher-7', 'watcher-8'] : [])];
+const AGENTS = Object.fromEntries(NAMES.map((name, i) => [name, `agent_${'123456789ab'[i].repeat(32)}`]));
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([name, id]) => ({ id, workspaceId: WORKSPACE, provider: 'codex', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
 writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex' }, null, 2));
 seedWhatsNewSeen(genieHome);
+if (CARDS) {
+    // MAIL AS IT GROWS IN USE: read already, 20 MB of it, all written again with each new message.
+    const messages = Array.from({ length: 2_000 }, (_, i) => ({ seq: i + 1, id: `msg_seed_${i}`, from: AGENTS.planner, to: AGENTS.builder, text: `Seeded ${i}. ${'The build is green and the notes are in the plan. '.repeat(210)}`, attachments: [], sentAt: '2026-12-01T10:00:00.000Z', readAt: '2026-12-01T10:01:00.000Z' }));
+    mkdirSync(join(runtime, 'inbox'), { recursive: true });
+    writeFileSync(join(runtime, 'inbox', 'mail.json'), JSON.stringify({ messages, cursors: { [AGENTS.builder]: messages.length }, lastSeq: messages.length }));
+}
 writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER.id, scopes: SCOPES }), { mode: 0o600 });
 
 // The stub provider writes here which MCP servers each start was really given (stub-codex.mjs, record mode).
@@ -179,7 +192,7 @@ async function finish() {
         catch (error) { console.log(`--- no host log: ${error instanceof Error ? error.message : String(error)}`); }
     }
     try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
-    console.log(`### council-notices=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
+    console.log(`### ${ROW}=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
 setTimeout(() => { check(false, 'the-7-min-cap'); void finish(); }, 7 * 60_000).unref();
@@ -291,6 +304,108 @@ async function vote(name, ref, verdict, more = {}) {
 /** What Genie's mail about `ref` told this agent, by event, as its own `receive` returns it. */
 const inboxOf = (name) => tool(name, 'agentinbox', { action: 'receive', limit: 100, acknowledge: false }).then((r) => r.messages ?? []);
 
+// ── THE CARDS (--cards) ──
+/** The part of the page the approval cards take, and what scrolls in them. */
+const cardsNow = () => ev(() => {
+    const box = document.querySelector('[data-approval-toasts]');
+    if (!box) return null;
+    const column = box.closest('[data-toast-column]');
+    const page = column.parentElement.getBoundingClientRect(), a = box.getBoundingClientRect(), c = column.getBoundingClientRect();
+    const high = Math.min(a.bottom, c.bottom, page.bottom) - Math.max(a.top, c.top, page.top);
+    const scrolls = [column, ...column.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+    return { page: `${Math.round(page.width)}x${Math.round(page.height)}`, share: Math.round((high / page.height) * 100) / 100, drawn: box.querySelectorAll('[data-approval-toast]').length, total: Number(box.getAttribute('data-total')), scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length };
+});
+const pageWidth = () => ev(() => document.querySelector('[data-toast-region]')?.getBoundingClientRect().width ?? 0);
+const sized = async (width, height) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width: Math.round(width), height, deviceScaleFactor: 1, mobile: false }); await sleep(700); };
+/** At 1280x800 and in a page 480 px wide and tall: about a third at most, one card, nothing that scrolls. */
+async function smallEnough(step, what, total) {
+    const say = async (at) => {
+        const now = await cardsNow();
+        check(now !== null && now.share <= 0.36, `${step}-${at}-the-cards-take-a-third-of-the-page-at-most`, JSON.stringify(now));
+        check(now?.drawn === 1 && now.total === total && now.scrolls === 0, `${step}-${at}-one-card-the-rest-counted-and-nothing-scrolls-in-it`, JSON.stringify(now));
+        await shot(`${step}-${what}-${at}`);
+    };
+    await say('1280x800');
+    const beside = WIDTH - await pageWidth();
+    for (let width = beside + 480, tries = 0; tries < 3; tries += 1) { await sized(width, 1200); const off = 480 - await pageWidth(); if (Math.abs(off) < 4) break; width += off; }
+    await say('narrow');
+    await sized(WIDTH, HEIGHT);
+}
+/** Pressed, and how long its card is still drawn, and the item still on the host's Deck, in ms (-1: over 25 s). */
+const pressed = (id, option) => ev((want, opt) => {
+    const mine = () => [...document.querySelectorAll('[data-approval-toast]')].find((t) => t.getAttribute('data-approval-toast') === want);
+    const button = mine()?.querySelector(`[data-approval-option="${opt}"]`);
+    if (!button) return { card: null, host: null };
+    const start = performance.now(), took = async (over) => { while (performance.now() - start < 25_000) { if (await over()) return Math.round(performance.now() - start); await new Promise((r) => setTimeout(r, 15)); } return -1; };
+    button.click();
+    return Promise.all([took(() => !mine()), took(() => window.genieTest.snapshot().then((s) => !(s.deckItems ?? []).some((i) => i.id === want)))]).then(([card, host]) => ({ card, host }));
+}, id, option);
+const first = () => ev(() => { const t = document.querySelector('[data-approval-toast]'); return t ? { id: t.getAttribute('data-approval-toast'), text: t.textContent, options: [...t.querySelectorAll('[data-approval-option]')].map((b) => ({ id: b.getAttribute('data-approval-option'), tone: b.getAttribute('data-tone') })) } : null; });
+const click = (selector) => ev((s) => { const e = document.querySelector(s); if (!e) return false; e.click(); return true; }, selector);
+const there = (selector) => ev((s) => document.querySelector(s) !== null, selector);
+
+async function cards() {
+    const long = (what) => ({
+        title: `${what}: one place for the names, sizes and colours every page of the UI kit uses, instead of a copy in each`,
+        summary: `${what} is written out by hand in every page today, so the pages drift apart and a change has to be made eleven times. This puts it in one file that each page reads, moves the eleven copies over one at a time, and leaves a check behind that fails when a page brings its own again. Nothing a person sees changes in the first step; the second takes away the three variants nobody chose.`,
+        approach: Array.from({ length: 9 }, (_, i) => `Step ${i + 1}: move the ${['buttons', 'fields', 'tables', 'menus', 'tabs', 'cards', 'dialogs', 'charts', 'lists'][i]} over to the shared file, compare the pictures before and after at both sizes, and take the old values out of the page in the same change so that there is never a time with two sources.`).join(' '),
+        pros: ['A change is made once.', 'The pages look the same.', 'New pages start with the right values.'],
+        cons: ['Every page is touched once.', 'Two open branches have to be brought up to date first.'],
+    });
+    // A LONG COMMAND, with a character in its hidden part that turns the writing round.
+    const command = ['set -euo pipefail', ...Array.from({ length: 24 }, (_, i) => `node scripts/build-page.mjs --page ${i + 1} --out build/pages/${i + 1} --check`), `rm -rf build/old${String.fromCharCode(0x202e)}cod`, 'echo done'].join('\n');
+    writeFileSync(join(temp, 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command }));
+    await ev((id) => window.genieTest.prompt(id, 'build the pages').then((r) => JSON.stringify(r)), AGENTS.builder);
+    await until('the command to wait', first, 45_000);
+    const refs = [];
+    for (const what of ['Spacing', 'Type sizes', 'Colours']) { refs.push(await propose('gated', long(what))); await sleep(400); }
+    await until('three proposals and a command', async () => (await cardsNow())?.total === 4, 45_000);
+
+    // 1. THE COMMAND'S CARD, AND THREE BEHIND IT.
+    await smallEnough('1', 'a-long-command', 4);
+    const folded = await first();
+    check(folded?.text.includes('[U+202E]') === true && folded.text.includes('Show all (27 lines)'), '1c-folded-it-says-how-long-it-is-and-names-what-cannot-be-seen', folded?.text.slice(-300));
+    check(await click('[data-approval-show-all]') && Boolean(await until('all of the command', async () => (await first())?.text.includes('echo done') && (await cardsNow()).nested === 0, 5_000)), '1d-show-all-shows-it-there-with-no-scroll-area-in-another');
+    await shot('1-a-long-command-shown-whole');
+    const ran = await pressed(folded.id, folded.options.find((o) => o.tone === 'ok')?.id ?? '');
+    check(ran.card !== null && ran.card >= 0 && ran.card <= 1_000, '1e-the-command-s-card-is-gone-within-a-second', JSON.stringify(ran));
+
+    // 2. THREE PROPOSALS.
+    await until('the first proposal', async () => (await first())?.id.startsWith('council_'), 10_000);
+    await smallEnough('2', 'three-proposals', 3);
+    check(await click('[data-approval-add-note]') && await there('[data-approval-toast] [data-approval-note]'), '2c-the-note-opens-on-a-click');
+    await shot('2-the-note-is-open');
+    check(await click('[data-toast-more]') && Boolean(await until('the list', async () => (await cardsNow())?.drawn === 3, 5_000)), '2d-the-rest-opens-as-a-list');
+    const list = await cardsNow();
+    check(list?.nested === 0 && list.share <= 0.52, '2e-the-list-is-the-one-thing-that-scrolls-and-half-the-page-stays', JSON.stringify(list));
+    await shot('2-the-list');
+    await click('[data-toast-fewer]');
+    // READ IT: the whole text on the council's page, which can approve too.
+    const read = (await first())?.id;
+    await click('[data-toast-open]');
+    check(Boolean(await until('the proposal on its page', () => ev(() => document.querySelector('[data-surface="councils"]')?.textContent.includes('Step 9: move the lists') ?? false), 10_000)), '2f-read-it-opens-the-whole-text');
+    check(await ev((id) => ![...document.querySelectorAll('[data-approval-toast]')].some((t) => t.getAttribute('data-approval-toast') === id), read), '2g-and-its-card-is-not-over-it');
+    await shot('2-read-on-its-page');
+    await ev(() => { window.location.hash = '#genie://dashboard'; return true; });
+
+    // 3. APPROVE, THREE TIMES, WITH ELEVEN TO TELL AND VOTES COMING IN: the card goes with the press.
+    for (let n = 1; n <= 3; n += 1) {
+        await until('the next proposal', async () => (await first())?.id.startsWith('council_'), 10_000);
+        const { id } = await first();
+        const went = await pressed(id, 'approve');
+        check(went.card !== null && went.card >= 0 && went.card <= 1_000, `3-${n}-its-card-is-gone-within-a-second`, JSON.stringify(went));
+        check(went.host !== null && went.host >= 0 && went.host <= 3_000, `3-${n}-and-the-host-does-not-wait-for-its-mail`, JSON.stringify(went));
+        if (n === 1) await shot('3-after-approve');
+        const ref = refs.find((r) => id.includes(r));
+        await vote('planner', ref, 'approve').catch((error) => check(false, `3-${n}-a-vote-comes-in-meanwhile`, String(error)));
+    }
+    await sleep(5_000);
+    check((await waitingHere()).length === 0 && await cardsNow() === null, '3-none-of-them-comes-back');
+    const told = await until('everyone to be told', async () => (await inboxOf('builder')).filter((m) => m.body?.includes('round_opened')).length === 3, 90_000);
+    check(Boolean(told), '3-and-everyone-is-told-all-the-same');
+    await shot('4-nothing-waits');
+}
+
 try {
     // A CA and a leaf for tynn.ai, by Genie's own builder.
     const out = join(root, 'x509.mjs');
@@ -331,7 +446,7 @@ try {
         owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'not_required' }, amendment: 'owners' } });
     const rules = { decision_method: 'consent', blocking_threshold: 1, blocking_severities: ['blocker', 'major'], quorum: 'none', rounds: 1, round_hours: [72], extension_hours: 24, silence_outcomes: ['silent', 'unreachable', 'undelivered', 'invalid'], unopposed_rule: 'escalate', after: ['notify'], project: 'ui', initiation: 'all_members', escalate_to: { persons: [USER.id] } };
     for (const w of [{ kind: 'gated', initiation: 'owner_gate' }, { kind: 'convention' }, { kind: 'soft', blocking_threshold: 2 }, { kind: 'full', quorum: 'all_required' }]) await seeded.store().setWorkflow(made.id, { ...rules, ...w });
-    for (const [name, on] of [['planner', 'subjects'], ['builder', 'subjects'], ['checker', 'watches']]) await seeded.desk.admit(made.id, { agent: AGENTS[name], [on]: { ui: ['style'] } });
+    for (const [name, on] of NAMES.map((n, i) => [n, i < 2 ? 'subjects' : 'watches'])) await seeded.desk.admit(made.id, { agent: AGENTS[name], [on]: { ui: ['style'] } });
     const publicKey = await seeded.store().publicKey();
     seeded.close();
 
@@ -341,6 +456,10 @@ try {
     await ev(`window.location.hash = '#genie://dashboard'; true`);
     check((await waitingHere()).length === 0, '0b-nothing-is-asked-while-nothing-is-owed');
     for (const name of ['planner', 'builder']) await startAgent(name);
+    if (CARDS) {
+        await cards();
+        await finish();
+    }
 
     // 1. THE OWNER'S GATE.
     const gated = await propose('gated');

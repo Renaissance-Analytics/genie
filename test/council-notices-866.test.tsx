@@ -190,6 +190,7 @@ describe('who is told of what (spec §6): exactly these, once each', () => {
         const nonces = ['a', 'b', 'c'].map((n) => r.store().petitionOf(r.council.id, ref, `agent-${n}`)!.nonce);
         await r.told();
         await r.press(r.items()[0]!, 'approve');
+        await r.genie.notices.tick();
         const sent = JSON.stringify([r.mail(), r.items()]);
         expect(r.mail().length).toBeGreaterThan(12);
         const log = readdirSync(join(r.home, 'runtime')).filter((f) => f.startsWith('councils.db')).map((f) => readFileSync(join(r.home, 'runtime', f), 'latin1')).join('');
@@ -823,6 +824,85 @@ describe('what the person decides', () => {
     });
 });
 
+describe('an answered item leaves at once (Tynn #1255)', () => {
+    const MANY = Array.from({ length: 11 }, (_, i) => `m${i + 1}`);
+    /** A council of eleven, each mail taking two seconds, and a vote coming in while they go out. */
+    const slow = async () => {
+        const r = await rig({ workflow: { initiation: 'owner_gate' }, members: [{ agent: 'agent-a', subjects: { ui: ['style'] } }, { agent: 'agent-b', subjects: { ui: ['style'] } }] });
+        for (const m of MANY) { r.world.agents.set(`agent-${m}`, { name: `name-${m}`, workspaceId: `ws-${m}` }); await r.genie.councils.desk.admit(r.council.id, { agent: `agent-${m}`, subjects: { ui: ['style'] } }); }
+        const ref = await r.propose(), other = await r.propose({ title: 'Use spaces' });
+        await r.told();
+        const sent: string[] = [];
+        let release = (): void => {};
+        const held = new Promise<void>((go) => { release = go; });
+        r.restart({ send: async (mail) => { sent.push(mail.to); await held; } });
+        await r.genie.notices.tick();
+        const started = sent.length;
+        return { ...r, ref, other, sent, started, release, notices: r.genie.notices };
+    };
+
+    it('ELEVEN MEMBERS, MAIL THAT TAKES ITS TIME: the item is gone and the answer is back before the first mail is', async () => {
+        const r = await slow();
+        expect(r.started).toBe(0);
+        const [first, second] = r.notices.items();
+        const heard: string[][] = [];
+        r.notices.onChange(() => heard.push(r.notices.items().map((i) => i.id)));
+        // No mail ends in this test before `release`: an answer that waited for one would never come back.
+        const came = await Promise.race([r.notices.answer(first!.id, 'approve', '').then(() => 'back'), new Promise((late) => setTimeout(late, 5_000, 'still waiting for the mail'))]);
+        expect(came).toBe('back');
+        expect(heard[0]).toEqual([second!.id]);
+        expect(r.notices.items().map((i) => i.id)).toEqual([second!.id]);
+        expect(r.notices.isRead()).toBe(true);
+        // A VOTE COMES IN, AND THE NEXT ONE IS ANSWERED, while the first one's mail is still going out.
+        await vi.waitFor(() => expect(r.sent.length).toBeGreaterThan(0));
+        const { number: round, digest } = r.store().round(r.council.id, r.ref)!;
+        await r.genie.councils.forAgents.vote({ agent: 'agent-m1', workspaceId: 'ws-m1' }, r.ref, { round, digest, verdict: 'approve' } as never);
+        void r.notices.tick();
+        const then = await Promise.race([r.notices.answer(second!.id, 'approve', '').then(() => 'back'), new Promise((late) => setTimeout(late, 5_000, 'still waiting for the mail'))]);
+        expect(then).toBe('back');
+        expect(r.notices.items()).toEqual([]);
+        // CONTROL: the mail was waiting all along, and all of it goes out after.
+        expect(r.sent.length).toBeLessThan(MANY.length);
+        r.release();
+        await r.notices.tick();
+        for (const m of MANY) expect(r.sent.filter((to) => to === `agent-${m}`).length).toBeGreaterThanOrEqual(2);
+    }, 20_000);
+
+    it('what waits for the person is said before the mail of the same pass, and again after it', async () => {
+        const r = await slow();
+        await r.propose({ title: 'Use neither' });
+        void r.notices.tick();
+        await vi.waitFor(() => expect(r.sent.length).toBeGreaterThan(0));
+        expect(r.notices.items()).toHaveLength(3);
+        r.release();
+        await r.notices.tick();
+        expect(r.notices.items()).toHaveLength(3);
+    });
+
+    it('A READING BEGUN BEFORE THE ANSWER does not bring the item back', async () => {
+        const r = await rig({ workflow: { initiation: 'owner_gate' } });
+        await r.propose();
+        await r.told();
+        const [item] = r.items();
+        let goOn = (): void => {};
+        const gate = new Promise<void>((go) => { goOn = go; });
+        let asked = 0;
+        const env = r.world.env;
+        // The pass reads the env for the item's words, and stands still there while the person answers.
+        r.world.env = async (w) => { asked += 1; if (asked === 1) await gate; return env(w); };
+        const pass = r.genie.notices.tick();
+        await vi.waitFor(() => expect(asked).toBeGreaterThan(0));
+        await r.press(item!, 'approve');
+        expect(r.items()).toEqual([]);
+        const back: number[] = [];
+        r.genie.notices.onChange(() => back.push(r.items().length));
+        goOn();
+        await pass;
+        expect(r.items()).toEqual([]);
+        expect(back.every((n) => n === 0)).toBe(true);
+    });
+});
+
 describe('the words on the card and the toast', () => {
     it.each([['breaks the diff.', 'It cannot read tabs', 'app: breaks the diff. It cannot read tabs. Instead: Wait!'], ['who reads this?', 'Nobody!', 'app: who reads this? Nobody! Instead: Wait!'], ['it says “no.”', 'Yes…', 'app: it says “no.” Yes… Instead: Wait!'], ['breaks the diff', 'It cannot', 'app: breaks the diff. It cannot. Instead: Wait!']])('a sentence ends once: %s %s', async (note, reason, said) => {
         const r = await rig({ workflow: ONE_ROUND });
@@ -1118,6 +1198,7 @@ describe('the person’s note (Tynn #1199)', () => {
         const [item] = r.items();
         for (const html of drawn(item!)) expect(html).toContain(EVERYONE);
         await r.press(item!, 'approve', 'Go ahead');
+        await r.genie.notices.tick();
         expect(r.mail().filter((m) => m.body.owner_says === 'Go ahead').map((m) => m.to).sort()).toEqual(['agent-a', 'agent-b', 'agent-c']);
     });
 
@@ -1129,6 +1210,7 @@ describe('the person’s note (Tynn #1199)', () => {
         expect(drawn(start!)[0]).toContain('placeholder="Note for name-a (optional)"');
         for (const html of drawn(start!)) expect(html).not.toContain('everyone on this proposal');
         await gate.press(start!, 'approve', 'Go ahead');
+        await gate.genie.notices.tick();
         expect(gate.mail().filter((m) => m.body.owner_says === 'Go ahead').map((m) => m.to)).toEqual(['agent-a']);
 
         const away = await rig({ charter: { owner_step_up: { override: 'required', revoke: 'required', rules_change: 'required', member_change: 'required' } }, workflow: ONE_ROUND });
@@ -1138,6 +1220,7 @@ describe('the person’s note (Tynn #1199)', () => {
         expect(away.options(put!)).toEqual(['acknowledge']);
         for (const html of drawn(put!)) expect(html).not.toContain(EVERYONE);
         await away.press(put!, 'acknowledge', 'Later');
+        await away.genie.notices.tick();
         expect(away.mail().filter((m) => m.body.owner_says === 'Later').map((m) => m.to)).toEqual(['agent-a']);
     });
 
@@ -1150,6 +1233,7 @@ describe('the person’s note (Tynn #1199)', () => {
         const item = r.items().find((i) => i.id.includes('quorum'))!;
         for (const html of drawn(item)) expect(html).toContain('placeholder="Note (optional). If you reject, everyone reads it"');
         await r.press(item, 'reject', 'Too few');
+        await r.genie.notices.tick();
         expect(r.mail().filter((m) => m.body.owner_says === 'Too few').map((m) => m.to).sort()).toEqual(['agent-a', 'agent-c']);
     });
 });
