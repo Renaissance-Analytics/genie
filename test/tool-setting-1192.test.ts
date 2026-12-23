@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,14 +21,15 @@ vi.mock('@particle-academy/prism-acp', async (original) => ({
     ClaudeDriver: class { constructor(options: Record<string, unknown>, events: DriverEvents) { captured.push({ options, events }); } },
 }));
 import { SKILL_STEP_WORDS, skillSteps, type SkillPlaces } from '../src/main/skill-steps.js';
-import { COMMAND_FILE_WORDS, CommandFiles, commandWords, partsOf, type CommandFilePlaces } from '../src/main/command-files.js';
+import { COMMAND_FILE_WORDS, CommandFiles, commandWords, OWN_FILE_WORDS, partsOf, UNPLACED_WORDS, type CommandFilePlaces } from '../src/main/command-files.js';
+import { DATA_ROOT_RULES } from '../src/main/data-root.js';
 import { writeGenieInstructions } from '../src/main/genie-instructions.js';
 import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import { realDriverFor } from '../src/main/session-host.js';
 
 const roots: string[] = [];
 afterAll(() => { for (const d of roots) rmSync(d, { recursive: true, force: true }); });
-let root = '', ws = '', configDir = '';
+let root = '', ws = '', configDir = '', data = '';
 const later = () => Date.now() + 60_000;
 const places = (more: Partial<SkillPlaces> = {}): SkillPlaces => ({ cwd: ws, configDir, managedDir: join(root, 'managed'), since: later(), ...more });
 const put = (path: string, text: string) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text); return path; };
@@ -40,6 +41,8 @@ beforeEach(() => {
     ws = join(root, 'ws'); configDir = join(root, 'claude-home');
     mkdirSync(ws, { recursive: true }); mkdirSync(configDir, { recursive: true });
     own.home = join(root, 'person'); mkdirSync(own.home);
+    // The root this Genie uses is not the person's usual one.
+    data = join(root, 'data'); mkdirSync(data); vi.stubEnv('GENIE_HOME', data);
 });
 const none = { steps: [], unsure: null };
 
@@ -122,7 +125,7 @@ describe('what a skill runs, from its file', () => {
 
 /** A link to a file or a folder; Windows links folders only, without more rights. */
 const link = (to: string, at: string, folder = true) => { mkdirSync(join(at, '..'), { recursive: true }); symlinkSync(to, at, folder ? 'junction' : 'file'); };
-const filePlaces = (more: Partial<CommandFilePlaces> = {}): CommandFilePlaces => ({ ...places(), home: own.home, ...more });
+const filePlaces = (more: Partial<CommandFilePlaces> = {}): CommandFilePlaces => ({ ...places(), home: own.home, root: data, ...more });
 
 const taken = async (paths: readonly string[], later = false) => {
     const files = new CommandFiles(filePlaces()), found: string[] = [];
@@ -155,8 +158,18 @@ describe('the files Claude Code runs something from by itself', () => {
         expect(await new CommandFiles(filePlaces({ pluginDirs: [join(root, 'own-plugin')] })).has(join(root, 'own-plugin', 'a.js'))).toBe(true);
     });
 
-    it('Genie’s own files of the launch', async () => {
-        expect(await taken([join(tmpdir(), 'prism-acp-mcp-Ab12', 'approve.cjs'), join(tmpdir(), 'prism-acp-mcp-Ab12', 'settings.json')])).toHaveLength(2);
+    it('Genie’s own files of the launch: a folder of the temp folder with the name prism-acp gives it', async () => {
+        const files = [join(tmpdir(), 'prism-acp-mcp-Ab12Cd', 'approve.cjs'), join(tmpdir(), 'prism-acp-mcp-Ab12Cd', 'settings.json'), join(realpathSync.native(tmpdir()), 'prism-acp-login-Ab12Cd', 'a.json')];
+        expect(await taken(files)).toEqual(files);
+        // Its names are prism-acp's to give: a new one there must be known here.
+        const driver = readFileSync('node_modules/@particle-academy/prism-acp/dist/claude/driver.js', 'utf8');
+        expect(driver).toContain("mkdtempSync(join(tmpdir(), 'prism-acp-mcp-'))");
+    });
+
+    it('a checkout or a worktree of prism-acp is none, in a workspace or in the temp folder', async () => {
+        const files = [join(ws, 'prism-acp-mcp-Ab12Cd', 'approve.cjs'), join(ws, 'prism-acp-fix', 'src', 'claude', 'driver.ts'), join(root, 'prism-acp-main', 'src', 'a.ts'), join(tmpdir(), 'prism-acp-main', 'src', 'a.ts'), join(tmpdir(), 'prism-acp', 'src', 'a.ts'), join(tmpdir(), 'work', 'prism-acp-mcp-Ab12Cd', 'a.ts')];
+        expect(await taken(files)).toEqual([]);
+        expect(await new CommandFiles(filePlaces({ cwd: join(root, 'prism-acp-fix') })).has(join(root, 'prism-acp-fix', 'package.json'))).toBe(false);
     });
 
     it('through a link either way, also a link to what is not there yet', async () => {
@@ -177,7 +190,7 @@ describe('the files Claude Code runs something from by itself', () => {
         expect(await taken([...files, join(root, 'dotfiles', 'other.json')])).toEqual(files);
         // One Genie cannot follow is asked about.
         link(join(ws, 'loop'), join(ws, 'loop'), false);
-        expect(await taken([join(ws, 'loop')])).toHaveLength(1);
+        expect(await new CommandFiles(filePlaces()).why(join(ws, 'loop'))).toBe(UNPLACED_WORDS);
     });
 
     it('Windows’ other spellings of a name are that name; elsewhere they are other names', () => {
@@ -193,6 +206,56 @@ describe('the files Claude Code runs something from by itself', () => {
         expect(await taken([...files, join(ws, 'src', 'a.ts')], true)).toEqual(files);
         put(join(project(), 'scheduled_tasks.json'), '{}');
         expect(await taken([...files, join(ws, 'src', 'a.ts')])).toEqual(files);
+    });
+});
+
+describe('the files Genie keeps for itself', () => {
+    const inData = (path: string) => join(data, ...path.split('/'));
+    const why = (path: string) => new CommandFiles(filePlaces()).why(path);
+
+    it('each one the data root’s list names, so one added to the list later is one too', async () => {
+        const works = ['osa/'];
+        const paths = DATA_ROOT_RULES.filter((r) => !works.includes(r.path)).map((r) => inData(r.path.endsWith('/') ? `${r.path}x/some.file` : r.path));
+        expect(paths.length).toBeGreaterThan(90);
+        expect(await taken(paths)).toEqual(paths);
+        for (const path of ['runtime/agents.json', 'runtime/workspace-trust.json', 'runtime/accounts.json', 'runtime/host.token', 'accounts/claude/acct1/.credentials.json', 'accounts/codex/acct2/auth.json', 'secrets/a', 'host/genie-host.js', 'runtime/agents.json.tmp']) expect(await why(inData(path)), path).toBe(OWN_FILE_WORDS);
+        // In other letters, and a way round.
+        for (const path of [inData('RUNTIME/Agents.JSON'), `${join(ws, 'src')}/../../data/runtime/agents.json`]) expect(await why(path), path).toBe(OWN_FILE_WORDS);
+    });
+
+    it('its names are in small letters, as a path is compared', () => {
+        expect(DATA_ROOT_RULES.map((r) => r.path).filter((p) => p !== p.toLowerCase())).toEqual([]);
+    });
+
+    it('what an agent works in there is none: an account’s projects and plans, its skills, and the system agent’s home', async () => {
+        const files = ['accounts/claude/acct1/projects/ws/memory/MEMORY.md', 'accounts/claude/acct1/plans/a.md', 'accounts/claude/acct1/skills/notes/SKILL.md', 'accounts/claude/acct1/commands/a.md', 'accounts/claude/acct1/CLAUDE.md', 'osa/notes.md', 'osa/work/a.ts'].map(inData);
+        expect(await taken(files)).toEqual([]);
+        // What Claude Code runs from there by itself still is, with its own words.
+        expect(await why(inData('osa/.claude/settings.json'))).toBe(COMMAND_FILE_WORDS);
+        expect(await new CommandFiles(filePlaces({ configDir: inData('accounts/claude/acct1') })).why(inData('accounts/claude/acct1/settings.json'))).toBe(COMMAND_FILE_WORDS);
+        // A folder that only looks like it is Genie's.
+        expect(await why(inData('accounts/claude/projects/x'))).toBe(OWN_FILE_WORDS);
+    });
+
+    it('not in another folder of those names, nor a project kept beside them', async () => {
+        expect(await taken([join(ws, 'runtime', 'agents.json'), join(own.home, '.genie', 'runtime', 'agents.json'), join(root, 'data2', 'runtime', 'agents.json'), inData('my-project/src/a.ts'), join(ws, 'plugins', 'a.ts'), join(ws, 'secrets', 'a')])).toEqual([]);
+    });
+
+    it('through a link either way: to the folder, and from a part of it to where it really is', async () => {
+        link(data, join(ws, 'docs'));
+        mkdirSync(join(root, 'elsewhere'));
+        link(join(root, 'elsewhere'), inData('runtime/gen-ca'));
+        const files = [join(ws, 'docs', 'runtime', 'agents.json'), join(root, 'elsewhere', 'ca.key'), inData('runtime/gen-ca/ca.key')];
+        expect(await taken([...files, join(ws, 'docs', 'my-project', 'a.ts'), join(root, 'elsewhere2', 'a')])).toEqual(files);
+    });
+
+    it('a write there follows the setting for each tool that writes, and the question says whose file it is', async () => {
+        const path = inData('runtime/agents.json'), calls = [['Write', 'file_path'], ['Edit', 'file_path'], ['NotebookEdit', 'notebook_path']] as const;
+        for (const [setting, answer] of [['edits', no], ['all', yes], ['ask', { outcome: 'cancelled' }]] as const) {
+            const a = agent(() => setting);
+            for (const [tool, field] of calls) expect(await a.call(tool, { [field]: path }), `${setting}, ${tool}`).toEqual(answer);
+            expect(a.asked.map((r) => approvalFrom(r)?.question)).toEqual(setting === 'ask' ? calls.map(([tool]) => `${tool} ${path}: ${OWN_FILE_WORDS}`) : []);
+        }
     });
 });
 
