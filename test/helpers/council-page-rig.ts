@@ -52,7 +52,9 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
     const store = () => councils.store();
     const council = over.empty ? null : await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(over.charter) });
     if (council) {
-        await store().setWorkflow(council.id, { ...PRESETS.find((p) => p.id === 'consent')!.workflow, project: 'ui', kind: 'convention', initiation: 'all_members', escalate_to: { persons: [PERSON] }, ...over.workflow });
+        // Another way to decide brings its own rules: consent's threshold and severities are refused beside it.
+        const rules = over.workflow?.decision_method ? {} : PRESETS.find((p) => p.id === 'consent')!.workflow;
+        await store().setWorkflow(council.id, { ...rules, project: 'ui', kind: 'convention', initiation: 'all_members', escalate_to: { persons: [PERSON] }, ...over.workflow } as NewWorkflow);
         for (const [agent, more] of [['agent-a', { subjects: { ui: ['style'] } }], ['agent-b', { subjects: { ui: ['style', 'icons'] } }], ['agent-c', { watches: { ui: ['style'] } }]] as const) await councils.desk.admit(council.id, { agent, ...more });
     }
     const as = (n: string) => ({ agent: `agent-${n}`, workspaceId: `ws-${n}` });
