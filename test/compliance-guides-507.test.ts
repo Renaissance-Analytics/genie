@@ -39,6 +39,21 @@ describe('which steps need a go', () => {
     it.each(['Read the deadlines of each law that applies.', 'Write down when you first knew.', 'Compare the answer with the evidence.'])('CONTROL: "%s" does not', (text) => {
         expect(stepNeedsAGo(text)).toBe(false);
     });
+
+    // Tynn #1194: a question to somebody outside tells them something too.
+    it.each([
+        'Ask the payment company for its own current proof.', 'The rest is a form: ask them which.', 'If in doubt, ask the customer.', 'Write it down and ask your bank.', 'Ask for their newest report.', 'You can ask the supplier.',
+        'Ask the person at the bank who signs it.', 'Contact the authority.', 'Then call your insurer.', 'Email the supplier.', 'Request the report.', 'Get legal advice.',
+    ])('a question outside: "%s"', (text) => {
+        expect(stepNeedsAGo(text)).toBe(true);
+    });
+
+    it.each([
+        'Ask the person.', 'If the repo does not say, ask the person which it is.', 'An agent may ask the person.', 'Ask yourself who could read it.', 'Then ask yourselves why.', 'Write down which report they ask for.',
+        'What would their contract ask of you?', 'Answer all that the question asks about.', 'The contract says whom to call.', 'Write down the contact details.', 'Call it Partly.', 'It lists the task and the mask.',
+    ])('CONTROL: "%s" asks nobody outside', (text) => {
+        expect(stepNeedsAGo(text)).toBe(false);
+    });
 });
 
 describe('what counts as a legal figure', () => {
@@ -80,10 +95,12 @@ describe('the guides', () => {
 
     it('these steps need a go, and no others: a new one is added here', () => {
         expect(SHIPPED.guides.flatMap((g) => g.steps.filter((s) => s.needs_your_go).map((s) => `${g.id}: ${s.title}`))).toEqual([
+            'GUIDE-QUESTIONNAIRE: Find out what they need',
             'GUIDE-QUESTIONNAIRE: Have it approved, then send it',
-            'GUIDE-INCIDENT-CLOCKS: Stop the harm, and keep the evidence',
+            'GUIDE-INCIDENT-CLOCKS: Stop the harm, keep the evidence, get legal advice',
             'GUIDE-INCIDENT-CLOCKS: Decide, and tell them',
             'GUIDE-CARD-PAYMENTS: Touch less card data',
+            'GUIDE-CARD-PAYMENTS: See what else your case asks for',
             'GUIDE-CARD-PAYMENTS: Fill in the form, and hand it over',
         ]);
     });
@@ -123,6 +140,25 @@ describe('the incident guide', () => {
         expect(g.steps.some((s) => /contract/i.test(s.title))).toBe(true);
         expect(saidIn(g)).toMatch(/open.*not a no/i);
         expect(saidIn(g)).toMatch(/more than one can run/i);
+    });
+
+    it('and the form both say: one form for each deadline, and a law can have several', () => {
+        const step = guide('GUIDE-INCIDENT-CLOCKS').steps.find((s) => s.fills?.some((f) => f.form_id === 'FORM-NOTICE' && f.keys.includes('due')))!;
+        expect(step.title).toMatch(/one form for each deadline/i);
+        expect(form('FORM-NOTICE').purpose).toMatch(/one deadline.*one form for each.*several/is);
+        for (const said of [/NIS2/, /DORA/, /Cyber Resilience Act/, /several/]) expect(step.text).toMatch(said);
+        // Those three, because their records have several that one incident starts.
+        const several: readonly ObligationId[] = ['OBL-NIS2', 'OBL-DORA', 'OBL-EU-CRA'];
+        expect(step.refs).toEqual(expect.arrayContaining([...several]));
+        for (const id of several) expect(SHIPPED.obligations.find((o) => o.id === id)!.deadlines.filter((d) => /incident|report was sent/i.test(d.trigger)).length, id).toBeGreaterThan(2);
+        expect(field('FORM-NOTICE', 'rule').help).toMatch(/which of its deadlines/i);
+    });
+
+    it('says to get legal advice, and that legal analysis may have to be kept apart from the log', () => {
+        const step = guide('GUIDE-INCIDENT-CLOCKS').steps.find((s) => /legal advice/i.test(s.title));
+        expect(step?.text).toMatch(/get legal advice.*this guide is none.*legal analysis may have to be kept apart/is);
+        expect(step?.needs_your_go).toBe(true);
+        expect(form('FORM-INCIDENT').purpose).toMatch(/legal analysis.*apart/i);
     });
 
     it('has one form for each clock, and the person decides whether it runs', () => {
@@ -221,6 +257,21 @@ describe('what a Flow fills', () => {
         ['a list for one text', { answer: ['a', 'b'] }, 'answer'],
     ])('%s is refused', (_what, edit, key) => {
         expect(keys(checkFilled(form('FORM-CUSTOMER-ANSWER'), { ...answer, ...edit }, 'flow').wrong)).toEqual([key]);
+    });
+
+    // An agent's JSON can hold anything (Tynn #1194): refused with the field's name, and never thrown.
+    it.each<[string, string, unknown]>([
+        ['a number', 'owner', 7], ['nought', 'owner', 0], ['true', 'state', true], ['false', 'evidence', false], ['null', 'look_again', null], ['an object', 'answer', { text: 'x' }],
+        ['a list with a number in it', 'evidence', ['a', 1]], ['a list with null in it', 'evidence', [null]],
+    ])('%s is refused, and nothing is thrown', (_what, key, value) => {
+        const got = checkFilled(form('FORM-CUSTOMER-ANSWER'), { ...answer, [key]: value } as never, 'flow');
+        expect(got).toEqual({ wrong: [{ key, says: expect.stringMatching(/text/) }], open: ['approved'] });
+    });
+
+    it.each<[string, unknown]>([['null', null], ['a number', 7], ['true', true], ['a text', 'yes'], ['a list', []], ['nothing', undefined]])('%s in place of the answers is refused, and all is open', (_what, given) => {
+        const got = checkFilled(form('FORM-CUSTOMER-ANSWER'), given as never, 'flow');
+        expect(got.wrong).toHaveLength(1);
+        expect(got.open).toEqual(checkFilled(form('FORM-CUSTOMER-ANSWER'), {}, 'flow').open);
     });
 
     it('a gap is never hidden: blank is open', () => {

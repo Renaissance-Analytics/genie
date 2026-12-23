@@ -53,6 +53,8 @@ export interface ApprovalCardProps {
      * A / D key hints — those keys act in the chat, never on a toast.
      */
     flat?: boolean | undefined;
+    /** Offers no note: nobody would read one (DeckItem.noNote). */
+    noNote?: boolean | undefined;
 }
 
 /** Where "Trust this workspace" stands on a card. */
@@ -90,7 +92,7 @@ export function ApprovalText({ text }: { text: string }) {
     return <>{visibleApprovalText(text).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
 }
 
-export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false }: ApprovalCardProps & { note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void }) {
+export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false }: ApprovalCardProps & { note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void }) {
     // Asked ONLY because the workspace isn't trusted, on a surface that can trust it: the way out is offered right here.
     const canTrust = approval.why === AUTONOMY_UNTRUSTED && onTrustWorkspace !== undefined;
     // The board's heading and meta, each only when the request reported the piece; the question itself always.
@@ -149,15 +151,15 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
             ) : null}
 
             {/* An optional note, sent with the answer — the agent is told "You rejected …: <note>" (item 16). */}
-            <Input
+            {noNote ? null : <Input
                 data-approval-note=""
                 value={note}
                 onValueChange={onNote}
                 size="sm"
-                placeholder={agentName ? `Note for ${agentName} (optional) — sent with your answer` : 'Note (optional) — sent with your answer'}
+                placeholder={agentName ? `Note for ${agentName} (optional)` : 'Note (optional)'}
                 aria-label="Note with your answer"
                 className="mb-2"
-            />
+            />}
             <div data-approval-actions="" className="flex shrink-0 flex-wrap gap-2">
                 {approval.options.map((option) => (
                     <Button size="xs" labelClassName="contents"

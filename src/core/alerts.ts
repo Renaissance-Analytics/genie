@@ -277,7 +277,8 @@ export function toastFor(alert: { kind: AlertKind; workspace: string; agent: str
     const def = ALERT_KINDS.find((k) => k.kind === alert.kind)!;
     // The agent's ADDRESS, name@workspace (genie#1206/#1211) — the workspace's slug, never its id; the OS agent's is system.
     const workspace = alert.workspace === '__genie__' ? 'system' : slugs.get(alert.workspace) ?? alert.workspace;
-    return { title: `${alert.agent}@${workspace}`, body: `${def.verb}: ${alert.detail}` };
+    // An item of no workspace (a council's, Tynn #866) names its agent alone.
+    return { title: workspace === '' || workspace === '—' ? alert.agent : `${alert.agent}@${workspace}`, body: `${def.verb}: ${alert.detail}` };
 }
 
 /**

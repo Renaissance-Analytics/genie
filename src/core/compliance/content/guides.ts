@@ -11,8 +11,8 @@ export const GUIDES: readonly Guide[] = [
         when: 'A customer, or one you want to win, asks how you protect their data, or for a report.',
         steps: [
             {
-                title: 'Find out what they need', needs_your_go: false,
-                text: 'Write down which of your services they mean, which report or scheme they ask for, by when they want it, and what their contract would ask of you. Often a few of the questions decide, and the rest is a form: ask them which.',
+                title: 'Find out what they need', needs_your_go: true,
+                text: 'Write down which of your services they mean, which report or scheme they ask for, by when they want it, and what their contract would ask of you. Often a few of the questions decide, and the rest is a form: ask them which. An agent may draft that question, and never contacts them.',
                 refs: ['CTRL-GOV-04'],
                 fills: [{ form_id: 'FORM-CUSTOMER-REVIEW', keys: ['customer', 'service', 'asked_for', 'wanted_by', 'data'] }],
             },
@@ -58,8 +58,8 @@ export const GUIDES: readonly Guide[] = [
                 fills: [{ form_id: 'FORM-INCIDENT', keys: ['name', 'lead', 'first_sign', 'known_when', 'facts', 'guesses'] }],
             },
             {
-                title: 'Stop the harm, and keep the evidence', needs_your_go: true,
-                text: 'Do this at the same time as the rest. Whoever you named for it decides what is cut off. Collect first what disappears first, unless waiting does more harm. An agent may write down the steps and look at copies, but does not cut off, change or delete anything without your yes.',
+                title: 'Stop the harm, keep the evidence, get legal advice', needs_your_go: true,
+                text: 'Do this at the same time as the rest. Whoever you named for it decides what is cut off. Collect first what disappears first, unless waiting does more harm. Get legal advice early: this guide is none, and legal analysis may have to be kept apart from the log. An agent may write down the steps and look at copies, but does not cut off, change or delete anything without your yes.',
                 refs: ['CTRL-IR-01', 'CTRL-IR-02'],
                 fills: [{ form_id: 'FORM-INCIDENT', keys: ['contained', 'evidence'] }],
             },
@@ -80,9 +80,9 @@ export const GUIDES: readonly Guide[] = [
                 refs: ['OBL-PCI-DSS', 'REQ-GDPR-PROCESSOR', 'REQ-DORA-CONTRACT', 'CTRL-GOV-04', 'CTRL-VENDOR-01'],
             },
             {
-                title: 'Fill one form for each clock, the shortest first', needs_your_go: false,
-                text: 'Count from the earliest moment that could be the start, until the person who decides says it is another. Show how you counted, and in which time zone. If you do not know yet whether a clock has started, fill the form all the same, with what is missing and who finds it out.',
-                refs: ['CTRL-IR-03'],
+                title: 'Fill one form for each deadline, the shortest first', needs_your_go: false,
+                text: 'One law can have several for one incident: NIS2, DORA and the Cyber Resilience Act want a first report, a fuller one and a final one. Count from the earliest moment that could be the start, until the person who decides says it is another. Show how you counted, and in which time zone. If you do not know yet whether a clock has started, fill the form all the same, with what is missing and who finds it out.',
+                refs: ['CTRL-IR-03', 'OBL-NIS2', 'OBL-DORA', 'OBL-EU-CRA'],
                 fills: [{ form_id: 'FORM-NOTICE', keys: ['rule', 'who', 'whom', 'trigger', 'from_moment', 'due', 'missing', 'state', 'reason'] }],
             },
             {
@@ -126,8 +126,8 @@ export const GUIDES: readonly Guide[] = [
                 refs: ['REQ-PCI-CVV', 'CTRL-DATA-01', 'CTRL-DETECT-01'],
             },
             {
-                title: 'See what else your case asks for', needs_your_go: false,
-                text: 'Read the records for scans from outside, for the scripts on the payment page, and for what came into force later: an old checklist leaves that out. Ask the payment company for its own current proof, and for what it leaves to you.',
+                title: 'See what else your case asks for', needs_your_go: true,
+                text: 'Read the records for scans from outside, for the scripts on the payment page, and for what came into force later: an old checklist leaves that out. Ask the payment company for its own current proof, and for what it leaves to you. An agent may draft that question, and never contacts them.',
                 refs: ['REQ-PCI-SAQ-A', 'REQ-PCI-ASV', 'REQ-PCI-IN-FORCE', 'CTRL-CLOUD-03', 'CTRL-VENDOR-02'],
                 fills: [{ form_id: 'FORM-EVIDENCE', keys: ['name', 'controls', 'service', 'from_system', 'collected_on', 'location'] }, { form_id: 'FORM-VENDOR', keys: ['supplier', 'service', 'proof', 'left_to_you'] }],
             },

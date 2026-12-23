@@ -246,7 +246,8 @@ describe('what makes a cue: the same events that play a sound', () => {
 });
 
 describe('THE WIRING: the window plays every sound; genie-host cues it (Tynn #1139: the history is the host\'s)', () => {
-    const app = readFileSync('src/renderer/App.tsx', 'utf8');
+    // App's own, and the board's alerts that App hands to useAlerts (Tynn #866).
+    const app = ['App.tsx', 'use-alerts.ts'].map((file) => readFileSync(`src/renderer/${file}`, 'utf8')).join('\n');
     it('App plays each of its sounds (the board\'s alerts, the toolchain\'s, a rate limit, an action) itself, and cues none of them', () => {
         expect((app.match(/playAlertSound\(/g) ?? []).length).toBeGreaterThanOrEqual(4);
         expect(app).not.toMatch(/soundAndCue\(|\baddCue\(|\bcueOfAction\(|\bcueOfAlert\(/);

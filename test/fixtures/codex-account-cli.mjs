@@ -4,6 +4,7 @@
  *   standin-account.json  who is signed in (none = signed out)
  *   standin-limits.json   the answer to account/rateLimits/read
  *   standin-login.json    { url?, end?: 'success' | 'refused', together?: true }
+ *   standin-silent.json   there = it is asked and answers nothing
  *   standin-asked.log     what it was asked, one a line
  */
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,6 +32,7 @@ const end = (loginId, how) => {
 createInterface({ input: process.stdin }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
     asked(method);
+    if (json('silent.json')) return;
     if (method === 'initialize') send({ id, result: {} });
     else if (method === 'account/read') { if (params.refreshToken !== false) asked('REFRESH'); send({ id, result: { account: json('account.json'), requiresOpenaiAuth: true } }); }
     else if (method === 'account/rateLimits/read') { const limits = json('limits.json'); send(limits ? { id, result: limits } : { id, error: { code: -32000, message: 'no limits here' } }); }
