@@ -7,6 +7,8 @@ import { accountPayment, perUseWords, usageReadCosts, type AccountPayment, type 
 import { accountsActionOf, type AccountsAction, type AccountsActResult } from '../src/core/account-settings.js';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
+import { CliReadings, READING_WAIT_MS } from '../src/core/cli-readings.js';
+import { ProviderHold } from '../src/core/provider-hold.js';
 import { ActiveOutService, activeOutView, activeOutWords, whenActiveOut, type AccountRoom, type ActiveOut } from '../src/core/active-out.js';
 import type { ClaudeAccountLive } from '../src/core/claude-accounts.js';
 import { switchTargets } from '../src/core/switch-offer.js';
@@ -15,6 +17,7 @@ import { accountsToOffer, CodexAccountsLive } from '../src/main/claude-accounts-
 import { ClaudeSignIns, type ClaudeSignInPorts } from '../src/main/claude-sign-ins.js';
 import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
+import { PerUseConfirm } from '../src/renderer/components/PerUseConfirm.js';
 
 /**
  * AN ACCOUNT PAID PER USE IS THE PERSON'S OWN CHOICE (Tynn #1205). When another account runs out it is not suggested, Genie never makes it
@@ -66,7 +69,7 @@ describe('another account runs out', () => {
         expect(out(choice, 'subscription', 'subscription')).toMatchObject({ kind: choice, other: { id: B } });
     });
     it.each(['ask', 'switch'] as const)('%s: with only accounts paid per use left, it says no subscription has room and offers no switch', (choice) => {
-        const none = out(choice, 'perUse', 'unknown');
+        const none = out(choice, 'perUse', 'perUse');
         expect(none.kind).toBe('no-room');
         expect(activeOutWords(none)).toContain('No other Claude subscription has room: Main is out until');
         expect(activeOutWords(none)).not.toMatch(/Team API|Spare/);
@@ -74,6 +77,22 @@ describe('another account runs out', () => {
         // CONTROL: with none of them, the words are as before.
         const spent = { state: 'spent', resetsAtMs: RESET } as const;
         expect(activeOutWords(out(choice, 'subscription', 'subscription', { [B]: spent, [C]: spent }))).toContain('No Claude account has room: Main is out until');
+    });
+    it('one whose payment is not known is not said to be no subscription, only that none is known to be one', () => {
+        for (const b of ['perUse', 'unknown', undefined] as const) {
+            expect(activeOutWords(out('ask', b, 'unknown'))).toContain('No other Claude account known to be a subscription has room: Main is out until');
+        }
+        const signedOut = whenActiveOut({ provider: 'claude', activeId: A, choice: 'ask', room: (id) => rooms[id]!, known: [{ id: A, provider: 'claude', label: 'Main', signedIn: true, payment: 'subscription' }, { id: B, provider: 'claude', label: 'Odd', signedIn: true }, { id: C, provider: 'claude', label: 'Spare', signedIn: false, payment: 'subscription' }] });
+        expect(activeOutWords(signedOut)).toContain('No other signed-in Claude account known to be a subscription has room: Main is out until');
+    });
+    it('the place for a sign-in nobody has made yet is no account, and changes no words', () => {
+        const words = (email: string | null) => activeOutWords(whenActiveOut({
+            provider: 'claude', activeId: A, choice: 'ask', room: (id) => (id === A ? { state: 'spent', resetsAtMs: RESET } : { state: 'unknown' }),
+            known: accountsToOffer([record(A, 'Main', { configDir: '/g/a', method: 'subscription' }), record(D, 'Default', { identity: { name: null, email, plan: null } })], { claude: { [A]: live() } }),
+        }));
+        expect(words(null)).toContain('No Claude account has room: Main is out until');
+        // CONTROL: once somebody has signed in there, it is an account whose payment is not known.
+        expect(words('odd@example.invalid')).toContain('No other Claude account known to be a subscription has room: Main is out until');
     });
     it('set to switch by itself, Genie makes no switch to it', async () => {
         const tried: string[] = [], told: Array<ActiveOut | null> = [];
@@ -291,6 +310,33 @@ describe('reading its usage is a turn somebody pays for: only the person asks fo
         answer(false);
         expect([await own, w.read]).toEqual(['skipped', [B]]);
     });
+    it.each<[string, boolean | null, 'sent' | 'before', [string, number, string | undefined]]>([
+        ['a paid one is not sent a second time by itself, and says it was ended', true, 'sent', ['failed', 1, 'ended']],
+        ['nor is one that cannot be told to be free', null, 'sent', ['failed', 1, 'ended']],
+        ['a paid one ended before anything was sent is made after the update', true, 'before', ['read', 1, undefined]],
+        ['CONTROL: a subscription is read again, whole', false, 'sent', ['read', 2, undefined]],
+    ])('the person\'s read is ended by an update of Claude Code: %s', async (_name, costly, when, expected) => {
+        vi.useFakeTimers();
+        try {
+            const room = { plan: null, window: '7d', leftPct: 60, resetsAtMs: RESET, over: false, windows: [] };
+            const readings = new CliReadings(new ProviderHold(() => {}), () => {});
+            let sent = 0, asked = 0, answer!: () => void;
+            const w = probes(async () => { if (costly === null) throw new Error('no answer'); return costly; }, {
+                turn: (a, read) => readings.run(a.provider, read),
+                canRead: () => { asked += 1; return when === 'before' && asked === 1 ? new Promise<null>((done) => { answer = () => done(null); }) : null; },
+                read: (_a, r) => new Promise((ok, fail) => { sent += 1; if (when === 'before' || sent === 2) ok(room); else r!.signal.addEventListener('abort', () => fail(new Error('ended'))); }),
+            });
+            const got = w.p.request(team, { manual: true });
+            await vi.advanceTimersByTimeAsync(0);
+            const update = readings.updating('claude', 'updating', async () => {});
+            await vi.advanceTimersByTimeAsync(READING_WAIT_MS);
+            if (when === 'before') answer();
+            await vi.advanceTimersByTimeAsync(0);
+            await update;
+            const outcome = await got, state = w.p.state(B);
+            expect([outcome, sent, state?.state === 'failed' ? state.code : undefined]).toEqual(expected);
+        } finally { vi.useRealTimers(); }
+    });
     it('the host asks its provider afresh how it is paid, and only the person\'s own click counts as asking', () => {
         const host = src('src/main/genie-host.ts');
         expect(host).toContain('costs: async (account) => usageReadCosts(account.provider, (await paymentOf(account.id, true)).payment),');
@@ -330,11 +376,17 @@ describe('in the windows', () => {
         expect(host.querySelector('[data-account-chip="claude"]')!.getAttribute('aria-label')).toContain('paid per use');
         chip(A);
         expect(badge(host.querySelector('[data-account-chip="claude"]'))).toBeNull();
+        // Not known is not said to be paid per use.
+        chip(D);
+        const odd = host.querySelector('[data-account-chip="claude"]')!;
+        expect(badge(odd)!.textContent).toBe('Payment not known');
+        expect(odd.getAttribute('aria-label')).toMatch(/, payment not known/);
+        expect(odd.getAttribute('aria-label')).not.toContain('paid per use');
     });
-    it('the list says it on each, one whose payment is not known too, with why', async () => {
+    it('the list says it on each, and of one whose payment is not known just that, with why', async () => {
         const pop = await popover(A);
         const said = Object.fromEntries([A, B, C, D].map((id) => [id, badge(pop.querySelector(`[data-account="${id}"]`))?.textContent ?? null]));
-        expect(said).toEqual({ [A]: null, [B]: 'Paid per use', [C]: null, [D]: 'Paid per use' });
+        expect(said).toEqual({ [A]: null, [B]: 'Paid per use', [C]: null, [D]: 'Payment not known' });
         expect(badge(pop.querySelector(`[data-account="${D}"]`))!.getAttribute('title')).toContain('does not know how this account is paid');
         expect(badge(pop.querySelector(`[data-account="${B}"]`))!.getAttribute('title')).not.toContain('does not know');
         expect(pop.textContent).not.toContain('API usage');
@@ -349,7 +401,8 @@ describe('in the windows', () => {
         for (const active of [A, B]) {
             const onAct = asks(), pop = await popover(active, onAct);
             const says = [A, B, C, D].map((id) => pop.querySelector(`[data-account="${id}"] ${READ}`)?.textContent ?? null);
-            expect(says).toEqual([null, expect.stringMatching(/^Paid per use: read only when you ask/), null, expect.stringMatching(/^Paid per use: read only when you ask/)]);
+            expect(says).toEqual([null, expect.stringMatching(/^Paid per use: read only when you ask/), null, expect.stringMatching(/^Usage unknown[.] Payment not known: read only when you ask/)]);
+            expect(pop.querySelector(`[data-account="${D}"] [data-action="check-usage"]`)!.textContent).toMatch(/Read once, may cost a little/);
             const card = pop.querySelector(`[data-account="${B}"]`)!, button = card.querySelector('[data-action="check-usage"]')!;
             expect([button.textContent, card.textContent]).toEqual([expect.stringMatching(/Read once.*costs a little/), expect.not.stringContaining('Usage unknown')]);
             expect(card.querySelectorAll('[data-action="check-usage"]')).toHaveLength(1);
@@ -369,6 +422,16 @@ describe('in the windows', () => {
         const items = async (id: string) => { await click(row(id).querySelector('[data-row-menu]')); const out = [...document.querySelectorAll('[data-row-item]')].map((e) => e.textContent!.trim()); await click(row(id).querySelector('[data-row-menu]')); return out; };
         expect(await items(B)).not.toContain('Check usage now');
         expect(await items(C)).toContain('Check usage now');
+    });
+    it('one nobody is signed in to has no button that reads it: there is nothing to read', async () => {
+        const out = accountsView(KNOWN, [], { claude: A }, { ...LIVE, [B]: live({ signedIn: false, billing: 'none', method: 'none', plan: null }) })[0]!;
+        act(() => root.render(<><AccountsChip view={out} offer={null} now={NOW} onAccountsAct={async () => ({ ok: true })} /><AccountsSettings snapshot={{ providers: [out], offers: [] } as AccountsSnapshot} offerWindows="both" onSetOfferWindows={() => {}} onAct={async () => ({ ok: true })} now={NOW} /></>));
+        await click(host.querySelector('[data-account-chip="claude"]'));
+        for (const place of [document.querySelector(`[data-account-popover="claude"] [data-account="${B}"]`)!, host.querySelector(`[data-settings-account="${B}"]`)!]) {
+            expect([place.querySelector(READ)!.textContent, place.querySelector('[data-action="check-usage"]')]).toEqual(['Paid per use: not read by itself', null]);
+        }
+        // CONTROL: the other one, signed in or not known, has it.
+        expect(host.querySelector(`[data-settings-account="${D}"] ${READ} [data-action="check-usage"]`)).not.toBeNull();
     });
     it('while the person\'s read runs it says so, and the button waits', async () => {
         const busy = accountsView(KNOWN, [], { claude: A }, LIVE, { usage: { [B]: { state: 'reading' } } })[0]!;
@@ -393,9 +456,32 @@ describe('in the windows', () => {
         expect([...group.querySelectorAll('[data-account]')].map((e) => e.getAttribute('data-account'))).toEqual([B, D]);
         expect(group.querySelectorAll('[data-action="account-switch"]')).toHaveLength(2);
     });
+    it('that heading, and the words where none is left to suggest, say what is known of them', async () => {
+        const offer = { id: 'o', provider: 'claude', accountId: A, label: 'Main', window: '5h', leftPct: 2, over: false, resetsAtMs: RESET, targets: [] } as const;
+        const seen: string[][] = [];
+        for (const others of [[B], [D], [B, D]]) {
+            const some = accountsView(KNOWN.filter((a) => a.id === A || others.includes(a.id)), [], { claude: A }, LIVE)[0]!;
+            act(() => root.render(<AccountsChip key={others.join()} view={some} offer={offer} now={NOW} onAccountsAct={async () => ({ ok: true })} />));
+            await click(host.querySelector('[data-account-chip="claude"]'));
+            const pop = document.querySelector('[data-account-popover="claude"]')!;
+            seen.push([pop.querySelector('[data-accounts-per-use] > span')!.textContent!, pop.querySelector('[data-switch-offer]')!.textContent!, pop.querySelector('[data-accounts-others-list]')!.textContent!]);
+        }
+        const none = 'account known to be a subscription';
+        expect(seen).toEqual([
+            ['Paid per use', expect.stringContaining('No other signed-in Claude Code subscription has room.'), expect.stringContaining('No other Claude Code subscription yet.')],
+            ['Payment not known', expect.stringContaining(`No other signed-in Claude Code ${none} has room.`), expect.stringContaining(`No other Claude Code ${none} yet.`)],
+            ['Paid per use or not known', expect.stringContaining(`No other signed-in Claude Code ${none} has room.`), expect.stringContaining(`No other Claude Code ${none} yet.`)],
+        ]);
+    });
+    it('the question names itself by what is known too', () => {
+        for (const [known, says] of [[true, 'paid per use'], [false, 'payment not known']] as const) {
+            act(() => root.render(<PerUseConfirm question={{ ...Q, known }} onConfirm={() => {}} onCancel={() => {}} />));
+            expect(host.querySelector('[data-per-use-confirm]')!.getAttribute('aria-label')).toBe(`Switch to Team API, ${says}`);
+        }
+    });
     it('Settings says it in the row', () => {
         settings(async () => ({ ok: true }));
-        expect([A, B, C, D].map((id) => badge(host.querySelector(`[data-settings-account="${id}"]`))?.textContent ?? null)).toEqual([null, 'Paid per use', null, 'Paid per use']);
+        expect([A, B, C, D].map((id) => badge(host.querySelector(`[data-settings-account="${id}"]`))?.textContent ?? null)).toEqual([null, 'Paid per use', null, 'Payment not known']);
     });
 
     it.each(['the popover', 'Settings'])('%s: Switch asks once, with who is billed and for how many agents; Cancel changes nothing, the yes switches', async (where) => {
@@ -467,5 +553,5 @@ it('the host and the other windows are wired to it', () => {
     expect(host.match(/= askedInTheMenu\(await (claude|codex)SignIns\.switchTo\(/g)).toHaveLength(2);
     // Outside the panel (the line in the chat, a retry in a notice) the same question is asked in a notice.
     const app = src('src/renderer/App.tsx');
-    expect(app).toMatch(/if \(r\.confirm\) \{ showAlert\(\{ title: PAID_PER_USE, body: r\.reason, action: \{ label: 'Switch', run: \(\) => actOnAccounts\(confirmedAction\(action\), title\) \} \}\); return; \}/);
+    expect(app).toMatch(/if \(r\.confirm\) \{ showAlert\(\{ title: r\.confirm\.known \? PAID_PER_USE : PAYMENT_UNKNOWN, body: r\.reason, action: \{ label: 'Switch', run: \(\) => actOnAccounts\(confirmedAction\(action\), title\) \} \}\); return; \}/);
 });

@@ -460,7 +460,9 @@ try {
         await cdp.shot('claude-accounts-1181-settings-signed-out.png');
         check(await press(cdp, `${ROW(TEAM)} [data-row-menu]`), '32. the menu of Team API takes a click');
         const items = await waitFor(cdp, `document.querySelectorAll('[data-row-item]').length > 0`, 5_000) ? JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-row-item]')].map((e) => e.textContent.trim()))`)) : [];
-        check(JSON.stringify(items) === JSON.stringify(['Sign in again', 'Rename', 'Check usage now', 'Forget', 'Sign out and remove']), '33. it holds everything else', JSON.stringify(items));
+        check(JSON.stringify(items) === JSON.stringify(['Sign in again', 'Rename', 'Forget', 'Sign out and remove']), '33. it holds everything else, and no read of its usage, which costs', JSON.stringify(items));
+        const paidRead = await cdp.evaluate(textOf, `${ROW(TEAM)} [data-account-usage-paid]`);
+        check(/^Paid per use: read only when you ask.*costs a little/.test(paidRead ?? ''), '33a. that is a button in the row, which says so (Tynn #1205)', String(paidRead));
         await cdp.shot('claude-accounts-1181-settings-menu.png');
         await press(cdp, `${ROW(TEAM)} [data-row-menu]`);
         const ROW_ASK = `${ROW(TEAM)} [data-per-use-confirm]`;

@@ -285,15 +285,18 @@ describe('what follows, part by part', () => {
         expect(readdirSync(join(dir, 'plugins')).filter((n) => n.startsWith('.genie'))).toEqual([]);
     });
     it('a plugin Genie cannot check stays: a declaration it cannot read or that leads out of it, a link out of it, a name that is a path', () => {
-        config(on('bad@m', 'out@m', 'link@m', 'good@m') + '[plugins."..@.."]\nenabled = true\n');
+        config(on('bad@m', 'out@m', 'far@m', 'link@m', 'good@m') + '[plugins."..@.."]\nenabled = true\n');
         put(join(plugin('bad@m'), '.mcp.json'), '{');
-        plugin('out@m', { manifest: { mcpServers: '../../../../../config.toml' } });
+        // Each names a file with nothing wrong in it but its place: in the main folder, and by its full path.
+        for (const file of [join(main, 'servers.json'), join(root, 'servers.json')]) put(file, '{"mcpServers":{"x":{"command":"c"}}}');
+        plugin('out@m', { manifest: { mcpServers: '../../../../../servers.json' } });
+        plugin('far@m', { manifest: { mcpServers: join(root, 'servers.json') } });
         symlinkSync(root, join(plugin('link@m'), 'away'), process.platform === 'win32' ? 'junction' : 'dir');
         plugin('good@m');
         expect(apply()).toEqual({ problems: [] });
         expect(readdirSync(join(dir, 'plugins', 'cache', 'm'))).toEqual(['good']);
-        expect(['bad@m', 'out@m', 'link@m', '..@..'].map((id) => at('plugins', id, 'enabled'))).toEqual([undefined, undefined, undefined, undefined]);
-        expect(findCodexSettings(main)).toMatchObject({ uncheckedPlugins: 3, counts: { plugins: 4 } });
+        expect(['bad@m', 'out@m', 'far@m', 'link@m', '..@..'].map((id) => at('plugins', id, 'enabled'))).toEqual([undefined, undefined, undefined, undefined, undefined]);
+        expect(findCodexSettings(main)).toMatchObject({ uncheckedPlugins: 4, counts: { plugins: 5 } });
     });
 });
 
@@ -327,7 +330,8 @@ describe('a plugin\'s hooks and MCP servers', () => {
     });
     it('where hooks or a server cannot be turned off, the plugin is not turned on and its files do not come', () => {
         config(on('p@m')); plugin('p@m', { mcp: { a: { command: 'x' } }, hooks: HOOK });
-        for (const own of ['features = { other = true }\n', '[plugins]\n"p@m" = { x = 1 }\n']) {
+        // In the last one only the server's place is closed: the plugin itself could still be turned on there.
+        for (const own of ['features = { other = true }\n', '[plugins]\n"p@m" = { x = 1 }\n', '[plugins."p@m"]\nmcp_servers = { other = { x = 1 } }\n']) {
             put(join(dir, 'config.toml'), own);
             expect(apply().problems, own).toEqual(['config.toml: 1 of the settings could not be written']);
             expect(existsSync(copyOf('p@m')), own).toBe(false);

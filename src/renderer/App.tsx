@@ -69,7 +69,7 @@ import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
-import { PAID_PER_USE } from '../core/account-payment.js';
+import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
 import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { AgentWindows, connectRemote, type RemoteClient, type RemoteState } from './remote-bridge.js';
 import { redialer } from './remote-redial.js';
@@ -1340,7 +1340,7 @@ function DesktopApp({ bridge }: AppProps) {
         void accountsAct(action).then((r) => {
             if (r.ok) return;
             // Not a refusal: who is billed, asked before the switch (Tynn #1205).
-            if (r.confirm) { showAlert({ title: PAID_PER_USE, body: r.reason, action: { label: 'Switch', run: () => actOnAccounts(confirmedAction(action), title) } }); return; }
+            if (r.confirm) { showAlert({ title: r.confirm.known ? PAID_PER_USE : PAYMENT_UNKNOWN, body: r.reason, action: { label: 'Switch', run: () => actOnAccounts(confirmedAction(action), title) } }); return; }
             refused(r.reason);
         }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
     }, [accountsAct, showAlert]);
