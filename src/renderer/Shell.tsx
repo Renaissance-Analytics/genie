@@ -3,6 +3,7 @@ import type { QuestionImageDraft } from '../core/question-images.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
+import { OnPageContext, useDrawnOnPage } from './on-page.js';
 import type { TynnTabHost } from '../core/tynn-pages.js';
 import type { TynnUpdateControls } from '../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../core/tynn-issues.js';
@@ -594,16 +595,11 @@ export function Shell({
     // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
     const complianceAgent = complianceId === null ? undefined
         : snapshot.agents.find((a) => a.id === chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId: complianceId, readonly: false }, snapshot.agents, snapshot.workspaces));
-    /*
-     * WHAT IS OPEN ON THE PAGE IS NO CARD OVER IT (Tynn #867): the page shows it, with what there is to press. Every page that
-     * shows a waiting item names it in `onPage`, and no stack below is given it.
-     */
-    const councilWaiting = useMemo(() => (servable.includes('councils') && parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS),
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [snapshot.deckItems, servable, route]);
-    // What waits before it is saved there is answered on the compliance page (Tynn #519).
-    const complianceWaiting = servable.includes('compliance') ? waitingHere(snapshot.deckItems, complianceId) : null;
-    const onPage = useMemo(() => new Set([...councilWaiting, ...(complianceWaiting === null ? [] : [complianceWaiting])].map((i) => i.id)), [councilWaiting, complianceWaiting]);
+    // WHAT WAITS ABOUT WHAT THE PAGE IS ON (Tynn #519, #867) is given to it. While the page draws it, it is no card over it: the
+    // page says so itself (on-page.ts), and no stack below is given it.
+    const councilWaiting = parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS;
+    const complianceWaiting = waitingHere(snapshot.deckItems, complianceId);
+    const { onPage, tell } = useDrawnOnPage();
     const cardItems = useMemo(() => (onPage.size === 0 ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id))), [snapshot.deckItems, onPage]);
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !onPage.has(t.deckId));
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
@@ -977,6 +973,7 @@ export function Shell({
 
                 {/* THE PAGE COLUMN: the content beside the rail and BEFORE the chat dock - the approval toasts sit bottom-left inside it, so they are clear of the sidebar nav and can never reach the chat input (Tynn #730). */}
                 <div data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
+                <OnPageContext.Provider value={tell}>
                 <main className="min-w-0 flex-1 overflow-auto">
                     {/*
                      * A route this build cannot serve renders NOTHING here, and `App` redirects
@@ -1318,6 +1315,7 @@ export function Shell({
                         </div>
                     ) : null}
                 </main>
+                </OnPageContext.Provider>
                 <ToastColumn leaveRoom={parsed.surface === 'councils'}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
