@@ -99,6 +99,13 @@ describe('the phone’s chat of a busy agent', () => {
         expect(top()!.dataset['chatEarlier']).toBe('more');
     });
 
+    it('rows so large that a phone is sent fewer of them: what came before is asked for all the same', async () => {
+        const log = fakeLog(span(1, 1000));
+        await open(bridgeOf(log.ask), { ...detail(span(1000, 1050, tool)), rowsBefore: 2_000 });
+        expect(log.asks[0]).toEqual({ before: 1000, ...PHONE_PAGE });
+        expect(shown().at(-1)).toBe(`${A}:h999`);
+    });
+
     it('CONTROL: an agent with fewer rows than a phone holds asks nothing, and its chat is as it was', async () => {
         const log = fakeLog([]);
         await open(bridgeOf(log.ask), detail(span(1, 20)));

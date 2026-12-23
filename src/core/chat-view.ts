@@ -211,6 +211,8 @@ export interface ChatDetail {
     rows: readonly TimedEvent[];
     /** The agent's AgentInbox mail (both directions); absent or `null` = not read, which adds no rows. */
     comms?: readonly MailLike[] | null | undefined;
+    /** How many of the ledger's rows are before `rows`, where the host sent a window on it and says so (Tynn #1260, a phone). */
+    rowsBefore?: number | undefined;
     /** `rows` are not yet its conversation (Tynn #659, `AgentDetail.rowsPending`): the thread is not loaded, and shows no mail alone. */
     rowsPending?: boolean | undefined;
 }

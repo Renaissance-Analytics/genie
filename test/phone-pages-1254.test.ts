@@ -132,6 +132,9 @@ describe('before the newest rows a phone holds', () => {
         expect(ledgerCut(rows, MOBILE_TAIL)).toEqual({ before: 50 });
         expect(ledgerCut([row(`${A}:7`, tool(0)), ...rows.slice(1)], MOBILE_TAIL)).toEqual({ before: `${A}:7` });
         expect(ledgerCut(rows.slice(1), MOBILE_TAIL)).toBeNull();
+        // The host says how many rows are before the window, which holds fewer when they are large (Tynn #1260): that decides.
+        expect(ledgerCut(rows.slice(1), MOBILE_TAIL, 900)).toEqual({ before: 51 });
+        expect(ledgerCut(rows, MOBILE_TAIL, 0)).toBeNull();
         // CONTROL: a whole ledger of any length is whole, unless its own first row says otherwise.
         expect(ledgerCut(rows)).toBeNull();
         expect(ledgerCut([row(`${A}:earlier`, { kind: 'earlier', count: 4, turns: 0 }), ...rows.slice(0, 9)], MOBILE_TAIL)).toEqual({ before: 50 });
@@ -145,20 +148,20 @@ describe('before the newest rows a phone holds', () => {
         const ledger = [
             row(`${id}:earlier`, { kind: 'earlier', count: 20, turns: 0 }),
             ...Array.from({ length: 10 }, (_, i) => row(`${id}:h${i + 21}`, said(i % 2 ? 'agent' : 'you', `recorded ${i + 21}`))),
-            ...Array.from({ length: 40 }, (_, i) => row(`${id}:${i}`, i % 4 === 3 ? tool(i) : said('agent', `live ${i}`))),
+            ...Array.from({ length: 40 }, (_, i) => row(`${id}:${i}`, i % 8 === 0 ? { kind: 'turn', n: i / 8 + 1, by: 'you' } : i % 4 === 3 ? tool(i) : said('agent', `live ${i}`))),
             ...Array.from({ length: MOBILE_TAIL }, (_, i) => row(`${id}:${i + 40}`, tool(i))),
         ];
         vi.spyOn(host, 'ledgerFor').mockReturnValue(ledger);
         const cut = ledgerCut(ledger.slice(-MOBILE_TAIL), MOBILE_TAIL)!;
         let seen: string[] = [], calls = 0;
         for (let before: number | string | null = cut.before, first = true; first || before !== null; first = false) {
-            const reply: OlderReply = await host.olderMessages(id, { before, lines: 12, bytes: 32 * 1024 });
+            const reply: OlderReply = await host.olderMessages(id, { before, lines: 5, bytes: 32 * 1024 });
             if (!reply.ok) throw new Error(reply.reason);
             seen = [...texts(reply.rows), ...seen];
             before = reply.before;
             if ((calls += 1) > 50) throw new Error('the pages never ended');
         }
-        expect(seen).toEqual([...Array.from({ length: 30 }, (_, i) => `recorded ${i + 1}`), ...Array.from({ length: 40 }, (_, i) => i).filter((i) => i % 4 !== 3).map((i) => `live ${i}`)]);
+        expect(seen).toEqual([...Array.from({ length: 30 }, (_, i) => `recorded ${i + 1}`), ...Array.from({ length: 40 }, (_, i) => i).filter((i) => i % 8 !== 0 && i % 4 !== 3).map((i) => `live ${i}`)]);
         expect(calls).toBeGreaterThan(3);
         // A row its ledger no longer has: said, not answered with some other part of the conversation.
         expect(await host.olderMessages(id, { before: `${id}:9999` })).toEqual({ ok: false, reason: 'the conversation moved on meanwhile' });
