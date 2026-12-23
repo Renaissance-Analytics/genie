@@ -14,7 +14,8 @@ export interface ReviewFlows {
     list(workspaceId: string): readonly { readonly id: string; readonly title: string; readonly says: string; readonly running: boolean }[];
     /** `by`: who asked for it. The agent does it either way. */
     start(workspaceId: string, id: string, agent: { readonly id: string; readonly name: string }, by?: AnsweredBy): Promise<{ readonly ok: true; readonly title: string } | Refused>;
-    stop(workspaceId: string, id: string): { readonly ok: true } | Refused;
+    /** `run`: one run's id, as compliance-runs.ts gave it. */
+    stop(workspaceId: string, run: string): RunReply;
 }
 
 /** A workspace as an agent's question is answered from it: the content, what of it concerns the workspace, and the day. */
@@ -178,9 +179,9 @@ export class ComplianceHost {
         return started.ok ? { ok: true } : started;
     }
 
-    /** A person's stop. The agents' tool has none. */
-    async stop(workspaceId: string, flowId: string): Promise<RunReply> {
-        return this.#flows()?.stop(workspaceId, flowId) ?? FLOWS_OPENING;
+    /** A person's stop, of the one run they were looking at. The agents' tool has none. */
+    async stop(workspaceId: string, run: string): Promise<RunReply> {
+        return this.#flows()?.stop(workspaceId, run) ?? FLOWS_OPENING;
     }
 
     /** Answers questions, or takes answers back. `by` is the host's own word for who called, never the caller's.

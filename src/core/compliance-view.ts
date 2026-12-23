@@ -48,16 +48,18 @@ export type ReviewsReply = {
 } | Refused;
 export type ReportReply = { readonly ok: true; readonly view: ReportView } | Refused;
 export type GuidesReply = { readonly ok: true; readonly guides: readonly { readonly id: GuideId; readonly title: string; readonly when: string; readonly steps: number; readonly may_be_out_of_date: boolean }[] } | Refused;
-export type RunReply = { readonly ok: true } | Refused;
+/** `over`: the run that was to be stopped has ended already. Nothing is wrong, and nothing was stopped. */
+export type RunReply = { readonly ok: true } | (Refused & { readonly over?: true });
 
 /** The host's Compliance, as a page on any machine reaches it. */
 export interface ComplianceBridge {
     reviews(workspaceId: string): Promise<ReviewsReply>;
     report(workspaceId: string, id: string): Promise<ReportReply>;
     guides(workspaceId: string): Promise<GuidesReply>;
-    /** Starts a review, or stops one that is under way. Both by the Flow's id. */
+    /** Starts a review, by the Flow's id. */
     run(workspaceId: string, flow: string): Promise<RunReply>;
-    stop(workspaceId: string, flow: string): Promise<RunReply>;
+    /** Stops that run, by its own id (`running.id`), and no other of the same review (Tynn #1201). */
+    stop(workspaceId: string, run: string): Promise<RunReply>;
     /** That a review started, went on or ended, by its workspace. */
     onRuns(listener: (workspaceId: string) => void): () => void;
     scope(workspaceId: string): Promise<ScopeReply>;
