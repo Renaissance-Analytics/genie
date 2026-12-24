@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { isBatchRefusal } from '../src/core/program-lookup.js';
+import { isBatchRefusal, variableInBatchPath } from '../src/core/program-lookup.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { ProcessSupervisor, type ProcessStatus } from '../src/main/process-supervisor.js';
 import { startSpawnHost, type SpawnHostClient } from '../src/main/spawn-host-client.js';
@@ -177,6 +177,17 @@ describe('Take Over', () => {
         });
         expect(host.start(record, folder, 'x')).toEqual({ ok: false, reason: 'Take Over did not open: x is a batch file' });
         expect(host.live()).toEqual({});
+    });
+});
+
+describe('which folder names Windows reads as a variable', () => {
+    it.each([
+        ['100% b', null], ['50% of 60%', null], ['a %NOPE% b', null], ['a & b ^ (c)', null], ['a %GONE% b', null],
+        ['a %Own% b', 'Own'], ['a%own%b', 'own'], ['x% y%OWN%', 'OWN'], ['x%y%OWN% z%', 'OWN'], ['a %%OWN%% b', 'OWN'], ['a %random% b', 'random'],
+    ])('%j: %j', (name, variable) => {
+        const env = { own: 'elsewhere', GONE: undefined };
+        expect(variableInBatchPath(`C:/work/${name}/serve.cmd`, env)).toBe(variable);
+        expect(variableInBatchPath(`C:/work/${name}/serve.exe`, env)).toBeNull();
     });
 });
 

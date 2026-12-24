@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { win32 } from 'node:path';
-import { PROGRAM_LOOKUP_VARIABLE, batchRefusalWords, findBatchFile, findProgram, notFoundWords, unsafeBatchArgument, type LookupPorts } from '../core/program-lookup.js';
+import { PROGRAM_LOOKUP_VARIABLE, batchPathRefusalWords, batchRefusalWords, findBatchFile, findProgram, notFoundWords, unsafeBatchArgument, variableInBatchPath, type LookupPorts } from '../core/program-lookup.js';
 import { ptyShellLaunch } from '../core/shell-launch.js';
 import { fanOut } from '../core/fan-out.js';
 import { TerminalOutputCounter, type TerminalDataPosition, type TerminalPosition } from '../core/terminal-stream.js';
@@ -155,6 +155,8 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
             if (program === null) throw new Error(notFoundWords(command, lookup));
             const unsafe = unsafeBatchArgument(program, args);
             if (unsafe !== null) throw new Error(batchRefusalWords(command, unsafe));
+            const variable = lookup.platform === 'win32' ? variableInBatchPath(program, { ...process.env, ...(spawn.env ?? {}) }) : null;
+            if (variable !== null) throw new Error(batchPathRefusalWords(command, variable));
 
             // A quiet pty already has an epoch. Count at the one producer subscription, before fan-out or reentrant create output.
             counters.set(id, new TerminalOutputCounter(randomUUID()));
