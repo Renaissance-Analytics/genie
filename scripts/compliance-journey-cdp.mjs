@@ -148,6 +148,24 @@ async function finish() {
 }
 setTimeout(() => { check(false, 'the-7-min-cap'); void finish(); }, 7 * 60_000).unref();
 
+/** Three controls whose titles take two lines beside a name. */
+const WRAPPING = ['CTRL-GOV-02', 'CTRL-GOV-03', 'CTRL-GOV-04'];
+/** In the window: how the rows of controls stand, each with all it shows. `tight` is every pair with no room between them. */
+const roomBetweenRows = (wrapping) => {
+    const rows = [...document.querySelectorAll('[data-form-control]')].map((row) => {
+        const boxes = [row, ...row.querySelectorAll('label, label *, [data-form-owner]')].filter((e) => !e.matches('input[type="checkbox"]')).map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0);
+        const id = row.getAttribute('data-form-control'), words = document.createRange(), text = document.createTreeWalker(row.querySelector('label'), NodeFilter.SHOW_TEXT), lines = new Set();
+        while (text.nextNode()) { words.selectNodeContents(text.currentNode); for (const r of words.getClientRects()) if (r.width > 1) lines.add(Math.round(r.top)); }
+        return { id, top: Math.min(...boxes.map((r) => r.top)), bottom: Math.max(...boxes.map((r) => r.bottom)), lines: lines.size };
+    });
+    return {
+        rows: rows.length,
+        tall: rows.filter((r) => wrapping.includes(r.id) && r.bottom - r.top > 34).length,
+        wrapped: rows.filter((r) => wrapping.includes(r.id) && r.lines > 1).length,
+        tight: rows.slice(1).flatMap((r, i) => (r.top - rows[i].bottom < 3.5 ? [`${rows[i].id} and ${r.id}: ${(r.top - rows[i].bottom).toFixed(1)}`] : [])),
+    };
+};
+
 /** One window, driven as a person would. */
 const drive = (c) => {
     const page = async (fn, ...args) => {
@@ -299,6 +317,16 @@ try {
     const plan = await personRuns('shop', PLAN, { controls: [] }, async () => {
         if (!(await waitFor('[data-form-control]'))) throw new Error('there are no controls to choose from');
         await press(`${card(PLAN)} [data-action="choose-applying"]`);
+        for (const id of WRAPPING) if (!(await page((s) => document.querySelector(s).checked, `[data-form-control="${id}"] input[type="checkbox"]`))) await press(`[data-form-control="${id}"] input[type="checkbox"]`);
+        for (const [width, name] of [[1280, 'at-desktop-width'], [720, 'in-a-narrow-window']]) {
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+            await sleep(500);
+            const list = await page(roomBetweenRows, WRAPPING);
+            check(list.rows > 5 && list.tall === WRAPPING.length && (width < 1280 || list.wrapped === WRAPPING.length) && list.tight.length === 0, `1j-the-controls-keep-apart-${name}`, JSON.stringify(list));
+            await page((s) => document.querySelector(s).scrollIntoView({ block: 'center' }), `[data-form-control="${WRAPPING[1]}"]`);
+            await shot(`04-the-controls-${name}`);
+        }
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
         const applying = await page(() => [...document.querySelectorAll('[data-form-control]')].filter((e) => e.querySelector('input[type="checkbox"]').checked).map((e) => e.getAttribute('data-form-control')));
         for (const id of applying.slice(2)) await press(`[data-form-control="${id}"] input[type="checkbox"]`);
         chosen = applying.slice(0, 2);
