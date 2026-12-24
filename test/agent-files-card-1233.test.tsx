@@ -52,6 +52,12 @@ const press = () => act(async () => { sync().click(); });
 const rows = () => [...box.querySelectorAll('[data-agent-file]')].map((el) => [el.getAttribute('data-agent-file'), el.getAttribute('data-ok'), el.textContent]);
 
 describe('the card on a workspace’s Settings', () => {
+    it('a file both syncs write has one row, after "Sync now" too (Tynn #1307)', async () => {
+        const error = '.gitignore could not be read (EBUSY). Genie left it as it is.';
+        await draw(dataWith([report({ failed: [{ step: 'gitignore', error }] })], { lastSync: { workspaceId: 'orbit', results: [{ id: 'gitignore', label: '.gitignore', ok: false, error }] } }));
+        expect(rows().map(([, ok, text]) => [ok, text])).toEqual([['false', `.gitignorenot written${error}`]]);
+    });
+
     it('says when Genie last wrote the files, by whom, and each one that was not written with its reason', async () => {
         await draw(dataWith([report({ workspacePath: '/w/other', changed: ['OTHER.md'] }), report({ failed: [{ step: 'routers', error: 'EACCES' }, { step: CURSOR, error: REASON }] })]));
         expect(card()?.textContent).toContain('2 not written');
