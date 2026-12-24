@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, readFileSync } from 'node:fs';
 import { access, chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
@@ -26,6 +26,17 @@ export class ChangedMeanwhile extends LeftAlone {
     constructor(file: string) { super(file, 'kept changing while Genie looked at it'); }
 }
 
+/** Genie was to make it, and there is one. */
+export class AlreadyThere extends LeftAlone {
+    constructor(file: string) { super(file, 'is there already'); }
+}
+
+/** It was left alone: the refusal the person reads (Tynn #1308), in `words` around why. Anything else is thrown on. */
+export function leftAsItIs(error: unknown, words: (why: string) => string = (why) => why): { ok: false; reason: string } {
+    if (error instanceof LeftAlone) return { ok: false, reason: words(error.message) };
+    throw error;
+}
+
 /** How often a change is made again on what somebody else just wrote. */
 export const CHANGE_TRIES = 5;
 /** A file another program holds for a moment, on Windows (atomic-rename.ts): tried again this much later each time. */
@@ -35,7 +46,8 @@ const HELD = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? 'an error';
 const isGone = (error: unknown): boolean => codeOf(error) === 'ENOENT';
 
-async function bytesOf(path: string): Promise<Buffer | null> {
+/** Its bytes; null: there is none. Thrown (LeftAlone) when it cannot be read. */
+export async function bytesOf(path: string): Promise<Buffer | null> {
     for (let attempt = 0; ; attempt += 1) {
         try { return await readFile(path); } catch (error) {
             const code = codeOf(error);
@@ -63,6 +75,13 @@ export interface Seen { readonly bytes: Buffer | null; readonly text: string | n
 export async function readPersonsFile(path: string): Promise<Seen> {
     const bytes = await bytesOf(path);
     return { bytes, text: bytes === null ? null : textOf(path, bytes) };
+}
+
+/** Its text, for a caller that cannot wait: one that is held is not tried again. */
+export function readPersonsFileSync(path: string): string | null {
+    let bytes: Buffer;
+    try { bytes = readFileSync(path); } catch (error) { if (isGone(error)) return null; throw new LeftAlone(path, `could not be read (${codeOf(error)})`); }
+    return textOf(path, bytes);
 }
 
 /** Where it really is: a link inside the workspace is followed, so it stays a link; one that leads out is not. */

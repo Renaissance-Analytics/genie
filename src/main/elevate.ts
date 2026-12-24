@@ -226,6 +226,9 @@ export function stepOutcome(outcome: ElevationOutcome, steps: readonly Privilege
     return { ok: false, error: `not done: ${outcome.failed.label} failed first in the same prompt (${outcome.error})` };
 }
 
+/** Byte for byte: Genie's part is ASCII, and a comment of the person's may be in any encoding (Tynn #1308). */
+const HOSTS_TEXT = 'latin1';
+
 /** The hosts file on disk: plain reads and writes, and a staged `hosts.next` whose elevated copy runs in a batch. */
 export function realHostsIo(deps: { platform: NodeJS.Platform; tmpDir: string; hostsPath?: string }): HostsIo {
     const hostsPath = deps.hostsPath ?? hostsFilePath(deps.platform);
@@ -233,17 +236,17 @@ export function realHostsIo(deps: { platform: NodeJS.Platform; tmpDir: string; h
     return {
         read: async () => {
             try {
-                return await readFile(hostsPath, 'utf8');
+                return await readFile(hostsPath, HOSTS_TEXT);
             } catch (error) {
                 if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
                 throw error;
             }
         },
-        write: (content) => writeFile(hostsPath, content, 'utf8'),
+        write: (content) => writeFile(hostsPath, content, HOSTS_TEXT),
         stage: async (content) => {
             // The hash of what Genie COMPOSED, taken before the file exists: never read back from the user-writable copy.
-            const sha256 = createHash('sha256').update(content, 'utf8').digest('hex');
-            await writeFile(tmp, content, 'utf8');
+            const sha256 = createHash('sha256').update(content, HOSTS_TEXT).digest('hex');
+            await writeFile(tmp, content, HOSTS_TEXT);
             return hostsWriteStep(deps.platform, tmp, hostsPath, sha256);
         },
     };

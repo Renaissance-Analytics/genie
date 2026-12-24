@@ -51,6 +51,15 @@ const readText = (path: string): string | null => {
     }
 };
 
+/** A file of Genie's own authority; null: there is none. One that cannot be read now is thrown: the person trusted it, and a new one would have to be trusted again (Tynn #1308). */
+const readOwn = (dir: string, name: string): string | null => {
+    try { return readFileSync(join(dir, name), 'utf8'); } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') return null;
+        throw new Error(`${name} could not be read (${code ?? 'an error'}), and Genie did not make a new one in its place`);
+    }
+};
+
 /** Write, then restrict: `mode` only applies when the file is created, so an existing file is chmod-ed too. */
 function writePrivate(path: string, data: string | Buffer): void {
     writeFileSync(path, data, { mode: 0o600 });
@@ -139,11 +148,12 @@ export class GenCa {
         const log = options.log ?? (() => {});
         const certPath = join(options.dir, 'ca.crt');
         const keyPath = join(options.dir, 'ca.key');
-        const own = caFacts(readText(certPath), readText(keyPath));
+        const certPem = readOwn(options.dir, 'ca.crt'), keyPem = readOwn(options.dir, 'ca.key');
+        const own = caFacts(certPem, keyPem);
         const v1 = options.v1Dirs.map((d) => caFacts(readText(join(d, V1_CA_FILES.cert)), readText(join(d, V1_CA_FILES.key))));
         const choice = chooseCa({ own, v1, now });
         mkdirSync(options.dir, { recursive: true });
-        if (choice.use === 'own') return new GenCa(options, 'own', { certPem: readText(certPath)!, keyPem: readText(keyPath)! });
+        if (choice.use === 'own') return new GenCa(options, 'own', { certPem: certPem!, keyPem: keyPem! });
         if (choice.use === 'v1') {
             const from = options.v1Dirs[choice.index]!;
             // Bytes, not text: the copy is Genie 1's file exactly, whatever its line endings.

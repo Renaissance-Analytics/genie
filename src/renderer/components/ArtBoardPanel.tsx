@@ -110,6 +110,8 @@ export interface ArtBoardViewProps {
     readonly onClear?: ((scope: ClearScope) => void) | undefined;
     /** Take one item off the board into .trash (genie#847). Absent = no Delete on the cards. */
     readonly onDelete?: ((postId: string) => void) | undefined;
+    /** Read the board again; offered while there is nothing to show because it could not be read (Tynn #1308). */
+    readonly onRetry?: (() => void) | undefined;
     readonly busy?: string | null | undefined;
     /** The item a link points at: shown, and scrolled to, whatever its status. */
     readonly focusId?: string | null | undefined;
@@ -254,7 +256,7 @@ function PostCard({ post: p, focused, busy, onReview, onPin, onDelete, onFull, i
     );
 }
 
-export function ArtBoardView({ posts, error, onReview, onPin, onClear, onDelete, busy = null, focusId = null, initialFilter = 'waiting', initialCompare = null }: ArtBoardViewProps) {
+export function ArtBoardView({ posts, error, onReview, onPin, onClear, onDelete, onRetry, busy = null, focusId = null, initialFilter = 'waiting', initialCompare = null }: ArtBoardViewProps) {
     const [filter, setFilter] = useState<BoardFilter>(initialFilter);
     const [fullId, setFullId] = useState<string | null>(null);
     const full = fullId ? posts.find((p) => p.id === fullId) ?? null : null;
@@ -273,8 +275,10 @@ export function ArtBoardView({ posts, error, onReview, onPin, onClear, onDelete,
                 </div>
                 {onClear ? <div className="ml-auto"><ClearMenu posts={posts} disabled={busy !== null} onClear={onClear} /></div> : null}
             </div>
-            {error ? <p data-artboard-error="" className="mb-2 text-xs text-[var(--warning)]">{error}</p> : null}
-            {posts.length === 0 ? (
+            {error ? <p data-artboard-error="" role="alert" className="mb-2 text-xs text-[var(--warning)]">{error}</p> : null}
+            {posts.length === 0 && error ? (
+                onRetry ? <div><Button size="xs" data-action="artboard-retry" loading={busy === RETRY} disabled={busy !== null} onClick={onRetry}>{busy === RETRY ? 'Reading…' : 'Try again'}</Button></div> : null
+            ) : posts.length === 0 ? (
                 <p className="text-[var(--fg-3)]">Nothing on the board yet. When an agent posts a mockup, a page, an image or a document (artboard.post), it shows here, and everything decided about it is kept.</p>
             ) : (
                 <>
@@ -305,6 +309,9 @@ export function ArtBoardView({ posts, error, onReview, onPin, onClear, onDelete,
     );
 }
 
+/** `busy` while the board is read again. */
+const RETRY = '*read*';
+
 type BoardBridge = NonNullable<GenieBridge['artboard']>;
 
 type ArtBoardPanelProps = { workspaceId: string; artboard: BoardBridge | undefined; files?: Pick<GenieBridge['files'], 'subscribe'> | undefined; focusId?: string | null | undefined };
@@ -320,26 +327,26 @@ function ArtBoardPanelBody({ workspaceId, artboard, files, focusId = null }: Art
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     const read = useCallback(() => {
-        if (!artboard) return;
-        void artboard.read(workspaceId).then((b) => { setPosts(b.posts); setError(b.error ?? null); }, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+        if (!artboard) return Promise.resolve();
+        return artboard.read(workspaceId).then((b) => { setPosts(b.posts); setError(b.error ?? null); }, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
     }, [artboard, workspaceId]);
-    useEffect(() => { read(); }, [read]);
+    useEffect(() => { void read(); }, [read]);
     // A new post lands on disk: the host's watcher pushes it (only changes under .artboard/ re-read the board).
     useEffect(() => {
         if (!files?.subscribe || !artboard) return;
         // This view's subscription (the host split, P2.2): watched while the board is shown, let go when it is not.
-        return files.subscribe(workspaceId, {}, (event) => { if (!event.git && (!event.paths || event.paths.some((p) => p.startsWith('.artboard/')))) read(); });
+        return files.subscribe(workspaceId, {}, (event) => { if (!event.git && (!event.paths || event.paths.some((p) => p.startsWith('.artboard/')))) void read(); });
     }, [files, artboard, workspaceId, read]);
 
     if (!artboard) return <p className="p-4 text-[13px] text-[var(--fg-3)]">This window has no ArtBoard host — the board lives on the machine that holds the workspace.</p>;
-    if (posts === null) return <p className="p-4 text-[13px] text-[var(--fg-3)]">Reading the board…</p>;
+    if (posts === null && error === null) return <p className="p-4 text-[13px] text-[var(--fg-3)]">Reading the board…</p>;
     const act = (id: string, verdict: 'approved' | 'rejected' | 'pin' | 'unpin', comment: string) => {
         setBusy(id);
-        void artboard.review(workspaceId, id, verdict, comment).then((r) => { if (!r.ok) setError(r.error); read(); }).finally(() => setBusy(null));
+        void artboard.review(workspaceId, id, verdict, comment).then((r) => { if (!r.ok) setError(r.error); void read(); }).finally(() => setBusy(null));
     };
     // Undo puts the .trash entry the clear answered with back on the board (the Storage tab's Restore, #697).
     const undo = (trashId: string) => {
-        void artboard.review(workspaceId, trashId, 'restore', '').then((r) => { setError(r.ok ? null : r.error); read(); }, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+        void artboard.review(workspaceId, trashId, 'restore', '').then((r) => { setError(r.ok ? null : r.error); void read(); }, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
     };
     // A clear or a delete, then a toast offering Undo for a few seconds; the items stay in .trash after it goes.
     const clear = (busyKey: string, postId: string, verdict: 'delete' | 'clear-decided' | 'clear-all' | 'clear-everything') => {
@@ -350,13 +357,14 @@ function ArtBoardPanelBody({ workspaceId, artboard, files, focusId = null }: Art
                 const trashId = r.trashId, t = clearedToast(r.cleared);
                 toast({ title: t.title, duration: t.duration, variant: 'success', action: { label: t.actionLabel, onClick: () => undo(trashId) } });
             }
-            read();
+            void read();
         }, (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(null));
     };
     return (
         <ArtBoardView
-            posts={posts}
+            posts={posts ?? []}
             error={error}
+            onRetry={() => { setBusy(RETRY); void read().finally(() => setBusy(null)); }}
             busy={busy}
             focusId={focusId}
             onReview={(id, verdict, comment) => act(id, verdict, comment)}
