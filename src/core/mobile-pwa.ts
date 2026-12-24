@@ -106,7 +106,7 @@ export function mobileHtml(html: string, hostName: string): string {
         .replace("default-src 'none';", "default-src 'none'; manifest-src 'self';")
         .replace("script-src 'self'", `script-src 'self' 'sha256-${createHash('sha256').update(PAGE_START).digest('base64')}'`)
         // Before the app's own script: it hears that one fail.
-        .replace(/<script\b|<\/head>/, (first) => `<script>${PAGE_START}</script>\n        ${first}`)
+        .replace(/<script\b|<\/head>/i, (first) => `<script>${PAGE_START}</script>\n        ${first}`)
         .replace(/<title>[^<]*<\/title>/, `<title>Genie — ${host}</title>`)
         .replace('</head>', `        ${head}\n    </head>`);
 }
