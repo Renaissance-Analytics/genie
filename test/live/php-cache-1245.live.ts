@@ -159,9 +159,13 @@ async function main(): Promise<void> {
         check(after.files + after.folders <= LIMIT.entries, 'A1. after eight restarts the cache is under its limit', JSON.stringify(after));
         check(most > LIMIT.entries, 'A2. CONTROL: it passed the limit between two looks', `${most}`);
         check(said.some((l) => l.includes('was cleared')), 'A3. and was cleared', said.join(' | ').slice(0, 400));
-        const copy = spawn(join(php.dir, 'php.exe'), ['-d', 'opcache.enable_cli=1', '-d', 'opcache.cache_id=mine', join(app, 'public', 'index.php')], { stdio: 'ignore', windowsHide: true });
-        await new Promise((r) => { copy.on('exit', r); });
-        check(readdirSync(cache).length === 2, 'A4. CONTROL: a php with a cache_id of its own writes a second copy, below the same folder', readdirSync(cache).join(', '));
+        // The looks above may have cleared the cache, so the ordinary copy is written here first, then the other beside it.
+        const copyWith = (...own: string[]) => new Promise<string[]>((r) => {
+            spawn(join(php.dir, 'php.exe'), ['-d', 'opcache.enable_cli=1', ...own, join(app, 'public', 'index.php')], { stdio: 'ignore', windowsHide: true })
+                .on('exit', () => r(readdirSync(cache)));
+        });
+        const ordinary = await copyWith(), both = await copyWith('-d', 'opcache.cache_id=mine');
+        check(ordinary.length === 1 && both.length === 2 && both.includes(ordinary[0]!), 'A4. CONTROL: a php with a cache_id of its own writes a second copy, below the same folder', `${ordinary.join(', ')} | ${both.join(', ')}`);
 
         console.log('B. cleared again and again under load, 60 s');
         const site = await start(app);
