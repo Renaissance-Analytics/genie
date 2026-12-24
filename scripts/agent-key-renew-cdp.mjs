@@ -423,7 +423,7 @@ try {
     atlas.tokens.push({ id: 'key-other', public_id: '01ARZ3NDEKTSV4RRFFQ69G5F0X', active: true, last_used_at: null });
     const given = await nextStart('a start with two unused keys', again);
     const several = await stripIs('unused-keys');
-    check(given === 'none' && same(several?.buttons, [{ text: REVOKE_ALL, off: false }]) && tynn.minted === 5 && tynn.revoked.length === 1, 'E1-a-start-says-there-are-several-and-does-nothing', { given, line: several, minted: tynn.minted, revoked: tynn.revoked });
+    check(given === 'none' && same(several?.buttons, [{ text: REVOKE_ALL, off: false }]) && !several.text.includes('could not be reached') && tynn.minted === 5 && tynn.revoked.length === 1, 'E1-a-start-says-there-are-several-and-does-nothing', { given, line: several, minted: tynn.minted, revoked: tynn.revoked });
     check(Boolean(await waitFor('the chat to name that button', async () => (await chat()).includes(`Press “${REVOKE_ALL}”`), 15_000)), 'E2-the-chat-names-that-button');
     await shot('13-unused-keys');
 

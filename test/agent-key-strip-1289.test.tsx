@@ -7,7 +7,7 @@ import { renewKeyDoor } from '../src/renderer/share-door.js';
 
 /** THE LINE ON THE AGENT'S PAGE (Tynn #1289): what is the matter with its Tynn key here, and one button that makes a new one. */
 const strip = async () => { const path: string = '../src/renderer/components/TynnKeyStrip.js'; return (await import(path) as any).TynnKeyStrip; };
-type Answer = { ok: true; made: boolean } | { ok: false; reason: string };
+type Answer = { ok: true; made: boolean } | { ok: false; reason: string; state?: string };
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let place: HTMLDivElement;
@@ -61,11 +61,16 @@ describe('the line', () => {
     });
 
     it('a press that turned up an unused key: the button is then the one that says it revokes, with why nothing was done', async () => {
-        await draw('unconfirmed', async () => ({ ok: false, reason: 'Nothing was revoked and no key was made.' }));
+        await draw('unconfirmed', async () => ({ ok: false, reason: 'Nothing was revoked and no key was made.', state: 'unused-key' }));
         await press();
         await draw('unused-key', async () => ({ ok: true, made: true }));
         expect(button()!.textContent).toBe('Revoke the unused key and make a new one');
         expect(place.querySelector('[role="alert"]')!.textContent).toBe('Nothing was revoked and no key was made.');
+        // A later start finds something else the matter: the answer to the old press is not about that.
+        await draw('unused-keys', async () => ({ ok: true, made: true }));
+        expect(place.querySelector('[role="alert"]')).toBeNull();
+        await draw('unused-key', async () => ({ ok: true, made: true }));
+        expect(place.querySelector('[role="alert"]'), 'nor when it is back').toBeNull();
     });
 
     it.each(['suspended', 'archived'])('%s: says which, and offers no key', async (state) => {

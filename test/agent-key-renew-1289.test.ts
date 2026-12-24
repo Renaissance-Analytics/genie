@@ -345,6 +345,7 @@ describe('an unused key in Tynn after a lost answer: that one, or one another co
         expect(pressed).toMatchObject({ ok: false });
         expect(pressed.reason).toMatch(why);
         expect(pressed.reason).toMatch(/no new one was made/);
+        expect(pressed.state, 'what the reason is about').toBe('unused-key');
         expect(keys.keyState(atlas.id)).toBe('unused-key');
         expect(t.state.minted).toBe(2);
         t.state.revoke = 'ok';
@@ -428,6 +429,7 @@ describe('the key itself stays on this machine', () => {
         const ops = (answer: object) => ({ registry: { find: () => atlas }, renewTynnKey: async () => answer }) as never;
         expect(await renewTynnKey(ops({ ok: true, made: true, token: 'not-to-be-sent' }), atlas.id)).toEqual({ ok: true, made: true });
         expect(await renewTynnKey(ops({ ok: false, reason: 'No.', token: 'not-to-be-sent' }), atlas.id)).toEqual({ ok: false, reason: 'No.' });
+        expect(await renewTynnKey(ops({ ok: false, reason: 'No.', state: 'unused-key', token: 'not-to-be-sent' }), atlas.id)).toEqual({ ok: false, reason: 'No.', state: 'unused-key' });
     });
     it('and hands the host whether the click was the one that revokes', async () => {
         const heard: unknown[] = [];

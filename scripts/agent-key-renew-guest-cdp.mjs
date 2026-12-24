@@ -15,7 +15,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2]);
-const ATLAS = 'agent_01ARZ3NDEKTSV4RRFFQ69G5FA1', PROJECT = 'proj-sample-1';
+const ATLAS = `agent_${'12890001'.repeat(4)}`, PROJECT = 'proj-sample-1';
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
