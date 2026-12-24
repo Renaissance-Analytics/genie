@@ -174,10 +174,10 @@ export class ComplianceFiles {
         }
     }
 
-    /** Changes one file from what it holds: read, decided and written as one turn, whole or not at all. `same`: who says it about
-     * what, so that it waits once however often it is said. */
-    change(place: CompliancePlace, name: string, next: NextValue, asker: Asker | null = null, same: string | null = null): Promise<WriteOutcome> {
-        return this.#inTurn(() => this.#write(place, { key: name, what: name === PROFILE_FILE ? 'the answers about this workspace' : name, same, asker, note: null, settled: null, plan: () => this.#planChange(place.folder, name, next) }));
+    /** Changes one file from what it holds: read, decided and written as one turn, whole or not at all. `settled` as for `add`.
+     * `same`: who says it about what, so that it waits once however often it is said. */
+    change(place: CompliancePlace, name: string, next: NextValue, asker: Asker | null = null, { settled = null, same = null }: { readonly settled?: Settled | null; readonly same?: string | null } = {}): Promise<WriteOutcome> {
+        return this.#inTurn(() => this.#write(place, { key: name, what: name === PROFILE_FILE ? 'the answers about this workspace' : name, same, asker, note: null, settled, plan: () => this.#planChange(place.folder, name, next) }));
     }
 
     /** Writes a new file and never over another. `settled` hears how it ended if it has to wait. */

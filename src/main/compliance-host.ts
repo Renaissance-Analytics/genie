@@ -196,14 +196,14 @@ export class ComplianceHost {
         const changes = profileChangesOf(given, questionsOf(this.#shown()));
         if (changes === null) return { ok: false, reason: 'Each answer names a question there is, with yes, no, or null to take it back.' };
         return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (found) => withAnswers(profileOf(found), changes, by, this.#today()),
-            agentId === null ? null : { agentId, what: `your answers to ${[...changes.keys()].join(', ')}` }, JSON.stringify([by, agentId, [...changes.keys()].sort()]));
+            agentId === null ? null : { agentId, what: `your answers to ${[...changes.keys()].join(', ')}` }, { same: JSON.stringify([by, agentId, [...changes.keys()].sort()]) });
     }
 
     /**
      * The yeses that a review found in the repo's code, each with where (Tynn #515), as an agent's. Only what is still open when
-     * it is written: an answer that anybody gave meanwhile stays.
+     * it is written: an answer that anybody gave meanwhile stays. `settled` hears how it ended if it has to wait.
      */
-    async fill(workspaceId: string, found: ReadonlyMap<string, readonly string[]>, agentId: string | null): Promise<WriteOutcome> {
+    async fill(workspaceId: string, found: ReadonlyMap<string, readonly string[]>, agentId: string | null, settled: Settled | null = null): Promise<WriteOutcome> {
         const folder = this.#folderOf(workspaceId);
         if (folder === null) return NO_WORKSPACE;
         const ids = [...found.keys()], questions = questionsOf(this.#shown());
@@ -211,7 +211,7 @@ export class ComplianceHost {
         return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (text) => {
             const profile = profileOf(text), open = ids.filter((id) => profile.state !== 'known' || !profile.answers.has(id));
             return withAnswers(profile, new Map(open.map((id) => [id, 'yes'] as const)), 'agent', this.#today(), found);
-        }, agentId === null ? null : { agentId, what: `what the repo shows about ${ids.join(', ')}` });
+        }, agentId === null ? null : { agentId, what: `what the repo shows about ${ids.join(', ')}` }, { settled });
     }
 
     /**
