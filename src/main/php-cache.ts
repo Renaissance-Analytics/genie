@@ -42,6 +42,7 @@ export interface PhpCachePorts {
     readonly limits?: { readonly bytes: number; readonly entries: number };
     readonly rename?: (from: string, to: string) => void;
     readonly mkdir?: (path: string) => void;
+    /** Deletes a folder that was set aside: genie-host's one line for such folders (main/tree-trash.ts). Absent = here. */
     readonly remove?: (path: string) => Promise<void>;
     readonly sleep?: (ms: number) => Promise<void>;
 }

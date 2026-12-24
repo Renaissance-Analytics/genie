@@ -10,6 +10,7 @@ import { managedPhp, nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, 
 import { phpWorkerAnswers, siteAnswers } from './port-probe.js';
 import { runtimeDir } from './paths.js';
 import { ensurePhpCaBundle, nodeToolchainFs, phpCaBundleNow, phpWorkerEnv, processEnv, toolchainPaths } from './toolchain-ops.js';
+import { toolchainTrash } from './tree-trash.js';
 import type { CommandRunner } from './toolchain-prober.js';
 import { execFileRunner } from './toolchain-runner.js';
 
@@ -72,10 +73,10 @@ function phpCaOf(toolchainDataDir: string): PhpCaPort {
 }
 
 /** What genie-host's look at PHP's cache files reads and writes (main/php-cache.ts, Tynn #1245). */
-export function phpCacheInputs(home: string): Pick<PhpCachePorts, 'toolchainDir' | 'versions' | 'prepare'> {
+export function phpCacheInputs(home: string): Pick<PhpCachePorts, 'toolchainDir' | 'versions' | 'prepare' | 'remove'> {
     const toolchainDir = join(home, 'genie2-toolchain');
     const php = { platform: process.platform as PhpCgiPorts['platform'], root: phpVersionsRoot(toolchainDir), fs: nodePhpVersionsFs(), ca: phpCaOf(toolchainDir) };
-    return { toolchainDir, versions: () => managedPhp(php).map((m) => m.version), prepare: () => { refreshAllManagedInis(php); } };
+    return { toolchainDir, versions: () => managedPhp(php).map((m) => m.version), prepare: () => { refreshAllManagedInis(php); }, remove: (path) => toolchainTrash.finish(path) };
 }
 
 export async function hostHostingOptions(paths: HostMachinePaths, log: (line: string) => void): Promise<HostingOptions> {
