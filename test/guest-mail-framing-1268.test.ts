@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { framedForAgent } from '../src/core/app-inbox.js';
+import { chatCommsOf } from '../src/core/chat-view.js';
 import { ReminderBook } from '../src/core/inbox-reminders.js';
 import type { Participant } from '../src/core/inbox.js';
 import { inboxNotices } from '../src/main/inbox-notices.js';
@@ -46,5 +47,21 @@ describe('the notice', () => {
         const n = notice([own]);
         expect(n.head).toBe('AgentInbox delivery: 1 message');
         expect(n.messages[0]).not.toHaveProperty('note');
+    });
+});
+
+describe('the chat of an agent here', () => {
+    it('names the other agent and whose computer it is on, both ways; the owner’s other workstation’s too', () => {
+        const answer = mail({ id: 'msg_2', from: 'agt_1' as Participant, to: 'peer:guest-0a:scout@lab' as Participant, origin: undefined, outbound: { station: 'guest-0a', stationName: 'wren', person: true, state: 'delivered', attempts: 1, deliveredAt: '2026-12-24T00:00:01.000Z' } });
+        const [got, sent, mine] = chatCommsOf([mail(), answer, own], (id) => (id === 'agt_1' ? 'atlas' : null));
+        expect(got).toMatchObject({ fromName: 'scout@lab@wren', toName: 'atlas' });
+        expect(sent).toMatchObject({ fromName: 'atlas', toName: 'scout@lab@wren' });
+        expect(mine).toMatchObject({ fromName: 'scout@lab@laptop' });
+    });
+
+    it('never an id: a machine nobody named, a name with a second line in it', () => {
+        expect(chatCommsOf([mail({ origin: { station: 'guest-0a', stationName: 'guest-0a', id: 'o1', person: true } })])[0]!.fromName).toBe('scout@lab@another workstation');
+        expect(chatCommsOf([mail({ origin: { station: 'guest-0a', stationName: 'wren\nand more', id: 'o1', person: true } })])[0]!.fromName).toBe('scout@lab@wren and more');
+        expect(chatCommsOf([mail({ from: 'agt_gone' as Participant, origin: undefined })])[0]).not.toHaveProperty('fromName');
     });
 });

@@ -153,6 +153,9 @@ try {
         viewer: { ...given, agents: [row('helper', MINE.helper, 'self', 'mine'), row('other', MINE.other, 'self', 'mine')], seed: (d) => { writeFileSync(record(d), ''); writeFileSync(join(d.runtime, 'workspaces.json'), JSON.stringify([{ id: 'mine', path: d.workspace }])); } },
     });
     await g.host.start(); await g.viewer.start();
+    // As the person sets it: a first start narrows what an old agents.json says (store.ts migrateAgentInboxAccess).
+    const wideOpen = await g.host.page.evaluate((a) => (window.genieTest ?? window.genie).agents.setAccessScope(a, 'all').then((r) => r.ok === true, String), HERS.planner);
+    check(wideOpen === true, '0-CONTROL-the-planner-is-open-to-all', wideOpen);
     await startAgent(g.host, HERS.planner);
     await startAgent(g.viewer, MINE.helper); await startAgent(g.viewer, MINE.other);
     check((await inbox(MINE.helper, { action: 'list' })).peers?.some((p) => p.name === 'other') && (await away(MINE.helper)).length === 0, '0-CONTROL-each-side-sees-its-own-agents');
@@ -200,6 +203,10 @@ try {
     check(shut.ok !== true && /permission, not liveness/.test(words(shut)), '4f-a-closed-agent-refuses', words(shut));
     check(!(await mailOf(HERS.planner)).some((m) => m.text.includes('not ticked')), '4g-neither-arrived');
     await g.host.page.shot(join(OUT, '4-the-person-at-the-machine.png'));
+    const chatSays = (p) => until(() => p.evaluate(() => (/helper@sample-project@Visiting Person → planner/.test(document.body.innerText) && /planner → helper@sample-project@Visiting Person/.test(document.body.innerText)) || null), 20_000);
+    await g.host.page.evaluate(() => { window.location.hash = '#genie://workspace/sample'; return true; });
+    check((await chatSays(g.host.page)) === true && !(await g.host.page.evaluate(() => /no longer in Genie/.test(document.body.innerText))), '4h-the-chat-names-the-other-persons-agent');
+    await g.host.page.shot(join(OUT, '4b-the-agents-chat.png'));
 
     // 5. EVERY WINDOW MINIMISED.
     const pages = [g.host.page, g.viewer.page, remote];
