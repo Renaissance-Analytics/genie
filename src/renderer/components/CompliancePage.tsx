@@ -79,7 +79,7 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
     const [tab, setTab] = useState<Tab>('workspace');
     /** What was typed for a Flow (Tynn #517): on another tab of the page it stays, and as long as the page is kept. */
     const drafts = useRef<Drafts>(new Map());
-    const host = useCompliance(bridge, workspaceId);
+    const host = useCompliance(bridge, workspaceId, tab === 'workspace');
     const asked = useWaiting(waiting, readOnly === null ? onAnswerWaiting : undefined, host, tab);
     const [report, setReport] = useState<string | null>(null);
     const go = (to: Tab): void => { if (to !== tab) asked.leave(); setTab(to); };
