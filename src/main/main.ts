@@ -1066,8 +1066,8 @@ function askBrowser(args: readonly unknown[]): Promise<{ ok: true } | { ok: fals
     if (agentEngineLink?.live !== true) return Promise.resolve({ ok: false as const, error: 'Genie’s host is not connected' });
     return agentEngineLink.client.browserCall('open', args).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }));
 }
-/** `anchor`: the Genie window that asked, which the browser window opens over (Tynn #739). */
-const openLocalBrowser = (url: string | undefined, activation: Activation, anchor: { x: number; y: number; width: number; height: number } | null = null) => askBrowser(anchor ? [url ?? null, activation, null, anchor] : [url ?? null, activation]);
+/** `anchor`: the Genie window that asked, which the browser window opens over (Tynn #739); `newWindow`: a new one (Tynn #1078). */
+const openLocalBrowser = (url: string | undefined, activation: Activation, anchor: { x: number; y: number; width: number; height: number } | null = null, newWindow = false) => askBrowser(newWindow ? [url ?? null, activation, null, anchor, true] : anchor ? [url ?? null, activation, null, anchor] : [url ?? null, activation]);
 /** The Genie browser process's pages, for the `pages` tool. */
 const browserPages = new BrowserPagesReplica((pageId, method, args) => agentEngineLink?.client.browserCall('pageCall', [pageId, method, args]) ?? Promise.reject(new Error('no host')));
 /** This window's side of each workspace's cookie sync. Set once the services are composed. */
@@ -1560,14 +1560,14 @@ async function boot(): Promise<void> {
     // driving a Tynn workstation — that workstation's, over that window's own relay channel. Never by what it says.
     // A window driving a Tynn workstation opens THAT workstation's browser over its own session (deviceLink.openBrowser,
     // genie-host's, on the channel it owns; Tynn #941 2f-2). Here only this machine's own windows open this machine's.
-    ipcMain.handle('genie:browser-window-open', async (event, address: unknown) => {
+    ipcMain.handle('genie:browser-window-open', async (event, address: unknown, _hosts: unknown, newWindow: unknown) => {
         const at = typeof address === 'string' ? address : undefined;
         const remoteUrl = [...remoteWindows].find(([, w]) => !w.isDestroyed() && w.webContents === event.sender)?.[0] ?? null;
         const conn = browserConnectionFor({ remoteUrl, relays: [] });
         if (conn.kind !== 'local') return { ok: false, error: conn.kind === 'refused' ? conn.reason : 'This window opens its workstation’s browser over its own connection.' };
         // The window that asked: the browser opens over it, on its display, never on whichever is primary (Tynn #739).
         const anchor = BrowserWindow.fromWebContents(event.sender)?.getBounds() ?? null;
-        return openLocalBrowser(at, 'user-gesture', anchor);
+        return openLocalBrowser(at, 'user-gesture', anchor, newWindow === true);
     });
     // THE DASHBOARD'S WINDOWS COLUMN (Tynn #706): a workspace's terminals view in a window of its own; a second ask brings it up.
     ipcMain.handle('genie:terminals-popout', (_event, workspaceId: unknown) => { if (typeof workspaceId === 'string' && workspaceId !== '') openTerminalsWindow(terminalsWindowRoute(workspaceId), 'user-gesture'); });

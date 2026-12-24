@@ -98,10 +98,10 @@ describe('the wiring (source)', () => {
 
     it('the rail’s Browser: main sends the asking window’s bounds with the open', () => {
         expect(main).toMatch(/const anchor = BrowserWindow\.fromWebContents\(event\.sender\)\?\.getBounds\(\) \?\? null;/);
-        expect(main).toMatch(/openLocalBrowser\(at, 'user-gesture', anchor\)/);
+        expect(main).toMatch(/openLocalBrowser\(at, 'user-gesture', anchor, newWindow === true\)/);
         // A relay window's browser is genie-host's to open since 2f-2 (Tynn #941): the window sends where it is, and the host
         // opens the browser over it (device-link-protocol.ts anchorOf; App.tsx browserView).
-        expect(readFileSync('src/main/device-link-protocol.ts', 'utf8')).toMatch(/hosts, \.\.\.\(machine !== null \? \{ machine \} : \{\}\), \.\.\.\(notice !== null \? \{ notice \} : \{\}\) \}, anchorOf\(view\.anchor\)\]\)/);
+        expect(readFileSync('src/main/device-link-protocol.ts', 'utf8')).toMatch(/hosts, \.\.\.\(machine !== null \? \{ machine \} : \{\}\), \.\.\.\(notice !== null \? \{ notice \} : \{\}\) \}, anchorOf\(view\.anchor\), \.\.\.\(view\.newWindow === true \? \[true\] : \[\]\)\]\)/);
         expect(readFileSync('src/renderer/App.tsx', 'utf8')).toMatch(/anchor: \{ x: window\.screenX, y: window\.screenY, width: window\.outerWidth, height: window\.outerHeight \}/);
     });
 
@@ -117,7 +117,7 @@ describe('the wiring (source)', () => {
     });
 
     it('the browser process passes the anchor to the window', () => {
-        expect(proc).toMatch(/open: \(url, activation, remote, anchor\) =>/);
-        expect(proc).toMatch(/ : undefined, anchor\);/);
+        expect(proc).toMatch(/open: \(url, activation, remote, anchor, newWindow\) =>/);
+        expect(proc).toMatch(/ : undefined, anchor, newWindow\);/);
     });
 });

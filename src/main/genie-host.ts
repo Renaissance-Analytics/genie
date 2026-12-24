@@ -2037,6 +2037,7 @@ async function main(): Promise<void> {
         link: deviceLinkService,
         openBrowser: (args) => browserService.call('open', args, 'genie-host'),
         remoteRefused: (key, host, reason) => { void browserService.call('remoteRefused', [key, host, reason], 'genie-host').catch((error: unknown) => { say(`browser: why ${key} did not open a site could not be passed on: ${error instanceof Error ? error.message : String(error)}`); }); },
+        remoteLeft: (key, removed) => { void browserService.call('remoteLeft', [key, removed], 'genie-host').catch((error: unknown) => { say(`browser: the logins of ${key} could not be ended: ${error instanceof Error ? error.message : String(error)}`); }); },
         remoteVia: (key, port, ca) => { void browserService.call('remoteVia', [key, port, ca], 'genie-host').catch((error: unknown) => { say(`browser: the door to ${key} could not be updated: ${error instanceof Error ? error.message : String(error)}`); }); },
     });
     // THIS HOST'S KEPT PROCESSES AND FLOWS, AND GENIE 1'S DATA WITH THEM, ONCE, AT ITS OWN BOOT (Tynn #1044). They opened
