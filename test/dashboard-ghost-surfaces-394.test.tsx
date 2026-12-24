@@ -9,6 +9,8 @@ import { Sidebar } from '../src/renderer/components/Sidebar.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+// The whole sidebar: under 1068 px it is its icons (Tynn #1306).
+Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
 const ghost = { id: 'ghost', name: 'Hibernated project', path: '/ghost', asleep: true, agentsKnown: false };
 const snapshot = { ...EMPTY_SNAPSHOT, agents: [], workspaces: [{ id: 'awake', name: 'Active project', path: '/awake', asleep: false, agentsKnown: true }], hibernatedWorkspaces: [ghost], deckItems: [], workstation: { name: 'test', healthy: true } } as GenieSnapshot;
 let root: Root | null = null;
