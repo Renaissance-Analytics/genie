@@ -160,6 +160,31 @@ describe('what a window sends by itself', () => {
     });
 });
 
+describe('View is taken off at the host', () => {
+    const takes = (sent: readonly string[]) => sent.filter((m) => m === 'baton.take').length;
+    const nobody = { driver: null, mine: false, locked: false, by: null };
+
+    it('the window drives again by itself, once, so its controls are not refused', async () => {
+        const w = await window({ viewOnly: true });
+        await w.tell({ ...nobody, viewOnly: true });
+        expect(takes(w.sent), 'on View it does not ask').toBe(0);
+        await w.tell(nobody);
+        expect(takes(w.sent)).toBe(1);
+        await w.tell(nobody);
+        expect(takes(w.sent), 'only as View is taken off').toBe(1);
+        w.remote.close();
+    });
+
+    it('it takes nothing from somebody who drives, and nothing of a locked machine', async () => {
+        for (const now of [{ ...nobody, driver: 'finch' }, { ...nobody, locked: true }]) {
+            const w = await window({ viewOnly: true });
+            await w.tell(now);
+            expect(takes(w.sent)).toBe(0);
+            w.remote.close();
+        }
+    });
+});
+
 /** Handlers of ShellProps that a window that may only look keeps: they read, or change this window alone. */
 const LOCAL = [
     'onChatWindowLines', 'onChatRetryEarlier', 'onBrowserBounds', 'onNavigate', 'onDismissAlert', 'onCloseChat', 'onDiscardDraft', 'onOpenAgent', 'onChatAgent', 'onOpenBrowser',
