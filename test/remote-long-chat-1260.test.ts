@@ -3,7 +3,7 @@ import { remoteOffer } from '../src/core/protocol-version.js';
 import type { TimedEvent } from '../src/core/stream-view.js';
 import { E2E_REST_TEXT_MAX_BYTES } from '../src/main/relay-e2e.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
-import type { RemoteClient } from '../src/renderer/remote-bridge.js';
+import { AgentWindows, type RemoteClient } from '../src/renderer/remote-bridge.js';
 import { genies, GUEST_OF_TYNN, OWNER, pass, settle, type FakeAgent, type Genies } from './support/relay-genies.js';
 
 /**
@@ -112,6 +112,26 @@ describe('a host of this release', () => {
         const view = await open(await g.connect(OWNER, { profile: 'mobile' }));
         expect(newest(view.shown)).toBe(`message ${LONG - 1}`);
         expect(inParts()).toBe(0);
+    });
+
+    it('a phone knows how many rows are before the ones it was sent, through a change and on a new connection (Tynn #1254)', async () => {
+        g = await genies({ agents: [agent({ rows: [], pending: true })] });
+        const windows = new AgentWindows();
+        const client = await g.connect(OWNER, { profile: 'mobile', windows });
+        const view = await open(client);
+        g.agents.set(ID, agent());
+        g.changed(ID);
+        await settle();
+        const before = () => [view.shown!.rows.length + view.shown!.rowsBefore!, view.shown!.rows.at(-1)!.id];
+        expect(view.shown!.rows.length).toBeLessThan(200);
+        expect(before()).toEqual([LONG, `${ID}:h${LONG - 1}`]);
+        g.agents.get(ID)!.rows = [...g.agents.get(ID)!.rows, row(LONG)];
+        g.changed(ID);
+        await settle();
+        expect(before()).toEqual([LONG + 1, `${ID}:h${LONG}`]);
+        client.close();
+        const again = await open(await g.connect(OWNER, { profile: 'mobile', windows }));
+        expect(again.shown!.rows.length + again.shown!.rowsBefore!).toBe(LONG + 1);
     });
 
     it('nobody watches: nothing of the agent is sent', async () => {

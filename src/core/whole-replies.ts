@@ -27,11 +27,19 @@ export function wholeReplies<R extends { readonly event: StreamEvent }>(rows: re
     return out;
 }
 
+/** What stands at the end of a message cut because it is too large for a page (core/thread-pages.ts). */
+export const TOO_LONG = '\n\n… The rest of this message is too long to show here.';
+
 /**
  * Whether this row takes the place of the agent's message before it, whose text is `before`. The mark says it; `before`
  * only refuses it: a beginning that was never written (an empty one, a write that failed) leaves ANOTHER reply standing
- * before this row, and that one must not be replaced.
+ * before this row, and that one must not be replaced. Where a page cut either text ({@link TOO_LONG}), what is left of
+ * both is compared: they were cut at different lengths (Tynn #1254).
  */
 export function continuesReply(event: StreamEvent, before = ''): boolean {
-    return event.kind === 'message' && event.continues === true && event.text.startsWith(before);
+    if (event.kind !== 'message' || event.continues !== true) return false;
+    const whole = uncut(event.text), begun = uncut(before);
+    return whole.startsWith(begun) || (whole !== event.text && begun.startsWith(whole));
 }
+
+const uncut = (text: string): string => (text.endsWith(TOO_LONG) ? text.slice(0, -TOO_LONG.length) : text);

@@ -6,6 +6,9 @@
 #   MOBILE_PROOF=scroll … — every phone screen scrolls by touch on an iPhone 13 and a Pixel 7 profile (drive-scroll.mjs;
 #   the owner, 2026-11-01: "it won't scroll at all so I am stuck"). Fourteen more agents, a folder of sixty files, and a
 #   long markdown and code file are seeded so every screen is taller than a phone. Evidence: mobile-evidence/scroll/.
+#   MOBILE_PROOF=pages … — the chat of an agent whose newest rows hold no message goes back to its first one, on a slow
+#   link (drive-pages.mjs, Tynn #1254). Evidence: mobile-evidence/pages/.
+#   MOBILE_PROOF=long … — a phone opens agents with a long history (drive-long.mjs, Tynn #1260). Evidence: mobile-evidence/long/.
 #
 # 1. Build Genie. 2. Give the VM a tailnet address: a CGNAT IPv4 on its loopback, and a `tailscale` on PATH whose
 # `status --json` reports it (what Genie's listener reads — nothing in src/ knows this script exists). 3. Seed a workspace
@@ -82,6 +85,14 @@ fs.writeFileSync('$WS/spec.pdf', pdf);
 "
 ( cd "$WS" && node "$TREE/scripts/smoke-seed.mjs" )
 
+if [ "${MOBILE_PROOF:-}" = pages ]; then
+    node "$TREE/scripts/mobile-proof/seed-pages.mjs" || exit 1
+fi
+
+if [ "${MOBILE_PROOF:-}" = long ]; then
+    node "$TREE/scripts/mobile-proof/seed-long.mjs" || exit 1
+fi
+
 if [ "${MOBILE_PROOF:-}" = scroll ]; then
     echo "=== taller than a phone: fourteen more agents, a folder of sixty files, a long markdown and a long code file"
     mkdir -p "$WS/many"
@@ -144,6 +155,10 @@ if [ "${MOBILE_PROOF:-}" = confirm ]; then
     NODE_TLS_REJECT_UNAUTHORIZED=0 TAILNET_IP="$IP" node scripts/mobile-proof/drive-confirm.mjs
 elif [ "${MOBILE_PROOF:-}" = scroll ]; then
     TAILNET_IP="$IP" node scripts/mobile-proof/drive-scroll.mjs
+elif [ "${MOBILE_PROOF:-}" = pages ]; then
+    TAILNET_IP="$IP" node scripts/mobile-proof/drive-pages.mjs
+elif [ "${MOBILE_PROOF:-}" = long ]; then
+    TAILNET_IP="$IP" node scripts/mobile-proof/drive-long.mjs
 else
     MOBILE_WS="$WS" TAILNET_IP="$IP" node scripts/mobile-proof/drive.mjs
 fi

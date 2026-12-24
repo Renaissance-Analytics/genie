@@ -1,3 +1,4 @@
+import type { OlderReply } from '../core/older-chat.js';
 import type { LocalFramePort } from '../core/local-frame.js';
 import { bindTerminalViews, watchTerminal } from './local-terminal-client.js';
 import type { GenieBridge, LocalOwnerBridge } from './bridge.js';
@@ -389,7 +390,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             diagnose: (id) => requestAgent((agents) => agents.diagnose(id)),
             toolOutput: (id, toolCallId) => requestAgent((agents) => agents.toolOutput(id, toolCallId)),
             attachment: (id, attachmentId) => requestAgent((agents) => agents.attachment(id, attachmentId)),
-            olderMessages: (id, ask) => requestAgent((agents) => agents.olderMessages?.(id, ask) ?? Promise.resolve({ ok: false, reason: 'this host cannot read earlier messages' })),
+            olderMessages: (id, ask) => requestAgent((agents) => agents.olderMessages?.(id, ask) ?? Promise.resolve<OlderReply>({ ok: false, reason: 'this host cannot read earlier messages' })),
             // Tynn #730: what this window types, and what another window on an agent types, across a reconnect.
             typing: (id, text, source) => requestAgent((agents) => agents.typing?.(id, text, source) ?? Promise.resolve({ ok: false, reason: 'this host relays no typing' })),
             onTyping: (listener) => subscribe((b) => b.agents.onTyping?.(listener) ?? (() => {})),
