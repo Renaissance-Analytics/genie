@@ -36,6 +36,12 @@ describe('the window’s session', () => {
     });
 });
 
+describe('the question about unsaved text (Tynn #1078)', () => {
+    it('is asked once its window is in front, and a window closed meanwhile closes no page', () => {
+        expect(win).toMatch(/askToClose: async \(name, pages\) => \{\s*await whenFocused\(window, QUESTION_WAIT_MS\);\s*if \(window\.isDestroyed\(\)\) return false;/);
+    });
+});
+
 describe('each tab’s page', () => {
     it('isolated from Node, NO preload — and sandbox OFF, because a sandboxed child view renders blank (electron#44897)', () => {
         const prefs = /new WebContentsView\(\{ webPreferences: \{([^}]*)\} \}\)/.exec(win)?.[1] ?? '';

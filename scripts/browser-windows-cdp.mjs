@@ -322,12 +322,18 @@ try {
     await sleep(3_000);
     check(again === true && await noteOf('payroll.gen') === 'Pay the sample invoice' && await noteOf('comment.gen', 'iframe') === 'A comment in a frame', '13-connected-again-the-text-is-still-there', await text());
 
-    // 7. DISCONNECT AGAIN, AND CLOSE THEM: the login there has ended.
+    // 7. DISCONNECT AGAIN, AND CLOSE THEM: the login there has ended. This time its window has the keyboard already.
+    const held = WIN ? 'not set on Windows' : (hypr('dispatch', `hl.dsp.focus({ window = "address:${mine[1]}" })`), await sleep(600), hypr('-j', 'activewindow').includes(mine[1]));
+    const fromHere = happened.length;
     await click(remote, '[data-action="disconnect-host"]');
     const twice = await until(() => onScreen() === before + 1, 30_000);
-    await sleep(800); await toTheQuestion();
+    await sleep(1_200);
+    const frontAgain = inFront();
+    say(`  its window had the keyboard: ${held}; since then: ${happened.slice(fromHere).join(' | ')}`);
+    snap('6-the-second-question-as-it-came.png'); await toTheQuestion();
     await answer(true, '6-close-them-chosen.png');
     const closed = await saysThat(second, (s) => s.tabs.length === 0, 20_000);
+    check(frontAgain, '14b-the-second-question-came-in-front-too');
     check(twice === true && closed !== null && (await says(first)).tabs.length === 2, '14-asked-again-and-closed-on-the-persons-word', await text());
     await sleep(900); snap('6b-the-pages-are-gone.png');
     await remote.evaluate('window.close(); true').catch(() => {}); remote.close();

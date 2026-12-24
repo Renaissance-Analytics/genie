@@ -595,6 +595,7 @@ export function moveCursor(x, y) {
         ['hyprctl', ['-i', '0', 'eval', `hl.dispatch(hl.dsp.movecursor(${x}, ${y}))`]],
         ['hyprctl', ['-i', '0', 'eval', `hl.dispatch(hl.dsp.movecursor({ x = ${x}, y = ${y} }))`]],
         ['hyprctl', ['-i', '0', 'eval', `hl.dispatch(hl.dsp.cursor.move(${x}, ${y}))`]],
+        ['hyprctl', ['-i', '0', 'eval', `hl.dispatch(hl.dsp.cursor.move({ x = ${x}, y = ${y} }))`]],
     ];
     for (const [cmd, args] of tries) {
         const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: SYNC_MS });
@@ -605,9 +606,11 @@ export function moveCursor(x, y) {
     return null;
 }
 export function leftClickAt(x, y) {
-    const moved = moveCursor(x, y);
+    // The first use installs and starts ydotool, and its first moves can be lost: the way there is tried again.
+    const moved = moveCursor(x, y) ?? moveCursor(x, y);
+    if (moved === null) return `not clicked: the cursor is at ${JSON.stringify(cursorAt())}`;
     const r = ydotool(['click', '0xC0']);
-    return `cursor ${JSON.stringify(cursorAt())} (${moved ?? 'it did not get there'}), click exit ${r.status}`;
+    return `cursor ${JSON.stringify(cursorAt())} (${moved}), click exit ${r.status}`;
 }
 export function openLinuxTrayMenu() {
     const bar = screenPixels();
