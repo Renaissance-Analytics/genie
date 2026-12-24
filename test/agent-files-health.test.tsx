@@ -34,6 +34,16 @@ describe('the record of a sync', () => {
         health.config(W, [{ label: 'Codex', ok: true }]);
         expect(health.list()[0]!.failed).toEqual([]);
     });
+
+    it('a file both syncs write is one file: not written by either, it is said once (Tynn #1307)', async () => {
+        const health = new AgentFilesHealth();
+        const error = '.gitignore could not be read (EBUSY). Genie left it as it is.';
+        await health.run(W, [{ step: 'gitignore', run: async () => { throw new Error(error); } }], 1_000);
+        health.config(W, [{ label: '.gitignore', ok: false, error }, { label: 'Codex', ok: false, error: 'EBUSY' }], 2_000);
+        expect(health.list()[0]!.failed).toEqual([{ step: 'gitignore', error }, { step: 'Codex', error: 'EBUSY' }]);
+        await health.run(W, [{ step: 'gitignore', run: async () => {} }], 3_000);
+        expect(health.list()[0]!.failed).toEqual([{ step: '.gitignore', error }, { step: 'Codex', error: 'EBUSY' }]);
+    });
 });
 
 describe('the line Settings shows', () => {

@@ -3,7 +3,7 @@ import type { AgentRecord } from '../core/identity.js';
 import type { LiveSession } from '../core/roster.js';
 import { classifyFolder, gitAddPlan, hibernate, planAdd, repoFolderName, stampSchema, SCHEMA_REVISION, type FolderKind, type GitAddPlan, type PlanStep } from '../core/workspace-model.js';
 import { ENVELOPE_DIRS, ENVELOPE_GITIGNORE, envelopeReadme, envelopeRules, firstCommitMessage, newWorkspaceProblem, workspaceFolderName } from '../core/add-workspace.js';
-import { writeAgentGitignore } from './agent-gitignore.js';
+import { withAgentIgnores } from './agent-gitignore.js';
 import { routerText } from './agent-routers.js';
 import { DEFAULT_ENV_FILE, envFileName } from '../core/dotenv.js';
 import { parseTynnOwner, parseTynnProject, tynnAddPlan, tynnEnvelopePath, tynnLink, type TynnAddPlan, type TynnLink, type TynnOwner, type TynnProject } from '../core/tynn.js';
@@ -557,9 +557,7 @@ async function scaffoldEnvelope(ports: WorkspaceOpsPorts, target: string, folder
     await ports.fs.writeJson(join(target, 'project.json'), { ...freshManifest(target, 'empty'), ...manifest });
     // Genie 1's ignores, then the lines Genie's agent-file sync adds (the files carrying its MCP token), so the token can
     // never be committed and the first sync has nothing left to append.
-    let gitignore = ENVELOPE_GITIGNORE;
-    await writeAgentGitignore({ workspacePath: target, fs: { read: async () => gitignore, write: async (_p, text) => { gitignore = text; } } });
-    await ports.fs.writeText(join(target, '.gitignore'), gitignore);
+    await ports.fs.writeText(join(target, '.gitignore'), withAgentIgnores(ENVELOPE_GITIGNORE));
     await ports.fs.writeText(join(target, 'README.md'), envelopeReadme(title, folder));
     await ports.fs.writeText(join(target, 'RULES.md'), envelopeRules(title));
     // Real files, never a symlink: agent-routers.ts replaces a symlinked harness file (Genie 1 wrote the Claude router

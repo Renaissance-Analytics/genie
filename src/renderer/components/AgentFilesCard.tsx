@@ -11,7 +11,7 @@ export function AgentFilesCard({ report, results, syncing, problem, onSync, held
     const why = held ?? (report?.held ? FILES_HOLD_WORDS[report.held] : null);
     const state = report === null ? 'none' : report.failed.length > 0 ? 'failed' : report.changed.length > 0 ? 'upgraded' : 'current';
     // What the sync says of each harness file, and before it every other step that failed.
-    const failed = (report?.failed ?? []).filter((f) => !results?.some((r) => r.label === f.step));
+    const failed = (report?.failed ?? []).filter((f) => !results?.some((r) => r.label === agentFilesStepName(f.step)));
     const files = [...failed.map((f) => ({ id: f.step, name: agentFilesStepName(f.step), ok: false, error: f.error })),
         ...(results ?? []).map((r) => ({ id: r.label, sync: r.id, name: r.label, ok: r.ok, error: r.error }))];
     return (

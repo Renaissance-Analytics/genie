@@ -107,7 +107,9 @@ export class AgentFilesHealth {
         if (!run && !config) return null;
         // The latest of the two says when, and who.
         const latest = !config || (run && run.at > config.at) ? run! : config;
-        return { workspacePath, at: latest.at, source: latest.source, changed: run?.changed ?? [], failed: [...(run?.failed ?? []), ...(config?.failed ?? [])] };
+        // Both write `.gitignore`: one file, said once.
+        const failed = run?.failed ?? [], said = new Set(failed.map((f) => agentFilesStepName(f.step)));
+        return { workspacePath, at: latest.at, source: latest.source, changed: run?.changed ?? [], failed: [...failed, ...(config?.failed ?? []).filter((f) => !said.has(f.step))] };
     }
 }
 

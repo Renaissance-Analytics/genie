@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 /*
  * REACT-FANCY 6.24.0 IN THE COMPOSER AND THE THREAD (Tynn #664, re-applying PR #1882's 6.21 adoption: #637, #641, #642).
- * 6.33.2 since agents' text needs its repaired sanitiser (test/hostile-markup.test.tsx). 6.24.0 also carries the kit's TabsList and Autocomplete loop fixes (Tynn issue #712, React #185 in the #662 soak).
+ * 6.33.3 since a tooltip never stays up after a quick press (test/tooltip-quick-press.test.tsx); 6.33.2 since agents' text needs its repaired sanitiser (test/hostile-markup.test.tsx). 6.24.0 also carries the kit's TabsList and Autocomplete loop fixes (Tynn issue #712, React #185 in the #662 soak).
  *  - #637: PromptInput takes the person's send key itself (`submitKey`, any recorded combination), so Genie's boundary that
  *    pressed Send for it goes, and with it the extra Ctrl/Cmd+Enter send the component kept. Settings records keys with the
  *    kit's HotkeyCapture; what is stored does not change (an accelerator, as before).
@@ -67,11 +67,11 @@ describe('#637: the send key as the kit records it, stored as Genie always store
         expect(src('src/renderer/App.tsx')).toContain('[data-react-fancy-hotkey-capture][data-state="capturing"]');
     });
 
-    it('react-fancy is 6.33.2, in package.json and the lockfile', () => {
-        expect(JSON.parse(readFileSync('package.json', 'utf8')).dependencies['@particle-academy/react-fancy']).toBe('6.33.2');
+    it('react-fancy is 6.33.3, in package.json and the lockfile', () => {
+        expect(JSON.parse(readFileSync('package.json', 'utf8')).dependencies['@particle-academy/react-fancy']).toBe('6.33.3');
         const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as { packages: Record<string, { version?: string; dependencies?: Record<string, string> }> };
-        expect(lock.packages['']!.dependencies!['@particle-academy/react-fancy']).toBe('6.33.2');
-        expect(lock.packages['node_modules/@particle-academy/react-fancy']!.version).toBe('6.33.2');
+        expect(lock.packages['']!.dependencies!['@particle-academy/react-fancy']).toBe('6.33.3');
+        expect(lock.packages['node_modules/@particle-academy/react-fancy']!.version).toBe('6.33.3');
     });
 });
 

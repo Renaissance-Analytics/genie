@@ -53,7 +53,7 @@ describe.each(HOSTILE)('%s', (_name, hostile) => {
 describe('the parts Genie runs', () => {
     const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as { packages: Record<string, { version?: string }> };
     const installed = (name: string) => (JSON.parse(readFileSync(`node_modules/@particle-academy/${name}/package.json`, 'utf8')) as { version: string }).version;
-    it.each([['react-fancy', '6.33.2'], ['fancy-term', '0.9.0']])('%s is %s, once, in the lockfile and as installed', (name, version) => {
+    it.each([['react-fancy', '6.33.3'], ['fancy-term', '0.9.0']])('%s is %s, once, in the lockfile and as installed', (name, version) => {
         expect(Object.entries(lock.packages).filter(([path]) => path.endsWith(`node_modules/@particle-academy/${name}`)).map(([, p]) => p.version)).toEqual([version]);
         expect(installed(name)).toBe(version);
     });
