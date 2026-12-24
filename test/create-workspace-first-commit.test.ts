@@ -175,7 +175,7 @@ describe('New workspace: a real repository with its first commit, as the card pr
             exists: async (p: string) => { try { await lstat(p); return true; } catch { return false; } },
             list: async (d: string) => { try { return await readdir(d); } catch { return []; } },
         };
-        await writeAgentGitignore({ workspacePath: ws, fs: nodeFs });
+        await writeAgentGitignore({ workspacePath: ws });
         await writeAgentRouters({ workspacePath: ws, fs: nodeFs, stamp: '20261021' });
         expect(await git(ws, 'status', '--porcelain', '--untracked-files=all')).toBe('');
         // Positive control: the probe sees a change to a tracked file.
