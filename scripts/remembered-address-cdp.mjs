@@ -224,8 +224,14 @@ async function click(cdp, selector) {
         const el = document.querySelector(sel);
         if (!el) return null;
         el.scrollIntoView({ block: 'center' });
-        await new Promise((r) => setTimeout(r, 200));
-        const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+        let r = null;
+        for (let i = 0; i < 25; i++) {
+            const was = r;
+            await new Promise((done) => setTimeout(done, 200));
+            r = el.getBoundingClientRect();
+            if (was !== null && was.x === r.x && was.y === r.y && was.width === r.width) break;
+        }
+        const x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
         return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))) };
     }, selector);
     if (!at?.reaches) return false;
@@ -295,7 +301,8 @@ try {
     const dialog = async () => {
         await waitFor(main, 'the Connect button', [EXISTS, '[data-system-icon="Connect"]']);
         await click(main, '[data-system-icon="Connect"]');
-        await waitFor(main, 'Other ways', [EXISTS, '[data-action="open-connect-surface"]'], 10_000);
+        // The menu's buttons stand under its list, and move when Tynn's answer takes the place of "Asking Tynn...".
+        await waitFor(main, 'Other ways, under an answered list', () => document.querySelector('[data-action="open-connect-surface"]') !== null && document.querySelector('[data-tynn-workstations="loading"], [data-tynn-refresh="working"]') === null, 30_000);
         await click(main, '[data-action="open-connect-surface"]');
         await waitFor(main, 'the form', [EXISTS, HOST], 10_000);
         if (await main.evaluate(() => document.querySelector('[data-connect-tailnet]')?.open === false)) { await click(main, '[data-connect-tailnet] > summary'); await sleep(300); }
