@@ -1,4 +1,5 @@
 import { councilRoute } from './council-page.js';
+import { mailRoute } from './person-inbox.js';
 import { formatRoute, parseRoute, WORKSPACE_VIEWS, type Route } from './route.js';
 
 /**
@@ -12,6 +13,7 @@ import { formatRoute, parseRoute, WORKSPACE_VIEWS, type Route } from './route.js
  * genie://alphar/tynn-ai/@dashboard           an agent whose NAME is a tab word
  * genie://alphar/genie                        genie's own agent
  * genie://alphar/dashboard | deck | hosting | settings/{section} | knowledge | flows | toolchain | inbox | browser
+ * genie://alphar/mail | mail/{message}         the Inbox (Genie Mail), and one mail in it
  * …/tynn-ai/dashboard?files=src/a.ts&line=42  the file panel: a query, because it is a panel and not a tab
  * ```
  *
@@ -42,7 +44,7 @@ export interface AddressContext {
 
 const OS_WORKSPACE = '__genie__';
 /** The words after the workstation that are pages, not workspaces. */
-const PAGES = ['dashboard', 'deck', 'hosting', 'compliance', 'settings', 'knowledge', 'flows', 'toolchain', 'inbox', 'browser', 'councils', 'takeover', 'genie'] as const;
+const PAGES = ['dashboard', 'mail', 'deck', 'hosting', 'compliance', 'settings', 'knowledge', 'flows', 'toolchain', 'inbox', 'browser', 'councils', 'takeover', 'genie'] as const;
 /**
  * A workspace's named views as address words: every view route.ts knows (`home` is written `dashboard`). Taken from
  * route.ts, never listed twice: a list kept here missed ArtBoard and Storage, and their tabs landed on the Dashboard.
@@ -55,7 +57,7 @@ const TABS: readonly string[] = ['dashboard', ...VIEW_WORDS, 'files'];
  * window's own route (`genie://flow/<id>`, genie#1204): without it here the window read its route as "not a route" and
  * rendered the main shell — a second copy of the app instead of the canvas (genie#1302).
  */
-const OLD_HEADS = ['dashboard', 'deck', 'agent', 'workspace', 'takeover', 'files', 'flow', 'settings', 'browser', 'hosting', 'compliance', 'knowledge', 'flows', 'toolchain', 'inbox', 'councils'];
+const OLD_HEADS = ['dashboard', 'mail', 'deck', 'agent', 'workspace', 'takeover', 'files', 'flow', 'settings', 'browser', 'hosting', 'compliance', 'knowledge', 'flows', 'toolchain', 'inbox', 'councils'];
 const AGENT_TABS = ['stream', 'files', 'changes', 'shells', 'terminal', 'activity', 'settings'];
 
 /** Whether a string is an INTERNAL route (the old address form): `genie://workspace/<id>…`, `genie://dashboard`… */
@@ -184,6 +186,8 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
         case 'browser':
             if (r.url) params.set('url', r.url);
             return withQuery(`${ws}/browser`, params);
+        case 'mail':
+            return `genie://${ws}/${mailRoute(r.message).slice('genie://'.length)}`;
         case 'councils':
             return `genie://${ws}/${councilRoute(r.council, r.ref).slice('genie://'.length)}`;
         case 'takeover':
@@ -247,7 +251,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
         case 'browser': return `genie://browser${q(keep(['url']))}`;
         case 'takeover': return third ? `genie://takeover/${third}${q(keep(['login', 'switch', 'choose', 'account']))}` : null;
         case 'knowledge': case 'flows': return `genie://${second}`;
-        case 'councils': return `genie://${segs.slice(1).join('/')}`;
+        case 'mail': case 'councils': return `genie://${segs.slice(1).join('/')}`;
         // The old Toolchain page is a Settings section now (beta.33 item 20): its address lands there.
         case 'toolchain': return 'genie://settings/toolchain';
         // The AgentInbox was a page; its address opens the flyout over the Dashboard.

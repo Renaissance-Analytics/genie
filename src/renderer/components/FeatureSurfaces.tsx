@@ -1,3 +1,4 @@
+import { hasFullControl } from '../../core/full-control.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
 import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
 import { useHostPathPicker } from './HostPathPicker.js';
@@ -18,10 +19,10 @@ import { acceleratorFromPress, hotkeyLabel, hotkeyProblem, newPromptId, parsePro
 import { browserRoute, classifyNavigation } from '../../core/browser-policy.js';
 import { mobilePageUrl } from '../../core/mobile.js';
 import { PairGuide } from './PairGuide.js';
-import { toneLabel, type ToolStatus } from '../../core/toolchain.js';
-import { isLineBound, type LineBoundTool } from '../../core/toolchain-update.js';
+import { toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
+import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
-import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
+import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, cliFix, copiesWords, formatElapsed, installNote, langView, looksOnOpen, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
@@ -36,6 +37,7 @@ import type { GithubCapability } from '../../core/github.js';
 import type { FeatureAction, FeatureData, InstallPreview, ProcessLogOpen, FirewallRuleFacts, FirewallRuleView, FrontDoorStatus, HostedSite, RemoteSection, SiteEditing, ToolCheckState, ToolchainRefusal } from '../features.js';
 import type { KeyringView } from '../../main/linux-keyring.js';
 import { useSiteActions, type SitePending, type SiteRefusal } from '../site-actions.js';
+import { useWorking, type Working } from '../working.js';
 import type { RemoteState } from '../remote-bridge.js';
 import type { KnownHost } from '../remote-session.js';
 import { agoText } from '../../core/remote-window.js';
@@ -46,12 +48,12 @@ import type { ConnectProgress } from '../../core/connect-machine.js';
 import { TynnWorkstationRows, useOpenProgress } from './ConnectMenu.js';
 import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js';
 import { chooseEngines, switchActiveWarning, type ServiceInstance } from '../../core/services.js';
-import { mailpitInboxUrl } from '../../core/mailpit-name.js';
+import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
-import { engineChoiceActions, engineName, processActions, scheduledActions, serviceActions, siteActions as siteRowActions, type RowAction } from './hosting-rows.js';
+import { engineChoiceActions, engineName, processActions, scheduledActions, serviceActions, siteActions as siteRowActions, type RowAction, type SiteGuest } from './hosting-rows.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { flowReach } from '../../core/flow-reach.js';
 import { flowSummary } from '../../core/flow-canvas.js';
@@ -86,6 +88,8 @@ const NO_BOUNDS = () => {};
 interface SurfaceProps {
     /** The browser surface reports its box here so main can place the view. */
     readonly onBrowserBounds?: ((b: { x: number; y: number; width: number; height: number }) => void) | undefined;
+    /** A share link's guest looks at another machine's sites (Tynn #1261): Open, or nothing at all. */
+    readonly guest?: SiteGuest | undefined;
     /** The workspaces a form can add into. The route names none, so the surface offers them. */
     readonly workspaces?: readonly { id: string; path: string; name?: string | undefined }[] | undefined;
     readonly adding?: AddingForm | undefined;
@@ -392,12 +396,12 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
  * once, is never sent twice, and ends in success or the reason with Retry. The Hosting tab and a workspace's Sites modal
  * both draw this, so the rule cannot differ between them. The one place the rows hold state; SiteRow stays hook-free.
  */
-export function SiteList({ sites, editing, onAction, workspaces = [], frontDoor }: { sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[]; /** Tynn #1103: what each row says about the person's normal browser. */ frontDoor?: FrontDoorStatus | undefined }) {
+export function SiteList({ sites, editing, onAction, workspaces = [], frontDoor, guest }: { guest?: SiteGuest | undefined; sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[]; /** Tynn #1103: what each row says about the person's normal browser. */ frontDoor?: FrontDoorStatus | undefined }) {
     const siteActions = useSiteActions(onAction);
     return (
         <ul className="divide-y divide-[var(--border-1)]">
             {sites.map((s) => (
-                <SiteRow key={s.id} site={s} editing={editing?.siteId === s.id ? editing : null} pending={siteActions.pending(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} {...(frontDoor ? { reach: siteReach(frontDoor, s.host) } : {})} />
+                <SiteRow key={s.id} guest={guest} site={s} editing={editing?.siteId === s.id ? editing : null} pending={siteActions.pending(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} {...(frontDoor ? { reach: siteReach(frontDoor, s.host) } : {})} />
             ))}
         </ul>
     );
@@ -455,13 +459,13 @@ function siteStep(s: HostedSite, pending: SitePending | null): SiteRowStep | nul
  * starting (slow) past the first window, with Retry. It ends green (running) or red (failed or exited: the reason, and
  * Retry). A refused click says why on the row, with Retry. Icons, not words: each control is an icon named by its label.
  */
-export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace, reach = null }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string; /** Tynn #1103: the host's real trust + hosts state for this site. */ reach?: SiteReach | null }) {
+export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace, reach = null, guest }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string; /** Tynn #1103: the host's real trust + hosts state for this site. */ reach?: SiteReach | null; guest?: SiteGuest | undefined }) {
     const step = siteStep(s, pending);
     const busy = pending !== null;
     const up = s.state === 'running' || s.state === 'restarting' || s.state === 'external';
     // Failed (no answer past the ceiling, or the supervisor gave up) or exited: Retry starts it again on fresh ports.
     const down = (s.state === 'failed' || s.state === 'exited') && s.processIds.length > 0;
-    const rowActions = siteRowActions(s, { editing: editing !== null, reach });
+    const rowActions = siteRowActions(s, { editing: editing !== null, reach, guest });
     const run = (a: RowAction) => { for (const act of a.acts) onAction(act); };
     // A click whose control waits in the menu (Restart) spins the menu's button: progress is never invisible.
     const menuInFlight = busy && !rowActions.primary.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!])) && rowActions.menu.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!]));
@@ -505,7 +509,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             <span className="text-sm font-medium">{s.host}</span>
             {workspace ? <Badge variant="soft" size="sm">{workspace}</Badge> : null}
             {/* Tynn #1103: whether it opens in the person's normal browser, from the host's trust store and hosts file. */}
-            {reach ? (
+            {reach && guest === undefined ? (
                 <span data-site-reach={reach.kind} title={reach.why} className={`inline-flex items-center gap-1 text-xs ${reach.kind === 'browser' ? 'text-[var(--success)]' : 'text-[var(--fg-3)]'}`}>
                     <Icon name={reach.kind === 'browser' ? 'globe' : 'info'} size="xs" />
                     {reach.words}
@@ -529,7 +533,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
                 </span>
             )}
             {/* It has not run on this machine: exactly what Start runs, whole, before anyone presses it. */}
-            {s.firstStart ? (
+            {s.firstStart && guest === undefined ? (
                 <span data-site-first-start className="basis-full text-sm text-[var(--fg-3)]">
                     <span {...(s.firstStart.changed ? { 'data-site-first-start-changed': '' } : {})} className={s.firstStart.changed ? 'text-[var(--warning)]' : undefined}>
                         {s.firstStart.changed ? 'Changed since it last ran here. Start runs' : 'Not run on this machine yet. Start runs'}
@@ -578,12 +582,14 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
     );
 }
 
-export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm, workspaces = [], tab, commandRun }: SurfaceProps) {
+export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCloseForm, workspaces = [], tab, commandRun, guest }: SurfaceProps) {
     const hosting = data.hosting;
+    // Adding is the machine's owner's (Tynn #1261).
+    const adding = guest === undefined ? asked : undefined;
     return (
         <div data-surface="hosting" className="flex h-full min-h-0 flex-col">
             <Header title="Hosting">
-                <form
+                {guest === undefined ? <form
                     className="ml-auto flex items-center gap-2"
                     onSubmit={(e) => { e.preventDefault(); const w = pickedWorkspace(e.currentTarget, workspaces, 'workspace'); if (w) onAction({ kind: 'hosting.addSite', workspaceId: w.id, repoPath: w.path }); }}
                 >
@@ -591,7 +597,7 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
                     <Button size="xs" type="submit" disabled={workspaces.length === 0} className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50">
                         Add a site
                     </Button>
-                </form>
+                </form> : null}
             </Header>
             {adding?.kind === 'site' ? (
                 <AddSiteForm
@@ -627,7 +633,7 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
             ) : (
                 <>
                 {(hosting.problems ?? []).map((p) => <p key={p} data-hosting-problem className="border-b border-[var(--border-1)] px-5 py-2 text-sm text-[var(--fg-3)]">{p}</p>)}
-                <FrontDoorLines frontDoor={hosting.frontDoor} onAction={onAction} />
+                {guest === undefined ? <FrontDoorLines frontDoor={hosting.frontDoor} onAction={onAction} /> : null}
                 <Tabs key={tab ?? 'sites'} defaultTab={tab ?? 'sites'} variant="underline" className="flex min-h-0 flex-1 flex-col">
                     <Tabs.List className="px-5">
                         <Tabs.Tab value="sites">Sites</Tabs.Tab>
@@ -637,9 +643,9 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
                     <Tabs.Panels className="min-h-0 flex-1 overflow-auto">
                         <Tabs.Panel value="sites">
                             {hosting.sites.length === 0 ? (
-                                <Empty>No sites yet. Add a site to serve a repo at its own .gen name.</Empty>
+                                <Empty>{guest === undefined ? 'No sites yet. Add a site to serve a repo at its own .gen name.' : 'No sites yet.'}</Empty>
                             ) : (
-                                <SiteList sites={hosting.sites} editing={hosting.editing ?? null} onAction={onAction} workspaces={workspaces} frontDoor={hosting.frontDoor} />
+                                <SiteList sites={hosting.sites} editing={hosting.editing ?? null} onAction={onAction} workspaces={workspaces} frontDoor={hosting.frontDoor} guest={guest} />
                             )}
                         </Tabs.Panel>
                         <Tabs.Panel value="processes">
@@ -925,10 +931,9 @@ function sameScope(a: ServiceInstance, b: ServiceInstance): boolean {
     return a.scope.kind === b.scope.kind && (a.scope.kind === 'shared' || (b.scope.kind === 'dedicated' && a.scope.workspaceId === b.scope.workspaceId));
 }
 
-/** Mailpit's web inbox on its own loopback port, when the engine publishes it (Genie 1's `ui` surface). */
-/** Mailpit's web inbox at its .gen name (core/mailpit-name.ts) — what the Genie browser opens. */
+/** Where a Mailpit row's Open inbox goes: the Inbox page for Genie's own, else its web inbox at its .gen name (core/mailpit-name.ts). */
 export function inboxUrlOf(i: ServiceInstance): string | null {
-    return mailpitInboxUrl(i);
+    return opensInInbox(i) ? INBOX_PAGE : mailpitInboxUrl(i);
 }
 
 /**
@@ -1149,7 +1154,7 @@ type ToolchainData = NonNullable<FeatureData['toolchain']>;
  * A BROKEN AGENT CLI'S ONE ACTION (Tynn #698): Repair, Genie running the vendor's installer itself. While it runs the row
  * shows its step on the busy button; it ends repaired (the row re-checked) or failed, the reason on the row and Repair again.
  */
-export function CliRepairAction({ t, busy, updating, onAction }: { t: ToolStatus; busy: boolean; updating?: ToolchainData['updating'] | null; onAction: SurfaceProps['onAction'] }) {
+export function CliRepairAction({ t, install, busy, updating, onAction }: { t: ToolStatus; install?: InstallPreview | undefined; busy: boolean; updating?: ToolchainData['updating'] | null; onAction: SurfaceProps['onAction'] }) {
     if (updating && updating.tool === t.tool) {
         return (
             <span data-tool-updating={t.tool} className="ml-auto flex items-center gap-2">
@@ -1157,11 +1162,18 @@ export function CliRepairAction({ t, busy, updating, onAction }: { t: ToolStatus
             </span>
         );
     }
+    const fix = cliFix(t, install);
+    if (!fix) return null;
     return (
-        <Button type="button" size="sm" color="red" className="ml-auto" disabled={busy || (updating ?? null) !== null} data-action="toolchain-repair-cli" onClick={() => onAction({ kind: 'toolchain.repairCli', tool: t.tool })}>
-            Repair
+        <Button type="button" size="sm" color="red" className="ml-auto" disabled={busy || (updating ?? null) !== null} data-action={fix.action.kind === 'toolchain.install' ? 'toolchain-install' : 'toolchain-repair-cli'} onClick={() => onAction(fix.action)}>
+            {fix.label}
         </Button>
     );
+}
+
+/** "Up to date", in words: what an up-to-date tool's card says where a button would be (Tynn #1241). */
+function UpToDate({ tool }: { tool: string }) {
+    return <span data-up-to-date={tool} className="text-xs text-[var(--fg-3)]">Up to date</span>;
 }
 
 /** Tynn #1130: another line of a line-bound language is installed side by side by its own Install, never by an update. */
@@ -1186,21 +1198,27 @@ export function ToolUpdateActions({ t, busy, updating, updated, refusal, onActio
     // beside it (8.4 and 8.6 side by side), so `php` and every site and worker on it never move line by an Update.
     const language = t.patch !== undefined || t.upgrade !== undefined;
     const lineBound = isLineBound(t.tool);
-    const primary = language ? (lineBound ? t.patch : t.patch ?? t.upgrade) : (t.tone === 'update-available' || t.tone === 'security-update') && t.latest ? t.latest : undefined;
+    const primary = updateTarget(t);
     const secondary = language && (lineBound || t.patch !== undefined) ? t.upgrade : undefined;
     const installLine = lineBound && secondary !== undefined ? INSTALL_LINE[t.tool as LineBoundTool](secondary) : null;
-    const bare = !language && primary === undefined && t.tone === 'unknown' && t.installed !== null;
+    // Tynn #1241: nothing newer to go to is never an Update. It is said: current, not known (with Check now), or out but not Genie's to install yet.
+    const ahead = primary === null && t.tone === 'update-available' && t.installer === 'genie' ? t.latest : null;
     return (
         <>
             {updated && updated.tool === t.tool ? (
                 <span data-tool-updated={t.tool} className="rounded-md bg-[var(--success,#16a34a)] px-1.5 py-0.5 text-xs font-medium text-white">✓ {updated.version}</span>
             ) : null}
-            {primary !== undefined ? (
+            {primary !== null ? (
                 <Button type="button" size="sm" color={t.tone === 'security-update' ? 'red' : 'blue'} className="ml-auto" disabled={off} data-action="toolchain-update" data-version={primary} onClick={() => update(primary)}>
-                    Update to {primary}
+                    {t.product ? `Update ${t.product.name} to ${primary}` : `Update to ${primary}`}
                 </Button>
-            ) : bare ? (
-                <Button type="button" size="sm" color="blue" className="ml-auto" disabled={off} data-action="toolchain-update" onClick={() => update()}>Update</Button>
+            ) : t.tone === 'up-to-date' ? <UpToDate tool={t.tool} /> : ahead !== null ? (
+                <span data-newest-ahead={t.tool} className="ml-auto text-xs text-[var(--fg-3)]">{`${ahead} is out; Genie cannot install it yet`}</span>
+            ) : t.tone === 'unknown' && t.installed !== null ? (
+                <span data-newest-unknown={t.tool} className="ml-auto flex flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)]">
+                    <span>Newest version not known</span>
+                    <Button type="button" size="xs" disabled={off} data-action="toolchain-check-tool" onClick={() => onAction({ kind: 'toolchain.checkUpdates', tool: t.tool })}>Check now</Button>
+                </span>
             ) : null}
             {installLine && secondary !== undefined ? (
                 <Button type="button" size="sm" variant="ghost" disabled={off} data-action="toolchain-install-line" data-version={secondary} onClick={() => onAction(installLine)}>
@@ -1311,6 +1329,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // `undefined`: nothing chosen yet; `null`: the person closed the panel; a key: the tool they chose.
     const [chosen, setChosen] = useState<string | null | undefined>(initial ?? undefined);
     const [now, setNow] = useState(() => Date.now());
+    // A removal shows on its row from the click (Tynn #1238), and goes on showing if the panel is closed and opened again.
+    const working = useWorking();
     const onAction: SurfaceProps['onAction'] = (action) => {
         if (action.kind === 'toolchain.update') setPending({ tool: action.tool, ...(action.version ? { version: action.version } : {}) });
         const card = cardOfAction(action);
@@ -1329,7 +1349,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // First run: the surface has never been scanned — scan once on open instead of drawing skeletons until a click.
     const asked = useRef(false);
     useEffect(() => {
-        if (tc === null && !asked.current) {
+        // Open with a scan six hours old and it reads the newest versions again by itself (Tynn #1241); the host has the last word.
+        // With one that is newer, the host looks only for what was not there.
+        if (!asked.current && looksOnOpen(tc, Date.now())) {
             asked.current = true;
             onAction({ kind: 'toolchain.check' });
         }
@@ -1436,7 +1458,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                         <aside data-toolchain-aside="" className="flex min-h-0 w-full flex-col overflow-y-auto bg-[var(--bg-1)] @min-[860px]:w-[340px] @min-[860px]:shrink-0 @min-[860px]:border-l @min-[860px]:border-[var(--border-1)]">
                             {/* Tynn #1066: where the cards are hidden by the panel, what "need you" counts is still named here. */}
                             {problems.length > 0 ? <div data-toolchain-aside-problems="" className="pb-1 @min-[860px]:hidden"><ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /></div> : null}
-                            <ToolPanel card={selectedCard} tc={tc} busy={busy !== null} check={selectedCard.lang ? checkRows[selectedCard.lang] : undefined} onAction={onAction} onClose={() => setChosen(null)} />
+                            <ToolPanel card={selectedCard} tc={tc} busy={busy !== null} check={selectedCard.lang ? checkRows[selectedCard.lang] : undefined} working={working} onAction={onAction} onClose={() => setChosen(null)} />
                         </aside>
                     ) : null}
                 </div>
@@ -1456,7 +1478,7 @@ function ToolchainTallies({ tally }: { tally: ReturnType<typeof toolchainTally> 
     return (
         <div data-toolchain-tallies="" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             {item('ready', tally.ready, 'ready', 'bg-[var(--success)]')}
-            {item('updates', tally.updates, tally.security > 0 ? `updates · ${tally.security} security` : tally.updates === 1 ? 'update' : 'updates', 'bg-[var(--warning)]')}
+            {item('updates', tally.updates, `${tally.updates === 1 ? 'update' : 'updates'}${tally.security > 0 ? ` · ${tally.security} security` : ''}`, 'bg-[var(--warning)]')}
             {item('need-you', tally.needYou, 'need you', 'bg-[var(--danger)]')}
         </div>
     );
@@ -1591,7 +1613,7 @@ function InUse({ card }: { card: ToolCard }) {
     const chip = card.version !== null ? card.chips.find((c) => c.version === card.version) : undefined;
     return (
         <span data-in-use={card.key} data-in-use-kind={card.inUse ?? 'none'} className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span {...(chip ? { 'data-version-chip': `${card.key}:${chip.version}`, 'data-default': chip.isDefault ? 'true' : 'false' } : {})} className={card.version === null ? 'text-xs text-[var(--fg-3)]' : 'font-mono text-xs text-[var(--fg-1)]'}>{card.version ?? 'Not installed'}</span>
+            <span {...(chip ? { 'data-version-chip': `${card.key}:${chip.version}`, 'data-default': chip.isDefault ? 'true' : 'false' } : {})} className={card.version === null ? 'text-xs text-[var(--fg-3)]' : 'font-mono text-xs text-[var(--fg-1)]'}>{card.version ?? noVersionWord(card)}</span>
             {card.inUse === 'default' ? (
                 <Badge variant="soft" size="sm" color="blue" data-in-use-badge="default" title={`Genie's copy, the default: what ${card.title} commands run`} className="inline-flex items-center gap-1"><Icon name="star" size="xs" />Default</Badge>
             ) : card.inUse === 'system' ? (
@@ -1603,7 +1625,7 @@ function InUse({ card }: { card: ToolCard }) {
 
 /** A card's status in its corner: an icon, named for a screen reader and on hover. Quiet and missing cards have none. */
 function CardStatus({ card }: { card: ToolCard }) {
-    const word = card.tool?.signedOut ? 'Not signed in' : card.tool ? toneLabel(card.tool.tone) : null;
+    const word = card.tool?.signedOut ? 'Not signed in' : card.tool ? cliFix(card.tool, undefined)?.word ?? toneLabel(card.tool.tone, card.tool.noFixes) : null;
     const look = {
         ok: { icon: 'check', tone: 'bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]', word: word ?? 'Up to date' },
         update: { icon: 'arrow-up', tone: 'bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] text-[var(--warning)]', word: word ?? 'Update available' },
@@ -1664,7 +1686,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     const genies = (label: string) => (card.inUse === 'system' || sys ? label.replace(/^Install /, "Install Genie's ") : label);
     let actions: React.ReactNode = null;
     if (t && t.tone === 'broken') {
-        actions = <span data-card-primary="repair" className="contents"><CliRepairAction t={t} busy={busy} updating={updating} onAction={onAction} /></span>;
+        actions = <span data-card-primary={t.missing ? 'install' : 'repair'} className="contents"><CliRepairAction t={t} install={install} busy={busy} updating={updating} onAction={onAction} /></span>;
     } else if (t && t.installed !== null && t.daemon) {
         // Tynn #970: Docker installed and not usable says so, ahead of any version talk; Start is one password prompt.
         const words = DOCKER_DAEMON_WORDS[t.daemon];
@@ -1682,7 +1704,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             </>
         );
     } else if (t && t.installed !== null) {
-        const offered = t.patch !== undefined || t.upgrade !== undefined || ((t.tone === 'update-available' || t.tone === 'security-update') && t.latest) || t.tone === 'unknown';
+        const offered = updateTarget(t) !== null || t.upgrade !== undefined || t.tone === 'unknown';
         actions = (
             <>
                 <span data-card-primary="update" className="contents"><ToolUpdateActions t={t} busy={busy} updating={updating} updated={updated} refusal={refusal} onAction={onAction} /></span>
@@ -1702,8 +1724,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         const lang = card.lang!;
         actions = (
             <>
-                <Button type="button" size="sm" color="blue" data-card-primary="patch" data-version={card.primary.version} disabled={busy} title={`Install ${card.title} ${card.primary.version}, beside ${card.primary.from}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: (card.primary as { version: string }).version, consent: true } as FeatureAction)}>
-                    Install {card.primary.version}
+                <Button type="button" size="sm" color="blue" data-card-primary="patch" data-version={card.primary.version} disabled={busy} title={`${card.title} ${card.primary.version} takes the place of ${card.primary.from}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: (card.primary as { version: string }).version, consent: true, replaces: (card.primary as { from: string }).from } as FeatureAction)}>
+                    {`Update to ${card.primary.version}`}
                 </Button>
                 {versionsButton}
             </>
@@ -1722,7 +1744,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     } else if (systemInstall) {
         actions = systemInstall;
     } else {
-        actions = versionsButton;
+        // The system's copy, and nothing newer of Genie's on its line (Tynn #1239): it is up to date.
+        actions = <>{card.inUse === 'system' && card.state === 'ok' ? <UpToDate tool={card.key} /> : null}{versionsButton}</>;
     }
     return (
         <li
@@ -1753,10 +1776,10 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             ) : null}
             {check ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
             {/* A SECURITY UPDATE is not a badge colour away from "update available" (PHP2Shell, 2026-10-22): the danger colour, and the advisory in words. */}
-            {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone)}</span> : null}
+            {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone, t.noFixes)}</span> : null}
             {t?.advisory ? <span data-tool-advisory={t.tool} className="w-full text-xs text-[var(--danger)]">{t.advisory}</span> : null}
             {/* Tynn #698: an agent CLI the health check found cannot run says why; an Update cannot fix it (the repair is its own action). */}
-            {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs text-[var(--danger)]">{t.problem}</span> : null}
+            {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs [overflow-wrap:anywhere] text-[var(--danger)]">{cliFix(t, install)?.why ?? t.problem}</span> : null}
             {t?.daemon && t.installed !== null ? <span data-docker-why={t.daemon} className="w-full text-xs text-[var(--warning)]">{DOCKER_DAEMON_WORDS[t.daemon].why}</span> : null}
             {progress ? (
                 <CardProgress card={card} progress={progress} />
@@ -1793,13 +1816,13 @@ const LANG_COPY: Readonly<Record<LangKey, { readonly heading: string; readonly n
  * radio, the system copy, the sites pinned to each, a patch per version, Remove, and Install another version); Playwright's
  * browsers; or, for a tool Genie keeps one copy of, what it is and where it updates from.
  */
-function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCard; tc: ToolchainData; busy: boolean; check: ToolCheckState | undefined; onAction: SurfaceProps['onAction']; onClose: () => void }) {
+function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card: ToolCard; tc: ToolchainData; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; onClose: () => void }) {
     const view = card.lang ? langView(tc, card.lang) : undefined;
     const current = card.lang ? tc.defaults?.[card.lang] ?? null : null;
     const dir = (view?.managed.find((m) => m.version === current) as { dir?: string } | undefined)?.dir;
     // WHERE IT COMES FROM, in words (Tynn #1062: "php → 8.4.27 · C:\Users\<name>\.g…" was cut off and showed the home
     // folder). The folder is only behind the copy button.
-    const origin = card.inUse === 'default' ? 'Installed by Genie · the default' : card.inUse === 'system' ? 'On your system' : card.version === null ? 'Not installed' : null;
+    const origin = card.inUse === 'default' ? 'Installed by Genie · the default' : card.inUse === 'system' ? 'On your system' : card.version === null ? noVersionWord(card) : null;
     const copied = useCopyText();
     return (
         <div data-toolchain-panel={card.key} className="flex flex-col">
@@ -1831,14 +1854,15 @@ function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCar
                 </p>
             ) : null}
             {card.lang && view ? (
-                <LanguagePanel lang={card.lang} view={view} current={current} busy={busy} check={check} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
+                <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
             ) : card.key === 'playwright' && tc.playwright ? (
                 <PlaywrightBrowsers playwright={tc.playwright} busy={busy} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === 'playwright')} />
             ) : (
                 <section data-tool-panel={card.key} className="flex flex-col gap-1 px-5 py-3.5 text-sm">
                     <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">On this machine</h4>
                     <p className="text-[var(--fg-2)]">{card.tool?.installed ? `${card.title} ${card.tool.installed}` : `${card.title} is not on this machine.`}</p>
-                    {card.tool?.latest && card.tool.latest !== card.tool.installed ? <p className="text-xs text-[var(--fg-3)]">Newest: {card.tool.latest}</p> : null}
+                    {card.tool?.product ? <p className="text-xs text-[var(--fg-3)]">{`${card.tool.product.name} ${card.tool.product.installed}`}</p> : null}
+                    {card.tool?.latest && card.tool.latest !== (card.tool.product?.installed ?? card.tool.installed) ? <p className="text-xs text-[var(--fg-3)]">Newest: {card.tool.latest}</p> : null}
                     {card.tool?.source ? <p className="text-xs text-[var(--fg-3)]">Updates from {card.tool.source}.</p> : null}
                     {card.tool?.signedOut ? <p className="text-xs text-[var(--warning)]">Signed out: its agents start once you log in.</p> : null}
                 </section>
@@ -1850,12 +1874,13 @@ function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCar
 /**
  * ONE LANGUAGE'S VERSIONS, in the panel: "what `php` means everywhere" as a radio per version and one for the system's
  * copy; each version's sites (a pinned version's Remove is refused, and says why before it is pressed), its advisory and
- * its patch (installed BESIDE it, never switching anything); and Install another version — or, where Genie installs none
+ * its patch (which takes its place, Tynn #1237); and Install another version — or, where Genie installs none
  * here, why. Every handle is the one its section had before #962 (`data-<lang>-version`, `-install`, `-refusal`…).
  */
-function LanguagePanel({ lang, view, current, busy, check, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; current: string | null; busy: boolean; check: ToolCheckState | undefined; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
+function LanguagePanel({ lang, view, kept, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: NonNullable<ToolchainData['kept']>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
     const copy = LANG_COPY[lang];
-    const addable = view.available.filter((a) => !a.installed);
+    // Genie's own copy for whoever wants it, and never one below the version in use (Tynn #1239).
+    const addable = view.available.filter((a) => !a.installed && notBelow(lang, current ?? view.system?.version ?? null, a.version));
     const attr = (suffix: string, value: string | number) => ({ [`data-${lang}-${suffix}`]: String(value) });
     return (
         <section {...attr('versions', view.managed.length)} className="flex flex-col gap-1.5 px-5 py-3.5">
@@ -1864,7 +1889,7 @@ function LanguagePanel({ lang, view, current, busy, check, onAction, refusals }:
                 {check ? <CheckStateMark tool={lang} check={check} /> : null}
             </h4>
             {refusals.map((r) => (
-                <RefusalLine key={r.version} reason={r.reason} attrs={attr('refusal', r.version ?? '')} busy={busy} onInstall={(version) => onAction({ kind: INSTALL_KIND[lang], version, consent: true } as FeatureAction)} {...(lang === 'php' && r.version ? { onVcRuntime: () => onAction({ kind: 'toolchain.installVcRuntime', version: r.version! }) } : {})} />
+                <RefusalLine key={r.version} reason={r.reason} attrs={attr('refusal', r.version ?? '')} busy={busy} onInstall={(version) => onAction({ kind: INSTALL_KIND[lang], version, consent: true, ...(r.replaces ? { replaces: r.replaces } : {}) } as FeatureAction)} {...(lang === 'php' && r.version ? { onVcRuntime: () => onAction({ kind: 'toolchain.installVcRuntime', version: r.version!, ...(r.replaces ? { replaces: r.replaces } : {}) }) } : {})} />
             ))}
             <ul role="radiogroup" aria-label={`${copy.name}: the default`} className="flex flex-col gap-1.5">
                 {view.managed.map((m) => {
@@ -1873,21 +1898,26 @@ function LanguagePanel({ lang, view, current, busy, check, onAction, refusals }:
                     const patch = patchFor(lang, m.version, view);
                     const isDefault = m.version === current;
                     const pinned = usedBy !== undefined && usedBy.length > 0;
+                    const held = kept[`${lang}:${m.version}`];
                     return (
                         <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
                             <b className="font-semibold">{m.version}</b>
-                            {advisory ? <Badge variant="soft" size="sm" color="red">security fix</Badge> : null}
+                            {advisory ? <Badge variant="soft" size="sm" color="red">{(m as { noFixes?: true }).noFixes ? 'no fixes' : 'security fix'}</Badge> : null}
                             <span className="flex-1" />
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}
                             {patch !== null ? (
-                                <Button size="xs" type="button" color={advisory ? 'red' : 'blue'} data-patch-update={`${lang}:${m.version}`} data-version={patch} disabled={busy} title={`Installs ${copy.name} ${patch} beside ${m.version}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: patch, consent: true } as FeatureAction)}>
-                                    {`Install ${patch}`}
+                                <Button size="xs" type="button" color={advisory ? 'red' : 'blue'} data-patch-update={`${lang}:${m.version}`} data-version={patch} disabled={busy} title={`${copy.name} ${patch} takes the place of ${m.version}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: patch, consent: true, replaces: m.version } as FeatureAction)}>
+                                    {`Update to ${patch}`}
                                 </Button>
                             ) : null}
-                            <Button size="xs" type="button" variant="ghost" aria-label={`Remove ${copy.name} ${m.version}`} labelClassName="contents" className="gap-1" disabled={busy || pinned || isDefault} title={pinned ? `Used by ${usedBy!.join(', ')}: move them to another version first` : isDefault ? `${copy.name} ${m.version} is the default: make another version the default first` : `Remove ${copy.name} ${m.version}`} onClick={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)}><Icon name="trash-2" size="xs" />Remove</Button>
+                            <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
+                                held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default: choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : null}
+                                busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
+                            {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
+                            {held?.use !== undefined && isDefault ? <Button size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} onClick={() => onAction({ kind: 'toolchain.setDefault', lang, version: held.use! })}>{`Use ${held.use}`}</Button> : null}
                         </li>
                     );
                 })}
@@ -1922,6 +1952,26 @@ function LanguagePanel({ lang, view, current, busy, check, onAction, refusals }:
                 <InstallAnother lang={lang} addable={addable} busy={busy} onAction={onAction} />
             ) : null}
         </section>
+    );
+}
+
+/**
+ * REMOVE ONE VERSION (Tynn #1238; the owner: "I clicked remove but nothing happened visibly until it was done"). "Removing…" with
+ * a spinner from the click until the host has answered, pressed once. Then the row is gone; or the host's refusal is above the
+ * versions, or, when no answer came at all, the row says that. One that cannot be removed (`held`) says why beside its button.
+ */
+function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
+    const key = `remove:${what}`;
+    const on = working.on(key);
+    const failed = working.failed(key);
+    return (
+        <>
+            {held !== null && !on ? <span data-remove-held="" className="ml-auto text-xs text-[var(--fg-3)]">{held.short}</span> : null}
+            <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
+                {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
+            </Button>
+            {failed !== null && !on ? <span data-remove-failed="" role="alert" className="basis-full text-xs text-[var(--danger)]">{`Not removed: ${failed}`}</span> : null}
+        </>
     );
 }
 
@@ -2704,8 +2754,8 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
                 <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'locked' : state.driving ? 'you hold the baton' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
                 {upgradeLine}
                 {/* The host's OWNER only: a shared workspace cannot change the host itself (main/remote-host.ts refuses it). */}
-                {onUpgradeHost && state.isOwner && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
-                <Button size="xs" type="button" className={`${onUpgradeHost && state.isOwner && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
+                {onUpgradeHost && hasFullControl(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
+                <Button size="xs" type="button" className={`${onUpgradeHost && hasFullControl(state) && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
             </div>
         );
     }
@@ -3189,7 +3239,7 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
             {/* THIS MACHINE'S OWN, OR THE HOST THIS WINDOW DRIVES (Tynn #640; the owner: "that is for settings on the host I am
                 connected to"). Connecting to other machines is the title bar's host picker alone (Genie 1's HostsButton); a
                 connected window's Disconnect is its host badge's. Upgrading the host this window drives is about that host. */}
-            {connect?.state?.connected === true && connect.state.host && connect.state.isOwner && connect.onUpgradeHost ? (
+            {connect?.state?.connected === true && connect.state.host && hasFullControl(connect.state) && connect.onUpgradeHost ? (
                 <HostUpgradeRow host={connect.state.host} upgrade={connect.upgrade ?? null} onUpgradeHost={connect.onUpgradeHost} />
             ) : null}
             {remote === null && connect?.state?.connected === true && connect.state.host ? (

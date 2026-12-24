@@ -12,7 +12,7 @@ import { DEVICE_PIECE_CHARS, FrameJoiner, framePieces } from '../core/device-fra
 export type DeviceOpened = { ok: true; channel: string } | { ok: false; reason: string };
 export type RelayOpenedForWindow = { ok: true; channel: string } | { ok: false; reason: string; stage?: 'tynn' | 'relay'; offline?: boolean };
 /** Where the browser window opens, and what it is called (cosmetic; device-link-protocol.ts). */
-export interface BrowserView { readonly title?: string; readonly anchor?: { x: number; y: number; width: number; height: number } | null }
+export interface BrowserView { readonly title?: string; /** That machine's name, and why none of its sites opens (Tynn #1261). */ readonly machine?: string; readonly notice?: string; readonly anchor?: { x: number; y: number; width: number; height: number } | null }
 
 export interface DeviceChannelsPorts {
     /** A protocol call on the session; rejects with the host's reason. */
@@ -30,6 +30,8 @@ export interface DeviceChannels {
     onClosed(listener: (channel: string, reason: string | null) => void): () => void;
     onOpenStep(listener: (workstationId: string, step: 'relay') => void): () => void;
     openBrowser(channel: string, address: string | null, hosts: readonly string[], view: BrowserView): Promise<{ ok: true } | { ok: false; error: string }>;
+    /** The sites of the machine a channel reaches, for the browser's workstation picker (Tynn #1078). */
+    browserSites(channel: string, hosts: readonly string[], notice: string | null): void;
     /** The session went: every channel still open is closed, with this reason. */
     lost(reason: string): void;
 }
@@ -87,6 +89,7 @@ export function deviceChannels(ports: DeviceChannelsPorts): DeviceChannels {
         onOpenStep: (l) => { steps.add(l); return () => { steps.delete(l); }; },
         openBrowser: (channel, address, hosts, view) => ports.call('deviceLink.openBrowser', channel, address, [...hosts], view)
             .then((r) => r as { ok: true } | { ok: false; error: string }, (e: unknown) => ({ ok: false as const, error: reasonOf(e) })),
+        browserSites: (channel, hosts, notice) => { void ports.call('deviceLink.browserSites', channel, [...hosts], { notice }).catch(() => {}); },
         lost: (reason) => { for (const channel of [...open]) closed(channel, reason); },
     };
 }

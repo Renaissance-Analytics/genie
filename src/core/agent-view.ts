@@ -137,7 +137,7 @@ export function statePill(session: LiveSession | null, now: () => number, ctx: P
     }
 
     // COMING UP (q_04ce323c: start on first message, and the person sees it start): no turn, no timer, no Stop.
-    if (session.running && session.starting === true && session.turnState !== 'working') return { word: 'Starting', elapsed: null, tone: 'muted' };
+    if ((session.running || session.account?.restarting === true) && session.starting === true && session.turnState !== 'working') return { word: 'Starting', elapsed: null, tone: 'muted' };
     const running = session.running && session.turnState === 'working';
     // WAITING ON THE CLAUDE DESIGN LOGIN (#1081): once its turn is over; a turn still running reads as running.
     if (!running && session.designLogin) return { word: 'Claude Design login needed', elapsed: null, tone: 'warn' };
@@ -198,7 +198,7 @@ export interface HeaderActions {
     retryAccount: boolean;
     /** A tool was refused for want of `/design-login` (#1081): `Log in to Claude Design` opens it in a window of its own. */
     designLogin: boolean;
-    /** Tynn #1084: still on another account than the active one, until idle: `Restart on <active> now`. */
+    /** Tynn #1084: it stays on another account than the active one: `Restart on <active> now`. One that moves does so by itself (Tynn #1248). */
     moveNow: boolean;
     /** A declared agent with no live session (stopped, its run ended, never started): `Start` — the same one restart. */
     start: boolean;
@@ -214,14 +214,15 @@ export interface HeaderActions {
 export function headerActions(session: LiveSession | null, fidelity: Fidelity, providerSignedOut = false): HeaderActions {
     const managed = fidelity === 'declared' && session !== null;
     const broken = managed && (session.failure !== null || session.turnState === 'failed');
-    const start = fidelity === 'declared' && !broken && (session === null || !session.running);
+    // Between the two processes of an account move it is not stopped (Tynn #1248): nothing for the person to start.
+    const start = fidelity === 'declared' && !broken && (session === null || (!session.running && session.account?.restarting !== true));
     // One of the two, never both: Restart while it has a session that is up or Broken, Start when it has none.
     const restart = fidelity === 'declared' && !start;
     const held = managed && session.limit !== undefined && session.limit.state !== 'open';
     const login = (managed && session.signedOut === true) || (start && providerSignedOut);
     const retryAccount = managed && session.accountPaused != null;
     const designLogin = managed && session.designLogin === true;
-    const moveNow = managed && (session.account?.movesTo !== undefined || session.account?.stays !== undefined);
+    const moveNow = managed && session.account?.stays !== undefined;
     return { stop: managed && turnStopOffered(session), restart, openTerminal: broken, resumeLimit: held, login, retryAccount, designLogin, moveNow, start, takeOver: true, chat: true };
 }
 

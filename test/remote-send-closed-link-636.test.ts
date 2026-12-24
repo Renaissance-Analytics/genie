@@ -86,11 +86,12 @@ describe('remote calls own transport-send failures and a closed link (#636)', ()
 
     it('CONTROL: actual successful read and action values pass through unchanged, with no extra request', async () => {
         const w = fixture(); await w.client.ready;
-        const read = w.client.bridge.agentDetail('agent_fixture'); w.reply(0, { ok: true, value: null });
+        // An agent of another machine is read as a window on it (Tynn #1260); no such agent is a window with no detail.
+        const read = w.client.bridge.agentDetail('agent_fixture'); w.reply(0, { ok: true, value: { seq: 1, detail: null, rows: { base: null, keep: 0, append: [] } } });
         await expect(read).resolves.toBeNull();
         const action = w.client.bridge.workspaces.listRepos('workspace_fixture'); const value = { ok: true, repos: [] };
         w.reply(1, { ok: true, value }); await expect(action).resolves.toEqual(value);
-        expect(w.calls.map((call) => call.method)).toEqual(['agentDetail', 'workspaces.listRepos']);
+        expect(w.calls.map((call) => call.method)).toEqual(['agent.watch', 'workspaces.listRepos']);
     });
 
     it('CONTROL: a host permission refusal keeps its own reason and is never retried', async () => {

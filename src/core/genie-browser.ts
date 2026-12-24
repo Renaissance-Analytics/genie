@@ -1,3 +1,5 @@
+import { THIS_COMPUTER } from './browser-machines.js';
+
 /**
  * THE GENIE BROWSER'S RULES (beta.35 item 36; the owner, 2026-10-21: "The Genie 1 browser was damn near perfect … it's
  * its own window"; FTQ q_227d0bb6: Genie sites ONLY). Genie 1's main/testing-browser/chrome.ts, ported as it was — the
@@ -66,9 +68,10 @@ const NOT_WEB = /^(javascript|data|file|about|blob|mailto|chrome|devtools|genie|
  * http, as dev servers serve; any other bare text is https. Then:
  *
  * - a `.gen` name this workstation serves opens here at https (what `normalizeNavUrl` always did); one it does not serve
- *   is refused in the old words;
- * - `localhost` / `127.0.0.1` open here as written (scheme and port kept), unless `loopback` is false: a window onto
- *   another workstation, where this machine's loopback is not that workstation's dev server;
+ *   is refused in the old words. With another workstation chosen (`loopback` false) every `.gen` name is asked for
+ *   there: that machine decides what it opens, and its reason is shown (Tynn #1261);
+ * - `localhost` / `127.0.0.1` open here as written (scheme and port kept), unless `loopback` is false: they are always
+ *   this computer's (Tynn #1078), so with another workstation chosen that is said, never opened;
  * - any other http(s) address is `external`: the person's own browser;
  * - anything that is not a web address is refused, and never handed to the system browser.
  */
@@ -89,8 +92,8 @@ export function browserTarget(input: string, enabledHosts: ReadonlySet<string>, 
     }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return { error: 'Only web addresses open here.' };
     const host = u.hostname.toLowerCase();
-    if (host.endsWith('.gen')) return enabledHosts.has(host) ? { url: `https://${host}${u.pathname}${u.search}${u.hash}` } : { error: `${host} is not an enabled tunnel on this host.` };
-    if (DEV_LOOPBACK_HOSTS.has(host)) return options.loopback === false ? { error: `${host} is this computer, not the workstation this window shows.` } : { url: u.toString() };
+    if (host.endsWith('.gen')) return enabledHosts.has(host) || options.loopback === false ? { url: `https://${host}${u.pathname}${u.search}${u.hash}` } : { error: `${host} is not an enabled tunnel on this host.` };
+    if (DEV_LOOPBACK_HOSTS.has(host)) return options.loopback === false ? { error: `${u.host} is this computer. Choose This computer to open it.` } : { url: u.toString() };
     return { external: u.toString() };
 }
 
@@ -142,6 +145,8 @@ export function isSecureBrowserUrl(url: string): boolean {
 export interface BrowserTab {
     readonly id: string;
     readonly url: string;
+    /** The machine it was opened on, for its life (core/browser-machines.ts). */
+    readonly machine: string;
     readonly title: string | null;
     readonly loading: boolean;
     readonly canGoBack: boolean;
@@ -160,7 +165,7 @@ export const EMPTY_BROWSER: BrowserState = { tabs: [], active: null };
 export type BrowserAction =
     /** A new tab, active, beside the active one (an address typed into +, or a page's `_blank` — Genie 1: a tab). */
     /** `background`: an agent's open (genie#1265) — the tab is made beside the active one, which stays in front. */
-    | { readonly kind: 'open'; readonly id: string; readonly url: string; readonly background?: boolean }
+    | { readonly kind: 'open'; readonly id: string; readonly url: string; readonly machine?: string; readonly background?: boolean }
     | { readonly kind: 'activate'; readonly id: string }
     | { readonly kind: 'close'; readonly id: string }
     /** The welcome page: no tab in front, every tab kept (Tynn #740). */
@@ -168,12 +173,12 @@ export type BrowserAction =
     | { readonly kind: 'loading'; readonly id: string }
     | { readonly kind: 'loaded'; readonly id: string }
     | { readonly kind: 'navigated'; readonly id: string; readonly url: string; readonly title: string | null; readonly canGoBack: boolean; readonly canGoForward: boolean }
-    | { readonly kind: 'failed'; readonly id: string; readonly url: string; readonly description: string };
+    | { readonly kind: 'failed'; readonly id: string; readonly url: string; readonly description: string; /** Why, in words, shown in place of the engine's (Tynn #1261). */ readonly reason?: string };
 
 /** The window's tabs after `action`. An action for a tab that is not there returns `state` itself. */
 export function browserReduce(state: BrowserState, action: BrowserAction): BrowserState {
     if (action.kind === 'open') {
-        const tab: BrowserTab = { id: action.id, url: action.url, title: null, loading: true, canGoBack: false, canGoForward: false, error: null };
+        const tab: BrowserTab = { id: action.id, url: action.url, machine: action.machine ?? THIS_COMPUTER, title: null, loading: true, canGoBack: false, canGoForward: false, error: null };
         const at = state.tabs.findIndex((t) => t.id === state.active);
         const tabs = at < 0 ? [...state.tabs, tab] : [...state.tabs.slice(0, at + 1), tab, ...state.tabs.slice(at + 1)];
         // A background open leaves the person's tab in front; with no tab at all, the new one is the only thing to show.
@@ -199,6 +204,6 @@ export function browserReduce(state: BrowserState, action: BrowserAction): Brows
         case 'navigated':
             return change({ url: action.url, title: action.title, canGoBack: action.canGoBack, canGoForward: action.canGoForward });
         case 'failed':
-            return change({ loading: false, error: `Couldn't load ${action.url} (${action.description}).` });
+            return change({ loading: false, error: action.reason ?? `Couldn't load ${action.url} (${action.description}).` });
     }
 }

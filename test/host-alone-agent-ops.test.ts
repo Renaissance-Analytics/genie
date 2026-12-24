@@ -56,6 +56,7 @@ function engine(state: { probe: Probe | null } = { probe: IDLE }) {
         toolOutput: async (_id: string, callId: string) => { calls.push(`toolOutput ${callId}`); return { ok: true, output: 'the whole output' }; },
         forgetShown: () => { calls.push('forgetShown'); },
         attachment: async (_id: string, attachmentId: string) => { calls.push(`attachment ${attachmentId}`); return { ok: true, mimeType: 'image/png', data: 'iVBORw0K', bytes: 6 }; },
+        olderMessages: async (_id: string, ask: unknown) => { calls.push(`olderMessages ${JSON.stringify(ask)}`); return { ok: true, rows: [], before: null }; },
         emit: (id: string) => { for (const l of subscribers) l(id); },
     };
     return fake as unknown as HostAloneEngine & { emit(id: string): void };
@@ -137,6 +138,7 @@ const CALLS: Record<string, (id: string) => unknown[]> = {
     'agents.diagnose': (id) => [id],
     'agents.toolOutput': (id) => [id, 'call_1'],
     'agents.attachment': (id) => [id, 'att_1'],
+    'agents.olderMessages': (id) => [id, { before: 900 }],
     'agents.typing': (id) => [id, 'hello', 'window-pilot'],
 };
 
@@ -221,6 +223,8 @@ describe('they do what the window\'s do', () => {
         expect(calls).toContain('toolOutput call_9');
         expect(await api.invoke('agents.attachment', [atlas.id, 'att_9'])).toMatchObject({ ok: true, mimeType: 'image/png' });
         expect(calls).toContain('attachment att_9');
+        expect(await api.invoke('agents.olderMessages', [atlas.id, { before: 900 }])).toEqual({ ok: true, rows: [], before: null });
+        expect(calls).toContain('olderMessages {"before":900}');
     });
 
     it('Diagnose reads the agent from genie-host', async () => {

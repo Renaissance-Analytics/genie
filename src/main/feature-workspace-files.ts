@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir as readdirP, readFile as readFileP, rmdir, unlink as unlinkP, writeFile as writeFileP } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { AgentFilesHealth, type AgentFilesStep, type SyncSource } from '../core/agent-files-health.js';
+import type { AgentFilesHealth, AgentFilesStep, SyncSource } from '../core/agent-files-health.js';
 import type { WorkTracking } from '../core/genie-protocol.js';
 import { writeAgentGitignore } from './agent-gitignore.js';
 import { ensureEnvelopeDirty, nodeDirtyFs } from './envelope-dirty.js';
@@ -10,12 +10,12 @@ import { writeAgentProtocol } from './config-sync-targets.js';
 import type { SettingsStore } from './settings-store.js';
 
 /** The same canonical file writers used by composition, guarded by the host's own trust verdict. */
-export function featureWorkspaceFiles(deps: { mayWriteInto(folder: string): Promise<boolean>; settings: Pick<SettingsStore, 'snapshot'>;
+export function featureWorkspaceFiles(deps: { mayWriteInto(folder: string, source: SyncSource): Promise<boolean>; settings: Pick<SettingsStore, 'snapshot'>;
     health: AgentFilesHealth; tools(): readonly { name: string; description: string }[]; tracking(): WorkTracking }) {
     const { mayWriteInto, settings, health: agentFiles } = deps;
     return {
         syncAgentDocs: async (workspacePath: string, source: SyncSource = 'start') => {
-            if (!(await mayWriteInto(workspacePath))) return;
+            if (!(await mayWriteInto(workspacePath, source))) return;
             const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
             const on = settings.snapshot().mcp_sync_agents !== false;
             // One node fs for every step; each write and removal is reported to the health record Settings reads.

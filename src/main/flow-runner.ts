@@ -4,6 +4,8 @@ import { canonicalKind, type NodeOutcome } from '../core/flow-canvas.js';
 import type { FlowRunStepDetail } from '../core/flow-run-review.js';
 import { stepLabel } from '../core/flow-reach.js';
 import type { Resolution } from '../core/inbox.js';
+import type { StreamEvent } from '../core/stream-event.js';
+import { wholeReplies } from '../core/whole-replies.js';
 import { genieExecutors, type FlowPorts, type PromptDelivery, type PromptHooks, type PromptOptions } from './flow-executors.js';
 import { importFlowDocument } from './flow-kinds.js';
 import type { RunControl, RunResult } from './flow-scheduler.js';
@@ -654,9 +656,7 @@ export function agentPrompter(deps: AgentPrompterDeps): FlowPorts['promptAgent']
             said('waiting', `waiting: ${name} stopped before the prompt went; the prompt is kept and goes when ${name} next runs`);
             return '';
         }
-        return deps.sessions
-            .rows(id)
-            .slice(from)
+        return wholeReplies(deps.sessions.rows(id).slice(from) as readonly { readonly event: StreamEvent }[])
             .map((r) => r.event as { kind?: unknown; speaker?: unknown; text?: unknown })
             .filter((e) => e.kind === 'message' && e.speaker === 'agent' && typeof e.text === 'string')
             .map((e) => e.text as string)

@@ -364,11 +364,11 @@ describe('the notice on the phone', () => {
         for (const items of [several().items(), book.items()]) {
             const page = phone(items);
             expect(page.querySelectorAll('[data-approval-option="dismiss"]')).toHaveLength(1);
-            expect(page.querySelectorAll('[data-approval-note]')).toHaveLength(0);
+            expect(page.querySelectorAll('[data-approval-note], [data-approval-note-open]')).toHaveLength(0);
         }
         // CONTROL: an ask whose answer an agent reads still takes one.
         const asked: DeckItem = { ...toasts(book)[0]!, id: 'appr_1', source: 'agent-question', noNote: undefined };
-        expect(phone([asked]).querySelectorAll('[data-approval-note]')).toHaveLength(1);
+        expect(phone([asked]).querySelectorAll('[data-approval-note-open]')).toHaveLength(1);
     });
 });
 

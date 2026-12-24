@@ -23,6 +23,7 @@ const C5 = {
 function rig(projectJson: string | null, options: { mayRead?: boolean } = {}) {
     const calls: string[] = [];
     const fs: SaveFs = {
+        async folderProblem() { return null; }, async makeFolder() {},
         async readText(path) { calls.push(`read ${path}`); return path === '/w/acme/project.json' ? projectJson : null; },
         async writeTextAtomic(path) { calls.push(`write ${path}`); },
     };

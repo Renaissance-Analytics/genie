@@ -234,10 +234,11 @@ try {
     check('T6d', logins().length === signInsAsked, 'still with no sign-in started');
     await shot('06-automatic-switch-happened');
 
-    // T7: the TUI of a Take Over is the active account's too. The stand-in logs each launch with its folder; only a TUI has no arguments.
+    // T7: the TUI of a Take Over is the active account's too. The stand-in logs each launch with its folder; a TUI has none, or only the
+    // settings file Genie starts Claude Code with (Tynn #1253).
     const opened = await page.evaluate(async (id) => window.genieTest.takeOver(id), atlas.id);
     check('T7a', opened?.ok === true, 'Take Over opens', opened);
-    const tui = await maybe('the TUI', async () => calls().find((c) => c.args?.length === 0), 30_000);
+    const tui = await maybe('the TUI', async () => calls().find((c) => c.args?.length === 0 || (c.args?.length === 2 && c.args[0] === '--settings')), 30_000);
     check('T7b', tui?.dir === roomyDir, 'Claude Code runs in Roomy\'s own folder', tui?.dir ?? String(tui && 'the default folder'));
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {

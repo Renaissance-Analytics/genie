@@ -67,7 +67,7 @@ describe('a broken agent CLI on the Toolchain', () => {
         const html = renderToStaticMarkup(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools, checkedAt: 1 } as FeatureData['toolchain'] }} onAction={() => {}} onNavigate={() => {}} />);
         const row = html.slice(html.indexOf('data-tool="claude-code"'), html.indexOf('</li>', html.indexOf('data-tool="claude-code"')));
         expect(row).toContain('data-tone="broken"');
-        expect(row).toContain('Broken');
+        expect(row).toContain('Installed, does not run');
         expect(row).toContain('npm skipped its setup step');
         expect(row).not.toContain('data-action="toolchain-update"');
     });

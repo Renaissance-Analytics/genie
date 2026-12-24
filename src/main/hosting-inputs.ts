@@ -7,7 +7,7 @@ import type { HostingOptions } from './hosting-compose.js';
 import type { PhpCachePorts } from './php-cache.js';
 import { systemRootsPem } from './php-trust-host.js';
 import { managedPhp, nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, refreshManagedIni, resolvePhpCgi, type PhpCaPort, type PhpCgiPorts } from './php-versions.js';
-import { siteAnswers } from './port-probe.js';
+import { phpWorkerAnswers, siteAnswers } from './port-probe.js';
 import { runtimeDir } from './paths.js';
 import { ensurePhpCaBundle, nodeToolchainFs, phpCaBundleNow, phpWorkerEnv, processEnv, toolchainPaths } from './toolchain-ops.js';
 import type { CommandRunner } from './toolchain-prober.js';
@@ -110,6 +110,7 @@ export async function hostHostingOptions(paths: HostMachinePaths, log: (line: st
         // Only genie-host's own hosting can start Docker (Tynn #1156): a test's composition is never given this.
         dockerApp: dockerApp(),
         siteProbe: (port, options) => siteAnswers(port, options),
+        phpWorkerAnswers: (port) => phpWorkerAnswers(port),
         phpWorkerEnv: () => phpWorkerEnv(processEnv),
         phpSystemRoots: () => systemRootsPem(platform, (p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } }, toolchainPaths(toolchainDataDir).bundle),
         resolvePhpCgi: (pin) => resolvePhpCgi(pin, phpCgiBase()),

@@ -59,6 +59,8 @@ function operationFor(deps: HostApiDeps, row: Row, result = row.result) {
     } else deps.activity = { feeds: operation as never, subscribe: () => () => {} };
     return operation;
 }
+/** A share-link guest: of the whole workstation with Control, or with less. */
+type Guest = 'full control' | 'on View' | 'only reads' | 'one workspace';
 function serve(deps: HostApiDeps) {
     const api = buildHostApi(deps), invoke = vi.spyOn(api, 'invoke');
     let accept!: (connection: ServerConnection) => void;
@@ -76,12 +78,14 @@ function serve(deps: HostApiDeps) {
             else pair.client.close();
         } };
     };
-    return { invoke, framePort, connect: async (kind: 'local' | 'owner' | 'guest' = 'local') => {
-        const guest = kind === 'guest';
+    return { invoke, framePort, connect: async (kind: 'local' | 'owner' | Guest = 'local') => {
+        const guest = kind !== 'local' && kind !== 'owner';
         accept(kind === 'local' ? { ...pair.server, preAuth: { kind: 'local', label: 'updates-window', isOwner: true, workspaceId: null, readonly: false } }
-            : guest ? { ...pair.server, preAuth: { kind: 'relay', label: 'guest', isOwner: false, workspaceId: null, readonly: false } } : pair.server);
+            : guest ? { ...pair.server, preAuth: { kind: 'relay', label: 'guest', isOwner: false, workspaceId: kind === 'one workspace' ? 'work' : null, readonly: kind === 'only reads' } } : pair.server);
         const client = connectRemote(pair.client, kind === 'local' ? { kind: 'local' } : guest ? { kind: 'relay' } : { kind: 'pin', code: host.issuePin().code }, 'updates-window');
-        clients.push(client); expect(await client.ready).toEqual({ ok: true }); return client;
+        clients.push(client); expect(await client.ready).toEqual({ ok: true });
+        if (kind === 'on View') host.setMode('guest', 'view');
+        return client;
     } };
 }
 beforeEach(async () => {
@@ -158,16 +162,16 @@ describe('family4 update/activity reads and actions', () => {
     it.each(['updates.state', 'activity'] as const)('%s retains its existing read capability', (method) => {
         expect(capabilityOf(method)).toBe('read');
     });
-    it.each(['updates.check', 'updates.download', 'updates.install'] as const)('%s retains upgrade capability and refuses a non-owner before API invocation', async (method) => {
+    it.each((['updates.check', 'updates.download', 'updates.install'] as const).flatMap((m) => (['on View', 'only reads', 'one workspace'] as const).map((who) => [m, who] as const)))('%s retains upgrade capability and refuses a guest (%s) before API invocation', async (method, who) => {
         expect(capabilityOf(method)).toBe('upgrade');
         const row = rows.find((row) => row.method === method)!, deps = protocolContractDeps(dir), operation = operationFor(deps, row);
-        const source = serve(deps), guest = await source.connect('guest');
+        const source = serve(deps), guest = await source.connect(who);
         await expect(call(guest.bridge, row)).rejects.toThrow();
         expect(source.invoke).not.toHaveBeenCalled(); expect(operation).not.toHaveBeenCalled();
     });
-    it.each(['updates.check', 'updates.download', 'updates.install'])('%s still permits an owner through its existing upgrade gate', async (method) => {
+    it.each(['updates.check', 'updates.download', 'updates.install'].flatMap((m) => (['owner', 'full control'] as const).map((who) => [m, who] as const)))('%s still permits an owner, and a guest with full control, through its existing upgrade gate (%s)', async (method, who) => {
         const row = rows.find((row) => row.method === method)!, deps = protocolContractDeps(dir), operation = operationFor(deps, row);
-        const source = serve(deps), owner = await source.connect('owner');
+        const source = serve(deps), owner = await source.connect(who);
         expect(await call(owner.bridge, row)).toEqual(row.result);
         expect(source.invoke).toHaveBeenCalledExactlyOnceWith(method, [], expect.anything()); expect(operation).toHaveBeenCalledTimes(1);
     });

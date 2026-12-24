@@ -1,3 +1,4 @@
+import { PREPARATION_FAILED } from '../core/claude-start-failure.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
 
 const MESSAGES = {
@@ -13,7 +14,7 @@ const MESSAGES = {
     trustMoved: 'This workspace’s trust changed while the agent was starting, so nothing was started. Start it again.',
     codexUntrusted: 'Codex agents start only in a trusted workspace: Codex reads the folder’s own .codex settings (MCP servers, hooks) and Genie cannot switch them off. Trust this workspace on its page, then start the agent.',
     // A Codex account whose folder changed while its start was prepared (Tynn #1190): asked again just before the spawn.
-    accountFolder: 'This agent’s Codex account no longer shares your conversations, so nothing was started. Switch to another Codex account, then start this agent again.',
+    accountFolder: 'The folder of the Codex account in use no longer leads to the chats on this computer, so nothing was started. Start this agent again.',
 } as const;
 
 /** Only these fixed, main-process failure codes may cross the preparation boundary. */
@@ -26,5 +27,5 @@ export function mcpPreparationMessage(error: unknown): string {
     const supervisor = supervisorFailureWords(error);
     if (supervisor !== null) return `${supervisor}.`;
     return error instanceof McpPreparationError && Object.hasOwn(MESSAGES, error.code) ? MESSAGES[error.code]
-        : 'The agent could not prepare its private MCP connection. Restart to try again.';
+        : PREPARATION_FAILED;
 }

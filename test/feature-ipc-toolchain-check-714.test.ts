@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +8,9 @@ import { composeServices } from './helpers/compose-alone.js';
 import { type ComposedServices } from '../src/main/compose.js';
 import { handleFeatureAction, type FeaturePorts, type FeatureState } from '../src/main/feature-ipc.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
-import type { FeatureAction } from '../src/renderer/features.js';
+import type { FeatureAction, ToolchainSection } from '../src/renderer/features.js';
+import { looksOnOpen } from '../src/renderer/toolchain-view.js';
+import { until } from './helpers/until.js';
 
 /**
  * Tynn #714 in main: `toolchain.checkUpdates` checks the rows ONE AT A TIME (never two probes at once), pushes each row's
@@ -61,7 +64,7 @@ const act = (action: FeatureAction, state: FeatureState = scanned()) => handleFe
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie2-714-'));
     services = await composeServices({ userData: dir, pty, v1Settings: () => null, caddyBin: null, frontDoorPort: 0, roster: () => [] });
-    order = []; inFlight = 0; maxInFlight = 0; pushes = []; updates = []; installs = []; answers = {}; gate = {};
+    order = []; inFlight = 0; maxInFlight = 0; pushes = []; updates = []; installs = []; answers = { rustc: tool('rustc', null, 'not-installed') }; gate = {};
 });
 afterEach(async () => {
     await services.shutdown();
@@ -69,10 +72,29 @@ afterEach(async () => {
 });
 
 describe('#714 — the check, one tool at a time', () => {
-    it('checks each installed tool in the list order, never two at once, and skips what is not installed', async () => {
+    it('checks each installed tool in the list order, never two at once, then looks for what was not installed', async () => {
         await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
-        expect(order).toEqual(['git', 'composer', 'npm']);
+        expect(order).toEqual(['git', 'composer', 'npm', 'rustc']);
         expect(maxInFlight).toBe(1);
+    });
+
+    it('one installed since the last scan is found by the button, with its version; one still not there gets no row', async () => {
+        const still = await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
+        const rowsOf = (snap: typeof still) => (snap.toolchain as unknown as { checkRun: { rows: Record<string, unknown> } }).checkRun.rows;
+        expect(rowsOf(still)['rustc']).toBeUndefined();
+        answers['rustc'] = tool('rustc', '1.90.0', 'up-to-date', '1.90.0');
+        const snap = await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
+        expect((snap.toolchain as unknown as { tools: ToolStatus[] }).tools.find((x) => x.tool === 'rustc')).toMatchObject({ installed: '1.90.0', tone: 'up-to-date' });
+        expect(rowsOf(snap)['rustc']).toEqual({ state: 'up-to-date' });
+    });
+
+    it('one that cannot be looked for stays not installed, and the rest of the check stands', async () => {
+        answers['rustc'] = new Error('no answer');
+        const snap = await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
+        const tc = snap.toolchain as unknown as { checkedAt: number; tools: ToolStatus[]; checkRun: { rows: Record<string, unknown> } };
+        expect(tc.tools.find((x) => x.tool === 'rustc')).toMatchObject({ installed: null, tone: 'not-installed' });
+        expect(Object.keys(tc.checkRun.rows)).toEqual(['git', 'composer', 'npm']);
+        expect(tc.checkedAt).toBe(9_000);
     });
 
     it('pushes the states as they move: all waiting, then each row checking then its answer', async () => {
@@ -108,7 +130,7 @@ describe('#714 — the check, one tool at a time', () => {
         const rows = (snap.toolchain as unknown as { checkRun: { rows: Record<string, { state: string; reason?: string }> } }).checkRun.rows;
         expect(rows['git']).toEqual({ state: 'failed', reason: 'git did not answer within 20 s' });
         expect(rows['composer']!.state).toBe('up-to-date');
-        expect(order).toEqual(['git', 'composer', 'npm']);
+        expect(order).toEqual(['git', 'composer', 'npm', 'rustc']);
     });
 
     it('a tool whose newest version no source could name is FAILED with that said, never "up to date"', async () => {
@@ -120,7 +142,40 @@ describe('#714 — the check, one tool at a time', () => {
     });
 });
 
+describe('the page opens within six hours of a scan', () => {
+    it('only what was not there is looked for, and found; the time of the last check stays', async () => {
+        answers['rustc'] = tool('rustc', '1.90.0', 'up-to-date', '1.90.0');
+        const snap = await act({ kind: 'toolchain.check' } as FeatureAction);
+        expect(order).toEqual(['rustc']);
+        const tc = snap.toolchain as unknown as { checkedAt: number; tools: ToolStatus[] };
+        expect(tc.tools.map((x) => [x.tool, x.installed])).toEqual([['git', '2.56.0'], ['composer', '2.10.2'], ['npm', '11.1.0'], ['rustc', '1.90.0']]);
+        expect(tc.checkedAt).toBe(1);
+    });
+
+    it('the page asks then, and not when everything is there and the scan is new (control)', () => {
+        const tc = (tools: ToolStatus[], checkedAt: number | null): ToolchainSection => ({ tools, checkedAt }) as ToolchainSection;
+        expect(looksOnOpen(tc(known(), 9_000), 9_000)).toBe(true);
+        expect(looksOnOpen(tc(known().slice(0, 3), 9_000), 9_000)).toBe(false);
+        expect(looksOnOpen(tc(known().slice(0, 3), 9_000), 9_000 + 6 * 3_600_000)).toBe(true);
+        expect(looksOnOpen(null, 9_000)).toBe(true);
+        expect(readFileSync('src/renderer/components/FeatureSurfaces.tsx', 'utf8')).toMatch(/!asked\.current && looksOnOpen\(tc, Date\.now\(\)\)/);
+    });
+});
+
 describe('#714 — Stop', () => {
+    it('during the look for what was not there: the rest is not looked for, and nothing says it was all checked', async () => {
+        let release!: () => void;
+        gate['rustc'] = new Promise<void>((resolve) => { release = resolve; });
+        const state = { ...scanned(), toolStatuses: [...known(), tool('go', null, 'not-installed')] };
+        const run = act({ kind: 'toolchain.checkUpdates' } as FeatureAction, state);
+        await until(() => order.includes('rustc'));
+        await act({ kind: 'toolchain.stopCheck' } as FeatureAction);
+        release();
+        const tc = (await run).toolchain as unknown as { checkedAt: number };
+        expect(order).toEqual(['git', 'composer', 'npm', 'rustc']);
+        expect(tc.checkedAt).toBe(1);
+    });
+
     it('stops after the tool in flight: the rest are not probed, the run is over, the last-checked time is NOT stamped', async () => {
         let release!: () => void;
         gate['composer'] = new Promise<void>((resolve) => { release = resolve; });

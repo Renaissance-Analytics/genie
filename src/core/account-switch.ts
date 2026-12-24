@@ -83,23 +83,21 @@ export function accountSwitchNote(label: string, headroom: Headroom | null, nowM
 }
 
 /**
- * WHY AN AGENT STAYS ON ITS OLD ACCOUNT (Tynn #1084), in plain words: its conversation cannot be opened on the new account (it is
- * not in that account's history), or Genie could not tell. Said on its header, its chat line and the panel, never "moves at next
- * idle", which would never come true.
+ * WHY AN AGENT DOES NOT MOVE BY ITSELF (Tynn #1084), in plain words: Genie could not look for its chat, or the new
+ * account's folder could not be joined to the machine's chats. Never because of which account a chat was made on, or because the chat is gone (Tynn #1244).
+ * Said on its header, its chat line and the panel, never "moves at next idle", which would never come true.
  */
-export function staysWhy(store: 'absent' | 'indeterminate' | 'folder', to: string): string {
-    // Its folder does not lead to the conversations every account of the provider shares, and could not be made to (Tynn #1190).
-    if (store === 'folder') return `${to} can't open the shared conversations`;
-    return store === 'absent' ? `its conversation can't be opened on ${to}` : `Genie could not tell whether ${to} can open its conversation`;
+export function staysWhy(store: 'indeterminate' | 'folder', to: string): string {
+    if (store === 'folder') return `the folder of ${to} does not lead to the chats on this computer`;
+    return 'Genie could not look for its chat on this computer';
 }
 
 /**
- * WHAT AN AGENT IS TOLD ON A SWITCH (Tynn #1084). One that moves now hears the switch and the new account's room. One still in
- * the old account's folder (busy: it moves at its next clean idle) is told exactly that: it is still running on the old
- * account until its current work is idle, then continues on the new one. "Account switched" to an agent that had not switched
- * is what the owner's coordinator was told on beta.66.1.
+ * WHAT AN AGENT IS TOLD ON A SWITCH (Tynn #1084, #1248). One on the new account hears the switch and its room. One still in the old
+ * account's folder is told exactly that, and when it moves: "Account switched" to an agent that had not switched is what the
+ * owner's coordinator was told on beta.66.1. It reads this only if it opens a turn before it has moved.
  */
 export function switchNoteFor(input: { readonly to: string; readonly from: string; readonly movesLater: boolean; readonly headroom: Headroom | null; readonly nowMs: number }): string {
     if (!input.movesLater) return accountSwitchNote(input.to, input.headroom, input.nowMs);
-    return `The active account is ${input.to} now, but you are still running on ${input.from} until your current work is idle; then you continue on ${input.to}, on this same conversation. Rate-limit readings until then are ${input.from}'s.`;
+    return `The active account is ${input.to} now, but you are still running on ${input.from}. Genie moves you at the end of the step you are in; then you continue on ${input.to}, on this same conversation. Rate-limit readings until then are ${input.from}'s.`;
 }

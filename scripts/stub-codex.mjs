@@ -105,6 +105,22 @@ function planScript() {
     } catch { return null; }
 }
 /**
+ * COMMAND MODE (scripts/council-notices-cdp.mjs --cards, Tynn #1255): while `<tmpdir>/genie-stub-codex-command` holds
+ * `{ owner, command }` with a live owner pid, the next turn asks for approval of exactly that command. The file is taken
+ * away by the turn that reads it, so one agent asks, once. Without the file nothing below changes.
+ */
+function commandScript() {
+    const marker = join(tmpdir(), 'genie-stub-codex-command');
+    if (!existsSync(marker)) return null;
+    try {
+        const script = JSON.parse(readFileSync(marker, 'utf8'));
+        process.kill(script.owner, 0);
+        if (typeof script.command !== 'string') return null;
+        rmSync(marker);
+        return script.command;
+    } catch { return null; }
+}
+/**
  * REPLY MODE (scripts/chat-long-lines-cdp.mjs, Tynn #784): while `<tmpdir>/genie-stub-codex-reply` holds `{ owner, text }`
  * with a live owner pid, a turn answers with exactly that text, one whole agent message, and ends. Read at each turn.
  * Without the file nothing below changes.
@@ -148,6 +164,10 @@ async function reportPlanToGenie(steps) {
  * blocks, so the agent is idle, waiting for its mail. Asked once per marker (the marker's `asked` file records it), so a
  * restarted run does not ask again. What Genie answered goes to `<tmpdir>/genie-stub-codex-ask.result`. Without the file
  * nothing below changes.
+ *
+ * After it asked, whatever a row writes to `<marker>.then` is called too, at any moment, turn or no turn: ForceTheQuestion with
+ * those arguments (ask, update or cancel; scripts/question-draft-kept-cdp.mjs, Tynn #1250). `quiet: true` in the marker ends
+ * every later turn at once, so the mail that wakes the agent leaves no approval on the Dashboard.
  */
 function askScript() {
     const marker = join(tmpdir(), 'genie-stub-codex-ask');
@@ -157,6 +177,24 @@ function askScript() {
         process.kill(script.owner, 0);
         return Array.isArray(script.questions) ? script : null;
     } catch { return null; }
+}
+/** Each `<marker>.then`, taken once and called, in order. */
+function followCalls(marker, run) {
+    let id = 3;
+    let busy = false;
+    setInterval(() => {
+        if (busy || !existsSync(`${marker}.then`)) return;
+        busy = true;
+        let args = null;
+        try { args = JSON.parse(readFileSync(`${marker}.then`, 'utf8')); rmSync(`${marker}.then`, { force: true }); } catch { busy = false; return; }
+        void run(id++, args).catch((error) => { appendFileSync(`${marker}.result`, `ForceTheQuestion call failed: ${String(error)}\n`); }).finally(() => { busy = false; });
+    }, 50).unref();
+}
+/** The marker asked for quiet: a turn after the ask ends at once. */
+function quietAfterAsk() {
+    const marker = join(tmpdir(), 'genie-stub-codex-ask');
+    if (!existsSync(`${marker}.asked`)) return false;
+    try { return JSON.parse(readFileSync(marker, 'utf8')).quiet === true; } catch { return false; }
 }
 async function askGenie(questions) {
     const marker = join(tmpdir(), 'genie-stub-codex-ask');
@@ -172,6 +210,7 @@ async function askGenie(questions) {
     try {
         say(await call(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'stub-codex', version: '0.0.0' } }));
         say(await call(2, 'tools/call', { name: 'ForceTheQuestion', arguments: { questions } }));
+        followCalls(marker, async (id, args) => { say(await call(id, 'tools/call', { name: 'ForceTheQuestion', arguments: args })); });
     } catch (error) { say(`ForceTheQuestion call failed: ${String(error)}`); }
 }
 /**
@@ -198,6 +237,8 @@ const THREAD_ID = TICKER ? `stub_thread_${process.pid}` : 'stub_thread_0001';
  */
 let threadId = THREAD_ID;
 const TURN_ID = 'stub_turn_0001';
+/** Turns ended by `quiet`: each has an id of its own, as a real Codex's do. prism-acp ends a turn's id once, so a second under the first's never ended. */
+let quietTurns = 0;
 
 let nextId = 1000;
 
@@ -276,7 +317,7 @@ function streamReply() {
 /** The approval we park, once, on the first turn. */
 let askedOnce = false;
 
-function askForApproval() {
+function askForApproval(command = 'php artisan migrate --force') {
     const id = nextId++;
     note(`asking for approval (request ${id})`);
     send({
@@ -288,7 +329,7 @@ function askForApproval() {
         params: {
             threadId,
             itemId: 'stub_call_0001',
-            command: 'php artisan migrate --force',
+            command,
             cwd: process.cwd(),
             /**
              * **The decisions the server is willing to accept**, and the stub was silently
@@ -408,7 +449,15 @@ function handle(frame) {
             return;
 
         case 'turn/start': {
-            respond(id, { turn: { id: TURN_ID } });
+            const command = commandScript();
+            const quiet = command === null && !existsSync(RECORD_SERVERS) && askScript() === null && quietAfterAsk();
+            const turnId = quiet ? `stub_turn_quiet_${++quietTurns}` : TURN_ID;
+            respond(id, { turn: { id: turnId } });
+
+            if (command !== null) {
+                setTimeout(() => askForApproval(command), 50);
+                return;
+            }
 
             if (existsSync(RECORD_SERVERS)) {
                 send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
@@ -421,6 +470,11 @@ function handle(frame) {
                 void askGenie(asking.questions).finally(() => {
                     send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
                 });
+                return;
+            }
+
+            if (quiet) {
+                send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [], error: null } } });
                 return;
             }
 

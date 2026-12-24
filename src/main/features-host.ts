@@ -3,6 +3,7 @@ import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
 import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
+import { hasFullControl } from '../core/full-control.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
 import type { AttentionStore } from './attention-store.js';
@@ -24,10 +25,11 @@ import type { HostingApi } from './hosting-host.js';
 import type { ProcessBookApi } from './processes-host.js';
 import type { ProcessScheduler } from './process-scheduler.js';
 import type { SupervisorApi } from './process-supervisor.js';
-import { applyHostingFeatureAction, hostingFeatureSnapshot, type HostingFeaturePorts, type HostingFeatureServices } from './feature-hosting.js';
+import type { DefaultLang } from '../core/toolchain-defaults.js';
+import { applyHostingFeatureAction, hostingFeatureSnapshot, sitePins, type HostingFeaturePorts, type HostingFeatureServices } from './feature-hosting.js';
 import { trustSteps } from './hosting-trust.js';
 import { applyMachineFeatureAction, machineFeatureSnapshot, type MachineFeaturePorts, type MachineFeatureServices } from './feature-machine.js';
-import { applyToolchainCoreFeatureAction, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
+import { applyToolchainCoreFeatureAction, readLanguages, rowsOfLang, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
 import type { Elevate } from '../core/elevation.js';
 import { PersonMail, type PersonMailPort } from './feature-mail.js';
 
@@ -153,8 +155,8 @@ export class HostFeatures {
     #toolFacts: Pick<FeatureState, 'toolStatuses' | 'toolchainCheckedAt'> = { toolStatuses: null };
     /** Who hears each new reading of the host's tools (genie-host's activity recorder: a tool under its security floor, Tynn #1139). */
     readonly #toolListeners = new Set<(tools: NonNullable<FeatureState['toolStatuses']>) => void>();
-    /** Tynn #1066: the newest PHP list, shared by every caller (a background security install changes it for all of them). */
-    #sharedPhp: FeatureState['toolchainPhp'] = null;
+    /** The newest list of each language, its default and why an older patch is kept, shared by every caller (Tynn #1066, #1237): an update in the background, or in another window, changes them for all. */
+    #shared: SharedToolchain = {};
     #progressProbe: Promise<void> | null = null;
     #seq = 0;
     #closed = false;
@@ -290,7 +292,7 @@ export class HostFeatures {
         } } : {}) };
         const deck = this.ports.deck;
         try {
-            const handled = await this.#applyMail(action, next) || await applyPersonalFeatureAction(this.#services, action, state, next,
+            const handled = await this.#applyMail(action, next, context) || await applyPersonalFeatureAction(this.#services, action, state, next,
                 { remoteAccess: { apply: () => this.ports.applyRemote() }, ...(ui?.openFlowEditor ? { openFlowEditor: route => ui.openFlowEditor!(route) } : {}) },
                 featureOriginOf(context, caller.picks))
                 || (this.#hosting ? await applyHostingFeatureAction(this.#hosting, action, state, next,
@@ -300,7 +302,7 @@ export class HostFeatures {
                 || (this.#machine ? await applyMachineFeatureAction(this.#machine, action, state, next, effects) : false)
                 || (this.#hosting ? await applyToolchainCoreFeatureAction(this.#hosting, action, state, next, effects, this.#repairingCli, this.#checkControl) : false)
                 // "Open <name> in your browser" ends in the person's normal browser, from the window they clicked in (Tynn #743).
-                || (deck ? await applyDeckFeatureAction({ ...deck, ...(context.isOwner && !context.readonly ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
+                || (deck ? await applyDeckFeatureAction({ ...deck, ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
                 || await applyFeatureControlAction({ ...(this.#machine ? { pairing: this.#machine.pairing } : {}), routes: () => this.#hosting?.routes() ?? [] }, action, next,
                     { ...effects, ...this.ports.system, ...(ui?.rendererNotice ? { rendererNotice: ui.rendererNotice } : {}),
                         ...(ui?.browser ? { browser: ui.browser } : {}),
@@ -323,8 +325,8 @@ export class HostFeatures {
             this.#toolsRead(next.toolStatuses);
             this.#changed();
         }
-        // A caller's own PHP list, just read, is the newest one: every caller sees it from here (Tynn #1066).
-        if (action.kind.startsWith('toolchain.') && next.toolchainPhp && next.toolchainPhp !== state.toolchainPhp) this.#sharedPhp = next.toolchainPhp;
+        // A caller's own lists, just read, are the newest ones: every caller sees them from here (Tynn #1066, #1237).
+        if (action.kind.startsWith('toolchain.')) this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => next[k] && next[k] !== state[k]).map((k) => [k, next[k]])) };
         const answer = await this.#snapshot(next, context);
         this.#check(context);
         // These are replies to the action that requested them, never the next read or a broadcast.
@@ -338,10 +340,15 @@ export class HostFeatures {
     }
 
     /** THE SIDEBAR INBOX (Tynn #1135): Genie Mail's list and one message, answered to the action that asked. */
-    async #applyMail(action: FeatureAction, next: FeatureState): Promise<boolean> {
-        if (action.kind !== 'mail.list' && action.kind !== 'mail.read') return false;
+    async #applyMail(action: FeatureAction, next: FeatureState, context: CallContext): Promise<boolean> {
+        if (action.kind !== 'mail.list' && action.kind !== 'mail.read' && action.kind !== 'mail.setUp') return false;
         if (!this.#mail) throw new Error('this Genie has no Genie Mail (doctor mode runs none); nothing was read');
-        if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined);
+        // Making and starting an engine on this machine takes full control of it; anyone else is answered with how it stands (Tynn #1242).
+        const setUp = hasFullControl(context);
+        if (action.kind === 'mail.setUp') {
+            if (!setUp) throw new Error('only someone with full control of this machine sets Genie Mail up');
+            await this.#mail.setUp();
+        } else if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp });
         else next.mailMessage = await this.#mail.read(action.id);
         return true;
     }
@@ -438,24 +445,41 @@ export class HostFeatures {
     }
 
     setToolchainPhp(view: NonNullable<FeatureState['toolchainPhp']>): void {
-        this.#sharedPhp = view;
+        this.#shared = { ...this.#shared, toolchainPhp: view };
         this.#changed();
-        void this.#reprobePhp();
+        void this.#reprobe(['php']);
     }
+
+    /** These languages changed in the background (Tynn #1237: older patches taken away): read again, for every caller. */
+    async refreshToolchain(langs: readonly DefaultLang[]): Promise<void> {
+        const tc = this.ports.machine?.effects.toolchain;
+        if (!tc || langs.length === 0) return;
+        const read: FeatureState = { toolStatuses: null, knowledgeQuery: '' };
+        await readLanguages(read, tc, langs, this.#hosting ? sitePins(this.#hosting) : []);
+        if (this.#closed) return;
+        this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => read[k]).map((k) => [k, read[k]])) };
+        this.#changed();
+        await this.#reprobe(langs.flatMap(rowsOfLang));
+    }
+
+    /** A tool came on this machine outside the Toolchain (an agent's start found its CLI): its row is read again. */
+    toolFound(tool: string): void { void this.#reprobe([tool]); }
 
     /**
      * Tynn #1130: …and the PHP ROW is read again. A background patch moves the default (8.4.28 → 8.4.29), and the row kept
      * the last full scan: the launcher's Updates read "PHP 8.4.28" with 8.4.29 installed.
      */
-    async #reprobePhp(): Promise<void> {
+    async #reprobe(tools: readonly string[]): Promise<void> {
         const tc = this.ports.machine?.effects.toolchain;
-        if (!tc?.probeTool || !this.#toolFacts.toolStatuses?.some((t) => t.tool === 'php')) return;
-        let fresh: Awaited<ReturnType<NonNullable<typeof tc.probeTool>>>;
-        try { fresh = await tc.probeTool('php'); } catch { return; }
-        const now = this.#toolFacts.toolStatuses;
-        if (this.#closed || !now) return;
-        this.#toolFacts = { ...this.#toolFacts, toolStatuses: now.map((t) => (t.tool === 'php' ? fresh : t)) };
-        this.#changed();
+        for (const tool of tools) {
+            if (!tc?.probeTool || !this.#toolFacts.toolStatuses?.some((t) => t.tool === tool)) continue;
+            let fresh: Awaited<ReturnType<NonNullable<typeof tc.probeTool>>>;
+            try { fresh = await tc.probeTool(tool); } catch { continue; }
+            const now = this.#toolFacts.toolStatuses;
+            if (this.#closed || !now) return;
+            this.#toolFacts = { ...this.#toolFacts, toolStatuses: now.map((t) => (t.tool === tool ? fresh : t)) };
+            this.#changed();
+        }
     }
 
     #changed(): void { if (!this.#closed && this.#listeners.size > 0) this.#push.request(); }
@@ -486,7 +510,7 @@ export class HostFeatures {
             }).finally(() => { this.#progressProbe = null; });
             await this.#progressProbe;
         }
-        const toolchain = toolchainSection({ ...withSharedToolchainPhp(state, this.#sharedPhp), toolchainBusy: [...this.#busy.values()].at(-1) ?? state.toolchainBusy ?? null, toolStatuses: this.#toolFacts.toolStatuses ?? state.toolStatuses,
+        const toolchain = toolchainSection({ ...withSharedToolchain(state, this.#shared), toolchainBusy: [...this.#busy.values()].at(-1) ?? state.toolchainBusy ?? null, toolStatuses: this.#toolFacts.toolStatuses ?? state.toolStatuses,
             toolchainCheckedAt: this.#toolFacts.toolchainCheckedAt ?? state.toolchainCheckedAt ?? null,
             toolchainUpdating: [...this.#work.values()].at(-1) ?? null,
             toolchainCheckRun: [...this.#checkRuns.values()].at(-1) ?? state.toolchainCheckRun ?? null });
@@ -505,7 +529,10 @@ function needsPresentation(action: FeatureAction): boolean {
         || ((action.kind === 'deck.answer' || action.kind === 'deck.answerForm') && typeof action.item?.id === 'string' && action.item.id.startsWith(MAIN_ERROR_DECK_PREFIX));
 }
 
-/** A caller's state with the host's newest PHP list in place of its own, when the host has one (Tynn #1066). */
-export function withSharedToolchainPhp<S extends Pick<FeatureState, 'toolchainPhp'>>(state: S, shared: FeatureState['toolchainPhp']): S {
-    return shared ? { ...state, toolchainPhp: shared } : state;
+const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept'] as const;
+export type SharedToolchain = Partial<Pick<FeatureState, (typeof SHARED_TOOLCHAIN)[number]>>;
+
+/** A caller's state with the host's newest lists in place of its own, for each the host has one of (Tynn #1066, #1237). */
+export function withSharedToolchain<S extends SharedToolchain>(state: S, shared: SharedToolchain): S {
+    return { ...state, ...Object.fromEntries(Object.entries(shared).filter(([, view]) => view)) };
 }

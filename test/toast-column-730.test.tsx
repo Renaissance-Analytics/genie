@@ -10,7 +10,7 @@ import type { AlertToast } from '../src/renderer/components/AlertToasts.js';
 /**
  * ONE BOTTOM-LEFT COLUMN FOR EVERY TOAST (Tynn #730): the approval stack and Genie's own alert toasts (genie#1211) share a
  * single column, placed once in the page column before the chat dock - so the two kinds never overlap and neither can reach
- * the chat's composer. Both follow the same rule: three drawn, the rest "+N more". Names are RFC 2606 fixtures.
+ * the chat's composer. Alerts draw three and the rest "+N more"; approvals draw one (Tynn #1255). Names are RFC 2606 fixtures.
  */
 const AGENT = 'agent_' + 'k'.repeat(32);
 const approval = (n: number): DeckItem => ({
@@ -65,7 +65,7 @@ describe('approvals and alerts share one column', () => {
         }
         // COUNTED: every toast card is a plain block in the flow of its stack.
         const cards = html.match(/<div[^>]*data-(approval-toast|alert-toast)="[^"]+"[^>]*>/g) ?? [];
-        expect(cards).toHaveLength(4);
+        expect(cards).toHaveLength(3); // one approval, two alerts
         for (const card of cards) expect(card).not.toMatch(/\b(fixed|absolute)\b/);
     });
 
@@ -80,20 +80,28 @@ describe('approvals and alerts share one column', () => {
         // Never wider than the page column less its margins, so it cannot spill under the dock.
         expect(html.match(/<div[^>]*data-toast-column=""[^>]*>/)![0]).toMatch(/max-w-\[calc\(100%-2rem\)\]/);
     });
+
+    // The owner's own case (Tynn #1250): the last question's Answer, and the note being typed in, lay under "Asks: Cache".
+    it('the Dashboard scrolls clear of them: their height is left below its last row, and what is typed in comes to above them', () => {
+        const html = render(2, 2);
+        expect(html).toContain('data-dashboard-filter='); // CONTROL: the board itself, not its loading or first-run page
+        expect(html.match(/<div[^>]*data-surface="dashboard"[^>]*>/)![0]).toContain('pb-[var(--toast-clear,0px)]');
+        expect(html.match(/<main[^>]*>/)![0]).toContain('scroll-pb-[var(--toast-clear,0px)]');
+    });
 });
 
 describe('the same "+N more" rule for both', () => {
-    it('five approvals: three and "+2 more"; five alerts: three and "+2 more" - each counted on its own', () => {
+    it('five approvals: one and "+4 more"; five alerts: three and "+2 more" - each counted on its own', () => {
         const html = render(5, 5);
-        expect(count(html, /data-approval-toast="appr_/g)).toBe(3);
-        expect(html).toMatch(/data-toast-more="2"/);
+        expect(count(html, /data-approval-toast="appr_/g)).toBe(1);
+        expect(html).toMatch(/data-toast-more="4"/);
         expect(count(html, /data-alert-toast="alert_/g)).toBe(3);
         expect(html).toMatch(/data-alert-more="2"[^>]*>(<[^>]*>)*\+2 more</);
     });
 
-    it('CONTROL: three of each fit - no "+N more" anywhere', () => {
-        const html = render(3, 3);
-        expect(count(html, /data-approval-toast="appr_/g)).toBe(3);
+    it('CONTROL: one approval and three alerts fit - no "+N more" anywhere', () => {
+        const html = render(1, 3);
+        expect(count(html, /data-approval-toast="appr_/g)).toBe(1);
         expect(count(html, /data-alert-toast="alert_/g)).toBe(3);
         expect(html).not.toContain('data-toast-more');
         expect(html).not.toContain('data-alert-more');
