@@ -106,6 +106,7 @@ import { NewAgentModal } from './components/NewAgentModal.js';
 import { OffersDialog } from './components/OffersDialog.js';
 import { SaveToRepoDialog } from './components/SaveToRepoDialog.js';
 import { importedAgentsOffer, type ImportedAgent } from '../core/agent-adoption.js';
+import type { WiderSettings } from '../core/shared-agent-settings.js';
 import { pickerStart } from '../core/add-workspace.js';
 import { PluginEditorsContext } from './plugin-editors-context.js';
 import { PanelHostContext } from './components/PluginPane.js';
@@ -1823,12 +1824,12 @@ function DesktopApp({ bridge }: AppProps) {
                             busy: roster.busy,
                             notice: roster.notice,
                             error: roster.error,
-                            onReattach: (name: string) => {
+                            onReattach: (name: string, accepted?: WiderSettings) => {
                                 setRoster((s) => (s ? { ...s, busy: name, notice: null, error: null } : s));
-                                void resolvedBridge.workspaces.adoptAgent!(workspaceId, name)
+                                void resolvedBridge.workspaces.adoptAgent!(workspaceId, name, accepted)
                                     .then(
                                         // Name what happened and what it did NOT do.
-                                        (r) => setRoster((s) => (s && s.workspaceId === workspaceId ? (r.ok ? { ...s, notice: `${name} is registered. Its .agents/${name}/AGENT.md was read, not rewritten.` } : { ...s, error: r.reason }) : s)),
+                                        (r) => setRoster((s) => (s && s.workspaceId === workspaceId ? (r.ok ? { ...s, notice: `${name} is registered. Its .agents/${name}/AGENT.md was read, not rewritten.`, error: r.note ?? null } : { ...s, error: r.reason }) : s)),
                                         (e: unknown) => setRoster((s) => (s && s.workspaceId === workspaceId ? { ...s, error: e instanceof Error ? e.message : String(e) } : s)),
                                     )
                                     .finally(() => { setRoster((s) => (s ? { ...s, busy: null } : s)); readRoster(resolvedBridge, workspaceId); });
@@ -2910,7 +2911,7 @@ function DesktopApp({ bridge }: AppProps) {
         {resolvedBridge?.workspaces.adoptAgent ? (
             <ImportedAgentsModal
                 shown={cameWith ? { workspaceId: cameWith.workspaceId, name: workspaceLabel(snapshot.workspaces, cameWith.workspaceId), path: snapshot.workspaces?.find((w) => w.id === cameWith.workspaceId)?.path ?? null, agents: cameWith.agents } : null}
-                api={{ adopt: (workspaceId, name) => resolvedBridge.workspaces.adoptAgent!(workspaceId, name) }}
+                api={{ adopt: (workspaceId, name, accepted) => resolvedBridge.workspaces.adoptAgent!(workspaceId, name, accepted) }}
                 onClose={() => setCameWith(null)}
             />
         ) : null}
