@@ -1,5 +1,5 @@
 import type { EngineChoice, ServiceInstance } from '../../core/services.js';
-import { mailpitInboxUrl } from '../../core/mailpit-name.js';
+import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import type { SiteReach } from '../../core/site-reach.js';
 import type { FeatureAction, FeatureData, HostedSite } from '../features.js';
 
@@ -94,7 +94,8 @@ export function engineName(i: ServiceInstance): string {
 export function serviceActions(i: ServiceInstance, status: string, o: { warning: boolean; logsOpen: boolean }): RowActions {
     const inbox = mailpitInboxUrl(i);
     const primary: RowAction[] = [];
-    if (inbox) primary.push({ id: 'open-inbox', label: 'Open inbox', icon: 'inbox', navigate: 'genie://browser', acts: [{ kind: 'browser.navigate', url: inbox }] });
+    if (opensInInbox(i)) primary.push({ id: 'open-inbox', label: 'Open inbox', icon: 'inbox', navigate: INBOX_PAGE, acts: [] });
+    else if (inbox) primary.push({ id: 'open-inbox', label: 'Open inbox', icon: 'inbox', navigate: 'genie://browser', acts: [{ kind: 'browser.navigate', url: inbox }] });
     primary.push(status === 'running'
         ? { id: 'stop', label: 'Stop', icon: 'square', acts: [{ kind: 'services.stop', serviceId: i.id }] }
         : { id: 'start', label: 'Start', icon: 'play', acts: [{ kind: 'services.start', serviceId: i.id }] });
@@ -116,14 +117,19 @@ export function serviceActions(i: ServiceInstance, status: string, o: { warning:
     return { primary, menu: dangerLast(menu) };
 }
 
+/** What a share link's guest may do with the machine's sites (Tynn #1261): open them, or only see them. */
+export type SiteGuest = 'open' | 'look';
+
 /** `reach` (Tynn #1103): whether the site opens in the person's normal browser; with the front door off its action is disabled. */
-export function siteActions(s: HostedSite, o: { editing: boolean; reach?: SiteReach | null | undefined }): RowActions {
-    if (s.state === 'unservable') return NONE;
+export function siteActions(s: HostedSite, o: { editing: boolean; reach?: SiteReach | null | undefined; guest?: SiteGuest | undefined }): RowActions {
+    if (s.state === 'unservable' || o.guest === 'look') return NONE;
     const id = s.id;
     const up = s.state === 'running' || s.state === 'restarting' || s.state === 'external';
     const starting = s.state === 'starting';
     const down = (s.state === 'failed' || s.state === 'exited') && s.processIds.length > 0;
     const open: RowAction = { id: 'open', label: 'Open', icon: 'external-link', acts: [{ kind: 'hosting.openSite', siteId: id }] };
+    // Everything else is the machine's owner's: a guest is offered no button that can only be refused (Tynn #1261).
+    if (o.guest === 'open') return s.state === 'running' || s.state === 'external' ? { primary: [open], menu: [] } : NONE;
     // Tynn #1103: the person's own browser, beside Open (Genie's browser). It runs the #743 setup when one is due.
     const yours: RowAction = {
         id: 'open-in-your-browser', label: 'Open in your browser', icon: 'globe', acts: [{ kind: 'hosting.openInYourBrowser', siteId: id }],

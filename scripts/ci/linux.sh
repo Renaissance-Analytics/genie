@@ -41,9 +41,9 @@ SETUP="$OUT/setup"
 ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
-    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
-    trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
-    flows zip64 host-plain-node mailpit launcher-unit
+    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices approval-cards councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
+    trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
+    flows zip64 host-plain-node mailpit genie-mail launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
     logon
@@ -57,6 +57,9 @@ ROWS=(
     migrate-single-install
     version-skew
 )
+
+# ROWS ASKED FOR BY NAME ONLY (--only; as windows.ps1's $OptInRows): in the gate they would be as green as php.net is reachable.
+OPT_IN_ROWS=(toolchain-patch)
 
 # TRACKED RED ROWS (Tynn #967). An acceptance row that lands RED ahead of the stories that fix it, with the reasons it
 # may be red for, each with its story. The row prints `TRACK <check> PASS|RED|BLOCKED|FAIL <reason> <what a person
@@ -88,13 +91,13 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-known() { local r; for r in "${ROWS[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
+known() { local r; for r in "${ROWS[@]}" "${OPT_IN_ROWS[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
 selected=()
 if [ -n "$only" ]; then
     IFS=',' read -r -a asked <<<"$only"
     for r in "${asked[@]}"; do known "$r" || { echo "no such row: $r (see --list)" >&2; exit 64; }; done
     # In ci.yml's order, whatever order they were asked in.
-    for r in "${ROWS[@]}"; do for a in "${asked[@]}"; do [ "$r" = "$a" ] && selected+=("$r"); done; done
+    for r in "${ROWS[@]}" "${OPT_IN_ROWS[@]}"; do for a in "${asked[@]}"; do [ "$r" = "$a" ] && selected+=("$r"); done; done
 elif [ -n "$from" ]; then
     known "$from" || { echo "no such row: $from (see --list)" >&2; exit 64; }
     seen=0
@@ -544,6 +547,13 @@ row_ui-lag() { need_app && timeout 420 node scripts/ui-lag-cdp.mjs --budget; }
 row_plan-popover() { need_build && need_display && on_display timeout 420 node scripts/plan-popover-cdp.mjs; }
 # The Dashboard table at 1130 px: twenty stub agents, every name whole, no empty column, no zero count, tooltips where cut (Tynn #769).
 row_dashboard-table() { need_build && need_display && on_display timeout 600 node scripts/dashboard-table-cdp.mjs; }
+# Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go.
+row_toolchain-remove() { need_build && need_display && on_display timeout 1080 node scripts/toolchain-remove-cdp.mjs; }
+# Tynn #1237: a new PHP patch takes the older one's place while its sites are asked ten times a second; one that does not serve goes again.
+row_toolchain-patch() { need_build && need_display && npx tsx scripts/fetch-caddy.ts && on_display timeout 2400 node scripts/toolchain-patch-cdp.mjs; }
+# Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
+row_toolchain-cli-found() { need_build && need_display && on_display timeout 600 node scripts/toolchain-cli-found-cdp.mjs; }
+row_toolchain-offers() { need_build && need_display && on_display timeout 480 node scripts/toolchain-offers-cdp.mjs; }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door, so the pinned Caddy is fetched first (build/runtime/); the script puts it
 # beside Electron and makes :443 bindable, and takes it out again (Tynn #1068).
@@ -555,11 +565,13 @@ row_connect-roles() { need_build && need_display && need_keyring && on_display t
 row_tynn-approvals() { need_build && need_display && need_keyring && on_display timeout 660 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/tynn-approvals-cdp.mjs; }
 # Tynn #511: compliance files git would commit wait on the Deck for a person, with a fake GitHub saying what is public; screenshots.
 row_compliance-write() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-write-cdp.mjs; }
+# Tynn #1255: how much of the page the approval cards take, and that one is gone with its press, with 11 to tell and 20 MB of mail.
+row_approval-cards() { need_build && need_display && need_keyring && COUNCIL_NOTICES_CDP_PORT=9485 on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/council-notices-cdp.mjs --cards; }
 row_council-notices() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/council-notices-cdp.mjs; }
 # Tynn #1200: the Compliance page opened from the rail, one question answered, its count beside the host's; screenshots.
 row_compliance-page() { need_build && need_display && need_keyring && on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-page-cdp.mjs; }
 # The Councils page (Tynn #867): a person makes a council, its agents vote, the person decides, on the desktop and a phone.
-row_councils-page() { need_build && need_display && need_keyring && on_display timeout 840 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs; }
+row_councils-page() { need_build && need_display && need_keyring && on_display timeout 840 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs || return 1; on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs --weights; }
 # Tynn #1108: a window on an older host offers its owner Update host, says its progress and the result; a guest, nothing.
 row_host-update-offer() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/host-update-offer-cdp.mjs; }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
@@ -584,6 +596,8 @@ row_question-visuals() { need_build && need_display && on_display timeout 420 no
 row_question-window-fills() { need_build && need_display && on_display timeout 420 node scripts/question-window-fills-cdp.mjs; }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 row_question-note-images() { need_build && need_display && on_display timeout 420 node scripts/question-note-images-cdp.mjs; }
+# Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
+row_question-draft-kept() { need_build && need_display && on_display timeout 420 node scripts/question-draft-kept-cdp.mjs; }
 # Esc unsends a message still in the send buffer, files and all, in the real chat with a real key press (Tynn #1029).
 row_esc-unsend() { need_build && need_display && on_display timeout 240 node scripts/esc-unsend-cdp.mjs; }
 # Tynn #1084: after a switch the new account's usage is read at once; agents say which account they are really on.
@@ -681,6 +695,14 @@ row_mailpit() {
     case "$docker_state" in DOCKER\ server*) ;; *) blocked="$docker_state"; return 1 ;; esac
     npm run verify:mailpit
 }
+# Tynn #1242: on a machine with only Genie 1's Mailpit, opening the Inbox ends in a working one; Docker stopped has one button.
+# It stops and starts this machine's Docker, and leaves it up; screenshots of each state.
+row_genie-mail() {
+    need_build && need_display && need_keyring || return 1
+    say_docker
+    case "$docker_state" in "DOCKER server"*) ;; *) blocked="$docker_state"; return 1 ;; esac
+    on_display timeout 840 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/genie-mail-cdp.mjs
+}
 
 # IT PACKAGES: ci.yml's Linux leg of `it packages` (on a push there): the pinned Caddy fetched, the AppImage built with
 # electron-builder, and the cookie fuse read from what was packaged. The Windows leg's checks run in windows.ps1.
@@ -762,7 +784,9 @@ row_package-tracks() {
     npx tsx scripts/fetch-caddy.ts || return 1
     local build pub locked=''
     [ -f native/launcher/Cargo.lock ] && locked=--locked
-    build="$(date -u +%Y.%m.%d)-1"
+    # A number no published build of the same day reaches: the launcher asks GitHub, and on the day of a release the published
+    # -4 was newer than this run's -1, so it offered it and refused its signature (gate 1223-192319-242a11).
+    build="$(date -u +%Y.%m.%d)-900"
     pub="$(node scripts/ci/throwaway-manifest-key.mjs "$SETUP")" || return 1
     echo "--- track build $build; the launcher trusts the run's throwaway key $pub"
     ( cd native/launcher && GENIE_TRACK_BUILD="$build" GENIE_MANIFEST_PUBLIC_KEYS="$pub" cargo build $locked --release --bin genie --target-dir target-l3 ) || return 1
@@ -823,7 +847,11 @@ row_launcher-self-update() {
     pub="$(cat "$SETUP/THROWAWAY-manifest-public-key.txt")" || { block "no throwaway public key in $SETUP (see the package-tracks row)"; return 1; }
     echo "--- the second launcher: build $next (this run's packages are $old), trusting the run's throwaway key $pub"
     ( cd native/launcher && GENIE_TRACK_BUILD="$next" GENIE_MANIFEST_PUBLIC_KEYS="$pub" cargo build $locked --release --bin genie --target-dir target-l6 ) || return 1
-    on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/launcher-self-update" LAUNCHER_ROW_KEY_DIR="$SETUP" LAUNCHER_ROW_NEW_LAUNCHER="$PWD/native/launcher/target-l6/release/genie" CDP_PORT=9418 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row launcher-self-update
+    local a=0 b=0
+    on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/launcher-self-update" LAUNCHER_ROW_KEY_DIR="$SETUP" LAUNCHER_ROW_NEW_LAUNCHER="$PWD/native/launcher/target-l6/release/genie" CDP_PORT=9418 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row launcher-self-update || a=1
+    # Update all, one click, with 14 agents: the launcher first, and the new one does the rest (Tynn #1234).
+    on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/launcher-first" LAUNCHER_ROW_KEY_DIR="$SETUP" LAUNCHER_ROW_NEW_LAUNCHER="$PWD/native/launcher/target-l6/release/genie" CDP_PORT=9418 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row launcher-first || b=1
+    return $((a | b))
 }
 # VERSION SKEW (Tynn #1058 L8): the INSTALLED client NEW against the host OLD, then the client OLD against the host NEW,
 # each a real program from its own build folder, a turn streamed both ways in each (scripts/launcher-updates-row.mjs).
@@ -882,10 +910,15 @@ ceiling() {
         accounts-popover) echo 540 ;;
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
+        toolchain-remove) echo 1200 ;;
+        toolchain-patch) echo 2700 ;;
+        toolchain-cli-found) echo 720 ;;
+        toolchain-offers) echo 600 ;;
         dashboard-notices) echo 600 ;;
-        connect-roles|compliance-write|council-notices) echo 540 ;;
+        connect-roles|compliance-write|council-notices|approval-cards) echo 540 ;;
         tynn-approvals) echo 720 ;;
-        councils-page) echo 900 ;;
+        councils-page) echo 1320 ;;
+        genie-mail) echo 900 ;;
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         compliance-page) echo 480 ;;
@@ -893,7 +926,7 @@ ceiling() {
         codex-accounts) echo 540 ;;
         sound-picker|question-maximize) echo 300 ;;
         sound-cues) echo 480 ;;
-        question-visuals|question-window-fills|question-note-images) echo 480 ;;
+        question-visuals|question-window-fills|question-note-images|question-draft-kept) echo 480 ;;
         esc-unsend) echo 300 ;;
         usage-on-switch) echo 540 ;;
         limit-hold) echo 540 ;;
@@ -1110,7 +1143,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices approval-cards councils-page compliance-page genie-mail host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

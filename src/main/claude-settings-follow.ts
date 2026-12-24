@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { renameOverSync } from '../core/atomic-rename.js';
 import { readText } from './claude-account-dirs.js';
 import { unwrapped } from './claude-wrappers.js';
-import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account-settings-follow.js';
+import { mayHoldKey, type FollowFound, type FollowOwn, type FollowPartId } from '../core/account-settings-follow.js';
 
 /**
  * CLAUDE CODE'S SETTINGS, PASSED ON TO AN ACCOUNT'S OWN FOLDER (Tynn #1182). `settings.json` is NEVER linked or copied: it is where
@@ -24,6 +24,10 @@ import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account
  *
  * A PLUGIN'S OWN HOOKS COME WITH IT. `disableAllHooks` is the only switch for them, and in an account's settings it also turns off the
  * project's hooks, Genie's own Stop hook among them (config-sync-targets.ts), so it is not set and the choice says so instead.
+ *
+ * THE PERSON'S OWN HOOKS AND STATUS LINE follow unless they chose otherwise (Tynn #1243), each with what says when and how it runs: a
+ * hook without its condition would run more often than in the main account, so one with a setting Genie does not know stays. Turned off
+ * there (`disableAllHooks`), none is passed on.
  *
  * A DENY OR ASK RULE WITH A KEY IN IT IS NOT PASSED ON, AND NEITHER IS WHAT WOULD RUN IT UNASKED (Tynn #1186). Claude Code reads deny,
  * then ask, then allow, and a deny holds in every mode; without it, an allow rule or a mode that asks nothing would let the denied
@@ -70,32 +74,55 @@ function writeWhole(file: string, text: string | Buffer): void {
     renameOverSync(tmp, file);
 }
 
-/** The hooks that may follow: whole entries, and only those with no sign of a key. */
-function hooksOf(settings: Json): { follow: Json; count: number } {
-    const follow: Json = {};
+const isText = (v: unknown): boolean => typeof v === 'string', isFlag = (v: unknown): boolean => typeof v === 'boolean', isNumber = (v: unknown): boolean => typeof v === 'number';
+/** Every setting a command hook has, and the status line (Claude Code's reference, read 2026-12-23). */
+const HOOK_FIELDS: Readonly<Record<string, (v: unknown) => boolean>> = {
+    type: (v) => v === 'command', command: isText, args: (v) => Array.isArray(v) && v.every(isText), if: isText, timeout: isNumber, statusMessage: isText,
+    async: isFlag, asyncRewake: isFlag, once: isFlag, shell: isText, onFailure: isText,
+};
+const LINE_FIELDS: Readonly<Record<string, (v: unknown) => boolean>> = { type: (v) => v === 'command', command: isText, padding: isNumber, refreshInterval: isNumber, hideVimModeIndicator: isFlag };
+const GROUP_FIELDS: Readonly<Record<string, (v: unknown) => boolean>> = { matcher: isText, hooks: Array.isArray };
+/** Whether Genie knows all of it. Without a setting it does not know, it could run differently on the other account, so it stays. */
+const knownWhole = (value: Json, fields: typeof HOOK_FIELDS): boolean => Object.entries(value).every(([k, v]) => Object.hasOwn(fields, k) && fields[k]!(v));
+/** Why one stays: it may hold a key, or it is of a kind that is not passed on (an HTTP hook, a setting Genie does not know). */
+type Stays = 'keyed' | 'other';
+/** A hook or a status line, or why it stays. */
+function commandOf(h: unknown, fields: typeof HOOK_FIELDS): Json | Stays {
+    if (!isObject(h)) return 'other';
+    const { command, args } = h;
+    // Program and arguments apart are read as the one command they are.
+    const line = typeof command !== 'string' ? '' : args === undefined ? command : [command, ...texts(args)].map((w) => JSON.stringify(w)).join(' ');
+    if (mayHoldKey(line) || mayHoldKey(JSON.stringify(h))) return 'keyed';
+    return h['type'] === 'command' && typeof command === 'string' && knownWhole(h, fields) ? h : 'other';
+}
+
+/** The hooks that may follow, whole, and how many stay for each reason. Turned off (`disableAllHooks`) there are none. */
+function hooksOf(settings: Json): { follow: Json; count: number } & Record<Stays, number> {
+    const follow: Json = {}, stays = { keyed: 0, other: 0 };
     let count = 0;
-    if (!isObject(settings['hooks'])) return { follow, count };
+    if (!isObject(settings['hooks']) || settings['disableAllHooks'] === true) return { follow, count, ...stays };
     for (const [event, groups] of Object.entries(settings['hooks'])) {
         if (!/^[A-Za-z]{1,40}$/.test(event) || !Array.isArray(groups)) continue;
         const kept: unknown[] = [];
         for (const group of groups) {
             if (!isObject(group) || !Array.isArray(group['hooks'])) continue;
             count += group['hooks'].length;
-            // Only commands: an HTTP hook carries headers, and what else there is may carry anything.
-            const hooks = group['hooks'].filter((h) => isObject(h) && h['type'] === 'command' && typeof h['command'] === 'string' && !mayHoldKey(h['command']) && !mayHoldKey(JSON.stringify(h)))
-                .map((h) => { const { type, command, timeout } = h as Json; return { type, command, ...(typeof timeout === 'number' ? { timeout } : {}) }; });
-            if (hooks.length > 0) kept.push({ ...(typeof group['matcher'] === 'string' ? { matcher: group['matcher'] } : {}), hooks });
+            const { hooks: all, ...rest } = group as Json & { hooks: unknown[] };
+            const why: Stays | null = mayHoldKey(JSON.stringify(rest)) ? 'keyed' : knownWhole(group, GROUP_FIELDS) ? null : 'other';
+            const hooks: Json[] = [];
+            for (const h of all) {
+                const one = commandOf(h, HOOK_FIELDS);
+                if (typeof one === 'string') stays[one] += 1; else if (why !== null) stays[why] += 1; else hooks.push(one);
+            }
+            if (hooks.length > 0) kept.push({ ...rest, hooks });
         }
         if (kept.length > 0) follow[event] = kept;
     }
-    return { follow, count };
+    return { follow, count, ...stays };
 }
 
-function statusLineOf(settings: Json): Json | null {
-    const s = settings['statusLine'];
-    if (!isObject(s) || s['type'] !== 'command' || typeof s['command'] !== 'string' || mayHoldKey(s['command'])) return null;
-    return { type: 'command', command: s['command'], ...(typeof s['padding'] === 'number' ? { padding: s['padding'] } : {}) };
-}
+/** The status line, why it stays, or `null`: there is none. Claude Code turns it off with the hooks. */
+const statusLineOf = (settings: Json): Json | Stays | null => (settings['disableAllHooks'] === true || !isObject(settings['statusLine']) ? null : commandOf(settings['statusLine'], LINE_FIELDS));
 
 /** `Bash(curl *)` as its tool and what it says of it. Tools that one rule covers together count as one. */
 function ruleOf(rule: string): { readonly tool: string; readonly says: string | null } {
@@ -170,7 +197,7 @@ export function allowedUnits(settings: Json, parts: readonly FollowPartId[]): Un
         const { follow } = hooksOf(settings);
         if (Object.keys(follow).length > 0) values.set('hooks', follow);
         const line = statusLineOf(settings);
-        if (line) values.set('statusLine', line);
+        if (isObject(line)) values.set('statusLine', line);
     }
     return { values, lists };
 }
@@ -441,9 +468,7 @@ export function findClaudeSettings(main: string): FollowFound {
     const settings = readObject(join(main, 'settings.json')) ?? {};
     const permissions = isObject(settings['permissions']) ? settings['permissions'] : {};
     const rules = (['allow', 'deny', 'ask'] as const).flatMap((k) => texts(permissions[k]));
-    const { count: hooks, follow } = hooksOf(settings);
-    const statusLine = isObject(settings['statusLine']);
-    const following = Object.values(follow).flatMap((groups) => (groups as Array<{ hooks: unknown[] }>).flatMap((g) => g.hooks)).length;
+    const { count: hooks, keyed, other } = hooksOf(settings), line = statusLineOf(settings), statusLine = line !== null;
     return {
         counts: {
             instructions: (lstatSync(join(main, 'CLAUDE.md'), { throwIfNoEntry: false }) ? 1 : 0) + names('rules', (n) => n.endsWith('.md') || isFolder(join(main, 'rules', n))),
@@ -453,6 +478,13 @@ export function findClaudeSettings(main: string): FollowFound {
             hooks: hooks + (statusLine ? 1 : 0),
         },
         hooks, statusLine, ...rulesOf(settings).found,
-        keyedHooks: hooks - following + (statusLine && statusLineOf(settings) === null ? 1 : 0),
+        keyedHooks: keyed + (line === 'keyed' ? 1 : 0), otherHooks: other + (line === 'other' ? 1 : 0), statusLineStays: typeof line === 'string' ? line : null,
     };
+}
+
+/** Of the hooks and status line that would follow to `dir`, those it has its own of instead: neither Genie's nor the same. */
+export function ownInClaudeFolder(main: string, dir: string): FollowOwn {
+    const from = allowedUnits(readObject(join(main, 'settings.json')) ?? {}, ['hooks']).values, own = readObject(join(dir, 'settings.json')) ?? {}, last = noteOf(dir).values;
+    const has = (key: string) => from.has(key) && own[key] !== undefined && !isDeepStrictEqual(own[key], from.get(key)) && !isDeepStrictEqual(own[key], last[key]);
+    return { hooks: has('hooks'), statusLine: has('statusLine') };
 }

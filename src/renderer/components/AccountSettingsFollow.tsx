@@ -6,7 +6,7 @@ import { AccountFailure } from './AccountFailure.js';
 
 /**
  * WHICH SETTINGS FOLLOW A SWITCH (Tynn #1182), one choice for every account of the provider, under its accounts in Settings; and the
- * line in the Accounts popover when something stayed behind. Drawn for any provider whose host says it has the choice.
+ * line in the Accounts popover when a deny or ask rule stayed behind. Drawn for any provider whose host says it has the choice.
  */
 const MODES: ReadonlyArray<{ value: FollowMode; label: string }> = [
     { value: 'same', label: 'Same on every account' },
@@ -40,6 +40,8 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
                 <MultiSwitch size="sm" list={MODES.map((m) => ({ value: m.value, label: m.label }))} value={view.mode} onValueChange={choose} aria-label={`${known.title} when you switch accounts`} />
             </div>
             {view.missing ? <Callout color="amber" icon={<Icon name="info" size="sm" />} data-follow-missing="">{view.missing}</Callout> : null}
+            {view.stayed ? <p data-follow-stayed="" className="text-[var(--fg-3)]">{view.stayed}</p> : null}
+            {view.own ? <p data-follow-own="" className="text-[var(--fg-3)]">{view.own}</p> : null}
             {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
             {view.mode === 'choose' ? (
                 <ul className="flex flex-col divide-y divide-[var(--border-1)]">
@@ -65,7 +67,7 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
     );
 }
 
-/** In the popover, after a switch: what stayed behind, until it is put away or something else stays. */
+/** In the popover, after a switch: the deny and ask rules that stayed behind, until it is put away or others stay (Tynn #1243). */
 export function SettingsLeftBehind({ provider, left, onAct, onChoose }: { provider: string; left: { readonly key: string; readonly words: string }; onAct: (action: AccountsAction) => void; onChoose?: (() => void) | undefined }) {
     return (
         <Callout color="amber" icon={<Icon name="info" size="sm" />} data-settings-left={provider}>

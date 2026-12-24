@@ -78,7 +78,7 @@ describe('P4 IPC inventory', () => {
     });
 
     it('the window capabilities are exactly the window-local operations, and nothing that reaches the host', () => {
-        expect([...WINDOW_CAPABILITIES].sort()).toEqual(['chrome', 'clipboard', 'feature-effect', 'file-dialog', 'gapp-window', 'host-wait', 'os-shell', 'pop-out', 'site-panel', 'stall-report', 'take-over-window', 'trash'].sort());
+        expect([...WINDOW_CAPABILITIES].sort()).toEqual(['chrome', 'clipboard', 'feature-effect', 'file-dialog', 'gapp-window', 'host-wait', 'os-shell', 'pop-out', 'site-panel', 'stall-report', 'take-over-window', 'trash', 'unsent-answer'].sort());
     });
 
     it('CONTROL: a destination nobody knows is not one', () => {

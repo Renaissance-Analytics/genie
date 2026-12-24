@@ -38,6 +38,8 @@ export interface TynnNetworkBridge {
      * workstation's door, for the channel this window owns. `view`: the window's title and place, where the browser opens.
      */
     openBrowser?(channel: string, address: string | null, hosts: readonly string[], view: import('./device-channels.js').BrowserView): Promise<{ ok: true } | { ok: false; error: string }>;
+    /** The sites of the machine a channel reaches, for that browser's workstation picker (Tynn #1078). */
+    browserSites?(channel: string, hosts: readonly string[], notice: string | null): void;
     /** A pasted share link (genie#1278 C1): main classifies it and acts (core/connect-link.ts). */
     openLink?(text: string): Promise<{ ok: boolean; note: string }>;
     send(channel: string, text: string): void;

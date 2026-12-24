@@ -2,6 +2,7 @@ import { renameOver } from '../core/atomic-rename.js';
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 import { insideOrRoot } from './workspace-confine.js';
+import { nodeSaveFolders, type SaveFolders } from './workspace-save-folders.js';
 import { editedSiteEntry, firstStartWords, formatLike, parseTrustBook, readEnvelopeSites, siteEntryFor, siteKeyFor, siteRunFingerprint, withSiteEntry, type ServableSite, type TrustBook } from '../core/envelope-sites.js';
 import type { CreateSiteInput, SiteInfo, SiteManager } from './site-manager.js';
 
@@ -57,8 +58,9 @@ let tmpCounter = 0;
  * a rename over it — atomic on NTFS and POSIX — with the rename retried briefly when Windows refuses it
  * because an indexer or an editor holds the file for a moment (the rule `store.ts` learned in the VM).
  */
-export function nodeEnvelopeFs(): EnvelopeSitesPorts['fs'] {
+export function nodeEnvelopeFs(): EnvelopeSitesPorts['fs'] & SaveFolders {
     return {
+        ...nodeSaveFolders(),
         readText: async (path) => {
             try {
                 return await readFile(path, 'utf8');

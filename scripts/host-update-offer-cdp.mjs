@@ -8,16 +8,16 @@
  * does): STUDIO welcomes this window as its OWNER on an older build (2.0.0-beta.61, the same wire schema), answers
  * `host.version` and `host.update`, and after `host.update` drops every link and comes back on this window's own build,
  * as a host restarting on its update does (nothing answers for 8 s). A PIN pairing mints a token, which the window's host
- * keeps in the row's test keyring; after the update the row types NOTHING, so the window can come back only through it. GUEST welcomes the same way but NOT as its owner. Both are opened the real way
+ * keeps in the row's test keyring; after the update the row types NOTHING, so the window can come back only through it. GUEST welcomes the same way but NOT as its owner, on a link to one workspace; PARTNER on one to the whole workstation. All are opened the real way
  * (window.genie.remoteWindows.open) and paired with a PIN in the window's own form; nothing is written to a keychain.
  *
  * Checks: (1) the owner's window shows the prompt, naming both builds, with Update host; (2) the REMOTE badge has the host's
  * menu, says the host is behind, and the menu offers Update host; (3) Update host asks STUDIO's `host.update` and says the
  * host's words; (4) while STUDIO restarts the window still says where the update stands; (5) once it is back on the new
  * build, the result is said IN the host: connected, the shell drawn, no pairing error, no PIN form, the badge no longer
- * offering the update; (5b) it came back through the saved token, with no second PIN; (6) `host.update` was asked exactly once; (7) CONTROL: a guest's window on an older host shows
- * neither the prompt nor the menu, and never asks `host.update`.
- * Out: 1-prompt.png, 2-host-menu.png, 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, proof.json.
+ * offering the update; (5b) it came back through the saved token, with no second PIN; (6) `host.update` was asked exactly once; (7) CONTROL: the window of a guest of ONE workspace on an older
+ * host shows neither the prompt nor the menu, and never asks `host.update`; (8) with control of the whole workstation it shows both.
+ * Out: 1-prompt.png, 2-host-menu.png, 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, 7-full-control.png, proof.json.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -68,10 +68,10 @@ writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, 
 seedWhatsNewSeen(genieHome);
 
 /**
- * A FAKE HOST: welcomes a PIN hello (as its owner or not), answers `host.version` and `host.update`, and refuses every other
+ * A FAKE HOST: welcomes a PIN hello (as its owner or not, on a link to one workspace or to the whole workstation), answers `host.version` and `host.update`, and refuses every other
  * call in words that are not a version skew. `restart()` drops every link and comes back on `next`.
  */
-function fakeHost(name, isOwner) {
+function fakeHost(name, isOwner, workspaceId = null) {
     const { WebSocketServer } = require('ws');
     const server = createServer();
     const wss = new WebSocketServer({ server });
@@ -93,7 +93,7 @@ function fakeHost(name, isOwner) {
                 if (pin) heard.pinHellos++; else heard.tokenHellos++;
                 // The same wire schema as this window: the host is behind by its BUILD, and everything else works.
                 offer = { schema: frame.schema, minSchema: frame.minSchema, capabilities: frame.capabilities ?? [] };
-                socket.send(JSON.stringify({ kind: 'welcome', connectionId: `c${heard.hellos}`, host: name, isOwner, workspaceId: null, protocol: 2, build: heard.build, track: 'host', ...offer, ...(pin ? { token: MINTED } : {}) }));
+                socket.send(JSON.stringify({ kind: 'welcome', connectionId: `c${heard.hellos}`, host: name, isOwner, workspaceId, protocol: 2, build: heard.build, track: 'host', ...offer, ...(pin ? { token: MINTED } : {}) }));
                 return;
             }
             if (frame.kind !== 'call') return;
@@ -118,9 +118,12 @@ function fakeHost(name, isOwner) {
 }
 const listen = async (server) => { await new Promise((r) => server.listen(0, '127.0.0.1', r)); return server.address().port; };
 const studio = fakeHost('studio', true);
-const guest = fakeHost('guestbox', false);
+const guest = fakeHost('guestbox', false, 'ws_shared');
+// Control of the whole workstation is full control of it (the owner, 2026-12-23), its update too.
+const partner = fakeHost('partnerbox', false);
 const STUDIO_URL = `ws://127.0.0.1:${await listen(studio.server)}/genie`;
 const GUEST_URL = `ws://127.0.0.1:${await listen(guest.server)}/genie`;
+const PARTNER_URL = `ws://127.0.0.1:${await listen(partner.server)}/genie`;
 
 class Cdp {
     #socket; #next = 1; #pending = new Map();
@@ -182,7 +185,7 @@ async function endEverything() {
     } else {
         try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ }
     }
-    for (const f of [studio, guest]) { try { f.server.close(); f.server.closeAllConnections?.(); } catch { /* gone */ } }
+    for (const f of [studio, guest, partner]) { try { f.server.close(); f.server.closeAllConnections?.(); } catch { /* gone */ } }
     try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
     return left;
 }
@@ -359,16 +362,22 @@ try {
     await shot(win, '5-done');
     check('6-host-update-was-asked-exactly-once', studio.heard.updates === 1, { updates: studio.heard.updates, hellos: studio.heard.hellos, calls: studio.heard.calls.filter((m) => m.startsWith('host.')) });
 
-    // (7) CONTROL: a guest on an older host is offered nothing, and asks nothing.
-    await main.evaluate(OPEN_REMOTE, GUEST_URL, 'guestbox');
-    const guestPort = GUEST_URL.split(':')[2].split('/')[0];
-    const gwin = await attach((t) => t.type === 'page' && String(t.url).includes('remote=') && String(t.url).includes(guestPort), 'guestbox\'s window');
-    const gConnected = await pairUntil(gwin, GUEST_URL, 'guestbox', `Boolean(document.querySelector('[data-remote-badge]'))`);
-    await sleep(2_000);
-    const gSeen = await gwin.evaluate((prompt) => JSON.stringify({ prompt: Boolean(document.querySelector(prompt)), menu: Boolean(document.querySelector('[data-action="host-menu"]')), badge: (document.querySelector('[data-remote-badge]')?.textContent ?? '').trim() }), PROMPT);
-    proof.seen.guest = JSON.parse(gSeen);
-    check('7-CONTROL-a-guest-is-offered-nothing-and-asks-nothing', gConnected && !proof.seen.guest.prompt && !proof.seen.guest.menu && guest.heard.updates === 0 && !guest.heard.calls.includes('host.update'), proof.seen.guest);
-    await shot(gwin, '6-guest');
+    // (7) CONTROL: a guest of one workspace on an older host is offered nothing, and asks nothing. (8) One with control of the
+    // whole workstation is offered the update, as its owner is; nothing is asked before they press it.
+    const seenBy = async (url, host, shotName) => {
+        await main.evaluate(OPEN_REMOTE, url, host);
+        const port = url.split(':')[2].split('/')[0];
+        const w = await attach((t) => t.type === 'page' && String(t.url).includes('remote=') && String(t.url).includes(port), `${host}'s window`);
+        const connected = await pairUntil(w, url, host, `Boolean(document.querySelector('[data-remote-badge]'))`);
+        await sleep(2_000);
+        const seen = JSON.parse(await w.evaluate((prompt) => JSON.stringify({ prompt: Boolean(document.querySelector(prompt)), menu: Boolean(document.querySelector('[data-action="host-menu"]')), badge: (document.querySelector('[data-remote-badge]')?.textContent ?? '').trim() }), PROMPT));
+        await shot(w, shotName);
+        return { connected, ...seen };
+    };
+    proof.seen.guest = await seenBy(GUEST_URL, 'guestbox', '6-guest');
+    check('7-CONTROL-a-guest-of-one-workspace-is-offered-nothing-and-asks-nothing', proof.seen.guest.connected && !proof.seen.guest.prompt && !proof.seen.guest.menu && guest.heard.updates === 0 && !guest.heard.calls.includes('host.update'), proof.seen.guest);
+    proof.seen.partner = await seenBy(PARTNER_URL, 'partnerbox', '7-full-control');
+    check('8-control-of-the-whole-workstation-is-offered-the-update-and-nothing-is-asked-yet', proof.seen.partner.connected && proof.seen.partner.prompt && proof.seen.partner.menu && !partner.heard.calls.includes('host.update'), proof.seen.partner);
 } catch (error) {
     check('the-run-threw', false, error instanceof Error ? error.message : String(error));
 }

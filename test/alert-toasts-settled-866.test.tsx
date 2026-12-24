@@ -22,7 +22,7 @@ const deck = (ids: readonly string[] | null, more: Partial<GenieSnapshot> = {}):
 
 let settings: Record<string, boolean> = { notification_sounds: false };
 function Window({ snapshot }: { snapshot: GenieSnapshot }) {
-    const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems);
+    const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, snapshot.agents);
     useAlerts(snapshot, settings, showAlert, undefined);
     return <AlertToasts toasts={alertToasts} onDismiss={dismissAlert} />;
 }
@@ -87,6 +87,43 @@ describe('the notice of what waited goes when it is settled', () => {
         expect([...open].map((b) => b.split(' ').at(-1))).toEqual(['appr_1', 'appr_2']);
         show(deck(['appr_2']));
         expect([...open].map((b) => b.split(' ').at(-1))).toEqual(['appr_2']);
+    });
+});
+
+describe('a Broken notice goes when the agent is no longer broken', () => {
+    const row = (id: string, state: string) => ({ id, name: id, workspaceId: '__genie__', state, reason: state === 'broken' ? `about ${id}` : null, handoff: null }) as unknown as Row;
+    const rows = (atlasState: string, wren = 'idle') => deck([], { agents: [row('atlas', atlasState), row('wren', wren)] });
+
+    it.each(['starting', 'working', 'idle', 'stopped'])('%s: it goes, and another agent’s stays', (state) => {
+        show(rows('idle'));
+        show(rows('broken', 'broken'));
+        expect(said().sort()).toEqual(['atlas', 'wren']);
+        show(rows('broken', 'broken'));
+        expect(said().sort()).toEqual(['atlas', 'wren']);
+        show(rows(state, 'broken'));
+        expect(said()).toEqual(['wren']);
+    });
+
+    it('an agent that is not listed for a moment (the host is out of reach) keeps its notice', () => {
+        show(rows('idle'));
+        show(rows('broken'));
+        show(deck([], { agents: [] }));
+        expect(said()).toEqual(['atlas']);
+    });
+
+    it('with Genie behind another app, the system’s notification is taken back', () => {
+        const open = new Set<string>();
+        vi.stubGlobal('Notification', class {
+            static permission = 'granted';
+            constructor(_title: string, readonly options: { body: string }) { open.add(options.body); }
+            close(): void { open.delete(this.options.body); }
+        });
+        focused = false;
+        show(rows('idle'));
+        show(rows('broken'));
+        expect([...open]).toEqual(['Broken: about atlas']);
+        show(rows('working'));
+        expect([...open]).toEqual([]);
     });
 });
 

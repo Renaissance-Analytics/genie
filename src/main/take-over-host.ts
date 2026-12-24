@@ -3,6 +3,7 @@ import type { AgentId, AgentRecord } from '../core/identity.js';
 import { type Burst, type TakeOverProbe } from '../core/observed.js';
 import { randomUUID } from 'node:crypto';
 import { takeOverEnv } from '../core/take-over-env.js';
+import { withClaudeLaunchSettings } from './claude-launch-settings.js';
 import type { TerminalsApi } from './terminals-host.js';
 
 /**
@@ -37,6 +38,10 @@ export interface TakeOverOptions {
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
     /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents; words when it cannot be: nothing opens. */
     prepareAccount?: (record: AgentRecord, cwd: string) => string | null | void;
+    /** The settings file Genie starts Claude Code with (Tynn #1253), or `null`: none. */
+    claudeSettings?: () => string | null;
+    /** The agent's chat is where the TUI looks for it (Tynn #1244), on every account. Never throws. */
+    chatReady?: (record: AgentRecord) => void;
     terminals: Pick<TerminalsApi, 'open' | 'close' | 'onData' | 'onExit'>;
     /** Open (or re-open — the opener decides whether that means focus) a window on a route. */
     openWindow: (route: string) => void;
@@ -70,6 +75,8 @@ export class TakeOverHost {
     readonly #terminals: TakeOverOptions['terminals'];
     readonly #accountFor: TakeOverOptions['accountFor'];
     readonly #prepareAccount: TakeOverOptions['prepareAccount'];
+    readonly #claudeSettings: () => string | null;
+    readonly #chatReady: TakeOverOptions['chatReady'];
     readonly #listeners = new Set<() => void>();
     readonly #openWindow: (route: string) => void;
     readonly #clock: () => number;
@@ -82,6 +89,8 @@ export class TakeOverHost {
         this.#terminals = options.terminals;
         this.#accountFor = options.accountFor;
         this.#prepareAccount = options.prepareAccount;
+        this.#claudeSettings = options.claudeSettings ?? (() => null);
+        this.#chatReady = options.chatReady;
         this.#openWindow = options.openWindow;
         this.#clock = options.clock ?? (() => Date.now());
         this.#mcp = options.mcp ?? (() => null);
@@ -137,6 +146,7 @@ export class TakeOverHost {
             if (!account || account.provider !== record.provider) return { ok: false, reason: 'The agent’s provider account is unavailable; repair its account before Take Over.' };
             // An account Genie added has a folder of its own (Tynn #1011, Codex #1190); the provider's main one names none (Tynn #753).
             configDir = account.configDir;
+            this.#chatReady?.(record);
             const refused = configDir !== undefined ? this.#prepareAccount?.(record, cwd) : null;
             if (typeof refused === 'string') return { ok: false, reason: refused };
         }
@@ -145,7 +155,8 @@ export class TakeOverHost {
             ...(configDir === undefined ? {} : { [record.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: configDir }),
         };
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
-        const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) });
+        const command = record.provider === 'claude' ? withClaudeLaunchSettings(tui, this.#claudeSettings()) : tui;
+        const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command, personal: true, limited: false, ...(env === undefined ? {} : { env }) });
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
         this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [] });
         this.#changed();

@@ -117,6 +117,15 @@ const PM_CANDIDATES: Record<Platform, readonly { pm: PackageManager; bin: string
     linux: [{ pm: 'apt', bin: 'apt-get' }, { pm: 'dnf', bin: 'dnf' }, { pm: 'pacman', bin: 'pacman' }],
 };
 
+/**
+ * The package manager, asked for once. No answer is not remembered (Tynn #1241): winget slow in the first minute after a start
+ * would leave every tool it updates "not known" until the host stopped.
+ */
+export function rememberedPackageManager(detect: () => Promise<PackageManager | null>): () => Promise<PackageManager | null> {
+    let found: Promise<PackageManager | null> | null = null;
+    return () => (found ??= detect().then((pm) => { if (pm === null) found = null; return pm; }));
+}
+
 /** The platform's package manager that actually ANSWERS here, or `null`. Never throws. */
 export async function detectPackageManager(platform: Platform, run: CommandRunner): Promise<PackageManager | null> {
     for (const { pm, bin } of PM_CANDIDATES[platform] ?? []) {
@@ -134,10 +143,10 @@ export async function detectPackageManager(platform: Platform, run: CommandRunne
  * Pick up PATH entries a winget install just persisted (Machine, then User), appended to Genie's own PATH — otherwise
  * the re-probe runs against the PATH Genie started with and calls a tool it just installed `not-installed`.
  */
-export async function refreshPersistedPath(ports: Pick<ToolchainOpsPorts, 'platform' | 'run' | 'env'>): Promise<void> {
+export async function refreshPersistedPath(ports: Pick<ToolchainOpsPorts, 'platform' | 'run' | 'env'>, timeoutMs?: number): Promise<void> {
     if (ports.platform !== 'win32') return;
     try {
-        const r = await ports.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetEnvironmentVariable('Path','Machine'); [Environment]::GetEnvironmentVariable('Path','User')"]);
+        const r = await ports.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetEnvironmentVariable('Path','Machine'); [Environment]::GetEnvironmentVariable('Path','User')"], ...(timeoutMs === undefined ? [] : [{ timeoutMs }]));
         if (r.exitCode !== 0) return;
         const persisted = r.stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
         ports.env.set('PATH', mergePersistedPath(ports.env.get('PATH') ?? '', persisted, ports.platform));

@@ -1,5 +1,6 @@
-import { LANG_LABEL } from '../core/toolchain-defaults.js';
-import type { RepairOutcome, ToolStatus } from '../core/toolchain.js';
+import { DEFAULT_LANGS, LANG_LABEL, type DefaultLang } from '../core/toolchain-defaults.js';
+import { patchWords, type PatchOutcome } from '../core/patch-line.js';
+import { updateTarget, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
 import { updateRisk } from '../core/toolchain-risk.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
 import type { FeatureAction, ToolchainRefusal, ToolchainSection } from '../renderer/features.js';
@@ -7,7 +8,7 @@ import type { FeaturePorts, FeatureState } from './feature-ipc.js';
 import { sitePins, type HostingFeatureServices } from './feature-hosting.js';
 import type { SitePin } from './php-versions.js';
 import { vcRuntimeOutcomeText } from '../core/php-versions.js';
-import { shouldCheckUpdates } from './toolchain-prober.js';
+import { shouldCheckUpdates } from '../core/toolchain-indexes.js';
 import type { InstallOutcome } from './toolchain-ops.js';
 import type { SystemUpdateOffer } from '../core/pacman.js';
 
@@ -30,6 +31,7 @@ export function toolchainSection(state: FeatureState): ToolchainSection | null {
         ...(state.toolchainResult ? { result: state.toolchainResult } : {}),
         ...(state.toolchainCheckRun ? { checkRun: state.toolchainCheckRun } : {}),
         ...(state.toolchainRefusals && state.toolchainRefusals.length > 0 ? { refusals: state.toolchainRefusals } : {}),
+        ...(state.toolchainKept && Object.keys(state.toolchainKept).length > 0 ? { kept: state.toolchainKept } : {}),
         ...(state.toolchainPhp ? { php: state.toolchainPhp } : {}),
         ...(state.toolchainNode ? { node: state.toolchainNode } : {}),
         ...(state.toolchainGo ? { go: state.toolchainGo } : {}),
@@ -58,6 +60,7 @@ export function toolchainStateFrom(section: ToolchainSection | null): Partial<Fe
         toolchainResult: section?.result ?? null,
         toolchainCheckRun: section?.checkRun ?? null,
         toolchainRefusals: section?.refusals ?? null,
+        toolchainKept: section?.kept ?? null,
         toolchainPhp: section?.php ?? null,
         toolchainNode: section?.node ?? null,
         toolchainGo: section?.go ?? null,
@@ -104,6 +107,7 @@ export async function rescanToolchain(next: FeatureState, tc: ToolchainPort, pin
     if (tc.java) next.toolchainJava = await tc.java.list();
     if (tc.playwright) next.toolchainPlaywright = await tc.playwright.list();
     if (tc.defaults) next.toolchainDefaults = tc.defaults.list();
+    if (tc.older) next.toolchainKept = tc.older.kept();
     if (tc.machinePath) next.toolchainMachinePath = await tc.machinePath.status();
     const tools = await tc.probe();
     next.toolStatuses = tools;
@@ -114,12 +118,53 @@ export async function rescanToolchain(next: FeatureState, tc: ToolchainPort, pin
     }
 }
 
+/** Read one language's list again. */
+async function readLanguage(next: FeatureState, tc: ToolchainPort, lang: DefaultLang, pins: readonly SitePin[]): Promise<void> {
+    switch (lang) {
+        case 'php': if (tc.php) next.toolchainPhp = await tc.php.list(pins); return;
+        case 'node': if (tc.node) next.toolchainNode = await tc.node.list(); return;
+        case 'go': if (tc.go) next.toolchainGo = await tc.go.list(); return;
+        case 'python': if (tc.python) next.toolchainPython = await tc.python.list(); return;
+        case 'dotnet': if (tc.dotnet) next.toolchainDotnet = await tc.dotnet.list(); return;
+        case 'rust': if (tc.rust) next.toolchainRust = await tc.rust.list(); return;
+        case 'ruby': if (tc.ruby) next.toolchainRuby = await tc.ruby.list(); return;
+        case 'java': if (tc.java) next.toolchainJava = await tc.java.list(); return;
+    }
+}
+
+/** Everything the Toolchain shows of these languages, read again: their lists, the defaults, why an older patch is kept. */
+export async function readLanguages(next: FeatureState, tc: ToolchainPort, langs: readonly DefaultLang[], pins: readonly SitePin[]): Promise<void> {
+    for (const lang of langs) await readLanguage(next, tc, lang, pins);
+    if (tc.defaults) next.toolchainDefaults = tc.defaults.list();
+    if (tc.older) next.toolchainKept = tc.older.kept();
+}
+
+/** The languages an outcome changed something of, or has a reason to show for. */
+export const langsOf = (outcomes: readonly PatchOutcome[]): DefaultLang[] => DEFAULT_LANGS.filter((lang) => outcomes.some((o) => o.lang === lang));
+
+/**
+ * THE NEW PATCH TAKES THE OLDER ONE'S PLACE (Tynn #1237), said in the action's result; or on the version's row when the new one did
+ * not serve and was taken away again. Answers what it came to.
+ */
+async function takeOlderAway(next: FeatureState, tc: ToolchainPort, lang: DefaultLang, installed: string, replaces: string, pins: () => readonly SitePin[]): Promise<PatchOutcome[]> {
+    if (!tc.older) return [];
+    const outcomes = await tc.older.replace(lang, installed, replaces);
+    const words = patchWords(LANG_LABEL[lang], outcomes);
+    if (outcomes.some((o) => o.failed)) {
+        next.toolchainResult = null;
+        refuse(next, lang, words, installed);
+    } else if (words !== '') next.toolchainResult = [next.toolchainResult, words].filter(Boolean).join(' ');
+    await readLanguages(next, tc, [lang], pins());
+    return outcomes;
+}
+
 /**
  * THE ROWS AN ACTION CHANGED THE INSTALLED VERSION OF (Tynn #1130): a version installed or removed beside the others, or
  * another made the default, changes what `<lang>` answers, so its row is read again. Without it the row kept the last full
  * scan: the launcher read "PHP 8.4.28" with 8.4.29 installed and the default moved to it.
  */
 const ROWS_OF_LANG: Readonly<Record<string, readonly string[]>> = { php: ['php'], node: ['node', 'npm'], python: ['python'], go: ['go'], rust: ['rustc', 'cargo'] };
+export const rowsOfLang = (lang: DefaultLang): readonly string[] => ROWS_OF_LANG[lang] ?? [];
 function rowsChangedBy(action: FeatureAction): readonly string[] {
     switch (action.kind) {
         case 'toolchain.setDefault': return ROWS_OF_LANG[action.lang] ?? [];
@@ -233,15 +278,34 @@ type CheckRows = Record<string, NonNullable<ToolchainSection['checkRun']>['rows'
 /** What one tool's fresh status says for its row: the five states of the check. */
 function checkStateOf(status: ToolStatus): CheckRows[string] {
     if (status.tone === 'up-to-date') return { state: 'up-to-date' };
-    if (status.tone === 'update-available' || status.tone === 'security-update') return { state: 'update-available' };
+    if (updateTarget(status) !== null || status.tone === 'update-available' || status.tone === 'security-update') return { state: 'update-available' };
     if (status.tone === 'broken') return { state: 'failed', reason: status.problem ?? 'it could not run' };
     if (status.tone === 'not-installed') return { state: 'failed', reason: 'it did not answer' };
     return { state: 'failed', reason: 'no source could name its newest version' };
 }
 
+/**
+ * WHAT WAS NOT THERE IS LOOKED FOR AGAIN, one at a time: it may have been installed since the last scan. The check used to leave
+ * these out, so a Claude Code installed meanwhile stayed "not installed" however often it was pressed. One that is still not
+ * there, or cannot be asked, keeps the status it had. `only`: that tool alone; `found` is told of each one that is there now.
+ */
+async function lookForMissing(statuses: readonly ToolStatus[], tc: ToolchainPort, ask: { readonly only?: string | undefined; readonly stopped?: () => boolean; readonly found?: (status: ToolStatus) => void } = {}): Promise<ToolStatus[]> {
+    let now = [...statuses];
+    for (const { tool } of statuses.filter((t) => t.installed === null && (ask.only === undefined || t.tool === ask.only))) {
+        if (!tc.probeTool || ask.stopped?.()) break;
+        const fresh = await tc.probeTool(tool).catch(() => null);
+        if (fresh === null) continue;
+        now = now.map((t) => (t.tool === tool ? fresh : t));
+        if (fresh.installed !== null) ask.found?.(fresh);
+    }
+    return now;
+}
+
 /** Shared check, install, update, repair, default, PATH and CLI rules. */
 export async function applyToolchainCoreFeatureAction(services: ToolchainFeatureServices, action: FeatureAction,
     state: FeatureState, next: FeatureState, ports: Pick<FeaturePorts, 'toolchain'>, repairingCli = legacyRepairingCli, checkControl = legacyCheckControl): Promise<boolean> {
+    /** A version this action installed: the older patches of its line go after it (Tynn #1237). */
+    let installed: { readonly lang: DefaultLang; readonly version: string } | null = null;
     switch (action.kind) {
         case 'toolchain.login': {
             clearRefusal(next, action.tool);
@@ -287,6 +351,8 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             if (!tc) throw new Error('no toolchain runner is wired into this Genie; the scan cannot run');
             if (shouldCheckUpdates(state.toolchainCheckedAt ?? null, tc.now(), action.force === true)) {
                 await rescanToolchain(next, tc, sitePins(services));
+            } else if (state.toolStatuses) {
+                next.toolStatuses = await lookForMissing(state.toolStatuses, tc);
             }
             break;
         }
@@ -302,7 +368,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             checkControl.stop = false;
             const rows: CheckRows = {};
             let statuses = [...(state.toolStatuses ?? [])];
-            const targets = statuses.filter((t) => t.installed !== null).map((t) => t.tool);
+            const targets = statuses.filter((t) => t.installed !== null && (action.tool === undefined || t.tool === action.tool)).map((t) => t.tool);
             for (const tool of targets) rows[tool] = { state: 'waiting' };
             const publish = (running: boolean) => {
                 next.toolchainCheckRun = { running, rows: { ...rows } };
@@ -328,12 +394,28 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     }
                     publish(true);
                 }
+                if (!stopped) {
+                    statuses = await lookForMissing(statuses, tc, {
+                        only: action.tool, stopped: () => checkControl.stop,
+                        found: (status) => { rows[status.tool] = checkStateOf(status); publish(true); },
+                    });
+                    stopped = checkControl.stop;
+                }
             } finally {
                 checkControl.running = false;
                 checkControl.stop = false;
             }
             next.toolStatuses = statuses;
-            if (!stopped) next.toolchainCheckedAt = tc.now();
+            // One row's Check now (Tynn #1241) is not a check of them all.
+            if (!stopped && action.tool === undefined) next.toolchainCheckedAt = tc.now();
+            // What earlier updates left behind goes at a check too (Tynn #1237).
+            if (tc.older && !stopped && action.tool === undefined) {
+                const outcomes = await tc.older.tidy();
+                const words = langsOf(outcomes).map((lang) => patchWords(LANG_LABEL[lang], outcomes.filter((o) => o.lang === lang))).filter(Boolean).join(' ');
+                if (words !== '') next.toolchainResult = words;
+                if (outcomes.length > 0) await readLanguages(next, tc, langsOf(outcomes), sitePins(services));
+                await reprobeRows(next, tc, langsOf(outcomes).flatMap(rowsOfLang));
+            }
             publish(false);
             break;
         }
@@ -349,6 +431,11 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 break;
             }
             const known = (state.toolStatuses ?? []).find((t) => t.tool === action.tool);
+            // A security notice with no version to go to is not an update, whoever asks (Tynn #1241); one that is named is.
+            if (known && known.tone === 'security-update' && !action.version && action.systemUpdate !== true && updateTarget(known) === null) {
+                refuse(next, action.tool, `Genie knows no newer version of ${LABELS[action.tool] ?? action.tool} to install`);
+                break;
+            }
             const activity = await tc.activity();
             const risk = updateRisk(action.tool, activity, { installed: known ? known.installed !== null : true });
             // Tynn #1067: agents on this CLI are drained around the update; with no drain wired it is refused, as before.
@@ -362,6 +449,9 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 break;
             }
             next.toolchainWarning = null;
+            // Genie's own version that answers now, if it is one: what an update replaces. The system's copy is not Genie's to remove.
+            const lang = DEFAULT_LANGS.find((l) => l === action.tool);
+            const ran = lang !== undefined ? tc.older?.runs(lang) ?? null : null;
             // What runs on the old version NOW — the ones a restart would move (sessions are never restarted).
             const onOld = risk.risk === 'warn' ? activity.processes.filter((p) => p.id !== undefined && risk.affected.includes(p.label)) : [];
             const row = (step: string) => tc.updating?.({ tool: action.tool, ...(action.version ? { version: action.version } : {}), step });
@@ -397,12 +487,23 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             next.toolchainResult = describeUpdate(action.tool, outcome);
             // It ran and did not take (the re-probe shows the same version, or nothing): said on the row, with a Retry.
             if (outcome.kind !== 'repaired') refuse(next, action.tool, outcome.reason, undefined, action.version ?? '');
-            if (outcome.kind === 'repaired') {
+            // Tynn #1237: the older patches of the line go, the sites moved first. "Update only" leaves what runs as it is.
+            const from = outcome.kind === 'repaired' && outcome.from !== null && outcome.from === ran ? outcome.from : null;
+            const replaced = outcome.kind === 'repaired' && from !== null && lang !== undefined && action.restart !== false ? await takeOlderAway(next, tc, lang, outcome.to, from, () => sitePins(services)) : [];
+            if (from !== null && lang !== undefined && action.restart === false) await tc.older?.left(lang, from);
+            const patchNote = lang !== undefined ? patchWords(LANG_LABEL[lang], replaced) : '';
+            // The person's packages are in the older one, so it is the default again (main/patch-replace.ts).
+            const stays = replaced.some((o) => o.kept.some((k) => k.version === from && k.use !== undefined));
+            if (outcome.kind === 'repaired' && stays) next.toolchainResult = `${LABELS[action.tool] ?? action.tool} ${outcome.to} is installed. ${patchNote}`;
+            else if (outcome.kind === 'repaired' && !replaced.some((o) => o.failed)) {
                 next.toolchainUpdated = { tool: action.tool, version: outcome.to };
                 const label = LABELS[action.tool] ?? action.tool;
                 const sessions = risk.risk === 'warn' ? risk.affected.filter((a) => !onOld.some((p) => p.label === a)) : [];
                 const notes: string[] = [];
-                if (onOld.length > 0 && action.restart !== false) {
+                if (patchNote !== '') notes.push(patchNote);
+                // What the replacing has moved is on it already; when it took nothing away, each is restarted here.
+                if (replaced.some((o) => o.moved.length > 0 || o.removed.length > 0)) { /* said in patchNote */ }
+                else if (onOld.length > 0 && action.restart !== false) {
                     const { restarted, failed } = restartAfterUpdate(services, onOld.map((p) => p.id!));
                     if (restarted.length > 0) notes.push(`Restarted ${restarted.length}.`);
                     if (failed.length > 0) notes.push(`Not restarted: ${failed.join(', ')}.`);
@@ -512,6 +613,10 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 ? `${label} ${outcome.version} is now the default — what \`${lang}\` means for Genie's terminals, processes and agents.`
                 : `${label}'s default is the one on your PATH again.`;
             next.toolchainDefaults = tc.defaults.list();
+            if (outcome.kind === 'set' && tc.older) {
+                await tc.older.chose(lang, outcome.version);
+                next.toolchainKept = tc.older.kept();
+            }
             break;
         }
         case 'toolchain.installNode': {
@@ -534,6 +639,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     : outcome.kind === 'already-installed' ? `Node ${outcome.version} was already installed; nothing was downloaded.`
                     : `Node ${action.version} was not installed: ${outcome.reason}.`;
             }
+            if (outcome.kind === 'installed') installed = { lang: 'node', version: outcome.version };
             next.toolchainNode = await tc.node.list();
             break;
         }
@@ -578,6 +684,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     : outcome.kind === 'already-installed' ? `Go ${outcome.version} was already installed; nothing was downloaded.`
                     : `Go ${action.version} was not installed: ${outcome.reason}.`;
             }
+            if (outcome.kind === 'installed') installed = { lang: 'go', version: outcome.version };
             next.toolchainGo = await tc.go.list();
             break;
         }
@@ -624,6 +731,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 outcome.kind === 'installed' ? `PHP ${outcome.version} is installed; a php site can be pinned to it.`
                 : outcome.kind === 'already-installed' ? `PHP ${outcome.version} was already installed; nothing was downloaded.`
                 : `PHP ${action.version} was not installed: ${outcome.reason}.`;
+            if (outcome.kind === 'installed') installed = { lang: 'php', version: outcome.version };
             next.toolchainPhp = await tc.php.list(sitePins(services));
             if (outcome.kind === 'installed') await phpDefaultWhenNone(next, tc, outcome.version);
             break;
@@ -647,6 +755,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             const outcome = await tc.php.install(action.version, true);
             if (outcome.kind === 'refused' || outcome.kind === 'not-installed') refuse(next, 'php', outcome.reason, action.version);
             else next.toolchainResult = `The Microsoft Visual C++ runtime is up to date, and PHP ${outcome.version} is installed.`;
+            if (outcome.kind === 'installed') installed = { lang: 'php', version: outcome.version };
             next.toolchainPhp = await tc.php.list(sitePins(services));
             if (outcome.kind === 'installed') await phpDefaultWhenNone(next, tc, outcome.version);
             break;
@@ -695,6 +804,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     : outcome.kind === 'already-installed' ? `Python ${outcome.version} was already installed; nothing was downloaded.`
                     : `Python ${action.version} was not installed: ${outcome.reason}.`;
             }
+            if (outcome.kind === 'installed') installed = { lang: 'python', version: outcome.version };
             next.toolchainPython = await tc.python.list();
             break;
         }
@@ -739,6 +849,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     : outcome.kind === 'already-installed' ? `.NET SDK ${outcome.version} was already installed; nothing was downloaded.`
                     : `.NET SDK ${action.version} was not installed: ${outcome.reason}.`;
             }
+            if (outcome.kind === 'installed') installed = { lang: 'dotnet', version: outcome.version };
             next.toolchainDotnet = await tc.dotnet.list();
             break;
         }
@@ -783,6 +894,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     : outcome.kind === 'already-installed' ? `Rust ${outcome.version} was already installed; nothing was downloaded.`
                     : `Rust ${action.version} was not installed: ${outcome.reason}.`;
             }
+            if (outcome.kind === 'installed') installed = { lang: 'rust', version: outcome.version };
             next.toolchainRust = await tc.rust.list();
             break;
         }
@@ -827,6 +939,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     : outcome.kind === 'already-installed' ? `Ruby ${outcome.version} was already installed; nothing was downloaded.`
                     : `Ruby ${action.version} was not installed: ${outcome.reason}.`;
             }
+            if (outcome.kind === 'installed') installed = { lang: 'ruby', version: outcome.version };
             next.toolchainRuby = await tc.ruby.list();
             break;
         }
@@ -893,6 +1006,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     : outcome.kind === 'already-installed' ? `Java ${outcome.version} was already installed; nothing was downloaded.`
                     : `Java ${action.version} was not installed: ${outcome.reason}.`;
             }
+            if (outcome.kind === 'installed') installed = { lang: 'java', version: outcome.version };
             next.toolchainJava = await tc.java.list();
             break;
         }
@@ -919,6 +1033,18 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
         }
         default: return false;
     }
+    // An install clicked as an update replaces the version it was clicked on; any other is the person's own, beside the rest.
+    const update = 'replaces' in action && action.replaces !== undefined ? { version: action.version, replaces: action.replaces, tool: action.kind === 'toolchain.installVcRuntime' ? 'php' : action.kind.replace('toolchain.install', '').toLowerCase() } : null;
+    const tc = ports.toolchain;
+    if (installed !== null && tc?.older) {
+        if (update !== null) await takeOlderAway(next, tc, installed.lang, installed.version, update.replaces, () => sitePins(services));
+        else {
+            await tc.older.chose(installed.lang, installed.version);
+            next.toolchainKept = tc.older.kept();
+        }
+    }
+    // A retry from the refusal is the same update.
+    if (update !== null) next.toolchainRefusals = (next.toolchainRefusals ?? []).map((r) => (r.tool === update.tool && r.version === update.version ? { ...r, replaces: update.replaces } : r));
     const changed = rowsChangedBy(action);
     if (changed.length > 0) await reprobeRows(next, ports.toolchain, changed);
     return true;

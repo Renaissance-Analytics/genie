@@ -38,7 +38,7 @@ export interface Problem {
 }
 
 /** A PHP pin: `8`, `8.4` or `8.4.26` (Genie 1's `cleanEngineVersion`). */
-const PHP_PIN = /^\d+(?:\.\d+){0,2}$/;
+const PHP_PIN = /^(?:\d+(?:\.\d+){0,2}|=\d+\.\d+\.\d+)$/;
 
 function labelFromFolder(repoPath: string): string {
     return basename(repoPath.replace(/[\\/]+$/, ''))

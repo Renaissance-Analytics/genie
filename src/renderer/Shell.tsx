@@ -1,3 +1,4 @@
+import { AgentReadLine, AgentReadState, type AgentReadProblem } from './components/AgentReadState.js';
 import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
@@ -31,6 +32,7 @@ import { ToastColumn } from './components/ToastColumn.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
 import { earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
+import type { RefusedAnswer } from '../core/sent-answers.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnStopOffered } from '../core/agent-view.js';
 import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view.js';
@@ -39,6 +41,7 @@ import type { ProviderProgramChosen } from './components/ProviderProgramChoice.j
 import { ChatFlyout, type ChatThread } from './components/ChatFlyout.js';
 import { useNow } from './use-now.js';
 import { Dashboard } from './components/Dashboard.js';
+import { DeckRow } from './components/DeckRow.js';
 import { Onboarding } from './components/Onboarding.js';
 import { Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
@@ -51,7 +54,8 @@ import { UpdateWindow } from './components/UpdateWindow.js';
 import { Workspace, type WorkspaceOpsProps } from './components/Workspace.js';
 import { PanelHostContext } from './components/PluginPane.js';
 import { useArtboardWaiting } from './artboard-waiting.js';
-import { rememberGone } from '../core/waiting.js';
+import { rememberGone, withoutGone } from '../core/waiting.js';
+import { answerGoing, useWithLeftAnswers } from './kept-answers.js';
 import { WorkspaceTabs } from './components/WorkspaceTabs.js';
 import { readPlanOpen, writePlanOpen } from '../core/plan-column.js';
 import { addTab, agentTabsOf, parseTabs, serializeTabs, workspaceViewRoute } from '../core/workspace-tabs.js';
@@ -65,11 +69,14 @@ import { councilWaitingHere } from '../core/council-deck.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
 import { ComplianceSurface, type ComplianceBodyProps } from './components/CompliancePage.js';
 import { complianceWorkspace, waitingHere } from '../core/compliance-view.js';
+import type { SiteGuest } from './components/hosting-rows.js';
+import type { SharedSitesView } from './shared-sites-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
-import { GenieMailInbox } from './components/PersonInbox.js';
-import { isPersonInbox, PERSON_INBOX } from '../core/person-inbox.js';
+import { GenieMailPage } from './components/PersonInbox.js';
+import { mailRoute } from '../core/person-inbox.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
+import { pressMailSetup } from './mail-setup.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import { TynnTooOldContext, useTynnTooOldFocusRecheck, type TynnTooOldView } from './components/TynnTooOldNotice.js';
 import type { ProviderStatus } from './components/FeatureSurfaces.js';
@@ -89,6 +96,7 @@ import { InstallScreen } from './components/InstallScreen.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { ConnectedHereBanner } from './components/ConnectedHereBanner.js';
 import { SafeModeBanner } from './components/SafeModeBanner.js';
+import { mcpRetryOf } from './components/StartHeld.js';
 import { HangNoticeBar } from './components/HangNoticeBar.js';
 import { RendererNoticeBar } from './components/RendererNoticeBar.js';
 import type { Attachment } from '../core/prompt-content.js';
@@ -175,11 +183,18 @@ export interface ShellProps {
     agentDetail: AgentDetail | null;
     /** Whether `agentDetail` has been looked up yet — `null` alone cannot say. */
     agentResolved: boolean;
+    /** Why the agent on the page, and the one in the chat, could not be read, or are not kept up (Tynn #1260). */
+    agentProblem?: AgentReadProblem | undefined;
+    chatProblem?: AgentReadProblem | undefined;
+    /** Why the agents and workspaces themselves could not be read, or are not kept up (Tynn #1260). */
+    listProblem?: AgentReadProblem | undefined;
     selectedRowId: string | null;
     /** The chat thread the route names, when it names one. */
     chatThread: ChatThread | null;
     /** How many lines of the thread the chat shows (core/chat-window.ts), so only those are derived. */
     onChatWindowLines?: ((lines: number) => void) | undefined;
+    /** Ask again for the older messages that could not be read (Tynn #1252). */
+    onChatRetryEarlier?: (() => void) | undefined;
     /** The agents you last chatted with, newest first (`rememberThread`): a workspace's chat opens on the latest there. */
     openedThreads?: readonly string[] | undefined;
     /** The chat subject's session (§4.4): its approval is answered where the composer is; its running turn gets `[Stop]`. */
@@ -236,6 +251,8 @@ export interface ShellProps {
     deckFormRefusal?: { itemId: string; reason: string } | null | undefined;
     /** The action running on one of Genie's own Deck items (Tynn #693). */
     deckBusy?: { itemId: string; optionId: string } | null | undefined;
+    /** The last approval the host would not take, back with why (Tynn #1255). */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     /** NOT USED since 2026-10-19: the chat cannot be closed. Removed with the pin model's cleanup row. */
     onCloseChat?: (() => void) | undefined;
     /** The chat's `Restart` (or `Send now`) on an undelivered draft (§4.4, genie#1238). */
@@ -331,6 +348,8 @@ export interface ShellProps {
     onAccountRetry?: ((agentId: string) => void) | undefined;
     /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
     onDesignLogin?: ((agentId: string) => void) | undefined;
+    /** Save now a chat that is not being saved (Tynn #1251). */
+    onSaveChat?: ((agentId: string) => Promise<import('../core/not-saved.js').SaveAnswer>) | undefined;
     /** Tynn #1084: `Restart on <active> now` for an agent still on another account. */
     onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => void) | undefined;
     /** Tynn #1089: Send all with a result each, how far it is, and the active-out line's `Switch to`. */
@@ -345,6 +364,10 @@ export interface ShellProps {
     onSelectRow: (rowId: string | null) => void;
     /** Driving another machine: the title bar's REMOTE badge. Absent on the local machine. */
     remote?: ShellRemote | undefined;
+    /** What a share link's guest may do with that machine's sites (Tynn #1261); undefined = no guest's window. */
+    siteGuest?: SiteGuest | undefined;
+    /** The sites a one-workspace link shares, once read. */
+    sharedSites?: SharedSitesView | undefined;
     /**
      * WHAT THIS WINDOW MAY SHOW (Tynn #690), from the host's welcome (core/workspace-window.ts windowScopeOf): a workstation
      * window, or ONE workspace's — that workspace and nothing of the workstation; read-only, no send or act controls.
@@ -464,9 +487,13 @@ export function Shell({
     onBrowserBounds,
     agentDetail: suppliedAgentDetail,
     agentResolved,
+    agentProblem,
+    chatProblem,
+    listProblem,
     selectedRowId,
     chatThread,
     onChatWindowLines,
+    onChatRetryEarlier,
     openedThreads,
     chatSession = null, chatRefusal = null,
     onNavigate,
@@ -516,6 +543,7 @@ export function Shell({
     onFixStart,
     onAccountRetry,
     onDesignLogin,
+    onSaveChat,
     onMoveNow,
     onSendAllKept,
     sendAll,
@@ -538,6 +566,9 @@ export function Shell({
     onAnswerDeckForm,
     deckFormRefusal,
     deckBusy,
+    refusedAnswer = null,
+    siteGuest,
+    sharedSites,
     remote,
     remoteConnect,
     onShareWorkstation,
@@ -620,18 +651,36 @@ export function Shell({
     // `installing` progress fills it in. A refused or failed install brings the window back.
     // A DECK ACTION IS NEVER A SILENT NO-OP (Tynn #600): a refused dismiss is said on its item, "Dismiss all" under the header.
     const [deckRefusal, setDeckRefusal] = useState<{ itemId: string; reason: string } | null>(null);
-    const deckAct = (itemId: string, action: FeatureAction): void => {
+    const deckAct = (itemId: string, action: FeatureAction, went?: (ok: boolean) => void): void => {
         setDeckRefusal(null);
-        void Promise.resolve(onFeature(action)).then((outcome) => { if (outcome && !outcome.ok) setDeckRefusal({ itemId, reason: outcome.reason }); });
+        void Promise.resolve(onFeature(action)).then((outcome) => {
+            if (outcome && !outcome.ok) setDeckRefusal({ itemId, reason: outcome.reason });
+            went?.(!outcome || outcome.ok);
+        });
     };
+    // A question's Dismiss, or the words left in one no longer asked, sent by the person: what they wrote is let go only once
+    // it went (Tynn #1250, kept-answers.ts).
+    const dismissQuestion = (item: DeckItem, notes: string[]): void => deckAct(item.id, { kind: 'deck.dismiss', item, notes }, answerGoing(item.id));
+    const tellAgent = (item: DeckItem, text: string): void => { if (item.agentId !== null) deckAct(item.id, { kind: 'inbox.send', to: item.agentId, text }, answerGoing(item.id)); };
     // WHAT THE HOST SAYS IS GONE LEAVES THE DASHBOARD (Tynn issue #770): an answer or Dismiss refused as "no longer waiting"
     // drops the item from the window's list, instead of keeping it on screen with that line in red; it is forgotten once
     // the host's own list no longer carries it.
     const deckItemsNow = snapshot.deckItems ?? NO_DECK_ITEMS;
+    // And one that left while the person was writing in it stays, saying so, until they close it (Tynn #1250).
+    const withLeft = useWithLeftAnswers(snapshot.deckItems);
     const [deckGone, setDeckGone] = useState<ReadonlySet<string>>(() => new Set());
     useEffect(() => {
         setDeckGone((prev) => rememberGone(rememberGone(prev, deckRefusal, deckItemsNow), deckFormRefusal ?? null, deckItemsNow));
     }, [deckRefusal, deckFormRefusal, deckItemsNow]);
+    // A WINDOW OF ONE WORKSPACE HAS NO DASHBOARD (Tynn #1264): with Control its page draws that workspace's agents' questions, to
+    // be answered there. The agent decides whose one is, never its label; one that left while being written in has only that. A locked machine takes no answer: named only, as on View.
+    const pageQuestions = scoped && !readOnly && remote?.viewOnly !== true && remote?.locked !== true
+        ? withoutGone(withLeft ?? NO_DECK_ITEMS, deckGone).filter((item) => {
+            if (item.source !== 'agent-question' || item.agentId === null) return false;
+            const agent = snapshot.agents.find((a) => a.id === item.agentId);
+            return agent ? agent.workspaceId === scoped.workspaceId : item.workspaceId === scoped.workspaceId && !deckItemsNow.some((i) => i.id === item.id);
+        })
+        : NO_DECK_ITEMS;
     const [installAsked, setInstallAsked] = useState(false);
     const askInstall = (): void => {
         setInstallAsked(true);
@@ -694,9 +743,7 @@ export function Shell({
     const agentArtboardWaiting = useArtboardWaiting(agentWorkspace?.id ?? null, panelHost.artboard, panelHost.files);
     const canServe = servable.includes(parsed.surface);
     /** The AgentInbox flyout rides the route (`inbox=`, core/route.ts): open on the threads (`''`), a thread, a message; or closed. */
-    // `inbox=you` is the sidebar Inbox (Tynn #742's row; Genie Mail since #1135), not the AgentInbox: the flyout stays closed under it.
-    const personOpen = isPersonInbox(parsed.inbox);
-    const inboxOpen = parsed.inbox !== undefined && parsed.inbox !== null && !personOpen;
+    const inboxOpen = parsed.inbox !== undefined && parsed.inbox !== null;
     const openInbox = (value: string | null): void => onNavigate(formatRoute({ ...parsed, inbox: value }));
 
     /*
@@ -860,8 +907,8 @@ export function Shell({
             ) : null}
             {restartScreen && !scoped ? <InstallScreen screen={restartScreen} onForce={() => { void updates.forceDrain?.(); }} /> : null}
             {/* A workspace's background processes or sites, from its row's indicator (Genie 1's modals). */}
-            {runtimeModal && runtimeWorkspace && !scoped ? (
-                <WorkspaceRuntimeModal kind={runtimeModal.kind} workspace={runtimeWorkspace} data={features} onAction={onFeature} onClose={() => setRuntimeModal(null)} />
+            {runtimeModal && runtimeWorkspace && (!scoped || runtimeModal.kind === 'sites') ? (
+                <WorkspaceRuntimeModal guest={siteGuest} shared={scoped ? sharedSites ?? { sites: [], refusal: null } : undefined} kind={runtimeModal.kind} workspace={runtimeWorkspace} data={features} onAction={onFeature} onClose={() => setRuntimeModal(null)} />
             ) : null}
 
             {/* THE DOCK'S NOTICE (§4.4): a second pin replaces the first VISIBLY; a refusal says why and offers pop-out. */}
@@ -929,7 +976,8 @@ export function Shell({
                 {scoped ? null : <>
                 <ErrorBoundary surface="Sidebar">
                 <Sidebar
-                    route={route}
+                    // An old address still names the page the Inbox was a panel over (Tynn #1258): the Inbox's row is the lit one.
+                    route={parsed.surface === 'mail' ? formatRoute(parsed) : route}
                     // The badge is what is WAITING on you (§4.5) — a finished agent's handoff is read, not resolved.
                     deckCount={snapshot.deckItems === null ? null : needsYouCount(snapshot.deckItems)}
                     deckStaleCount={snapshot.deckItems === null ? null : earlierRuns(snapshot.deckItems).length}
@@ -961,8 +1009,8 @@ export function Shell({
                     // diagnostics tool in the agent's Settings) — and the workspace's popped-out Files panel.
                     onOpenWorkspaceTerminal={onOpenScratchTerminal && !readOnly ? onOpenScratchTerminal : undefined}
                     onOpenWorkspaceFiles={onPopOutFiles}
-                    // THE PERSON'S INBOX (Tynn #742): one click from the rail, its unread count on the row.
-                    {...(featureAsk && !scoped ? { personInbox: { unread: features.mail?.unread ?? null, open: personOpen, onToggle: () => openInbox(personOpen ? null : PERSON_INBOX) } } : {})}
+                    // Genie Mail's unread count, on the Inbox row (Tynn #742).
+                    unreadMail={features.mail?.unread ?? null}
                 />
                 </ErrorBoundary>
                 {/* "Pair this device?" — on every page, never focused (q_8c07b142). A remote window's snapshot carries none. */}
@@ -977,7 +1025,14 @@ export function Shell({
                 {/* THE PAGE COLUMN: the content beside the rail and BEFORE the chat dock - the approval toasts sit bottom-left inside it, so they are clear of the sidebar nav and can never reach the chat input (Tynn #730). */}
                 <div data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
                 <OnPageContext.Provider value={tell}>
-                <main className="min-w-0 flex-1 overflow-auto">
+                {/* What is typed in, focused or scrolled to comes to above the cards at the page's foot (ToastColumn.tsx; Tynn #1250). */}
+                <main className="min-w-0 flex-1 overflow-auto scroll-pb-[var(--toast-clear,0px)]">
+                    {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
+                    {listProblem ? (snapshot.workspaces === null ? (
+                        <div data-surface="agents-unread" className="flex h-full flex-col items-center justify-center">
+                            <AgentReadState name={remoteShown?.host ?? 'This machine'} what="agents" problem={listProblem} />
+                        </div>
+                    ) : <div data-surface="agents-stale" className="sticky top-0 z-10 bg-[var(--bg-1)]"><AgentReadLine name={remoteShown?.host ?? 'This machine'} problem={listProblem} /></div>) : null}
                     {/*
                      * A route this build cannot serve renders NOTHING here, and `App` redirects
                      * it. The alternative — a surface frame with an empty body — is the one
@@ -1011,7 +1066,7 @@ export function Shell({
                      * steps); the Dashboard's own invitation would stack a second one under it — measured on the
                      * board audit. The skeleton (`workspaces === null`) still belongs to the Dashboard.
                      */}
-                    {canServe && parsed.surface === 'dashboard' && (snapshot.workspaces === null || snapshot.workspaces.length > 0 || !!snapshot.hibernatedWorkspaces?.length) ? (
+                    {canServe && parsed.surface === 'dashboard' && ((snapshot.workspaces === null && !listProblem) || (snapshot.workspaces?.length ?? 0) > 0 || !!snapshot.hibernatedWorkspaces?.length) ? (
                         <ErrorBoundary surface="Dashboard">
                         <Dashboard
                             pulsing={pulsingWorkspaces}
@@ -1056,7 +1111,7 @@ export function Shell({
                             onChat={() => onNavigate(formatRoute({ ...parsed, chat: 'genie' }))}
                             // WHAT WAITS ON YOU (Tynn #730): the Deck merged into this board - badges on each agent's row, items under it.
                             waiting={{
-                                items: snapshot.deckItems ?? NO_DECK_ITEMS,
+                                items: withLeft ?? NO_DECK_ITEMS,
                                 signals: { ...snapshot.signals, update: updateState },
                                 answering: answeringApproval,
                                 toastIds,
@@ -1064,14 +1119,17 @@ export function Shell({
                                 onAnswer: (item, optionId, note) => onAnswerDeckItem(item, optionId, note),
                                 onTrustWorkspace: (workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' }),
                                 onAnswerForm: onAnswerDeckForm,
+                                onTell: tellAgent,
                                 formRefusal: deckRefusal ?? deckFormRefusal ?? null,
                                 gone: deckGone,
                                 busy: deckBusy,
+                                refusedAnswer,
                                 // Dismiss without an answer - one (with the notes written in its form), every stale one shown, or
                                 // every question older than a day; the agents are told (main).
-                                onDismiss: (item, notes) => deckAct(item.id, { kind: 'deck.dismiss', item, notes }),
+                                onDismiss: dismissQuestion,
                                 onDismissStale: (ids) => deckAct('deck:stale', { kind: 'deck.dismissStale', ids }),
-                                onDismissOlder: (olderThanMs) => deckAct('deck:older', { kind: 'deck.dismissOlder', olderThanMs }),
+                                // Every old question of the workstation: not a one-workspace link's to dismiss.
+                                onDismissOlder: scoped ? undefined : (olderThanMs) => deckAct('deck:older', { kind: 'deck.dismissOlder', olderThanMs }),
                                 onOpenItem: openItem,
                                 onSignalAction: (action) => {
                                     if (action === 'update-download') void updates.download();
@@ -1083,9 +1141,23 @@ export function Shell({
                         </ErrorBoundary>
                     ) : null}
 
+                    {/* THE INBOX IS GENIE MAIL (Tynn #1135), and a page (Tynn #1258): what the hosted Mailpit caught, read through the host. */}
+                    {canServe && parsed.surface === 'mail' && featureAsk ? (
+                        <ErrorBoundary surface="Inbox" resetKeys={[parsed.message]}>
+                            <GenieMailPage
+                                changed={features.mail?.changed ?? 0}
+                                openId={parsed.message}
+                                onOpen={(id) => onNavigate(mailRoute(id))}
+                                list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
+                                read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
+                                setup={features.mail?.setup ?? null}
+                                onSetup={(setup) => pressMailSetup(setup, featureAsk, onNavigate)}
+                            />
+                        </ErrorBoundary>
+                    ) : null}
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
-                    {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface guest={siteGuest} tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={askForCouncil} waiting={councilWaiting} onAnswerWaiting={(item, optionId) => onAnswerDeckItem(item, optionId)} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'compliance' ? (
                         <ErrorBoundary surface="Compliance" resetKeys={[parsed.workspaceId]}>
@@ -1153,6 +1225,7 @@ export function Shell({
                                 session={agentDetail.session}
                                 startRefusal={agentDetail.refusal}
                                 startHeld={agentDetail.refusalHeld === true}
+                                heldRetry={mcpRetryOf(features.integrations?.mcp.problem, readOnly ? undefined : onFeature)}
                                 coming={comingOf(snapshot, agentDetail.agent.id)}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
                                 rows={agentDetail.rows}
@@ -1198,12 +1271,14 @@ export function Shell({
                                 onFixStart={scoped ? undefined : onFixStart}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onDesignLogin={scoped ? undefined : onDesignLogin}
+                                onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                                 onMoveNow={scoped ? undefined : onMoveNow}
                                 onStart={readOnly ? undefined : onStartAgent}
                                 terminals={shownTerminals}
                                 terminalsReadOnly={readOnly}
                             />
                             </ErrorBoundary>
+                            {agentProblem || agentDetail.rowsPending === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
                         </div>
                     ) : null}
 
@@ -1221,7 +1296,8 @@ export function Shell({
                             // Offered once the trust steps are known (so a workspace not read yet is not offered an Untrust).
                             onUntrust={features.trust && !scoped ? () => Promise.resolve(onFeature({ kind: 'workspace.untrust', workspaceId: parsed.workspaceId })) : undefined}
                             // Settings → Hosting opens the same modals as the row's indicators.
-                            onOpenRuntime={scoped ? undefined : (kind) => setRuntimeModal({ kind, workspaceId: parsed.workspaceId })}
+                            onOpenRuntime={(kind) => setRuntimeModal({ kind, workspaceId: parsed.workspaceId })}
+                            sitesOnly={scoped !== null}
                             workspace={workspaceFor(parsed.workspaceId)!}
                             terminals={shownTerminals}
                             readOnly={readOnly}
@@ -1246,6 +1322,13 @@ export function Shell({
                             rows={snapshot.agents}
                             // The workspace dashboard's "waiting on you" (q_09d1f4a0): a row opens its item on the Dashboard, on its agent's row.
                             deckItems={snapshot.deckItems ?? NO_DECK_ITEMS}
+                            questions={pageQuestions.length === 0 ? undefined : {
+                                ids: new Set(pageQuestions.map((item) => item.id)),
+                                rows: pageQuestions.map((item) => (
+                                    <DeckRow key={item.id} item={item} answering={answeringApproval} onAnswer={(it, optionId, note) => onAnswerDeckItem(it, optionId, note)} onOpenItem={openItem} onAnswerForm={onAnswerDeckForm}
+                                        formRefusal={deckRefusal ?? deckFormRefusal ?? null} refusedAnswer={refusedAnswer} focusId={null} focusRef={noticeFocus} now={Date.now()} busy={deckBusy} onDismiss={dismissQuestion} />
+                                )),
+                            }}
                             onOpenDeckItem={scoped ? undefined : (id) => onNavigate(`genie://dashboard?item=${encodeURIComponent(id)}`)}
                             onOpenAgent={onOpenAgent}
                             agentTabs={agentTabsOf(snapshot.agents, parsed.workspaceId)}
@@ -1301,6 +1384,12 @@ export function Shell({
                      * stale address is the one state a person cannot recover from without
                      * knowing a shortcut.
                      */}
+                    {/* STILL READ, OR NOT READABLE (Tynn #1260): never a blank page. */}
+                    {canServe && parsed.surface === 'agent' && !agentResolved && !agentDetail ? (
+                        <div data-surface="agent-reading" className="flex h-full flex-col items-center justify-center">
+                            <AgentReadState key={parsed.agentId} name={snapshot.agents.find((a) => a.id === parsed.agentId)?.name ?? 'This agent'} problem={agentProblem} />
+                        </div>
+                    ) : null}
                     {canServe && parsed.surface === 'agent' && agentResolved && !agentDetail ? (
                         <div data-surface="agent-unknown" className="flex h-full flex-col items-center justify-center gap-3 text-[13px] text-[var(--fg-3)]">
                             <p>
@@ -1320,11 +1409,12 @@ export function Shell({
                     ) : null}
                 </main>
                 </OnPageContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils'}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     view={toasts.view}
-                    onAnswer={(item, optionId, note) => { toasts.pressed(item); onAnswerDeckItem(item, optionId, note); }}
+                    onAnswer={(item, optionId, note) => onAnswerDeckItem(item, optionId, note)}
+                    refusedAnswer={refusedAnswer}
                     onExpand={toasts.expand}
                     onOpenAgent={openItem}
                     workspaces={snapshot.workspaces}
@@ -1341,7 +1431,7 @@ export function Shell({
                         onAnswerForm: onAnswerDeckForm, formRefusal: deckRefusal ?? deckFormRefusal ?? null,
                         // The door `genie://deck?item=<id>` marks the item it names wherever it is: a notice is in its toast now.
                         focusId: parsed.surface === 'dashboard' ? parsed.item ?? null : null, focusRef: noticeFocus, now: Date.now(), busy: deckBusy,
-                        onDismiss: (item, notes) => deckAct(item.id, { kind: 'deck.dismiss', item, notes }),
+                        onDismiss: dismissQuestion,
                         onTrustWorkspace: (workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' }),
                     }}
                 />
@@ -1372,20 +1462,6 @@ export function Shell({
                     </ErrorBoundary>
                 ) : null}
 
-                {/* THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135): what the hosted Mailpit caught, read through the host. From the left,
-                    beside the rail row that opened it (Tynn #742); over the page, which stays. No agent mail is in it. */}
-                {featureAsk && !scoped ? (
-                    <ErrorBoundary surface="Inbox" resetKeys={[personOpen]}>
-                    <GenieMailInbox
-                        open={personOpen}
-                        changed={features.mail?.changed ?? 0}
-                        list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
-                        read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
-                        onClose={() => openInbox(null)}
-                    />
-                    </ErrorBoundary>
-                ) : null}
-
                 {/* THE CHAT, always: a column of this row, after the page — never over it, never closed. */}
                 <div data-dock-frame="chat" className="flex min-h-0 shrink-0" style={{ width: chatDockDrawn }}>
                     <ErrorBoundary surface="Chat" resetKeys={[chatThread?.agentId ?? null]}>
@@ -1402,6 +1478,8 @@ export function Shell({
                         insert={chatInsert}
                         onInserted={onInserted}
                         onWindowLines={onChatWindowLines}
+                        onRetryEarlier={onChatRetryEarlier}
+                        readProblem={chatProblem}
                         dockWidth={chatDockDrawn}
                         onDockWidth={setChatDockWidth}
                         contextUsage={chatThread ? composerMeter(chatSession) : null}
@@ -1435,9 +1513,10 @@ export function Shell({
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
                         onFixStart={scoped ? undefined : onFixStart}
+                        notSaved={chatSession?.notSaved ?? null}
+                        onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}
                         onDesignLogin={chatThread && onDesignLogin && !scoped && chatSession?.designLogin ? () => onDesignLogin(chatThread.agentId) : undefined}
-                        onMoveNow={chatThread && onMoveNow && !scoped && chatSession?.account?.movesTo ? () => onMoveNow(chatThread.agentId) : undefined}
                         onSendAllKept={readOnly ? undefined : onSendAllKept}
                         sending={sendAll ?? null}
                         onSwitchAccount={scoped || readOnly ? undefined : onSwitchToAccount}

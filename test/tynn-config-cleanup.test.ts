@@ -30,42 +30,42 @@ it('removes the JSON entries and both generations of marked Codex block while pr
 });
 
 it.each([
-    '{invalid-json',
-    JSON.stringify({ mcpServers: [] }),
-    json({ command: 'custom-tynn' }),
-    json({ ...managed, url: 'https://custom.example/mcp' }),
-    json({ ...managed, headers: { Authorization: 'Bearer synthetic', 'X-Custom': 'keep' } }),
-])('refuses ambiguous JSON without overwriting any file', async (text) => {
+    ['{invalid-json', 'invalid'],
+    [JSON.stringify({ mcpServers: [] }), 'invalid'],
+    [json({ command: 'custom-tynn' }), 'own-entry'],
+    [json({ ...managed, url: 'https://custom.example/mcp' }), 'own-entry'],
+    [json({ ...managed, headers: { Authorization: 'Bearer synthetic', 'X-Custom': 'keep' } }), 'own-entry'],
+])('leaves ambiguous JSON as it is, says which file, and still cleans the others (Tynn #1230)', async (text, state) => {
     const t = fixture({ '/workspace/.mcp.json': json(managed), '/workspace/.cursor/mcp.json': text });
-    await expect(t.run()).rejects.toThrow(/Tynn.*config/i); expect(t.writes).toEqual([]);
+    expect(await t.run()).toEqual({ '.mcp.json': 'clear', '.cursor/mcp.json': state, '.codex/config.toml': 'clear' });
     expect(t.files.get('/workspace/.cursor/mcp.json') === text).toBe(true);
+    expect(t.writes).toHaveLength(1); expect(t.files.get('/workspace/.mcp.json')!.includes(token)).toBe(false);
 });
 
 it.each([
-    `${TYNN_TOML_BEGIN}\n[mcp_servers.tynn]\n`,
-    `${TYNN_TOML_END}\n`,
-    '# BEGIN GENIE MCP: tynn\n[mcp_servers.tynn]\n',
-    '[mcp_servers.tynn]\ncommand = "custom-server"\n',
-    '[mcp_servers."tynn"]\ncommand = "custom-server"\n',
-])('refuses ambiguous Codex ownership without discarding a custom table', async (text) => {
+    [`${TYNN_TOML_BEGIN}\n[mcp_servers.tynn]\n`, 'own-entry'],
+    // A marker alone holds no server: there is nothing here an agent could load.
+    [`${TYNN_TOML_END}\n`, 'clear'],
+    ['# BEGIN GENIE MCP: tynn\n[mcp_servers.tynn]\n', 'own-entry'],
+    ['[mcp_servers.tynn]\ncommand = "custom-server"\n', 'own-entry'],
+    ['[mcp_servers."tynn"]\ncommand = "custom-server"\n', 'own-entry'],
+])('leaves ambiguous Codex ownership as it is, without discarding a custom table (Tynn #1230)', async (text, state) => {
     const t = fixture({ '/workspace/.codex/config.toml': text });
-    await expect(t.run()).rejects.toThrow(/Tynn.*config/i); expect(t.writes).toEqual([]);
+    expect(await t.run()).toEqual({ '.mcp.json': 'clear', '.cursor/mcp.json': 'clear', '.codex/config.toml': state }); expect(t.writes).toEqual([]);
 });
 
-it('refuses read and write errors using fixed words, without exposing upstream error text', async () => {
+it('a read or write error stops nothing and is told apart, without any upstream error text (Tynn #1230)', async () => {
     const t = fixture({ '/workspace/.mcp.json': json(managed) });
     const error = () => { throw new Error(`untrusted error ${token}`); };
     t.fs.read = error;
-    const first = await t.run().catch((e: Error) => e);
-    expect(first).toBeInstanceOf(Error); expect(String(first).includes(token)).toBe(false);
+    expect(await t.run()).toEqual({ '.mcp.json': 'unavailable', '.cursor/mcp.json': 'unavailable', '.codex/config.toml': 'unavailable' });
     t.fs.read = async (p) => t.files.get(p.replace(/\\/g, '/')) ?? null; t.fs.write = error;
-    const second = await t.run().catch((e: Error) => e);
-    expect(second).toBeInstanceOf(Error); expect(String(second).includes(token)).toBe(false);
+    expect(await t.run()).toEqual({ '.mcp.json': 'unavailable', '.cursor/mcp.json': 'clear', '.codex/config.toml': 'clear' });
 });
 
 it('preserves marker-like text inside a TOML string instead of deleting user instructions', async () => {
     const text = `developer_instructions = """\n${TYNN_TOML_BEGIN}\nexample text for a user\n${TYNN_TOML_END}\n"""\n`;
     const t = fixture({ '/workspace/.codex/config.toml': text });
-    await expect(t.run()).rejects.toThrow(/Tynn.*config/i);
+    expect(await t.run()).toMatchObject({ '.codex/config.toml': 'clear' });
     expect(t.files.get('/workspace/.codex/config.toml') === text).toBe(true); expect(t.writes).toEqual([]);
 });

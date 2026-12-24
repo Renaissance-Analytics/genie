@@ -87,6 +87,7 @@ async function runMain(): Promise<void> {
             isolation: 'fresh process/store per group; first count and append share one store; OS file cache is not evicted; setup/reference memory is outside measured workers',
             code: failures.length ? 1 : 0 };
         await writeFile(resultFile, JSON.stringify(result, null, 2) + '\n');
+        for (const failure of failures) console.log(`L1 FAIL ${failure}`);
         console.log(`L1 result code=${result.code} failures=${failures.length} file=${resultFile}`);
         process.exitCode = result.code;
     }

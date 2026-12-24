@@ -2,8 +2,8 @@
  * REMOTE AND PAIRING (§6.8) — the pure half.
  *
  * - The BATON: exactly one connection drives a host at a time. A READ is never gated on it; a
- *   WRITE is; an UPGRADE is gated on OWNERSHIP of the host, not on the baton — the owner on a
- *   phone may upgrade, a guest who happens to be driving may not. `lock` is the kill-switch.
+ *   WRITE is; an UPGRADE takes FULL CONTROL of the host (core/full-control.ts), not the baton —
+ *   the owner on a phone may upgrade, a guest of one workspace who happens to be driving may not. `lock` is the kill-switch.
  * - Sharing is a Tynn link (main/tynn-share-links.ts): the old local share link was removed
  *   (audit M-d), so nothing here mints or redeems one.
  * - PAIRING by PIN: six digits, two minutes, one use, five attempts.
@@ -17,21 +17,21 @@ export type Capability = 'read' | 'write' | 'upgrade';
 export const BATON_REFUSAL = 'take the baton to make changes';
 
 export class Baton {
-    #holder: { connectionId: string; label: string; isOwner: boolean } | null = null;
+    #holder: { connectionId: string; label: string; fullControl: boolean } | null = null;
     #locked = false;
 
     /**
-     * A plain take never takes the baton from someone driving: it says who is. `force` is Take control (Tynn #529): the
-     * owner takes control from anyone; anyone else from anyone but the owner. A read-only grant is refused before here.
+     * A plain take never takes the baton from someone driving: it says who is. `force` is Take control (Tynn #529):
+     * somebody with full control takes it from anyone; anyone else, only from somebody without it. A read-only grant is refused before here.
      */
-    take(connectionId: string, label: string, options: { force?: boolean; isOwner?: boolean } = {}): { ok: true; driver: string } | { ok: false; driver: string; driverLabel: string; ownerHolds?: true } {
-        const isOwner = options.isOwner === true;
+    take(connectionId: string, label: string, options: { force?: boolean; fullControl?: boolean } = {}): { ok: true; driver: string } | { ok: false; driver: string; driverLabel: string; fullControlHolds?: true } {
+        const fullControl = options.fullControl === true;
         if (this.#holder && this.#holder.connectionId !== connectionId) {
             const refused = { ok: false as const, driver: this.#holder.connectionId, driverLabel: this.#holder.label };
             if (options.force !== true) return refused;
-            if (this.#holder.isOwner && !isOwner) return { ...refused, ownerHolds: true };
+            if (this.#holder.fullControl && !fullControl) return { ...refused, fullControlHolds: true };
         }
-        this.#holder = { connectionId, label, isOwner };
+        this.#holder = { connectionId, label, fullControl };
         return { ok: true, driver: connectionId };
     }
 
@@ -60,11 +60,11 @@ export class Baton {
         this.#locked = false;
     }
 
-    may(connectionId: string, capability: Capability, context: { isOwner?: boolean } = {}): { ok: true } | { ok: false; reason: string } {
+    may(connectionId: string, capability: Capability, context: { fullControl?: boolean } = {}): { ok: true } | { ok: false; reason: string } {
         if (capability === 'read') return { ok: true };
         if (this.#locked) return { ok: false, reason: 'this Genie is locked' };
         if (capability === 'upgrade') {
-            return context.isOwner === true ? { ok: true } : { ok: false, reason: 'only the host owner may upgrade this Genie' };
+            return context.fullControl === true ? { ok: true } : { ok: false, reason: 'only someone with full control of this Genie may upgrade it' };
         }
         if (this.#holder && this.#holder.connectionId !== connectionId) {
             return { ok: false, reason: `${this.#holder.label} is driving; ${BATON_REFUSAL}` };

@@ -7,7 +7,7 @@ import { OS_WORKSPACE } from '../core/os-agent.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import type { AgentSecrets, TynnAgentSettings } from './tynn-agent-identities.js';
 import { tynnAgentTokens, tynnUnavailableNote, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
-import { nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
+import { nodeTynnConfigFs, reconcileLegacyTynnConfig, tynnHeldByFileNote, type AgentMcpFile } from './tynn-config-cleanup.js';
 
 /**
  * PREPARING AN AGENT'S TYNN SERVER: its own key, minted the first time, asked after at each start, held in the keychain. genie-host does
@@ -16,7 +16,16 @@ import { nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-clean
  *
  * OFF GRID (genie#1234, the owner 2026-10-26: "Genie must work off grid"). An agent whose credential could not be prepared starts WITHOUT the
  * `tynn` server and is told why, and a sign-in brings the server back. It never starts on a shared workspace credential.
+ *
+ * WHAT THE WORKSPACE'S OWN FILES HOLD STOPS NO AGENT (Tynn #1230), and each provider's start looks at its own file only:
+ *
+ * - CODEX merges a server it is handed into the entry of that name in its own file. Genie's key beside an address, a command or
+ *   headers Genie did not write could go elsewhere, so then no key is made or handed out: the agent starts without Tynn's
+ *   tools, that entry off (session-host.ts mcpPolicyOptions), and its chat says so.
+ * - CLAUDE CODE documents that it takes one whole entry of a name and merges none, so it is always handed Genie's.
  */
+const MERGED_FROM: Readonly<Partial<Record<string, AgentMcpFile>>> = { codex: '.codex/config.toml' };
+
 export interface AgentTynnPrepOptions {
     readonly vaultFile: string;
     readonly secrets: AgentSecrets;
@@ -59,12 +68,16 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     const tokens = tynnAgentTokens({ file: options.vaultFile, secrets: options.secrets, ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}) });
     const withConfig = options.withConfig ?? (<T>(_path: string, run: () => Promise<T>) => run());
     const without = new Map<string, TynnFailure>();
+    /** The agents their provider's own file keeps Tynn's tools from, and what their chat says of it. */
+    const heldByFile = new Map<string, string>();
     /** What each of them needs to ask again. */
     const prepared = new Map<string, { agent: AgentRecord; path: string; text: string | null }>();
     const unverified = new Map<string, { agent: AgentRecord; path: string; text: string | null }>();
     const restart = new Set<string>();
 
     const note = (agentId: string): string | null => {
+        const held = heldByFile.get(agentId);
+        if (held !== undefined) return held;
         const code = without.get(agentId);
         return code ? tynnUnavailableNote(code, code === 'offline' ? options.tynn()?.unreachableThrough?.() ?? null : null) : null;
     };
@@ -117,10 +130,19 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         if (!workspace || workspace.asleep) throw new McpPreparationError('workspace');
         const here = workspace;
         const text = await projectText(here.path);
-        await withConfig(here.path, () => reconcileLegacyTynnConfig({ workspacePath: here.path, fs: nodeTynnConfigFs(here.path) }));
+        const files = await withConfig(here.path, () => reconcileLegacyTynnConfig({ workspacePath: here.path, fs: nodeTynnConfigFs(here.path) }));
         checkStop();
+        heldByFile.delete(agent.id);
         const projectId = tynnProjectIdOf(text);
         if (projectId === null) return [];
+        const file = MERGED_FROM[agent.provider];
+        const state = file === undefined ? 'clear' : files[file];
+        if (file !== undefined && state !== 'clear') {
+            // Nothing of an earlier start waits for a sign-in: none can change this.
+            without.delete(agent.id); prepared.delete(agent.id); restart.delete(agent.id); unverified.delete(agent.id);
+            heldByFile.set(agent.id, tynnHeldByFileNote(file, state));
+            return [];
+        }
         await options.ready?.();
         const ensure = (tynn: TynnSessionPort | null) => tokens.ensure({
             workspacePath: here.path, agent, signal, tynn,

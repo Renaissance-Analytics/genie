@@ -1,5 +1,7 @@
+import type { MoveAfter } from './account-move.js';
 import type { AccountHeadroom } from './headroom-board.js';
 import type { Headroom, WindowReading } from './headroom.js';
+import { planName } from './plan-name.js';
 import type { SwitchOffer } from './switch-offer.js';
 import type { DesignAuthView } from './design-auth.js';
 import type { ClaudeAccountLive } from './claude-accounts.js';
@@ -40,11 +42,13 @@ export interface AccountView {
     readonly usage?: UsageProbeState;
 }
 
-/** Tynn #1084: running agents of a provider still on another account than its active one, until each is idle. */
+/** Tynn #1084: running agents of a provider still on another account than its active one, until each has moved. */
 export interface StillOnAccount {
     readonly accountId: string;
     readonly label: string;
     readonly count: number;
+    /** What they wait for that has no time limit (Tynn #1248). */
+    readonly after?: MoveAfter;
     /** It cannot move to the active account: why, in plain words (Restart then starts it fresh, a new conversation). */
     readonly stays?: string;
 }
@@ -100,7 +104,7 @@ export function accountsView(known: readonly KnownAccountRecord[], readings: rea
             const r = readingOf(a.id);
             const windows: AccountWindowRow[] = [...(r?.windows ?? [])];
             const own = a.configDir !== undefined ? { ownDirectory: true as const, ...(a.method ? { method: a.method } : {}) } : {};
-            return { id: a.id, provider, label: a.label, email: a.identity.email, plan: a.identity.plan ?? r?.room.plan ?? null, active: active[provider] === a.id, read: r !== undefined, windows, ...own, ...(live[a.id] ? { live: live[a.id]! } : {}), ...(extras.usage?.[a.id] ? { usage: extras.usage[a.id]! } : {}) };
+            return { id: a.id, provider, label: a.label, email: a.identity.email, plan: planName(a.identity.plan ?? r?.room.plan), active: active[provider] === a.id, read: r !== undefined, windows, ...own, ...(live[a.id] ? { live: live[a.id]! } : {}), ...(extras.usage?.[a.id] ? { usage: extras.usage[a.id]! } : {}) };
         });
         const stillOn = (extras.stillOn?.[provider] ?? []).filter((s) => s.count > 0 && s.accountId !== active[provider]);
         out.push({ provider, accounts: [...accounts.filter((a) => a.active), ...accounts.filter((a) => !a.active)], ...(stillOn.length > 0 ? { stillOn } : {}) });
