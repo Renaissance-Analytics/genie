@@ -5,9 +5,9 @@
 const WHY = {
     refused: 'Genie is not signed in to Tynn. Sign in (Settings → Accounts), then open it again.',
     offline: 'Tynn did not answer. Close this window and open it again once it does.',
-    inactive: 'its Tynn identity or key is inactive. Renew the key in Tynn, then open it again.',
+    inactive: 'its Tynn key does not work. The agent’s page says why and what to do. Then open it again.',
     conflict: 'its Tynn identity or project does not match this one. Settle that in Tynn, then open it again.',
-    pending: 'an earlier request for its key is not confirmed yet. Look at its keys in Tynn, then open it again.',
+    pending: 'a request for its key got no answer. The agent’s page says what to do. Then open it again.',
     storage: 'its key could not be read from the keychain. Unlock the keychain, then open it again.',
     workspace: 'the workspace’s link to Tynn could not be read. Check the workspace, then open it again.',
     failed: 'Genie could not get its key. Close this window and open it again.',
