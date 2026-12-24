@@ -1,5 +1,5 @@
 import { Button, Icon, Modal } from '@particle-academy/react-fancy';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Flash } from './Flash.js';
 import { CONNECT_EMPTY_GUIDANCE, type ConnectProgress } from '../../core/connect-machine.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
@@ -83,13 +83,21 @@ const OPEN_BUTTON = 'inline-flex items-center rounded-md bg-[var(--primary)] px-
 /** How often the list is asked for again while it is on screen with a share link's machine on it. */
 export const LINK_RECHECK_MS = 20_000;
 
-export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {} }: {
+export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onRecheck }: {
     list: TynnWorkstationList;
     onOpenWorkstation?: ((workstation: TynnWorkstationRow) => void) | undefined;
     opening?: Readonly<Record<string, ConnectProgress>> | undefined;
     /** Ask Tynn again without a word: a share link's machine leaves when its visit is over (Tynn #1299). */
     onRecheck?: (() => void) | undefined;
 }) {
+    const recheck = useRef(onRecheck);
+    useEffect(() => { recheck.current = onRecheck; });
+    const hasPass = list.ok && list.workstations.some((w) => w.sessionOnly === true);
+    useEffect(() => {
+        if (!hasPass) return;
+        const timer = setInterval(() => recheck.current?.(), LINK_RECHECK_MS);
+        return () => clearInterval(timer);
+    }, [hasPass]);
     if (!list.ok || list.workstations.length === 0) {
         return (
             <div data-tynn-workstations={list.ok ? 'empty' : 'unavailable'} className="flex flex-col gap-1 text-xs text-[var(--fg-3)]">
@@ -188,7 +196,7 @@ export interface ConnectMenuProps {
  * A machine is a host or a client by what it does (Tynn #893), so a row says no role and offers no role change. The menu is
  * for connecting.
  */
-export function ConnectMenu({ workstations, onOpenWorkstation, onOpenSurface, onOpenLink, refresh = { kind: 'idle' }, onRefresh, fill = false }: ConnectMenuProps) {
+export function ConnectMenu({ workstations, onOpenWorkstation, onOpenSurface, onOpenLink, refresh = { kind: 'idle' }, onRefresh, onRecheck, fill = false }: ConnectMenuProps) {
     const [opening, open] = useOpenProgress(onOpenWorkstation);
     const quiet = 'flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]';
     return (
@@ -206,7 +214,7 @@ export function ConnectMenu({ workstations, onOpenWorkstation, onOpenSurface, on
             {workstations === null ? (
                 <p data-tynn-workstations="loading" className="flex items-center gap-1.5 text-xs text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Asking Tynn for your machines…</p>
             ) : (
-                <TynnWorkstationRows list={workstations} onOpenWorkstation={open} opening={opening} />
+                <TynnWorkstationRows list={workstations} onOpenWorkstation={open} opening={opening} onRecheck={onRecheck} />
             )}
             <div className="flex items-center gap-1 border-t border-[var(--border-1)] pt-1.5">
                 {onOpenLink ? (
@@ -228,9 +236,10 @@ export function ConnectMenu({ workstations, onOpenWorkstation, onOpenSurface, on
  * THE COMMAND WINDOW'S TWO WAYS IN (genie#1278 C1), in a window of their own: "Open a share link…" (paste, Open, its
  * progress) and "Connect to my workstations" (the same menu as the title bar's button).
  */
-export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, onOpenSurface, openLink, onSwitch, refresh, onRefresh, other }: {
+export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, onOpenSurface, openLink, onSwitch, refresh, onRefresh, onRecheck, other }: {
     refresh?: ConnectProgress | undefined;
     onRefresh?: (() => void) | undefined;
+    onRecheck?: (() => void) | undefined;
     /** `other`: the host and PIN form, your machines, the ones remembered (Tynn #640), as the window draws them. */
     other?: import('react').ReactNode;
     mode: 'link' | 'workstations' | 'other';
@@ -244,8 +253,8 @@ export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, 
 }) {
     const [value, setValue] = useState('');
     const [state, setState] = useState<ConnectProgress>({ kind: 'idle' });
-    // "Connect to my workstations" reads Tynn's list again each time it opens (M0 finding 1).
-    useEffect(() => { if (mode === 'workstations') onRefresh?.(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+    // "Connect to my workstations" reads Tynn's list again each time it opens (M0 finding 1); so does the other form, quietly.
+    useEffect(() => { if (mode === 'workstations') onRefresh?.(); else if (mode === 'other') onRecheck?.(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
     const open = () => {
         if (!openLink) { setState({ kind: 'failed', reason: 'Share links open from Genie on a desktop' }); return; }
         setState({ kind: 'working', step: 'Checking the link…' });
@@ -265,7 +274,7 @@ export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, 
                 ) : mode === 'link' ? (
                     <ShareLinkForm value={value} state={state} onChange={(v) => { setValue(v); if (state.kind !== 'working') setState({ kind: 'idle' }); }} onOpen={open} />
                 ) : (
-                    <ConnectMenu fill workstations={workstations} onOpenWorkstation={onOpenWorkstation} onOpenSurface={onOpenSurface} onOpenLink={() => onSwitch('link')} refresh={refresh} onRefresh={onRefresh} />
+                    <ConnectMenu fill workstations={workstations} onOpenWorkstation={onOpenWorkstation} onOpenSurface={onOpenSurface} onOpenLink={() => onSwitch('link')} refresh={refresh} onRefresh={onRefresh} onRecheck={onRecheck} />
                 )}
             </Modal.Body>
         </Modal>

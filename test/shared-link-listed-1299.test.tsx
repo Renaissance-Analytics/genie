@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConnectMenu, LINK_RECHECK_MS } from '../src/renderer/components/ConnectMenu.js';
+import { ConnectDialog, ConnectMenu, LINK_RECHECK_MS } from '../src/renderer/components/ConnectMenu.js';
+import { ConnectRemote } from '../src/renderer/components/FeatureSurfaces.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../src/renderer/relay-transport.js';
 import { forgetLinkMachines, knownHosts, rememberWorkstation } from '../src/renderer/remote-session.js';
 
@@ -55,6 +56,24 @@ describe('in the machine list', () => {
         await act(async () => { root.render(null); });
         await wait(LINK_RECHECK_MS * 3);
         expect(recheck).not.toHaveBeenCalled();
+    });
+});
+
+describe('in Connect to another machine', () => {
+    it('Tynn is asked again as it opens, and while such a machine is on its list', async () => {
+        const recheck = vi.fn(); const refresh = vi.fn();
+        const list = of(own, machine());
+        await act(async () => { root.render(<ConnectDialog mode="other" onClose={() => {}} workstations={list} onOpenSurface={() => {}} onSwitch={() => {}} onRefresh={refresh} onRecheck={recheck}
+            other={<ConnectRemote state={null} remembered={[]} onConnect={() => {}} onDisconnect={() => {}} tynnWorkstations={list} onRecheck={recheck} />} />); });
+        expect(recheck).toHaveBeenCalledTimes(1);
+        expect(document.querySelector('[data-connect-other] [data-tynn-workstations="shared"] [data-tynn-workstation-row="ws_link"]')).not.toBeNull();
+        await wait(LINK_RECHECK_MS + 10);
+        expect(recheck).toHaveBeenCalledTimes(2);
+        // The share link's own form shows no list, so it asks nothing.
+        await act(async () => { root.render(null); });
+        await act(async () => { root.render(<ConnectDialog mode="link" onClose={() => {}} workstations={list} onOpenSurface={() => {}} onSwitch={() => {}} onRefresh={refresh} onRecheck={recheck} />); });
+        expect(recheck).toHaveBeenCalledTimes(2);
+        expect(refresh).not.toHaveBeenCalled();
     });
 });
 

@@ -81,9 +81,10 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
         // No entitlement at all: Tynn still lists a machine whose share link was claimed, after its one session is over
         // (tynn.ai #394), with no source and not connectable. It is not this person's to reach, so it is not offered.
         if (typeof r.source !== 'string' || r.source === '') continue;
-        // A redeemed share LINK is a session-only pass (Tynn #724): it opens through the link's own handoff and never joins
-        // the account's hosts. (An older Tynn that does not say is not session-only.)
-        if (r.session_only === true) continue;
+        // A redeemed share LINK is a pass for one visit (Tynn #724): listed while Tynn says it can be opened, so its window
+        // can be opened again (#1299), and marked. (An older Tynn that does not say is not session-only.)
+        const pass = r.session_only === true;
+        if (pass && r.connectable !== true) continue;
         byId.set(r.id, {
             id: r.id,
             name: typeof r.name === 'string' && r.name !== '' ? r.name : r.id,
@@ -91,8 +92,10 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
             connectable: r.connectable === true,
             local: r.is_local === true,
             source: typeof r.source === 'string' ? r.source : null,
-            mine: r.source === 'owner' && r.registered_by_you === true,
+            // Never a pass, whatever the row says: mail between a person's own machines goes by this.
+            mine: !pass && r.source === 'owner' && r.registered_by_you === true,
             online: typeof r.online === 'boolean' ? r.online : null,
+            ...(pass ? { sessionOnly: true as const } : {}),
         });
     }
     return { ok: true, workstations: [...byId.values()] };
