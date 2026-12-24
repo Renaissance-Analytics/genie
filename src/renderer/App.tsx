@@ -106,6 +106,7 @@ import { NewAgentModal } from './components/NewAgentModal.js';
 import { OffersDialog } from './components/OffersDialog.js';
 import { SaveToRepoDialog } from './components/SaveToRepoDialog.js';
 import { importedAgentsOffer, type ImportedAgent } from '../core/agent-adoption.js';
+import type { WiderSettings } from '../core/shared-agent-settings.js';
 import { pickerStart } from '../core/add-workspace.js';
 import { PluginEditorsContext } from './plugin-editors-context.js';
 import { PanelHostContext } from './components/PluginPane.js';
@@ -127,7 +128,8 @@ import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './k
 import { deviceAnswers } from './kept-answers-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
-import { waitingHere } from '../core/compliance-view.js';
+import { complianceLink, waitingHere } from '../core/compliance-view.js';
+import type { Surface } from '../core/rail-view.js';
 import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
@@ -385,12 +387,23 @@ function visibleAgentSubject(snapshot: GenieSnapshot, subject: string | null): s
 }
 
 /**
- * Where THIS machine's Genie browser opens for a relay window's workstation, and what it is called: over this window, on its
+ * Where THIS machine's Genie browser opens for a remote window's machine, and what it is called: over this window, on its
  * display (Tynn #739). genie-host opens it (deviceLink.openBrowser, Tynn #941); this is only where, never which.
  */
 function browserView(): import('./device-channels.js').BrowserView {
     if (typeof window === 'undefined') return {};
     return { title: document.title, anchor: { x: window.screenX, y: window.screenY, width: window.outerWidth, height: window.outerHeight } };
+}
+
+/**
+ * What this machine lends a window of another one, whether Tynn or an address reached it (Tynn #1078): the Genie browser on
+ * that machine's sites, and the word of which sites those are for its picker. A Take Over window says none.
+ */
+function browserLent(net: NonNullable<GenieBridge['tynnNetwork']>, channel: string, companion: boolean): Pick<NonNullable<Parameters<typeof connectRemote>[3]>, 'browse' | 'browseSites'> {
+    return {
+        ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => net.openBrowser!(channel, address ?? null, hosts, { ...browserView(), ...about }) } : {}),
+        ...(net.browserSites && !companion ? { browseSites: (hosts: readonly string[], notice: string | null) => net.browserSites!(channel, hosts, notice) } : {}),
+    };
 }
 
 /** The own window's cached bridge, including local protocol families and retained native window/channel ports. */
@@ -515,7 +528,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     setRelayConnect({ kind: 'working', step: 'host' });
                     const transport = channelTransport(net, opened.channel);
                     // A host older than this client needs is said as such, never as its protocol words (Tynn #651).
-                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => net.openBrowser!(opened.channel, address ?? null, hosts, { ...browserView(), ...about }) } : {}), ...(net.browserSites && !companionTicket.current ? { browseSites: (hosts: readonly string[], notice: string | null) => net.browserSites!(opened.channel, hosts, notice) } : {}), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
+                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
                     setClient(next);
                     setState(next.state());
                     return next.ready.then((r) => {
@@ -551,7 +564,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                 if (!opened.ok) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason })); return false; }
                 const transport = channelTransport(net, opened.channel);
                 const ticket = companionTicket.current;
-                const next = connectRemote(transport, auth, label || 'another screen', { ...(ticket ? { companion: ticket } : { drive: true }), elevationPrompt: true });
+                const next = connectRemote(transport, auth, label || 'another screen', { ...(ticket ? { companion: ticket } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), elevationPrompt: true });
                 // Dropped after it was up: the host's words, when it has some.
                 transport.onClose(() => { const why = transport.closedBecause(); if (why) setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: why })); });
                 setClient(next);
@@ -1303,7 +1316,12 @@ function DesktopApp({ bridge }: AppProps) {
     // Not readable yet (no snapshot): an old internal route is used as it is; an address waits on the Dashboard.
     const askedRoute = routeFor(address, addressContext);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
-    useAddressInScope(address, (asked) => routeInScope(asked, windowScope, snapshot.agents), addressContext);
+    // The workspace the person is in, or was in last: a link to Compliance that names none opens its tab (Tynn #1290).
+    const lastWorkspace = useRef<string | null>(null);
+    const throughLink = (asked: string): string => complianceLink(asked, lastWorkspace.current, snapshot.workspaces?.filter((w) => !snapshot.hibernatedWorkspaces?.some((h) => h.id === w.id)) ?? null);
+    const inWorkspace = routeWorkspace(route, snapshot.agents);
+    useEffect(() => { if (snapshot.workspaces?.some((w) => w.id === inWorkspace)) lastWorkspace.current = inWorkspace; }, [inWorkspace, snapshot.workspaces]);
+    useAddressInScope(address, (asked) => throughLink(routeInScope(asked, windowScope, snapshot.agents)), addressContext);
     /*
      * WHERE AN AGENT ACTED (genie#1265; the owner, 2026-10-27): an agent's file, tab or site never moves this window — its
      * workspace is marked, and the rail row (and the Dashboard's header) pulses until the person ARRIVES there; the arrival
@@ -1330,7 +1348,8 @@ function DesktopApp({ bridge }: AppProps) {
     };
     useEffect(() => { arriveNow(); }, [route]);
     // Clicking the row of the workspace already on screen moves no hash, and is an arrival all the same.
-    const navigate = (next: string): void => {
+    const navigate = (asked: string): void => {
+        const next = throughLink(asked);
         if (next !== routeAt(currentAddress(address))) writeAddress(addressContext ? addressOf(next, addressContext) : next);
         if (next === route) arriveNow();
     };
@@ -1823,12 +1842,12 @@ function DesktopApp({ bridge }: AppProps) {
                             busy: roster.busy,
                             notice: roster.notice,
                             error: roster.error,
-                            onReattach: (name: string) => {
+                            onReattach: (name: string, accepted?: WiderSettings) => {
                                 setRoster((s) => (s ? { ...s, busy: name, notice: null, error: null } : s));
-                                void resolvedBridge.workspaces.adoptAgent!(workspaceId, name)
+                                void resolvedBridge.workspaces.adoptAgent!(workspaceId, name, accepted)
                                     .then(
                                         // Name what happened and what it did NOT do.
-                                        (r) => setRoster((s) => (s && s.workspaceId === workspaceId ? (r.ok ? { ...s, notice: `${name} is registered. Its .agents/${name}/AGENT.md was read, not rewritten.` } : { ...s, error: r.reason }) : s)),
+                                        (r) => setRoster((s) => (s && s.workspaceId === workspaceId ? (r.ok ? { ...s, notice: `${name} is registered. Its .agents/${name}/AGENT.md was read, not rewritten.`, error: r.note ?? null } : { ...s, error: r.reason }) : s)),
                                         (e: unknown) => setRoster((s) => (s && s.workspaceId === workspaceId ? { ...s, error: e instanceof Error ? e.message : String(e) } : s)),
                                     )
                                     .finally(() => { setRoster((s) => (s ? { ...s, busy: null } : s)); readRoster(resolvedBridge, workspaceId); });
@@ -2359,7 +2378,9 @@ function DesktopApp({ bridge }: AppProps) {
     if (currentFlow) lastFlowOwner.current = { id: currentFlow.id, workspaceId: currentFlow.workspaceId };
     const flowWorkspaceId = parsed.surface === 'flow' ? parsed.workspaceId ?? (lastFlowOwner.current?.id === parsed.flowId ? lastFlowOwner.current.workspaceId : null) : null;
     useEffect(() => {
-        if (!SERVABLE.includes(surface)) replaceAddress((at) => (SERVABLE.includes(parseRoute(routeAt(at)).surface) ? null : DEFAULT_ROUTE), address);
+        // A link to Compliance that names no workspace is no page, and waits for the workspaces (`throughLink`).
+        const stays = (s: Surface): boolean => s === 'compliance' || SERVABLE.includes(s);
+        if (!stays(surface)) replaceAddress((at) => (stays(parseRoute(routeAt(at)).surface) ? null : DEFAULT_ROUTE), address);
     }, [surface]);
 
     // A TAKE OVER WINDOW renders the terminal and nothing else: no rail, no bar, no Deck. The
@@ -2910,7 +2931,7 @@ function DesktopApp({ bridge }: AppProps) {
         {resolvedBridge?.workspaces.adoptAgent ? (
             <ImportedAgentsModal
                 shown={cameWith ? { workspaceId: cameWith.workspaceId, name: workspaceLabel(snapshot.workspaces, cameWith.workspaceId), path: snapshot.workspaces?.find((w) => w.id === cameWith.workspaceId)?.path ?? null, agents: cameWith.agents } : null}
-                api={{ adopt: (workspaceId, name) => resolvedBridge.workspaces.adoptAgent!(workspaceId, name) }}
+                api={{ adopt: (workspaceId, name, accepted) => resolvedBridge.workspaces.adoptAgent!(workspaceId, name, accepted) }}
                 onClose={() => setCameWith(null)}
             />
         ) : null}

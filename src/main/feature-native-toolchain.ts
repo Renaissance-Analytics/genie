@@ -30,6 +30,7 @@ import type { PatchOutcome } from '../core/patch-line.js';
 import { runtimeDir, userHome } from './paths.js';
 import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import type { PhpCacheKeeper } from './php-cache.js';
 import { PhpReleaseFeed } from './php-release-feed.js';
 import { catalogLine, currentPhpCatalog } from '../core/php-releases.js';
 import { VC_RUNTIME_FOR_TOOLSET } from '../core/php-versions.js';
@@ -41,6 +42,8 @@ import type { ToolchainActivity } from '../core/toolchain-risk.js';
 
 /** Real native planners moved from the window. Stores and service graphs are supplied by genie-host. */
 export function nativeFeatureToolchain(deps: { home: string; providerHealth: ProviderHealthBook;
+    /** Tynn #1245: a removed PHP version's cache files go with it. Absent = genie-host's next look finds them. */
+    phpCache?: Pick<PhpCacheKeeper, 'drop'>;
     activity(): Promise<ToolchainActivity>; busy(step: string | null): void; download(url: string): Promise<Response>;
     /** Tynn #1067: genie-host's drain of a provider's running agents around its CLI's update. Absent = such an update is refused. */
     cliDrain?: NonNullable<FeaturePorts['toolchain']>['cliDrain'];
@@ -76,7 +79,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const longRunner: CommandRunner = (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) });
     const phpCaPorts = () => ({ platform: process.platform as Platform, fs: nodeToolchainFs(), dataDir: toolchainDataDir(), run: ((binary, args) => execFileRunner(binary, args, { timeoutMs: 120_000 })) as CommandRunner });
     const phpCa: PhpCaPort = { current: () => phpCaBundleNow(phpCaPorts()), ensure: () => ensurePhpCaBundle(phpCaPorts()) };
-    const phpVersionsBase = (): Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs' | 'ca'> => ({ platform: process.platform as PhpVersionsPorts['platform'], root: phpVersionsRoot(toolchainDataDir()), fs: nodePhpVersionsFs(), ca: phpCa });
+    const phpVersionsBase = (): Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs' | 'ca' | 'dropCache'> => ({ platform: process.platform as PhpVersionsPorts['platform'], root: phpVersionsRoot(toolchainDataDir()), fs: nodePhpVersionsFs(), ca: phpCa, ...(deps.phpCache ? { dropCache: (version: string) => { deps.phpCache?.drop(version); } } : {}) });
     const toolchainOps = (): ToolchainOpsPorts => ({
         platform: process.platform as Platform,
         run: longRunner,

@@ -3,7 +3,9 @@ import { importedAgents, type AgentFile, type ImportedAgent } from '../core/agen
 import { agentConfigsOf } from '../core/agent-config.js';
 import type { AcpProvider } from '../core/engine.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
+import { isWider, stillShared, type WiderSettings } from '../core/shared-agent-settings.js';
 import { moveAgentFrontmatter, type AgentConfigFs } from './agent-config-host.js';
+import type { WiderShared } from './tynn-shared-settings.js';
 
 /**
  * "IT CAME WITH AGENTS" ON THE HOST (Add workspace parity item 6; Genie 1's agents:roster / agents:adopt). Reads a
@@ -27,6 +29,9 @@ export interface AgentAdoptionPorts extends AgentConfigFs {
      */
     chosenDefaultAgentOf?(workspaceId: string): string | null;
     setDefaultAgent?(workspaceId: string, agentId: string): Promise<unknown>;
+    /** What Tynn's shared agents may do more than a new agent here (Tynn #1274); and giving an adopted agent what the person took of it. */
+    sharedSettings?(workspaceId: string): Promise<WiderShared>;
+    applyShared?(agentId: string, wider: WiderSettings): Promise<unknown>;
 }
 
 type Refusal = { ok: false; reason: string };
@@ -40,6 +45,10 @@ async function sacredOf(ports: AgentAdoptionPorts, workspaceId: string): Promise
     } catch {
         return null;
     }
+}
+
+async function sharedOf(ports: AgentAdoptionPorts, workspaceId: string): Promise<WiderShared> {
+    try { return (await ports.sharedSettings?.(workspaceId)) ?? (() => null); } catch { return () => null; }
 }
 
 /** The agents a workspace brought and has not registered — each with its reason when it cannot be adopted. */
@@ -65,7 +74,9 @@ export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId:
     }
     let manifest: unknown = null;
     try { manifest = JSON.parse((await ports.readText(join(workspace.path, 'project.json'))) ?? 'null'); } catch { manifest = null; }
-    return { ok: true, agents: importedAgents({ files, registered: ports.agentsOf(workspaceId), configs: agentConfigsOf(manifest), sacredName: await sacredOf(ports, workspaceId) }) };
+    const [sacredName, sharedFor] = await Promise.all([sacredOf(ports, workspaceId), sharedOf(ports, workspaceId)]);
+    const agents = importedAgents({ files, registered: ports.agentsOf(workspaceId), configs: agentConfigsOf(manifest), sacredName });
+    return { ok: true, agents: agents.map((a) => { const shared = a.refusal === null ? sharedFor(a.name, a.provider) : null; return shared ? { ...a, shared } : a; }) };
 }
 
 /** The default agent project.json's `workspace` names, or null. */
@@ -86,9 +97,10 @@ const inFlight = new Set<string>();
 
 /**
  * Adopt one: re-read (the list may be stale), then register it exactly once — never a refused name, never a name the
- * workspace already has, never one with no AGENT.md here.
+ * workspace already has, never one with no AGENT.md here. `accepted`: the shared settings the person took on the mount step
+ * (Tynn #1274); each is given only while Tynn still says what they were shown.
  */
-export async function adoptAgent(ports: AgentAdoptionPorts, workspaceId: string, name: string): Promise<{ ok: true; id: string; name: string } | Refusal> {
+export async function adoptAgent(ports: AgentAdoptionPorts, workspaceId: string, name: string, accepted?: WiderSettings): Promise<{ ok: true; id: string; name: string; note?: string } | Refusal> {
     const key = `${workspaceId}\u0000${name.toLowerCase()}`;
     if (inFlight.has(key)) return { ok: false, reason: `${name} is already being adopted` };
     inFlight.add(key);
@@ -106,7 +118,11 @@ export async function adoptAgent(ports: AgentAdoptionPorts, workspaceId: string,
         if (ports.setDefaultAgent && ports.chosenDefaultAgentOf?.(workspaceId) === null && (await declaredDefaultAgent(ports, workspaceId))?.toLowerCase() === agent.name.toLowerCase()) {
             await ports.setDefaultAgent(workspaceId, record.id);
         }
-        return { ok: true, id: record.id, name: record.name };
+        if (!accepted) return { ok: true, id: record.id, name: record.name };
+        const taken = stillShared(accepted, agent.shared ?? {});
+        if (isWider(taken)) await ports.applyShared?.(record.id, taken);
+        const all = Object.keys(taken).length === Object.keys(accepted).length;
+        return { ok: true, id: record.id, name: record.name, ...(all ? {} : { note: `Some of its shared settings changed or could not be read, so ${record.name} keeps this computer’s own for those. You can change them in its Settings.` }) };
     } finally {
         inFlight.delete(key);
     }

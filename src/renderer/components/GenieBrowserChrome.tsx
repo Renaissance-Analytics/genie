@@ -98,9 +98,10 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                 <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-nav="reload" aria-label="Reload" title="Reload" disabled={active === null} onClick={p.onReload} className={chromeButton}>
                     <Icon name="rotate-cw" size="xs" />
                 </Button>
-                {/* As the device picker is: the system's own list, which opens over the page (a view of its own). */}
+                {/* As the device picker is: the system's own list, which opens over the page (a view of its own). As wide as its
+                    longest row (names are cut, browser-machines.ts): a fixed width cut "(not connected)" off on Windows. */}
                 {machines.length > 0 ? (
-                    <div data-browser-machine={s.machine} className="w-44 shrink-0">
+                    <div data-browser-machine={s.machine} className="w-fit min-w-44 shrink-0">
                         <Select list={machines.map((m) => ({ value: m.key, label: machineLabel(m) }))} value={s.machine} onValueChange={p.onMachine} aria-label="Show the sites of" />
                     </div>
                 ) : null}

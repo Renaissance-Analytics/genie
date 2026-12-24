@@ -13,7 +13,7 @@ import type { TynnTabHost } from '../../core/tynn-pages.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { IssueWatchPanelView } from '../../core/issue-watch.js';
-import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
 import { SitePanel } from './SitePanel.js';
@@ -267,8 +267,8 @@ export interface WorkspaceProps {
     onOpenDeckItem?: ((itemId: string) => void) | undefined;
     /** The questions its page draws itself (Tynn #1264): a window of one workspace, with Control. */
     questions?: WorkspaceDashboardProps['questions'];
-    /** What applies here (Tynn #518), where no sidebar has its row. */
-    onOpenCompliance?: (() => void) | undefined;
+    /** The Compliance tab's page (Tynn #1290). */
+    compliance?: ReactNode | undefined;
     onOpenAgent?: ((agentId: string) => void) | undefined;
     /** The agents open as tabs in this workspace's strip (Tynn #805), and closing one. */
     agentTabs?: ReadonlyArray<{ id: string; name: string; state: string }> | undefined;
@@ -289,7 +289,7 @@ function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
@@ -706,7 +706,6 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
                 );
             }) : null}
             <span data-bar-actions="" className="flex shrink-0 items-center">
-                {onOpenCompliance ? <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="open-compliance" aria-label="Compliance" title="Compliance" onClick={onOpenCompliance} className={BAR_ACTION}><Icon name="scale" size="xs" /></Button> : null}
                 {onOpenScratchTerminal ? <ScratchTerminalButton open={onOpenScratchTerminal} /> : null}
                 {ops && !looking ? <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="remove-workspace" aria-label="Remove from Genie" title="Remove from Genie…" onClick={ops.onPreviewRemove} className={BAR_ACTION}><Icon name="trash-2" size="xs" /></Button> : null}
             </span>
@@ -977,6 +976,8 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
             {/* THE TYNN TAB (genie#1295): the linked project's workspace (its pages, the board among them), natively — no user menu, no project picker. */}
             {/* A window that may only look is refused the project itself (its host: full control only), so it is told why (Tynn #1265). */}
             {onScreen === 'tynn' && tynnBoard && issueWatch?.linked === true ? <div data-workspace-body="tynn" className="flex min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="Tynn" resetKeys={[workspace.id]}><OnlyLookLine className="p-5" /><KeptAway><TynnTab workspaceId={workspace.id} host={tynnBoard} issues={tynnIssues} updates={tynnUpdates} /></KeptAway></ErrorBoundary></div> : null}
+            {/* COMPLIANCE (Tynn #1290): the Shell's, which keeps the person's place in it (kept-tabs.tsx). */}
+            {onScreen === 'compliance' ? <div data-workspace-body="compliance" className="flex min-h-0 flex-1 flex-col">{compliance}</div> : null}
             {/* A TAB YOU DESIGNED (Tynn #282): its grid of panels, designed in place. */}
             {onScreen.startsWith('tab:') ? (() => {
                 const tab = designed.tabs.find((t) => `tab:${t.id}` === view);

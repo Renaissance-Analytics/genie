@@ -1,5 +1,5 @@
 import { genSiteName } from '../core/site-reach.js';
-import type { BrowserMachine } from '../core/browser-machines.js';
+import { isOtherMachine, type BrowserMachine } from '../core/browser-machines.js';
 import { isCookieMessage, type CookieMessage } from '../core/cookie-sync.js';
 
 /**
@@ -54,7 +54,7 @@ export interface BrowserRemote {
 
 function browserRemote(raw: unknown): BrowserRemote {
     const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof BrowserRemote, unknown>>;
-    const fine = typeof r.key === 'string' && r.key.startsWith('relay:') && typeof r.title === 'string' && typeof r.port === 'number'
+    const fine = isOtherMachine(r.key) && typeof r.title === 'string' && typeof r.port === 'number'
         && (typeof r.ca === 'string' || r.ca === null) && Array.isArray(r.hosts) && r.hosts.every((h) => typeof h === 'string');
     if (!fine) throw new Error('that is not another workstation to browse');
     return { key: r.key as string, title: r.title as string, port: r.port as number, ca: r.ca as string | null, hosts: r.hosts as string[], ...(typeof r.machine === 'string' ? { machine: r.machine } : {}), ...(typeof r.notice === 'string' ? { notice: r.notice } : {}) };
@@ -129,8 +129,8 @@ export interface BrowserServicePorts {
     /** Why this host has no Genie browser (P10.1d: plain Node, no Electron to start it with). Absent = it has one. */
     readonly unavailable?: string;
     readonly now?: () => number;
-    /** The door to a connected workstation, made when there is none (Tynn #1078); null = it is not connected. */
-    readonly remoteDoor?: (workstationId: string) => Promise<{ port: number; ca: string | null } | null>;
+    /** The door to a connected machine, by its key, made when there is none (Tynn #1078); null = it is not connected. */
+    readonly remoteDoor?: (key: string) => Promise<{ port: number; ca: string | null } | null>;
     /**
      * Tynn #1103: make a Genie site reachable from the person's normal browser (site-reach-open.ts: the #743 setup when one
      * is due) and answer its URL; the Genie browser's process opens it. Absent = this host has no hosting.
@@ -242,13 +242,13 @@ export class BrowserService {
             case 'remoteDoor': {
                 if (from !== this.#browser) throw new Error('only the linked browser asks for a door to another workstation');
                 const key = args[0];
-                if (typeof key !== 'string' || !key.startsWith('relay:')) throw new Error('that is not another workstation to browse');
-                return await this.#ports.remoteDoor?.(key.slice('relay:'.length)) ?? null;
+                if (!isOtherMachine(key)) throw new Error('that is not another workstation to browse');
+                return await this.#ports.remoteDoor?.(key) ?? null;
             }
             case 'remoteRefused': {
                 const [key, name, reason] = args;
                 const host = genSiteName(name);
-                if (typeof key !== 'string' || !key.startsWith('relay:') || host === null || typeof reason !== 'string') throw new Error('that is not a site another workstation refused');
+                if (!isOtherMachine(key) || host === null || typeof reason !== 'string') throw new Error('that is not a site another workstation refused');
                 // With no browser linked there is no tab to say it in.
                 if (this.#browser !== null) this.#emit({ kind: 'remoteRefused', key, host, reason });
                 return null;

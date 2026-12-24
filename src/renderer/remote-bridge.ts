@@ -768,7 +768,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             tynnOwnerOptions: () => answer('workspaces.tynnOwnerOptions'),
             createTynnProject: (input) => answer('workspaces.createTynnProject', input),
             importedAgents: (workspaceId) => answer('workspaces.importedAgents', workspaceId),
-            adoptAgent: (workspaceId, name) => answer('workspaces.adoptAgent', workspaceId, name),
+            adoptAgent: (workspaceId, name, accepted) => answer('workspaces.adoptAgent', workspaceId, name, ...(accepted ? [accepted] : [])),
             previewAddFromTynn: (projectId, parent) => answer('workspaces.previewAddFromTynn', projectId, parent),
             confirmAddFromTynn: (parent, projectId) => answer('workspaces.confirmAddFromTynn', parent, projectId),
             hibernate: (workspaceId) => answer('workspaces.hibernate', workspaceId),
