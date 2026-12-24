@@ -42,7 +42,7 @@ export interface SyncedHere {
 /** The mark's few words (none where all is well), and the whole of it, on hover and for a screen reader. */
 const WORDS: Record<AgentSyncState, readonly [string, string]> = {
     synced: ['', 'Tynn has this agent’s settings.'],
-    waiting: ['Waiting for Tynn', 'A change made here is kept, and goes to Tynn as soon as it can be reached and you are signed in.'],
+    waiting: ['Waiting for Tynn', 'A change made here is kept, and goes to Tynn by itself.'],
     clash: ['Differs from Tynn', 'Somebody else changed the same setting. Say below whose is used.'],
     refused: ['Something stays here', 'A setting is not sent to Tynn. It is named below.'],
     'not-allowed': ['Not changed in Tynn', 'The person signed in here may not change this project’s agents in Tynn. The change is kept here.'],
