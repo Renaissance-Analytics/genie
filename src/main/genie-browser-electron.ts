@@ -17,7 +17,7 @@ import { GenieBrowserSet, SINGLE, type BrowserShell } from './genie-browser-set.
 import { NO_DOOR, type BrowserAnswer, type GenieBrowser, type TabViewEvents, type TabViewPort } from './genie-browser-window.js';
 import { attachPageNavigation } from './page-navigation-electron.js';
 import { typedTextOf } from './page-typed-text-frames.js';
-import { bringUp, onceShowable, showWhenReady, type Activation, type ActivationLedger } from '../core/window-activation.js';
+import { bringUp, onceShowable, showWhenReady, whenFocused, type Activation, type ActivationLedger } from '../core/window-activation.js';
 
 /**
  * THE GENIE BROWSER WINDOW — the Electron half (beta.35 item 36; Genie 1's main/testing-browser/index.ts). Everything
@@ -126,6 +126,9 @@ export function rerouteGenieBrowserSession(options: { frontDoorPort: number; caP
     sharedSession.routed = routeSession(sharedSession.ses, options.frontDoorPort, log);
     for (const store of workspaceStores.values()) store.routed = routeSession(store.ses, options.frontDoorPort, log);
 }
+
+/** How long the question about unsaved text waits for its window to be in front. */
+const QUESTION_WAIT_MS = 1_000;
 
 /**
  * A WORKSPACE'S STORE (the host split, P2b; the owner: "keep cookies in .genie/browser/{workspace}"): its logins at a chosen
@@ -458,6 +461,8 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
                 bringUp(window, { activation: how, reason: `Genie browser (${key})`, label: 'browser', ...(options.ledger ? { ledger: options.ledger } : {}) });
             },
             askToClose: async (name, pages) => {
+                await whenFocused(window, QUESTION_WAIT_MS);
+                if (window.isDestroyed()) return false;
                 const { message, detail, buttons } = closePagesQuestion(name, pages);
                 const { response } = await dialog.showMessageBox(window, { type: 'question', title: 'Genie browser', message, detail, buttons: [...buttons], defaultId: 1, cancelId: 1, noLink: true });
                 return response === 0;

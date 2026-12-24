@@ -57,6 +57,34 @@ export function bringUp(win: ActivatableWindow, request: ActivationRequest): voi
     if (!win.isFocused()) win.flashFrame(true);
 }
 
+/** The slice of a window that `whenFocused` listens on. */
+export interface FocusableWindow {
+    isDestroyed(): boolean;
+    isFocused(): boolean;
+    once(event: 'focus' | 'closed', listener: () => void): unknown;
+    removeListener(event: 'focus' | 'closed', listener: () => void): unknown;
+}
+
+/**
+ * WHEN A WINDOW BROUGHT UP IS IN FRONT (Tynn #1078). A Wayland desktop gives the keyboard some 30 ms after `focus()`. A
+ * question opened before that is covered by its own window once it comes. Resolves on the focus, on the window's close,
+ * or after `limitMs`: a desktop may refuse the focus, and the question must still be asked.
+ */
+export function whenFocused(win: FocusableWindow, limitMs: number): Promise<void> {
+    if (win.isDestroyed() || win.isFocused()) return Promise.resolve();
+    return new Promise((resolve) => {
+        const over = (): void => {
+            clearTimeout(timer);
+            win.removeListener('focus', over);
+            win.removeListener('closed', over);
+            resolve();
+        };
+        const timer = setTimeout(over, limitMs);
+        win.once('focus', over);
+        win.once('closed', over);
+    });
+}
+
 /** The slice of a NEW Electron BrowserWindow that `onceShowable` listens on. */
 export interface FirstShowWindow {
     once(event: 'ready-to-show', listener: () => void): unknown;
