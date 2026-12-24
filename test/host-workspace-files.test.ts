@@ -17,7 +17,7 @@ function rig(start: { id: string; path: string; project?: string }[], signedIn =
     const registryListeners = new Set<() => void>();
     const tynnListeners = new Set<() => void>();
     const mcpListeners = new Set<() => void>();
-    const mayListeners = new Set<(id: string) => void>();
+    const mayListeners = new Set<(id: string, parts: readonly ('docs' | 'config')[]) => void>();
     const fail = new Set<string>();
     const ports: WorkspaceFilesSyncPorts = {
         workspaces: () => workspaces,
@@ -42,7 +42,7 @@ function rig(start: { id: string; path: string; project?: string }[], signedIn =
         touch: () => { for (const l of [...registryListeners]) l(); },
         tynn: (on: boolean) => { tynn = on; for (const l of [...tynnListeners]) l(); },
         serving: () => { for (const l of [...mcpListeners]) l(); },
-        mayWrite: (id: string) => { for (const l of [...mayListeners]) l(id); },
+        mayWrite: (id: string, parts: readonly ('docs' | 'config')[] = ['docs', 'config']) => { for (const l of [...mayListeners]) l(id, parts); },
         listening: () => registryListeners.size + tynnListeners.size + mcpListeners.size + mayListeners.size,
     };
 }
@@ -125,6 +125,18 @@ describe('genie-host keeps every workspace\'s agent files (step 2e-2)', () => {
         r.mayWrite('gone');
         await r.settle();
         expect(r.calls.sort()).toEqual(['config /w/genie', 'docs /w/genie']);
+    });
+
+    it('of a workspace Genie may write now, only the part that was held is written', async () => {
+        const r = rig([{ id: 'genie', path: '/w/genie' }]);
+        syncWorkspaceFiles(r.ports);
+        await r.settle();
+        r.calls.length = 0;
+        r.mayWrite('genie', ['docs']);
+        await r.settle();
+        r.mayWrite('genie', ['config']);
+        await r.settle();
+        expect(r.calls).toEqual(['docs /w/genie', 'config /w/genie']);
     });
 
     it('stopped, it listens to nothing and writes nothing more', async () => {

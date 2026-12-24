@@ -10,6 +10,9 @@
  */
 export type SyncSource = 'start' | 'you';
 
+/** The two parts Genie writes into a workspace: its instructions, and its harness configs. */
+export type FilesPart = 'docs' | 'config';
+
 /** Why Genie writes nothing into a workspace (Tynn #1231). */
 export type FilesHold = 'untrusted' | 'unread' | 'no-hosting' | 'asleep';
 export const FILES_HOLD_WORDS: Readonly<Record<FilesHold, string>> = {
@@ -42,7 +45,7 @@ export class AgentFilesHealth {
     readonly #config = new Map<string, { at: number; source: SyncSource; failed: Array<{ step: string; error: string }> }>();
 
     /** Per workspace, per part of the sync (its instructions, its harness configs): why it was not written. */
-    readonly #holds = new Map<string, Map<string, { why: FilesHold; at: number; source: SyncSource }>>();
+    readonly #holds = new Map<string, Map<FilesPart, { why: FilesHold; at: number; source: SyncSource }>>();
 
     /** `onChange`: a record was made. */
     constructor(private readonly onChange: () => void = () => {}) {}
@@ -70,8 +73,8 @@ export class AgentFilesHealth {
     }
 
     /** One part was not written, and why; `null` = it may be written now. */
-    hold(workspacePath: string, part: string, why: FilesHold | null, now = Date.now(), source: SyncSource = 'start'): void {
-        const parts = this.#holds.get(workspacePath) ?? new Map<string, { why: FilesHold; at: number; source: SyncSource }>();
+    hold(workspacePath: string, part: FilesPart, why: FilesHold | null, now = Date.now(), source: SyncSource = 'start'): void {
+        const parts = this.#holds.get(workspacePath) ?? new Map<FilesPart, { why: FilesHold; at: number; source: SyncSource }>();
         if (why === null) {
             if (!parts.delete(part)) return;
             if (parts.size === 0) this.#holds.delete(workspacePath);
@@ -84,6 +87,9 @@ export class AgentFilesHealth {
 
     /** Why Genie writes nothing here now, from its last try; `null` = nothing is held. */
     holds(workspacePath: string): FilesHold | null { return this.#lastHold(workspacePath)?.why ?? null; }
+
+    /** The parts held now, from each one's last try. */
+    heldParts(workspacePath: string): FilesPart[] { return [...(this.#holds.get(workspacePath)?.keys() ?? [])]; }
 
     #lastHold(workspacePath: string): { why: FilesHold; at: number; source: SyncSource } | null {
         return [...(this.#holds.get(workspacePath)?.values() ?? [])].reduce<{ why: FilesHold; at: number; source: SyncSource } | null>((last, h) => (last === null || h.at >= last.at ? h : last), null);
