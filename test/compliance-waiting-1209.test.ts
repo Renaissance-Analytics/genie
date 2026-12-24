@@ -106,6 +106,16 @@ describe('what one agent has waiting', () => {
         expect(g.mails.map((m) => m.text)).toEqual([expect.stringMatching(/saved now.*your answers to Q-SOC2-ASKED\.$/), expect.stringMatching(/not saved: your answers to Q-CARD-DATA\./)]);
     });
 
+    it('keeps the rest of an answer, and only that is written: a person who answered the replaced question does not stop it', async () => {
+        const g = run();
+        await g.a({ [CARD]: 'yes', [SOC2]: 'yes' });
+        await g.a({ [CARD]: 'no' });
+        await put({ [CARD]: { answer: 'no', by: 'person', on: ON } });
+        await g.press('write');
+        expect(await saved()).toMatchObject({ [CARD]: { answer: 'no', by: 'person' }, [SOC2]: { answer: 'yes', by: 'agent' } });
+        expect(g.mails.map((m) => m.text).filter((text) => text.includes('not saved'))).toEqual([]);
+    });
+
     it('is not another agent\'s: two keep one each, and each hears of its own', async () => {
         const g = run();
         for (let i = 0; i < 5; i++) { await g.a({ [CARD]: 'no' }); await g.b({ [CARD]: 'yes' }); }
