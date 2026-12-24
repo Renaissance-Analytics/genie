@@ -155,7 +155,7 @@ try {
 
     // 4, 5. A COMMIT: refused by git, which has no name to sign it with, then made.
     const SUMMARY = '[data-git-commit-composer] input', TEXT = '[data-git-commit-composer] textarea', COMMIT = '[data-git-commit-composer] button[type="submit"]', ERROR = '[data-repo-error]';
-    await go('genie://workspace/tynn');
+    await go('genie://workspace/tynn?view=terminals');
     await press('[data-action="add-plugin-pane"]');
     await press('[data-plugin-panel="ai.genie.repository/changes"]');
     await until('the repository', async () => (await words('[data-repo-branch]'))?.startsWith('main') || (await words(ERROR)) !== null, 30_000);
