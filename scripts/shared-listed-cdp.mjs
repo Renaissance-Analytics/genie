@@ -37,10 +37,15 @@ setTimeout(() => { check(false, 'the-12-min-cap'); void over(); }, 12 * 60_000).
 // ── A PERSON'S HANDS ──
 async function click(p, selector, ms = 20_000) {
     await closeWhatsNew((expression) => p.evaluate(expression));
-    const at = await until(() => p.evaluate((sel) => {
-        const e = [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0 && !x.disabled);
-        if (!e) return null;
+    // Where it stands still: a menu's buttons move when Tynn's answer takes the place of "Asking Tynn...".
+    const at = await until(() => p.evaluate(async (sel) => {
+        const find = () => [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0 && !x.disabled);
+        const was = find()?.getBoundingClientRect();
+        await new Promise((done) => setTimeout(done, 250));
+        const e = find();
+        if (!was || !e) return null;
         const b = e.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+        if (was.x !== b.x || was.y !== b.y) return null;
         const top = document.elementFromPoint(x, y);
         return top && (e.contains(top) || top.contains(e)) ? { x, y } : null;
     }, selector), ms);
