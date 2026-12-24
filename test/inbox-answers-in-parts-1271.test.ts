@@ -4,6 +4,8 @@ import { HUMAN } from '../src/core/inbox.js';
 import { pairKey } from '../src/core/inbox-threads.js';
 import { remoteOffer, type ProtocolOffer } from '../src/core/protocol-version.js';
 import { FRAME_TOO_LARGE } from '../src/core/remote-frame.js';
+import type { AttentionStore } from '../src/main/attention-store.js';
+import type { InboxStore } from '../src/main/inbox-store.js';
 import { E2E_REST_TEXT_MAX_BYTES } from '../src/main/relay-e2e.js';
 import type { FeatureData } from '../src/renderer/features.js';
 import type { RemoteOptions } from '../src/renderer/remote-bridge.js';
@@ -27,7 +29,7 @@ let f: GroupTwoFixture;
 let questionId: string, fileId: string, hugeId: string;
 beforeAll(async () => {
     f = await groupTwoFixture();
-    const { inbox, attention } = (f.service as unknown as { ports: ConstructorParameters<typeof import('../src/main/features-host.js').HostFeatures>[0] }).ports;
+    const { inbox, attention } = (f.service as unknown as { ports: { inbox: InboxStore; attention: AttentionStore } }).ports;
     for (let i = 0; i < 300; i += 1) await inbox.send({ from: (i % 2 ? HUMAN : atlas) as never, to: (i % 2 ? atlas : HUMAN) as never, text: `${i} ${words(1_500)}` });
     const asked = await attention.ask({ agentId: atlas as never, agentName: 'atlas', workspaceId: 'work', questions: [{ header: 'Ship', question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }] }] }, { userActive: true });
     questionId = asked.questionId;
