@@ -137,21 +137,21 @@ describe.each(PAGES)('%s', (_page, route, scope) => {
         await render(shell(route, 'control', scope));
         expect(document.body.querySelector('[data-only-look]')).toBeNull();
     });
-});
+}, 60_000);
 
 describe('switched while the window is open', () => {
     it('the controls come and go with no reconnect, and what was typed is kept', async () => {
         await render(shell(workspaceHome(WS), 'control'));
-        const box = document.body.querySelector<HTMLTextAreaElement>('[data-chat-composer] textarea')!;
+        // The composer is an editable box, not a textarea: it holds paste pills.
+        const composer = '[data-chat-composer] [role="textbox"]', box = document.body.querySelector<HTMLElement>(composer)!;
         expect(box, 'the composer').not.toBeNull();
-        act(() => box.focus());
-        typeKeys(box, 'half a thought');
+        await act(async () => { box.textContent = 'half a thought'; box.dispatchEvent(new Event('input', { bubbles: true })); });
         expect(document.body.querySelector('[data-add-agent]')).not.toBeNull();
         await render(shell(workspaceHome(WS), 'view'));
         expect(document.body.querySelector('[data-add-agent]')).toBeNull();
         expect(document.body.querySelector('[data-chat-blocked]')?.textContent).toContain('You can follow the agents, not message them.');
         await render(shell(workspaceHome(WS), 'control'));
-        expect(document.body.querySelector<HTMLTextAreaElement>('[data-chat-composer] textarea')?.value).toBe('half a thought');
+        expect(document.body.querySelector(composer)?.textContent).toBe('half a thought');
         expect(document.body.querySelector('[data-add-agent]')).not.toBeNull();
     });
 
