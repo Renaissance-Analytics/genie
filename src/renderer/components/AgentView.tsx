@@ -580,8 +580,13 @@ function AgentViewBody({
     const railText = railSummary(session, note?.tone ?? null);
     const showColumn = railModeNow === 'full' || railOpen;
     const planShown = agent.fidelity !== 'observed' && planOpen === true;
+    // THE LEDGER FOLDED ONCE, from its raw rows (Tynn #1296): the Stream, the cards, the lanes, the find, the index and the
+    // right column all read these rows, one per call. Keyed on `prepared`: its `rows` grow in place.
+    const prepared = useStreamPrep(rows);
+    const calls = useCallsNow(session, agent.fidelity);
+    const activity = prepared.rows;
     // THE PROCESS-ENDED BLOCK (the board's error state): only when the session failed; the engine's own words.
-    const ended = processEnded(session, rows, log);
+    const ended = processEnded(session, activity, log);
     // THE TERMINAL BLOCK (the board's blind state): an observed agent's column carries its Take Over window's facts.
     const termBlock = agent.fidelity === 'observed' && takeOver ? takeOver : null;
 
@@ -595,12 +600,7 @@ function AgentViewBody({
 
     // THE INDEX COLUMN (the board): Turns / Files touched, counted from the rows; absent without turn markers.
     const shells = useMemo(() => agentShells(rows), [rows]);
-    // THE LEDGER FOLDED ONCE, from its raw rows (Tynn #1296): the Stream, the cards, the lanes, the find, the index and the
-    // Inspector all read these rows, one per call. Keyed on `prepared`: its `rows` grow in place.
-    const prepared = useStreamPrep(rows);
-    const calls = useCallsNow(session, agent.fidelity);
-    const activity = prepared.rows;
-    const index = active === 'stream' ? agentIndex(activity, session, workspace?.path ?? null, selectedId) : null;
+    const index = active === 'stream' ? agentIndex(activity, session, workspace?.path ?? null, selectedId, calls) : null;
     // WHO GIVES WAY IN A NARROW VIEW (Tynn #1223): the turns column to its numbers first, then the plan down to its floor.
     const columns = agentColumns({ view: viewWidth, turns: index !== null, plan: planShown, strip: railModeNow === 'strip' && !railOpen && railText ? 32 : 0 });
     const turnsNarrow = columns.turns === 'numbers';
@@ -626,7 +626,7 @@ function AgentViewBody({
     const drawerOpen = lanesOpenProp ?? ownLanesOpen;
     // THE `turns` LAYOUT (the board): the Stream folded into cards; the chips row goes, the index stays.
     const shownRows = layout === 'turns' ? findRows(rowsInRange(activity, range), findQuery) : [];
-    const cards = active === 'stream' && layout === 'turns' ? turnCards(shownRows, session, workspace?.path ?? null) : null;
+    const cards = active === 'stream' && layout === 'turns' ? turnCards(shownRows, session, workspace?.path ?? null, calls) : null;
 
     /**
      * Where a parked approval is ACTIONABLE — exactly one place.
@@ -1696,7 +1696,7 @@ function AgentViewBody({
                 {railModeNow === 'strip' ? (
                     <Button variant="ghost" size="xs" type="button" data-action="collapse-rail" onClick={() => setRailOpen(false)} className="flex h-7 shrink-0 items-center gap-1.5 border-b border-[var(--border-1)] px-3 text-[11px] text-[var(--fg-3)] hover:bg-[var(--bg-2)]">Close</Button>
                 ) : null}
-                {inspector ? <Inspector content={inspector} onClose={() => onSelect(null)} embedded header={diffHeader(rows, selectedId)} filesRoute={workspaceFiles} onNavigate={onNavigate} onRevert={revertSelected ?? undefined} revertOutcome={revertOutcome} /> : null}
+                {inspector ? <Inspector content={inspector} onClose={() => onSelect(null)} embedded header={diffHeader(activity, selectedId, calls)} filesRoute={workspaceFiles} onNavigate={onNavigate} onRevert={revertSelected ?? undefined} revertOutcome={revertOutcome} /> : null}
                 {ended || termBlock ? (
                 <div data-rail-column className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 text-xs">
                     {/* THE PERSONA (the board's empty state): the one thing known before the first turn, so it is on screen. */}
