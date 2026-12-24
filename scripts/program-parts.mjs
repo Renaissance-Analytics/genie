@@ -130,6 +130,8 @@ const words = (html) => html.replace(/&(?:#([0-9]+)|([a-z]+));/g, (whole, code, 
     if (ENTITIES[name] === undefined) throw new Error(`Rust's list of its standard library has ${whole}, which is not known here`);
     return ENTITIES[name];
 });
+/** The text between the tags: what stands before the first `<`, and after each tag's `>`. */
+const betweenTags = (html) => html.split('<').map((piece, i) => (i === 0 ? piece : piece.slice(piece.indexOf('>') + 1))).join('');
 const plain = (text) => text.replaceAll('\r\n', '\n').trim();
 
 /**
@@ -140,7 +142,7 @@ export function rustParts({ html, release, commit, licence }) {
     const [own, others] = html.replaceAll('\r\n', '\n').split(/<h2 id="out-of-tree-dependencies">/);
     const inTree = own?.split(/<h2 id="in-tree-files">/)[1];
     if (!inTree || !others) throw new Error("Rust's list of its standard library is not laid out as it was");
-    const files = plain(words(inTree.replace(/<[^>]+>/g, '')).replace(/[ \t]*\n\s*/g, '\n'));
+    const files = plain(words(betweenTags(inTree)).replace(/[ \t]*\n\s*/g, '\n'));
     const expressions = [...inTree.matchAll(/<b>License:<\/b>([^<]*)</g)].map((m) => words(m[1]).trim());
     const ids = [...new Set(expressions.flatMap((e) => e.match(/[A-Za-z0-9.-]+/g) ?? []).filter((w) => !['AND', 'OR', 'WITH'].includes(w)))].sort();
     if (ids.length === 0) throw new Error("Rust's list of its standard library names no licence for its own files");

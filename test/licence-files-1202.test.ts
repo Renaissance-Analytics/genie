@@ -143,7 +143,8 @@ describe('what Genie is called', () => {
     });
 
     it('no text calls it open source: the only one that says the words is LICENSE, to say it is not', () => {
-        const said = linesWith(OPEN_SOURCE).filter((l) => !l.file.startsWith('test/'));
+        // The texts of Caddy's modules are other people's licences, kept word for word (Tynn #1224): they say nothing of Genie.
+        const said = linesWith(OPEN_SOURCE).filter((l) => !l.file.startsWith('test/') && l.file !== 'scripts/caddy-modules.json');
         expect(said.map((l) => `${l.file}: ${l.text}`)).toEqual([
             'LICENSE: This makes Genie\'s source available to everyone. It is not an "open source"',
             'LICENSE: licence as the Open Source Initiative defines one, because it does not let',
