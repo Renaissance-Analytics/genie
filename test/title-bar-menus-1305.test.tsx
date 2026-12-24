@@ -110,7 +110,7 @@ describe('the share link dialog', () => {
     });
 
     it('wired: main says whether the window is there and tells every window, and the dialog hears it', () => {
-        const read = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
+        const read = (p: string) => readFileSync(`src/${p}`, 'utf8').replace(/\r\n/g, '\n');
         const main = read('main/main.ts');
         const body = main.slice(main.indexOf('function openRemoteWindow('), main.indexOf('function closeRelayWindowsOfOtherAccounts('));
         expect(body.match(/return remoteWindowThere\(\);/g)).toHaveLength(2);
@@ -186,10 +186,11 @@ describe('a title bar button that opens a menu', () => {
         act(() => { root.render(<AccountsChip view={view!} offer={null} now={0} />); });
         const chip = q('[data-account-chip]')!;
         const titles = () => [chip, ...chip.querySelectorAll('[title]')].filter((e) => e.hasAttribute('title')).length;
-        // CONTROL: closed, the whole address is one hover away.
-        expect(titles()).toBe(1);
+        // CONTROL: closed, the provider's name and the whole address are one hover away.
+        expect(titles()).toBe(2);
         act(() => { chip.click(); });
         expect(chip.getAttribute('aria-expanded')).toBe('true');
         expect(titles()).toBe(0);
+        expect(chip.querySelector('[data-provider-logo]')?.getAttribute('aria-label')).toBe('Claude Code');
     });
 });
