@@ -764,6 +764,8 @@ export class SessionHost {
     #moveGap: Promise<void> | null = null;
     #lastMoved: AgentId | null = null;
     readonly #inLine = new Set<AgentId>();
+    /** Of the agents in `#moving`, those whose move has started its new run. */
+    readonly #moveStarted = new Set<AgentId>();
     /** Tynn #1119: a moved run told to resume its background agents, until its next turn ends and Genie says which came back. */
     readonly #resuming = new Map<AgentId, { readonly run: number; readonly cut: CutWork }>();
     /** Every move scheduled or under way, from the switch to the owed prompts handed to the new run (`moved`, Tynn #794). */
@@ -1360,8 +1362,9 @@ export class SessionHost {
 
         // Changing accounts (Tynn #1190): the move itself starts the new run, and what is sent meanwhile is kept for it.
         // So does the way back, which may come while the move is still handing over what waited (Tynn #1248): taken for a start of
-        // somebody else's, it started nothing and the agent stayed down.
-        if (this.#moving.has(record.id) && how.why !== 'account-move' && how.why !== 'account-move-back') return { ok: true };
+        // somebody else's, it started nothing and the agent stayed down. And so does a Restart that ended the move's own new run while the
+        // move still waited for its answer or handed over: no other run comes.
+        if (this.#moving.has(record.id) && !this.#moveStarted.has(record.id) && how.why !== 'account-move' && how.why !== 'account-move-back') return { ok: true };
 
         /*
          * ONE PROVIDER PER AGENT, IN-PROCESS, AT ALL TIMES (hosting plan 1.3; Tynn #796). A run that is still stopping,
@@ -2335,6 +2338,7 @@ export class SessionHost {
             // Its old process could not be ended: the start refuses to put a second one beside it, and says so on the agent.
             if (verdict && !verdict.verified && verdict.survivors.length > 0 && !started.ok) { await this.#keepCut(agentId); return; }
             if (!started.ok) { this.refusals.delete(agentId); this.#moveBack(runRecord, cwd, from, active, started.reason); return; }
+            this.#moveStarted.add(agentId);
             this.#toldStayed.delete(agentId);
             if (this.#stayedWhy.delete(agentId)) this.#movesChanged();
             // Which background agents come back is reported after the turn these words open (`#reportResumed`).
@@ -2350,6 +2354,10 @@ export class SessionHost {
         } finally {
             this.#betweenRuns.delete(agentId);
             this.#moving.delete(agentId);
+            this.#moveStarted.delete(agentId);
+            // Restarted meanwhile, and the account switched after that: nothing looked at it while this went on.
+            const now = this.#running.get(agentId);
+            if (now && this.#elsewhere(now) !== null) this.#scheduleMove(agentId);
             this.#emit(agentId);
         }
     }
@@ -2419,12 +2427,15 @@ export class SessionHost {
 
     /** A move left no run to tell: what it cut is owed, in the agent's chat, to its next Restart. Not to one the person had stopped. */
     async #keepCut(agentId: AgentId, fresh?: boolean): Promise<void> {
+        const owed = this.#oweCut(agentId, fresh);
+        if (owed !== null) await this.#inOrder(agentId, () => this.#keepWords(agentId, owed));
+    }
+
+    #oweCut(agentId: AgentId, fresh?: boolean): OwedWords | null {
         const cut = this.#cutByMove.get(agentId);
         this.#cutByMove.delete(agentId);
         const words = cut && !cut.paused ? cutWorkWords(cut.cut, { ...cut.of, ...(fresh === undefined ? {} : { fresh }) }) : null;
-        if (words === null) return;
-        const owed = this.#owe(agentId, words, 'genie');
-        await this.#inOrder(agentId, () => this.#keepWords(agentId, owed));
+        return words === null ? null : this.#owe(agentId, words, 'genie');
     }
 
     #owe(agentId: AgentId, text: string, by: string): OwedWords {
@@ -2751,6 +2762,9 @@ export class SessionHost {
     deliverOwed(agentId: AgentId, then?: { text: string; by: string }, only?: (by: string | null) => boolean): Promise<number> {
         // `then` (the word to carry on after a Restart cut a turn) goes AFTER what was owed. Owed from here on, whatever fails below.
         if (then) this.#owe(agentId, then.text, then.by);
+        // A Restart ended the move's new run before it was up: this run is told what the move cut.
+        const here = this.#running.get(agentId);
+        if (here && here.sayRunning !== true && this.#cutByMove.has(agentId) && (!this.#moving.has(agentId) || this.#moveStarted.has(agentId))) this.#oweCut(agentId);
         const waited = async (): Promise<number> => {
             // This agent's rows only: no other agent writes to its chat.
             await this.settled(agentId);
