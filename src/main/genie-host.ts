@@ -212,7 +212,7 @@ import { agentTynnSync } from './agent-tynn-sync.js';
 import { hostAgentKeys } from './host-agent-keys.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
-import { LOCAL_EVENTS, transportHub, type CallContext, type RemoteMethod, type ServerConnection } from '../core/remote-protocol.js';
+import { LOCAL_EVENTS, transportHub, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { CAP_ELEVATION_PROMPT, ELEVATION_EVENT, type ElevatedBatch, type Elevate } from '../core/elevation.js';
 import { ElevationBroker } from './elevation-broker.js';
 import { privilegedBatch, privilegedOutcome, realSudoPath, realSudoSpawn, runElevatedWithPassword, serialized, type AskPassword } from './linux-elevation.js';
@@ -235,7 +235,8 @@ import { uploadSender } from './uploads.js';
 import { sacredNameOf } from '../core/agent-adoption.js';
 import { RelayHostService } from './relay-host-service.js';
 import { readWorkstationRoleOutcome } from './workstation-role-reader.js';
-import { dialFrontDoor } from './relay-site.js';
+import { dialFrontDoor, type HostSites } from './relay-site.js';
+import { withDirectSites } from './direct-sites.js';
 import type { HostApi } from './remote-host.js';
 import { hostAloneApi } from './host-alone-api.js';
 import { APP_WINDOW, hostLocalPorts } from './host-local-ports.js';
@@ -1179,7 +1180,7 @@ async function main(): Promise<void> {
     });
     // Tynn #1103: the Genie browser bar's "Open in your browser" — the same setup as a site row's and the Deck's.
     const openInYourBrowser = hostingStack ? { openInYourBrowser: (host: string) => readySiteForYourBrowser({ hosts: () => hostingStack.sites.list().map((s) => s.host), frontDoor: () => hostingStack.externalFrontDoor, trustCertificate: () => hostingStack.trustCertificate(), syncHosts: () => hostingStack.syncHosts() }, host) } : {};
-    const browserService: BrowserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (workstationId) => deviceLinkService.doorTo(workstationId) });
+    const browserService: BrowserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (key) => deviceLinkService.doorTo(key) });
     // WHAT THE GENIE BROWSER NEEDS OF THIS HOST'S FRONT DOOR (Tynn #1046 D2): its port, Genie's CA, the hosts and each site's
     // workspace and label, said by this host from its own hosting, with or without a window, again when the front door
     // changes (frontDoorWatch) or a workspace's name may have (a registry write). A window says only how to start it.
@@ -1448,7 +1449,15 @@ async function main(): Promise<void> {
             }
         },
     });
-    const remoteHub = transportHub(remoteListen.transport);
+    // This host's sites, for the browser of a machine connected here: the same answer to a connection the Tynn relay admitted
+    // (Tynn #1261) and to one made by address and PIN (direct-sites.ts, Tynn #1078).
+    const hostSites: HostSites | null = hostingStack ? {
+        dial: (name) => dialFrontDoor(hostingStack.frontDoorPort, name),
+        ca: () => hostingStack.browserTrust().caPem,
+        refusal: (connection, name) => remoteAccessHost.remote.siteRefusal(connection, name),
+        onAccess: (listener) => remoteAccessHost.remote.onSiteAccess(listener),
+    } : null;
+    const remoteHub = transportHub(hostSites ? withDirectSites(remoteListen.transport, hostSites) : remoteListen.transport);
     remoteHub.add(protocolTunnels);
     // THIS MACHINE'S KEY IS HERE (P3.4), and the relay that signs with it (Tynn #410).
     const workstationService = new WorkstationService({
@@ -1495,7 +1504,7 @@ async function main(): Promise<void> {
             attach: (transport) => remoteHub.add(transport),
             onStatus,
             log: (message) => say(`tynn relay: ${message}`),
-            ...(hostingStack ? { site: { dial: (name: string) => dialFrontDoor(hostingStack.frontDoorPort, name), ca: () => hostingStack.browserTrust().caPem, refusal: (connection: ServerConnection, name: string) => remoteAccessHost.remote.siteRefusal(connection, name), onAccess: (listener: () => void) => remoteAccessHost.remote.onSiteAccess(listener) } } : {}),
+            ...(hostSites ? { site: hostSites } : {}),
         }),
         onChange: () => { featureChanged(); pokeSummary(); },
     });
@@ -2762,7 +2771,7 @@ async function main(): Promise<void> {
     // PHP'S CACHE FILES HAVE A LIMIT (Tynn #1245): looked at once the sites are up, then every hour. Only PHP on Windows keeps such files.
     const phpCache = process.platform === 'win32' ? new PhpCacheKeeper({ ...phpCacheInputs(home), log: (line) => { say(line); lifecycleLog(line); } }) : undefined;
     if (phpCache) keepPhpCache(phpCache);
-    const nativeToolchain = nativeFeatureToolchain({ home, ...(phpCache ? { phpCache } : {}), cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, download: downloadFeature, busy: step => hostFeatures?.busy(step),
+    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {

@@ -46,7 +46,7 @@ export interface BuiltinFlowsDeps {
 
 const refuse = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason: `${reason} Nothing was run.` });
 
-/** Why nothing starts, for the agent that asked and for the person on the Compliance page. */
+/** Why nothing starts, for the agent that asked and for the person in the workspace's Compliance tab. */
 const NOT_TRUSTED: Readonly<Record<Exclude<UnarmedVerdict, 'trusted'>, string>> = {
     untrusted: 'This workspace is not trusted on this computer, so no Flow runs in it.',
     unread: 'Genie is still reading whether this workspace is trusted. Try again in a moment.',

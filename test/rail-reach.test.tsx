@@ -56,9 +56,12 @@ describe('every servable feature surface is reachable by a labelled control', ()
         expect(rail()).toMatch(/data-nav="genie:\/\/browser"[\s\S]*?>Browser</);
     });
 
-    it('Compliance is a row, named as its page names itself (Tynn #518)', () => {
-        expect(rail()).toMatch(/data-nav="genie:\/\/compliance"[\s\S]*?>Compliance</);
-        expect(rail({ available: railSurfacesFor(['dashboard']) })).not.toContain('genie://compliance');
+    // REWRITTEN for Tynn #1290 (the owner: "the compliance page is not a page in the sidebar, it's a tab in every workspace").
+    it('Compliance is NOT a row: it is a tab of every workspace (positive control: Hosting still is a row)', () => {
+        const html = rail();
+        expect(html).not.toContain('genie://compliance');
+        expect(html).not.toMatch(/>Compliance</);
+        expect(html).toContain('data-nav="genie://hosting"');
     });
 
     it('a row exists only when its surface is served — CONTROL: absent from a build that cannot serve it', () => {

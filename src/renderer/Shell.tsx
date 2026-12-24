@@ -67,8 +67,9 @@ import { WorkspaceRuntimeModal } from './components/WorkspaceRuntimeModal.js';
 import { CouncilsSurface } from './components/CouncilsPage.js';
 import { councilWaitingHere } from '../core/council-deck.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
-import { ComplianceSurface, type ComplianceBodyProps } from './components/CompliancePage.js';
-import { complianceWorkspace, waitingHere } from '../core/compliance-view.js';
+import { ComplianceTab, Reading, type ComplianceBodyProps } from './components/CompliancePage.js';
+import { KeptPlace, KeptTabs } from './kept-tabs.js';
+import { waitingHere } from '../core/compliance-view.js';
 import type { SiteGuest } from './components/hosting-rows.js';
 import type { SharedSitesView } from './shared-sites-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
@@ -662,19 +663,9 @@ function ShellBody({
     // A read-only share's terminals send nothing that acts (Tynn #691), wherever one is drawn. One object per bridge.
     const shownTerminals = useMemo(() => (readOnly ? readOnlyTerminals(terminals) : terminals), [readOnly, terminals]);
     const parsed = parseRoute(route);
-    // COMPLIANCE OPENS ON THE WORKSPACE LAST VISITED (Tynn #518): its row names none, so the window remembers.
-    const awake = snapshot.workspaces?.filter((w) => !hiddenWorkspaces.has(w.id)) ?? null;
-    const visited = parsed.surface === 'compliance' ? parsed.workspaceId : routeWorkspace(route, snapshot.agents);
-    const lastVisited = useRef<string | null>(null);
-    useEffect(() => { if (visited !== null) lastVisited.current = visited; }, [visited]);
-    const complianceId = parsed.surface === 'compliance' ? complianceWorkspace(parsed.workspaceId, lastVisited.current, awake ?? []) : null;
-    // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
-    const complianceAgent = complianceId === null ? undefined
-        : snapshot.agents.find((a) => a.id === chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId: complianceId, readonly: false }, snapshot.agents, snapshot.workspaces));
     // WHAT WAITS ABOUT WHAT THE PAGE IS ON (Tynn #519, #867) is given to it. While the page draws it, it is no card over it: the
     // page says so itself (on-page.ts), and no stack below is given it.
     const councilWaiting = parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS;
-    const complianceWaiting = waitingHere(snapshot.deckItems, complianceId);
     const { onPage, tell } = useDrawnOnPage();
     const cardItems = useMemo(() => (onPage.size === 0 ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id))), [snapshot.deckItems, onPage]);
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !onPage.has(t.deckId));
@@ -826,6 +817,25 @@ function ShellBody({
         insertSeq.current += 1;
         setChatInsert({ agentId, seq: insertSeq.current, pill: { id: `ask-${insertSeq.current}`, text, label }, focus: true });
         onChatAgent(agentId);
+    };
+    /** One workspace's Compliance tab (Tynn #1290). */
+    const complianceOf = (workspaceId: string) => {
+        // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
+        const whom = chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId, readonly: false }, snapshot.agents, snapshot.workspaces);
+        const agent = snapshot.agents.find((a) => a.id === whom);
+        return (
+            <ErrorBoundary surface="Compliance" resetKeys={[workspaceId]}>
+                <ComplianceTab
+                    bridge={compliance}
+                    workspaceId={workspaceId}
+                    ask={agent && !readOnly ? { name: agent.name, run: (text) => askAgent(agent.id, text, 'Mend the compliance profile') } : undefined}
+                    onOpenFile={(path) => onNavigate(openFileRoute(workspaceId, path))}
+                    waiting={waitingHere(snapshot.deckItems, workspaceId)}
+                    onAnswerWaiting={onAnswerCompliance}
+                    readOnly={look === null ? null : COMPLIANCE_LOOKS[look]}
+                />
+            </ErrorBoundary>
+        );
     };
     const onInserted = useCallback((seq: number) => setChatInsert((now) => (now?.seq === seq ? null : now)), []);
     // The SAVED width (the person's), and the width it is DRAWN at: derived from it and the window on every paint and resize,
@@ -1072,6 +1082,7 @@ function ShellBody({
                 {/* THE PAGE COLUMN: the content beside the rail and BEFORE the chat dock - the approval toasts sit bottom-left inside it, so they are clear of the sidebar nav and can never reach the chat input (Tynn #730). */}
                 <div data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
                 <OnPageContext.Provider value={tell}>
+                <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id) !== null} draw={complianceOf}>
                 {/* What is typed in, focused or scrolled to comes to above the cards at the page's foot (ToastColumn.tsx; Tynn #1250). */}
                 <main className="min-w-0 flex-1 overflow-auto scroll-pb-[var(--toast-clear,0px)]">
                     {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
@@ -1208,21 +1219,8 @@ function ShellBody({
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface guest={siteGuest} tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId) => onAnswerDeckItem(item, optionId)} /></ErrorBoundary> : null}
-                    {canServe && parsed.surface === 'compliance' ? (
-                        <ErrorBoundary surface="Compliance" resetKeys={[parsed.workspaceId]}>
-                            <ComplianceSurface
-                                bridge={compliance}
-                                workspaces={awake}
-                                workspaceId={complianceId}
-                                ask={complianceAgent && !readOnly ? { name: complianceAgent.name, run: (text) => askAgent(complianceAgent.id, text, 'Mend the compliance profile') } : undefined}
-                                onOpenFile={complianceId === null ? undefined : (path) => onNavigate(openFileRoute(complianceId, path))}
-                                waiting={complianceWaiting}
-                                onAnswerWaiting={onAnswerCompliance}
-                                readOnly={look === null ? null : COMPLIANCE_LOOKS[look]}
-                                onPickWorkspace={(workspaceId) => onNavigate(formatRoute({ ...parsed, workspaceId }))}
-                            />
-                        </ErrorBoundary>
-                    ) : null}
+                    {/* A link that names no workspace, before they are read (Tynn #1290): the window opens the tab once they are. */}
+                    {parsed.surface === 'compliance' && !listProblem ? <div className="px-7 py-5"><Reading /></div> : null}
                     {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => { void updates.check(); } }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
@@ -1352,8 +1350,7 @@ function ShellBody({
                             workspace={workspaceFor(parsed.workspaceId)!}
                             terminals={shownTerminals}
                             readOnly={readOnly}
-                            // A window of one workspace has no sidebar, so its Compliance is reached from the workspace's bar (Tynn #518).
-                            {...(scoped && servable.includes('compliance') ? { onOpenCompliance: () => onNavigate(formatRoute({ surface: 'compliance', workspaceId: parsed.workspaceId, chat: parsed.chat, pin: parsed.pin })) } : {})}
+                            compliance={<KeptPlace id={parsed.workspaceId} />}
                             files={files}
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
                             sitePanels={sitePanels}
@@ -1459,6 +1456,7 @@ function ShellBody({
                         </div>
                     ) : null}
                 </main>
+                </KeptTabs>
                 </OnPageContext.Provider>
                 <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
