@@ -1,4 +1,5 @@
 import { AgentDetailCache, chatSubscriptionId } from './agent-detail.js';
+import type { AskAgentMail } from './components/AgentMailButton.js';
 import { CommandWindow } from './components/CommandWindow.js';
 import { FlowEditorWindow } from './components/FlowEditorWindow.js';
 import { WhatsNewWindow } from './components/WhatsNewWindow.js';
@@ -399,9 +400,11 @@ function ownWindowBridge(): GenieBridge | undefined {
  * DRIVING ANOTHER MACHINE (§6.8). One client at a time; its bridge replaces the local one while
  * connected; the token a PIN pairing mints is remembered per host in this device's own storage.
  */
-function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; connect: (input: { host: string; pin: string; label: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null } {
+function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; connect: (input: { host: string; pin: string; label: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
     const [client, setClient] = useState<RemoteClient | null>(null);
     const [state, setState] = useState<RemoteState | null>(null);
+    // The channel of the workstation this window visits, whose agent mail is the channel's (Tynn #1268); null = none, or a device paired by PIN.
+    const [visiting, setVisiting] = useState<string | null>(null);
     // THE HOST DIALS OTHER MACHINES AND HOLDS THEIR TOKENS (P3.4 cut e): this window has a channel, and the addresses that are paired.
     const local = ownWindowBridge();
     const link = local?.deviceLink;
@@ -492,6 +495,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
             const url = remoteUrl(host);
             if (!url.ok) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: url.reason })); return Promise.resolve(false); }
             client?.close();
+            setVisiting(null);
             const workstationId = relayWorkstationOf(url.url);
             if (workstationId !== null) {
                 if (!net) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: 'Tynn workstations open from Genie on a desktop' })); return Promise.resolve(false); }
@@ -513,6 +517,8 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     setClient(next);
                     setState(next.state());
                     return next.ready.then((r) => {
+                        // Only once it let this window in: before that there is nothing to ask.
+                        if (r.ok && !companionTicket.current) setVisiting(opened.channel);
                         if (r.ok && hosts) { hosts.noteConnected(url.url, next.state().host, Date.now()); setKnown(hosts.list()); }
                         if (!r.ok && r.skew) {
                             hostSkewed(r.skew.build, r.reason);
@@ -713,13 +719,15 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         hostRedial.dropped();
     }, [state?.connected]); // eslint-disable-line react-hooks/exhaustive-deps
     // A share-link guest waiting for the machine's person to let it in says so (Tynn #731).
+    // One function per connection: the button starts over with each (AgentMailButton).
+    const agentMail = useMemo<AskAgentMail | undefined>(() => (visiting !== null && net?.agentMail ? (change) => net.agentMail!(visiting, change) : undefined), [visiting]); // eslint-disable-line react-hooks/exhaustive-deps
     const shownRelayConnect: RelayConnect = hostHold === 'restarting' ? { kind: 'reconnecting' } : hostHold === 'skew' && skewView ? skewView : withAsking(relayConnect, state?.pairing);
     return {
         client,
         state,
         remembered,
         connect: connectWith,
-        disconnect: () => { leaving.current = true; hostRedial.cancel(); client?.close(); setClient(null); setState(null); },
+        disconnect: () => { leaving.current = true; hostRedial.cancel(); client?.close(); setClient(null); setState(null); setVisiting(null); },
         known,
         bound,
         // The link dropped (Genie 1's remote.reconnect): the same host again, with the token this device holds.
@@ -739,6 +747,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         // The machine this window drives, for its Take Over windows (Tynn #529 part A).
         url: last.current?.url ?? bound,
         clearRefusal: () => client?.clearRefusal(),
+        agentMail,
     };
 }
 
@@ -2525,6 +2534,8 @@ function DesktopApp({ bridge }: AppProps) {
                 lostTo: remote.state.batonLostTo ?? null, onTakeControl: () => { void remote.takeControl(); },
                 // Disconnect is the host badge's (Tynn #640), no longer Settings → Remote access.
                 onDisconnect: remote.disconnect,
+                // The visitor's agents and the ones there (Tynn #1268); never for the owner's own machine.
+                ...(remote.agentMail && !remote.state.isOwner ? { agentMail: remote.agentMail } : {}),
                 // The host's menu and the prompt (Tynn #1108): with full control only; the host refuses its update to anyone else.
                 ...(hasFullControl(remote.state) ? {
                     update: { behind: remote.hostUpdate.behind, hostBuild: remote.state.hostBuild ?? null, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start },

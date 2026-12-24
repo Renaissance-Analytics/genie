@@ -38,7 +38,7 @@ export interface LocalOwnerBridge {
     appInbox: AppInboxBridge;
     /** Since 2f-2 (Tynn #941) the whole device link is the window's session's: a channel to another machine is genie-host's. */
     deviceLink: DeviceLinkBridge;
-    tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser' | 'browserSites'>;
+    tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser' | 'browserSites' | 'agentMail'>;
 }
 import type { LiveSession } from '../core/roster.js';
 import type { MarketplaceApi } from '../core/marketplace.js';

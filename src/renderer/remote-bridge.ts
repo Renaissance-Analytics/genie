@@ -588,6 +588,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             onClosed: (listener) => devices.onClosed(listener),
             openBrowser: (channel, address, hosts, view) => devices.openBrowser(channel, address, hosts, view),
             browserSites: (channel, hosts, notice) => devices.browserSites(channel, hosts, notice),
+            agentMail: (channel, change) => devices.agentMail(channel, change),
             workstations: () => read('tynnNetwork.workstations'),
             shares: {
                 list: (id) => read('tynnNetwork.shares.list', ownerText(id)),

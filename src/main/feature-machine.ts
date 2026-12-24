@@ -129,6 +129,10 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
             if (action.mode !== 'view' && action.mode !== 'control') throw new Error('a mode is view or control');
             await services.remote.setMode(action.label, action.mode);
             break;
+        case 'remote.setAgentMail':
+            // Beside it, whether that person's agents may write to those here (Tynn #1268).
+            await services.remote.setAgentMail(String(action.id), action.on === true);
+            break;
         case 'remote.restart':
             // Tailscale read again first: Restart after Tailscale connected must not restart against the old reading (Tynn #749).
             await ports.tailscale?.refresh?.();

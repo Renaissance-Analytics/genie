@@ -359,6 +359,7 @@ function withoutPairRequests(value: unknown): unknown {
 }
 
 const isSetMode = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setMode';
+const isSetAgentMail = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setAgentMail';
 const isAnswerPair = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.answerPair';
 
 export class RemoteHost {
@@ -1408,6 +1409,9 @@ export class RemoteHost {
         if (method === 'features.act' && isAnswerPair(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`a device is allowed on ${this.#hostName}’s own screen, never from another device`);
         // A person's mode is the person here's to set (Tynn #732): never from another connection, the person's own included.
         if (method === 'features.act' && isSetMode(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`who may change things on ${this.#hostName} is set on its own screen, never from another device`);
+
+        // Whose agents may write here (Tynn #1268), the same: nobody turns their own back on.
+        if (method === 'features.act' && isSetAgentMail(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`whose agents may write to ${this.#hostName} is set on its own screen, never from another device`);
 
         // A phone has no terminals (genie#1346): refused here, before anything on the host is asked.
         if (connection.profile === 'mobile' && PHONE_REFUSES(method)) return refuse(`a phone has no terminals; open one on ${this.#hostName}`);

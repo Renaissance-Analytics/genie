@@ -244,6 +244,11 @@ export class RemoteAccessHost {
         this.remote.setMode(label, mode);
     }
 
+    /** Take or refuse mail from the agents of the person behind that connection (Tynn #1268). */
+    setAgentMail(connectionId: string, on: boolean): void {
+        this.remote.setAgentMail(connectionId, on);
+    }
+
     answerPair(id: string, allow: boolean): { ok: true } | { ok: false; reason: string } {
         return this.pairing.answer(id, allow);
     }
@@ -275,7 +280,7 @@ export interface RemoteAccessServicePorts {
  * (session-engine-server.ts). Settings → Workstation's remote section reads the status and drives the PIN, the devices,
  * the lock and the pair answers.
  */
-const CHANGES_STATUS = new Set(['issuePin', 'revokeDevice', 'lock', 'unlock', 'setMode', 'answerPair', 'apply', 'restart', 'start', 'stop']);
+const CHANGES_STATUS = new Set(['issuePin', 'revokeDevice', 'lock', 'unlock', 'setMode', 'setAgentMail', 'answerPair', 'apply', 'restart', 'start', 'stop']);
 
 export class RemoteAccessService {
     readonly #access: RemoteAccessHost;
@@ -310,6 +315,12 @@ export class RemoteAccessService {
                 const [label, mode] = args;
                 if (typeof label !== 'string' || (mode !== 'view' && mode !== 'control')) throw new Error('setMode names a person and view or control');
                 a.setMode(label, mode);
+                return true;
+            }
+            case 'setAgentMail': {
+                const [id, on] = args;
+                if (typeof id !== 'string' || typeof on !== 'boolean') throw new Error('setAgentMail names a connection and on or off');
+                a.setAgentMail(id, on);
                 return true;
             }
             case 'answerPair': return a.answerPair(String(args[0]), args[1] === true);
