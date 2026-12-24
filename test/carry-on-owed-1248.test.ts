@@ -230,6 +230,36 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off');
     });
 
+    describe('what stands before them in the agent\'s line', () => {
+        const LINE = [
+            { what: 'the person sends a message that waited', ask: (w: World, id: AgentId): Promise<unknown> => w.host.resolvePrompt(id, 'a-message', 'send') },
+            { what: 'a flow keeps a message for later', ask: (w: World, id: AgentId): Promise<unknown> => w.host.keepFlowPrompt(id, 'the flow asks', 'nightly') },
+        ];
+        it.each(LINE)('$what, and the chat never answers: a Restart still tells the agent to carry on', async ({ ask }) => {
+            const w = world({ owedReadMs: 300 }), id = await w.working();
+            let asked = 0;
+            vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(async function* () { asked += 1; await new Promise<never>(() => undefined); yield []; });
+            const before = ask(w, id).then(() => 'answered', () => 'refused');
+            await vi.waitFor(() => { expect(asked).toBeGreaterThan(0); }, { timeout: 10_000 });
+            void w.restart(id, RESUME_AFTER_USER_RESTART);
+            await vi.waitFor(() => { expect(w.of(id)).toHaveLength(2); expect(count(w.last(id).prompts.join('\n'), RESUME_AFTER_USER_RESTART)).toBe(1); }, { timeout: 15_000 });
+            expect(await before).toBe('refused');
+        });
+
+        it.each(LINE)('$what, and another agent\'s chat is not being written: it is not waited for', async ({ ask }) => {
+            const w = world(), id = await w.working(), other = w.start('birch');
+            let letGo!: () => void;
+            const held = new Promise<void>((resolve) => { letGo = resolve; });
+            const real = ThreadStore.prototype.appendLog;
+            vi.spyOn(ThreadStore.prototype, 'appendLog').mockImplementation(async function (this: ThreadStore, key, entries) { if (key.includes(other)) await held; return real.call(this, key, entries); });
+            w.host.prompt(other, 'more', 'you');
+            let answered = false;
+            const asked = ask(w, id).then(() => { answered = true; });
+            try { await vi.waitFor(() => { expect(answered).toBe(true); }, { timeout: 15_000 }); } finally { letGo(); }
+            await asked;
+        });
+    });
+
     describe('while they are being handed over', () => {
         /** The second run, on Account 2, there and not told yet: its chat is being read for it until `letGo` (its turns are known, so nothing else reads it). */
         const reading = async (options: { owedReadMs?: number } = {}) => {
