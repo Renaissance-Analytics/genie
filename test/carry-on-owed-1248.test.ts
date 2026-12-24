@@ -125,6 +125,8 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             await vi.waitFor(() => { expect(w.host.refusals.get(id)).toMatch(/not told to carry on: the CLI took nothing\. Press Restart/); }, { timeout: 20_000 });
             expect(w.notices(id)).toMatch(/not told to carry on: the CLI took nothing\. Press Restart/);
             w.state.refuse = false;
+            // A Restart starts on the active account, which the world let fail for the move.
+            w.state.failOn = [];
             await w.restart(id);
             await vi.waitFor(() => { expect(w.last(id).prompts.join('\n')).toContain(words); }, { timeout: 10_000 });
             expect(w.host.refusals.has(id)).toBe(false);
@@ -144,6 +146,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             await vi.waitFor(() => { expect(failed).toBe(1); }, { timeout: 20_000 });
             await w.host.moved();
             await w.host.settled();
+            w.state.failOn = [];
             await w.restart(id);
             await w.host.deliverOwed(id);
             expect(count(w.told(id), words)).toBe(1);
@@ -225,20 +228,40 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off');
     });
 
-    it('switched again before they were handed over: the run that is there then gets them, once', async () => {
-        const w = world(), id = await w.working();
-        let letGo!: () => void;
-        const held = new Promise<void>((resolve) => { letGo = resolve; });
-        const real = ThreadStore.prototype.activeLinesFromEnd;
-        let waiting = false;
-        vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(async function* (this: ThreadStore, key) { if (w.of(id).length === 2) { waiting = true; await held; } yield* real.call(this, key); });
-        w.switchTo(B);
-        await vi.waitFor(() => { expect(w.of(id)).toHaveLength(2); expect(waiting).toBe(true); }, { timeout: 20_000 });
-        w.switchTo(A);
-        await vi.waitFor(() => { expect(w.of(id)).toHaveLength(3); }, { timeout: 20_000 });
-        letGo();
-        await vi.waitFor(() => { expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off'); }, { timeout: 10_000 });
-        await w.host.moved();
-        expect(count(w.told(id), 'carry on from where you left off')).toBe(1);
+    describe('while they are being handed over', () => {
+        /** The second run, on Account 2, there and not told yet: its chat is being read until `letGo`. */
+        const reading = async () => {
+            const w = world(), id = await w.working();
+            let letGo!: () => void, waiting = false;
+            const held = new Promise<void>((resolve) => { letGo = resolve; });
+            const real = ThreadStore.prototype.activeLinesFromEnd;
+            vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(async function* (this: ThreadStore, key) { if (w.of(id).length === 2) { waiting = true; await held; } yield* real.call(this, key); });
+            w.switchTo(B);
+            await vi.waitFor(() => { expect(w.of(id)).toHaveLength(2); expect(waiting).toBe(true); }, { timeout: 20_000 });
+            return { w, id, letGo };
+        };
+        const times = (run: Run | undefined) => count(run?.prompts.join('\n') ?? '', 'carry on from where you left off');
+
+        it('the person switches again: the agent moves there too, and each run is told once', async () => {
+            const { w, id, letGo } = await reading();
+            w.switchTo(A);
+            letGo();
+            // The second run is told first, and moves once its turn has begun, as any turn does.
+            await vi.waitFor(() => { expect(times(w.of(id)[1])).toBe(1); }, { timeout: 10_000 });
+            w.of(id)[1]!.events.onUpdate?.(says('Going on'));
+            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 20_000 });
+            await w.host.moved();
+            expect(w.of(id).map((run) => [run.account, times(run)])).toEqual([[A.label, 0], [B.label, 1], [A.label, 1]]);
+        });
+
+        it('the person restarts the agent: the run that is there then gets them, once', async () => {
+            const { w, id, letGo } = await reading();
+            const restarted = w.restart(id);
+            await vi.waitFor(() => { expect(w.of(id)).toHaveLength(3); }, { timeout: 10_000 });
+            letGo();
+            await restarted;
+            await w.host.moved();
+            expect(w.of(id).map((run) => [run.account, times(run)])).toEqual([[A.label, 0], [B.label, 0], [B.label, 1]]);
+        });
     });
 });
