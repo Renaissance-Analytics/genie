@@ -206,7 +206,7 @@ describe('the Electron half, from source', () => {
     });
 
     it('the preload carries the host’s site names; a remote window’s bridge is given the browser, whichever way it is connected (Tynn #1078)', () => {
-        expect(preload).toMatch(/ipcRenderer\.invoke\('genie:browser-window-open', address, hosts\)/);
+        expect(preload).toMatch(/ipcRenderer\.invoke\('genie:browser-window-open', address, hosts, newWindow\)/);
         expect(count(app, /connectRemote\([^\n]*\.\.\.browserLent\(net, opened\.channel/g)).toBe(2);
         expect(app).toMatch(/browse: \(address: string \| undefined, hosts: readonly string\[\], about\?: BrowseAbout\) => net\.openBrowser!\(channel,/);
     });

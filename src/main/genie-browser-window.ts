@@ -34,6 +34,8 @@ export interface TabViewPort {
     reload(): void;
     setBounds(bounds: Bounds): void;
     setVisible(visible: boolean): void;
+    /** Whether the person typed something in the page that is not saved (page-typed-text.ts); rejects when it does not say. */
+    typedText(): Promise<boolean>;
     /** Off the window and its page closed. */
     destroy(): void;
 }
@@ -70,6 +72,15 @@ export interface BrowserSnapshot extends BrowserState {
     /** The picker's rows, this computer first, and the one chosen (Tynn #1078). */
     readonly machines?: readonly BrowserMachineRow[];
     readonly machine?: string;
+    /** Asked over the page, which is hidden meanwhile; null: nothing is asked. */
+    readonly question?: BrowserQuestion | null;
+}
+
+/** Close these pages of a machine the person left, with text they typed in them? (core/browser-machines.ts `closePagesQuestion`) */
+export interface BrowserQuestion {
+    readonly id: number;
+    readonly name: string;
+    readonly pages: readonly string[];
 }
 
 export interface GenieBrowserPorts {
@@ -85,7 +96,12 @@ export interface GenieBrowserPorts {
     readonly push: (snapshot: BrowserSnapshot) => void;
     /** The person's normal browser (Electron's shell.openExternal), for an address that is not a dev site (Tynn #741). */
     readonly openExternal?: (url: string) => void;
+    /** The window's own page has its keyboard, not the site in front. */
+    readonly takeKeyboard?: () => void;
 }
+
+/** Another machine, as one window knows it. */
+export type ShownMachine = BrowserMachine & { readonly connected: boolean };
 
 export type BrowserAnswer = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
@@ -113,12 +129,15 @@ export class GenieBrowser {
     #presetId = 'fit';
     /** The machine chosen, and the others known: connected, or gone with a tab still open (Tynn #1078). */
     #chosen: string = THIS_COMPUTER;
-    readonly #others = new Map<string, BrowserMachine & { readonly connected: boolean }>();
+    readonly #others = new Map<string, ShownMachine>();
     /** Why another machine did not open a site, by machine and host, and when it said so (Tynn #1261). */
     readonly #refusals = new Map<string, { readonly words: string; readonly at: number }>();
     /** The tabs whose load failed, with the address that did; and when each tab's load began. */
     readonly #failed = new Map<string, string>();
     readonly #began = new Map<string, number>();
+    /** What the window asks, the first one shown, each with the machine it is about. */
+    #questions: ReadonlyArray<BrowserQuestion & { readonly machine: string; readonly done: (close: boolean) => void }> = [];
+    #asked = 0;
     #page: Bounds = { x: 0, y: 0, width: 0, height: 0 };
 
     constructor(ports: GenieBrowserPorts) {
@@ -134,9 +153,78 @@ export class GenieBrowser {
     }
 
     /** One of them, as the window that opens its site says it. */
-    seeMachine(machine: BrowserMachine): void {
-        this.#others.set(machine.key, { ...machine, connected: true });
+    seeMachine({ key, name, hosts, notice }: BrowserMachine, connected = true): void {
+        this.#others.set(key, { key, name, hosts, notice, connected });
+        // Kept through this push: the window goes on to choose it, or to open its site.
+        this.#ports.push(this.snapshot());
+    }
+
+    /** The other machine this window shows; null = this computer. */
+    chosenMachine(): ShownMachine | null {
+        return this.#others.get(this.#chosen) ?? null;
+    }
+
+    /** That machine is the one chosen here. */
+    shows(machine: string): boolean {
+        return this.#chosen === machine;
+    }
+
+    /** It is chosen here, or a tab of it is open. */
+    uses(machine: string): boolean {
+        return this.shows(machine) || this.#state.tabs.some((t) => t.machine === machine);
+    }
+
+    /** A tab here is on that site of that machine. */
+    hasSite(input: string, machine: string): boolean {
+        const nav = this.#target(input, machine);
+        return 'url' in nav && this.#state.tabs.some((t) => t.machine === machine && hostOf(t.url) === hostOf(nav.url));
+    }
+
+    /** The tabs of that machine, each by its title. */
+    pagesOf(machine: string): ReadonlyArray<{ readonly id: string; readonly title: string }> {
+        return this.#state.tabs.filter((t) => t.machine === machine).map((t) => ({ id: t.id, title: t.title || t.url }));
+    }
+
+    /** Whether that tab holds text the person typed and did not save. A page that does not say counts as one that does. */
+    async typedIn(tabId: string): Promise<boolean> {
+        try { return await this.#views.get(tabId)?.typedText() ?? false; } catch { return true; }
+    }
+
+    /**
+     * Whether those pages of `machine` may be closed, asked in this window: drawn by its own page, so no box of the desktop
+     * can end up behind it. A page is drawn over the window's own, so none shows until it is answered; it stays as it is.
+     */
+    ask(machine: string, name: string, pages: readonly string[]): Promise<boolean> {
+        return new Promise((done) => {
+            this.#questions = [...this.#questions, { id: ++this.#asked, machine, name, pages, done }];
+            this.#layout();
+            this.#push();
+            this.#ports.takeKeyboard?.();
+        });
+    }
+
+    /** The person's answer to the question that is up; one that is over changes nothing. */
+    answer(id: number, close: boolean): void {
+        if (this.#questions[0]?.id === id) this.#settle((q) => q.id === id, close);
+    }
+
+    /** Its pages are gone, or it is connected again: nothing is left to ask, and a page that is there stays. */
+    withdraw(machine: string): void {
+        this.#settle((q) => q.machine === machine, false);
+    }
+
+    #settle(which: (q: { readonly id: number; readonly machine: string }) => boolean, close: boolean): void {
+        const over = this.#questions.filter(which);
+        if (over.length === 0) return;
+        this.#questions = this.#questions.filter((q) => !which(q));
+        this.#layout();
         this.#push();
+        for (const q of over) q.done(close);
+    }
+
+    /** That machine's name, as this window knows it. */
+    nameOf(machine: string): string | null {
+        return this.#others.get(machine)?.name ?? null;
     }
 
     /** The picker: that machine's sites from here on, on the welcome page. The open tabs stay on theirs. */
@@ -239,6 +327,7 @@ export class GenieBrowser {
     /** Every tab closed — the window is going away. */
     closeAll(): void {
         for (const id of [...this.#views.keys()]) this.close(id);
+        this.#settle(() => true, false);
     }
 
     setPreset(id: string): void {
@@ -269,7 +358,7 @@ export class GenieBrowser {
     }
 
     snapshot(): BrowserSnapshot {
-        const other = this.#others.get(this.#chosen);
+        const other = this.#others.get(this.#chosen), asked = this.#questions[0];
         return {
             ...this.#state,
             ...(other
@@ -277,6 +366,7 @@ export class GenieBrowser {
                 : { notice: this.#notice, noticeRestart: this.#noticeRestart, sites: [...this.#ports.enabledHosts()], ...(this.#ports.siteLabels ? { siteLabels: this.#ports.siteLabels() } : {}) }),
             handedOff: this.#handedOff, presetId: this.#presetId, presets: DEVICE_PRESETS.map((p) => ({ id: p.id, label: p.label })),
             machines: machineRows(this.#others.values()), machine: this.#chosen,
+            question: asked ? { id: asked.id, name: asked.name, pages: asked.pages } : null,
         };
     }
 
@@ -313,7 +403,8 @@ export class GenieBrowser {
         const id = this.#ports.newTabId();
         const view = this.#ports.createView(id, this.#events(id, machine), url, machine);
         this.#views.set(id, view);
-        this.#apply({ kind: 'open', id, url, machine, background });
+        // Behind another machine's welcome page too: the picker stays where the person has it (Tynn #1078).
+        this.#apply({ kind: 'open', id, url, machine, background, ...(background && machine !== this.#chosen ? { behind: true } : {}) });
         // A tab made behind the active one is hidden now: the active tab did not change, so #apply laid nothing out.
         if (this.#state.active !== id) this.#layout();
         view.load(url);
@@ -369,12 +460,12 @@ export class GenieBrowser {
         return this.#state.active === null ? undefined : this.#views.get(this.#state.active);
     }
 
-    /** The active view shown in the page area by the preset; every other hidden (Genie 1 `applyLayout`). */
+    /** The active view shown in the page area by the preset; every other hidden (Genie 1 `applyLayout`), and all under a question. */
     #layout(): void {
         const preset = devicePreset(this.#presetId);
         const page = this.#page;
         for (const [id, view] of this.#views) {
-            const active = id === this.#state.active;
+            const active = id === this.#state.active && this.#questions.length === 0;
             view.setVisible(active);
             if (!active) continue;
             view.setBounds(preset.width === null || preset.height === null

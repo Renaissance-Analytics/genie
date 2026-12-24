@@ -1,9 +1,11 @@
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
-import { PROFILE_PATH, type YesNo } from './compliance/profile.js';
+import { PROFILE_PATH, type AnsweredBy, type YesNo } from './compliance/profile.js';
+import type { ReportView } from './compliance/report-view.js';
+import type { HistoryRow, RunProgress } from './compliance/runs.js';
 import type { DeckItem } from './deck.js';
 import { complianceTab, formatRoute, parseRoute } from './route.js';
 import type { ComplianceScope, ObligationStanding, RuledOut, ScopedRecord } from './compliance/scope.js';
-import type { IsoDate } from './compliance/types.js';
+import type { GuideId, IsoDate } from './compliance/types.js';
 
 /**
  * WHAT A WORKSPACE'S COMPLIANCE TAB DRAWS (Tynn #518, #1290), pure: the host's scope arranged for a person. The page is a client: it reads no
@@ -18,8 +20,49 @@ export type RecordReply = ({ readonly ok: true } & ScopedRecord) | Refused;
 /** `held`: nothing is wrong with the answer; it waits for something to be settled about the repo. */
 export type AnswerReply = { readonly ok: true; readonly changed: boolean } | (Refused & { readonly held?: string });
 
+/** A review Genie brings (Tynn #520), and how it stands in this workspace. */
+export interface SeenReview {
+    readonly id: string;
+    readonly title: string;
+    readonly says: string;
+    /** `id`: the run's own. Another run of the same review has another. */
+    readonly running: (RunProgress & { readonly id: string; readonly by: AnsweredBy; readonly agent: string; readonly started: string }) | null;
+    /** How the last one ended. */
+    readonly last: HistoryRow | null;
+    /** Its last report, whatever came after. */
+    readonly report: { readonly id: string; readonly on: IsoDate } | null;
+}
+
+export type ReviewsReply = {
+    readonly ok: true;
+    /** The agent that does a review a person starts; null when the workspace has none. */
+    readonly agent: string | null;
+    readonly reviews: readonly SeenReview[];
+    /** The newest first. */
+    readonly history: readonly HistoryRow[];
+    /** How many more there are than `history` has. */
+    readonly older: number;
+    /** Why the reports in the repo cannot be listed, or null. */
+    readonly unread: string | null;
+    /** Runs that left no report are missing from the history: what an earlier Genie kept cannot be read. */
+    readonly lost: boolean;
+} | Refused;
+export type ReportReply = { readonly ok: true; readonly view: ReportView } | Refused;
+export type GuidesReply = { readonly ok: true; readonly guides: readonly { readonly id: GuideId; readonly title: string; readonly when: string; readonly steps: number; readonly may_be_out_of_date: boolean }[] } | Refused;
+/** `over`: the run that was to be stopped has ended already. Nothing is wrong, and nothing was stopped. */
+export type RunReply = { readonly ok: true } | (Refused & { readonly over?: true });
+
 /** The host's Compliance, as a page on any machine reaches it. */
 export interface ComplianceBridge {
+    reviews(workspaceId: string): Promise<ReviewsReply>;
+    report(workspaceId: string, id: string): Promise<ReportReply>;
+    guides(workspaceId: string): Promise<GuidesReply>;
+    /** Starts a review, by the Flow's id. */
+    run(workspaceId: string, flow: string): Promise<RunReply>;
+    /** Stops that run, by its own id (`running.id`), and no other of the same review (Tynn #1201). */
+    stop(workspaceId: string, run: string): Promise<RunReply>;
+    /** That a review started, went on or ended, by its workspace. */
+    onRuns(listener: (workspaceId: string) => void): () => void;
     scope(workspaceId: string): Promise<ScopeReply>;
     record(workspaceId: string, id: string): Promise<RecordReply>;
     answer(workspaceId: string, given: Readonly<Record<string, YesNo | null>>): Promise<AnswerReply>;

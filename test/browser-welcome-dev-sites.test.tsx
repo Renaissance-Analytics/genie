@@ -88,7 +88,7 @@ function harness(options: { elsewhere?: true } = {}) {
         enabledHosts: () => [...served],
         newTabId: () => `t${++n}`,
         createView: (_id, events) => {
-            const v: FakeView = { loads: [], visible: null, events, load(url) { this.loads.push(url); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible(on) { this.visible = on; }, destroy() {} };
+            const v: FakeView = { loads: [], visible: null, events, load(url) { this.loads.push(url); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible(on) { this.visible = on; }, typedText: async () => false, destroy() {} };
             views.push(v);
             return v;
         },
@@ -173,7 +173,8 @@ const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
 describe('the window’s Electron wiring (source)', () => {
     it('a fresh window with no address opens on the welcome page, never the first site', () => {
         expect(count(win, /initialGenUrl\(/g)).toBe(0);
-        expect(win).toMatch(/const target = address \?\? null;/);
+        expect(win).toMatch(/return set\.open\(address \?\? null, activation, /);
+        expect(source('../src/main/genie-browser-set.ts')).toMatch(/if \(address === null\) return \{ ok: true \};/);
     });
 
     it('the session lets a dev server’s loopback traffic through: isAllowedBrowserRequest', () => {

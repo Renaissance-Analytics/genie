@@ -35,6 +35,8 @@ export interface DeckAnswerPorts {
     readonly tynnApprovals?: Pick<TynnApprovals, 'answer' | 'isWaiting'> | undefined;
     /** Compliance files git would commit (Tynn #511). Absent or undefined = this caller may not answer for them. */
     readonly complianceDoor?: Pick<ComplianceFiles, 'answer'> | undefined;
+    /** This caller is a guest, by the host's word. Absent: the owner. */
+    readonly guest?: boolean;
     /** What a council asks its owner (Tynn #866). Absent or undefined = this caller may not decide one. */
     readonly councilNotices?: Pick<CouncilNotices, 'answer'> | undefined;
     readonly inbox: Pick<InboxStore, 'unread' | 'receive'>;
@@ -126,7 +128,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (older !== null && !questionsAt(current, older)) {
                 throw new Error(`This question was changed since you opened it (it is on version ${(current.revision ?? 0) + 1} now). Nothing was sent: read it again and answer the current one.`);
             }
-            await ports.attention.answer(command.questionId, { selections: command.selections, notes: command.notes, note: command.note, ...(images.length > 0 ? { images } : {}), ...(older !== null ? { revision: older } : {}) });
+            await ports.attention.answer(command.questionId, { selections: command.selections, notes: command.notes, note: command.note, ...(images.length > 0 ? { images } : {}), ...(older !== null ? { revision: older } : {}), ...(ports.guest ? { by: 'guest' as const } : {}) });
             break;
         }
         case 'resolve-approval': {

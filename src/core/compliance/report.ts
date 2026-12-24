@@ -76,7 +76,8 @@ const RESULT = /(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?|pass(?:ed)?(?!\s+(?:
 /** The word in a finding that gives a result, however it is written, or null. */
 const resultWord = (text: string): string | null => { const read = oneLine(text.normalize('NFKC')); return claimsIn(read)[0]?.word ?? RESULT.exec(read)?.[0] ?? null; };
 
-function findingOf(given: unknown, id: string): { readonly ok: true; readonly finding: Finding } | Refused {
+/** One finding, checked: the same for every review. */
+export function findingOf(given: unknown, id: string): { readonly ok: true; readonly finding: Finding } | Refused {
     if (!isRecord(given) || typeof given.text !== 'string') return refuse(`${id} has a finding without a text.`);
     if (given.quotes !== undefined && typeof given.quotes !== 'string') return refuse(`A finding of ${id} has quotes that are no text.`);
     const own = oneLine(given.text), text = given.quotes === undefined || own === '' ? own : `${own.replace(/\.$/, '')}. ${quoted(given.quotes)}`;
@@ -117,7 +118,7 @@ export function reportInputOf(given: unknown, content: ComplianceContent): { rea
 }
 
 /** Text that Markdown shows as it is, whatever is in it. */
-const plain = (text: string): string => text
+export const plain = (text: string): string => text
     .replace(/[\\`*_[\]<>#|~&!@$]/g, '\\$&')
     .replace(/:(?=\/\/)/g, '\\:')
     .replace(/\bwww\./gi, (w) => `${w.slice(0, -1)}\\.`)
