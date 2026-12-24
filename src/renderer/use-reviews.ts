@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComplianceBridge, ReviewsReply, RunReply } from '../core/compliance-view.js';
+import { useInSight } from './kept-tabs.js';
 import { NOT_THERE, saidOf, wordsOf } from './use-compliance.js';
 
 /**
  * THE REVIEWS OF ONE WORKSPACE, FROM ITS HOST (Tynn #520). The page keeps nothing of a run: the host says that one started, went
- * on or ended, and it is read again. So a run that an agent or another window started shows here as well.
+ * on or ended, and it is read again. So a run that an agent or another window started shows here as well. Kept while the person is
+ * elsewhere (kept-tabs.tsx) it asks nothing, and asks again when they are back.
  */
 export type HostRead<T> = { readonly state: 'reading' } | { readonly state: 'failed'; readonly reason: string } | { readonly state: 'ready'; readonly value: T };
 type Answer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 /** One answer of the host, asked for when it is first shown and when the window comes back into view. */
-export function useHostRead<R extends Answer>(ask: (() => Promise<R>) | undefined): { readonly read: HostRead<Extract<R, { ok: true }>>; readonly again: () => Promise<void> } {
+export function useHostRead<R extends Answer>(ask: (() => Promise<R>) | undefined): { readonly read: HostRead<Extract<R, { ok: true }>>; readonly again: () => Promise<void>; readonly inSight: { readonly current: boolean } } {
     const [read, setRead] = useState<HostRead<Extract<R, { ok: true }>>>({ state: 'reading' });
     /** An answer to an older question is dropped. */
     const turn = useRef(0);
@@ -20,14 +22,15 @@ export function useHostRead<R extends Answer>(ask: (() => Promise<R>) | undefine
         const got = await ask().catch((error: unknown) => ({ ok: false as const, reason: wordsOf(error) }));
         if (turn.current === mine) setRead(got.ok ? { state: 'ready', value: got as Extract<R, { ok: true }> } : { state: 'failed', reason: saidOf(got.reason) });
     }, [ask]);
+    const inSight = useInSight(() => { void again(); });
     useEffect(() => {
         setRead({ state: 'reading' });
         void again();
-        const onFocus = () => { void again(); };
+        const onFocus = () => { if (inSight.current) void again(); };
         window.addEventListener('focus', onFocus);
         return () => { turn.current += 1; window.removeEventListener('focus', onFocus); };
     }, [again]);
-    return { read, again };
+    return { read, again, inSight };
 }
 
 export interface Reviews {
@@ -45,11 +48,11 @@ export interface Reviews {
 export function useReviews(bridge: ComplianceBridge | undefined, workspaceId: string, after: unknown = null): Reviews {
     const latest = useRef<ReviewsReply | null>(null);
     const ask = useCallback(async () => (latest.current = await bridge!.reviews(workspaceId)), [bridge, workspaceId]);
-    const { read, again } = useHostRead<ReviewsReply>(bridge ? ask : undefined);
+    const { read, again, inSight } = useHostRead<ReviewsReply>(bridge ? ask : undefined);
     const [busy, setBusy] = useState<Reviews['busy']>(null);
     const [refused, setRefused] = useState<Reviews['refused']>(null);
     const pressed = useRef(false);
-    useEffect(() => bridge?.onRuns((id) => { if (id === workspaceId) void again(); }), [bridge, workspaceId, again]);
+    useEffect(() => bridge?.onRuns((id) => { if (id === workspaceId && inSight.current) void again(); }), [bridge, workspaceId, again, inSight]);
     useEffect(() => { if (after !== null) void again(); }, [after, again]);
 
     const press = useCallback((what: 'run' | 'stop', flow: string): void => {
