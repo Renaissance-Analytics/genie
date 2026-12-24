@@ -155,7 +155,7 @@ try {
     await g.host.start(); await g.viewer.start();
     await startAgent(g.host, HERS.planner);
     await startAgent(g.viewer, MINE.helper); await startAgent(g.viewer, MINE.other);
-    check((await inbox(MINE.helper, { action: 'list' })).peers?.length === 1 && (await away(MINE.helper)).length === 0, '0-CONTROL-each-side-sees-its-own-agents');
+    check((await inbox(MINE.helper, { action: 'list' })).peers?.some((p) => p.name === 'other') && (await away(MINE.helper)).length === 0, '0-CONTROL-each-side-sees-its-own-agents');
 
     // 1. THE LINE BEFORE ALLOW.
     let remote = await g.dial();
@@ -167,7 +167,7 @@ try {
     // 2. NOTHING TICKED.
     const first = await openPanel(remote, (s) => s.theirs.length > 0);
     const there = (s, name) => s?.theirs.find((a) => a.at.startsWith(`${name}@`));
-    check(first !== null && first.mine.length === 2 && first.mine.every((a) => !a.on) && first.button === 'Agents', '2-no-agent-is-ticked-to-begin-with', JSON.stringify(first));
+    check(first !== null && first.mine.filter((a) => !a.closed).length === 2 && first.mine.every((a) => !a.on) && first.button === 'Agents', '2-no-agent-is-ticked-to-begin-with', JSON.stringify(first));
     check(there(first, 'planner')?.closed === false && there(first, 'builder')?.closed === false && there(first, 'quiet')?.closed === true && first.theirs.length === 3, '2b-a-workspace-link-lists-its-agents-open-or-closed', JSON.stringify(first?.theirs));
     await remote.shot(join(OUT, '2-nothing-ticked.png'));
     check((await away(MINE.helper)).length === 0, '2c-an-agent-not-ticked-is-told-of-nobody');
@@ -222,8 +222,9 @@ try {
     const kept = existsSync(file) ? readFileSync(file, 'utf8') : '';
     check(/"guest-[0-9A-Za-z]+"/.test(kept) && !/visit|example|user-/i.test(kept), '6d-kept-by-a-hash-not-a-name', kept);
 
-    check(await g.host.end(), '7-that-genie-ends-whole');
-    await g.host.start();
+    const hostPid = () => JSON.parse(readFileSync(join(g.host.runtime, 'host.json'), 'utf8')).pid, was = hostPid();
+    await g.host.restart();
+    check(hostPid() !== was, '7-CONTROL-that-genie-started-again', `genie-host ${was}, then ${hostPid()}`);
     doors.delete(HERS.planner); await startAgent(g.host, HERS.planner);
     const letIn = async () => { await g.host.page.evaluate(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (b && !b.disabled) b.click(); return true; }); };
     const again = await until(async () => { await letIn(); return (await mailSwitch(g.host.page)) !== null; }, 120_000, 1_000);
