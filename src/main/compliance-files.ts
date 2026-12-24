@@ -34,8 +34,11 @@ export type FoundText = { readonly state: 'missing' } | { readonly state: 'text'
 export type WriteOutcome =
     /** `path` is beneath the workspace's folder. `changed`: false when the file already said this. */
     | { readonly ok: true; readonly path: string; readonly changed: boolean }
-    /** `held`: nothing is wrong with what was given; it waits for a person, who was told this of the repo. */
-    | { readonly ok: false; readonly reason: string; readonly held?: 'public' | 'not_known' };
+    /**
+     * `held`: nothing is wrong with what was given; it waits for a person, who was told this of the repo. `full`: it would have,
+     * and there was no room for it, so it is GONE and not held. Whoever gave it has been told, if they are told by mail.
+     */
+    | { readonly ok: false; readonly reason: string; readonly held?: 'public' | 'not_known'; readonly full?: true };
 
 /** The workspace, and its folder on this host. */
 export interface CompliancePlace {
@@ -245,7 +248,7 @@ export class ComplianceFiles {
     async #again(write: HeldWrite): Promise<WriteOutcome> {
         const done = await write.run();
         if (done.ok) await this.#ended(write, { saved: done.path });
-        else if (done.held === undefined) await this.#ended(write, { refused: done.reason });
+        else if (done.held === undefined && !done.full) await this.#ended(write, { refused: done.reason });
         return done;
     }
 
@@ -267,7 +270,7 @@ export class ComplianceFiles {
             const full = 'Too much waits on Genie\'s Deck already, so this was not kept.';
             if (!held.room(workspaceId)) {
                 await this.#ended(writing, { refused: full });
-                return { ok: false, held: hold.told, reason: `Not saved. ${WARNING[hold.told]} ${full}` };
+                return { ok: false, full: true, reason: `Not saved. ${WARNING[hold.told]} ${full}` };
             }
             const note = writing.note ?? (writing.asker === null ? null : await this.#ports.mail.waits(writing.asker.agentId, writing.asker.what));
             held.hold(workspaceId, { key: writing.key, what: writing.what, folder, name: planned.name, note, settled: writing.settled, run: () => this.#write(place, { ...writing, note }) }, hold);

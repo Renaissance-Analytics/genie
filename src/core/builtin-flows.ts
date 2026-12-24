@@ -1,4 +1,6 @@
-import { readReply, WHICH_APPLY_PROMPT } from './compliance/which-apply.js';
+import { gapReport, gapSteps } from './compliance/gap-review.js';
+import { readReply, stepsDocument, type LookUp } from './compliance/review-steps.js';
+import { WHICH_APPLY_PROMPT } from './compliance/which-apply.js';
 
 /**
  * THE FLOWS GENIE BRINGS ITSELF (Tynn #513), pure: read-only reviews, each ending in one report, or in answers about the
@@ -18,24 +20,25 @@ export interface BuiltinFlow {
     readonly document: unknown;
     /** What the run hands in: a report, or what it found about the deciding questions (main/compliance-asking.ts). */
     readonly hands_in: 'report' | 'answers';
-    /** That, out of what each step handed on, by the step's id. The door it goes to checks it. */
-    readonly report: (outputs: Readonly<Record<string, unknown>>) => unknown;
+    /** That, out of what each step handed on, by the step's id. `look` finds a place in the repo. The door it goes to checks it. */
+    readonly report: (outputs: Readonly<Record<string, unknown>>, look: LookUp) => unknown;
 }
 
 /** Whom every prompt of one names: the run's own session, in place of the agent that asked. */
 export const RUN_AGENT = 'the-agent-that-runs-it';
 
-const at = { x: 0, y: 0 };
-
 export const BUILTIN_FLOWS: readonly BuiltinFlow[] = [
     {
         id: 'builtin:which-obligations-apply', title: 'Which obligations apply', hands_in: 'answers',
         says: 'Which laws, contracts and standards concern this workspace. Genie looks in the repo and asks you the rest.',
-        document: { version: 1, graph: {
-            nodes: [{ id: 'start', kind: 'manual_trigger', position: at }, { id: 'look', kind: 'genie/agent_prompt', position: at, config: { agent: RUN_AGENT, prompt: WHICH_APPLY_PROMPT, waitForReply: true } }],
-            edges: [{ id: 'then', source: 'start', target: 'look' }],
-        } },
+        document: stepsDocument(RUN_AGENT, [{ id: 'look', prompt: WHICH_APPLY_PROMPT }]),
         report: (outputs) => readReply((outputs.look as { reply: string }).reply),
+    },
+    {
+        id: 'builtin:repo-gap-review', title: 'Repo gap review', hands_in: 'report',
+        says: 'What the code shows and what it leaves open about sign-in, tenants, data, AI and logs, with the file and the line. What a repo cannot show is listed as unknown.',
+        document: stepsDocument(RUN_AGENT, gapSteps()),
+        report: (outputs, look) => gapReport(outputs, look),
     },
 ];
 

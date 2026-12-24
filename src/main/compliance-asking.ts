@@ -3,10 +3,12 @@ import type { Question } from '../core/attention.js';
 import type { AnsweredBy } from '../core/compliance/profile.js';
 import type { RunEnd } from '../core/compliance/runs.js';
 import type { ComplianceScope } from '../core/compliance/scope.js';
-import { answersOn, cardOf, fileOf, foundIn, ON_A_CARD, toAsk, type ToAsk } from '../core/compliance/which-apply.js';
+import { fileOf } from '../core/compliance/review-steps.js';
+import { answersOn, cardOf, foundIn, ON_A_CARD, toAsk, type ToAsk } from '../core/compliance/which-apply.js';
 import type { AgentId } from '../core/identity.js';
 import type { AttentionStore, QuestionLeft } from './attention-store.js';
 import type { ComplianceHost } from './compliance-host.js';
+import type { WriteOutcome } from './compliance-files.js';
 import { writeJsonAtomic } from './store.js';
 import { confinePathSync } from './workspace-confine.js';
 
@@ -140,8 +142,10 @@ export class ComplianceAsking {
         const answers = answersOn(ids, selections);
         const same = JSON.stringify(this.#ports.attention.asked(id)?.questions) === JSON.stringify(card);
         if (same && Object.keys(answers).length === 0) return true;
-        const done = same ? await this.#ports.compliance.answer(workspaceId, answers, by) : { ok: false as const, reason: 'The question was rewritten after Genie asked it. Nothing was saved.' };
-        if (done.ok || ('held' in done && done.held !== undefined)) return true;
+        const done: WriteOutcome = !same ? { ok: false, reason: 'The question was rewritten after Genie asked it. Nothing was saved.' }
+            : await this.#ports.compliance.answer(workspaceId, answers, by).catch((error: unknown) => { this.#failed('save an answer', error); return { ok: false as const, reason: 'Genie could not write it. The questions are still open.' }; });
+        // One that waits for a person is kept.
+        if (done.ok || done.held !== undefined) return true;
         await this.#ports.tell(agent.id, `Genie: what was answered about ${ids.join(', ')} could not be saved. ${done.reason}`).catch((error: unknown) => this.#failed('say so', error));
         return false;
     }

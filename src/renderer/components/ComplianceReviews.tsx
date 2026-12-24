@@ -181,7 +181,7 @@ function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & 
         <article data-report={id} className="flex flex-col gap-3">
             <header className="flex flex-col gap-1">
                 <h2 className="text-[15px] font-medium leading-snug">{title}</h2>
-                <p className="text-[13px] text-[var(--fg-2)]">What an agent saw in the repo that day. It does not say whether a law, a contract or a scheme is met; a person decides that.</p>
+                <p className="text-[13px] text-[var(--fg-2)]">What an agent saw in the repo that day. What was not found can be there under another name, or be done elsewhere. It does not say whether a law, a contract or a scheme is met; a person decides that.</p>
                 <p data-report-since={view.since.state} className={MUTED}>{sinceWords(view)}</p>
             </header>
             {view.controls.map((c) => <OneFinding key={c.id} control={c} touch={touch} />)}
@@ -197,10 +197,11 @@ function sinceWords({ since, controls, gone }: ReportView): string {
     return controls.every((c) => c.change === 'same') && gone.length === 0 ? `Nothing changed since the last one, of ${since.on}.` : `Compared with the last one, of ${since.on}.`;
 }
 
-const LISTS = [['seen', 'Seen'], ['missing', 'Missing'], ['ask', 'Ask a person']] as const;
+const LISTS = [['gaps', 'Gaps seen'], ['seen', 'Seen'], ['missing', 'Looked for, not found in the repo'], ['ask', 'Ask a person']] as const;
 
 function OneFinding({ control: c, touch }: { control: ReportControl; touch: boolean }) {
-    const [open, setOpen] = useState(c.change !== 'same');
+    // With nothing to compare it with, every control would be open: then only a gap is.
+    const [open, setOpen] = useState(c.change === null ? c.state === 'gap' : c.change !== 'same');
     const mark = c.change === 'new' ? 'New' : c.change === 'changed' ? 'Changed' : null;
     return (
         <Card data-finding={c.id} data-change={c.change ?? undefined} padding="sm">

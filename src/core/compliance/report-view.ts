@@ -20,6 +20,7 @@ export interface ReportControl {
     readonly change: 'new' | 'changed' | 'same' | null;
     /** What it was, when that is another. */
     readonly was: FindingState | null;
+    readonly gaps: readonly string[];
     readonly seen: readonly string[];
     readonly missing: readonly string[];
     readonly ask: readonly string[];
@@ -32,7 +33,7 @@ export interface ReportView {
     readonly report: ReportId;
     readonly path: string;
     readonly since: { readonly state: 'first' } | { readonly state: 'not_known' | 'known'; readonly on: IsoDate; readonly id: string };
-    /** What changed first. */
+    /** What changed first, and in that a gap before the rest. */
     readonly controls: readonly ReportControl[];
     /** In the last one and not in this one. */
     readonly gone: readonly { readonly id: ControlId; readonly title: string }[];
@@ -57,7 +58,7 @@ export function reportView(now: SeenReport & { readonly path: string }, before: 
     return {
         report: now.report, path: now.path,
         since: before === null ? { state: 'first' } : { state: last === null ? 'not_known' : 'known', on: before.report.on, id: before.report.id },
-        controls: controls.map((c, i) => ({ c, i })).sort((a, b) => ORDER.indexOf(a.c.change) - ORDER.indexOf(b.c.change) || a.i - b.i).map(({ c }) => c),
+        controls: controls.map((c, i) => ({ c, i })).sort((a, b) => ORDER.indexOf(a.c.change) - ORDER.indexOf(b.c.change) || Number(b.c.state === 'gap') - Number(a.c.state === 'gap') || a.i - b.i).map(({ c }) => c),
         gone: last === null ? [] : content.controls.filter((c) => last.has(c.id) && !now.bodies.has(c.id)).map((c) => ({ id: c.id, title: c.title })),
         others: [...now.bodies.keys()].filter((id) => !content.controls.some((c) => c.id === id)).length,
     };
