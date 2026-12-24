@@ -80,14 +80,15 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
     /** What was typed for a Flow (Tynn #517): on another tab of the page it stays, and as long as the page is kept. */
     const drafts = useRef<Drafts>(new Map());
     const host = useCompliance(bridge, workspaceId);
-    const asked = useWaiting(waiting, readOnly === null ? onAnswerWaiting : undefined, host);
+    const asked = useWaiting(waiting, readOnly === null ? onAnswerWaiting : undefined, host, tab);
     const [report, setReport] = useState<string | null>(null);
-    const open = (id: string): void => { setReport(id); setTab('findings'); };
+    const go = (to: Tab): void => { if (to !== tab) asked.leave(); setTab(to); };
+    const open = (id: string): void => { setReport(id); go('findings'); };
     const { reading } = host;
     const shared = { bridge, workspaceId, touch };
     return (
         <div {...(reading.state === 'ready' ? { 'data-compliance-ready': workspaceId } : {})} className="flex max-w-3xl flex-col gap-4">
-            <Tabs activeTab={tab} onTabChange={(t) => setTab(t as Tab)} variant="underline">
+            <Tabs activeTab={tab} onTabChange={(t) => go(t as Tab)} variant="underline">
                 <Tabs.List className="overflow-x-auto border-[var(--border-1)] dark:border-[var(--border-1)]">
                     {TABS.map(([id, name]) => (
                         <Tabs.Tab key={id} value={id} data-compliance-tab={id} className={`shrink-0 whitespace-nowrap ${touch ? 'min-h-11 px-3' : 'px-3 py-1.5'} ${id === tab ? 'border-[var(--fg-1)] text-[var(--fg-1)] dark:border-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:text-[var(--fg-1)] dark:text-[var(--fg-3)]'}`}>{name}</Tabs.Tab>
@@ -106,7 +107,7 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
                     </div>
                 )
             ) : tab === 'runs' ? <ComplianceRunsTab {...shared} after={asked.after} readOnly={readOnly !== null} drafts={drafts.current} onReport={open} />
-            : tab === 'findings' ? <ComplianceFindingsTab {...shared} after={asked.after} asked={report} onReport={setReport} onRuns={() => setTab('runs')} onOpenFile={onOpenFile} />
+            : tab === 'findings' ? <ComplianceFindingsTab {...shared} after={asked.after} asked={report} onReport={setReport} onRuns={() => go('runs')} onOpenFile={onOpenFile} />
             : <ComplianceGuidesTab {...shared} />}
         </div>
     );
@@ -351,11 +352,13 @@ interface Asked {
     readonly give: ((optionId: string) => void) | undefined;
     readonly busy: string | null;
     readonly failed: { readonly itemId: string; readonly optionId: string; readonly why: string } | null;
-    /** What became of the last choice. */
+    /** What became of the last choice, in the part of the page it was made in, until the person opens another part. */
     readonly done: Settled | null;
     /** The same, also while something else waits: what holds is read again for it. */
     readonly after: Settled | null;
     readonly putAway: () => void;
+    /** The person opens another part of the page. */
+    readonly leave: () => void;
 }
 
 /** `carriedOut`: the host did it for this press. If not, the item was answered already; `retried`: maybe by this page's own first try. */
@@ -366,13 +369,17 @@ interface Settled {
     readonly retried: boolean;
     /** The folder its item said would be taken out of git. */
     readonly takesOut: string | undefined;
+    /** The part of the page it was chosen in. */
+    readonly part: Tab;
 }
 
 /** The person's choice, from the press until the host did it or said why not. */
-function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnswerWaiting'], host: Compliance): Asked {
+function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnswerWaiting'], host: Compliance, part: Tab): Asked {
     const [busy, setBusy] = useState<string | null>(null);
     const [failed, setFailed] = useState<Asked['failed']>(null);
     const [done, setDone] = useState<Settled | null>(null);
+    /** Said, and left behind. */
+    const [heard, setHeard] = useState<Settled | null>(null);
     const live = useRef(true);
     useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
     const { settled, saving } = host;
@@ -401,13 +408,13 @@ function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnsw
             if (!live.current) return;
             setBusy(null);
             if (got.state === 'failed') { setFailed({ itemId: item.id, optionId, why: got.why }); return; }
-            setDone({ itemId: item.id, optionId, carriedOut: got.state === 'done', retried, takesOut: item.takesOut });
+            setDone({ itemId: item.id, optionId, carriedOut: got.state === 'done', retried, takesOut: item.takesOut, part });
             settled();
         });
     };
     // Answered, and the host's word that it is gone is on its way.
     const shown = done !== null && done.itemId === id ? null : item;
-    return { item: shown, give, busy, failed, done: shown === null && failed === null ? done : null, after: done, putAway: () => { setFailed(null); setDone(null); } };
+    return { item: shown, give, busy, failed, done: shown === null && failed === null && done !== heard && done?.part === part ? done : null, after: done, putAway: () => { setFailed(null); setDone(null); }, leave: () => { if (done?.part === part) setHeard(done); } };
 }
 
 const OPTION_ICON: Readonly<Record<string, string>> = { [COMPLIANCE_IGNORE_OPTION]: 'eye-off', [COMPLIANCE_UNTRACK_OPTION]: 'git-branch', [COMPLIANCE_WRITE_OPTION]: 'git-commit-horizontal', [COMPLIANCE_DROP_OPTION]: 'x' };
