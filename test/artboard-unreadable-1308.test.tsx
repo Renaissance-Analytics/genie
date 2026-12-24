@@ -15,6 +15,10 @@ describe('a board that could not be read', () => {
         expect(control(html, 'data-action="artboard-retry"')).toMatchObject({ tag: 'button', fancy: true, text: 'Try again' });
     });
 
+    it('a file name longer than a narrow board is wide goes on in the next line', () => {
+        expect(view()).toMatch(/<p data-artboard-error=""[^>]* class="[^"]* break-words /);
+    });
+
     it('shows that it is being read again, and takes no second press meanwhile', () => {
         const again = control(view({ busy: '*read*' }), 'data-action="artboard-retry"')!;
         expect(again.text).toContain('Reading');
