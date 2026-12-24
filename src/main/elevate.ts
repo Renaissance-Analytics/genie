@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hostsFilePath } from '../core/front-door-caddy.js';
+import { HOSTS_BEGIN } from '../core/gen-router.js';
 import type { HostsIo } from './hosts-file.js';
 
 /**
@@ -226,8 +227,13 @@ export function stepOutcome(outcome: ElevationOutcome, steps: readonly Privilege
     return { ok: false, error: `not done: ${outcome.failed.label} failed first in the same prompt (${outcome.error})` };
 }
 
-/** Byte for byte: Genie's part is ASCII, and a comment of the person's may be in any encoding (Tynn #1308). */
-const HOSTS_TEXT = 'latin1';
+/**
+ * The hosts file's text, byte for byte: a comment of the person's may be in any encoding, so a character stands for a byte (Tynn #1308).
+ * Only Genie's own marker, the one line of its block that is not ASCII, is UTF-8 in the file and read as what it says.
+ */
+const MARKER_BYTES = Buffer.from(HOSTS_BEGIN, 'utf8').toString('latin1');
+const hostsText = (bytes: Buffer): string => bytes.toString('latin1').replaceAll(MARKER_BYTES, HOSTS_BEGIN);
+const hostsBytes = (text: string): Buffer => Buffer.from(text.replaceAll(HOSTS_BEGIN, MARKER_BYTES), 'latin1');
 
 /** The hosts file on disk: plain reads and writes, and a staged `hosts.next` whose elevated copy runs in a batch. */
 export function realHostsIo(deps: { platform: NodeJS.Platform; tmpDir: string; hostsPath?: string }): HostsIo {
@@ -236,17 +242,17 @@ export function realHostsIo(deps: { platform: NodeJS.Platform; tmpDir: string; h
     return {
         read: async () => {
             try {
-                return await readFile(hostsPath, HOSTS_TEXT);
+                return hostsText(await readFile(hostsPath));
             } catch (error) {
                 if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
                 throw error;
             }
         },
-        write: (content) => writeFile(hostsPath, content, HOSTS_TEXT),
+        write: (content) => writeFile(hostsPath, hostsBytes(content)),
         stage: async (content) => {
             // The hash of what Genie COMPOSED, taken before the file exists: never read back from the user-writable copy.
-            const sha256 = createHash('sha256').update(content, HOSTS_TEXT).digest('hex');
-            await writeFile(tmp, content, HOSTS_TEXT);
+            const bytes = hostsBytes(content), sha256 = createHash('sha256').update(bytes).digest('hex');
+            await writeFile(tmp, bytes);
             return hostsWriteStep(deps.platform, tmp, hostsPath, sha256);
         },
     };
