@@ -2,7 +2,8 @@ import { Button, ContentRenderer } from '@particle-academy/react-fancy';
 import { OptionVisual, QuestionGallery } from './QuestionVisuals.js';
 import { genieClipboardWriter } from '../clipboard.js';
 import { CONTAINED_PROSE } from '../prose-contain.js';
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import type { Question } from '../../core/attention.js';
 import type { DeckItem } from '../../core/deck.js';
 import { toggleChoice, unansweredCount } from '../../core/deck-resolve.js';
 import { carryDraft, draftMessage, draftWritten, questionChanged, questionRead, writeDraft, type QuestionDraft } from '../../core/question-drafts.js';
@@ -78,6 +79,8 @@ export interface QuestionFormProps {
     readonly initial?: QuestionDraft;
     /** Show each question's header chip. The Deck hides it for a single question: the row's title is that header. */
     readonly showHeaders?: boolean;
+    /** What to put under a question's words: the files it names, where they can be opened. */
+    readonly files?: ((question: Question) => ReactNode) | undefined;
     /** The Deck's overlay full (Tynn #1019): the form uses the room instead of its reading column. */
     readonly wide?: boolean;
     /**
@@ -97,7 +100,7 @@ const startFrom = (initial: QuestionDraft | undefined, item: DeckItem): Question
 /** A line above the questions about the question itself; the first one stays in view while the form scrolls. */
 const NOTICE = 'm-0 rounded-md border border-[var(--border-2)] bg-[var(--bg-2)] px-3 py-2 text-[12px] text-[var(--fg-2)]';
 
-export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, onDraft, onTell, onLetGo, wide = false, fill = false, submitLabel = 'Answer' }: QuestionFormProps) {
+export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, files, onDraft, onTell, onLetGo, wide = false, fill = false, submitLabel = 'Answer' }: QuestionFormProps) {
     // What the person has written, with the version of the question they wrote it on (core/question-drafts.ts). A draft kept
     // for another version, without that version, has only its places to go by.
     const [draft, setDraft] = useState<QuestionDraft>(() => startFrom(initial, item));
@@ -265,6 +268,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                     <div data-question-text={i} className="min-w-0 [overflow-wrap:anywhere]">
                         <ContentRenderer clipboardWriter={genieClipboardWriter} value={q.question} format="markdown" lineSpacing={1.6} className={`font-sans text-[13px] text-[var(--fg-1)] ${CONTAINED_PROSE}`} />
                     </div>
+                    {files?.(q)}
                     {/* What the agent attached to look at while deciding (Tynn #835): the ArtBoard's own previews, with full screen. */}
                     <QuestionGallery question={q} index={i} />
                     {/* OPTIONS AS CARDS (Tynn #646): one column, every card as wide as the question; the title bold on its own line,

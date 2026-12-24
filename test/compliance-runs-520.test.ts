@@ -239,7 +239,7 @@ describe('the history has every run, by how it ended', () => {
     it('a run that handed in answers is kept with how many, and one that does not say how many is no run', async () => {
         const g = await genie();
         const end = (e: unknown) => g.runs.end(g.runs.begin('shop', { flow: GAP, title: 'Gap review', by: 'person', agent: 'wren' }, 1), e as never);
-        end({ kind: 'answers', found: 2 }); end({ kind: 'answers', found: 1, asked: 26 });
+        end({ kind: 'answers', found: 2 }); end({ kind: 'answers', found: 1, asked: 26, not_saved: 7 }); end({ kind: 'answers', found: 1, asked: 26, waits: 'yes' }); end({ kind: 'answers', found: 1, asked: 26 });
         await g.runs.flushed();
         expect((await gap(await genie())).last!.end).toEqual({ kind: 'answers', found: 1, asked: 26 });
         expect(await (await genie()).runs.of('shop')).toHaveLength(1);

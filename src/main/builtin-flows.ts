@@ -212,8 +212,9 @@ export class BuiltinFlows {
         if (signal.aborted) return STOPPED;
         if (flow.hands_in === 'answers') {
             going.saving = true;
-            const { end, told } = await this.#deps.answers.save(workspaceId, given, agent, by);
-            return { end, told: `It ended. ${told}` };
+            let later: RunEnd | null = null;
+            const { end, told } = await this.#deps.answers.save(workspaceId, given, agent, by, (now) => { later = now; runs.end(run, now); });
+            return { end: later ?? end, told: `It ended. ${told}` };
         }
         // Compared with the last of its own name, so a report of another name is no report of this review.
         if ((given as { flow?: unknown } | null)?.flow !== reviewOf(flow.id)) return noReport('It ended, and what came back is the report of another review. Nothing was saved.');

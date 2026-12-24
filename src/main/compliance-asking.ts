@@ -8,7 +8,7 @@ import { answersOn, cardOf, foundIn, ON_A_CARD, toAsk, type ToAsk } from '../cor
 import type { AgentId } from '../core/identity.js';
 import type { AttentionStore, QuestionLeft } from './attention-store.js';
 import type { ComplianceHost } from './compliance-host.js';
-import type { WriteOutcome } from './compliance-files.js';
+import type { Settled, WriteOutcome } from './compliance-files.js';
 import { writeJsonAtomic } from './store.js';
 import { confinePathSync } from './workspace-confine.js';
 
@@ -44,6 +44,7 @@ export interface Handed {
     readonly end: RunEnd;
     readonly told: string;
 }
+type Answers = Extract<RunEnd, { kind: 'answers' }>;
 const nothing = (reason: string): Handed => ({ end: { kind: 'no_report', reason }, told: reason });
 
 /** A card that waits, by the question's id. */
@@ -81,9 +82,16 @@ export class ComplianceAsking {
         return now.open.size === 0 ? 'Every question about what applies here is answered. A person can change an answer in the workspace’s Compliance tab.' : null;
     }
 
-    /** What a run found: saved, and the rest asked. The agent hears how a write that waited ended only if it ran it (`by`). */
-    save(workspaceId: string, given: unknown, agent: AskingFor, by: AnsweredBy): Promise<Handed> {
+    /**
+     * What a run found: saved, and the rest asked. The agent hears how a write that waited ended only if it ran it (`by`);
+     * `later` hears it for the history, once it did.
+     */
+    save(workspaceId: string, given: unknown, agent: AskingFor, by: AnsweredBy, later: (end: RunEnd) => void = () => undefined): Promise<Handed> {
         return this.#inTurn(async () => {
+            let end: Answers | null = null, was: Parameters<Settled>[0] | null = null;
+            const after = (base: Answers, how: Parameters<Settled>[0]): Answers => (how === 'dropped' ? { ...base, not_saved: 'A person chose not to save that.' } : 'refused' in how ? { ...base, not_saved: how.refused } : base);
+            const settled: Settled = (how) => { was = how; if (end !== null) later(after(end, how)); };
+            let waits = false;
             const read = foundIn(given);
             if (read === null) return nothing('What came back is not a list of findings. Nothing was saved, and nobody was asked.');
             const now = await this.#open(workspaceId);
@@ -97,7 +105,8 @@ export class ComplianceAsking {
             }
             const says: string[] = [];
             if (found.size > 0) {
-                const saved = await this.#ports.compliance.fill(workspaceId, found, by === 'agent' ? agent.id : null);
+                const saved = await this.#ports.compliance.fill(workspaceId, found, by === 'agent' ? agent.id : null, settled);
+                waits = !saved.ok && saved.held !== undefined;
                 if (!saved.ok && saved.held === undefined) return nothing(saved.reason);
                 says.push(`The repo's code shows a yes to ${[...found.keys()].join(', ')}. ${saved.ok ? `That is saved in ${saved.path}, as an agent's answer.` : saved.reason}`);
             } else says.push('The repo alone answers none of the questions.');
@@ -107,7 +116,9 @@ export class ComplianceAsking {
             if (rest.length > 0) says.push(`${rest.length} ${rest.length === 1 ? 'question is' : 'questions are'} for the person. Genie asks them, ${ON_A_CARD} at a time: do not ask or answer them yourself.`);
             if (read.unused > 0) says.push(`${read.unused} of the findings could not be used.`);
             says.push('`applies` of the `compliance` tool says what concerns this workspace, as far as it is answered.');
-            return { end: { kind: 'answers', found: found.size, asked: rest.length }, told: says.join(' ') };
+            end = { kind: 'answers', found: found.size, asked: rest.length };
+            // The person may have chosen while the rest was being asked.
+            return { end: !waits ? end : was === null ? { ...end, waits: true } : after(end, was), told: says.join(' ') };
         });
     }
 
