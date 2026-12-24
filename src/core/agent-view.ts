@@ -180,6 +180,11 @@ export function turnStopOffered(session: LiveSession | null | undefined): boolea
     return session.failure === null && session.running && (session.turnState === 'working' || session.inTurn === true) && session.cancelTurn === true;
 }
 
+/** WHICH TURN A STOP IS ABOUT (Tynn #1285): its run and its place in it. A retry that waits after an overload is not the turn it starts. */
+export function turnNamed(session: LiveSession | null | undefined): string {
+    return session ? `${session.startedAt ?? ''}.${session.turnsEnded ?? ''}${session.overloadRetry ? ' waits' : ''}` : '';
+}
+
 export interface HeaderActions {
     /** `Stop this turn` (see `turnStopOffered`): the turn ends, the agent keeps running. Never ends the session. */
     stop: boolean;

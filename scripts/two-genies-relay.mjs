@@ -14,6 +14,8 @@
  *   const remote = await g.dial(); await g.allow();   the same in two steps: nothing answers for the person at the host
  *   g.state.grant = {...}; g.state.seconds = 5;       what the next grant says, and how long it lasts
  *   await g.host.restart();                          its app and genie-host end and start again, on what they kept
+ *   g.relay.hold('answers');                         the host hears the viewer, its answers wait; 'both': neither hears the other
+ *   g.relay.release();                                what waited is carried, in order; g.relay.drop() loses it, and the link with it
  *   g.revoke();                                       the grant is no longer active, and none is given
  *   tynn: (method, path, body) => [status, answer] or null   what else the stand-in Tynn answers
  *   await g.end();                                    true when everything it started is gone
@@ -121,6 +123,9 @@ async function startRelay() {
     const { WebSocketServer } = require('ws');
     const hosts = new Map(), sessions = new Map();
     let nextSid = 0;
+    // A slow line and one that breaks (Tynn #1285): what is held is carried later, or lost.
+    const held = { way: null, frames: [] }, asked = { frames: 0 };
+    const carry = (answer, send) => { if (held.way === 'both' || (held.way === 'answers' && answer)) held.frames.push(send); else send(); };
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     const largest = { bytes: 0 };
     server.on('connection', (socket, request) => {
@@ -142,7 +147,7 @@ async function startRelay() {
                 }
                 const s = sessions.get(String(msg.sid));
                 if (!s) return;
-                s.member.send(text);
+                carry(true, () => s.member.send(text));
                 if (msg.channel === 'control' && (msg.kind === 'close' || msg.kind === 'error')) { sessions.delete(String(msg.sid)); s.member.close(); }
                 return;
             }
@@ -158,7 +163,8 @@ async function startRelay() {
                 return;
             }
             const s = sessions.get(sid);
-            if (s) hosts.get(s.workstationId)?.send(JSON.stringify({ ...msg, sid }));
+            asked.frames += 1;
+            if (s) carry(false, () => hosts.get(s.workstationId)?.send(JSON.stringify({ ...msg, sid })));
         });
         socket.on('close', () => {
             if (hostOf !== null && hosts.get(hostOf) === socket) {
@@ -175,7 +181,11 @@ async function startRelay() {
     // As genie-cloud does: a host that hears no ping takes its link for lost.
     const beat = setInterval(() => { for (const h of hosts.values()) h.ping(); }, 30_000);
     await new Promise((r) => server.on('listening', r));
-    return { url: `ws://127.0.0.1:${server.address().port}`, hosts, sessions, largest, close: () => { clearInterval(beat); for (const c of server.clients) c.terminate(); server.close(); } };
+    return { url: `ws://127.0.0.1:${server.address().port}`, hosts, sessions, largest, asked,
+        hold: (way) => { held.way = way; },
+        release: () => { held.way = null; for (const send of held.frames.splice(0)) send(); },
+        drop: () => { held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },
+        close: () => { clearInterval(beat); for (const c of server.clients) c.terminate(); server.close(); } };
 }
 
 const KEYRING_MARK = '// two-genies-relay: each home its own names';

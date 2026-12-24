@@ -20,10 +20,11 @@ export interface TynnUpdateSignal {
 /** What the notice's button can do: Genie's own update actions. */
 export interface TynnUpdateControls {
     readonly state: TynnUpdateSignal | null;
-    check(): void;
-    download(): void;
-    install(): void;
-    openLauncher?(): void;
+    /** Each gives its answer back, for the button that asked (Tynn #1285). */
+    check(): unknown;
+    download(): unknown;
+    install(): unknown;
+    openLauncher?(): unknown;
 }
 
 export type TynnUpdateAction = 'check' | 'download' | 'install' | 'launcher';

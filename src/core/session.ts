@@ -2323,6 +2323,11 @@ export class AgentSession {
         return typeof this.#driver?.cancel === 'function';
     }
 
+    /** Someone asked for this turn to stop, and it has not ended yet. An interrupt that goes on with a message is not that. */
+    get stopAsked(): boolean {
+        return this.#cancelPending?.intent === 'stop' && this.#inTurn;
+    }
+
     /**
      * STOP THE CURRENT TURN; KEEP THE AGENT (prism-acp's `cancel`: Claude's interrupt control request, Codex's
      * `turn/interrupt`). The composer's and the Agent view's `Stop this turn` land here. Ending the whole session is

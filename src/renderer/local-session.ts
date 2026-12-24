@@ -206,7 +206,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
     };
     const agentCommands: Pick<GenieBridge, 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'stopToolCall' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'designLogin' | 'designSignIn'> = {
         openAgent: (id) => { void read(async (b) => { b.openAgent(id); }).catch(() => {}); },
-        stopAgent: (id) => { void read(async (b) => { b.stopAgent(id); }).catch(() => {}); },
+        stopAgent: (id) => answered(async (b) => (await b.stopAgent(id)) ?? { ok: true as const }),
         resumeLimit: (id) => answered((b) => b.resumeLimit(id)),
         cancelTurn: (id, intent) => answered((b) => b.cancelTurn(id, intent)),
         stopToolCall: (id, toolCallId) => answered((b) => b.stopToolCall ? b.stopToolCall(id, toolCallId) : Promise.resolve({ ok: false as const, reason: 'this Genie cannot stop one call; Stop the turn instead' })),

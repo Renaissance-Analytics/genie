@@ -3636,6 +3636,8 @@ export class SessionHost {
             extensions: session.extensions,
             // Both, because each alone is a claim: the driver's declaration, and the driver this session actually holds.
             cancelTurn: entry.cancelDeclared && session.canCancelTurn,
+            stopAsked: session.stopAsked,
+            turnsEnded: session.turnsEndedThisRun,
             ...(goesBack ? BETWEEN_RUNS : {}),
         };
     }
