@@ -56,24 +56,25 @@ describe('who may only look', () => {
 const kinds = [...new Set([...source('src/renderer/features.ts').split('export type FeatureAction =')[1]!.matchAll(/\bkind: '([\w.-]+)'/g)].map((m) => m[1]!))];
 
 describe('the host refuses each action of one that may only look', () => {
-    let dir: string, devices: DeviceStore, host: RemoteHost, acted: unknown[], dial: (pre: PreAuth) => Promise<(method: string, ...args: unknown[]) => Promise<WireMessage>>;
+    let dir: string, devices: DeviceStore, host: RemoteHost, acted: unknown[], doors: Array<(c: ReturnType<typeof inMemoryPair>['server']) => void>, news: Array<(channel: string, payload: unknown) => void>, dial: (pre: PreAuth) => Promise<(method: string, ...args: unknown[]) => Promise<WireMessage>>;
     beforeEach(async () => {
         dir = await mkdtemp(join(tmpdir(), 'genie2-only-look-'));
         let n = 0;
         acted = [];
+        doors = [];
+        news = [];
         devices = await DeviceStore.open(dir, { now: () => 1_000_000, random: () => `tok${n++}` });
         const api: HostApi = {
             invoke: async (method, args) => { if (method === 'features.act') acted.push(args[0]); return { ok: true }; },
-            onEvent: () => () => {}, workspaceOfAgent: () => 'tynn', workspaceOfTerminal: () => 'tynn', workspacePaths: () => ({ tynn: '/w/tynn' }),
+            onEvent: (cb) => { news.push(cb); return () => {}; }, workspaceOfAgent: () => 'tynn', workspaceOfTerminal: () => 'tynn', workspacePaths: () => ({ tynn: '/w/tynn' }),
         };
-        const connections: Array<(c: ReturnType<typeof inMemoryPair>['server']) => void> = [];
         host = new RemoteHost({
             api, hostName: 'studio', baton: new Baton(), pins: new PairingPins({ now: () => 1_000_000 }), devices, confirm: allowEveryPairing,
-            transport: { onConnection: (cb) => { connections.push(cb); return () => {}; } }, now: () => 1_000_000,
+            transport: { onConnection: (cb) => { doors.push(cb); return () => {}; } }, now: () => 1_000_000,
         });
         dial = async (pre) => {
             const pair = inMemoryPair();
-            for (const cb of connections) cb({ ...pair.server, remoteAddress: `relay:${pre.label}`, preAuth: pre });
+            for (const cb of doors) cb({ ...pair.server, remoteAddress: `relay:${pre.label}`, preAuth: pre });
             return caller(pair.client, pre.label);
         };
     });
@@ -119,6 +120,68 @@ describe('the host refuses each action of one that may only look', () => {
         expect(acted).toEqual([]);
     });
 
+    describe('View is taken off at the host (its own word on who drives)', () => {
+        const settled = async () => { for (let i = 0; i < 20; i += 1) await settle(); };
+        /** A real window of `label`, and how often it asked to drive. */
+        async function open(label: string) {
+            const pair = inMemoryPair(), asked = { takes: 0 };
+            for (const cb of doors) cb({ ...pair.server, remoteAddress: `relay:${label}`, preAuth: guest({ label }) });
+            const client = { ...pair.client, send: (text: string) => { if ((JSON.parse(text) as { method?: string }).method === 'baton.take') asked.takes += 1; pair.client.send(text); } };
+            const remote = connectRemote(client, { kind: 'relay' }, label, { drive: true });
+            await settled();
+            return { remote, asked, drives: () => remote.state().driving };
+        }
+
+        it('somebody else is driving: they keep it', async () => {
+            const wren = await open('wren');
+            host.setMode('wren', 'view');
+            await settled();
+            const finch = await open('finch');
+            expect(finch.drives()).toBe(true);
+            host.setMode('wren', 'control');
+            await settled();
+            expect([finch.drives(), wren.drives()]).toEqual([true, false]);
+            wren.remote.close(); finch.remote.close();
+        });
+
+        it('control given up by the person is not taken back by other news; View taken off does it', async () => {
+            const wren = await open('wren');
+            expect(wren.drives()).toBe(true);
+            await wren.remote.releaseBaton();
+            const before = wren.asked.takes;
+            // Who drives is told again, for reasons that are not this window's: another person's mode, a lock and its end.
+            host.setMode('finch', 'view');
+            host.setMode('finch', 'control');
+            host.lock();
+            host.unlock();
+            for (const tell of news) tell('snapshot', { agents: [] });
+            await settled();
+            expect([wren.drives(), wren.asked.takes]).toEqual([false, before]);
+            host.setMode('wren', 'view');
+            await settled();
+            expect(wren.asked.takes).toBe(before);
+            host.setMode('wren', 'control');
+            await settled();
+            expect([wren.drives(), wren.asked.takes]).toEqual([true, before + 1]);
+            wren.remote.close();
+        });
+
+        it('two windows of one person: one drives, and neither takes it from the other', async () => {
+            const one = await open('wren'), two = await open('wren');
+            host.setMode('wren', 'view');
+            await settled();
+            const before = [one.asked.takes, two.asked.takes];
+            host.setMode('wren', 'control');
+            await settled();
+            expect([one.drives(), two.drives()], 'the first to ask').toEqual([true, false]);
+            expect([one.asked.takes - before[0]!, two.asked.takes - before[1]!], 'each asks once at most').toEqual([1, 1]);
+            expect([one.remote.state().lastRefusal, two.remote.state().lastRefusal], 'and nobody is shown a refusal').toEqual([null, null]);
+            await settled();
+            expect([one.drives(), two.drives()], 'and it stays so').toEqual([true, false]);
+            one.remote.close(); two.remote.close();
+        });
+    });
+
     it('CONTROL: with Control of the workstation the same call goes through', async () => {
         const call = await dial(guest());
         await call('baton.take');
@@ -158,30 +221,35 @@ describe('what a window sends by itself', () => {
         expect(w.sent).toEqual(expect.arrayContaining(['openAgent', 'agents.typing']));
         w.remote.close();
     });
-});
 
-describe('View is taken off at the host', () => {
-    const takes = (sent: readonly string[]) => sent.filter((m) => m === 'baton.take').length;
-    const nobody = { driver: null, mine: false, locked: false, by: null };
+    describe('View is taken off at the host (the window)', () => {
+        const takes = (sent: readonly string[]) => sent.filter((m) => m === 'baton.take').length;
+        const nobody = { driver: null, mine: false, locked: false, by: null };
 
-    it('the window drives again by itself, once, so its controls are not refused', async () => {
-        const w = await window({ viewOnly: true });
-        await w.tell({ ...nobody, viewOnly: true });
-        expect(takes(w.sent), 'on View it does not ask').toBe(0);
-        await w.tell(nobody);
-        expect(takes(w.sent)).toBe(1);
-        await w.tell(nobody);
-        expect(takes(w.sent), 'only as View is taken off').toBe(1);
-        w.remote.close();
-    });
-
-    it('it takes nothing from somebody who drives, and nothing of a locked machine', async () => {
-        for (const now of [{ ...nobody, driver: 'finch' }, { ...nobody, locked: true }]) {
+        it('it drives again by itself, once, so its controls are not refused', async () => {
             const w = await window({ viewOnly: true });
-            await w.tell(now);
+            await w.tell({ ...nobody, viewOnly: true });
+            expect(takes(w.sent), 'on View it does not ask').toBe(0);
+            await w.tell(nobody);
+            expect(takes(w.sent)).toBe(1);
+            await w.tell(nobody);
+            expect(takes(w.sent), 'only as View is taken off').toBe(1);
+            w.remote.close();
+        });
+
+        it('somebody else is driving: it asks for nothing', async () => {
+            const w = await window({ viewOnly: true });
+            await w.tell({ ...nobody, driver: 'finch' });
             expect(takes(w.sent)).toBe(0);
             w.remote.close();
-        }
+        });
+
+        it('the machine is locked: it asks for nothing', async () => {
+            const w = await window({ viewOnly: true });
+            await w.tell({ ...nobody, locked: true });
+            expect(takes(w.sent)).toBe(0);
+            w.remote.close();
+        });
     });
 });
 
