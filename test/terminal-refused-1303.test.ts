@@ -18,15 +18,17 @@ import { TerminalHost, type PtyPort } from '../src/main/terminal-host.js';
  * Through the real spawn host. The refusal is the same on every system, so Linux runs it too; what a batch file DOES is Windows'.
  */
 const win = process.platform === 'win32';
-let folder: string, client: SpawnHostClient;
+let root: string, folder: string, client: SpawnHostClient;
 beforeEach(() => {
-    folder = join(mkdtempSync(join(tmpdir(), 'refused-')), 'a & b %PATH% (c)');
+    root = mkdtempSync(join(tmpdir(), 'refused-'));
+    folder = join(root, 'a & b 100% %x% (c)');
     mkdirSync(folder);
     client = startSpawnHost({ entry: resolve('src/main/spawn-host.ts'), execArgv: ['--import', 'tsx'] });
 });
-afterEach(async () => { await client.stop(); rmSync(join(folder, '..'), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
+afterEach(async () => { await client.stop(); rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
 
 const REASON = /is a batch file, and Windows would read part of its argument "x&y" as a command\. Nothing was started\./;
+const FOLDER = /is a batch file in a folder whose name holds "%(PATH|path|CD)%"\. Windows would put a variable in its place and not find the file\. Nothing was started\./;
 /** A batch file that leaves a mark when it runs. */
 function batch(): { readonly file: string; readonly ran: () => string | null } {
     const file = join(folder, 'serve.cmd'), mark = join(folder, 'ran.txt');
@@ -58,6 +60,24 @@ describe('a terminal the person or an agent opens', () => {
         expect((await host.openReady({ workspaceId: 'w', cwd: folder })).pid).toBeGreaterThan(0);
         await host.openReady({ workspaceId: 'w', cwd: folder, command: 'echo one> made.txt && ren made.txt done.txt', shell: true });
         expect(await until(() => existsSync(join(folder, 'done.txt')))).toBe(true);
+    }, 60_000);
+});
+
+describe('a batch file in a folder whose own name Windows reads', () => {
+    // Measured with the packages before and after: `&`, `^`, `(` and a lone `%` do no harm there. Only the name of a variable
+    // between two `%` does: Windows puts its value in and looks for the file in another place.
+    it.runIf(win).each(['%PATH%', 'a%path%b', 'x %CD% y'])('%j: it is not started, and says why at once', async (name) => {
+        folder = join(root, name);
+        mkdirSync(folder);
+        const b = batch(), host = new TerminalHost(client.ptyPort());
+        await expect(host.openReady({ workspaceId: 'w', cwd: folder, command: `"${b.file}" --port 4000` })).rejects.toThrow(FOLDER);
+        expect(host.count).toBe(0);
+        const supervisor = new ProcessSupervisor(client.ptyPort());
+        supervisor.start({ id: 'p', workspaceId: 'w', name: 'web', command: `"${b.file}" --port 4000`, cwd: folder, restart: 'on-failure' });
+        expect(await until(() => supervisor.status('p')!.state !== 'running')).toBe(true);
+        expect(supervisor.status('p')).toMatchObject({ state: 'failed', restarts: 0 });
+        expect(supervisor.status('p')!.reason).toMatch(FOLDER);
+        expect(b.ran()).toBeNull();
     }, 60_000);
 });
 
@@ -163,6 +183,7 @@ describe('Take Over', () => {
 describe('which refusals trying again cannot change', () => {
     it('Genie’s own words for a batch file, and the engine’s', () => {
         expect(isBatchRefusal('npm is a batch file, and Windows would read part of its argument "a&b" as a command. Nothing was started.')).toBe(true);
+        expect(isBatchRefusal('serve is a batch file in a folder whose name holds "%PATH%". Windows would put a variable in its place and not find the file. Nothing was started.')).toBe(true);
         expect(isBatchRefusal('fancy-pty: refusing to start the batch file serve.cmd: its argument has "&"')).toBe(true);
         expect(isBatchRefusal('"npm" was not found on this machine\'s PATH, so nothing was started.')).toBe(false);
     });
