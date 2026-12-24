@@ -2987,6 +2987,7 @@ function DesktopApp({ bridge }: AppProps) {
                 onOpenSurface={() => setConnectDialog('other')}
                 other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} refresh={remote.tynnRefresh} />}
                 openLink={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.openLink}
+                onWindowOpened={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.onWindowOpened}
                 refresh={remote.tynnRefresh}
                 onRefresh={remote.reloadTynnWorkstations}
             />

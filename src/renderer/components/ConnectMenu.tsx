@@ -1,5 +1,5 @@
 import { Button, Icon, Modal } from '@particle-academy/react-fancy';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Flash } from './Flash.js';
 import { CONNECT_EMPTY_GUIDANCE, type ConnectProgress } from '../../core/connect-machine.js';
 import type { ConnectLinkOutcome } from '../../core/connect-link.js';
@@ -242,11 +242,20 @@ export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, 
     const [state, setState] = useState<ConnectProgress>({ kind: 'idle' });
     // "Connect to my workstations" reads Tynn's list again each time it opens (M0 finding 1).
     useEffect(() => { if (mode === 'workstations') onRefresh?.(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+    const shown = useRef(false);
+    useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
+    // An invite was opened in the browser: what to do there stays on screen until the machine's window comes.
+    const waiting = mode === 'link' && state.kind === 'done';
+    useEffect(() => (waiting ? onWindowOpened?.(onClose) : undefined), [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
     const open = () => {
         if (!openLink) { setState({ kind: 'failed', reason: 'Share links open from Genie on a desktop' }); return; }
         setState({ kind: 'working', step: 'Checking the link…' });
         openLink(value).then(
-            (r) => setState(r.ok ? { kind: 'done', note: r.note } : { kind: 'failed', reason: r.note }),
+            (r) => {
+                // The machine has its window: this dialog is done (Tynn #1305), unless the person closed it already.
+                if (r.ok && r.opened === 'window') { if (shown.current) onClose(); return; }
+                setState(r.ok ? { kind: 'done', note: r.note } : { kind: 'failed', reason: r.note });
+            },
             (error: unknown) => setState({ kind: 'failed', reason: error instanceof Error ? error.message : String(error) }),
         );
     };

@@ -157,7 +157,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                         inline span, where it does not apply) never cut it, so the text ran over the logo. */}
                     <span data-account-chip-parts="" className="flex min-w-0 items-center gap-1.5">
                         <ProviderLogo provider={provider} size="xs" className="text-[var(--fg-3)]" />
-                        <span data-account-chip-label="" title={active.email ?? active.label} className="min-w-0 max-w-[10rem] truncate text-[var(--fg-2)]">{active.label}</span>
+                        <span data-account-chip-label="" title={open ? undefined : active.email ?? active.label} className="min-w-0 max-w-[10rem] truncate text-[var(--fg-2)]">{active.label}</span>
                         {tight ? <span data-account-chip-used="" className={`shrink-0 tabular-nums ${LEVEL_TEXT[level]}`}>{usedWords(tight)}</span> : null}
                         {tight ? <span data-account-chip-window="" className="shrink-0 text-[11px] text-[var(--fg-4)]">{tight.window}</span> : null}
                         {offer ? <Icon name="arrow-right-left" size="xs" className="shrink-0 text-[var(--warning)]" /> : null}

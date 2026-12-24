@@ -115,11 +115,12 @@ export async function actOnConnectLink(decision: ConnectLinkDecision, deps: Conn
     try {
         if (link.kind === 'invite') {
             return (await deps.openExternal(link.url))
-                ? { ok: true, note: 'Opened the invite in your browser: accept it there and Genie opens the machine.' }
+                ? { ok: true, note: 'Opened the invite in your browser: accept it there and Genie opens the machine.', opened: 'browser' }
                 : { ok: false, note: 'Could not open that link in your browser.' };
         }
-        deps.openWorkstation(link.workstationId, link.name ?? null);
-        return { ok: true, note: `Opening ${link.name ?? 'the workstation'} in its own window` };
+        const name = link.name ?? 'the workstation';
+        if (deps.openWorkstation(link.workstationId, link.name ?? null) === false) return { ok: false, note: `Genie could not open a window for ${name}. Try again in a moment.` };
+        return { ok: true, note: `Opening ${name} in its own window`, opened: 'window' };
     } catch (error) {
         return { ok: false, note: error instanceof Error ? error.message : String(error) };
     }

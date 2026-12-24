@@ -167,6 +167,12 @@ export interface RemoteBadge {
     readonly update?: HostUpdateControl | undefined;
 }
 
+/**
+ * A menu opens under the mouse that pressed its button, where that button's own tooltip already is: while it is open the
+ * bubble is not drawn (Tynn #1305). The button itself stays as it is, so nothing is mounted again under the mouse.
+ */
+const tipBeside = (open: boolean): string | undefined => (open ? 'hidden' : undefined);
+
 export function TitleBar(props: TitleBarProps) {
     // A workspace window (Tynn #690) carries none of the workstation's controls, whatever it was handed.
     const scopedHome = props.scopedHome;
@@ -303,7 +309,7 @@ export function TitleBar(props: TitleBarProps) {
                     </Tooltip>
                 )}
                 {scopedHome ? null : FEATURE_ICONS.map((f) => (
-                    <Tooltip key={f.label} content={f.label} placement="bottom">
+                    <Tooltip key={f.label} content={f.label} placement="bottom" className={tipBeside(f.route === 'genie://gapps' && storeOpen)}>
                         <Button variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-feature={f.label}
@@ -337,7 +343,7 @@ export function TitleBar(props: TitleBarProps) {
                     </Tooltip>
                 ) : null}
                 {inbox ? (
-                    <Tooltip content={inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox'} placement="bottom">
+                    <Tooltip content={inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox'} placement="bottom" className={tipBeside(inbox.open)}>
                         <Button variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-system-icon="AgentInbox"
@@ -378,7 +384,7 @@ export function TitleBar(props: TitleBarProps) {
                           * OS took the click and the host picker never opened.
                           */}
                         <Popover.Trigger>
-                            <Tooltip content={CONNECT_LABEL} placement="bottom">
+                            <Tooltip content={CONNECT_LABEL} placement="bottom" className={tipBeside(connectOpen)}>
                                 <Button variant="ghost" size="xs" labelClassName="contents"
                                     type="button"
                                     data-system-icon="Connect"
