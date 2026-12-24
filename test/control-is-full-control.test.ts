@@ -57,6 +57,8 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
     ],
     'O----': [
         'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke',
+        // A new Tynn key is made in the name of whoever this machine is signed in to Tynn as (Tynn #1289): theirs alone to ask for.
+        'agents.renewTynnKey',
     ],
     '-----': [
         'features.setBrowserBounds',

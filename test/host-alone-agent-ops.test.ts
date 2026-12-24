@@ -135,6 +135,7 @@ const CALLS: Record<string, (id: string) => unknown[]> = {
     'agents.setPermissions': (id) => [id, 'edits'],
     'agents.setModel': (id) => [id, 'opus'],
     'agents.models': (id) => [id, false],
+    'agents.renewTynnKey': (id) => [id],
     'agents.diagnose': (id) => [id],
     'agents.toolOutput': (id) => [id, 'call_1'],
     'agents.attachment': (id) => [id, 'att_1'],
@@ -289,7 +290,7 @@ describe('the wiring', () => {
     it('every write in the adapter refreshes what clients see', () => {
         const whole = src('src/main/agent-ops-api.ts');
         const adapter = whole.slice(whole.indexOf('export function agentOpsApi'));
-        for (const method of ['restart', 'delete', 'switchDriver', 'setBudget', 'setMode', 'setAccessScope', 'setAccessAgents', 'setAutoApprove', 'setManageTabs', 'setDrivePages', 'setAppWakeCap', 'setMcpServer', 'setSkill', 'setIssueWatch', 'setPermissions', 'setModel']) {
+        for (const method of ['restart', 'delete', 'switchDriver', 'setBudget', 'setMode', 'setAccessScope', 'setAccessAgents', 'setAutoApprove', 'setManageTabs', 'setDrivePages', 'setAppWakeCap', 'setMcpServer', 'setSkill', 'setIssueWatch', 'setPermissions', 'setModel', 'renewTynnKey']) {
             const line = adapter.split('\n').find((l) => l.trimStart().startsWith(`${method}:`));
             expect(line, method).toBeDefined();
             expect(line, method).toContain('.finally(touch)');

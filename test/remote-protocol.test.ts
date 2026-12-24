@@ -152,7 +152,10 @@ describe('the capability table', () => {
         // 211 with `agents.olderMessages` (a page of an agent's messages from before its ledger, Tynn #1252): a read, agent-scoped.
         // 212 with `deviceLink.browserSites` (a connected machine's sites, for THIS computer's browser picker, Tynn #1078): local.
         // 213 with `deviceLink.agentMail` (which of THIS computer's agents may write to a visited machine's, Tynn #1268): local.
-        expect(REMOTE_METHODS.length).toBe(213);
+        // 214 with `agents.renewTynnKey` (a new Tynn key for an agent whose key no longer works, Tynn #1289): a write, agent-scoped.
+        expect(REMOTE_METHODS.length).toBe(214);
+        expect(capabilityOf('agents.renewTynnKey')).toBe('write');
+        expect(AGENT_SCOPED_METHODS).toContain('agents.renewTynnKey');
         expect(capabilityOf('deviceLink.agentMail')).toBe('local');
         expect(capabilityOf('deviceLink.browserSites')).toBe('local');
         expect(capabilityOf('agents.olderMessages')).toBe('read');

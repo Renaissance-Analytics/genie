@@ -46,6 +46,8 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('agents.setDrivePages', 'allow', [A, true], [[B, true]]),
         // The app wake cap (Tynn #1053) is the host owner's to set: a share-link guest is refused, the owner reaches the host.
         row('agents.setAppWakeCap', 'refuse', [A, 12]),
+        // A new Tynn key (Tynn #1289) is made in the host owner's name: theirs alone.
+        row('agents.renewTynnKey', 'refuse', [A]),
         row('agents.setMcpServer', 'allow', [A, 'genie', false], [[B, 'genie', false]]),
         row('agents.setSkill', 'allow', [A, 'deploy', false], [[B, 'deploy', false]]),
         row('agents.setIssueWatch', 'allow', [A, {}], [[B, {}]]),
