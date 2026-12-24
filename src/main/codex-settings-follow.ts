@@ -313,9 +313,9 @@ export function applyCodexFollow(input: { readonly main: string; readonly dir: s
         const units: Units = new Map(parts.length > 0 ? [[keyOf(HOOKS), false]] : []);
         let plugins: ReadonlyMap<string, string> | null = new Map();
         if (from === null) {
-            // The main one is the person's to fix: what follows already goes on as it is.
+            // The main one is the person's to fix: what follows already goes on as it is, but for what a missing stop holds back.
             problems.push('config.toml: the main one cannot be read');
-            for (const [key, value] of Object.entries(last.values)) if (parts.length > 0 && value !== null) units.set(key, value);
+            for (const [key, value] of Object.entries(last.values)) if (parts.length > 0 && value !== null && !(freer && LOOSE.includes(value))) units.set(key, value);
             if (parts.length > 0) plugins = null;
         } else {
             for (const [key, value] of valuesOf(from.read, parts, freer).units) units.set(key, value);
