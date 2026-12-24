@@ -79,10 +79,11 @@ afterEach(async () => {
 const MANIFEST = { name: 'Shop', repos: [{ name: 'api', slug: 'api', path: 'repos/api' }], hosting: { mine: true } };
 const GOOD = `${JSON.stringify(MANIFEST, null, 4)}\n`;
 /** Each way a file cannot be read: what is on the disk, the code its reads fail with, and what the person must read of it. */
+const USED = /could not be read because another program is using it\./, BARRED = /could not be read because Genie is not allowed to read it\./;
 const WAYS: ReadonlyArray<readonly [name: string, content: string | Buffer, code: string | null, says: RegExp]> = [
-    ['held by another program', GOOD, 'EBUSY', /EBUSY/],
-    ['not permitted', GOOD, 'EACCES', /EACCES/],
-    ['refused by the system', GOOD, 'EPERM', /EPERM/],
+    ['held by another program', GOOD, 'EBUSY', USED],
+    ['not permitted', GOOD, 'EACCES', BARRED],
+    ['refused by the system', GOOD, 'EPERM', BARRED],
     ['half written', GOOD.slice(0, 60), null, /not valid JSON/],
     ['not UTF-8 text', Buffer.concat([Buffer.from('{ "name": "Caf'), Buffer.from([0xe9]), Buffer.from('" }\n')]), null, /UTF-8/],
 ];
@@ -297,7 +298,7 @@ describe('a file saved in the Files panel', () => {
             const files = host();
             const text = await files.write('shop', 'notes.md', 'mine\n', null), raw = await files.writeBytes('shop', 'notes.md', Buffer.from('mine\n').toString('base64'), null);
             await files.close();
-            for (const r of [text, raw]) { expect(reasonOf(r)).toContain(code); expect(reasonOf(r)).toContain('notes.md'); }
+            for (const r of [text, raw]) { expect(reasonOf(r)).toMatch(code === 'EBUSY' ? USED : BARRED); expect(reasonOf(r)).toContain('notes.md'); expect(reasonOf(r)).not.toContain(code); }
             same();
         });
     }
@@ -365,7 +366,7 @@ describe('others of the person\'s', () => {
             const own = join(dir, 'gen-ca'), open = () => GenCa.open({ dir: own, v1Dirs: [], now: () => Date.now() });
             const first = open().thumbprint, key0 = bytes(join(own, 'ca.key')), cert0 = bytes(join(own, 'ca.crt'));
             hook.fail.set(slashed(join(own, file)), 'EBUSY');
-            expect(open).toThrow(new RegExp(`${file.replace('.', '[.]')}.*EBUSY`));
+            expect(open).toThrow(new RegExp(`^${file.replace('.', '[.]')} could not be read because another program is using it, and Genie did not make a new one`));
             expect([bytes(join(own, 'ca.key')).equals(key0), bytes(join(own, 'ca.crt')).equals(cert0)]).toEqual([true, true]);
             hook.fail.clear();
             expect(open()).toMatchObject({ source: 'own', thumbprint: first });
@@ -380,6 +381,7 @@ async function lock(path: string): Promise<() => Promise<void>> {
     await new Promise<void>((done, fail) => { child.once('exit', () => { fail(new Error('it was not held')); }); child.stdout.once('data', () => { done(); }); });
     return () => new Promise<void>((done) => { child.removeAllListeners('exit'); child.once('exit', () => { done(); }); child.stdin.end('\n'); });
 }
+const REALLY = process.platform === 'win32' ? USED : BARRED;
 const root = process.platform !== 'win32' && process.getuid?.() === 0;
 
 describe.skipIf(root)('with a file that is really held, or really not permitted', () => {
@@ -396,7 +398,7 @@ describe.skipIf(root)('with a file that is really held, or really not permitted'
     it('project.json: refused, then added once it can be read again', async () => {
         envelope();
         const path = put(join(ws, 'project.json'), GOOD);
-        await held(path, async () => { expect(reasonOf(await registerExisting(ops(), ws))).toMatch(/project\.json could not be read \(E[A-Z]+\)/); });
+        await held(path, async () => { expect(reasonOf(await registerExisting(ops(), ws))).toMatch(REALLY); });
         expect(readdirSync(ws).sort()).toEqual(['.ai', 'project.json', 'repos']);
         expect(await registerExisting(ops(), ws)).toMatchObject({ ok: true });
         expect(JSON.parse(bytes(path).toString('utf8'))).toMatchObject(MANIFEST);
@@ -406,15 +408,15 @@ describe.skipIf(root)('with a file that is really held, or really not permitted'
         const path = put(join(ws, '.artboard', 'index.json'), JSON.stringify({ posts: [{ id: 'login', title: 'Login', kind: 'html', file: 'login.html', createdAt: '2026-12-01T00:00:00.000Z' }] }));
         put(join(ws, 'mock.html'), '<p>2</p>');
         await held(path, async () => {
-            expect(reasonOf(await prepareQuestionVisuals({ agentId: 'agent_7', agentName: 'atlas', workspaceId: 'shop', workspacePath: ws }, [{ header: 'Look', question: 'Which?', visuals: [{ kind: 'html', ref: 'mock.html' }], options: [] }], () => '2026-12-24T12:00:00.000Z'))).toMatch(/could not be read/);
+            expect(reasonOf(await prepareQuestionVisuals({ agentId: 'agent_7', agentName: 'atlas', workspaceId: 'shop', workspacePath: ws }, [{ header: 'Look', question: 'Which?', visuals: [{ kind: 'html', ref: 'mock.html' }], options: [] }], () => '2026-12-24T12:00:00.000Z'))).toMatch(REALLY);
             const files = new FilesHost({ workspace: () => ({ id: 'shop', path: ws }), agentsOf: () => [], eventsOf: () => [] });
             const saved = await files.write('shop', '.artboard/index.json', '{}', null);
             await files.close();
-            expect(reasonOf(saved)).toMatch(/could not be read/);
+            expect(reasonOf(saved)).toMatch(REALLY);
         });
         const own = join(dir, 'gen-ca'), open = () => GenCa.open({ dir: own, v1Dirs: [], now: () => Date.now() });
         const first = open().thumbprint;
-        await held(join(own, 'ca.key'), async () => { expect(open).toThrow(/could not be read/); });
+        await held(join(own, 'ca.key'), async () => { expect(open).toThrow(process.platform === 'win32' ? /could not be read because another program is using it/ : /could not be read because Genie is not allowed to read it/); });
         expect(open().thumbprint).toBe(first);
     }, 30_000);
 });

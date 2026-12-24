@@ -4,13 +4,13 @@ import { ArtBoardView } from '../src/renderer/components/ArtBoardPanel.js';
 import { control } from './helpers/control-markup.js';
 
 /** TYNN #1308: a board whose list cannot be read is not shown as an empty one, and can be read again. */
-const WHY = 'The ArtBoard’s list .artboard/index.json could not be read (EBUSY). Genie left it as it is.';
+const WHY = 'The ArtBoard’s list .artboard/index.json could not be read because another program is using it. Genie left it as it is.';
 const view = (props: Partial<Parameters<typeof ArtBoardView>[0]> = {}) => renderToStaticMarkup(<ArtBoardView posts={[]} error={WHY} onReview={() => {}} onRetry={() => {}} {...props} />);
 
 describe('a board that could not be read', () => {
     it('says why and offers to read it again; it does not say that nothing was posted', () => {
         const html = view();
-        expect(html).toContain('index.json could not be read (EBUSY)');
+        expect(html).toContain('index.json could not be read because another program is using it');
         expect(html).not.toContain('Nothing on the board yet');
         expect(control(html, 'data-action="artboard-retry"')).toMatchObject({ tag: 'button', fancy: true, text: 'Try again' });
     });
