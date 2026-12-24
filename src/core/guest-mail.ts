@@ -1,0 +1,73 @@
+import type { AgentRecord } from './identity.js';
+import { peerParticipant, readPeer } from './cross-station.js';
+import { SYSTEM_WORKSPACE } from './inbox.js';
+import { isOsAgent } from './os-agent.js';
+
+/**
+ * AGENT MAIL OVER A CONTROL SHARE LINK — the rules (Tynn #1268). Another PERSON is connected to this workstation with a
+ * share link; their agents may write to agents here, and get the answers, while that connection stands. Not the mail
+ * between one owner's workstations (core/cross-station.ts), which waits and is retried: this goes once, over the
+ * connection that is there, or not at all.
+ *
+ * - WHO: the person the grant proved, as `guest-<hash>`; the agent's own name beside it is only the visitor's word.
+ * - TO WHOM: decided here, on the machine that receives, for every message, from the link and the agent's own setting.
+ * - Deny by default: a scope this Genie does not know is closed.
+ */
+export const CAP_GUEST_MAIL = 'guest-mail';
+
+const GUEST = /^guest-[A-Za-z0-9]+$/;
+const NAME = /^[A-Za-z0-9._-]{1,100}$/;
+
+/** What this host knows of a connection now. `guest`: the person its grant proved; null = it proved nobody. */
+export interface GuestLink {
+    readonly isOwner: boolean;
+    readonly local: boolean;
+    readonly readonly: boolean;
+    readonly viewOnly: boolean;
+    readonly locked: boolean;
+    /** The one workspace the link gives; null = the whole workstation. */
+    readonly workspaceId: string | null;
+    readonly guest: string | null;
+    /** The person here turned agent mail off for them. */
+    readonly mailOff: boolean;
+}
+
+/** Why this connection carries no agent mail, in words, or null when it does. */
+export function guestMailRefusal(link: GuestLink, hostName: string): string | null {
+    if (link.local || link.isOwner) return 'this mail is for another person’s agents, over a share link';
+    if (link.guest === null || !GUEST.test(link.guest)) return `this connection does not say who it is, so ${hostName} takes no agent mail from it`;
+    if (link.readonly) return `this link gives read-only access to ${hostName}, so it carries no agent mail`;
+    if (link.viewOnly) return `${hostName} set this connection to view only, so it carries no agent mail`;
+    if (link.mailOff) return `agent mail is turned off for you on ${hostName}`;
+    if (link.locked) return `${hostName} is locked: it takes no agent mail`;
+    return null;
+}
+
+/** `closed`: why it takes no mail from this link, in words; null = it does. */
+export interface GuestAgent { readonly id: string; readonly name: string; readonly workspace: string; readonly closed: string | null }
+
+/** The agents here, as a visitor's agents may see them: those of the link's workspaces, each open or closed with the reason. */
+export function guestAgents(records: readonly AgentRecord[], slugs: ReadonlyMap<string, string>, asleep: ReadonlySet<string>, workspaceId: string | null): GuestAgent[] {
+    return records
+        .filter((r) => !asleep.has(r.workspaceId) && (workspaceId === null || r.workspaceId === workspaceId))
+        .map((r) => ({ id: r.id, name: r.name, workspace: isOsAgent(r) ? SYSTEM_WORKSPACE : slugs.get(r.workspaceId) ?? r.workspaceId, closed: closedTo(r, workspaceId) }));
+}
+
+function closedTo(r: AgentRecord, workspaceId: string | null): string | null {
+    // It has full permissions, and what a stranger's agent writes is not the person's word.
+    if (isOsAgent(r)) return 'takes no mail from other people';
+    if (r.accessScope === 'all') return null;
+    // A link to one workspace counts as in it; a link to the whole workstation is in none.
+    if (r.accessScope === 'self') return workspaceId === null ? 'takes mail from its own workspace only' : null;
+    return r.accessScope === 'specific' || Array.isArray(r.accessAgents) ? 'takes mail from chosen agents only' : 'takes no mail';
+}
+
+/** The sender as this host stores it; null when the visitor's words for its agent are not a plain name. */
+export function guestSender(guest: string, name: string, workspace: string): `peer:${string}` | null {
+    return GUEST.test(guest) && NAME.test(name) && NAME.test(workspace) ? peerParticipant(guest, name, workspace) : null;
+}
+
+export function readGuestSender(participant: string): { guest: string; name: string; workspace: string } | null {
+    const p = readPeer(participant);
+    return p && GUEST.test(p.station) ? { guest: p.station, name: p.name, workspace: p.workspace } : null;
+}
