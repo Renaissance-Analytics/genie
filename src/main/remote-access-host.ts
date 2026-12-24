@@ -6,7 +6,7 @@ import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
 import { ACTIVITY_LOG_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
-import { RemoteHost, type CrossStationPort, type HostApi } from './remote-host.js';
+import { RemoteHost, type CrossStationPort, type GuestMailPort, type HostApi } from './remote-host.js';
 import type { ProtocolOffer } from '../core/protocol-version.js';
 import { HOST_WORKSPACE_READ_METHODS } from './host-alone-api.js';
 
@@ -178,6 +178,8 @@ export interface RemoteAccessHostOptions {
     readonly localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null;
     /** Mail between the owner's workstations (P9): given to the RemoteHost as it is made, so no call finds it missing. */
     readonly crossStation?: CrossStationPort;
+    /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
+    readonly guestMail?: GuestMailPort;
 }
 
 export class RemoteAccessHost {
@@ -211,6 +213,7 @@ export class RemoteAccessHost {
             ...(options.createLocalUploads ? { createLocalUploads: options.createLocalUploads } : {}),
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
+            ...(options.guestMail ? { guestMail: options.guestMail } : {}),
         });
         return new RemoteAccessHost(remote, pairing, devices);
     }

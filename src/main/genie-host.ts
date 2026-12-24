@@ -289,6 +289,7 @@ import { RemoteBrowsers } from './remote-browsers.js';
 import { siteDoor } from './relay-site.js';
 import { DeviceLinkService } from './device-link-service.js';
 import { CrossStationHost } from './cross-station-host.js';
+import { GuestMailHost } from './guest-mail-host.js';
 import { stationLinkOver } from './cross-station-link.js';
 import { CAP_CROSS_STATION, CROSS_STATION_MAIL, sharedWorkspaceId } from '../core/cross-station.js';
 import { deviceSocket } from './device-socket.js';
@@ -1575,6 +1576,16 @@ async function main(): Promise<void> {
         personConnected: (station) => crossStationPersons?.(station) ?? false,
         log: (line) => { say(line); lifecycleLog(line); },
     });
+    // MAIL FROM A SHARE LINK'S GUEST'S AGENTS (Tynn #1268), received here: made before the remote host, as the one above is.
+    const guestMail = new GuestMailHost({
+        inbox: own.inbox,
+        hostName: hostname(),
+        roster: () => hostRegistry.listAgents(),
+        slugs: () => hostRegistry.workspaceSlugs(),
+        asleep: () => new Set(),
+        cannotReceive: (agentId) => (inboxAgentPaused(sessionsForInbox?.probe(agentId as AgentId) ?? null) ? 'its provider has it paused' : null),
+        log: (line) => { say(line); lifecycleLog(line); },
+    });
     bootStep('marketplace and gapps', stepAt);
     // THE SETTINGS, AS MAIN'S OWN CLIENT WATCHES THEM (Tynn #998, 2g-4b1): the whole data, then each change, on settings.watch.
     // Said from this host's start, as the registry and the front door are (P6-3, Tynn #1501): it rode on the host's own
@@ -1592,6 +1603,7 @@ async function main(): Promise<void> {
         hostName: hostname(),
         // Mail between the owner's workstations: here from the first call (the review of #2180, finding 1).
         crossStation,
+        guestMail,
         transport: remoteHub,
         build,
         // What a local connection uploads (Tynn #898 step 2d-3b) is staged under this host's runtime, per process.
@@ -3565,10 +3577,12 @@ async function main(): Promise<void> {
     bootStep('sessions', stepAt);
     // Its queue is picked up once the sessions are up (the host itself was built before the remote host, below).
     crossStation.start();
+    guestMail.start();
     mcp = startHostMcp({
         crossStation: {
             peers: (caller) => crossStation.peers(caller),
-            send: (caller, to, text) => crossStation.send(caller, to, text),
+            // Another person's agent first (Tynn #1268): null = that address is not one.
+            send: async (caller, to, text) => (await guestMail.send(caller, to, text)) ?? crossStation.send(caller, to, text),
         },
         toolCalls,
         stores: stores.stores,

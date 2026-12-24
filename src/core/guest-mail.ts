@@ -71,3 +71,20 @@ export function readGuestSender(participant: string): { guest: string; name: str
     const p = readPeer(participant);
     return p && GUEST.test(p.station) ? { guest: p.station, name: p.name, workspace: p.workspace } : null;
 }
+
+/**
+ * THE WIRE (core/remote-protocol.ts CONTROL_METHODS): said by the visitor's Genie, never by its window. `took` answers a
+ * reply this host pushed on {@link GUEST_MAIL_EVENT}; `read` says which replies were read there.
+ */
+export const GUEST_MAIL_METHODS = ['guestmail.roster', 'guestmail.deliver', 'guestmail.took', 'guestmail.read'] as const;
+export type GuestMailMethod = (typeof GUEST_MAIL_METHODS)[number];
+export const GUEST_MAIL_EVENT = 'guest-mail';
+
+export function isGuestMailMethod(method: string): method is GuestMailMethod {
+    return (GUEST_MAIL_METHODS as readonly string[]).includes(method);
+}
+
+/** What this host pushes to the visitor's Genie: an agent's answer, or which of their messages were read here. */
+export type GuestMailPush =
+    | { readonly kind: 'mail'; readonly id: string; readonly from: { readonly name: string; readonly workspace: string }; readonly to: string; readonly text: string; readonly sentAt: string }
+    | { readonly kind: 'read'; readonly reads: ReadonlyArray<{ readonly id: string; readonly readAt: string }> };

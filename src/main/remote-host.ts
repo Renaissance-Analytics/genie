@@ -1,3 +1,5 @@
+import { guestMailRefusal, GUEST_MAIL_EVENT, isGuestMailMethod, type GuestMailMethod } from '../core/guest-mail.js';
+import type { GuestMailLink } from './guest-mail-host.js';
 import { guestSiteRefusal, SHARED_SITES_EVENT, sharedSites, type RouteFact, type SharedSitesAnswer, type SiteFact } from '../core/shared-sites.js';
 import { LatestPush } from '../core/latest-push.js';
 import { isGenieOwnScratch } from './scratch-terminal.js';
@@ -74,6 +76,12 @@ import { CAP_CROSS_STATION, DefiniteRefusal, deliveryAdmission, isCrossStationMe
 /** Where an admitted `xstation.*` call goes (main/cross-station-host.ts `handle`), with the station the grant proved. */
 export interface CrossStationPort {
     handle(method: CrossStationMethod, arg: unknown, from: { readonly station: string }): Promise<unknown>;
+}
+
+/** Where a guest's `guestmail.*` goes (main/guest-mail-host.ts), with the connection it came by; `left`: that one ended. */
+export interface GuestMailPort {
+    handle(method: GuestMailMethod, arg: unknown, link: GuestMailLink): Promise<unknown>;
+    left(connectionId: string): void;
 }
 
 /**
@@ -417,6 +425,9 @@ export class RemoteHost {
     #snapshotRevision = 0;
     #featuresRevision = 0;
     #crossStation: CrossStationPort | null = null;
+    readonly #guestMail: GuestMailPort | null;
+    /** The people whose agents' mail the person here turned off (Tynn #1268), by who their grant proves; kept until Genie closes. */
+    readonly #mailOff = new Set<string>();
     /** Connections that made a call other than agent mail between workstations: a person's window (P9 `personFrom`). */
     readonly #persons = new WeakSet<Connection>();
 
@@ -424,10 +435,11 @@ export class RemoteHost {
      * `confirm`: the desktop's "Pair this device?" (core/pair-confirm.ts). Required — a correct PIN pairs nothing until the
      * person presses Allow on this machine (q_8c07b142; Genie 1's confirmPair).
      */
-    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort }) {
+    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; guestMail?: GuestMailPort }) {
         this.#api = deps.api;
         // Given at construction (the review of #2180, finding 1): no call can arrive before it is here.
         this.#crossStation = deps.crossStation ?? null;
+        this.#guestMail = deps.guestMail ?? null;
         const protocol = deps.protocol;
         const build = deps.build ?? 'dev';
         this.#offer = typeof protocol === 'function' ? protocol : protocol ? () => protocol : () => remoteOffer('host', build);
@@ -543,6 +555,7 @@ export class RemoteHost {
             connection.pendingPair = null;
         }
         const was = this.#connections.delete(connection.id);
+        this.#guestMail?.left(connection.id);
         if (was && connection.auth !== null) {
             try { this.#api.releaseCaller?.(this.#callContext(connection)); }
             catch { console.warn('[genie] feature caller cleanup failed'); }
@@ -714,11 +727,11 @@ export class RemoteHost {
         return () => { off(); this.#siteAccessListeners.delete(listener); };
     }
 
-    connections(): Array<{ id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean; mode: DriveMode }> {
+    connections(): Array<{ id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean; mode: DriveMode; agentMail?: boolean }> {
         const driver = this.#baton.holder()?.connectionId ?? null;
         return [...this.#connections.values()]
             .filter((c) => c.auth !== null && !c.local && !c.stationLink)
-            .map((c) => ({ id: c.id, label: c.auth!.label, isOwner: c.auth!.isOwner, workspaceId: c.auth!.workspaceId, driving: c.id === driver, mode: this.#viewOnly.has(c.auth!.label) ? 'view' as const : 'control' as const }));
+            .map((c) => ({ id: c.id, label: c.auth!.label, isOwner: c.auth!.isOwner, workspaceId: c.auth!.workspaceId, driving: c.id === driver, mode: this.#viewOnly.has(c.auth!.label) ? 'view' as const : 'control' as const, ...this.#agentMail(c) }));
     }
 
     /**
@@ -733,6 +746,49 @@ export class RemoteHost {
             for (const c of this.#connections.values()) if (c.auth !== null && !c.local && c.auth.label === label) this.#baton.release(c.id);
         }
         this.#batonChanged(null, null);
+    }
+
+    /** Whether a guest's agents may message those here (Tynn #1268); nothing for a connection that never carries such mail. */
+    #agentMail(connection: Connection): { agentMail?: boolean } {
+        const guest = connection.socket.preAuth?.guest;
+        return this.#guestMail === null || guest === undefined || connection.auth!.isOwner || connection.auth!.readonly ? {} : { agentMail: !this.#mailOff.has(guest) };
+    }
+
+    /** Take or refuse agent mail from the person behind that connection, on every one of theirs; set at THIS machine, as `setMode` is. */
+    setAgentMail(connectionId: string, on: boolean): void {
+        const guest = this.#connections.get(connectionId)?.socket.preAuth?.guest;
+        if (guest === undefined) return;
+        if (on) this.#mailOff.delete(guest);
+        else this.#mailOff.add(guest);
+        this.#changed();
+    }
+
+    /** Why this connection carries no agent mail now, or null. */
+    #guestMailRefusal(connection: Connection): string | null {
+        const auth = connection.auth;
+        if (auth === null || this.#connections.get(connection.id) !== connection) return `${this.#hostName} has not let this connection in`;
+        if (connection.outside !== null) return connection.outside;
+        const guest = connection.socket.preAuth?.guest ?? null;
+        return guestMailRefusal({
+            isOwner: auth.isOwner, local: connection.local, readonly: auth.readonly, viewOnly: this.#viewOnlyRefusal(connection) !== null, locked: this.#locked,
+            workspaceId: auth.workspaceId, guest, mailOff: guest !== null && this.#mailOff.has(guest),
+        }, this.#hostName);
+    }
+
+    #guestMailLink(connection: Connection): GuestMailLink {
+        const refusal = () => this.#guestMailRefusal(connection);
+        return {
+            id: connection.id, guest: connection.socket.preAuth?.guest ?? '', person: connection.auth!.label, workspaceId: connection.auth!.workspaceId, refusal,
+            check: async () => {
+                const now = refusal();
+                if (now !== null) return now;
+                const recheck = connection.socket.recheck;
+                if (!recheck) return `${this.#hostName} cannot ask whether this connection may still send agent mail`;
+                // Asked, then looked at again: the person here may have changed their mind meanwhile.
+                return (await recheck()) ?? refusal();
+            },
+            push: (payload) => { this.#send(connection, { kind: 'event', channel: GUEST_MAIL_EVENT, payload }); },
+        };
     }
 
     /** Why this connection may change nothing, when the person here set it to view only (Tynn #732); null otherwise. */
@@ -1111,6 +1167,22 @@ export class RemoteHost {
             }
         }
         if (connection.stationLink && method !== 'host.version') return refuse(`a link from another workstation's host carries agent mail only; nothing else is taken from it`);
+        /*
+         * MAIL FROM A SHARE LINK'S GUEST'S AGENTS (Tynn #1268): whether it may is decided here for every call, from this
+         * connection as it stands and its grant asked about again. Not on the baton, as the owner's own mail is not.
+         */
+        if (isGuestMailMethod(method)) {
+            const port = this.#guestMail;
+            if (!port) return refuse(`${this.#hostName} takes no agent mail from other people`);
+            const link = this.#guestMailLink(connection);
+            // `took` only ends a wait of this host's own: what it answers has already gone.
+            const refusal = method === 'guestmail.took' && !connection.local && !auth.isOwner ? null : await link.check();
+            if (refusal !== null) return refuse(refusal);
+            try { return ok(await port.handle(method, args[0], link)); } catch (error) {
+                if (error instanceof DefiniteRefusal) return { kind: 'result', id, ok: false, reason: error.message, code: error.code };
+                return refuse(error instanceof Error ? error.message : String(error));
+            }
+        }
         if (method !== 'host.version') this.#persons.add(connection);
 
         switch (method) {
