@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 /**
  * Tynn #1078: the Genie browser's workstation picker; two real Genies over the relay, on a TEST MACHINE only, Linux and
- * Windows. Both machines serve a tracker.gen of their own: two sites, never one in place of the other.
+ * Windows; and the same machine reached by its address and a PIN. Both machines serve a tracker.gen of their own: two sites, never one in place of the other.
  *   node scripts/browser-workstation-cdp.mjs <out>
  * One state a picture. `### browser-workstation <check>=PASS|FAIL`, then `### browser-workstation=PASS|FAIL`.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { HOST_WORKSTATION, Page, twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2]), BROWSER = 9582, WIN = process.platform === 'win32';
@@ -39,6 +41,30 @@ async function site(id, title) {
 const ports = { trackerThere: await site('there', 'Tracker, the other machine'), payroll: await site('payroll', 'Payroll'), trackerHere: await site('here', 'Tracker, this computer'), notes: await site('notes', 'Notes'), dev: await site('dev', 'Dev server') };
 const manifest = (name, sites) => JSON.stringify({ name, sites: Object.fromEntries(sites.map(([s, port], i) => [`${s}${'a'.repeat(16)}`.slice(0, 15) + i, { repo: '', runMode: 'host', kind: 'http', enabled: true, name: s, genName: `${s}.gen`, hostPort: port }])) }, null, 2);
 
+/**
+ * THE OTHER MACHINE LISTENS FOR AN ADDRESS: Genie takes such connections on its tailnet address or the loopback, as the
+ * `tailscale` program says. A stand-in says the loopback, so nothing here needs a tailnet. Test machines only.
+ */
+const ADDRESS = 'ws://127.0.0.1:7421/genie';
+const TAILNET = JSON.stringify({ BackendState: 'Running', Self: { TailscaleIPs: ['127.0.0.1'] }, Peer: {} });
+let standIn = null;
+function standInTailscale() {
+    if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: test machines only');
+    if (!WIN) {
+        standIn = mkdtempSync(join(tmpdir(), 'tailscale-stand-in-'));
+        const file = join(standIn, 'tailscale');
+        writeFileSync(file, `#!/bin/sh\n[ "$1" = status ] || exit 1\necho '${TAILNET}'\n`); chmodSync(file, 0o755);
+        process.env.PATH = `${standIn}${delimiter}${process.env.PATH ?? ''}`;
+        return;
+    }
+    const exe = 'C:/Program Files/Tailscale/tailscale.exe', source = join(OUT, 'tailscale.cs');
+    if (existsSync(dirname(exe))) throw new Error('refused: this machine has a Tailscale of its own');
+    mkdirSync(dirname(exe)); standIn = dirname(exe);
+    writeFileSync(source, `class T { static int Main(string[] a) { if (a.Length == 0 || a[0] != "status") return 1; System.Console.WriteLine(${JSON.stringify(TAILNET)}); return 0; } }`);
+    const made = spawnSync('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', ['/nologo', `/out:${exe.replaceAll('/', String.fromCharCode(92))}`, source], { encoding: 'utf8' });
+    if (made.status !== 0) throw new Error(`the stand-in was not made: ${made.stdout} ${made.stderr}`);
+}
+
 let live = null;
 const over = async () => {
     const g = live; live = null;
@@ -46,6 +72,7 @@ const over = async () => {
         if (failures.length > 0) for (const s of [g.host, g.viewer]) { console.log(`--- ${s.name}'s host log`); for (const l of s.log().split('\n').slice(-45)) console.log(l.slice(0, 260)); }
         check(await g.end().catch((e) => { say(e.message); return false; }), 'z-everything-started-is-ended');
     }
+    if (standIn) rmSync(standIn, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     console.log(`### browser-workstation=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
     process.exit(failures.length ? 1 : 0);
 };
@@ -145,6 +172,13 @@ function snap(file) {
 /** Beside it the frame alone, whole: a notice of the desktop's own can lie over a corner. */
 async function photo(file) { await sleep(900); await place(); snap(file); await (await chrome()).shot(join(OUT, file.replace('.png', '-frame.png'))); }
 
+/** Whether the closed picker shows all of its words: their width in its own font, against the room it leaves them. */
+const WHOLE = () => {
+    const e = document.querySelector('[data-browser-machine] select'), c = getComputedStyle(e), pen = document.createElement('canvas').getContext('2d');
+    pen.font = `${c.fontStyle} ${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+    const text = e.selectedOptions[0].textContent;
+    return { text, needs: Math.ceil(pen.measureText(text).width), has: Math.floor(e.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight)) };
+};
 const act = (p, action) => p.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => String(e)), action);
 const sitesOf = (p) => p.evaluate(() => (window.genieTest ?? window.genie).features.snapshot().then((d) => (d.hosting?.sites ?? []).map((s) => ({ id: s.id, host: s.host, state: s.state }))));
 const running = (p, hosts) => until(async () => {
@@ -152,9 +186,10 @@ const running = (p, hosts) => until(async () => {
     for (const s of all) if (!['running', 'external', 'starting'].includes(s.state)) await act(p, { kind: 'hosting.startSite', siteId: s.id });
     return all.length === hosts.length && all.every((s) => ['running', 'external'].includes(s.state)) ? all : null;
 }, 90_000, 1000);
-const closeRemote = async (g) => { for (const t of (await g.viewer.targets()).filter((x) => decodeURIComponent(String(x.url)).includes('remote=relay:'))) { try { const p = await Page.connect(t.webSocketDebuggerUrl); await p.evaluate('window.close(); true').catch(() => {}); p.close(); } catch { /* gone */ } } };
+const closeRemote = async (g) => { for (const t of (await g.viewer.targets()).filter((x) => /remote=(relay|ws):/.test(decodeURIComponent(String(x.url))))) { try { const p = await Page.connect(t.webSocketDebuggerUrl); await p.evaluate('window.close(); true').catch(() => {}); p.close(); } catch { /* gone */ } } };
 
 try {
+    standInTailscale();
     const g = live = await twoGenies({
         out: OUT, say, grant: { cap: 'control', scope: ['host:all'] },
         host: { seed: ({ workspace }) => writeFileSync(join(workspace, 'project.json'), manifest('sample-project', [['tracker', ports.trackerThere], ['payroll', ports.payroll]])) },
@@ -221,6 +256,8 @@ try {
     remote.close(); await closeRemote(g);
     const gone = await saysThat((s) => /not connected/.test(s.rows[1]?.text ?? ''), 60_000);
     check(gone !== null && gone.tabs.length === 2, '13-disconnected-it-stays-as-not-connected-while-its-tab-is-open', await text());
+    const cut = await (await chrome()).evaluate(WHOLE);
+    check(/\(not connected\)$/.test(cut.text) && cut.needs <= cut.has, '13b-the-closed-picker-shows-all-of-it', JSON.stringify(cut));
     await photo('8-not-connected.png');
     const before = { ...asked, there: asked.there.times, here: asked.here.times };
     await goTo('payroll.gen');
@@ -241,6 +278,33 @@ try {
     await goTo('payroll.gen');
     const no = await saysThat((s) => /^payroll\.gen did not open: /.test(s.error ?? s.refusal ?? ''), 40_000);
     check(no !== null && asked.payroll.times === 0, '18-a-typed-name-is-refused-in-the-hosts-words', await text());
-    reader.close();
+    reader.close(); await closeRemote(g);
+
+    // 7. THE SAME MACHINE BY ITS ADDRESS AND A PIN, with nothing of Tynn between them.
+    check(await choose(HERE) && await saysThat((s) => s.rows.length === 1, 60_000) !== null, '19-CONTROL-connected-to-none-again', await text());
+    await g.viewer.page.evaluate((u) => window.genie.remoteWindows.open(u), ADDRESS);
+    const direct = await until(async () => (await g.viewer.targets()).find((t) => t.type === 'page' && decodeURIComponent(String(t.url)).includes(`remote=${ADDRESS}`)), 60_000);
+    const there = await Page.connect(direct.webSocketDebuggerUrl);
+    await waitForPageProbe(there); await there.size(1440, 900);
+    await act(g.host.page, { kind: 'remote.issuePin' });
+    const pin = await until(() => g.host.page.evaluate(() => (window.genieTest ?? window.genie).features.snapshot().then((d) => d.remote?.pin?.code ?? null)), 20_000);
+    const field = async (name, value) => { await click(there, `[data-form="connect-remote"] input[name="${name}"]`); await there.evaluate((n) => { document.querySelector(`[data-form="connect-remote"] input[name="${n}"]`).select(); return true; }, name); await there.send('Input.insertText', { text: value }); };
+    await field('host', ADDRESS); await field('pin', String(pin)); await field('label', 'my desk');
+    await click(there, '[data-form="connect-remote"] button[type="submit"]');
+    const let2 = await g.allow();
+    const byAddress = await saysThat((s) => s.rows.length === 2 && s.rows[1].key.startsWith('direct:'), 60_000);
+    check(pin !== null && let2 && byAddress !== null && byAddress.rows[1].text === `● ${name}` && byAddress.chosen === HERE, '20-by-its-address-and-a-pin-it-is-in-the-list', `${await text()} ${await there.evaluate(() => document.body.innerText.slice(0, 200))}`);
+    const DIRECT = byAddress?.rows[1].key ?? '';
+    check(await choose(DIRECT) && await saysThat((s) => s.sites.includes('payroll.gen') && !s.sites.includes('notes.gen')) !== null, '21-chosen-its-sites-are-that-machines', await text());
+    await photo('10-by-its-address.png');
+    await goTo('payroll.gen');
+    check(await showing('payroll.gen', 'Payroll') !== null && asked.payroll.times === 1, '22-its-site-opens-over-that-connection', JSON.stringify({ asked: asked.payroll.times, browser: await says() }));
+    await photo('11-its-site.png');
+    await act(g.host.page, { kind: 'remote.setMode', label: 'my desk', mode: 'view' });
+    await goTo('tracker.gen');
+    const looks = await saysThat((s) => /tracker\.gen did not open: .*view only/.test(s.error ?? s.refusal ?? ''), 40_000);
+    check(looks !== null, '23-set-to-view-only-there-it-is-refused-in-its-words', await text());
+    await photo('12-set-to-view-only.png');
+    there.close();
 } catch (error) { check(false, 'the-row-threw', error?.stack ?? String(error)); }
 await over();
