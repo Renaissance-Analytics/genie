@@ -15,11 +15,12 @@
  * (3) no column is empty on every row; (4) no Comms cell reads "0"; (5) every text cut with an ellipsis carries its whole
  * text as a tooltip; (6) the header's columns line up with every row's cells (the control for 2-3); (7) no blank width at
  * the right: the last column ends at the table's edge; (8) nothing scrolls sideways (genie's chat sits beside the board on every
- * page, so at 1130 px the board is ~400 px wide).
+ * page, so at 1130 px the board is ~400 px wide); (10) a message between agents not read yet comes and goes, and no
+ * row moves (Tynn #1266): every frame's row positions, with the page at its top.
  *
  * Two shapes, genie's chat dock (on every page) narrowed to its minimum with its own separator and the window sized so the
  * BOARD measures: A, ~1130 px (the owner's report); B, ~600 px (the fallback: Workspace, Status and Current target still
- * drawn). Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, proof.json. Exit 0 all proven; 1 a check failed;
+ * drawn). Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, and of each -3-no-line.png and -4-line.png, proof.json. Exit 0 all proven; 1 a check failed;
  * 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -344,6 +345,57 @@ try {
         return m;
     }
 
+    /**
+     * THE LINE "message between agents, not read yet" COMES AND GOES, AND NO ROW MOVES (Tynn #1266). A real message to an agent in
+     * the middle of its turn, which does not read it, then its thread deleted. Every frame drawn meanwhile is measured, not only the
+     * two ends: where each row stands, and what is under a pointer that rests on the third row.
+     */
+    async function lineComesAndGoes(tag, words) {
+        const to = AGENTS[7];
+        const act = (action) => ev([(a) => window.genieTest.features.act(a).then(() => true), action]);
+        await ev([() => {
+            const surface = document.querySelector('[data-surface="dashboard"]');
+            const rowsNow = () => [...surface.querySelectorAll('[role="row"][data-agent]')];
+            surface.closest('main')?.scrollTo(0, 0);
+            const third = rowsNow()[2].getBoundingClientRect(), at = { x: third.left + 60, y: third.top + third.height / 2 };
+            const seen = window.lineSeen = { frames: 0, shown: 0, scrolled: 0, stood: [], run: true };
+            const look = () => {
+                if (!seen.run) return;
+                const line = surface.querySelector('[data-signal="mail"]') !== null;
+                const tops = rowsNow().map((r) => Math.round(r.getBoundingClientRect().top * 10) / 10);
+                const under = document.elementFromPoint(at.x, at.y)?.closest('[data-agent]')?.getAttribute('data-agent') ?? null;
+                seen.frames += 1; if (line) seen.shown += 1;
+                seen.scrolled = Math.max(seen.scrolled, surface.closest('main')?.scrollTop ?? 0);
+                const state = { line, first: tops[0], last: tops.at(-1), rows: tops.length, all: tops.join(), under };
+                if (JSON.stringify(state) !== JSON.stringify(seen.stood.at(-1)) && seen.stood.length < 40) seen.stood.push(state);
+                requestAnimationFrame(look);
+            };
+            look();
+            return true;
+        }]);
+        await sleep(500);
+        await shot(`${tag}-3-no-line`);
+        await act({ kind: 'inbox.send', to: to.id, text: 'The staging keys changed today' });
+        const came = await waitFor('the line', `Boolean(document.querySelector('[data-signal="mail"]'))`, 20_000);
+        await sleep(500);
+        await shot(`${tag}-4-line`);
+        const line = await ev([() => {
+            const el = document.querySelector('[data-signal="mail"]');
+            if (!el) return null;
+            const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return { shows: el.innerText.trim(), title: el.title, presses: Boolean(hit && el.contains(hit)), inside: r.left >= 0 && r.right <= document.querySelector('[data-surface="dashboard"]').getBoundingClientRect().right };
+        }]);
+        await act({ kind: 'inbox.deleteThread', key: [to.id, 'human'].sort().join('|') });
+        const left = await waitFor('the line to go', `!document.querySelector('[data-signal="mail"]')`, 20_000);
+        await sleep(500);
+        const seen = await ev([() => { window.lineSeen.run = false; return window.lineSeen; }]);
+        const stood = seen.stood.map(({ all, ...s }) => s);
+        proof.seen[`${tag}Line`] = { line, ...seen, stood };
+        check(`${tag}.10a [${words}] CONTROL: the line came and went, at the top of the page, with every row measured`, came && left && seen.shown > 0 && seen.shown < seen.frames && seen.scrolled === 0 && seen.stood.every((s) => s.rows === AGENTS.length), { frames: seen.frames, withLine: seen.shown });
+        check(`${tag}.10b [${words}] no row moved, and the same row stayed under the pointer`, new Set(seen.stood.map((s) => s.all)).size === 1 && new Set(seen.stood.map((s) => s.under)).size === 1 && seen.stood[0].under !== null, stood.slice(0, 6));
+        check(`${tag}.10c [${words}] the line can be read and pressed`, line !== null && line.title === '1 message between agents, not read yet' && line.presses && line.inside && line.shows !== '', line);
+    }
+
     // The chat dock (on every page) narrowed to its minimum with its own separator, one press at a time (a burst all reads
     // the same width), so the window can give the board the width under test.
     const narrowed = await ev(`(() => { const sep = document.querySelector('[data-chat-resize]'); if (!sep) return null; sep.focus(); return Number(sep.getAttribute('aria-valuenow')); })()`);
@@ -372,6 +424,7 @@ try {
     const a = await measureShape('A', "the owner's board, ~1130 px");
     const labelsA = a.columns.map((c) => c.label);
     check("A.9 Workspace, Status and Current target are all drawn on the owner's board", ['Workspace', 'Status', 'Current target'].every((l) => labelsA.includes(l)), labelsA);
+    await lineComesAndGoes('A', "the owner's board, ~1130 px");
     const wsCut = a.cutNoTip.filter((x) => x.column === 'Workspace').length;
     proof.seen.workspaceCut = wsCut;
     // B. A NARROWER BOARD, ~600 px: the fallback. Workspace, Status and Current target still all drawn.
@@ -380,6 +433,7 @@ try {
     const b = await measureShape('B', 'a narrower board, ~600 px');
     const labelsB = b.columns.map((c) => c.label);
     check('B.9 Workspace, Status and Current target are all still drawn at ~600 px', ['Workspace', 'Status', 'Current target'].every((l) => labelsB.includes(l)), labelsB);
+    await lineComesAndGoes('B', 'a narrower board, ~600 px');
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
