@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { win32 } from 'node:path';
-import { PROGRAM_LOOKUP_VARIABLE, findBatchFile, findProgram, notFoundWords, unsafeBatchArgument, type LookupPorts } from '../core/program-lookup.js';
+import { PROGRAM_LOOKUP_VARIABLE, batchPathRefusalWords, batchRefusalWords, findBatchFile, findProgram, notFoundWords, unsafeBatchArgument, variableInBatchPath, type LookupPorts } from '../core/program-lookup.js';
 import { ptyShellLaunch } from '../core/shell-launch.js';
 import { fanOut } from '../core/fan-out.js';
 import { TerminalOutputCounter, type TerminalDataPosition, type TerminalPosition } from '../core/terminal-stream.js';
@@ -17,7 +17,7 @@ import type { PtyOpened, PtyPort, PtySpawnOptions } from './terminal-host.js';
 /**
  * `fancy-term-host` behind Genie's `PtyPort`.
  *
- * The engine is Fancy's and does the real work — node-pty, bounded scrollback, snapshot and
+ * The engine is Fancy's and does the real work — the pty, bounded scrollback, snapshot and
  * replay, retained ptys, the OSC-7 cwd hook. This file is the mapping onto the four verbs and
  * two subscriptions `TerminalHost` asks for, and nothing more: the port is deliberately smaller
  * than the engine's `PtyBackend`, so that Genie cannot drift into reimplementing what the
@@ -31,12 +31,11 @@ import type { PtyOpened, PtyPort, PtySpawnOptions } from './terminal-host.js';
  *
  * ## Dependency shape, decided by the owner 2026-10-10
  *
- * `node-pty` is `fancy-term-host`'s declared peer and `@xterm/*` are `fancy-term`'s. They are
- * NOT declared in genie2's `package.json` — npm installs peers on its own — and the manifest
- * stays Fancy and Prism only. Fancy bounded the xterm ranges (`<6`, `<0.11`) in `fancy-term@0.6.1`
- * so a new major can no longer resolve silently; `fancy-term-host`'s `node-pty: ^1.0.0` was
- * already bounded. The `/ipc` subpath exists for a process that must ship with no native
- * dependency, which genie2 — one npm tree — does not have.
+ * `@xterm/*` are `fancy-term`'s declared peers. They are NOT declared in genie2's `package.json` —
+ * npm installs peers on its own — and the manifest stays Fancy and Prism only. Fancy bounded the
+ * xterm ranges (`<6`, `<0.11`) in `fancy-term@0.6.1` so a new major can no longer resolve silently.
+ * The pty is `fancy-pty`'s, which `fancy-term-host` depends on by a range: the lockfile decides which
+ * one Genie has (test/terminal-packages-1303.test.ts). `node-pty` is gone since 0.13 (Tynn #1303).
  */
 
 /** The slice of `PtyBackend` this adapter uses. Injected so the mapping is testable without a pty. */
@@ -155,7 +154,9 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
             const program = bareBash(command, lookup.platform, options.gitBash) ?? findProgram(command, lookup) ?? findBatchFile(command, lookup);
             if (program === null) throw new Error(notFoundWords(command, lookup));
             const unsafe = unsafeBatchArgument(program, args);
-            if (unsafe !== null) throw new Error(`${command} is a batch file, and Windows would read part of its argument "${unsafe}" as a command. Nothing was started.`);
+            if (unsafe !== null) throw new Error(batchRefusalWords(command, unsafe));
+            const variable = lookup.platform === 'win32' ? variableInBatchPath(program, { ...process.env, ...(spawn.env ?? {}) }) : null;
+            if (variable !== null) throw new Error(batchPathRefusalWords(command, variable));
 
             // A quiet pty already has an epoch. Count at the one producer subscription, before fan-out or reentrant create output.
             counters.set(id, new TerminalOutputCounter(randomUUID()));

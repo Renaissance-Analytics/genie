@@ -31,11 +31,9 @@ export function leftovers(files, { platform = 'win32', arch = 'x64' } = {}) {
     const out = [];
     for (const file of files) {
         let why = null;
-        const prebuild = file.startsWith(`${NODE_PTY}prebuilds/`) && file.slice(`${NODE_PTY}prebuilds/`.length).split('/')[0];
         const helper = file.startsWith(`${FANCY_PTY}bin/`) && file.slice(`${FANCY_PTY}bin/`.length).split('/')[0];
-        if (prebuild && prebuild !== own) why = `node-pty prebuild for ${prebuild}`;
+        if (file.startsWith(NODE_PTY)) why = 'node-pty, which nothing loads since fancy-term-host 0.13 (Tynn #1303)';
         else if (helper && helper !== own) why = `fancy-pty helper for ${helper}`;
-        else if (/^(deps|src|scripts|third_party)\//.test(file.startsWith(NODE_PTY) ? file.slice(NODE_PTY.length) : '')) why = 'node-pty build input';
         else if (file.startsWith(`${FANCY_PTY}native/`)) why = 'fancy-pty source';
         else if (/\.test\.js(\.map)?$/.test(file)) why = 'a test';
         else if (file.startsWith(UNPACKED) && /(^|\/)(Makefile|configure)$/.test(file)) why = 'a build script';
@@ -79,13 +77,6 @@ export function required({ platform = 'win32', arch = 'x64' } = {}) {
         'resources/runtime/LICENSE.caddy.txt',
         'LICENSE.electron.txt',
         'LICENSES.chromium.html',
-        ...['pty.node', 'conpty.node', 'conpty_console_list.node', 'winpty.dll', 'winpty-agent.exe', 'conpty/conpty.dll', 'conpty/OpenConsole.exe']
-            .map((f) => `${NODE_PTY}prebuilds/${own}/${f}`),
-        `${NODE_PTY}build/Release/conpty/conpty.dll`,
-        `${NODE_PTY}build/Release/conpty/OpenConsole.exe`,
-        `${NODE_PTY}lib/index.js`,
-        `${NODE_PTY}lib/worker/conoutSocketWorker.js`,
-        `${NODE_PTY}lib/conpty_console_list_agent.js`,
         `${FANCY_PTY}bin/${own}/fancy-pty-helper.exe`,
         `${UNPACKED}@napi-rs/keyring-${own}-msvc/keyring.${own}-msvc.node`,
         // Both architectures whatever this build's (Tynn #575): prism-acp picks by the machine, so x64 Genie on ARM64 Windows runs the ARM64 one.

@@ -9,14 +9,15 @@
  * (test/claude-cli-too-old.test.ts drives the real driver with an old stand-in CLI).
  */
 
-export const CLAUDE_CLI_MINIMUM = '2.1.295';
+/** The first published version that starts: 2.1.295 itself is refused by the driver (scripts/claude-oldest-real.mjs measures it, Tynn #1226). */
+export const CLAUDE_CLI_MINIMUM = '2.1.296';
 
 export const CLAUDE_CLI_TOO_OLD =
     `Claude Code did not report version ${CLAUDE_CLI_MINIMUM} or later, which Genie needs to ask before this agent's shell ` +
     `commands. Update Claude Code to ${CLAUDE_CLI_MINIMUM} or later (Settings, Toolchain, Agent CLIs, Update), then restart this agent.`;
 
-/** prism-acp 0.30.0's refusal of a Claude Code whose `initialize` version is older than 2.1.295 or missing. */
-const VERSION_REFUSAL = /permission prompts require an initialize version of 2\.1\.295 or later/i;
+/** prism-acp's refusal of a Claude Code whose `initialize` version is older than its minimum or missing, whichever minimum it names. */
+const VERSION_REFUSAL = /permission prompts require an initialize version of \d+\.\d+\.\d+ or later/i;
 
 /** A provider's problem in words the person can act on: the old-CLI refusal becomes what to do; anything else is kept. */
 export function providerProblemWords(problem: string): string {

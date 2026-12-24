@@ -272,6 +272,33 @@ describe('a save that does not go through', () => {
         expect(await saved(FIRST.id)).toMatchObject({ answer: 'yes' });
     });
 
+    it('that was saved meanwhile is no longer shown as unsaved once the page reads again', async () => {
+        git = 'not-ignored';
+        const host = real();
+        await page({ bridge: bridgeTo(host) });
+        await click(at('[data-compliance-next] [data-answer="yes"]'));
+        await until('the hold', () => at('[data-compliance-unsaved]') !== null);
+        await act(async () => { window.dispatchEvent(new Event('focus')); await new Promise((r) => setTimeout(r, 50)); });
+        expect(at('[data-compliance-unsaved]'), 'CONTROL: it still waits').not.toBeNull();
+        git = 'ignored';
+        expect(await host.answer('shop', { [FIRST.id]: 'yes' }, 'person')).toMatchObject({ ok: true });
+        await act(async () => { window.dispatchEvent(new Event('focus')); });
+        await until('the next question', () => asking() !== FIRST.id);
+        expect(at('[data-compliance-unsaved]')).toBeNull();
+    });
+
+    it('that waits can be hidden, and the page says that it still waits then', async () => {
+        git = 'not-ignored';
+        await page();
+        await click(at('[data-compliance-next] [data-answer="yes"]'));
+        await until('the hold', () => at('[data-compliance-unsaved]') !== null);
+        const hide = at('[data-compliance-unsaved] [data-action="put-away"]')!;
+        expect(hide.textContent).toBe('Hide');
+        expect(at('[data-compliance-unsaved]')!.textContent).toMatch(/keeps waiting when you hide this/);
+        await click(hide);
+        expect(at('[data-compliance-unsaved]')).toBeNull();
+    });
+
     it('a refusal that is no hold is said too, and can be put away', async () => {
         await page({ bridge: { ...bridgeTo(), answer: async () => ({ ok: false, reason: 'It was changed by something else.' }) } });
         await click(at('[data-compliance-next] [data-answer="no"]'));

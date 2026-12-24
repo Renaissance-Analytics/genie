@@ -148,7 +148,7 @@ describe('a key is asked after at every start, as the window did', () => {
         t.remote[0]!.tokens[0]!.active = false;
         const result = await keys(agent, workspace);
         expect(result.servers).toEqual([]);
-        expect(result.note).toMatch(/inactive/);
+        expect(result.note).toContain('This agent’s Tynn key on this computer no longer works');
         expect(t.state.minted).toBe(1);
     });
 

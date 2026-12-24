@@ -338,7 +338,7 @@ describe('the wiring', () => {
         const host = src('src/main/genie-host.ts');
         expect(host).toContain('new TakeOverService(');
         // Every client's call, the window's too (Tynn #896): started here, with who asked.
-        expect(host).toMatch(/takeOver: async \(args, context\) => \{\s*const started = takeOverService\.start\(args\[0\]\);/);
+        expect(host).toMatch(/takeOver: async \(args, context\) => \{\s*const started = await takeOverService\.open\(args\[0\]\);/);
         // Another machine's window closing ends its TUI, or cancels its sign-in (Tynn #896).
         // Its scratch terminal too since 2c-4 (Tynn #897): another machine's companion window closing ends it.
         expect(host).toMatch(/takeOverEnded: \(terminalId\) => \{ takeOverService\.ended\(terminalId\); logins\?\.cancel\(terminalId\); hostScratchTerminals\.windowClosed\(terminalId\); \}/);
