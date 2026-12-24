@@ -1,0 +1,199 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { turnNamed } from '../src/core/agent-view.js';
+import { HOST_ACTIONS, type HostActionName } from '../src/core/host-actions.js';
+import { pressOver, type HostSays } from '../src/core/press-over.js';
+import type { LiveSession } from '../src/core/roster.js';
+import { HostButton, hostSays, NO_ANSWER_MS } from '../src/renderer/components/HostButton.js';
+import { TurnStop } from '../src/renderer/components/TurnStop.js';
+
+/**
+ * A PRESS ENDS WITH WHAT IT WAS ABOUT (Tynn #1285): a stop with its turn, a start once the agent runs, and so on, answered or
+ * not. The wait for the host does not count the person's own time, and a refusal is said at one button.
+ */
+function gate<T>() { let settle: (v: T) => void = () => {}; const answer = new Promise<T>((ok) => { settle = ok; }); return { settle, answer }; }
+let root: Root; let box: HTMLElement; let n = 0;
+beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; vi.useFakeTimers(); box = document.createElement('div'); document.body.append(box); root = createRoot(box); n += 1; });
+afterEach(async () => { await act(async () => { root.unmount(); }); box.remove(); vi.useRealTimers(); });
+const draw = (node: ReactNode) => act(async () => { root.render(node); });
+const button = (i = 0) => [...box.querySelectorAll<HTMLButtonElement>('[data-host-action]')][i]!;
+const press = (i = 0) => act(async () => { button(i).click(); });
+const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const says = (s: HostSays) => act(async () => { hostSays(s); });
+const refusals = () => [...document.querySelectorAll<HTMLElement>('[data-action-refused]')];
+/** The button a refusal hangs at. */
+const at = (one: HTMLElement) => { const id = one.querySelector('[id]')?.id; return [...box.querySelectorAll('[data-host-action]')].findIndex((b) => id !== undefined && b.getAttribute('aria-describedby') === id); };
+const session = (over: Partial<LiveSession>): LiveSession => ({ running: true, turnState: 'working', cancelTurn: true, failure: null, startedAt: 1_000, turnsEnded: 0, ...over }) as LiveSession;
+const agentSays = (id: string, s: LiveSession | null): HostSays => ({ sessions: new Map([[id, s]]) });
+
+describe('a stop belongs to its turn', () => {
+    const one = session({}), two = session({ turnsEnded: 1 });
+    const stop = (s: LiveSession, onStop: () => unknown) => draw(<TurnStop of={`t${n}`} turn={turnNamed(s)} onStop={onStop} />);
+
+    it('a refusal from turn 1 is not on turn 2’s button', async () => {
+        await stop(one, () => Promise.resolve({ ok: false, reason: 'no-turn' }));
+        await press();
+        expect(refusals()).toHaveLength(1);
+        await stop(two, () => undefined);
+        expect(refusals()).toHaveLength(0);
+    });
+
+    it('an unanswered stop of turn 1 leaves turn 2’s Stop pressable, and its late answer is not said there', async () => {
+        const g = gate<unknown>();
+        await stop(one, () => g.answer);
+        await press();
+        await pass(NO_ANSWER_MS + 100);
+        expect(button().disabled).toBe(true);
+        const second = vi.fn(() => new Promise(() => {}));
+        await stop(two, second);
+        expect(button().disabled).toBe(false);
+        expect(button().textContent).toContain('Stop this turn');
+        await act(async () => { g.settle({ ok: false, reason: 'no-turn' }); });
+        expect(refusals()).toHaveLength(0);
+        await press();
+        expect(second).toHaveBeenCalledTimes(1);
+    });
+
+    it('each turn, each run and a retry that waits have names of their own; one turn keeps its name', () => {
+        const names = [one, two, session({ startedAt: 2_000 }), session({ overloadRetry: { attempt: 1 } as unknown as NonNullable<LiveSession['overloadRetry']> })].map(turnNamed);
+        expect(new Set(names).size).toBe(4);
+        expect(turnNamed(session({ stopAsked: true, contextUsed: 5 }))).toBe(names[0]);
+    });
+});
+
+describe('a press the host never answered ends when the host shows its outcome', () => {
+    const start = (run: () => unknown) => draw(<HostButton action="agent.start" of={`t${n}`} run={run}>Start</HostButton>);
+
+    it('an unanswered Start, the agent runs and stops again: Start can be pressed', async () => {
+        const run = vi.fn(() => new Promise(() => {}));
+        await says(agentSays(`t${n}`, null));
+        await start(run);
+        await press();
+        await pass(NO_ANSWER_MS + 100);
+        expect(button().disabled).toBe(true);
+        // The phone draws no Start while the agent runs.
+        await draw(null);
+        await says(agentSays(`t${n}`, session({})));
+        await says(agentSays(`t${n}`, session({ running: false })));
+        await start(run);
+        expect(button().disabled).toBe(false);
+        await press();
+        expect(run).toHaveBeenCalledTimes(2);
+    });
+
+    it('why it did not start goes once the agent runs', async () => {
+        await says(agentSays(`t${n}`, null));
+        await start(() => Promise.resolve({ ok: false, reason: 'Not now.' }));
+        await press();
+        expect(refusals()).toHaveLength(1);
+        await says(agentSays(`t${n}`, null));
+        expect(refusals()).toHaveLength(1);
+        await says(agentSays(`t${n}`, session({})));
+        expect(refusals()).toHaveLength(0);
+    });
+
+    // Every action that is not safe to repeat: what the host said before, and what it says when the press is over.
+    const row = (r: object): HostSays => ({ rows: [{ id: 'a', ...r }] });
+    const ENDS: Partial<Record<HostActionName, readonly [HostSays, HostSays]>> = {
+        'agent.start': [agentSays('a', null), agentSays('a', session({}))],
+        'agent.stop': [agentSays('a', session({})), agentSays('a', session({ running: false }))],
+        'agent.stop-turn': [agentSays('a', session({})), agentSays('a', session({ turnState: 'idle' }))],
+        'agent.resume-limit': [row({ limit: { state: 'needs-person' } }), row({ limit: { state: 'open' } })],
+        'agent.account-retry': [row({ accountPaused: { reason: 'billing_error' } }), row({ accountPaused: null })],
+        'accounts.dismiss-offer': [{ offers: [{ id: 'a' }] }, { offers: [] }],
+        'flow.stop': [{ flows: [{ flowId: 'a', at: '1' }] }, { flows: [{ flowId: 'a', at: '2' }] }],
+        'mcp.retry': [{ mcp: { trying: true } }, { mcp: { trying: false } }],
+        'update.download': [{ update: { phase: 'available' } }, { update: { phase: 'downloading' } }],
+        'update.install': [{ update: { phase: 'downloaded' } }, { update: { phase: 'installing' } }],
+        'update.force': [{ update: { phase: 'installing', installing: { step: 'waiting' } } }, { update: { phase: 'installing', installing: { step: 'agents' } } }],
+    };
+
+    it('each action that cannot be repeated has its outcome', () => {
+        expect(Object.keys(ENDS).sort()).toEqual((Object.keys(HOST_ACTIONS) as HostActionName[]).filter((a) => !HOST_ACTIONS[a].again).sort());
+    });
+
+    it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
+        expect(pressOver(action, 'a', before, now)).toBe(true);
+        expect(pressOver(action, 'a', before, before)).toBe(false);
+        // Pressed while it already read so: that is not this press's outcome.
+        expect(pressOver(action, 'a', now, now)).toBe(false);
+        expect(pressOver(action, 'a', before, {})).toBe(false);
+        if (!action.startsWith('update.') && action !== 'mcp.retry') expect(pressOver(action, 'b', before, now)).toBe(false);
+    });
+
+    it('Genie’s own tools serve again: Try again is over', () => {
+        expect(pressOver('mcp.retry', '', { mcp: { trying: false } }, { mcp: null })).toBe(true);
+    });
+});
+
+describe('the person’s own time', () => {
+    it('while they choose a folder no clock runs and no second picker opens; the wait starts when it is chosen', async () => {
+        const picker = gate<string | null>(), host = gate<unknown>(); const open = vi.fn(() => picker.answer), asked = vi.fn(() => host.answer);
+        await draw(<HostButton action="repo.locate" of={`t${n}`} run={async (theirs) => { const path = await theirs(open()); return path === null ? undefined : asked(); }}>Locate repo</HostButton>);
+        await press();
+        await pass(NO_ANSWER_MS * 3);
+        expect(button().textContent).not.toContain('No answer yet');
+        await press();
+        expect(open).toHaveBeenCalledTimes(1);
+        await act(async () => { picker.settle('/repos/one'); });
+        expect(asked).toHaveBeenCalledTimes(1);
+        await pass(NO_ANSWER_MS - 100);
+        expect(button().textContent).not.toContain('No answer yet');
+        await pass(200);
+        expect(button().textContent).toContain('No answer yet');
+        await act(async () => { host.settle({ ok: true }); });
+        expect(button().textContent).toContain('Locate repo');
+    });
+
+    it('a picker that is cancelled leaves the button as it was', async () => {
+        const picker = gate<string | null>();
+        await draw(<HostButton action="repo.locate" of={`t${n}`} run={async (theirs) => { await theirs(picker.answer); }}>Locate repo</HostButton>);
+        await press();
+        await act(async () => { picker.settle(null); });
+        await pass(NO_ANSWER_MS * 2);
+        expect(button().disabled).toBe(false);
+        expect(button().textContent).toBe('Locate repo');
+        expect(refusals()).toHaveLength(0);
+    });
+});
+
+describe('a refusal is said once', () => {
+    const g = () => gate<unknown>();
+    const bar = (run: () => unknown) => <HostButton key="bar" action="agent.stop" of={`t${n}`} run={run}>Bar</HostButton>;
+    const chat = (run: () => unknown) => <HostButton key="chat" action="agent.stop" of={`t${n}`} run={run}>Chat</HostButton>;
+
+    it.each([[0, 1], [1, 0]])('at the button that was pressed (%i), and at the other only when that one is gone', async (pressed, other) => {
+        const answer = g(); const run = () => answer.answer;
+        await draw([bar(run), chat(run)]);
+        await press(pressed);
+        // Both show the work.
+        expect([button(0), button(1)].map((b) => b.getAttribute('aria-busy'))).toEqual(['true', 'true']);
+        await act(async () => { answer.settle({ ok: false, reason: 'Not now.' }); });
+        expect(refusals()).toHaveLength(1);
+        expect(at(refusals()[0]!)).toBe(pressed);
+        await draw([other === 0 ? bar(run) : chat(run)]);
+        expect(refusals()).toHaveLength(1);
+        expect(at(refusals()[0]!)).toBe(0);
+        await act(async () => { document.querySelector<HTMLElement>('[data-action="refusal-dismiss"]')!.click(); });
+        expect(refusals()).toHaveLength(0);
+    });
+});
+
+describe('where it is wired', () => {
+    const read = (file: string) => readFileSync(`src/renderer/${file}`, 'utf8');
+    it('both Stops name their turn', () => {
+        expect(read('Shell.tsx')).toContain('turnName={turnNamed(chatSession)}');
+        expect(read('components/ChatFlyout.tsx')).toContain('turn={turnName}');
+        expect(read('components/AgentView.tsx')).toContain('turn={turnNamed(session)}');
+    });
+    it('the window and the phone pass on what the host says', () => {
+        expect(read('App.tsx').match(/useHostSays\(/g)).toHaveLength(2);
+    });
+    it('the folder a repo is in now is the person’s to choose', () => {
+        expect(read('App.tsx')).toContain('theirs(pickFolder(`Where is ${slug} now?');
+        expect(read('components/Dashboard.tsx').match(/run=\{\(theirs\) => onLocateRepo\?\.\([^}]*, theirs\)\}/g)).toHaveLength(2);
+    });
+});

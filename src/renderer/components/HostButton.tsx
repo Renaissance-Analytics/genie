@@ -1,7 +1,8 @@
 import { Button, Popover } from '@particle-academy/react-fancy';
 import { Children, isValidElement, useEffect, useReducer, useState, type ComponentProps, type ReactNode } from 'react';
 import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
-import { Working } from '../working.js';
+import type { HostSays } from '../../core/press-over.js';
+import { Working, type Theirs } from '../working.js';
 
 export { NO_ANSWER_MS } from '../working.js';
 
@@ -10,14 +11,19 @@ export interface HostButtonProps extends Omit<ComponentProps<typeof Button>, 'on
     action: HostActionName;
     /** Which one of several alike: an agent, a flow. The same action on the same one is one piece of work, wherever its button is. */
     of?: string | undefined;
+    /** Which turn or run of it the press is about: the next one's button starts afresh. */
+    during?: string | number | null | undefined;
     /** Ask it. Its answer is the button's to show, so it is returned, never dropped. */
-    run: () => unknown;
+    run: (theirs: Theirs) => unknown;
     /** `shows: 'progress'`: the host says it is under way. */
     underWay?: boolean | undefined;
 }
 
 /** Kept by the window, not by the button: a menu closed and opened again still shows what is at work. */
 const work = new Working();
+
+/** The host spoke. */
+export function hostSays(_says: HostSays): void {}
 
 /** What a remote bridge answers for every call it was still waiting on when its connection went (remote-bridge.ts). */
 const CLOSED = 'the connection closed';
@@ -31,7 +37,7 @@ const hasWords = (node: ReactNode): boolean => Children.toArray(node).some((chil
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, run, underWay = false, disabled, children, className, ...button }: HostButtonProps) {
+export function HostButton({ action, of, during: _during, run, underWay = false, disabled, children, className, ...button }: HostButtonProps) {
     const [, draw] = useReducer((n: number) => n + 1, 0);
     useEffect(() => work.subscribe(draw), []);
     const { again } = HOST_ACTIONS[action];
@@ -46,7 +52,7 @@ export function HostButton({ action, of, run, underWay = false, disabled, childr
         <Popover open={refused !== null || waits} onOpenChange={() => {}} placement="bottom">
             <Popover.Trigger className="inline-flex min-w-0 shrink-0">
                 <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
-                    onClick={(event) => { event.stopPropagation(); if (!underWay) work.start(key, async () => { const answer = await run(); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, again); }}>
+                    onClick={(event) => { event.stopPropagation(); if (!underWay) work.start(key, async () => { const answer = await run((choice) => choice); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, again); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : children}
                 </Button>
             </Popover.Trigger>

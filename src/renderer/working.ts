@@ -1,6 +1,9 @@
 import { useEffect, useReducer, useState } from 'react';
 import { refusalReason } from './site-actions.js';
 
+/** Wraps what the PERSON does first (picking a folder): the wait for the host starts when they have. */
+export type Theirs = <T>(choice: Promise<T>) => Promise<T>;
+
 /** How long a button works before it says that no answer came (Tynn #1285). */
 export const NO_ANSWER_MS = 30_000;
 

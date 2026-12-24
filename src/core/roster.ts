@@ -169,6 +169,8 @@ export interface LiveSession {
     cancelTurn?: boolean | undefined;
     /** A stop of this turn is accepted and the turn has not ended yet (Tynn #1285): its Stop shows that. Absent from an older host. */
     stopAsked?: boolean | undefined;
+    /** Turns ended in this run (Tynn #1285): with the run's start it names the turn running now. Absent from an older host. */
+    turnsEnded?: number | undefined;
 }
 
 /**
