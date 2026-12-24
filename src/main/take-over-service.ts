@@ -95,10 +95,10 @@ export class TakeOverService {
         return { ok: true, record, path };
     }
 
-    /** The click: {@link start}, answered once its terminal runs. One that was not started is the reason, never an empty window (Tynn #1303). */
+    /** The click: {@link start}, answered once its terminal runs. One that was not started is the reason, never an empty window (Tynn #1303), and a second click on it hears the same. */
     async open(agentId: unknown): Promise<TakeOverStart> {
         const started = await this.start(agentId);
-        const refused = started.ok && started.started === true ? await this.#ports.startRefusal?.(started.terminalId) ?? null : null;
+        const refused = started.ok ? await this.#ports.startRefusal?.(started.terminalId) ?? null : null;
         return refused === null ? started : { ok: false, reason: takeOverRefused(refused) };
     }
 
