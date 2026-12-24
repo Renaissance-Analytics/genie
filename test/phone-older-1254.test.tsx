@@ -140,6 +140,21 @@ describe('the phone’s chat of a busy agent', () => {
         expect(top()).toBeNull();
     });
 
+    it('one time at the top asks for one page, however many there are; the next time asks for the next', async () => {
+        const log = fakeLog(span(600, 1000));
+        await open(bridgeOf(log.ask), detail(busy));
+        expect([log.asks.length, shown().length]).toEqual([2, 80]);
+        layOut();
+        for (const [asks, messages, before] of [[3, 120, 920], [4, 160, 880]] as const) {
+            swipeTo(0);
+            for (let i = 0; i < 5; i += 1) await flush();
+            expect([log.asks.length, shown().length]).toEqual([asks, messages]);
+            expect(log.asks.at(-1)).toEqual({ before, ...PHONE_PAGE });
+            // The log has more, and nobody asked for it.
+            expect(top()!.dataset['chatEarlier']).toBe('more');
+        }
+    });
+
     it('a page that failed gives its reason, and a Try again a thumb can press', async () => {
         const log = fakeLog(span(1, 1000));
         log.state.refuse = { ok: false, reason: 'the disk said no' };
