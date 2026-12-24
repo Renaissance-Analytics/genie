@@ -50,7 +50,7 @@ describe('which browser a window gets', () => {
         for (const r of down) expect(r.reason).toMatch(/not connected/i);
     });
 
-    it('a window that reaches its host directly (ws/wss) is refused too: its browser is opened over its own connection, never this machine's', async () => {
+    it('a window that reaches its host directly (ws/wss) is refused too: its browser is opened over its own connection, never this machine’s', async () => {
         const { browserConnectionFor } = await connection();
         for (const url of ['ws://alphar.example.test:7421', 'wss://alphar.example.test:7421']) {
             const r = browserConnectionFor({ remoteUrl: url, relays: [] });
