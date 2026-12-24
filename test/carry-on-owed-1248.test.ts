@@ -81,8 +81,8 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => state.active, threadInAccount: () => 'present', ...options });
         hosts.push(host);
         const records = new Map<AgentId, AgentRecord>();
-        const start = (name = 'atlas'): AgentId => {
-            const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name }), threadId: THREAD, permissions: 'ask', lastTurn: 1 };
+        const start = (name = 'atlas', known?: AgentRecord): AgentId => {
+            const record: AgentRecord = known ?? { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name }), threadId: THREAD, permissions: 'ask', lastTurn: 1 };
             records.set(record.id, record);
             expect(host.start(record, dir)).toEqual({ ok: true });
             return record.id;
@@ -107,7 +107,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             await host.settled();
             return id;
         };
-        return { state, host, runs, start, switchTo, restart, of, last, told, notices, working };
+        return { state, host, records, runs, start, switchTo, restart, of, last, told, notices, working };
     }
     type World = ReturnType<typeof world>;
 
@@ -238,6 +238,26 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         await w.restart(id);
         expect(count(w.told(id), 'carry on from where you left off')).toBe(1);
         expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off');
+    });
+
+    it('a move that could not go back either, and Genie closes before the Restart: the next Genie has the words, once', async () => {
+        const w = world(), id = await w.working();
+        w.state.failOn = [A.label, B.label];
+        w.switchTo(B);
+        await vi.waitFor(() => { expect(w.of(id)).toHaveLength(3); }, { timeout: 20_000 });
+        await w.host.moved();
+        w.host.stopAll();
+        await w.host.drained(0);
+        await w.host.settled();
+        expect(count(w.told(id), 'carry on from where you left off')).toBe(0);
+        // Another Genie on the same data: all it knows of the first is what that one wrote down.
+        const next = world();
+        next.start('atlas', w.records.get(id)!);
+        await next.host.deliverOwed(id);
+        expect(count(next.last(id).prompts.join('\n'), 'carry on from where you left off')).toBe(1);
+        await next.host.settled();
+        await next.restart(id);
+        expect(count(next.told(id), 'carry on from where you left off')).toBe(1);
     });
 
     describe('what stands before them in the agent\'s line', () => {
