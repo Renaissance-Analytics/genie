@@ -302,6 +302,18 @@ describe('the other machine decides, as over Tynn', () => {
         await expect(ask(via.port, 'tracker.gen')).rejects.toThrow();
     });
 
+    it('the connection just drops, with nobody removed: that machine’s side of an open stream ends too', async () => {
+        const h = here();
+        await h.register();
+        await h.dial();
+        const open = await ask((await h.door()).port, 'tracker.gen');
+        open.socket.on('error', () => {});
+        expect(front.accepted[0]!.socket.destroyed, 'CONTROL: it runs until then').toBe(false);
+        servers[0]!.close();
+        await until(() => front.accepted[0]!.socket.destroyed, 'that machine’s side ended');
+        expect(studio.status().devices, 'the device is still paired there').toHaveLength(1);
+    });
+
     it('the lock: a paired device is the owner’s own, and passes it, as the owner does over Tynn', async () => {
         const h = here();
         await h.register();
