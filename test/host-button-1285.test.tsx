@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Icon } from '@particle-academy/react-fancy';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -125,6 +126,56 @@ describe('no answer', () => {
         expect(refused()).toBeNull();
         await act(async () => { gates[1]!.settle(undefined); });
         expect(works(button())).toBe(false);
+    });
+});
+
+describe('a button with an icon and no words', () => {
+    const icon = (props: Partial<HostButtonProps> & Pick<HostButtonProps, 'run'>) => act(async () => {
+        root.render(<HostButton action="agent.stop" of={`t${n}`} aria-label="Stop agent" {...props}>{'icon' in props ? undefined : <><Icon name="square" size="xs" />{null}</>}</HostButton>);
+    });
+    const waits = () => document.querySelector<HTMLElement>('[data-action-waits]');
+
+    it.each<[string, Partial<HostButtonProps>]>([['drawn by its child', {}], ['given by name', { icon: 'square' }]])('%s: at work the spinner takes the icon’s place, never beside it', async (_name, props) => {
+        const g = gate<void>();
+        await icon({ ...props, run: () => g.answer });
+        expect(button().querySelectorAll('svg')).toHaveLength(1);
+        await press();
+        expect(works(button())).toBe(true);
+        expect(button().querySelectorAll('svg')).toHaveLength(0);
+        // Its box is small: the spinner keeps its size there.
+        expect(button().className).toContain('[&>.animate-spin]:shrink-0');
+        await act(async () => { g.settle(); });
+        expect(button().querySelectorAll('svg')).toHaveLength(1);
+    });
+
+    it('no answer is said beside it, not squeezed into it, and can be put away', async () => {
+        const g = gate<{ ok: boolean; reason: string }>();
+        await icon({ run: () => g.answer });
+        await press();
+        expect(waits()).toBeNull();
+        await pass(NO_ANSWER_MS + 100);
+        expect(button().textContent).toBe('');
+        expect(button().querySelectorAll('svg')).toHaveLength(1);
+        expect(button().getAttribute('aria-label')).toBe('Stop agent. No answer yet');
+        expect(button().disabled).toBe(true);
+        expect(waits()?.textContent).toContain('No answer yet');
+        await act(async () => { waits()!.querySelector('button')!.click(); });
+        expect(waits()).toBeNull();
+        expect(button().disabled).toBe(true);
+        // Put away or not, the answer is still said.
+        await act(async () => { g.settle({ ok: false, reason: 'It could not be stopped.' }); });
+        expect(refused()?.textContent).toContain('It could not be stopped.');
+        expect(button().getAttribute('aria-label')).toBe('Stop agent');
+    });
+
+    it('one with words says it itself, and nothing hangs under it', async () => {
+        const g = gate<void>();
+        await draw({ action: 'agent.stop', run: () => g.answer });
+        await press();
+        await pass(NO_ANSWER_MS + 100);
+        expect(button().textContent).toContain('No answer yet');
+        expect(waits()).toBeNull();
+        await act(async () => { g.settle(); });
     });
 });
 
