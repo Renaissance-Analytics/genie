@@ -79,6 +79,19 @@ describe('an agent whose Claude Code quits as it starts', () => {
         expect(session.failure).toBe('Claude Code quit as it started and gave no reason.');
     });
 
+    it('its process goes: nothing waits any more, so nothing is said or drawn again later', () => {
+        const timers: Array<{ ms: number; fire: () => void }> = [];
+        let events!: DriverEvents;
+        const { session, alerts } = agent(() => (options) => { events = options.events; return { start: () => {}, stop: () => {}, processId: null, alive: true } as unknown as ReturnType<SessionDriverFactory>; }, timers);
+        const waits = () => timers.filter((t) => t.ms === START_REASON_MS).length;
+        session.start();
+        events.onProtocolError!(DRIVER);
+        expect([waits(), session.startReasonComing]).toEqual([1, true]);
+        events.onExit!(1, null);
+        expect([waits(), session.startReasonComing]).toEqual([0, false]);
+        expect(alerts.map((a) => a.detail)).toEqual(['Claude Code quit as it started and gave no reason.']);
+    });
+
     it('any other failure is told at once', () => {
         const timers: Array<{ ms: number; fire: () => void }> = [];
         let events!: DriverEvents;
