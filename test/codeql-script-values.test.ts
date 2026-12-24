@@ -42,6 +42,10 @@ describe('the scripts CodeQL named use them', () => {
         expect(read('scripts/site-panel-cdp.mjs')).not.toMatch(/evaluate\(`[^`]*\$\{JSON\.stringify\(/);
     });
 
+    it('usage-on-switch-cdp quotes what it asks the page for with codeLiteral', () => {
+        expect(read('scripts/usage-on-switch-cdp.mjs')).toMatch(/^const q = codeLiteral;$/m);
+    });
+
     it('github-live-cdp prints no part of a token', () => {
         expect(read('scripts/github-live-cdp.mjs')).not.toMatch(/(access|refresh)\.slice\(/);
     });

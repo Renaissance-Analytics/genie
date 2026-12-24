@@ -1,5 +1,5 @@
 import { parseTrustBook, type TrustBook } from '../core/envelope-sites.js';
-import type { AgentFilesHealth, FilesHold, SyncSource } from '../core/agent-files-health.js';
+import type { AgentFilesHealth, FilesHold, FilesPart, SyncSource } from '../core/agent-files-health.js';
 import { nodeEnvelopeFs, type WorkspaceRef } from './envelope-sites-host.js';
 import { ownTrust, trustRetryDelayMs, type OwnTrust, type TrustApi } from './hosting-trust.js';
 import { readJson } from './store.js';
@@ -23,9 +23,9 @@ export interface FilesTrustPorts {
 }
 export interface FilesTrust {
     /** Asked before each of the two parts is written. Never throws: what could not be read is a no with its reason. */
-    may(folder: string, part: 'docs' | 'config', source?: SyncSource): Promise<boolean>;
-    /** A workspace Genie wrote nothing into may be written now. */
-    onMayWrite(listener: (workspaceId: string) => void): () => void;
+    may(folder: string, part: FilesPart, source?: SyncSource): Promise<boolean>;
+    /** What Genie did not write into a workspace may be written now: `parts`, and no other (one asked for while the trust came was written then). */
+    onMayWrite(listener: (workspaceId: string, parts: readonly FilesPart[]) => void): () => void;
     close(): void;
 }
 
@@ -35,7 +35,7 @@ const UNDER_WAY = 20;
 export function filesTrust(ports: FilesTrustPorts): FilesTrust {
     const { health, trust } = ports;
     const settleMs = ports.settleMs ?? 250;
-    const listeners = new Set<(workspaceId: string) => void>();
+    const listeners = new Set<(workspaceId: string, parts: readonly FilesPart[]) => void>();
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const asking = new Map<string, number>();
     const lastYes = new Map<string, number>();
@@ -49,7 +49,8 @@ export function filesTrust(ports: FilesTrustPorts): FilesTrust {
             const quietFor = Date.now() - (lastYes.get(folder) ?? 0);
             if ((asking.get(folder) ?? 0) > 0) { look(id, settleMs); return; }
             if (quietFor < settleMs * UNDER_WAY) { look(id, settleMs * UNDER_WAY - quietFor); return; }
-            for (const listener of [...listeners]) listener(id);
+            const parts = health.heldParts(folder);
+            for (const listener of [...listeners]) listener(id, parts);
         }, after);
         timer.unref?.();
         timers.set(id, timer);
