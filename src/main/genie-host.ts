@@ -1426,7 +1426,7 @@ async function main(): Promise<void> {
         port: REMOTE_PORT,
         attach: attachWebSocketServer,
         // The phone's page (§6.8): the built renderer, beside this host's own bundle, as the window serves it.
-        serve: staticServer(join(dirname(fileURLToPath(import.meta.url)), '../renderer'), { hostName: () => hostname() }),
+        serve: staticServer(join(dirname(fileURLToPath(import.meta.url)), '../renderer'), { hostName: () => hostname(), log: say }),
         // HTTPS on the MagicDNS name (a Tailscale cert, renewed each start), else http inside WireGuard: as the window did.
         cert: async (dnsName) => {
             const dir = join(runtime, 'mobile-tls');

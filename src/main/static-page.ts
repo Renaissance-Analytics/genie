@@ -51,7 +51,8 @@ export function staticServer(root: string, options: StaticServerOptions = {}): P
                 return { body: text(mobileHtml(body.toString('utf8'), host())), contentType: file.contentType, cache: file.cache };
             }
             return { body, contentType: file.contentType, cache: file.cache };
-        } catch {
+        } catch (error) {
+            options.log?.(`phone page: ${file.relative} could not be read (${(error as NodeJS.ErrnoException).code ?? String(error)})`);
             return null;
         }
     };
