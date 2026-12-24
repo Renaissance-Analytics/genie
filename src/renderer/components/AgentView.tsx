@@ -1266,7 +1266,10 @@ function AgentViewBody({
                                         {session?.mcpServers ? (
                                             session.mcpServers.includes('genie') ? (
                                                 <span data-rail-mcp="given" className="flex items-center gap-2">Genie’s MCP — given to this session <Button size="xs" type="button" data-door="mcp-tools" onClick={() => onNavigate('genie://settings/mcp')} className="rounded-md border border-[var(--border-1)] px-1.5 text-[11px] hover:bg-[var(--bg-2)]">its tools →</Button></span>
-                                            ) : (
+                                            ) : session.starting === true ? (
+                                                // Its servers are still being prepared (Tynn #1230): nothing is missing yet.
+                                                <span data-rail-mcp="starting">This session is starting. Genie’s MCP connects with it.</span>
+                                            ) : !session.running ? null : (
                                                 <span data-rail-mcp="missing" className="text-[var(--warning)]">This session was not given Genie’s MCP — it started before the server was listening. Restart it to connect.</span>
                                             )
                                         ) : null}
