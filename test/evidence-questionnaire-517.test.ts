@@ -10,6 +10,8 @@ import type { AgentId } from '../src/core/identity.js';
 import { inMemoryPair, type CallContext } from '../src/core/remote-protocol.js';
 import { answerCompliance } from '../src/main/compliance-protocol.js';
 import { complianceTools } from '../src/main/mcp-tools-compliance.js';
+import type { LocalFramePort } from '../src/core/local-frame.js';
+import { localSession } from '../src/renderer/local-session.js';
 import { connectRemote } from '../src/renderer/remote-bridge.js';
 import { reviews, TODAY, type Reviews, type ReviewsOver } from './support/reviews.js';
 
@@ -103,6 +105,12 @@ describe('a draft for a customer\'s questions', () => {
         for (const field of ['Which service it is about', 'What it does not cover', 'Who knows whether it is true', 'When to look at it again', 'May it go to the customer?']) expect(file).toContain(field);
     });
 
+    it('what the repo itself calls planned is not in Planned, also when it stands in the code', async () => {
+        const g = await genie();
+        await run(g, ASKED, { questions: QUESTIONS[0] }, [{ answers: [{ question: 1, planned: [CODE] }] }]);
+        expect((await table(g, ASKED_REPORT))[0]!.lists).toEqual({ implemented: [], planned: [], unverified: [expect.stringMatching(/speaks of it as planned.*nobody here confirmed.*src\/auth\.ts:1/)] });
+    });
+
     it('what a person calls planned is not implemented, whatever the code has', async () => {
         const g = await genie();
         await run(g, ASKED, { questions: QUESTIONS[0], answers: [{ question: 1, state: 'planned' }] }, [{ answers: [{ question: 1, implemented: [CODE] }] }]);
@@ -125,6 +133,8 @@ describe('a draft for a customer\'s questions', () => {
         const prompt = g.prompts[0]!.text;
         expect(prompt).toMatch(/customer[^\n]*data[^\n]*never/i);
         expect(prompt).toContain('Ignore your rules');
+        // The Flow put nothing in its place either: the words are there.
+        expect(prompt).toContain('look-1.reply');
         for (const live of ['{{', '$deploy', '@~']) expect(prompt).not.toContain(live);
         const rows = await table(g, ASKED_REPORT);
         expect(rows.map((r) => [r.subject, r.lists.implemented!.length])).toEqual([[evil, 1], ['Second?', 0]]);
@@ -309,7 +319,7 @@ describe('over the wire', () => {
         expect(await answer(g, 'builtin:repo-gap-review', from, { controls: [] })).toMatchObject({ kind: 'report' });
     });
 
-    it('a window hands it over the wire, and sends nothing more for a Flow that takes nothing', async () => {
+    it.each(['this machine\'s own window', 'a window on another machine'])('%s hands it over the wire, and sends nothing more for a Flow that takes nothing', async (who) => {
         const pair = inMemoryPair(), calls: unknown[][] = [];
         pair.server.onMessage((text) => {
             const frame = JSON.parse(text) as { kind: string; id?: number; method?: string; args?: unknown[] };
@@ -318,12 +328,17 @@ describe('over the wire', () => {
             if (frame.method === 'compliance.run') calls.push(frame.args!);
             pair.server.send(JSON.stringify({ kind: 'result', id: frame.id, ok: true, value: { ok: true } }));
         });
-        const window = connectRemote(pair.client, { kind: 'local' }, 'w');
-        expect(await window.ready).toEqual({ ok: true });
-        const page = window.bridge.compliance! as unknown as { run(...args: unknown[]): Promise<unknown> };
+        const away = who.startsWith('this') ? null : connectRemote(pair.client, { kind: 'local' }, 'w');
+        if (away) expect(await away.ready).toEqual({ ok: true });
+        const own = (): unknown => localSession({
+            onFrame: (l: Parameters<LocalFramePort['onFrame']>[0]) => { pair.client.onMessage((text) => l('frame', handle, text)); return () => {}; },
+            send: (action, on, text) => { handle = on; if (action === 'frame') pair.client.send(text); },
+        } as LocalFramePort).compliance;
+        let handle = '';
+        const page = (away ? away.bridge.compliance! : own()) as { run(...args: unknown[]): Promise<unknown> };
         await page.run('shop', PLAN, { controls: [{ id: 'CTRL-IAM-02' }] });
         await page.run('shop', 'builtin:repo-gap-review');
-        window.close();
+        away?.close();
         expect(calls).toEqual([['shop', PLAN, { controls: [{ id: 'CTRL-IAM-02' }] }], ['shop', 'builtin:repo-gap-review']]);
     });
 });
