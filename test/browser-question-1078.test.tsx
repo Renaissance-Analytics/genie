@@ -17,10 +17,11 @@ describe('the question in the browser window', () => {
     let root: Root;
     let box: HTMLElement;
     const answered = vi.fn<(id: number, close: boolean) => void>();
-    const show = (question: BrowserSnapshot['question']) => act(async () => {
-        root.render(<GenieBrowserChrome snapshot={snapshot(question)} refusal={null} onNavigate={nothing} onOpen={nothing} onActivate={nothing} onClose={nothing} onNewTab={nothing} onBack={nothing} onForward={nothing} onReload={nothing} onPreset={nothing} onMachine={nothing} onSitesMenu={async () => null} onAnswer={answered} />);
-        await new Promise((r) => setTimeout(r, 5));
-    });
+    const show = async (question: BrowserSnapshot['question']) => {
+        await act(async () => { root.render(<GenieBrowserChrome snapshot={snapshot(question)} refusal={null} onNavigate={nothing} onOpen={nothing} onActivate={nothing} onClose={nothing} onNewTab={nothing} onBack={nothing} onForward={nothing} onReload={nothing} onPreset={nothing} onMachine={nothing} onSitesMenu={async () => null} onAnswer={answered} />); });
+        // The effects run as `act` ends; the keyboard moves just after them.
+        await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+    };
     const question = () => document.querySelector<HTMLElement>('[data-browser-question]');
     const button = (which: 'close' | 'keep') => document.querySelector<HTMLButtonElement>(`[data-browser-answer="${which}"]`)!;
     beforeEach(() => {

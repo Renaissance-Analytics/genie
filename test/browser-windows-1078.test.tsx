@@ -50,7 +50,7 @@ function browser(connected: readonly BrowserMachine[] = [STUDIO, ATTIC]) {
                 createView: (id, events, _url, machine) => {
                     const v: FakeView = { id, window: key, machine, loads: [], events, destroyed: false, visible: false, typed: Promise.resolve(false) };
                     views.push(v);
-                    return { load: (u) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible: (visible) => { v.visible = visible; }, typedText: () => v.typed, destroy() { v.destroyed = true; } };
+                    return { load: (u) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible: (visible) => { v.visible = visible; }, typedText: () => v.typed, destroy() { v.destroyed = true; v.visible = false; } };
                 },
                 openExternal: () => {},
                 push: (snapshot) => {
