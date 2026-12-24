@@ -211,7 +211,7 @@ import { agentTynnSync } from './agent-tynn-sync.js';
 import { hostAgentKeys } from './host-agent-keys.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
-import { LOCAL_EVENTS, transportHub, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
+import { LOCAL_EVENTS, transportHub, type CallContext, type RemoteMethod, type ServerConnection } from '../core/remote-protocol.js';
 import { CAP_ELEVATION_PROMPT, ELEVATION_EVENT, type ElevatedBatch, type Elevate } from '../core/elevation.js';
 import { ElevationBroker } from './elevation-broker.js';
 import { privilegedBatch, privilegedOutcome, realSudoPath, realSudoSpawn, runElevatedWithPassword, serialized, type AskPassword } from './linux-elevation.js';
@@ -1490,7 +1490,7 @@ async function main(): Promise<void> {
             attach: (transport) => remoteHub.add(transport),
             onStatus,
             log: (message) => say(`tynn relay: ${message}`),
-            ...(hostingStack ? { site: { dial: (name: string) => dialFrontDoor(hostingStack.frontDoorPort, name), ca: () => hostingStack.browserTrust().caPem } } : {}),
+            ...(hostingStack ? { site: { dial: (name: string) => dialFrontDoor(hostingStack.frontDoorPort, name), ca: () => hostingStack.browserTrust().caPem, refusal: (connection: ServerConnection, name: string) => remoteAccessHost.remote.siteRefusal(connection, name), onAccess: (listener: () => void) => remoteAccessHost.remote.onSiteAccess(listener) } } : {}),
         }),
         onChange: () => { featureChanged(); pokeSummary(); },
     });
@@ -1644,6 +1644,8 @@ async function main(): Promise<void> {
     });
     // The password prompt's way to a window (Tynn #973), from the moment there can be one.
     promptHost = remoteAccessHost.remote;
+    // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
+    if (hostingStack) remoteAccessHost.remote.setSharedSites({ sites: () => hostingStack.sites.list(), routes: () => hostingStack.routes(), onChange: (listener) => hostingStack.sites.onChange(listener) });
     /*
      * WHO IS AT THIS MACHINE, AS MAIN'S OWN CLIENT WATCHES IT (Tynn #997, 2g-4a): who is connected and who asks to, for its
      * desktop notifications, said on remote.watch when it changes (its pin and devices are not in it). hostRemoteApi's
@@ -1994,6 +1996,7 @@ async function main(): Promise<void> {
     const deviceProtocol = deviceLinkProtocol({
         link: deviceLinkService,
         openBrowser: (args) => browserService.call('open', args, 'genie-host'),
+        remoteRefused: (key, host, reason) => { void browserService.call('remoteRefused', [key, host, reason], 'genie-host').catch((error: unknown) => { say(`browser: why ${key} did not open a site could not be passed on: ${error instanceof Error ? error.message : String(error)}`); }); },
         remoteVia: (key, port, ca) => { void browserService.call('remoteVia', [key, port, ca], 'genie-host').catch((error: unknown) => { say(`browser: the door to ${key} could not be updated: ${error instanceof Error ? error.message : String(error)}`); }); },
     });
     // THIS HOST'S KEPT PROCESSES AND FLOWS, AND GENIE 1'S DATA WITH THEM, ONCE, AT ITS OWN BOOT (Tynn #1044). They opened

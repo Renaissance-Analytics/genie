@@ -1,4 +1,5 @@
 import type { Activation } from '../core/window-activation.js';
+import { siteUnreachedWords } from '../core/shared-sites.js';
 import { browserReduce, browserTarget, devicePreset, DEVICE_PRESETS, EMPTY_BROWSER, handedOffHost, type BrowserAction, type BrowserState, type BrowserTab, type BrowserTarget } from '../core/genie-browser.js';
 
 /**
@@ -60,6 +61,8 @@ export interface BrowserSnapshot extends BrowserState {
     readonly siteLabels?: Readonly<Record<string, string>>;
     /** The host the last address off the dev sites was handed to the person's own browser for (Tynn #741); null: none. */
     readonly handedOff?: string | null;
+    /** It shows another machine's sites (Tynn #1261): this computer's own browser cannot open them. */
+    readonly elsewhere?: true;
 }
 
 export interface GenieBrowserPorts {
@@ -77,6 +80,8 @@ export interface GenieBrowserPorts {
     readonly openExternal?: (url: string) => void;
     /** `localhost` and `127.0.0.1` are dev sites here. False for a window onto another workstation: its loopback is not ours. */
     readonly loopback?: boolean;
+    /** For a window onto another machine: that machine's name, for the words of a site it did not open (Tynn #1261). */
+    readonly machine?: () => string;
 }
 
 export type BrowserAnswer = { readonly ok: true } | { readonly ok: false; readonly error: string };
@@ -92,6 +97,8 @@ function hostOf(url: string): string | null {
 
 /** Electron's ERR_ABORTED: a load replaced by another (a click during a load) — not a failure to show. */
 const ABORTED = -3;
+/** Its ERR_PROXY_CONNECTION_FAILED. For another machine's sites the proxy is this computer's door to it, closed with the last connection. */
+const NO_DOOR = -130;
 
 export class GenieBrowser {
     #notice: string | null = null;
@@ -101,6 +108,11 @@ export class GenieBrowser {
     readonly #views = new Map<string, TabViewPort>();
     #state: BrowserState = EMPTY_BROWSER;
     #presetId = 'fit';
+    /** Why another machine did not open a site, by host, and when it said so (Tynn #1261). */
+    readonly #refusals = new Map<string, { readonly words: string; readonly at: number }>();
+    /** The tabs whose load failed, with the address that did; and when each tab's load began. */
+    readonly #failed = new Map<string, string>();
+    readonly #began = new Map<string, number>();
     #page: Bounds = { x: 0, y: 0, width: 0, height: 0 };
 
     constructor(ports: GenieBrowserPorts) {
@@ -143,6 +155,8 @@ export class GenieBrowser {
         const tab = active && onHost(active) ? active : this.#state.tabs.find(onHost);
         if (tab) {
             if (tab.id !== this.#state.active && activation === 'user-gesture') this.activate(tab.id);
+            // It shows a failure, not the site: asked for again, it is loaded again.
+            if (this.#failed.has(tab.id)) this.#views.get(tab.id)?.load(nav.url);
             return { ok: true };
         }
         this.#openTab(nav.url, activation === 'background');
@@ -183,6 +197,8 @@ export class GenieBrowser {
         const view = this.#views.get(id);
         if (!view) return;
         this.#views.delete(id);
+        this.#failed.delete(id);
+        this.#began.delete(id);
         view.destroy();
         this.#apply({ kind: 'close', id });
     }
@@ -204,6 +220,14 @@ export class GenieBrowser {
         this.#layout();
     }
 
+    /** The machine this window browses did not open `host`: `words` are shown in place of the engine's error (Tynn #1261). */
+    refused(host: string, words: string): void {
+        const name = host.toLowerCase();
+        this.#refusals.set(name, { words, at: Date.now() });
+        // The engine's failure may have come first: that tab says the reason now.
+        for (const [id, url] of this.#failed) if (hostOf(url) === name) this.#apply({ kind: 'failed', id, url, description: '', reason: words });
+    }
+
     setNotice(notice: string | null, restart = false): void {
         if (notice === this.#notice && restart === this.#noticeRestart) return;
         this.#notice = notice;
@@ -212,7 +236,7 @@ export class GenieBrowser {
     }
 
     snapshot(): BrowserSnapshot {
-        return { ...this.#state, notice: this.#notice, noticeRestart: this.#noticeRestart, handedOff: this.#handedOff, presetId: this.#presetId, presets: DEVICE_PRESETS.map((p) => ({ id: p.id, label: p.label })), sites: [...this.#ports.enabledHosts()], ...(this.#ports.siteLabels ? { siteLabels: this.#ports.siteLabels() } : {}) };
+        return { ...this.#state, notice: this.#notice, noticeRestart: this.#noticeRestart, handedOff: this.#handedOff, presetId: this.#presetId, presets: DEVICE_PRESETS.map((p) => ({ id: p.id, label: p.label })), sites: [...this.#ports.enabledHosts()], ...(this.#ports.loopback === false ? { elsewhere: true as const } : {}), ...(this.#ports.siteLabels ? { siteLabels: this.#ports.siteLabels() } : {}) };
     }
 
     /** The rule, with this window's sites read now. */
@@ -254,10 +278,20 @@ export class GenieBrowser {
                 const t = tab();
                 if (t) this.#apply({ kind: 'navigated', id, url: t.url, title, canGoBack: t.canGoBack, canGoForward: t.canGoForward });
             },
-            loading: () => this.#apply({ kind: 'loading', id }),
+            loading: () => {
+                this.#failed.delete(id);
+                this.#began.set(id, Date.now());
+                this.#apply({ kind: 'loading', id });
+            },
             loaded: () => this.#apply({ kind: 'loaded', id }),
             failed: (code, description, url, isMainFrame) => {
-                if (isMainFrame && code !== ABORTED) this.#apply({ kind: 'failed', id, url, description });
+                if (!isMainFrame || code === ABORTED) return;
+                this.#failed.set(id, url);
+                // The other machine's reason for THIS load; one from before it began belongs to an earlier load.
+                const refusal = this.#refusals.get(hostOf(url) ?? '');
+                const machine = code === NO_DOOR && this.#ports.loopback === false ? this.#ports.machine?.() : undefined;
+                const reason = machine !== undefined ? siteUnreachedWords({ host: hostOf(url) ?? url, machine }) : refusal && refusal.at >= (this.#began.get(id) ?? 0) ? refusal.words : undefined;
+                this.#apply({ kind: 'failed', id, url, description, ...(reason !== undefined ? { reason } : {}) });
             },
             openWindow: (url) => {
                 const nav = this.#target(url);

@@ -66,7 +66,8 @@ const NOT_WEB = /^(javascript|data|file|about|blob|mailto|chrome|devtools|genie|
  * http, as dev servers serve; any other bare text is https. Then:
  *
  * - a `.gen` name this workstation serves opens here at https (what `normalizeNavUrl` always did); one it does not serve
- *   is refused in the old words;
+ *   is refused in the old words. In a window onto another workstation (`loopback` false) every `.gen` name is asked for
+ *   there: that machine decides what it opens, and its reason is shown (Tynn #1261);
  * - `localhost` / `127.0.0.1` open here as written (scheme and port kept), unless `loopback` is false: a window onto
  *   another workstation, where this machine's loopback is not that workstation's dev server;
  * - any other http(s) address is `external`: the person's own browser;
@@ -89,7 +90,7 @@ export function browserTarget(input: string, enabledHosts: ReadonlySet<string>, 
     }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return { error: 'Only web addresses open here.' };
     const host = u.hostname.toLowerCase();
-    if (host.endsWith('.gen')) return enabledHosts.has(host) ? { url: `https://${host}${u.pathname}${u.search}${u.hash}` } : { error: `${host} is not an enabled tunnel on this host.` };
+    if (host.endsWith('.gen')) return enabledHosts.has(host) || options.loopback === false ? { url: `https://${host}${u.pathname}${u.search}${u.hash}` } : { error: `${host} is not an enabled tunnel on this host.` };
     if (DEV_LOOPBACK_HOSTS.has(host)) return options.loopback === false ? { error: `${host} is this computer, not the workstation this window shows.` } : { url: u.toString() };
     return { external: u.toString() };
 }
@@ -168,7 +169,7 @@ export type BrowserAction =
     | { readonly kind: 'loading'; readonly id: string }
     | { readonly kind: 'loaded'; readonly id: string }
     | { readonly kind: 'navigated'; readonly id: string; readonly url: string; readonly title: string | null; readonly canGoBack: boolean; readonly canGoForward: boolean }
-    | { readonly kind: 'failed'; readonly id: string; readonly url: string; readonly description: string };
+    | { readonly kind: 'failed'; readonly id: string; readonly url: string; readonly description: string; /** Why, in words, shown in place of the engine's (Tynn #1261). */ readonly reason?: string };
 
 /** The window's tabs after `action`. An action for a tab that is not there returns `state` itself. */
 export function browserReduce(state: BrowserState, action: BrowserAction): BrowserState {
@@ -199,6 +200,6 @@ export function browserReduce(state: BrowserState, action: BrowserAction): Brows
         case 'navigated':
             return change({ url: action.url, title: action.title, canGoBack: action.canGoBack, canGoForward: action.canGoForward });
         case 'failed':
-            return change({ loading: false, error: `Couldn't load ${action.url} (${action.description}).` });
+            return change({ loading: false, error: action.reason ?? `Couldn't load ${action.url} (${action.description}).` });
     }
 }
