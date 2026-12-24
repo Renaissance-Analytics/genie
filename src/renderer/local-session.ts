@@ -359,7 +359,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             reviews: (id) => requestBridge((bridge) => bridge.compliance!.reviews(id)),
             report: (id, report) => requestBridge((bridge) => bridge.compliance!.report(id, report)),
             guides: (id) => requestBridge((bridge) => bridge.compliance!.guides(id)),
-            run: (id, flow) => requestBridge((bridge) => bridge.compliance!.run(id, flow)),
+            run: (id, flow, given) => requestBridge((bridge) => (given === undefined ? bridge.compliance!.run(id, flow) : bridge.compliance!.run(id, flow, given))),
             stop: (id, run) => requestBridge((bridge) => bridge.compliance!.stop(id, run)),
             onRuns: (listener) => subscribe((bridge) => bridge.compliance!.onRuns(listener)),
         },
