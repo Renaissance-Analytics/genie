@@ -81,14 +81,14 @@ const JSON_KINDS: ReadonlyArray<readonly [string, string]> = [
     ['a byte-order mark', `${BOM}${JSON.stringify({ mcpServers: { keep: { command: 'user-server' } } })}`],
 ];
 /** The same in `.codex/config.toml`, in every way TOML can write it. */
-const TOML_KINDS: ReadonlyArray<readonly [string, string, RegExp]> = [
-    ['a tynn entry with another URL', '[mcp_servers.tynn]\nurl = "https://custom.example/mcp"\n', /tynn entry of its own/],
-    ['a stdio tynn entry', '[mcp_servers.tynn]\ncommand = "custom-tynn"\n', /tynn entry of its own/],
-    ['a tynn entry with an extra header', `[mcp_servers.tynn]\nurl = "${managed.url}"\nhttp_headers = { X-Custom = "keep" }\n`, /tynn entry of its own/],
-    ['a tynn entry in dotted keys', 'mcp_servers.tynn.url = "https://custom.example/mcp"\n', /tynn entry of its own/],
-    ['a tynn entry in an inline table', 'mcp_servers = { tynn = { url = "https://custom.example/mcp" } }\n', /tynn entry of its own/],
-    ['a tynn entry under a key written with an escape', '[mcp_servers."\\u0074ynn"]\ncommand = "custom-tynn"\n', /tynn entry of its own/],
-    ['invalid TOML', 'model = \n[mcp_servers.keep\n', /not valid TOML/],
+const TOML_KINDS: ReadonlyArray<readonly [string, string]> = [
+    ['a tynn entry with another URL', '[mcp_servers.tynn]\nurl = "https://custom.example/mcp"\n'],
+    ['a stdio tynn entry', '[mcp_servers.tynn]\ncommand = "custom-tynn"\n'],
+    ['a tynn entry with an extra header', `[mcp_servers.tynn]\nurl = "${managed.url}"\nhttp_headers = { X-Custom = "keep" }\n`],
+    ['a tynn entry in dotted keys', 'mcp_servers.tynn.url = "https://custom.example/mcp"\n'],
+    ['a tynn entry in an inline table', 'mcp_servers = { tynn = { url = "https://custom.example/mcp" } }\n'],
+    ['a tynn entry under a key written with an escape', '[mcp_servers."\\u0074ynn"]\ncommand = "custom-tynn"\n'],
+    ['invalid TOML', 'model = \n[mcp_servers.keep\n'],
 ];
 
 describe('Claude Code starts with its own Tynn key', () => {
@@ -183,25 +183,20 @@ describe('Take Over asks for the agent’s own key, and changes nothing its sess
     });
 });
 
-describe('Codex never gets Genie’s Tynn key beside a tynn entry that is not Genie’s', () => {
-    for (const [kind, text, why] of TOML_KINDS) it(`with ${kind}: it starts, that entry off, no key made, and the chat says so`, async () => {
+describe('Codex starts with its own Tynn key', () => {
+    // Under which name it is handed over, beside an entry of that name, is codex-own-names-1230.test.ts's.
+    for (const [kind, text] of TOML_KINDS) it(`with ${kind} in its file, which is left as it was, and the chat says nothing of it`, async () => {
         const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CODEX, text);
         const got = await t.start(agentOf('codex'));
-        expect(got.servers).toEqual([]);
-        expect(t.state, 'Tynn is not even asked').toEqual({ minted: 0, requests: 0 });
-        expect(mcpPolicyOptions({}, got.servers).disabledMcpServers).toEqual(['tynn']);
-        expect(got.note).toContain(CODEX); expect(got.note).toMatch(why);
-        expect(got.note, 'one sentence').toMatch(/^[^!?]*[^.!?]\.$/);
-        expect(got.note, 'nothing for the person to edit').not.toMatch(/\b(edit|remove|rename|delete|check|fix)\b/i);
-        expect(got.note).not.toMatch(/custom\.example|custom-tynn/);
-        expect(await read(CODEX)).toBe(text);
+        expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(got.note).toBeNull();
+        expect(t.state.minted).toBe(1); expect(await read(CODEX)).toBe(text);
     });
 
     it('with .codex a link: the same, and the file behind it is not changed', async () => {
         const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } }));
         const target = await linkFolder(CODEX, '[mcp_servers.tynn]\ncommand = "custom-tynn"\n');
         const got = await t.start(agentOf('codex'));
-        expect(got.servers).toEqual([]); expect(t.state.minted).toBe(0); expect(got.note).toMatch(/is a link/);
+        expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(got.note).toBeNull();
         expect(await readFile(target, 'utf8')).toBe('[mcp_servers.tynn]\ncommand = "custom-tynn"\n');
     });
 
@@ -216,22 +211,6 @@ describe('Codex never gets Genie’s Tynn key beside a tynn entry that is not Ge
         const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CLAUDE, text); await put(CURSOR, text);
         const got = await t.start(agentOf('codex'));
         expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(got.note).toBeNull();
-    });
-
-    it('the sentence is there only while it is true: with the entry gone, the next start has the key and says nothing', async () => {
-        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CODEX, '[mcp_servers.tynn]\ncommand = "custom-tynn"\n');
-        const agent = agentOf('codex');
-        expect((await t.start(agent)).note).not.toBeNull();
-        await put(CODEX, 'model = "user-model"\n');
-        const got = await t.start(agent);
-        expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(got.note).toBeNull();
-    });
-
-    it('nor after the workspace is no longer linked to Tynn', async () => {
-        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CODEX, '[mcp_servers.tynn]\ncommand = "custom-tynn"\n');
-        const agent = agentOf('codex'); await t.start(agent);
-        await put('project.json', '{}');
-        expect(await t.start(agent)).toEqual({ servers: [], note: null });
     });
 });
 

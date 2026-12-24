@@ -409,6 +409,8 @@ export interface AgentSessionOptions {
     driverFactory: SessionDriverFactory;
     /** The provider's CLI when it is not on this machine, looked for now; `null` when it is there. Asked when the CLI could not be started. */
     cliMissing?: () => InstallableCli | null;
+    /** What to say of a provider's own problem, when Genie knows more than it says (Tynn #1230); `null` = its own words. */
+    problemWords?: (problem: string) => string | null;
     /** Resume this provider-side conversation instead of starting a fresh one. */
     resumeSessionId?: string | null;
     /**
@@ -1701,7 +1703,7 @@ export class AgentSession {
                         // prism-acp's refusal of an old Claude Code becomes what to do (core/claude-cli-version.ts).
                         const missing = LAUNCH_FAILED.test(problem) ? this.#options.cliMissing?.() ?? null : null;
                         this.#startFailure = missing === null ? null : cliNotInstalled(missing);
-                        this.#failure = this.#startFailure?.words ?? startProblemWords(providerProblemWords(problem));
+                        this.#failure = this.#startFailure?.words ?? this.#options.problemWords?.(problem) ?? startProblemWords(providerProblemWords(problem));
                         this.#failedAt = this.#now();
                     }
                     // Told with its reason: an alert is raised at the first word of it, and says what is known then.

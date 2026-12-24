@@ -37,8 +37,8 @@ export interface SyncFlags {
 type Payload = Readonly<Record<string, string>>;
 
 const SERVER_KEY = 'genie';
-const TOML_BEGIN = '# >>> genie — managed by Genie; edits between the markers are replaced on sync';
-const TOML_END = '# <<< genie';
+export const TOML_BEGIN = '# >>> genie — managed by Genie; edits between the markers are replaced on sync';
+export const TOML_END = '# <<< genie';
 
 function serverEntry(payload: Payload): Record<string, unknown> {
     return { type: 'http', url: payload.GENIE_MCP_URL, ...(payload.GENIE_MCP_TOKEN ? { headers: { Authorization: `Bearer ${payload.GENIE_MCP_TOKEN}` } } : {}) };

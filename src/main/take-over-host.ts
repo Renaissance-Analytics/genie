@@ -127,9 +127,9 @@ export class TakeOverHost {
      * terminal over the link — no window here. `started` then says whether this click started the TUI (the remote window
      * may end it) or found one already open (not its to end).
      *
-     * `tui` is the whole command line and `ended` what to do when it is over (take-over-launch.ts).
+     * `tui` is the whole command line, `env` what the program is given beside it, and `ended` what to do when it is over (take-over-launch.ts).
      */
-    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean; noTynn?: NoTynn | undefined; ended?: () => void } = {}): { ok: true; terminalId: string; started?: boolean; noTynn?: NoTynn } | { ok: false; reason: string } {
+    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean; noTynn?: NoTynn | undefined; env?: Readonly<Record<string, string>> | undefined; ended?: () => void } = {}): { ok: true; terminalId: string; started?: boolean; noTynn?: NoTynn } | { ok: false; reason: string } {
         const window = options.window !== false;
         const existing = this.#live.get(record.id);
         if (existing) {
@@ -152,7 +152,8 @@ export class TakeOverHost {
             const refused = configDir !== undefined ? this.#prepareAccount?.(record, cwd) : null;
             if (typeof refused === 'string') return { ok: false, reason: refused };
         }
-        const env = mcp === null && configDir === undefined ? undefined : {
+        const env = mcp === null && configDir === undefined && options.env === undefined ? undefined : {
+            ...options.env,
             ...(mcp === null ? {} : takeOverEnv({ mcpUrl: mcp.mcpUrl, token: mcp.token, terminalId: callerId })),
             ...(configDir === undefined ? {} : { [record.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: configDir }),
         };

@@ -37,7 +37,7 @@ function outsideString(text: string, end: number): boolean {
 }
 
 /** The text without Genie's marked blocks; `null` when the markers are not a whole pair of lines, so what they hold is not surely Genie's. */
-function withoutBlock(text: string, begin: string, end: string): string | null {
+export function withoutBlock(text: string, begin: string, end: string): string | null {
     while (text.includes(begin) || text.includes(end)) {
         const b = text.indexOf(begin); const e = text.indexOf(end);
         if (b < 0 || e < b || (b > 0 && text[b - 1] !== '\n') || (e > 0 && text[e - 1] !== '\n')) return null;
