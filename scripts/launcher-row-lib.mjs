@@ -595,6 +595,7 @@ export function moveCursor(x, y) {
         ['hyprctl', ['-i', '0', 'eval', `hl.dispatch(hl.dsp.movecursor(${x}, ${y}))`]],
         ['hyprctl', ['-i', '0', 'eval', `hl.dispatch(hl.dsp.movecursor({ x = ${x}, y = ${y} }))`]],
         ['hyprctl', ['-i', '0', 'eval', `hl.dispatch(hl.dsp.cursor.move(${x}, ${y}))`]],
+        ['hyprctl', ['-i', '0', 'eval', `hl.dispatch(hl.dsp.cursor.move({ x = ${x}, y = ${y} }))`]],
     ];
     for (const [cmd, args] of tries) {
         const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: SYNC_MS });

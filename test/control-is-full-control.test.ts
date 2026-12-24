@@ -29,6 +29,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'agents.olderMessages', 'activity', 'workspaces.listRepos', 'workspaces.commitsSince', 'workspaces.settings', 'terminals.list',
         'terminals.attach', 'files.children', 'files.open', 'files.readMedia', 'questions.files', 'questions.file', 'questions.visuals',
         'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'compliance.scope', 'compliance.record',
+        'compliance.reviews', 'compliance.report', 'compliance.guides',
     ],
     'OCVR-': [
         'features.snapshot', 'councils.overview', 'councils.proposal',
@@ -40,7 +41,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.typing', 'workspaces.addRepo', 'workspaces.removeRepo',
         'workspaces.removeRepoLock', 'workspaces.locateRepo', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setDefaultAgent',
         'workspaces.setColor', 'workspaces.setMcpServer', 'terminals.open', 'terminals.scratch', 'terminals.write', 'terminals.resize',
-        'terminals.close', 'files.upload', 'compliance.answer', 'inbox.sendFile',
+        'terminals.close', 'files.upload', 'compliance.answer', 'compliance.run', 'compliance.stop', 'inbox.sendFile',
     ],
     'OC---': [
         'providerLogin', 'agents.setAppWakeCap', 'takeOver', 'workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create',

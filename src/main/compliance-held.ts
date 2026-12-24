@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { choiceHolds, choiceOnceSeen, COMPLIANCE_DECK_PREFIX, consentItem, type Asked, type RepoSeen, type TakenOut, type WriteChoice } from '../core/compliance/consent.js';
 import { realDay } from '../core/compliance/validate.js';
 import type { DeckItem } from '../core/deck.js';
-import type { WriteOutcome } from './compliance-files.js';
+import type { Settled, WriteOutcome } from './compliance-files.js';
 import { writeJsonAtomic } from './store.js';
 
 /**
@@ -22,6 +22,8 @@ export interface HeldWrite {
     readonly name: string;
     /** What its agent hears by how it ended (compliance-mail.ts), or null when nobody is to hear. */
     readonly note: string | null;
+    /** Whoever else is to know how it ended: the run it is the report of (compliance-runs.ts). */
+    readonly settled?: Settled | null;
     readonly run: () => Promise<WriteOutcome>;
 }
 

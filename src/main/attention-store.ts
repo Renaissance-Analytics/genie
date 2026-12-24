@@ -186,6 +186,8 @@ export interface Answer {
     readonly images?: readonly QuestionImage[];
     /** The version answered, when it is not the current one (Tynn #1250; `questionsAt`). The answer is then to that wording. */
     readonly revision?: number;
+    /** A guest answered (the host's word for who called); absent, the owner did. */
+    readonly by?: 'guest';
 }
 
 interface ListRecord {
@@ -214,6 +216,8 @@ export interface AskedRecord {
     readonly notes: readonly string[];
     /** The overall note; '' when none. */
     readonly note: string;
+    /** As in {@link Answer}. */
+    readonly by?: 'guest';
 }
 
 /** How many decided questions are kept (oldest go first): a year of heavy use, a few hundred kB. */
@@ -500,10 +504,10 @@ export class AttentionStore {
     }
 
     /** Keep a decided question (written by the caller's flush). */
-    #keep(q: PendingQuestion, outcome: AskedRecord['outcome'], selections: readonly (readonly string[])[], notes: readonly string[], note: string): void {
+    #keep(q: PendingQuestion, outcome: AskedRecord['outcome'], selections: readonly (readonly string[])[], notes: readonly string[], note: string, by?: 'guest'): void {
         const record: AskedRecord = {
             id: q.id, agentId: q.agentId, agentName: q.agentName, askedAt: q.askedAt, at: this.#now(), outcome,
-            questions: q.questions, selections, notes: q.questions.map((_, i) => notes[i] ?? ''), note,
+            questions: q.questions, selections, notes: q.questions.map((_, i) => notes[i] ?? ''), note, ...(by ? { by } : {}),
         };
         const kept = [...(this.#data.asked ?? []).filter((r) => r.id !== q.id), record];
         this.#data.asked = kept.length > ASKED_KEPT ? kept.slice(kept.length - ASKED_KEPT) : kept;
@@ -528,7 +532,7 @@ export class AttentionStore {
         const q: PendingQuestion = { ...pending, questions: read };
         this.#data.questions = this.#data.questions.filter((x) => x.id !== questionId);
         // How it left is known the moment it leaves the queue — before the write — so nothing can look in between.
-        this.#keep(q, 'answered', answer.selections, answer.notes ?? [], answer.note.trim());
+        this.#keep(q, 'answered', answer.selections, answer.notes ?? [], answer.note.trim(), answer.by);
         // The images' bytes stay out of what leaves: every window hears this (agent-stores-host.ts), and a flow needs none.
         const { images: _bytes, ...told } = answer;
         void _bytes;

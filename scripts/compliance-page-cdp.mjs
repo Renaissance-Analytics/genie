@@ -9,6 +9,7 @@
  *   1 the first visit: one question, and "All questions" with how many there are     2 one answered: the next question, and what applies
  *   3 the list opened: what is still unresolved      4 back from another tab and the Dashboard: where they were in it
  *   5 opened by the command, from the Dashboard
+ *   6 its runs      7 its findings      8 its guides      9 a guide opened: still that one after another tab (Tynn #520)
  *
  * How many questions there are is read from the host, never written here, so new content does not break this.
  * Prints a PASS/FAIL line per check, then `### compliance-page=PASS|FAIL`; exits non-zero on FAIL.
@@ -138,6 +139,32 @@ try {
     const opened = await until(() => page((id) => (document.querySelector(`[data-workspace-body="compliance"] [data-compliance-ready="${id}"]`) ? window.location.hash : null), WORKSPACE), 10_000, 100);
     check(/[/]compliance$/.test(opened ?? ''), '5-the-command-opens-that-workspaces-tab', opened);
     await shot('5-by-the-command');
+
+    // 6-9. WHAT IS ONE CLICK DOWN (Tynn #520): what each says is read off the page, so a review or a guide more does not break this.
+    const tab = async (id) => {
+        await press(`[data-compliance-tab="${id}"]`);
+        return until(() => text(`[data-compliance-panel="${id}"]`), 15_000, 200);
+    };
+    const said6 = await tab('runs'), reviews = await page((id) => window.genieTest.compliance.reviews(id).then((r) => (r.ok ? r.reviews.length : r.reason)), WORKSPACE);
+    const runs = await until(() => page(() => { const p = document.querySelector('[data-compliance-panel="runs"]'); return p?.querySelector('[data-review], [data-reviews-none]') ? { reviews: p.querySelectorAll('[data-review]').length } : null; }), 15_000, 200);
+    check(runs !== null && runs.reviews === reviews, '6-the-runs-list-every-review-the-host-has', JSON.stringify({ runs, reviews, said6 }));
+    await shot('6-runs');
+    await tab('findings');
+    check(await until(() => page(() => document.querySelector('[data-compliance-panel="findings"] [data-action="go-to-runs"]') !== null), 15_000, 200) === true, '7-no-report-yet-and-the-way-to-the-runs', await text('[data-compliance-panel="findings"]'));
+    await shot('7-findings');
+    await tab('guides');
+    const guides = await until(() => page(() => document.querySelectorAll('[data-compliance-panel="guides"] [data-guide]').length), 15_000, 200);
+    check(guides > 0, '8-the-guides-are-listed', guides);
+    await shot('8-guides');
+    await press('[data-guide] [data-action="open-guide"]');
+    const guide = () => page(() => { const p = document.querySelector('[data-workspace-body="compliance"] [data-compliance-panel="guides"]'); return p?.querySelector('[data-guide-step="1"]') ? { title: p.querySelector('h2')?.textContent, steps: p.querySelectorAll('[data-guide-step]').length } : null; });
+    const read9 = await until(guide, 15_000, 200);
+    await press('[data-workspace-tab="files"]');
+    check(Boolean(await until(async () => (await guide()) === null, 10_000, 100)), '9a-another-tab');
+    await press('[data-workspace-tab="compliance"]');
+    const back9 = await until(guide, 15_000, 200);
+    check(read9 !== null && JSON.stringify(back9) === JSON.stringify(read9), '9b-the-same-guide-is-open-on-return', JSON.stringify({ read9, back9 }));
+    await shot('9-a-guide');
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
 }

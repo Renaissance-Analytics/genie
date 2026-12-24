@@ -145,7 +145,7 @@ export const COMPLIANCE_TOOL: BuiltinTool = declareBuiltinTool(
         + 'Actions: `applies` — what applies, what does not and why, what is open. '
         + '`guides` {search?}, `guide` {id} — a task, step by step. `control` {id}, `obligation` {id} — one record. `ask` {question} — in your own words. '
         + '`answer` {answers: {question_id: yes | no | null}} — answer open questions from what you read in the repo; it is marked as an agent\'s, and never replaces a person\'s or a guest\'s. `by` is what was written down, not proof of who answered. '
-        + '`flows`, `run` {flow} — Genie\'s own reviews of the repo, one at a time each; a run only reads and writes one report, and a mail says how it ended. '
+        + '`flows`, `run` {flow} — Genie\'s own reviews of the repo, one at a time each; a run only reads, saves a report or the answers it found, and a mail says how it ended. '
         + '`runs`, `result` {id, control?} — reports. '
         + 'RULES. Never say that anything is compliant, certified, audited, exempt or secure, and give no score: a thing applies, does not apply (say why) or is unresolved. '
         + 'A control is not assessed until there is evidence; a repo shows only a part. Never invent evidence or hide a gap. '
