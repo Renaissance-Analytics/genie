@@ -178,7 +178,7 @@ describe('Stop this turn', () => {
 
     it('both places that draw it are told', async () => {
         const { readFileSync } = await import('node:fs');
-        const read = (file: string) => readFileSync(new URL(`../src/renderer/${file}`, import.meta.url), 'utf8');
+        const read = (file: string) => readFileSync(`src/renderer/${file}`, 'utf8');
         expect(read('Shell.tsx')).toContain('turnStopping={chatSession?.stopAsked}');
         expect(read('components/ChatFlyout.tsx')).toContain('stopping={turnStopping}');
         expect(read('components/AgentView.tsx')).toContain('stopping={session?.stopAsked}');

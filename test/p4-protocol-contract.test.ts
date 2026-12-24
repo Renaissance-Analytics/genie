@@ -265,7 +265,7 @@ describe('P4 every-method contract: direct HostApi versus the received protocol 
 });
 
 const VOID_CALLS: Record<string, (bridge: ReturnType<typeof connectRemote>['bridge']) => void> = {
-    openAgent: (b) => b.openAgent('agent_a'), stopAgent: (b) => b.stopAgent('agent_a'),
+    openAgent: (b) => b.openAgent('agent_a'),
     'terminals.write': (b) => b.terminals.write('term_1', 'hello'),
     'terminals.resize': (b) => b.terminals.resize('term_1', 80, 24), 'terminals.close': (b) => b.terminals.close('term_1'),
 };
@@ -292,6 +292,25 @@ describe.each(Object.entries(VOID_CALLS))('P4 void client result: %s', (method, 
             await tick();
             expect(methods).toEqual([method]);
             expect(remote.state().lastRefusal).toBe(ok ? null : 'the host refused this call');
+        } finally { remote.close(); }
+    });
+});
+
+/** Its button says how it went (Tynn #1285), so the answer comes back to it; a refusal is said to the window as before. */
+describe('P4 answered client result: stopAgent', () => {
+    it.each([true, false])('gives the host’s answer and says a refused result (ok=%s)', async (ok) => {
+        const pair = inMemoryPair();
+        const reason = 'the host refused this call';
+        pair.server.onMessage((text) => {
+            const frame = JSON.parse(text) as WireMessage;
+            if (frame.kind === 'hello') pair.server.send(JSON.stringify({ kind: 'welcome', connectionId: 'contract-client', host: 'contract-host', isOwner: true, workspaceId: null }));
+            if (frame.kind === 'call') pair.server.send(JSON.stringify(ok ? { kind: 'result', id: frame.id, ok: true, value: null } : { kind: 'result', id: frame.id, ok: false, reason }));
+        });
+        const remote = connectRemote(pair.client, { kind: 'pin', code: '000000' }, 'contract-window');
+        try {
+            expect(await remote.ready).toEqual({ ok: true });
+            expect(await remote.bridge.stopAgent('agent_a')).toEqual(ok ? { ok: true } : { ok: false, reason });
+            expect(remote.state().lastRefusal).toBe(ok ? null : reason);
         } finally { remote.close(); }
     });
 });
