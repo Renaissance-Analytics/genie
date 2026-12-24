@@ -135,7 +135,7 @@ try {
     check('3-all-have-ended', OK.test(three[0] ?? '') && OK.test(three[1] ?? '') && APPLIED.test(three[2] ?? ''), 'every call says how it ended', three);
     await shot('3-all-have-ended');
 
-    await until('the turn to be over', () => page.evaluate(() => !document.querySelector('[data-surface="agent"] [data-pill^="Working"]')), 20_000).catch(() => null);
+    await until('the turn to be over', () => page.evaluate(() => !document.querySelector('[data-surface="agent"] [data-pill$="running"]')), 20_000).catch(() => null);
     await press(FIELD);
     await page.send('Input.insertText', { text: 'Now change the note again and run the tests.' });
     await press(SEND);
