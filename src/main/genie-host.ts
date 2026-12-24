@@ -1174,7 +1174,7 @@ async function main(): Promise<void> {
     });
     // Tynn #1103: the Genie browser bar's "Open in your browser" — the same setup as a site row's and the Deck's.
     const openInYourBrowser = hostingStack ? { openInYourBrowser: (host: string) => readySiteForYourBrowser({ hosts: () => hostingStack.sites.list().map((s) => s.host), frontDoor: () => hostingStack.externalFrontDoor, trustCertificate: () => hostingStack.trustCertificate(), syncHosts: () => hostingStack.syncHosts() }, host) } : {};
-    const browserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher) });
+    const browserService: BrowserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (workstationId) => deviceLinkService.doorTo(workstationId) });
     // WHAT THE GENIE BROWSER NEEDS OF THIS HOST'S FRONT DOOR (Tynn #1046 D2): its port, Genie's CA, the hosts and each site's
     // workspace and label, said by this host from its own hosting, with or without a window, again when the front door
     // changes (frontDoorWatch) or a workspace's name may have (a registry write). A window says only how to start it.
@@ -1426,7 +1426,7 @@ async function main(): Promise<void> {
         port: REMOTE_PORT,
         attach: attachWebSocketServer,
         // The phone's page (§6.8): the built renderer, beside this host's own bundle, as the window serves it.
-        serve: staticServer(join(dirname(fileURLToPath(import.meta.url)), '../renderer'), { hostName: () => hostname() }),
+        serve: staticServer(join(dirname(fileURLToPath(import.meta.url)), '../renderer'), { hostName: () => hostname(), log: say }),
         // HTTPS on the MagicDNS name (a Tailscale cert, renewed each start), else http inside WireGuard: as the window did.
         cert: async (dnsName) => {
             const dir = join(runtime, 'mobile-tls');
@@ -1985,6 +1985,7 @@ async function main(): Promise<void> {
             },
         },
         browsers: new RemoteBrowsers(siteDoor),
+        onMachines: () => { browserService.machines(deviceLinkService.machines()); },
     });
     crossStationPersons = (station) => deviceLinkService.connectedTo(station) || remoteAccessHost.remote.personFrom(station);
     /*

@@ -150,7 +150,9 @@ describe('the capability table', () => {
         // 204 with `workspaces.moveCancel` (Tynn #1140): a write, workspace-scoped, the host owner's only, like the move it stops.
         // 210 with the councils (Tynn #867): `councils.overview` and `councils.proposal` (reads) and `councils.act` (a write).
         // 211 with `agents.olderMessages` (a page of an agent's messages from before its ledger, Tynn #1252): a read, agent-scoped.
-        expect(REMOTE_METHODS.length).toBe(211);
+        // 212 with `deviceLink.browserSites` (a connected machine's sites, for THIS computer's browser picker, Tynn #1078): local.
+        expect(REMOTE_METHODS.length).toBe(212);
+        expect(capabilityOf('deviceLink.browserSites')).toBe('local');
         expect(capabilityOf('agents.olderMessages')).toBe('read');
         expect(AGENT_SCOPED_METHODS).toContain('agents.olderMessages');
         expect((['councils.overview', 'councils.proposal', 'councils.act'] as const).map((m) => capabilityOf(m))).toEqual(['read', 'read', 'write']);

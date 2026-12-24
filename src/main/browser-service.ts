@@ -1,4 +1,5 @@
 import { genSiteName } from '../core/site-reach.js';
+import type { BrowserMachine } from '../core/browser-machines.js';
 import { isCookieMessage, type CookieMessage } from '../core/cookie-sync.js';
 
 /**
@@ -84,6 +85,8 @@ export type BrowserEvent =
     | { readonly kind: 'open'; readonly url: string | null; readonly activation: BrowserActivation; readonly remote?: BrowserRemote; readonly anchor?: BrowserAnchor }
     /** Another workstation's door moved, or learned that host's CA: its window's session reads it live. */
     | { readonly kind: 'remoteVia'; readonly key: string; readonly port: number; readonly ca: string | null }
+    /** The workstations connected now, for the picker (Tynn #1078). */
+    | { readonly kind: 'machines'; readonly machines: readonly BrowserMachine[] }
     /** Another workstation did not open a site, and why (Tynn #1261). */
     | { readonly kind: 'remoteRefused'; readonly key: string; readonly host: string; readonly reason: string }
     | { readonly kind: 'pages'; readonly pages: readonly BrowserPage[] }
@@ -126,6 +129,8 @@ export interface BrowserServicePorts {
     /** Why this host has no Genie browser (P10.1d: plain Node, no Electron to start it with). Absent = it has one. */
     readonly unavailable?: string;
     readonly now?: () => number;
+    /** The door to a connected workstation, made when there is none (Tynn #1078); null = it is not connected. */
+    readonly remoteDoor?: (workstationId: string) => Promise<{ port: number; ca: string | null } | null>;
     /**
      * Tynn #1103: make a Genie site reachable from the person's normal browser (site-reach-open.ts: the #743 setup when one
      * is due) and answer its URL; the Genie browser's process opens it. Absent = this host has no hosting.
@@ -142,6 +147,7 @@ export class BrowserService {
     /** How to start the browser, as a window last said it. */
     #launch: BrowserLaunch | null = null;
     #browser: string | null = null;
+    #machines: readonly BrowserMachine[] = [];
     #held: Array<Extract<BrowserEvent, { kind: 'open' | 'openSingle' }>> = [];
     readonly #popped = new Map<string, string>();
     #pages: readonly BrowserPage[] = [];
@@ -186,6 +192,13 @@ export class BrowserService {
         this.#startIfWanted();
     }
 
+    /** The workstations connected now (Tynn #1078), as genie-host's device link says them. */
+    machines(machines: readonly BrowserMachine[]): void {
+        if (JSON.stringify(this.#machines) === JSON.stringify(machines)) return;
+        this.#machines = machines;
+        this.#emit({ kind: 'machines', machines });
+    }
+
     /** What a browser is given: genie-host's door, with the launch when a window has said it. */
     #facts(): BrowserFacts {
         return { ...this.#door!, ...(this.#launch ? { launch: this.#launch } : {}) };
@@ -226,6 +239,12 @@ export class BrowserService {
                 else this.#emit({ kind: 'remoteVia', key, port, ca });
                 return null;
             }
+            case 'remoteDoor': {
+                if (from !== this.#browser) throw new Error('only the linked browser asks for a door to another workstation');
+                const key = args[0];
+                if (typeof key !== 'string' || !key.startsWith('relay:')) throw new Error('that is not another workstation to browse');
+                return await this.#ports.remoteDoor?.(key.slice('relay:'.length)) ?? null;
+            }
             case 'remoteRefused': {
                 const [key, name, reason] = args;
                 const host = genSiteName(name);
@@ -241,7 +260,7 @@ export class BrowserService {
                 const held = this.#held;
                 this.#held = [];
                 for (const event of held) this.#emit(event);
-                return { facts: this.#door ? this.#facts() : null, doorUp: this.#door !== null };
+                return { facts: this.#door ? this.#facts() : null, doorUp: this.#door !== null, ...(this.#machines.length > 0 ? { machines: this.#machines } : {}) };
             }
             case 'cookies': {
                 if (!isCookieMessage(args[1])) throw new Error('only a .gen cookie crosses');

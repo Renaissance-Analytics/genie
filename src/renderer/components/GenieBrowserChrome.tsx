@@ -1,4 +1,5 @@
 import { Button, Icon, Input, Select } from '@particle-academy/react-fancy';
+import { machineLabel } from '../../core/browser-machines.js';
 import { BrowserSitesRow } from './BrowserSitesRow.js';
 import type { CSSProperties, RefObject } from 'react';
 import type { BrowserSnapshot } from '../../main/genie-browser-window.js';
@@ -6,7 +7,7 @@ import type { BrowserSnapshot } from '../../main/genie-browser-window.js';
 /**
  * THE GENIE BROWSER WINDOW'S CHROME (beta.35 item 36, step 2 — Genie 1's renderer/pages/testing-browser.tsx). The title
  * row is the window's drag area (the title bar is hidden; the native buttons sit over its right end on Windows), then the
- * tabs, the toolbar — back / forward / reload, the lock and the address (a TEXT field: a bare site name is an address
+ * tabs, the toolbar — back / forward / reload, the workstation whose sites it shows (Tynn #1078), the lock and the address (a TEXT field: a bare site name is an address
  * here), the device presets — a row of the Genie sites, one line for what went wrong, and the page box main places the
  * active tab's view over. With no tab in front the page box is the WELCOME page (Tynn #740): the sites as buttons, and
  * the rule in a few words. An address off the dev sites went to the person's browser: the title row says so in place of
@@ -27,6 +28,8 @@ export interface GenieBrowserChromeProps {
     readonly onForward: () => void;
     readonly onReload: () => void;
     readonly onPreset: (id: string) => void;
+    /** The workstation picker (Tynn #1078): this computer, or a connected workstation, by its key. */
+    readonly onMachine: (key: string) => void;
     /** The sites row's "»": main's native menu of these hosts at `at`; answers the host picked, or null (Tynn #900). */
     readonly onSitesMenu: (hosts: readonly string[], at: { x: number; y: number }) => Promise<string | null>;
     readonly onRestart?: () => void;
@@ -47,6 +50,7 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
     const active = s.tabs.find((t) => t.id === s.active) ?? null;
     const onScreenHost = active ? hostOf(active.url) : null;
     const error = active?.error ?? p.refusal;
+    const machines = s.machines ?? [];
     return (
         <div data-genie-browser="" className="flex h-screen flex-col overflow-hidden bg-[var(--bg-0)] text-[var(--fg-2)]">
             {/* The window's title row and drag area; clear of the native buttons (measured — env(titlebar-area-width) resolves
@@ -67,10 +71,11 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                 {s.tabs.map((t) => {
                     const on = t.id === s.active;
                     return (
-                        <div key={t.id} className={`flex max-w-[220px] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-1)]'}`}>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-tab={t.id} {...(on ? { 'data-current': 'true' } : {})} className="truncate" title={t.url} onClick={() => p.onActivate(t.id)}>
+                        <div key={t.id} className={`flex max-w-[280px] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-1)]'}`}>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-tab={t.id} {...(on ? { 'data-current': 'true' } : {})} className="min-w-0" title={t.url} onClick={() => p.onActivate(t.id)}>
                                 {t.loading ? <Icon name="loader" size="xs" className="mr-1 inline animate-spin" /> : null}
-                                {t.title || t.url}
+                                <span data-browser-tab-title="" className="min-w-0 truncate">{t.title || t.url}</span>
+                                {machines.length > 1 ? <span data-browser-tab-machine={t.machine} className="ml-1.5 max-w-[110px] shrink-0 truncate text-[var(--fg-4)]" title={machines.find((m) => m.key === t.machine)?.name}>{machines.find((m) => m.key === t.machine)?.name ?? ''}</span> : null}
                             </Button>
                             <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-close={t.id} aria-label={`Close ${t.title || t.url}`} className="text-[var(--fg-4)] hover:text-[var(--fg-1)]" onClick={() => p.onClose(t.id)}>
                                 <Icon name="x" size="xs" />
@@ -93,9 +98,15 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                 <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-nav="reload" aria-label="Reload" title="Reload" disabled={active === null} onClick={p.onReload} className={chromeButton}>
                     <Icon name="rotate-cw" size="xs" />
                 </Button>
+                {/* As the device picker is: the system's own list, which opens over the page (a view of its own). */}
+                {machines.length > 0 ? (
+                    <div data-browser-machine={s.machine} className="w-44 shrink-0">
+                        <Select list={machines.map((m) => ({ value: m.key, label: machineLabel(m) }))} value={s.machine} onValueChange={p.onMachine} aria-label="Show the sites of" />
+                    </div>
+                ) : null}
                 {/* Keyed by the page: the field shows where the view IS (a link, a redirect, back), never a stale entry. */}
                 <form
-                    key={`${active?.id ?? ''}:${active?.url ?? ''}`}
+                    key={`${s.machine ?? ''}:${active?.id ?? ''}:${active?.url ?? ''}`}
                     className="flex-1"
                     onSubmit={(e) => { e.preventDefault(); p.onNavigate(String(new FormData(e.currentTarget).get('address') ?? '')); }}
                 >
@@ -129,22 +140,26 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
             {error ? (
                 <div data-browser-error="" className="shrink-0 border-b border-[var(--danger)] bg-[var(--bg-1)] px-3 py-1 text-xs text-[var(--danger)]">{error}</div>
             ) : null}
+            {/* What was typed and not opened, beside what is wrong with the page in front (localhost, with another machine chosen). */}
+            {p.refusal !== null && p.refusal !== error ? (
+                <div data-browser-refusal="" className="shrink-0 border-b border-[var(--danger)] bg-[var(--bg-1)] px-3 py-1 text-xs text-[var(--danger)]">{p.refusal}</div>
+            ) : null}
 
             {/* The page box: main places the active tab's view over it. */}
             <div ref={p.pageRef} data-browser-page="" className="relative min-h-0 flex-1">
-                {active === null ? <Welcome sites={s.sites} labels={s.siteLabels ?? {}} onOpen={p.onOpen} /> : null}
+                {active === null ? <Welcome sites={s.sites} labels={s.siteLabels ?? {}} elsewhere={s.elsewhere === true ? machines.find((m) => m.key === s.machine)?.name : undefined} onOpen={p.onOpen} /> : null}
             </div>
         </div>
     );
 }
 
 /** THE WELCOME PAGE (Tynn #740): what a fresh window, and +, show. The sites by their workspace's name; the rule. */
-function Welcome({ sites, labels, onOpen }: { sites: readonly string[]; labels: Readonly<Record<string, string>>; onOpen: (address: string) => void }) {
+function Welcome({ sites, labels, elsewhere, onOpen }: { sites: readonly string[]; labels: Readonly<Record<string, string>>; /** The other machine whose sites these are (Tynn #1078). */ elsewhere: string | undefined; onOpen: (address: string) => void }) {
     return (
         <div data-browser-welcome="" className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center text-sm text-[var(--fg-3)]">
             <Icon name="globe" size="lg" className="text-[var(--fg-4)]" />
             {sites.length === 0 ? (
-                <div className="max-w-sm">No sites yet. Add one in Hosting, or ask an agent to.</div>
+                <div className="max-w-sm">{elsewhere === undefined ? 'No sites yet. Add one in Hosting, or ask an agent to.' : `No site of ${elsewhere} opens here now.`}</div>
             ) : (
                 <div className="flex max-w-xl flex-wrap justify-center gap-2">
                     {sites.map((host) => (
@@ -154,7 +169,7 @@ function Welcome({ sites, labels, onOpen }: { sites: readonly string[]; labels: 
                     ))}
                 </div>
             )}
-            <div className="max-w-sm text-xs">Dev sites only: .gen and localhost. Other addresses open in your browser.</div>
+            {elsewhere !== undefined && sites.length === 0 ? null : <div className="max-w-sm text-xs">{elsewhere === undefined ? 'Dev sites only: .gen and localhost. Other addresses open in your browser.' : `The .gen sites of ${elsewhere}. Other addresses open in your browser.`}</div>}
         </div>
     );
 }
