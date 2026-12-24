@@ -1,11 +1,13 @@
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, writeFile } from 'node:fs/promises';
+import { addIgnoreLines, type IgnoreLines } from './gitignore-file.js';
 
 /** What is at a path, read without following a link. */
 export type PathKind = 'missing' | 'dir' | 'file' | 'link' | 'other';
 
 export interface DirtyFs {
     kind(path: string): Promise<PathKind>;
-    read(path: string): Promise<string | null>;
+    /** Adds the lines that the `.gitignore` at `path`, in the workspace `root`, is missing. */
+    ignore(root: string, path: string, lines: IgnoreLines): Promise<void>;
     write(path: string, text: string): Promise<void>;
     mkdir(path: string): Promise<void>;
 }
@@ -35,15 +37,7 @@ export async function ensureEnvelopeDirty(input: { workspacePath: string; fs: Di
     const ignoreKind = await fs.kind(at('.gitignore'));
     if (ignoreKind !== 'file' && ignoreKind !== 'missing') return;
 
-    const before = ignoreKind === 'file' ? ((await fs.read(at('.gitignore'))) ?? '') : '';
-    const have = new Set(before.split(/\r?\n/).map((l) => l.trim()));
-    const missing = DIRTY_IGNORES.filter((l) => !have.has(l));
-    if (missing.length > 0) {
-        const eol = before.includes('\r\n') ? '\r\n' : '\n';
-        const lead = before === '' ? '' : before.endsWith('\n') ? eol : `${eol}${eol}`;
-        const heading = have.has(HEADING) ? [] : [HEADING];
-        await fs.write(at('.gitignore'), `${before}${lead}${[...heading, ...missing].join(eol)}${eol}`);
-    }
+    await fs.ignore(input.workspacePath, at('.gitignore'), { heading: HEADING, lines: DIRTY_IGNORES });
     await fs.mkdir(at('.ai/_dirty'));
     await fs.write(at('.ai/_dirty/.gitkeep'), '');
 }
@@ -55,9 +49,13 @@ export function nodeDirtyFs(touched: (path: string) => void = () => {}): DirtyFs
             try {
                 const s = await lstat(p);
                 return s.isSymbolicLink() ? 'link' : s.isDirectory() ? 'dir' : s.isFile() ? 'file' : 'other';
-            } catch { return 'missing'; }
+            } catch (error) {
+                // Only what is not there is missing: what cannot be looked at may be the person's.
+                if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+                throw error;
+            }
         },
-        read: async (p) => { try { return await readFile(p, 'utf8'); } catch { return null; } },
+        ignore: async (root, p, lines) => { if (await addIgnoreLines(root, p, lines)) touched(p); },
         write: async (p, text) => { await writeFile(p, text, 'utf8'); touched(p); },
         mkdir: async (p) => { await mkdir(p); touched(p); },
     };

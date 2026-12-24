@@ -37,6 +37,8 @@ import { QuestionForm } from './QuestionForm.js';
 import { KeptAway, LookOff, OnlyLookLine } from '../only-look.js';
 import { signInThere } from '../start-fix.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import { TynnKeyStrip } from './TynnKeyStrip.js';
+import type { RenewTynnKeyAnswer } from '../../core/tynn-key-state.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
 import { questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
@@ -373,6 +375,8 @@ export interface MobileAgentProps {
     onStart: () => void;
     /** Claude Code did not start (Tynn #1220): the one button of its card. */
     onFixStart?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined;
+    /** Its Tynn key on that machine no longer works (Tynn #1289): the one button of its line. */
+    onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
     /** The machine Genie runs on, by name: where a signed-out Claude Code is signed in again (Tynn #1220). */
     hostName?: string | undefined;
     /** This phone only reads: the reason is shown, with nothing to press. */
@@ -467,7 +471,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, hostName, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, hostName, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -598,6 +602,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                 </Tabs>
             </nav>
             {reconnecting ? <Reconnecting /> : null}
+            <TynnKeyStrip key={detail.agent.id} state={detail.tynnKey} onRenew={readOnly ? undefined : onRenewTynnKey} className="px-4 py-2" touch={TOUCH} />
             {heldWords ? <StartHeld words={heldWords} className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />
                 : detail.refusal ? <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{detail.refusal}</p> : null}
             {held ? (
