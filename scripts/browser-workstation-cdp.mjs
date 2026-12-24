@@ -11,6 +11,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { quietDesktop } from './launcher-row-lib.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { HOST_WORKSTATION, Page, twoGenies, until } from './two-genies-relay.mjs';
 
@@ -190,6 +191,7 @@ const closeRemote = async (g) => { for (const t of (await g.viewer.targets()).fi
 
 try {
     standInTailscale();
+    say(`the desktop's own notices: ${quietDesktop().said}`);
     const g = live = await twoGenies({
         out: OUT, say, grant: { cap: 'control', scope: ['host:all'] },
         host: { seed: ({ workspace }) => writeFileSync(join(workspace, 'project.json'), manifest('sample-project', [['tracker', ports.trackerThere], ['payroll', ports.payroll]])) },
