@@ -996,10 +996,6 @@ export class Registry {
     }
 }
 
-/**
- * What differs between two copies of a list, by record (Tynn #1007): the records added, the ids removed, and for each
- * record in both, only the fields that changed (`undefined` is no field). `null` when nothing did.
- */
 /** The person set this one here: it is no longer kept aside from Tynn's (Tynn #1274). */
 function ownNow(agent: AgentRecord, key: WiderKey): AgentRecord {
     const { sharedKept, ...rest } = agent;
@@ -1007,6 +1003,10 @@ function ownNow(agent: AgentRecord, key: WiderKey): AgentRecord {
     return left.length > 0 ? { ...rest, sharedKept: left } : rest;
 }
 
+/**
+ * What differs between two copies of a list, by record (Tynn #1007): the records added, the ids removed, and for each
+ * record in both, only the fields that changed (`undefined` is no field). `null` when nothing did.
+ */
 function recordChange<T extends { readonly id: string }>(before: readonly T[], after: readonly T[], sets?: { id: string; fields: readonly string[] }): RecordChange<T> | null {
     const was = new Map(before.map((r) => [r.id, r] as const));
     const now = new Set(after.map((r) => r.id));
