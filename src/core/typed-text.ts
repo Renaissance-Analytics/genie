@@ -6,12 +6,13 @@
  * - `kept`: on this computer's disk until it is sent, cleared or cancelled; it survives a restart.
  * - `open`: for as long as its form is open, whatever changes meanwhile, and after a no. Not kept further YET: their number may
  *   only go down.
+ * - `due`: must be kept on disk and is not yet: until then it lives as long as its window. The first ones the keeper takes.
  * - `file`: the text of a file or a flow, which its own editor holds as unsaved.
  * - `address`: where a page is; what is typed stays while the field has the cursor.
  * - `search`: a search or a filter. Not kept.
  * - `secret`: a password, a code, a pass or a key. Never kept, in memory or on disk.
  */
-export type TypedText = 'kept' | 'open' | 'file' | 'address' | 'search' | 'secret';
+export type TypedText = 'kept' | 'open' | 'due' | 'file' | 'address' | 'search' | 'secret';
 
 export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedText>>>> = {
     'components/AccountsSettings.tsx': { '`New name for ${account.label}`': 'open' },
@@ -30,6 +31,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/ChipsRow.tsx': { 'data-find': 'search' },
     'components/ClaudeSignIn.tsx': { '`Sign-in code for ${signIn.label}`': 'secret' },
     'components/CommandWindow.tsx': { 'Search prompts, actions, workspaces, agents…  (p> a> w> @>)': 'search' },
+    'components/ComplianceTables.tsx': { '`Who has it in hand: ${title}`': 'due', 'The customer\'s questions, one on a line': 'due', '`What you say to question ${i + 1}`': 'due' },
     'components/ConnectMenu.tsx': { 'Share link': 'secret' },
     'components/CouncilMembers.tsx': { '`weight-${c.members.indexOf(m)}`': 'open' },
     'components/CouncilSettings.tsx': { 'council-weight': 'open', '`workflow-${name}`': 'open', 'workflow-kind': 'open' },

@@ -26,6 +26,13 @@ describe('the whole renderer', () => {
     it('the ones kept only while their form is open go down, never up', () => {
         expect(Object.values(TYPED_TEXT).flatMap((fields) => Object.values(fields)).filter((k) => k === 'open')).toHaveLength(OPEN);
     });
+    it('the ones that must be kept on disk and are not yet are these, and no more', () => {
+        expect(Object.entries(TYPED_TEXT).flatMap(([file, fields]) => Object.entries(fields).filter(([, kind]) => kind === 'due').map(([id]) => `${file} ${id}`))).toEqual([
+            'components/ComplianceTables.tsx `Who has it in hand: ${title}`',
+            "components/ComplianceTables.tsx The customer's questions, one on a line",
+            'components/ComplianceTables.tsx `What you say to question ${i + 1}`',
+        ]);
+    });
     it('a password and a code are secrets', () => {
         const secret = found.filter((f) => f.type === 'password' || /^(?:pin|code|password)$/.test(f.id));
         expect(secret.length).toBeGreaterThan(3);
