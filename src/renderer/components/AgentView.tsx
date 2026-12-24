@@ -651,6 +651,8 @@ function AgentViewBody({
      */
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
+            // Esc that closed a menu, a dialog or a part over the page did what it was pressed for (Tynn #1306).
+            if (e.key === 'Escape' && e.defaultPrevented) return;
             const target = e.target instanceof HTMLElement ? e.target : null;
             const typing = isTypingTarget(target);
             const action = agentViewAction({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, typing });

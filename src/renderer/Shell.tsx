@@ -16,12 +16,14 @@ import { deviceExpiryAlert } from '../core/device-expiry.js';
 import { PairPrompt } from './components/PairPrompt.js';
 import type { MailSignal } from '../core/mail-signals.js';
 import { chatDockDrawnWidth, readChatDockWidth } from '../core/chat-width.js';
+import { CHAT_FOLDED, chatKeep, RAIL_FOLDED, RAIL_WIDTH } from '../core/narrow-window.js';
+import { useNarrowParts } from './use-narrow-parts.js';
 import { useViewportWidth } from './use-viewport-width.js';
 import { formatLanes, parseLanes } from '../core/lanes.js';
 import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
 import { folderName } from '../core/workspace-name.js';
-import { Button, Icon } from '@particle-academy/react-fancy';
+import { Button, Icon, useEscapeKey } from '@particle-academy/react-fancy';
 import { type DockPanel, type DockNotice, type PinnedPanel } from '../core/dock.js';
 import { chatScope, followChat } from '../core/chat-scope.js';
 import { composerMeter } from '../core/composer.js';
@@ -40,11 +42,12 @@ import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view
 import { AgentView, type AgentOpsProps } from './components/AgentView.js';
 import type { ProviderProgramChosen } from './components/ProviderProgramChoice.js';
 import { ChatFlyout, type ChatThread } from './components/ChatFlyout.js';
+import { ChatStrip } from './components/ChatStrip.js';
 import { useNow } from './use-now.js';
 import { Dashboard } from './components/Dashboard.js';
 import { DeckRow } from './components/DeckRow.js';
 import { Onboarding } from './components/Onboarding.js';
-import { Sidebar } from './components/Sidebar.js';
+import { readRailCollapsed, Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
@@ -540,6 +543,7 @@ function ShellBody({
     onChatWindowLines,
     onChatRetryEarlier,
     openedThreads,
+    chatAsked,
     chatSession = null, chatRefusal = null,
     onNavigate,
     councils,
@@ -643,7 +647,7 @@ function ShellBody({
     const hiddenWorkspaces = new Set([...(snapshot.hibernatedWorkspaces ?? []).map((w) => w.id), ...(snapshot.workspaces ?? []).filter((w) => w.asleep).map((w) => w.id)]);
     const agentDetail = suppliedAgentDetail?.agent.workspaceId && hiddenWorkspaces.has(suppliedAgentDetail.agent.workspaceId) ? null : suppliedAgentDetail;
     // Without the window's pick (a test, a remote window) a Dashboard row opens the agent's page, as before.
-    const onChatAgent = onChatAgentProp ?? onOpenAgent;
+    const pickChat = onChatAgentProp ?? onOpenAgent;
     // What a card is about: a council's opens in the councils (Tynn #867), any other its agent's chat.
     const openItem = (item: DeckItem): void => { if (isCouncilRoute(item.link)) onNavigate(item.link); else if (item.agentId) onChatAgent(item.agentId); };
     // A workspace window shows its workspace's page or one of its agents' and nothing else (Tynn #690): any other route —
@@ -652,6 +656,23 @@ function ShellBody({
     // It may only look (Tynn #1265): `lookingProps` has left out most of what writes; what is left is decided below.
     const readOnly = look !== null;
     const lookWords = useOnlyLook();
+    /*
+     * A NARROW WINDOW (Tynn #1306): the sidebar and the chat fold so the page keeps room, and open over it one at a time. The chat
+     * says at that moment whether the person is in it. Fancy's own Esc layers: a menu or dialog opened since takes Esc first.
+     */
+    const chatInUse = useRef<() => boolean>(() => false);
+    const takeInUse = useCallback((read: () => boolean): void => { chatInUse.current = read; }, []);
+    const narrow = useNarrowParts(scoped === null, () => chatInUse.current());
+    const { over } = narrow.parts, openFolded = narrow.open, closeFolded = narrow.close;
+    useEscapeKey(closeFolded, over !== null);
+    /** A person's pick of a chat, from anywhere: folded away, it opens. */
+    const onChatAgent = (agentId: string): void => { pickChat(agentId); openFolded('chat'); };
+    const askedBefore = useRef(chatAsked);
+    useEffect(() => {
+        if (askedBefore.current === chatAsked) return;
+        askedBefore.current = chatAsked;
+        openFolded('chat');
+    }, [chatAsked, openFolded]);
     /*
      * GENIE'S NOTICES AS TOASTS (Tynn #1068): Genie's own items, and anything with no agent row on the Dashboard to sit on, in
      * the same column. The board's agents: the roster's, less the hibernated or sleeping workspaces' (the Dashboard draws none
@@ -671,7 +692,9 @@ function ShellBody({
     // page says so itself (on-page.ts), and no stack below is given it.
     const councilWaiting = parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS;
     const { onPage, tell } = useDrawnOnPage();
-    const cardItems = useMemo(() => (onPage.size === 0 ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id))), [snapshot.deckItems, onPage]);
+    // A chat open over the page has its agent's approval in it, so no card lies behind it for the same one (Tynn #1306).
+    const inOpenChat = over === 'chat' && chatThread ? `approval:${chatThread.agentId}` : null;
+    const cardItems = useMemo(() => (onPage.size === 0 && inOpenChat === null ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id) && i.id !== inOpenChat)), [snapshot.deckItems, onPage, inOpenChat]);
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !onPage.has(t.deckId));
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
@@ -811,6 +834,7 @@ function ShellBody({
     const insertInto = (agentId: string, insert: (seq: number) => ChatInsert): void => {
         insertSeq.current += 1;
         setChatInsert(insert(insertSeq.current));
+        openFolded('chat');
         if (chatThread?.agentId !== agentId && !(parsed.surface === 'agent' && parsed.agentId === agentId)) onNavigate(`genie://agent/${encodeURIComponent(agentId)}`);
     };
     const discussStep = (agentId: string, step: string): void => insertInto(agentId, (seq) => planStepInsert(agentId, step, seq));
@@ -846,7 +870,10 @@ function ShellBody({
     // never written back (Tynn #787: the dock opened at 520 in a 1024 px window and squeezed the view under its 560 px).
     const [chatDockWidth, setChatDockWidth] = useState(() => readChatDockWidth(typeof window === 'undefined' ? null : (() => { try { return window.localStorage; } catch { return null; } })()));
     const viewportWidth = useViewportWidth();
-    const chatDockDrawn = chatDockDrawnWidth(chatDockWidth, viewportWidth);
+    const [railCollapsed, setRailCollapsed] = useState(() => readRailCollapsed(typeof window === 'undefined' ? null : (() => { try { return window.localStorage; } catch { return null; } })()));
+    const chatKeeps = chatKeep(scoped !== null ? 0 : railCollapsed || narrow.parts.sidebarFolded ? RAIL_FOLDED : RAIL_WIDTH);
+    const chatDockDrawn = chatDockDrawnWidth(chatDockWidth, viewportWidth, chatKeeps);
+    const chatPlace = !narrow.parts.chatFolded ? 'docked' : over === 'chat' ? 'over' : 'folded';
 
     /**
      * The approval the FLYOUT may answer — only when this chat is the composer for the agent
@@ -1044,6 +1071,8 @@ function ShellBody({
                     // Genie 1's row: the pulse from the agents' sessions, and the process / site indicators from Hosting.
                     workspaces={[...railWorkspaces(snapshot.workspaces ?? [], snapshot.agents, { processes: features.hosting?.processes ?? [], sites: features.hosting?.sites ?? [] }), ...(snapshot.hibernatedWorkspaces ?? []).map((workspace) => ({ ...workspace, count: null, alert: null }))]}
                     onWakeWorkspace={onWakeWorkspace}
+                    narrow={narrow.parts.sidebarFolded ? { over: over === 'sidebar', onOver: (open) => { if (open) openFolded('sidebar'); else closeFolded(); } } : undefined}
+                    onCollapse={setRailCollapsed}
                     onOpenProcesses={(workspaceId) => setRuntimeModal({ kind: 'processes', workspaceId })}
                     onOpenSites={(workspaceId) => setRuntimeModal({ kind: 'sites', workspaceId })}
                     // On an agent's page its workspace stays the highlighted row (Tynn #805).
@@ -1052,7 +1081,8 @@ function ShellBody({
                     pulsing={pulsingWorkspaces}
                     // The mail is read through the host's own action, which a window that may only look is refused (Tynn #1265).
                     available={readOnly ? railSurfacesFor(servable).filter((s) => s !== 'mail') : railSurfacesFor(servable)}
-                    onNavigate={onNavigate}
+                    // Open over the page, it has done its work once a page is picked in it.
+                    onNavigate={(to) => { if (over === 'sidebar') closeFolded(); onNavigate(to); }}
                     // Add a workspace from the rail, any time (Tynn #283): the same flow as the Dashboard's.
                     onAddWorkspace={onAddWorkspace}
                     onOpenBrowser={onOpenBrowser}
@@ -1074,6 +1104,8 @@ function ShellBody({
                     unreadMail={features.mail?.unread ?? null}
                 />
                 </ErrorBoundary>
+                {/* A press beside the open sidebar closes it, over a hosted site too: a press inside one never reaches this window. */}
+                {over === 'sidebar' ? <div data-narrow-cover="" aria-hidden="true" onClick={closeFolded} className="absolute inset-y-0 left-12 z-20" style={{ right: narrow.parts.chatFolded ? CHAT_FOLDED : chatDockDrawn }} /> : null}
                 {/* "Pair this device?" — on every page, never focused (q_8c07b142). A remote window's snapshot carries none. */}
                 <ErrorBoundary surface="Pair prompt">
                 <PairPrompt
@@ -1514,8 +1546,20 @@ function ShellBody({
                     </ErrorBoundary>
                 ) : null}
 
-                {/* THE CHAT, always: a column of this row, after the page — never over it, never closed. */}
-                <div data-dock-frame="chat" className="flex min-h-0 shrink-0" style={{ width: chatDockDrawn }}>
+                {/* THE CHAT, always: a column of this row, after the page. In a narrow window the column is a strip that says what
+                    waits in it, and the chat, still the same one, opens over the page (Tynn #1306). */}
+                <div data-dock-frame="chat" className="flex min-h-0 shrink-0" style={{ width: chatPlace === 'docked' ? chatDockDrawn : CHAT_FOLDED }}>
+                    {chatPlace === 'docked' ? null : (
+                        <ChatStrip
+                            name={chatThread?.name ?? 'genie'}
+                            approvals={chatApproval && !readOnly ? 1 : 0}
+                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || chatSession?.designLogin || (chatSession?.signedOut && !chatSession.failure?.start))}
+                            unread={chatThread?.unread ?? 0}
+                            working={chatSession?.running === true && chatSession.turnState === 'working'}
+                            hidden={chatPlace === 'over'}
+                            onOpen={() => openFolded('chat')}
+                        />
+                    )}
                     <ErrorBoundary surface="Chat" resetKeys={[chatThread?.agentId ?? null]}>
                     <ChatFlyout
                         // Mid-turn: a message typed now waits out the undo window first (Tynn #745).
@@ -1533,6 +1577,10 @@ function ShellBody({
                         onRetryEarlier={onChatRetryEarlier}
                         readProblem={chatProblem}
                         dockWidth={chatDockDrawn}
+                        dockKeep={chatKeeps}
+                        place={chatPlace}
+                        onInUse={takeInUse}
+                        onClose={chatPlace === 'over' ? closeFolded : undefined}
                         onDockWidth={setChatDockWidth}
                         contextUsage={chatThread ? composerMeter(chatSession) : null}
                         approval={readOnly ? null : chatApproval}

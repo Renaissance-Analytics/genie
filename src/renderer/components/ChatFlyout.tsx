@@ -18,6 +18,7 @@ import { toPromptCmds, type ProviderCommand } from '../../core/provider-commands
 import { chatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
 import { ChatProse } from './ChatProse.js';
 import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
+import { isTypingTarget } from '../../core/keys.js';
 import { atThreadEnd, chatDockDrawnWidth, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
 import { useViewportWidth } from '../use-viewport-width.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
@@ -369,6 +370,15 @@ export interface ChatFlyoutProps {
     widthStorage?: Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
     /** The width the dock gives the chat (the content row reserves the same; Tynn #798). Absent = the remembered width. */
     dockWidth?: number | undefined;
+    /** What the view beside it keeps when its edge is dragged (core/narrow-window.ts `chatKeep`). */
+    dockKeep?: number | undefined;
+    /**
+     * WHERE IT IS (Tynn #1306): beside the page; `folded` in a narrow window, still mounted and not seen; or `over` the page. The
+     * chat is the same one in all three, so its words, its caret and where it is scrolled to are too.
+     */
+    place?: 'docked' | 'folded' | 'over' | undefined;
+    /** Takes the way to ask whether the person is in this chat: typing in it, or with something in it not sent yet. */
+    onInUse?: ((read: () => boolean) => void) | undefined;
     /** The edge was dragged — the new width, live, so the reserve follows; the panel remembers it at the drag's end. */
     onDockWidth?: ((width: number) => void) | undefined;
     /**
@@ -468,6 +478,7 @@ function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
     onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    dockKeep, place = 'docked', onInUse,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
     const keeper = drafts === 'loading' ? undefined : drafts;
@@ -506,7 +517,7 @@ function ChatFlyoutBody({
         const startX = e.clientX;
         const from = width;
         let last = from;
-        const onMove = (ev: PointerEvent) => { const next = clampChatDockWidth(from + (startX - ev.clientX), window.innerWidth); if (next === last) return; last = next; setWidth(last); };
+        const onMove = (ev: PointerEvent) => { const next = clampChatDockWidth(from + (startX - ev.clientX), window.innerWidth, dockKeep); if (next === last) return; last = next; setWidth(last); };
         const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
@@ -521,7 +532,7 @@ function ChatFlyoutBody({
         const step = e.key === 'ArrowLeft' ? 16 : e.key === 'ArrowRight' ? -16 : 0;
         if (step === 0) return;
         e.preventDefault();
-        const next = clampChatDockWidth(width + step, window.innerWidth);
+        const next = clampChatDockWidth(width + step, window.innerWidth, dockKeep);
         // A press that cannot move the clamped edge is not a new width: the saved one stays (Tynn #787).
         if (next === width) return;
         setWidth(next);
@@ -730,6 +741,15 @@ function ChatFlyoutBody({
         const next = heldSend === 'held' && !agentRunning ? 'down' : heldSend === 'down' && agentRunning ? 'started' : null;
         if (activeChat !== null && next !== null) setHeldSends((h) => ({ ...h, [activeChat]: next }));
     }, [activeChat, heldSend, agentRunning]);
+    const aside = useRef<HTMLElement | null>(null);
+    const inUse = useRef<() => boolean>(() => false);
+    inUse.current = () => {
+        const at = document.activeElement;
+        if (at !== null && aside.current?.contains(at) === true && isTypingTarget(at as never)) return true;
+        const draft = activeChat === null ? undefined : composerRefs.current.get(activeChat)?.getDraft();
+        return draft !== undefined && (draft.text.trim() !== '' || draft.pills.length > 0 || draft.attachments.length > 0);
+    };
+    useEffect(() => { onInUse?.(() => inUse.current()); }, [onInUse]);
     const applied = useRef<number | null>(null);
     useEffect(() => {
         if (!insert || drafts === 'loading' || applied.current === insert.seq) return;
@@ -741,7 +761,9 @@ function ChatFlyoutBody({
 
     return (
         <aside
+            ref={aside}
             data-chat="pinned"
+            data-chat-place={place}
             // Whether the subject's own conversation is loaded — the smoke reads it on a page reached without `chat=`.
             data-chat-loaded={thread?.loaded ? 'true' : 'false'}
             // Whose chat this is — the smoke reads it after a Dashboard row click (genie#1209).
@@ -753,7 +775,8 @@ function ChatFlyoutBody({
             // is left alone, and Esc keeps its meaning (the Agent view's blur / Inspector / Dashboard).
             onKeyDown={(e) => { unsendOnEscape(e, grace, activeChat, (h) => putBack(h, true)); }}
             style={{ width }}
-            className="relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]"
+            // Folded it is not seen but keeps its size, so nothing in it is laid out or scrolled anew when it opens.
+            className={`${place === 'docked' ? 'relative' : place === 'over' ? 'absolute inset-y-0 right-0 z-40 shadow-2xl' : 'invisible absolute inset-y-0 right-0'} flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]`}
         >
             {/* The left edge (Tynn #798): drag it, or arrow it, to size the dock — remembered. */}
             <div
@@ -803,6 +826,7 @@ function ChatFlyoutBody({
                     <Button size="xs" labelClassName="contents"
                         type="button"
                         aria-label="Close chat"
+                        title="Close chat"
                         onClick={onClose}
                         className="flex size-5 shrink-0 items-center justify-center rounded text-[var(--fg-4)] hover:bg-[var(--bg-2)]"
                     >
@@ -1054,11 +1078,11 @@ function ChatFlyoutBody({
              * marker everywhere else.
              */}
             {approval && approvalInToast ? (
-                <div className="shrink-0 border-t border-[var(--border-1)]">
+                <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
                     <ApprovalMarker where="the toast at the bottom left" />
                 </div>
             ) : approval ? (
-                <div className="shrink-0 border-t border-[var(--border-1)]">
+                <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
                     <ApprovalCard
                         approval={approval}
                         answering={answeringApproval ?? null}
