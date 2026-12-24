@@ -278,6 +278,11 @@ describe('an unused key in Tynn after a lost answer: that one, or one another co
         expect(keys.keyState(atlas.id)).toBe('unused-key');
         expect(t.state.revoked).toEqual([]);
         expect(t.state.minted).toBe(2);
+        // A plain click again, now that the page has spoken of that key: another window may still show the plain button.
+        expect(await keys.renew(atlas)).toMatchObject({ ok: false });
+        expect(keys.keyState(atlas.id)).toBe('unused-key');
+        expect(t.state.revoked).toEqual([]);
+        expect(t.state.minted).toBe(2);
     });
 
     it('its button revokes that one key and makes one new one; every other key stays', async () => {
