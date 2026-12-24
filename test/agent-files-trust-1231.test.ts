@@ -73,6 +73,25 @@ describe('written by itself, without a restart', () => {
         expect(p.held()).toBeNull();
     });
 
+    it('trusted while one part was still being asked for: that part is written then, the held one after it, and neither twice', async () => {
+        const t = trustRig({ command: true });
+        await t.read();
+        // The second part's question is still open when the person says yes.
+        let answer = () => {};
+        const trusted = new Promise<void>((r) => { answer = r; });
+        let asked = 0;
+        const p = pass({ ...t.trust, mayWriteInto: async (folder) => { if (++asked === 2) await trusted; return t.trust.mayWriteInto(folder); } });
+        p.begin();
+        await soon(() => { expect(p.held()).toBe('untrusted'); });
+        await t.trust.trust('acme');
+        answer();
+        await soon(() => { expect(p.all()).toContain('docs'); });
+        // Longer than a write is given to finish (20 settle times).
+        await sleep(1_200);
+        expect(p.all()).toEqual(['config', 'docs']);
+        expect(p.held()).toBeNull();
+    });
+
     it('a trust that could not be read at the start: said, and written once it is read', async () => {
         const t = trustRig();
         t.state.failuresLeft = 8;
