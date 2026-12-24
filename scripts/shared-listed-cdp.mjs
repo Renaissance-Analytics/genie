@@ -91,7 +91,10 @@ async function visit(g) {
     await p.size(1440, 900);
     return { p, id: target.id };
 }
-/** Windows PowerShell: the topmost Genie window goes behind every other window, as Alt+Esc does it. Says its place and size. */
+/**
+ * Windows PowerShell: the topmost Genie window goes behind every other window, and aside. Both: a page is told that it is seen
+ * when a window has moved, not when only the order has changed.
+ */
 const TOP_TO_BACK = `
 Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
@@ -103,7 +106,7 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 $h = [IntPtr]::Zero
 do { $h = [W.U]::FindWindowEx([IntPtr]::Zero, $h, 'Chrome_WidgetWin_1', [NullString]::Value) }
 while ($h -ne [IntPtr]::Zero -and (-not [W.U]::IsWindowVisible($h) -or [W.U]::IsIconic($h) -or [W.U]::GetWindowTextLength($h) -eq 0))
-if ($h -eq [IntPtr]::Zero) { 'no window' } else { "window $h to the back: " + [W.U]::SetWindowPos($h, [IntPtr]1, 0, 0, 0, 0, 0x13) }
+if ($h -eq [IntPtr]::Zero) { 'no window' } else { "window $h to the back: " + [W.U]::SetWindowPos($h, [IntPtr]1, 260, 180, 0, 0, 0x11) }
 `;
 /**
  * Windows gives a page that another window covers wholly no presses at all (scripts/remembered-address-cdp.mjs). A small screen is
