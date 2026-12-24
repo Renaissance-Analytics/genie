@@ -1,5 +1,6 @@
 import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { addIgnoreLines, type IgnoreLines } from './gitignore-file.js';
+import { saidInWords } from './persons-file.js';
 
 /** What is at a path, read without following a link. */
 export type PathKind = 'missing' | 'dir' | 'file' | 'link' | 'other';
@@ -45,7 +46,7 @@ export async function ensureEnvelopeDirty(input: { workspacePath: string; fs: Di
 /** Node's fs for ensureEnvelopeDirty; every write is reported to `touched`. */
 export function nodeDirtyFs(touched: (path: string) => void = () => {}): DirtyFs {
     return {
-        kind: async (p) => {
+        kind: (p) => saidInWords('read', p, async () => {
             try {
                 const s = await lstat(p);
                 return s.isSymbolicLink() ? 'link' : s.isDirectory() ? 'dir' : s.isFile() ? 'file' : 'other';
@@ -54,9 +55,9 @@ export function nodeDirtyFs(touched: (path: string) => void = () => {}): DirtyFs
                 if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
                 throw error;
             }
-        },
+        }),
         ignore: async (root, p, lines) => { if (await addIgnoreLines(root, p, lines)) touched(p); },
-        write: async (p, text) => { await writeFile(p, text, 'utf8'); touched(p); },
-        mkdir: async (p) => { await mkdir(p); touched(p); },
+        write: async (p, text) => { await saidInWords('written', p, () => writeFile(p, text, 'utf8')); touched(p); },
+        mkdir: async (p) => { await saidInWords('written', p, () => mkdir(p)); touched(p); },
     };
 }

@@ -68,6 +68,14 @@ export function couldNotBe(done: 'read' | 'written', path: string, error: unknow
     return whyNot(done, error);
 }
 
+/** A file of Genie's own, read or written as `run` does it: an error of the system's is thrown as its name and why, the code in the log. */
+export async function saidInWords<T>(done: 'read' | 'written', path: string, run: () => Promise<T>, words = (why: string): Error => new Error(`${basename(path)} ${why}.`)): Promise<T> {
+    try { const got = await run(); logged.delete(path); return got; } catch (error) {
+        if (typeof (error as NodeJS.ErrnoException | null)?.code !== 'string') throw error;
+        throw words(couldNotBe(done, path, error));
+    }
+}
+
 /** Its bytes; null: there is none. Thrown (LeftAlone) when it cannot be read. */
 export async function bytesOf(path: string): Promise<Buffer | null> {
     for (let attempt = 0; ; attempt += 1) {
