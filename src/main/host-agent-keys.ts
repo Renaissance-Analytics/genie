@@ -24,11 +24,16 @@ export interface HostAgentKeysOptions {
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
 }
+/** A click does not wait longer than this for Tynn: the TUI opens without the key then, and the name denied. */
+const TAKE_OVER_KEY_MS = 20_000;
+
 export interface HostAgentKeysResult {
     readonly servers: readonly McpServer[];
     readonly note: string | null;
 }
 export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSignal) => Promise<HostAgentKeysResult>) & {
+    /** The agent's own Tynn server for a Take Over (Tynn #1230), or `null`. What its session goes by, its note and its restarts, is left alone. */
+    takeOver(agent: AgentRecord): Promise<McpServer | null>;
     recovery(options?: { readonly secretsMoved?: boolean }): Promise<string[]>;
     waiting(): boolean;
     /** The keys the keychain lost: their ids on record, and forgetting them so each agent's next start mints one (P7.3). */
@@ -54,5 +59,6 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         options.onPrepared?.();
         return { servers, note: prep.note(agent.id) };
     };
-    return Object.assign(read, { recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push });
+    const takeOver = async (agent: AgentRecord): Promise<McpServer | null> => (await prep.prepare(agent, AbortSignal.timeout(TAKE_OVER_KEY_MS), false))[0] ?? null;
+    return Object.assign(read, { takeOver, recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push });
 }

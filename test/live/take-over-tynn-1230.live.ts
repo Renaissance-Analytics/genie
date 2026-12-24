@@ -5,19 +5,23 @@
  *   node + tsx: take-over-tynn-1230.live.ts <folder with the claude command> <out dir>
  *
  * The workspace's `.mcp.json` holds an old `tynn` entry with a shared key. Each row opens the CLI as Take Over does (Genie's own
- * terminal host, `claude --settings <file>`), sends one prompt, opens /mcp, and says which server was asked and with whose key. The
+ * terminal host, the command take-over-launch.ts makes), sends one prompt, opens /mcp, and says which server was asked and with whose key. The
  * agent's key goes the way a session's goes: in a file of Genie's own, private, named by `--mcp-config`. It is looked for in the
  * terminal's text, every command line, the workspace, and what the CLI left in its own folder; the file is removed while the CLI
  * runs, and a tool is called after that. The control shows the shared key IS used by a Take Over with neither.
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { configureInProcessBackend, inProcessBackend, resolveDefaultShell } from '@particle-academy/fancy-term-host';
+import { configureInProcessBackend, inProcessBackend, parseCommandLine, resolveDefaultShell } from '@particle-academy/fancy-term-host';
 import { fancyTermPort } from '../../src/main/fancy-term-port.js';
+import { agentRecord, mintAgentId } from '../../src/core/identity.js';
+import { restrictPrivateDirectories, sharedWindowsHelper } from '../../src/main/private-credentials.js';
+import { providerBinary, realProgramPorts } from '../../src/main/session-host.js';
+import { takeOverLaunch } from '../../src/main/take-over-launch.js';
 import { TerminalHost } from '../../src/main/terminal-host.js';
 
 const [binDir, outGiven] = process.argv.slice(2) as [string, string];
@@ -97,8 +101,8 @@ function holding(folder: string, text: string): string[] {
 
 const wrong: string[] = [];
 let n = 0;
-async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { readonly own: boolean; readonly shared: boolean }): Promise<void> {
-    const dir = join(root, `row-${++n}`), ws = join(dir, 'ws'), home = join(dir, 'cli home'), genie = join(dir, 'a folder of genie');
+async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { readonly own: boolean; readonly shared: boolean }, name = 'person'): Promise<void> {
+    const dir = join(root, `row-${++n}`), ws = join(dir, 'ws'), home = join(dir, 'cli home'), genie = join(dir, name, 'a folder of genie');
     for (const folder of [ws, home, genie]) mkdirSync(folder, { recursive: true });
     execFileSync('git', ['init', '-q'], { cwd: ws, stdio: 'ignore' });
     const old = JSON.stringify({ mcpServers: { tynn: { type: 'http', url: `${base}/ws/tynn`, headers: { Authorization: `Bearer ${SHARED}` } } } });
@@ -106,16 +110,20 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     const trusted = { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true };
     writeFileSync(join(home, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', projects: { [ws.replaceAll('\\', '/')]: trusted, [ws]: trusted } }));
     writeFileSync(join(home, 'settings.json'), JSON.stringify({ enableAllProjectMcpServers: true, permissions: { allow: ['mcp__tynn'] } }));
-    const settingsFile = join(genie, 'settings.json'), mcpFile = join(genie, 'mcp.json');
-    writeFileSync(settingsFile, JSON.stringify({ attribution: { commit: '', pr: '' }, ...(how === 'denied' ? { deniedMcpServers: [{ serverName: 'tynn' }] } : {}) }));
-    if (how === 'handed') { writeFileSync(mcpFile, JSON.stringify({ mcpServers: { tynn: { type: 'http', url: `${base}/own/tynn`, headers: { Authorization: `Bearer ${OWN}` } } } }), { mode: 0o600 }); chmodSync(mcpFile, 0o600); }
+    const launch = how === 'neither' ? { ok: true as const, command: 'claude', ended: () => {} } : await takeOverLaunch(agentRecord({ id: mintAgentId(), workspaceId: 'probe', provider: 'claude', name: 'probe' }), {
+        configured: providerBinary, lookup: realProgramPorts(process.env), places: [genie], restrict: (folder) => restrictPrivateDirectories([folder]), log: say,
+        tynn: async () => (how === 'handed' ? { type: 'http', name: 'tynn', url: `${base}/own/tynn`, headers: [{ name: 'Authorization', value: `Bearer ${OWN}` }] } : null),
+    });
+    if (!launch.ok) { say(`ROW ${label}\n    NOT OPENED: ${launch.reason}`); wrong.push(label); return; }
+    const words = parseCommandLine(launch.command), at = words.args.indexOf('--mcp-config'), mcpFile = at < 0 ? null : words.args[at + 1]!;
+    say(`    STARTS ${[words.command, ...words.args].join(' | ')}`);
     asked.length = 0; prompts = 0; callTool = false;
     let text = '', exited = false, id = '';
     const offData = terminals.onData((t, data) => { if (id === '' || t === id) text += data; });
     const offExit = terminals.onExit((t) => { if (t === id) exited = true; });
     id = terminals.open({
         workspaceId: 'probe', cwd: ws, personal: true, limited: false, cols: 140, rows: 45,
-        command: `claude${how === 'neither' ? '' : ` --settings "${settingsFile}"`}${how === 'handed' ? ` --mcp-config "${mcpFile}"` : ''}`,
+        command: launch.command,
         env: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: 'probe-not-a-key', CLAUDE_CONFIG_DIR: home, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' },
     } as Parameters<TerminalHost['open']>[0]).id;
     const until = async (done: () => boolean, ms: number): Promise<boolean> => { for (const end = Date.now() + ms; Date.now() < end && !exited;) { if (done()) return true; await sleep(100); } return done(); };
@@ -124,7 +132,7 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     const answered = await until(() => prompts > 0, 60_000);
     const lines = commandLines();
     // The key's file goes while the CLI runs; a tool is asked for after that.
-    rmSync(mcpFile, { force: true });
+    if (mcpFile !== null) rmSync(mcpFile, { force: true });
     asked.push({ path: '(the file is gone)', key: '', method: '' });
     if (how !== 'denied') { callTool = true; await sleep(2000); terminals.write(id, 'Use the probe tool.'); await sleep(500); terminals.write(id, '\r'); await until(() => asked.some((a) => a.method === 'tools/call'), 45_000); }
     await sleep(2000); terminals.write(id, '/mcp'); await sleep(1500); terminals.write(id, '\r'); await sleep(3000);
@@ -136,6 +144,8 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     const ended = await until(() => exited, 15_000);
     if (!exited) terminals.close(id);
     offData(); offExit(); await sleep(1000);
+    launch.ended();
+    const left = readdirSync(genie);
     const gone = asked.findIndex((a) => a.path === '(the file is gone)');
     const used = [...new Set(asked.filter((a) => a.key !== '').map((a) => `${a.path}[${a.key}]`))].sort();
     const late = asked.slice(gone + 1).filter((a) => a.method === 'tools/call').map((a) => `${a.path}[${a.key}]`);
@@ -146,18 +156,21 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     ];
     // The gauge: the command lines read hold this start's own settings file, so a key in one would be seen.
     const seesOwnLine = lines.includes('a folder of genie');
-    say(`ROW ${label}\n    ANSWERED=${answered ? 'yes' : 'NO'} | asked ${used.join(', ') || 'none'} | a tool after its file was gone ${late.join(', ') || 'none'} | the key is in ${leaks.join('; ') || 'nothing looked at'} | .mcp.json ${readFileSync(join(ws, '.mcp.json'), 'utf8') === old ? 'as it was' : 'CHANGED'} | ended by /exit ${ended}`);
+    say(`ROW ${label}\n    ANSWERED=${answered ? 'yes' : 'NO'} | asked ${used.join(', ') || 'none'} | a tool after its file was gone ${late.join(', ') || 'none'} | the key is in ${leaks.join('; ') || 'nothing looked at'} | LEFT BEHIND ${left.join(', ') || 'nothing'} | .mcp.json ${readFileSync(join(ws, '.mcp.json'), 'utf8') === old ? 'as it was' : 'CHANGED'} | ended by /exit ${ended}`);
     say(`    /mcp SHOWS ${mcpScreen.slice(0, 500) || 'nothing'}`);
     if (!answered) say(`    SCREEN ${shown.replace(/\s+/g, ' ').slice(-1200)}`);
     const own = used.some((u) => u === '/own/tynn[AGENT-KEY]'), shared = used.some((u) => u.includes('SHARED-KEY'));
-    if (!answered || own !== want.own || shared !== want.shared || leaks.length > 0 || (how !== 'neither' && !seesOwnLine) || (how === 'handed' && !late.includes('/own/tynn[AGENT-KEY]'))) wrong.push(label);
+    if (!answered || own !== want.own || shared !== want.shared || leaks.length > 0 || left.length > 0 || (how !== 'neither' && !seesOwnLine) || (how === 'handed' && !late.includes('/own/tynn[AGENT-KEY]'))) wrong.push(label);
 }
 
 await row('CONTROL: Take Over as it was, with neither', 'neither', { own: false, shared: true });
 await row('the agent’s own key handed over', 'handed', { own: true, shared: false });
 await row('no key: the name denied', 'denied', { own: false, shared: false });
+await row('the key, in a folder named R&D 100% (a ^ b)', 'handed', { own: true, shared: false }, 'R&D 100% (a ^ b)');
+await row('no key, in a folder named R&D 100% (a ^ b)', 'denied', { own: false, shared: false }, 'R&D 100% (a ^ b)');
 say(wrong.length === 0 ? 'ALL AS EXPECTED' : `NOT AS EXPECTED: ${wrong.join('; ')}`);
 say('MEASURED TO THE END');
+sharedWindowsHelper()?.stop();
 server.closeAllConnections(); server.close();
 rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 process.exit(wrong.length === 0 ? 0 : 1);

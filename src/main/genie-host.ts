@@ -125,7 +125,7 @@ import { restoreClone, watchNewWorkspaces, type CloneRestorePorts } from './work
 import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scratchArea } from './scratch-area.js';
-import { takeOverLaunch } from './take-over-launch.js';
+import { clearTakeOverLeftovers, takeOverLaunch } from './take-over-launch.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
@@ -973,6 +973,9 @@ async function main(): Promise<void> {
             return started;
         },
     };
+    /** Where a Take Over's private files go: Genie's own folder, and one outside the profile for a batch file that cannot be given a path with the person's name in it. */
+    const takeOverPlaces = [join(runtime, 'claude-launch'), process.platform === 'win32' ? process.env['ProgramData'] ?? 'C:/ProgramData' : process.env['XDG_RUNTIME_DIR'] ?? ''].filter((place) => place !== '');
+    clearTakeOverLeftovers(takeOverPlaces);
     const takeOverService = new TakeOverService({
         host: takeOverHost,
         find: (id) => hostRegistry.find(id),
@@ -980,8 +983,8 @@ async function main(): Promise<void> {
         launchFor: (record) => takeOverLaunch(record, {
             configured: providerBinary,
             lookup: realProgramPorts(process.env),
-            tynn: async () => null,
-            places: [join(runtime, 'claude-launch')],
+            tynn: (agent) => agentKeys.takeOver(agent),
+            places: takeOverPlaces,
             restrict: (folder) => restrictPrivateDirectories([folder]),
             log: (line) => lifecycleLog(line),
         }),
@@ -3866,6 +3869,7 @@ async function main(): Promise<void> {
             // ITS TERMINALS (§7.1: nothing Genie spawned outlives it; Tynn #953): this host holds them, so it ends them, never
             // a window asking for it first. An upgrade once jammed on 31 orphaned OpenConsole.exe processes.
             terminalHost.closeAll();
+            takeOverHost.shutDown();
             // A CLI being replaced is given its end (bounded, under the launcher's own stall bound); one that is still cut off is
             // checked and repaired at the next start (cli-update-marks.ts).
             if (START_PROVIDERS.some((p) => providerHold.words(p) !== null)) {

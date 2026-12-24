@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseCommandLine } from '@particle-academy/fancy-term-host';
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sharedProtocol } from '../src/core/genie-protocol.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { routerText } from '../src/main/agent-routers.js';
-import { CLAUDE_LAUNCH_SETTINGS, claudeLaunchSettingsFile } from '../src/main/claude-launch-settings.js';
+import { CLAUDE_LAUNCH_SETTINGS } from '../src/main/claude-launch-settings.js';
 import { configSyncTargets, writeAgentProtocol } from '../src/main/config-sync-targets.js';
 import { writeGenieInstructions } from '../src/main/genie-instructions.js';
 import { takeOverLaunch } from '../src/main/take-over-launch.js';
@@ -71,26 +71,6 @@ describe('the protocol says it', () => {
 describe('the settings Genie gives Claude Code at launch', () => {
     it('take away the commit and the pull request text, and say nothing else', () => {
         expect(CLAUDE_LAUNCH_SETTINGS).toEqual({ attribution: { commit: '', pr: '' } });
-    });
-
-    it('are a file of Genie’s own, written once: a file already right is left', () => {
-        const file = claudeLaunchSettingsFile(dir)!;
-        expect(file.startsWith(dir)).toBe(true);
-        expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(CLAUDE_LAUNCH_SETTINGS);
-        const before = statSync(file).mtimeMs;
-        expect(claudeLaunchSettingsFile(dir)).toBe(file);
-        expect(statSync(file).mtimeMs).toBe(before);
-        writeFileSync(file, '{}');
-        expect(claudeLaunchSettingsFile(dir)).toBe(file);
-        expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(CLAUDE_LAUNCH_SETTINGS);
-        expect(readdirSync(join(file, '..')), 'no temporary file is left').toHaveLength(1);
-    });
-
-    it('cannot be written: none, said in the log, and nothing throws', () => {
-        writeFileSync(join(dir, 'in-the-way'), '');
-        const said: string[] = [];
-        expect(claudeLaunchSettingsFile(join(dir, 'in-the-way'), (line) => said.push(line))).toBeNull();
-        expect(said).toHaveLength(1);
     });
 
     it('never reach a settings file of the workspace', async () => {

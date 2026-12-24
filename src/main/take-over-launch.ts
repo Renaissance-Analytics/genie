@@ -1,9 +1,20 @@
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
-import type { ProviderProgramPorts } from '../core/provider-program.js';
-import { claudeLaunchSettingsFile, withClaudeLaunchSettings } from './claude-launch-settings.js';
+import { unsafeBatchArgument } from '../core/program-lookup.js';
+import { terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import { CLAUDE_LAUNCH_SETTINGS } from './claude-launch-settings.js';
+import { pidAlive } from './engine-launch.js';
 
-/** WHAT A TAKE OVER RUNS (Tynn #1230): the provider's own CLI, and what Genie starts it with. `ended` when the TUI is over. */
+/**
+ * WHAT A TAKE OVER RUNS (Tynn #1230): the provider's own CLI, and what Genie starts it with. `ended` when the TUI is over.
+ *
+ * CLAUDE CODE GETS THE AGENT'S OWN TYNN, AS ITS SESSION DOES: Genie's whole `tynn` entry with the agent's key, which stands above
+ * any entry of that name in the workspace or the person's own settings; and with no key the name is denied, so none of those is
+ * used in its place. The key is in a file only this user may read, in a folder of this Take Over's own that goes with it. It is
+ * not in the command line, and not in the environment, which every command the TUI runs could print.
+ */
 export type TakeOverLaunch = { readonly ok: true; readonly command: string; ended(): void } | { readonly ok: false; readonly reason: string };
 
 export interface TakeOverLaunchPorts {
@@ -19,8 +30,65 @@ export interface TakeOverLaunchPorts {
     readonly log?: (line: string) => void;
 }
 
+const FOLDER = /^take-over-(\d+)-/;
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** One word of a terminal's command line (fancy-term-host `parseCommandLine`), or `null`: it cannot be written as one. */
+function commandWord(text: string): string | null {
+    if (text !== '' && !/\s/.test(text) && !text.startsWith('"')) return text;
+    return text.includes('"') ? null : `"${text}"`;
+}
+
 export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchPorts): Promise<TakeOverLaunch> {
-    const tui = ports.configured(record.provider) ?? record.provider;
-    const command = record.provider === 'claude' ? withClaudeLaunchSettings(tui, claudeLaunchSettingsFile(ports.places[0]!, ports.log)) : tui;
-    return { ok: true, command, ended: () => {} };
+    const program = terminalProgram(record.provider, ports.configured(record.provider), ports.lookup);
+    const started = program.words.map(commandWord);
+    if (started.includes(null)) return { ok: false, reason: `Take Over cannot start ${program.file}: its path has a space and a quotation mark. Nothing was opened.` };
+    if (record.provider !== 'claude') return { ok: true, command: started.join(' '), ended: () => {} };
+
+    let tynn: McpServer | null = null;
+    try { tynn = await ports.tynn(record); } catch (error) { ports.log?.(`take over: no Tynn key for ${record.name}: ${reasonOf(error)}`); }
+    const problems: string[] = [];
+    for (const place of ports.places) {
+        // Windows runs a batch file through cmd, which reads some characters of a path as part of a command: no quoting stops it.
+        if (commandWord(place) === null || unsafeBatchArgument(program.file, [place]) !== null) { problems.push(`${place} has a character that cannot be given to ${program.file}`); continue; }
+        try {
+            const files = await privateFiles(place, tynn, ports);
+            return { ok: true, command: [...started, ...files.args.map(commandWord)].join(' '), ended: files.remove };
+        } catch (error) { problems.push(`${place}: ${reasonOf(error)}`); }
+    }
+    return { ok: false, reason: `Take Over did not open: Genie found no folder for the private files Claude Code starts with. ${problems.join('; ')}.` };
+}
+
+/** The settings, and the key when there is one, in a new folder that is only this user's before anything is in it. */
+async function privateFiles(place: string, tynn: McpServer | null, ports: TakeOverLaunchPorts): Promise<{ readonly args: readonly string[]; remove(): void }> {
+    mkdirSync(place, { recursive: true });
+    const folder = mkdtempSync(join(place, `take-over-${process.pid}-`));
+    let there = true;
+    const remove = (): void => {
+        if (!there) return;
+        there = false;
+        try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch (error) { ports.log?.(`take over: ${folder} was not removed: ${reasonOf(error)}`); }
+    };
+    try {
+        await ports.restrict(folder);
+        const write = (name: string, value: object): string => { const file = join(folder, name); writeFileSync(file, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); return file; };
+        const server = tynn !== null && 'url' in tynn ? { type: tynn.type, url: tynn.url, headers: Object.fromEntries(tynn.headers.map((h) => [h.name, h.value])) } : null;
+        const args = ['--settings', write('settings.json', { ...CLAUDE_LAUNCH_SETTINGS, ...(server === null ? { deniedMcpServers: [{ serverName: 'tynn' }] } : {}) })];
+        // Last: it takes every word after it.
+        if (server !== null) args.push('--mcp-config', write('mcp.json', { mcpServers: { tynn: server } }));
+        return { args, remove };
+    } catch (error) { remove(); throw error; }
+}
+
+/** The folders of Take Overs whose Genie is gone. This process has opened none yet, so one with its own number is an older one's. */
+export function clearTakeOverLeftovers(places: readonly string[], running: (pid: number) => boolean = (pid) => pid !== process.pid && pidAlive(pid)): void {
+    for (const place of places) {
+        let names: string[] = [];
+        try { names = readdirSync(place); } catch { /* not made yet */ }
+        for (const name of names) {
+            const pid = FOLDER.exec(name)?.[1];
+            if (pid === undefined || running(Number(pid))) continue;
+            try { rmSync(join(place, name), { recursive: true, force: true }); } catch { /* another user's: not ours to remove */ }
+        }
+    }
 }

@@ -66,13 +66,18 @@ const projectText = async (workspacePath: string): Promise<string | null> => {
 export function agentTynnPrep(options: AgentTynnPrepOptions) {
     const tokens = tynnAgentTokens({ file: options.vaultFile, secrets: options.secrets, ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}) });
     const withConfig = options.withConfig ?? (<T>(_path: string, run: () => Promise<T>) => run());
-    const without = new Map<string, TynnFailure>();
-    /** The agents their provider's own file keeps Tynn's tools from, and what their chat says of it. */
-    const heldByFile = new Map<string, string>();
-    /** What each of them needs to ask again. */
-    const prepared = new Map<string, { agent: AgentRecord; path: string; text: string | null }>();
-    const unverified = new Map<string, { agent: AgentRecord; path: string; text: string | null }>();
-    const restart = new Set<string>();
+    /** What an agent's session goes by: its note, and whether a sign-in restarts it. */
+    const book = () => ({
+        without: new Map<string, TynnFailure>(),
+        /** The agents their provider's own file keeps Tynn's tools from, and what their chat says of it. */
+        heldByFile: new Map<string, string>(),
+        /** What each of them needs to ask again. */
+        prepared: new Map<string, { agent: AgentRecord; path: string; text: string | null }>(),
+        unverified: new Map<string, { agent: AgentRecord; path: string; text: string | null }>(),
+        restart: new Set<string>(),
+    });
+    const sessions = book();
+    const { without, heldByFile, prepared, unverified, restart } = sessions;
 
     const note = (agentId: string): string | null => {
         const held = heldByFile.get(agentId);
@@ -119,7 +124,9 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         return [...named];
     };
 
-    const prepare = async (agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
+    /** `forSession: false`: a Take Over's (Tynn #1230), beside the agent's session, whose own book it never touches. */
+    const prepare = async (agent: AgentRecord, signal: AbortSignal, forSession = true): Promise<readonly McpServer[]> => {
+        const { without, heldByFile, prepared, unverified, restart } = forSession ? sessions : book();
         const checkStop = () => { if (signal.aborted) throw new McpPreparationError('cancelled'); };
         checkStop();
         if (agent.workspaceId === OS_WORKSPACE) return [];

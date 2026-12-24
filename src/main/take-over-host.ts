@@ -63,6 +63,8 @@ interface Live {
     startedAt: number;
     lastOutputAt: number | null;
     bursts: Burst[];
+    /** What was made for this TUI goes with it (take-over-launch.ts). */
+    ended: () => void;
 }
 
 /** How many bursts to remember. A minute of bars needs twelve; this is ten minutes at 1 Hz. */
@@ -105,7 +107,7 @@ export class TakeOverHost {
         // The TUI ended. The take-over simply ends with it — no restart, no revive, no fault.
         this.#terminals.onExit((id) => {
             for (const [agentId, entry] of this.#live) {
-                if (entry.terminalId === id) { this.#live.delete(agentId); this.#changed(); }
+                if (entry.terminalId === id) { this.#live.delete(agentId); entry.ended(); this.#changed(); }
             }
         });
     }
@@ -122,9 +124,9 @@ export class TakeOverHost {
      * terminal over the link — no window here. `started` then says whether this click started the TUI (the remote window
      * may end it) or found one already open (not its to end).
      *
-     * `tui` is the whole command line (take-over-launch.ts).
+     * `tui` is the whole command line and `ended` what to do when it is over (take-over-launch.ts).
      */
-    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean } = {}): { ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string } {
+    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean; ended?: () => void } = {}): { ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string } {
         const window = options.window !== false;
         const existing = this.#live.get(record.id);
         if (existing) {
@@ -154,7 +156,7 @@ export class TakeOverHost {
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
         const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) });
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
-        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [] });
+        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], ended: options.ended ?? (() => {}) });
         this.#changed();
         if (!window) return { ok: true, terminalId: opened.id, started: true };
         this.#openWindow(`genie://takeover/${opened.id}`);
@@ -184,8 +186,14 @@ export class TakeOverHost {
             if (entry.terminalId !== terminalId) continue;
             this.#live.delete(agentId);
             this.#terminals.close(terminalId);
+            entry.ended();
             this.#changed();
         }
+    }
+
+    /** Genie is going, and its terminals with it: their ends may not be heard any more. */
+    shutDown(): void {
+        for (const entry of this.#live.values()) entry.ended();
     }
 
     /** How many TUIs run in this account's folder (Tynn #1183): the folder stays while there is one. */

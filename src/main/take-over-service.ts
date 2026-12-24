@@ -42,6 +42,8 @@ export interface TakeOverServicePorts {
 export class TakeOverService {
     readonly #ports: TakeOverServicePorts;
     readonly #push: Coalescer<'view'>;
+    /** The starts being prepared, by agent: a second click waits for the first and finds its TUI. */
+    readonly #starting = new Map<string, Promise<TakeOverStart>>();
 
     constructor(ports: TakeOverServicePorts) {
         this.#ports = ports;
@@ -51,6 +53,30 @@ export class TakeOverService {
 
     async start(agentId: unknown): Promise<TakeOverStart> {
         if (typeof agentId !== 'string') return { ok: false, reason: 'No agent named.' };
+        const going = this.#starting.get(agentId);
+        if (going) { const first = await going; return first.ok ? { ...first, started: false } : first; }
+        const start = this.#start(agentId);
+        this.#starting.set(agentId, start);
+        try { return await start; } finally { this.#starting.delete(agentId); }
+    }
+
+    async #start(agentId: string): Promise<TakeOverStart> {
+        const asked = this.#mayStart(agentId);
+        if (!asked.ok) return asked;
+        // Already open: found, and nothing is made for it.
+        if (this.#ports.host.probe(asked.record.id) !== null) return this.#ports.host.start(asked.record, asked.path, '', { window: false });
+        const launch = await this.#ports.launchFor(asked.record);
+        if (!launch.ok) return launch;
+        // Asked again: trust, the account or the workspace may have changed while the key was read.
+        const now = this.#mayStart(agentId);
+        let started: TakeOverStart;
+        try { started = now.ok ? this.#ports.host.start(now.record, now.path, launch.command, { window: false, ended: () => { launch.ended(); } }) : now; }
+        catch (error) { started = { ok: false, reason: `Take Over did not open: ${error instanceof Error ? error.message : String(error)}` }; }
+        if (!started.ok || started.started === false) launch.ended();
+        return started;
+    }
+
+    #mayStart(agentId: string): { ok: true; record: AgentRecord; path: string } | { ok: false; reason: string } {
         const record = this.#ports.find(agentId);
         if (!record) return { ok: false, reason: `No agent is registered as ${agentId}.` };
         const path = this.#ports.workspacePath(record);
@@ -63,9 +89,7 @@ export class TakeOverService {
         }
         const held = this.#ports.host.probe(record.id) === null ? this.#ports.heldNow?.(record) ?? null : null;
         if (held !== null) return { ok: false, reason: held };
-        const launch = await this.#ports.launchFor(record);
-        if (!launch.ok) return launch;
-        return this.#ports.host.start(record, path, launch.command, { window: false });
+        return { ok: true, record, path };
     }
 
     ended(terminalId: string): void {
