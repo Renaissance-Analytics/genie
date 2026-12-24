@@ -119,7 +119,7 @@ describe('what the phone’s button does', () => {
     const phone = (refusals: readonly object[] = []) => {
         const did: string[] = [];
         const bridge: PhoneBridge = {
-            agents: { restart: async (id, kind) => { did.push(`${kind} ${id}`); return { ok: true }; } },
+            agents: { restart: async (id, kind) => { did.push(`${kind} ${id}`); return { ok: true }; }, repairClaudeConfig: async (id) => { did.push(`repair ${id}`); return { ok: true, done: true, put: null }; } },
             features: { act: async (action) => { did.push(action.kind); return { toolchain: { refusals } } as unknown as FeatureData; } },
         };
         return { did, fixes: phoneStartFixes(bridge, 'studio') };

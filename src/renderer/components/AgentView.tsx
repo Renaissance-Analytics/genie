@@ -361,6 +361,8 @@ export interface AgentViewProps {
     onStart?: ((agentId: string) => void) | undefined;
     /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
     onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
+    /** Who can press it, said instead of a button the host would refuse (Tynn #1226; start-fix.ts). Words, not a function: this view redraws only for what it shows. */
+    startInstead?: string | undefined;
     /** Why this agent's last start was refused (`AgentDetail.refusal`). */
     startRefusal?: string | null | undefined;
     /** It is a hold (`AgentDetail.refusalHeld`): the agent starts by itself, so it is drawn as progress. */
@@ -434,7 +436,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
     chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, bar, chatInView = false, ops,
-    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
+    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
     // Tynn #1084: the fresh restart of an agent that cannot move is asked first.
@@ -1067,7 +1069,7 @@ function AgentViewBody({
                     {/* THE ERROR CARD (the board): the turn did not finish, and nothing after the break was received. */}
                     {session?.failure?.start ? (
                         <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
-                            <StartFailureCard key={agent.id} failure={session.failure.start} onFix={onFixStart ? (fix) => onFixStart(agent.id, fix) : undefined} />
+                            <StartFailureCard key={agent.id} failure={session.failure.start} onFix={onFixStart ? (fix) => onFixStart(agent.id, fix) : undefined} instead={startInstead} />
                         </div>
                     ) : session?.failure ? (
                         <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">

@@ -111,6 +111,8 @@ import type { GAppListing, GAppsApi } from '../core/gapps.js';
 import { dndHeader, dndToggleAction } from '../core/dnd-header.js';
 import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
 import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
+import { insteadOfButton } from './start-fix.js';
+import type { StartFailure } from '../core/claude-start-failure.js';
 
 
 /**
@@ -656,6 +658,8 @@ function ShellBody({
     // It may only look (Tynn #1265): `lookingProps` has left out most of what writes; what is left is decided below.
     const readOnly = look !== null;
     const lookWords = useOnlyLook();
+    // What is the machine's own takes full control of it: one that may only look, or was given one workspace, is told who can.
+    const startInstead = (failure: StartFailure | undefined) => failure && insteadOfButton(failure, remote?.host ?? 'the other machine', readOnly ? 'look' : scoped ? 'workspace' : 'all');
     /*
      * A NARROW WINDOW (Tynn #1306): the sidebar and the chat fold so the page keeps room, and open over it one at a time. The chat
      * says at that moment whether the person is in it. Fancy's own Esc layers: a menu or dialog opened since takes Esc first.
@@ -1353,7 +1357,7 @@ function ShellBody({
                                 onStopToolCall={readOnly ? undefined : onStopToolCall}
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
-                                onFixStart={scoped ? undefined : onFixStart}
+                                onFixStart={onFixStart} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onDesignLogin={scoped ? undefined : onDesignLogin}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
@@ -1612,7 +1616,7 @@ function ShellBody({
                         loadAttachment={loadAttachment}
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
-                        onFixStart={scoped ? undefined : onFixStart}
+                        onFixStart={onFixStart} startInstead={startInstead(chatSession?.failure?.start)}
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}
