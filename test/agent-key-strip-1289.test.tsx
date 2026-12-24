@@ -57,13 +57,16 @@ describe('the line', () => {
     });
 });
 
-it('whose button it is: this machine’s own window and the owner of the one it drives; a guest there has none', async () => {
+it('whose button it is: this machine’s own window, its owner, and a guest with Control of the workstation; who may only look has none', async () => {
     const asked: string[] = [];
     const renew = async (id: string) => { asked.push(id); return { ok: true as const, made: true }; };
-    for (const state of [undefined, null, { connected: false }, { connected: true, isOwner: true }]) await renewKeyDoor(state, renew, 'atlas')!();
-    expect(asked).toEqual(['atlas', 'atlas', 'atlas', 'atlas']);
-    expect(renewKeyDoor({ connected: true, isOwner: false }, renew, 'atlas')).toBeUndefined();
-    expect(renewKeyDoor({ connected: true }, renew, 'atlas')).toBeUndefined();
+    const whole = { connected: true, isOwner: false, workspaceId: null };
+    const may = [undefined, null, { ...whole, connected: false }, { ...whole, isOwner: true }, whole];
+    for (const state of may) await renewKeyDoor(state, renew, 'atlas')!();
+    expect(asked).toEqual(may.map(() => 'atlas'));
+    for (const state of [{ ...whole, readonly: true }, { ...whole, viewOnly: true }, { ...whole, isOwner: true, viewOnly: true }, { ...whole, workspaceId: 'tynn' }]) {
+        expect(renewKeyDoor(state, renew, 'atlas'), JSON.stringify(state)).toBeUndefined();
+    }
     expect(renewKeyDoor(undefined, undefined, 'atlas'), 'an older host makes none').toBeUndefined();
 });
 

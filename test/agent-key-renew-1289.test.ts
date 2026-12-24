@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { McpServer } from '@particle-academy/prism-acp';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import { agentDetailFor } from '../src/main/agent-detail.js';
+import { renewTynnKey } from '../src/main/agent-ops-host.js';
 import { hostAgentKeys } from '../src/main/host-agent-keys.js';
 
 /*
@@ -254,6 +255,22 @@ describe('a request whose answer was lost', () => {
         expect(t.state.minted).toBe(1);
         t.agents[0]!.tokens.at(-1)!.last_used_at = '2026-12-02T00:00:00Z';
         expect(await keys.renew(atlas)).toEqual({ ok: true, made: true });
+    });
+});
+
+describe('the key itself stays on this machine', () => {
+    it('no answer, message or page detail carries it, so none reaches another window', async () => {
+        const keys = await revoked();
+        const said: unknown[] = [(await start(keys)).note, keys.keyState(atlas.id), await keys.renew(atlas)];
+        const key = lastKey().replace('Bearer ', '');
+        said.push((await start(keys)).note, keys.keyState(atlas.id), await keys.renew(atlas));
+        expect([...held.values()], 'CONTROL: it was made, and is in this machine’s keychain').toContain(key);
+        expect(JSON.stringify(said)).not.toMatch(/rpk_|[0-9a-f]{64}/);
+    });
+    it('the host’s door passes on only whether a key was made, or why not', async () => {
+        const ops = (answer: object) => ({ registry: { find: () => atlas }, renewTynnKey: async () => answer }) as never;
+        expect(await renewTynnKey(ops({ ok: true, made: true, token: 'not-to-be-sent' }), atlas.id)).toEqual({ ok: true, made: true });
+        expect(await renewTynnKey(ops({ ok: false, reason: 'No.', token: 'not-to-be-sent' }), atlas.id)).toEqual({ ok: false, reason: 'No.' });
     });
 });
 
