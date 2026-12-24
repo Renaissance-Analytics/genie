@@ -214,7 +214,7 @@ export function hostSiteStreams(input: { sites(): HostSites | undefined; connect
     let ended = false;
     const refusalOf = (host: string): string | null => {
         const sites = input.sites();
-        if (!sites) return 'this Genie does not serve its sites over the relay';
+        if (!sites) return 'this Genie serves no sites';
         const connection = input.connection();
         return connection === null ? 'this connection is not open here' : sites.refusal(connection, host);
     };

@@ -16,7 +16,7 @@ import { DeviceLinkService, type DeviceLinkEvent, type DeviceSocket } from '../s
 import { deviceTokenStore } from '../src/main/device-tokens.js';
 import { withDirectSites } from '../src/main/direct-sites.js';
 import { GenieBrowser } from '../src/main/genie-browser-window.js';
-import { dialFrontDoor, siteDoor } from '../src/main/relay-site.js';
+import { dialFrontDoor, hostSiteStreams, siteDoor } from '../src/main/relay-site.js';
 import { hostRemoteApi, RemoteAccessHost } from '../src/main/remote-access-host.js';
 import { RemoteBrowsers } from '../src/main/remote-browsers.js';
 import { GenieBrowserChrome } from '../src/renderer/components/GenieBrowserChrome.js';
@@ -302,6 +302,18 @@ describe('the other machine decides, as over Tynn', () => {
         await expect(ask(via.port, 'tracker.gen')).rejects.toThrow();
     });
 
+    it('the connection just drops, with nobody removed: that machine’s side of an open stream ends too', async () => {
+        const h = here();
+        await h.register();
+        await h.dial();
+        const open = await ask((await h.door()).port, 'tracker.gen');
+        open.socket.on('error', () => {});
+        expect(front.accepted[0]!.socket.destroyed, 'CONTROL: it runs until then').toBe(false);
+        servers[0]!.close();
+        await until(() => front.accepted[0]!.socket.destroyed, 'that machine’s side ended');
+        expect(studio.status().devices, 'the device is still paired there').toHaveLength(1);
+    });
+
     it('the lock: a paired device is the owner’s own, and passes it, as the owner does over Tynn', async () => {
         const h = here();
         await h.register();
@@ -325,6 +337,13 @@ describe('the other machine decides, as over Tynn', () => {
         expect(h.last()!.machines).toEqual([]);
         expect(await h.call('w1', 'openBrowser', channel, 'https://tracker.gen/', [], {})).toMatchObject({ ok: false });
         expect(dials).toEqual([]);
+    });
+
+    it('a Genie that serves no sites says so, in words that fit either way in', () => {
+        const said: unknown[] = [];
+        const streams = hostSiteStreams({ sites: () => undefined, connection: () => null, say: (reqId, frame) => { said.push([reqId, frame]); } });
+        streams.receive('x', { kind: 'open', payload: { host: 'tracker.gen' } });
+        expect(said).toEqual([['x', { kind: 'error', reason: 'this Genie serves no sites' }]]);
     });
 
     it('a malformed site frame opens nothing and ends nothing', async () => {
