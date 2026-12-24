@@ -305,14 +305,14 @@ try {
     await waitFor(safe, 'the refusal', [(url) => (document.querySelector('[data-problem="connect"]')?.textContent ?? '').includes(url), VAULT_URL], 10_000);
     await sleep(4_000);
     const allTls = () => vault.first.length > 0 && vault.first.every((b) => b === 0x16);
-    check('5-asked-for-with-wss-it-is-shown-so-and-only-tls-ever-reached-it', asked?.address === VAULT_URL && tried && allTls(), { asked, first: vault.first, form: await safe.evaluate(READ) });
+    check('5-asked-for-with-wss-it-is-shown-so-and-only-tls-ever-reached-it', asked?.address === VAULT_URL && tried && allTls(), { asked, first: [...vault.first], form: await safe.evaluate(READ) });
     await shot(safe, '3-secure-refused');
     const soFar = vault.first.length;
     await typeIn(safe, HOST, VAULT);
     await typeIn(safe, PIN_FIELD, PIN);
     const bare = await connectUntil(safe, () => vault.first.length > soFar);
     await sleep(4_000);
-    check('6-with-no-scheme-typed-too', bare && allTls(), { first: vault.first, form: await safe.evaluate(READ) });
+    check('6-with-no-scheme-typed-too', bare && allTls(), { first: [...vault.first], form: await safe.evaluate(READ) });
 
     // STUDIO is remembered with ws://. Its address with no scheme asks for a secure one, and gets no plain one instead.
     const then = { ...studio.heard };
