@@ -605,13 +605,6 @@ export function moveCursor(x, y) {
     }
     return null;
 }
-export function leftClickAt(x, y) {
-    // The first use installs and starts ydotool, and its first moves can be lost: the way there is tried again.
-    const moved = moveCursor(x, y) ?? moveCursor(x, y);
-    if (moved === null) return `not clicked: the cursor is at ${JSON.stringify(cursorAt())}`;
-    const r = ydotool(['click', '0xC0']);
-    return `cursor ${JSON.stringify(cursorAt())} (${moved}), click exit ${r.status}`;
-}
 export function openLinuxTrayMenu() {
     const bar = screenPixels();
     if (!bar) { console.log('  linux tray: the screen could not be read (grim -t ppm)'); return false; }

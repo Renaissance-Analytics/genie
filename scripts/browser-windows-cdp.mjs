@@ -9,10 +9,9 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
-import { leftClickAt, moveCursor, pressKey, quietDesktop } from './launcher-row-lib.mjs';
+import { pressKey, quietDesktop } from './launcher-row-lib.mjs';
 import { HOST_WORKSTATION, Page, twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2]), WIN = process.platform === 'win32';
@@ -157,8 +156,6 @@ function win32(code) {
     if (r.status !== 0) say(`  the screen was not read: ${r.status} ${r.stderr.slice(0, 200)}`);
     return r.stdout.trim();
 }
-/** How many of the browser's windows are on the screen; its question is one more. */
-const onScreen = () => (WIN ? Number(win32(`Each { param($h,$t) if ($t -like 'Genie browser*') { $script:n++ } }; $script:n`)) : clients().length);
 /** The two windows a little apart, the second lower and over the first, so each shows its picker and its page's title. */
 async function apart() {
     if (WIN) {
@@ -185,46 +182,27 @@ if ($script:all.Count -ge 2) { [void][W]::SetWindowPos($script:all[1],[IntPtr]::
 /** Linux: the browser's windows by their address, the first opened first; the question is any other of its windows. */
 const mine = [];
 const seen = () => { if (!WIN) for (const c of clients()) if (!mine.includes(c.address)) mine.push(c.address); };
-/** Linux: what Hyprland says as it happens (a window opened, closed, or given the keyboard), so an order can be read. */
-const happened = [];
-if (!WIN) connect(join(process.env.XDG_RUNTIME_DIR ?? '', 'hypr', process.env.HYPRLAND_INSTANCE_SIGNATURE ?? '', '.socket2.sock'))
-    .on('data', (d) => { for (const l of String(d).split('\n')) if (/^(openwindow|closewindow|activewindowv2)>>/.test(l)) happened.push(l.slice(0, 120)); })
-    .on('error', (e) => say(`  Hyprland's events: ${e.message}`)).unref();
-/** Is the question the window in front, before this row touches it? */
-function inFront() {
-    if (WIN) return win32(`Each { param($h,$t) $c = New-Object Text.StringBuilder 200; [void][W]::GetClassName($h,$c,200); if ($t -like 'Genie browser*' -and "$c" -notlike 'Chrome_*') { $script:said = "$([W]::GetForegroundWindow() -eq $h)" } }; $script:said`) === 'True';
-    const q = clients().find((c) => !mine.includes(c.address));
-    return q !== undefined && q.focusHistoryID === 0;
-}
-/** The question answered: Linux by a click on its button (keys sent by wtype do not reach it), Windows by the keyboard. */
-async function answer(close, picture) {
-    if (WIN) {
-        if (close) { pressKey('{LEFT}'); await sleep(400); }
-        if (picture) snap(picture);
-        pressKey('{ENTER}');
-        return;
+/** What the window asks: its words and buttons, whether “Keep” has the page's keyboard, and the site views still drawn over it. */
+const question = async (w) => {
+    const said = await w.page.evaluate(() => {
+        const q = document.querySelector('[data-browser-question]');
+        if (!q) return null;
+        const b = q.closest('[role="dialog"]').getBoundingClientRect();
+        return { title: q.closest('[role="dialog"]').innerText.split('?')[0], words: q.innerText, keep: document.activeElement?.getAttribute('data-browser-answer') === 'keep' && document.hasFocus(), whole: b.top >= 0 && b.left >= 0 && b.bottom <= innerHeight && b.right <= innerWidth };
+    });
+    return said && { ...said, over: await drawn(['payroll.gen', 'editor.gen']) };
+};
+/** Which of these sites' pages are drawn now, as each page itself says. */
+async function drawn(hosts) {
+    const out = [];
+    for (const t of (await targets()).filter((x) => x.type === 'page' && hosts.some((h) => x.url.startsWith(`https://${h}/`)))) {
+        const p = await Page.connect(t.webSocketDebuggerUrl);
+        try { if (await p.evaluate(() => document.visibilityState === 'visible')) out.push(new URL(t.url).host); } finally { p.close(); }
     }
-    const q = clients().find((c) => !mine.includes(c.address));
-    if (!q) { say('  no question to answer'); return; }
-    const x = Math.round(q.at[0] + q.size[0] * (close ? 0.25 : 0.75)), y = q.at[1] + q.size[1] - 23;
-    if (picture) { moveCursor(x, y); await sleep(400); snap(picture); }
-    say(`  answered at ${x},${y}: ${leftClickAt(x, y)}`);
+    return out;
 }
-/** The question given the keyboard, as a person's click on it does; and in front, as `why` says it was not. */
-async function toTheQuestion() {
-    if (WIN) {
-        say(`  the question: ${win32(`Each { param($h,$t) $c = New-Object Text.StringBuilder 200; [void][W]::GetClassName($h,$c,200); if ($t -like 'Genie browser*' -and "$c" -notlike 'Chrome_*') { $script:said = "$c, in front: $([W]::SetForegroundWindow($h))" } }; $script:said`)}`);
-        await sleep(600);
-        return;
-    }
-    const q = clients().find((c) => !mine.includes(c.address));
-    say(`  the question: ${q ? `${q.at} ${q.size}, focus ${q.focusHistoryID}` : 'none'}; the windows: ${JSON.stringify(clients().filter((c) => mine.includes(c.address)).map((c) => ({ at: c.at, focus: c.focusHistoryID })))}`);
-    if (!q) return;
-    hypr('dispatch', `hl.dsp.focus({ window = "address:${q.address}" })`);
-    hypr('dispatch', `hl.dsp.window.alter_zorder({ mode = "top", window = "address:${q.address}" })`);
-    await sleep(600);
-    say(`  the keyboard is on: ${hypr('-j', 'activewindow').match(/"address": "([^"]+)"/)?.[1] === q.address ? 'the question' : 'another window'}`);
-}
+/** The browser window in front on this desktop, by its place in `mine`; -1 = another program's or Genie's own window. */
+const inFront = () => (WIN ? win32(`Each { param($h,$t) if ([W]::GetForegroundWindow() -eq $h) { $script:said = "$t" } }; $script:said`) : mine.indexOf(clients().find((c) => c.focusHistoryID === 0)?.address));
 function snap(file) {
     if (WIN) {
         const ps = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $m.Save($env:SHOT)";
@@ -295,26 +273,27 @@ try {
     const lost = await saysThat(second, (s) => /^nowhere\.gen did not open/.test(s.error ?? s.refusal ?? ''), 40_000);
     check(typed === 'Pay the sample invoice' && inFrame === 'A comment in a frame' && lost !== null && lost.tabs.length === 4, '8-CONTROL-text-in-two-pages-and-one-that-did-not-open', `${typed} / ${inFrame} ${await text()}`);
 
-    // 5. DISCONNECT: one question, about those two.
-    const before = onScreen(), from = happened.length;
+    // 5. DISCONNECT: one question, about those two, in the window they are in.
+    const before = await drawn(['nowhere.gen', 'payroll.gen', 'editor.gen']);
     await click(remote, '[data-action="disconnect-host"]');
     const asking = await saysThat(second, (s) => s.tabs.length === 2, 30_000);
-    const question = await until(() => onScreen() === before + 1, 20_000);
-    // As it came up first; then with the question in front.
-    await sleep(1_200); snap('4-one-question-as-it-came.png');
-    const front = inFront();
-    if (!WIN) say(`  the browser's windows are ${mine.join(', ')}; since the click: ${happened.slice(from).join(' | ')}`);
-    await toTheQuestion(); snap('4-one-question-for-both.png');
+    const up = await until(() => question(second), 20_000);
+    await sleep(1_200);
+    const seenNow = await question(second), front = inFront();
+    snap('4-one-question-for-both.png');
     check(asking !== null && titles(asking) === 'Payroll | Editor', '9-the-others-closed-the-typed-ones-stay', await text());
-    check(question === true, '10-one-question-is-on-the-screen', `${before} before, ${onScreen()} now`);
-    check(front, '10b-the-question-came-in-front-of-its-window');
+    check(up !== null && /^Close these 2 pages of /.test(seenNow.title) && /Payroll\s+Editor/.test(seenNow.words) && (await question(first)) === null, '10-one-question-in-that-window', JSON.stringify(seenNow));
+    check(seenNow.over.length === 0 && seenNow.whole, '10b-no-page-is-drawn-over-it', `over it: ${JSON.stringify(seenNow.over)}; drawn before: ${JSON.stringify(before)}`);
+    check(seenNow.keep && (WIN ? /^Genie browser/.test(front) : front === 1), '10c-it-has-the-keyboard', `window in front: ${front}`);
     check((await says(first)).tabs.length === 2, '11-this-computers-pages-are-left-alone', await text());
 
-    // 6. KEEP THEM OPEN: the text stays, over a new connection too.
-    await answer(false);
-    const gone = await until(() => onScreen() === before, 20_000);
-    check(gone === true && await noteOf('payroll.gen') === 'Pay the sample invoice' && await noteOf('comment.gen', 'iframe') === 'A comment in a frame', '12-kept-both-with-their-text', `${await noteOf('payroll.gen')} / ${await noteOf('comment.gen', 'iframe')}`);
-    snap('5-kept.png');
+    // 6. ESCAPE, from the desktop's own keyboard, KEEPS THEM: the text stays, over a new connection too.
+    pressKey(WIN ? '{ESC}' : 'Escape');
+    const gone = await until(async () => (await question(second)) === null, 20_000);
+    await sleep(900); snap('5-kept.png');
+    check(gone === true && await noteOf('payroll.gen') === 'Pay the sample invoice' && await noteOf('comment.gen', 'iframe') === 'A comment in a frame', '12-escape-keeps-both-with-their-text', `${await noteOf('payroll.gen')} / ${await noteOf('comment.gen', 'iframe')}`);
+    // CONTROL for 10b: with the question gone the page in front is drawn, so “not drawn” above says something.
+    check((await drawn(['payroll.gen', 'editor.gen'])).join() === 'payroll.gen', '12b-CONTROL-the-page-in-front-is-drawn-again', JSON.stringify(await drawn(['payroll.gen', 'editor.gen'])));
     await remote.evaluate('window.close(); true').catch(() => {}); remote.close();
     await until(async () => !(await g.viewer.targets()).some((t) => /remote=relay:/.test(decodeURIComponent(String(t.url)))), 30_000);
     remote = await g.dial(); await g.allow();
@@ -322,19 +301,15 @@ try {
     await sleep(3_000);
     check(again === true && await noteOf('payroll.gen') === 'Pay the sample invoice' && await noteOf('comment.gen', 'iframe') === 'A comment in a frame', '13-connected-again-the-text-is-still-there', await text());
 
-    // 7. DISCONNECT AGAIN, AND CLOSE THEM: the login there has ended. This time its window has the keyboard already.
-    const held = WIN ? 'not set on Windows' : (hypr('dispatch', `hl.dsp.focus({ window = "address:${mine[1]}" })`), await sleep(600), hypr('-j', 'activewindow').includes(mine[1]));
-    const fromHere = happened.length;
+    // 7. DISCONNECT AGAIN, AND CLOSE THEM: the login there has ended.
     await click(remote, '[data-action="disconnect-host"]');
-    const twice = await until(() => onScreen() === before + 1, 30_000);
+    const twice = await until(() => question(second), 30_000);
     await sleep(1_200);
-    const frontAgain = inFront();
-    say(`  its window had the keyboard: ${held}; since then: ${happened.slice(fromHere).join(' | ')}`);
-    snap('6-the-second-question-as-it-came.png'); await toTheQuestion();
-    await answer(true, '6-close-them-chosen.png');
+    check(twice !== null && (await question(second)).over.length === 0, '14b-asked-again-with-no-page-over-it', JSON.stringify(await question(second)));
+    snap('6-asked-again.png');
+    await click(second.page, '[data-browser-answer="close"]');
     const closed = await saysThat(second, (s) => s.tabs.length === 0, 20_000);
-    check(frontAgain, '14b-the-second-question-came-in-front-too');
-    check(twice === true && closed !== null && (await says(first)).tabs.length === 2, '14-asked-again-and-closed-on-the-persons-word', await text());
+    check(closed !== null && (await question(second)) === null && (await says(first)).tabs.length === 2, '14-closed-on-the-persons-word', await text());
     await sleep(900); snap('6b-the-pages-are-gone.png');
     await remote.evaluate('window.close(); true').catch(() => {}); remote.close();
     await until(async () => !(await g.viewer.targets()).some((t) => /remote=relay:/.test(decodeURIComponent(String(t.url)))), 30_000);

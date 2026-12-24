@@ -21,8 +21,8 @@ export interface BrowserShell extends Pick<GenieBrowserPorts, 'createView' | 'op
     push(snapshot: BrowserSnapshot): void;
     /** Shown again: the person's click focuses it, anything else never takes the keyboard. */
     bringUp(activation: Activation, anchor?: Rect): void;
-    /** The one question before pages of `name` with unsaved text are closed; true = close them. */
-    askToClose(name: string, pages: readonly string[]): Promise<boolean>;
+    /** Its own page, not a site in it, has the window's keyboard: a question is up. */
+    takeKeyboard(): void;
     close(): void;
 }
 
@@ -98,7 +98,10 @@ export class GenieBrowserSet {
     }
 
     #closePages(machine: string): void {
-        for (const { browser } of this.#own()) for (const page of browser.pagesOf(machine)) browser.close(page.id);
+        for (const { browser } of this.#own()) {
+            for (const page of browser.pagesOf(machine)) browser.close(page.id);
+            browser.withdraw(machine);
+        }
         this.#ports.endSession(machine);
     }
 
@@ -115,7 +118,7 @@ export class GenieBrowserSet {
         // In front, on the page it is about: the person's own Disconnect brought it up.
         first.entry.shell.bringUp('user-gesture');
         first.entry.browser.activate(first.id);
-        if (await first.entry.shell.askToClose(name, unsaved.map((page) => page.title))) this.#closePages(machine);
+        if (await first.entry.browser.ask(machine, name, unsaved.map((page) => page.title))) this.#closePages(machine);
     }
 
     /** That window has the keyboard. */
@@ -212,6 +215,7 @@ export class GenieBrowserSet {
             },
             ...(shell.openExternal ? { openExternal: shell.openExternal } : {}),
             push: (snapshot) => { shell.push(snapshot); this.#endUnused(); },
+            takeKeyboard: () => { shell.takeKeyboard(); },
         });
         const entry = { shell, browser };
         this.#windows.set(key, entry);

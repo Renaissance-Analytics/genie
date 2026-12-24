@@ -31,6 +31,8 @@ interface BrowserBridge {
     setPreset(id: string): Promise<void>;
     /** The workstation picker (Tynn #1078). */
     chooseMachine(key: string): Promise<Answer>;
+    /** The question about unsaved text: close those pages, or keep them. */
+    answer(id: number, close: boolean): Promise<void>;
     /** The sites row's "»": a native menu over the page (Tynn #900); the host picked, or null when dismissed. */
     sitesMenu(hosts: readonly string[], at: { x: number; y: number }): Promise<string | null>;
     popBack(): Promise<void>;
@@ -96,6 +98,7 @@ function Browser({ bridge }: { bridge: BrowserBridge }) {
             onMachine={(key) => answer(bridge.chooseMachine(key))}
             onSitesMenu={(hosts, at) => bridge.sitesMenu(hosts, at)}
             onRestart={() => void bridge.restart()}
+            onAnswer={(id, close) => void bridge.answer(id, close)}
             {...(bridge.openInYourBrowser ? { onOpenInYourBrowser: (host: string) => { const call = bridge.openInYourBrowser!(host); answer(call); return call; } } : {})}
         />
     );

@@ -1,5 +1,6 @@
 import { Button, Icon, Input, Select } from '@particle-academy/react-fancy';
 import { machineLabel } from '../../core/browser-machines.js';
+import { BrowserQuestionModal } from './BrowserQuestionModal.js';
 import { BrowserSitesRow } from './BrowserSitesRow.js';
 import type { CSSProperties, RefObject } from 'react';
 import type { BrowserSnapshot } from '../../main/genie-browser-window.js';
@@ -35,6 +36,8 @@ export interface GenieBrowserChromeProps {
     /** The sites row's "»": main's native menu of these hosts at `at`; answers the host picked, or null (Tynn #900). */
     readonly onSitesMenu: (hosts: readonly string[], at: { x: number; y: number }) => Promise<string | null>;
     readonly onRestart?: () => void;
+    /** The answer to `snapshot.question`: close those pages, or keep them. */
+    readonly onAnswer?: (id: number, close: boolean) => void;
     /** Tynn #1103: the shown .gen site in the person's normal browser, after genie-host's setup when one is due. */
     readonly onOpenInYourBrowser?: (host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
     /** The page box — its bounds are reported to main, which places the view over it. */
@@ -55,6 +58,7 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
     const machines = s.machines ?? [];
     return (
         <div data-genie-browser="" className="flex h-screen flex-col overflow-hidden bg-[var(--bg-0)] text-[var(--fg-2)]">
+            {s.question ? <BrowserQuestionModal question={s.question} onAnswer={(id, close) => p.onAnswer?.(id, close)} /> : null}
             {/* The window's title row and drag area; clear of the native buttons (measured — env(titlebar-area-width) resolves
                 to nothing in a real window) or the macOS traffic lights. */}
             <div
