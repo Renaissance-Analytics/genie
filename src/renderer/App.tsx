@@ -1088,6 +1088,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 // The phone's Start is the one restart too (genie#1238).
                 onStart={() => { void bridge.agents.restart(agentId, 'graceful'); }}
                 onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
+                onRenewTynnKey={() => bridge.agents.renewTynnKey?.(agentId) ?? Promise.resolve({ ok: false, reason: 'This Genie makes no Tynn keys.' })}
                 hostName={host}
                 readOnly={look !== null}
                 onResumeLimit={() => { void bridge!.resumeLimit(agentId); }}
@@ -1989,6 +1990,7 @@ function DesktopApp({ bridge }: AppProps) {
               onSetManageTabs: (on) => { void resolvedBridge.agents.setManageTabs(agentId, on).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
               onSetDrivePages: (on) => { void resolvedBridge.agents.setDrivePages(agentId, on).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
               onSetIssueWatch: (setting) => resolvedBridge.agents.setIssueWatch(agentId, setting).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason })),
+              ...(resolvedBridge.agents.renewTynnKey ? { onRenewTynnKey: () => resolvedBridge.agents.renewTynnKey!(agentId) } : {}),
               // Restart is the one restart (genie#1238); Restart fresh, from the ⋯ menu, is the other operation.
               onRestart: (kind) => {
                   if (kind === 'graceful') { void restartOne(agentId).then((r) => setOpsView((v) => ({ ...v, lastOutcome: r.ok ? 'restarted on the same conversation' : r.reason }))); return; }

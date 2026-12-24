@@ -1,5 +1,6 @@
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
+import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
 import { agentTynnPrep, type AgentTynnPrepOptions } from './agent-tynn-prep.js';
 import type { AgentSecrets } from './tynn-agent-identities.js';
 
@@ -35,6 +36,10 @@ export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSig
     readonly lostKeys: { ids(): Promise<string[]>; forget(): Promise<number> };
     /** A later setting change of this agent, sent to its Tynn agent (Tynn #1001). */
     push(agent: AgentRecord): Promise<'sent' | 'unbound' | 'failed' | 'unlinked'>;
+    /** What is the matter with this agent's Tynn key here; null = nothing known to be (Tynn #1289). */
+    keyState(agentId: string): TynnKeyState | null;
+    /** The person's click on its page: one new key for them on this machine. */
+    renew(agent: AgentRecord): Promise<RenewTynnKeyAnswer>;
 };
 
 export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
@@ -54,5 +59,5 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         options.onPrepared?.();
         return { servers, note: prep.note(agent.id) };
     };
-    return Object.assign(read, { recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push });
+    return Object.assign(read, { recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push, keyState: prep.keyState, renew: prep.renew });
 }

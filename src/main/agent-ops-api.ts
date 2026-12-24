@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { CARRY_OVER_BYTES, CARRY_OVER_ROWS } from '../core/carry-over.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { sessionHostPort, type AgentOpsHostEngine } from './agent-ops-host-port.js';
-import { deleteAgent, diagnose, listModels, previewDelete, restartAgent, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
+import { deleteAgent, diagnose, listModels, previewDelete, renewTynnKey, restartAgent, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
 import type { AgentEngine } from './agent-engine.js';
 import type { Finished } from './attention-store.js';
 import type { HostApiDeps } from './host-api.js';
@@ -34,6 +34,8 @@ export interface AgentOpsWiring {
     /** What the provider's own status call last said (Tynn #698, the health book). */
     readonly signedIn: AgentOpsPorts['signedIn'];
     readonly applyOnStart?: AgentOpsPorts['applyOnStart'];
+    /** A new Tynn key for this agent, for this machine's person (Tynn #1289). Absent = none is made here. */
+    readonly renewTynnKey?: AgentOpsPorts['renewTynnKey'];
     /** The host's lifecycle log: a changed setting is one line of it (Tynn #1053). Absent = nothing is logged. */
     readonly log?: AgentOpsPorts['log'];
 }
@@ -90,6 +92,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         signedIn: wiring.signedIn,
         ...(wiring.applyOnStart ? { applyOnStart: wiring.applyOnStart } : {}),
         ...(wiring.log ? { log: wiring.log } : {}),
+        ...(wiring.renewTynnKey ? { renewTynnKey: wiring.renewTynnKey } : {}),
         startRefusal: wiring.startRefusal,
     };
 }
@@ -114,6 +117,7 @@ export function agentOpsApi(ops: AgentOpsPorts, touch: () => void, engine: () =>
         setIssueWatch: (id, setting) => setIssueWatch(ops, id, setting).finally(touch),
         setPermissions: (id, permissions) => setPermissions(ops, id, permissions).finally(touch),
         setModel: (id, model) => setModel(ops, id, model).finally(touch),
+        renewTynnKey: (id) => renewTynnKey(ops, id).finally(touch),
         models: (id, refresh) => listModels(ops, id, refresh),
         diagnose: (id) => diagnose(ops, id),
         // A tool row's whole output, read by the agent host from its own store (Tynn story #386).

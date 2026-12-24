@@ -1,4 +1,5 @@
 import { withSkill } from '../core/agent-skill-switches.js';
+import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
 import { permissionDecisionFor } from '../core/agent-ops.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -117,6 +118,8 @@ export interface AgentOpsPorts {
     signedIn(provider: string): boolean;
     /** A setting read at start changed: when it takes effect (`SettingApplier.requested`). Absent = the next start, said so. */
     applyOnStart?(id: AgentRecord['id']): ApplyWhen;
+    /** A new Tynn key for this agent, for this machine's person (Tynn #1289): the click on its page, and nothing else. */
+    renewTynnKey?(record: AgentRecord): Promise<RenewTynnKeyAnswer>;
     /** The host's lifecycle log: a changed setting is one line (Tynn #1053). Absent = nothing is logged; it is never why a write fails. */
     log?(line: string): void;
 }
@@ -587,6 +590,13 @@ export async function setIssueWatch(ports: AgentOpsPorts, agentId: string, raw: 
     if (!record) return UNKNOWN;
     const updated = await ports.registry.setIssueWatch(record.id, setting);
     return updated ? { ok: true, record: updated } : UNKNOWN;
+}
+
+/** "Make a new key" on the agent's page (Tynn #1289). */
+export async function renewTynnKey(ports: AgentOpsPorts, agentId: string): Promise<RenewTynnKeyAnswer> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    return ports.renewTynnKey ? ports.renewTynnKey(record) : { ok: false, reason: 'This Genie makes no Tynn keys for its agents.' };
 }
 
 export async function setAccessScope(ports: AgentOpsPorts, agentId: string, scope: AgentRecord['accessScope']): Promise<{ ok: true; record: AgentRecord } | Refusal> {

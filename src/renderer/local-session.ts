@@ -388,6 +388,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             setIssueWatch: (id, setting) => requestAgent((agents) => agents.setIssueWatch(id, setting)),
             setPermissions: (id, permissions) => requestAgent((agents) => agents.setPermissions(id, permissions)),
             setModel: (id, model) => requestAgent((agents) => agents.setModel(id, model)),
+            renewTynnKey: (id) => requestAgent((agents) => agents.renewTynnKey?.(id) ?? Promise.resolve({ ok: false as const, reason: 'this host makes no Tynn keys' })),
             models: (id, refresh) => requestAgent((agents) => agents.models!(id, refresh)),
             diagnose: (id) => requestAgent((agents) => agents.diagnose(id)),
             toolOutput: (id, toolCallId) => requestAgent((agents) => agents.toolOutput(id, toolCallId)),

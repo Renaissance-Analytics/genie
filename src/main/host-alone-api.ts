@@ -26,6 +26,7 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import type { InboxMessage } from './inbox-store.js';
 import type { Registry } from './registry.js';
+import type { TynnKeyState } from '../core/tynn-key-state.js';
 import type { HostApi } from './remote-host.js';
 import type { SessionHost } from './session-host.js';
 import { startForWork, startForYourMessage } from './start-on-demand.js';
@@ -56,7 +57,7 @@ export const PHONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
 export const CLIENT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
     'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
     'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions',
-    'agents.setModel', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages',
+    'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages',
     // What someone is typing (Tynn #730): with no window open, a client and a guest still see each other's.
     'agents.typing',
 ]);
@@ -138,6 +139,9 @@ export interface HostAlonePorts {
     readonly providerProblem?: AgentOpsWiring['providerProblem'];
     /** What the provider's status call last said (Tynn #698). Absent = not measured here, so nothing is claimed. */
     readonly signedIn?: AgentOpsWiring['signedIn'];
+    /** What is the matter with an agent's Tynn key here, and the person's click that makes a new one (Tynn #1289). */
+    readonly tynnKeyState?: ((agentId: string) => TynnKeyState | null) | undefined;
+    readonly renewTynnKey?: AgentOpsWiring['renewTynnKey'];
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
     readonly lifecycleLog?: ((line: string) => void) | undefined;
     /** The sign-ins (Tynn #896, host-sign-ins.ts): the provider's own login for whoever asked. Absent = this host cannot. */
@@ -273,6 +277,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         signedIn: ports.signedIn ?? (() => true),
         applyOnStart: (id) => settingApplier.requested(id),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),
+        ...(ports.renewTynnKey ? { renewTynnKey: ports.renewTynnKey } : {}),
     });
     // A model change waiting for its agent to be free applies the moment it is, with or without a window.
     const settingApplier = new SettingApplier(agentOps, (id) => agentShells(ports.engine()?.rowsFor(id) ?? []).count);
@@ -313,7 +318,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         subscribeSnapshot: (listener) => registry.subscribe(listener),
         subscribeAgentRecords: (listener) => registry.subscribeAgentRecords(listener),
         find: (id) => registry.find(id as AgentId),
-        detailFor: (id) => agentDetailFor({ registry, engine: ports.engine(), cwdFor: ports.cwdFor, takeOver: ports.takeOver, mail: (agentId, limit) => ports.inbox.involving(agentId, limit), ...(ports.signedIn ? { providerSignedIn: ports.signedIn } : {}) }, id as AgentId),
+        detailFor: (id) => agentDetailFor({ registry, engine: ports.engine(), cwdFor: ports.cwdFor, takeOver: ports.takeOver, mail: (agentId, limit) => ports.inbox.involving(agentId, limit), ...(ports.signedIn ? { providerSignedIn: ports.signedIn } : {}), ...(ports.tynnKeyState ? { tynnKeyState: ports.tynnKeyState } : {}) }, id as AgentId),
         cwdFor: ports.cwdFor,
         startForWork: startOnDemand,
         ...(ports.saveUploads ? { saveUploads: ports.saveUploads } : {}),

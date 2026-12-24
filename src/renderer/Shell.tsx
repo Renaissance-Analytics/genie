@@ -1277,6 +1277,7 @@ function ShellBody({
                                 heldRetry={mcpRetryOf(features.integrations?.mcp.problem, readOnly ? undefined : onFeature)}
                                 coming={comingOf(snapshot, agentDetail.agent.id)}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
+                                tynnKey={agentDetail.tynnKey}
                                 rows={agentDetail.rows}
                                 tab={parsed.tab}
                                 lanes={parseLanes(parsed.lane)}

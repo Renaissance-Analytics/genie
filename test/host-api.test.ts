@@ -76,6 +76,7 @@ function fakes() {
             setAccessScope: async (id, scope) => { calls.push(`agent-scope:${id}:${scope}`); return { ok: true }; },
             setAccessAgents: async (id, ids) => { calls.push(`agent-chosen:${id}:${ids === null ? 'off' : ids.join(',')}`); return { ok: true }; },
             models: async (id, refresh) => { calls.push(`agent-models:${id}:${refresh}`); return { ok: true }; },
+            renewTynnKey: async (id) => { calls.push(`agent-renew-tynn-key:${id}`); return { ok: true, made: true }; },
             setAutoApprove: async (id, on) => { calls.push(`agent-auto:${id}:${on}`); return { ok: true }; },
             setManageTabs: async (id, on) => { calls.push(`agent-tabs:${id}:${on}`); return { ok: true }; },
             setDrivePages: async (id, on) => { calls.push(`agent-pages:${id}:${on}`); return { ok: true }; },

@@ -3124,6 +3124,14 @@ async function main(): Promise<void> {
         cwdFor: phoneCwd,
         // A changed agent setting is one line of this host's lifecycle log (Tynn #1053).
         lifecycleLog,
+        // AN AGENT'S TYNN KEY THAT NO LONGER WORKS (Tynn #1289): said on its page, and made new by the click there alone.
+        tynnKeyState: (id) => agentKeys.keyState(id),
+        renewTynnKey: async (agent) => {
+            const answer = await agentKeys.renew(agent);
+            lifecycleLog(`agent tynn key asked for agent=${agent.id} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
+            if (answer.ok) void tynnRecovery?.recover();
+            return answer;
+        },
         // The sign-ins (Tynn #896): the provider's own login, started here for the caller, whose window shows it.
         signIns,
         // A PROVIDER'S PROGRAM (Tynn #577; #897 2c-3): the .exe the owner picked on this host's disk, from any of their

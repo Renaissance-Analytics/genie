@@ -823,6 +823,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             setModel: (agentId, model) => model === undefined
                 ? Promise.resolve({ ok: false, reason: 'a model is a name, or null for the provider default' })
                 : answer('agents.setModel', agentId, model),
+            renewTynnKey: (agentId) => answer('agents.renewTynnKey', agentId),
             models: (agentId, refresh) => answer('agents.models', agentId, refresh === true),
             diagnose: (agentId) => answer('agents.diagnose', agentId),
             toolOutput: (agentId, toolCallId) => answer('agents.toolOutput', agentId, toolCallId),
