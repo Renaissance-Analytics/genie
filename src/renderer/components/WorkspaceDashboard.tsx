@@ -1,5 +1,5 @@
 import { Badge, Button, Card, Chart, Icon } from '@particle-academy/react-fancy';
-import type { KeyboardEvent, MouseEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type { FeedKind } from '../../core/activity-feed.js';
 import type { DashLane, WorkspaceDashboardView } from '../../core/workspace-dashboard.js';
 import { FidelityDot } from './Dashboard.js';
@@ -65,7 +65,10 @@ export interface WorkspaceDashboardProps {
     workspaceId: string;
     view: WorkspaceDashboardView;
     onOpenAgent: (agentId: string) => void;
-    onOpenDeckItem: (itemId: string) => void;
+    /** Opens an item on the Dashboard. Absent = this window has none (one workspace's, Tynn #1264): Open goes to its agent. */
+    onOpenDeckItem?: ((itemId: string) => void) | undefined;
+    /** The questions this page draws itself, to be answered here (Tynn #1264), and which they are: no lane names them again. */
+    questions?: { readonly ids: ReadonlySet<string>; readonly rows: ReactNode } | undefined;
     onAddAgent: () => void;
     /** Open Save to repo for this workspace (Tynn #756). Absent = the host cannot save, so no button. */
     onSaveToRepo?: (() => void) | undefined;
@@ -138,7 +141,7 @@ function Lane({ lane, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane: DashL
                 {lane.waiting.map((w) => (
                     <div key={w.id} data-lane-waiting={w.id} className="flex min-w-0 items-center gap-2 rounded-md border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2 py-1 text-[12px]">
                         <span className="min-w-0 flex-1 truncate text-[var(--fg-1)]">{w.title}</span>
-                        <Button type="button" size="xs" onClick={own(() => onOpenDeckItem(w.id))}>Open</Button>
+                        <Button type="button" size="xs" onClick={own(() => (onOpenDeckItem ? onOpenDeckItem(w.id) : onOpenAgent(lane.id)))}>Open</Button>
                     </div>
                 ))}
 
@@ -171,7 +174,9 @@ function Lane({ lane, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane: DashL
     );
 }
 
-export function WorkspaceDashboard({ name, workspaceId, view, onOpenAgent, onOpenDeckItem, onAddAgent, onSaveToRepo, offers, onStartAgent }: WorkspaceDashboardProps) {
+export function WorkspaceDashboard({ name, workspaceId, view: whole, questions, onOpenAgent, onOpenDeckItem, onAddAgent, onSaveToRepo, offers, onStartAgent }: WorkspaceDashboardProps) {
+    const named = (w: { id: string }): boolean => questions?.ids.has(w.id) !== true;
+    const view = questions ? { ...whole, waiting: whole.waiting.filter(named), lanes: whole.lanes.map((lane) => ({ ...lane, waiting: lane.waiting.filter(named) })) } : whole;
     return (
         <div data-workspace-dashboard={workspaceId} className="flex h-full min-w-0 flex-1 flex-col gap-2 overflow-y-auto bg-[var(--bg-1)] px-5 py-4">
             {/* ANOTHER AGENT, ALWAYS (Tynn story #381): a fixed row above the lanes, the same with none, one or many — it never moves. */}
@@ -184,11 +189,12 @@ export function WorkspaceDashboard({ name, workspaceId, view, onOpenAgent, onOpe
             </div>
             {/* WHAT SOUNDED HERE, AND TO THE WHOLE MACHINE (Tynn #1057): newest first, what is not seen yet standing out. */}
             <SoundActivity scope={{ workspaceId }} />
+            {questions ? <div data-dash-questions="" className="shrink-0 overflow-hidden rounded-lg border border-[var(--border-1)]">{questions.rows}</div> : null}
             {/* A question in this workspace no agent's lane holds (a flow's) — it would otherwise have no way in here. */}
             {view.waiting.map((w) => (
                 <div key={w.id} data-dash-waiting={w.id} className="flex items-center gap-2 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-3 py-2 text-[13px]">
                     <span className="min-w-0 flex-1 truncate text-[var(--fg-1)]">{w.title}</span>
-                    <Button type="button" size="xs" onClick={() => onOpenDeckItem(w.id)}>Open</Button>
+                    {onOpenDeckItem ? <Button type="button" size="xs" onClick={() => onOpenDeckItem(w.id)}>Open</Button> : null}
                 </div>
             ))}
             {view.noAgents ? (

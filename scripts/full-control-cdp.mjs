@@ -9,13 +9,15 @@
  *   1 the host is asked to let them in, and it says what they would get     2 a question of the host's agent, filled in with an
  *   option, a note and a pasted image     3 the Dashboard after Answer; the agent has the answer in its mail, image included
  *   4 a setting of the host, changed     5 the Share dialog on the host: Control of the whole workstation, in words
- *   6 the window of a link to one workspace, from which a setting of the host is refused
+ *   6 the window of a link to one workspace, from which a setting of the host is refused: its agent's question, filled in on the
+ *   workspace's page     7 after Answer there; the agent has it
  *
  * Prints a PASS/FAIL line per check, then `### full-control=PASS|FAIL`; exits non-zero on FAIL.
  */
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { HOST_WORKSTATION, WORKSPACE, twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/full-control');
@@ -35,6 +37,8 @@ function picture(width = 320, height = 200) {
 
 /** A real click in the middle of it; false when something else is on top of it or it is not there. */
 async function click(page, selector) {
+    // What's new opens late, over the whole window: closed before every click, on whichever page this one is.
+    await closeWhatsNew((e) => page.evaluate(e), { log: say });
     const at = await page.evaluate((sel) => {
         const el = document.querySelector(sel);
         if (!el) return null;
@@ -63,14 +67,28 @@ const finish = async () => {
 const over = async () => { await finish().catch((error) => check(false, 'z-the-end', error.message)); console.log(`### full-control=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`); process.exit(failures.length === 0 ? 0 : 1); };
 setTimeout(() => { check(false, 'the-18-min-cap'); void over(); }, 18 * 60_000).unref();
 
-/** The host's agent asks through the real ForceTheQuestion (scripts/stub-codex.mjs, ASK mode), and its turn ends. */
-async function asks(g, question) {
-    for (const end of ['', '.asked', '.result']) rmSync(`${asker}${end}`, { force: true });
-    writeFileSync(asker, JSON.stringify({ owner: process.pid, quiet: true, questions: [{ header: 'Import job', question, options: [{ label: 'Now', description: 'It takes a minute' }, { label: 'Tonight', description: 'With the backup' }] }] }));
-    await onHost(g, (id) => (window.genieTest ?? window.genie).prompt(id, 'Ask when to start the import.').then((r) => JSON.stringify(r)), ATLAS);
-    const asked = await until(() => onHost(g, () => (window.genieTest ?? window.genie).snapshot().then((s) => (s.deckItems ?? []).find((d) => d.source === 'agent-question' && d.answer?.kind === 'form')?.id ?? null)), 60_000);
+/**
+ * The host's agent asks through the real ForceTheQuestion (scripts/stub-codex.mjs, ASK mode), and its turn ends. `after`: a
+ * question it asked before; the next is asked from its own process, in no turn, so the mail of that answer may be in one.
+ */
+async function asks(g, question, after = null) {
+    const questions = [{ header: 'Import job', question, options: [{ label: 'Now', description: 'It takes a minute' }, { label: 'Tonight', description: 'With the backup' }] }];
+    if (after) {
+        writeFileSync(`${asker}.then.part`, JSON.stringify({ questions }));
+        renameSync(`${asker}.then.part`, `${asker}.then`);
+    } else {
+        for (const end of ['', '.asked', '.result']) rmSync(`${asker}${end}`, { force: true });
+        writeFileSync(asker, JSON.stringify({ owner: process.pid, quiet: true, questions }));
+        await onHost(g, (id) => (window.genieTest ?? window.genie).prompt(id, 'Ask when to start the import.').then((r) => JSON.stringify(r)), ATLAS);
+    }
+    const asked = await until(() => onHost(g, (not) => (window.genieTest ?? window.genie).snapshot().then((s) => (s.deckItems ?? []).find((d) => d.source === 'agent-question' && d.answer?.kind === 'form' && d.id !== not)?.id ?? null), after), 60_000);
     let said = ''; try { said = readFileSync(`${asker}.result`, 'utf8'); } catch { /* none */ }
-    return { asked, said: said.slice(-300) };
+    if (asked) return { asked, said: said.slice(-300) };
+    // Nothing came: how far the ask got, and what its agent is at.
+    const files = ['', '.asked', '.then', '.result'].map((end) => `${end || 'marker'} ${existsSync(`${asker}${end}`) ? 'there' : 'not there'}`).join(', ');
+    const agent = await onHost(g, (id) => (window.genieTest ?? window.genie).agentDetail(id).then((d) => JSON.stringify(d?.session ?? null).slice(0, 700), (e) => String(e.message)), ATLAS);
+    console.log(`--- the ask: ${files}\n--- the tool said: ${said === '' ? 'nothing' : said.slice(-900)}\n--- its agent: ${agent}`);
+    return { asked, said: `${files}; the tool said: ${said === '' ? 'nothing' : said.slice(-160)}` };
 }
 /** What the agent's mail holds of an answer that has `note` in it. */
 const mailWith = (g, note) => until(() => onHost(g, (key, text) => (window.genieTest ?? window.genie).features.act({ kind: 'inbox.thread', key, limit: 20 }).then((d) => { const m = (d?.inbox?.thread?.messages ?? []).find((x) => x.from === 'human' && String(x.text ?? '').includes(text)); return m ? { text: m.text, images: (m.attachments ?? []).map((a) => [a.name, a.size]) } : null; }), [ATLAS, 'human'].sort().join('|'), note), 30_000);
@@ -78,8 +96,8 @@ const mailWith = (g, note) => until(() => onHost(g, (key, text) => (window.genie
 /** Answer it in the window of the host: an option, a note, an image where asked, then Answer. */
 async function answers(page, id, note, image, before, after) {
     const row = `[data-deck-item="${id}"]`, badge = '[data-waiting-badge="question"]';
-    // The Dashboard says "1 question" on its agent's row; pressing that opens the question under it.
-    const told = await has(page, badge, 60_000);
+    // The Dashboard says "1 question" on its agent's row; pressing that opens the question under it. The page of one workspace draws it.
+    const told = await has(page, `${badge}, ${row}`, 60_000);
     if (told && !(await has(page, row, 2_000))) await click(page, badge);
     if (!(await has(page, row, 20_000))) return { ok: false, detail: `the question is not in the window of the host (its badge: ${told === true})` };
     if (!(await has(page, `${row} [data-question-option="Tonight"]`, 5_000))) await click(page, `${row} [data-deck-expand], ${row} [data-action="deck-answer-anyway"]`);
@@ -126,6 +144,7 @@ async function joined(scope, asked) {
     const page = theirs = await g.dial();
     const prompt = await until(async () => (await onHost(g, () => document.querySelector('[data-action="allow-pair"]') ? document.body.innerText : null)), 60_000);
     if (asked) { await g.host.page.shot(join(OUT, asked)); check(String(prompt).includes('They would have full control of this computer'), '1-the-host-is-told-what-they-get'); }
+    await closeWhatsNew((e) => g.host.page.evaluate(e), { log: say });
     const allowed = await g.allow();
     // Of the window's own connection to the host: `genieTest` in that window is the viewer's own Genie, not the host.
     const link = allowed ? await until(() => page.evaluate((id) => {
@@ -174,7 +193,6 @@ try {
     // ── ONE WORKSPACE, WITH CONTROL: nothing of the workstation ──
     {
         const { g, page } = await joined(`workspace:${WORKSPACE}`);
-        await page.shot(join(OUT, '6-one-workspace.png'));
         // The HOST's setting, read on the host, before and after the one-workspace link asks for a change of it.
         const value = () => onHost(g, (key) => (window.genieTest ?? window.genie).features.snapshot().then((d) => d.settings.values?.[key] ?? null), SETTING);
         const was = await value();
@@ -182,6 +200,28 @@ try {
         await new Promise((r) => setTimeout(r, 3_000));
         const now = await value();
         check(said !== 'taken' && /full control of the whole workstation/.test(said) && !said.includes('features.act') && now === was, '5-one-workspace-changes-no-setting-of-the-host', `asked: ${said}; the host's setting: ${was} before, ${now} after`);
+        const note = 'Tonight is fine.';
+        const { asked, said: tool } = await asks(g, 'When should the import start?');
+        check(asked !== null, '6a-the-agent-asked', tool);
+        const done = await answers(page, asked, note, null, '6-one-workspace-question.png', '7-one-workspace-answered.png');
+        check(done.ok, '6b-a-link-to-one-workspace-answers-its-agent', done.detail);
+        check(Boolean((await mailWith(g, note))?.text.includes('Tonight')), '6c-the-agent-has-it');
+        // The mail of the answer wakes it, and that turn ends: an agent left in it asks nothing more.
+        const lane = () => page.evaluate((id) => { const l = document.querySelector(`[data-dash-lane="${id}"]`); return { state: l?.querySelector('[data-lane-state]')?.textContent ?? 'no lane', woken: l?.querySelector('[data-lane-feed]')?.textContent?.includes('AgentInbox delivery') === true }; }, ATLAS);
+        const rested = await until(async () => { const l = await lane(); return l.woken && !l.state.includes('Working') ? l : null; }, 45_000);
+        check(rested !== null, '6d-the-mail-woke-it-and-that-turn-ended', JSON.stringify(rested ?? await lane()));
+        // ON VIEW, set on the host's own screen: the next question is named, cannot be answered, and Open goes to its agent.
+        const watched = await click(g.host.page, '[data-connected-mode] [role="radio"]') && await until(() => page.evaluate(() => window.genieTestRemote.state()?.viewOnly === true), 20_000);
+        check(watched === true, '7a-the-person-is-put-on-View');
+        const { asked: next, said: tool7 } = await asks(g, 'When should the export start?', asked);
+        check(next !== null && next !== asked, '7b-the-agent-asked-again', tool7);
+        const named = `[data-lane-waiting="${next}"]`, tab = `[data-workspace-tab="agent:${ATLAS}"][aria-selected="true"]`;
+        const there = await has(page, named), form = await page.evaluate((sel) => Boolean(document.querySelector(sel)), `[data-deck-item="${next}"]`), early = await page.evaluate((sel) => Boolean(document.querySelector(sel)), tab);
+        await page.shot(join(OUT, '8-view-question-named.png'));
+        check(there === true && !form, '7c-the-question-is-named-with-nothing-to-answer', `named ${there}, its form ${form}`);
+        const opened = await click(page, `${named} button`) && await has(page, tab, 20_000);
+        await page.shot(join(OUT, '9-view-open-went-to-the-agent.png'));
+        check(!early && opened === true, '7d-Open-goes-to-the-agent', `its tab was on screen before: ${early}, after: ${opened}`);
         page.close();
         await finish();
     }

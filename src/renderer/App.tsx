@@ -25,17 +25,18 @@ import { mailSignals, type MailSignal } from '../core/mail-signals.js';
 import { addExchange, firstTold, liveExchanges, nextExchangeEnd, type OutsideExchange } from '../core/outside-comms.js';
 import { arrive, NO_PULSES, pulse, pulsingIds, type Pulses } from '../core/view-requests.js';
 import { CHAT_LIVE_LINES } from '../core/chat-window.js';
-import { useOlderChat } from './older-chat.js';
+import { useOlderChat, usePhoneOlder } from './older-chat.js';
 import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
 import { parseTabs } from '../core/workspace-tabs.js';
 import { addressOf, rehomeAddress, type AddressContext } from '../core/address.js';
-import { routeFor, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
+import { routeFor, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
 import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
+import { openSiteHere, siteGuestOf, useSharedSites } from './shared-sites-view.js';
 import { chatSubjectInScope, routeInScope, windowScopeOf } from '../core/workspace-window.js';
 import { TakeOverWindow } from './components/TakeOverWindow.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
@@ -73,7 +74,7 @@ import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import { accountsActionOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
-import { AgentWindows, connectRemote, type RemoteClient, type RemoteState } from './remote-bridge.js';
+import { AgentWindows, connectRemote, type RemoteClient, type RemoteState, type BrowseAbout } from './remote-bridge.js';
 import { redialer } from './remote-redial.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
 import { HOST_MIN_BUILD } from '../core/host-version.js';
@@ -508,7 +509,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     setRelayConnect({ kind: 'working', step: 'host' });
                     const transport = channelTransport(net, opened.channel);
                     // A host older than this client needs is said as such, never as its protocol words (Tynn #651).
-                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[]) => net.openBrowser!(opened.channel, address ?? null, hosts, browserView()) } : {}), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
+                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => net.openBrowser!(opened.channel, address ?? null, hosts, { ...browserView(), ...about }) } : {}), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
                     setClient(next);
                     setState(next.state());
                     return next.ready.then((r) => {
@@ -962,6 +963,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
     const { detail, problem: detailProblem } = useAgentDetail(bridge, agentId);
+    // The messages from before the rows a phone is sent, a small page at a time (Tynn #1254).
+    const older = usePhoneOlder(bridge ?? null, detail);
     // A tool row's whole output, from the host, as the desktop Stream asks for it — one function per agent, so rows keep theirs.
     const toolOutput = useMemo(() => (bridge && agentId !== null ? (toolCallId: string) => bridge.agents.toolOutput(agentId, toolCallId) : undefined), [bridge, agentId]);
     // A sent image's thumbnail, from the host (Tynn #642), as the desktop reads it: one function per agent.
@@ -1038,6 +1041,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onTell={tellAgent}
                 loadToolOutput={toolOutput}
                 loadAttachment={attachment}
+                older={older}
                 readProblem={detailProblem}
                 sending={sending}
                 reconnecting={reconnecting}
@@ -1277,9 +1281,7 @@ function DesktopApp({ bridge }: AppProps) {
     // Not readable yet (no snapshot): an old internal route is used as it is; an address waits on the Dashboard.
     const askedRoute = routeFor(address, addressContext);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
-    useEffect(() => {
-        if (route !== askedRoute) window.location.replace(`#${addressContext ? addressOf(route, addressContext) : route}`);
-    }, [route, askedRoute]);
+    useAddressInScope(address, (asked) => routeInScope(asked, windowScope, snapshot.agents), addressContext);
     /*
      * WHERE AN AGENT ACTED (genie#1265; the owner, 2026-10-27): an agent's file, tab or site never moves this window — its
      * workspace is marked, and the rail row (and the Dashboard's header) pulses until the person ARRIVES there; the arrival
@@ -1318,6 +1320,8 @@ function DesktopApp({ bridge }: AppProps) {
         if (next !== address) window.location.replace(`#${next}`);
     }, [remote.state?.connected, remote.state?.host, remote.bound, snapshot.workstation?.name, address]);
     const [features, setFeatures] = useFeatures(resolvedBridge);
+    // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
+    const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
     // The editors of the plugins enabled on the host (beta.33 item 14): the file panel routes claimed files to them.
     const pluginEditors = features.plugins?.editors ?? NO_PLUGIN_EDITORS;
     // The official panels' host calls (beta.33 item 14): the Repository panel's git, the ArtBoard, the files watcher.
@@ -2570,7 +2574,11 @@ function DesktopApp({ bridge }: AppProps) {
             gapps={resolvedBridge?.gapps}
             pickGappFolder={() => pickFolder('Choose the folder of the app package')}
             onBrowserBounds={(b) => { void (resolvedBridge?.features ?? NO_FEATURES).setBrowserBounds(b); }}
+            siteGuest={siteGuestOf(remote.state)}
+            sharedSites={sharedSites}
             onFeature={(action) =>
+                // Another machine's site opens in THIS machine's browser, through the connection (Tynn #1261).
+                (remote.state?.connected ? openSiteHere(action, sharedSites?.sites ?? features.hosting?.sites ?? [], resolvedBridge?.browserWindow) : null) ??
                 (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => {
                     setFeatures((cur) => newestSnapshot(cur, data));
                     // A refused or failed toolchain action comes back IN the snapshot and is drawn on its row

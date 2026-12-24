@@ -117,14 +117,19 @@ export function serviceActions(i: ServiceInstance, status: string, o: { warning:
     return { primary, menu: dangerLast(menu) };
 }
 
+/** What a share link's guest may do with the machine's sites (Tynn #1261): open them, or only see them. */
+export type SiteGuest = 'open' | 'look';
+
 /** `reach` (Tynn #1103): whether the site opens in the person's normal browser; with the front door off its action is disabled. */
-export function siteActions(s: HostedSite, o: { editing: boolean; reach?: SiteReach | null | undefined }): RowActions {
-    if (s.state === 'unservable') return NONE;
+export function siteActions(s: HostedSite, o: { editing: boolean; reach?: SiteReach | null | undefined; guest?: SiteGuest | undefined }): RowActions {
+    if (s.state === 'unservable' || o.guest === 'look') return NONE;
     const id = s.id;
     const up = s.state === 'running' || s.state === 'restarting' || s.state === 'external';
     const starting = s.state === 'starting';
     const down = (s.state === 'failed' || s.state === 'exited') && s.processIds.length > 0;
     const open: RowAction = { id: 'open', label: 'Open', icon: 'external-link', acts: [{ kind: 'hosting.openSite', siteId: id }] };
+    // Everything else is the machine's owner's: a guest is offered no button that can only be refused (Tynn #1261).
+    if (o.guest === 'open') return s.state === 'running' || s.state === 'external' ? { primary: [open], menu: [] } : NONE;
     // Tynn #1103: the person's own browser, beside Open (Genie's browser). It runs the #743 setup when one is due.
     const yours: RowAction = {
         id: 'open-in-your-browser', label: 'Open in your browser', icon: 'globe', acts: [{ kind: 'hosting.openInYourBrowser', siteId: id }],

@@ -119,7 +119,7 @@ describe('genie-host dials another machine for any role (Tynn #423), and only a 
     const open = () => {
         const calls: string[] = [];
         const link = { open: async (_owner: string, url: string) => { calls.push(url); return { ok: true as const, channel: 'c' }; }, openRelay: async () => ({ ok: false as const, reason: 'none' }), send: () => {}, close: () => {}, dropOwner: () => {}, browserVia: async () => ({ ok: false as const, reason: 'none' }) };
-        return { calls, protocol: deviceLinkProtocol({ link, openBrowser: async () => null, remoteVia: () => {} } as DeviceLinkProtocolPorts) };
+        return { calls, protocol: deviceLinkProtocol({ link, openBrowser: async () => null, remoteVia: () => {}, remoteRefused: () => {} } as DeviceLinkProtocolPorts) };
     };
 
     it('a socket to another machine is opened by the host; nothing about this machine is asked first', async () => {

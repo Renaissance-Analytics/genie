@@ -45,6 +45,10 @@ export interface BrowserRemote {
     readonly port: number;
     readonly ca: string | null;
     readonly hosts: readonly string[];
+    /** That machine's name, for the words a refusal is shown in (Tynn #1261); absent = `title`. */
+    readonly machine?: string;
+    /** Why none of its sites opens over this link, shown in the browser; absent = nothing to say. */
+    readonly notice?: string;
 }
 
 function browserRemote(raw: unknown): BrowserRemote {
@@ -52,7 +56,7 @@ function browserRemote(raw: unknown): BrowserRemote {
     const fine = typeof r.key === 'string' && r.key.startsWith('relay:') && typeof r.title === 'string' && typeof r.port === 'number'
         && (typeof r.ca === 'string' || r.ca === null) && Array.isArray(r.hosts) && r.hosts.every((h) => typeof h === 'string');
     if (!fine) throw new Error('that is not another workstation to browse');
-    return { key: r.key as string, title: r.title as string, port: r.port as number, ca: r.ca as string | null, hosts: r.hosts as string[] };
+    return { key: r.key as string, title: r.title as string, port: r.port as number, ca: r.ca as string | null, hosts: r.hosts as string[], ...(typeof r.machine === 'string' ? { machine: r.machine } : {}), ...(typeof r.notice === 'string' ? { notice: r.notice } : {}) };
 }
 
 /** The Genie window that asked for the browser, in screen coordinates: where the browser window opens (Tynn #739). */
@@ -80,6 +84,8 @@ export type BrowserEvent =
     | { readonly kind: 'open'; readonly url: string | null; readonly activation: BrowserActivation; readonly remote?: BrowserRemote; readonly anchor?: BrowserAnchor }
     /** Another workstation's door moved, or learned that host's CA: its window's session reads it live. */
     | { readonly kind: 'remoteVia'; readonly key: string; readonly port: number; readonly ca: string | null }
+    /** Another workstation did not open a site, and why (Tynn #1261). */
+    | { readonly kind: 'remoteRefused'; readonly key: string; readonly host: string; readonly reason: string }
     | { readonly kind: 'pages'; readonly pages: readonly BrowserPage[] }
     /** A panel's site, alone in its own window (the owner: "a single site ux"). */
     | { readonly kind: 'openSingle'; readonly panelKey: string; readonly url: string }
@@ -218,6 +224,14 @@ export class BrowserService {
                 if (typeof key !== 'string' || typeof port !== 'number' || (typeof ca !== 'string' && ca !== null)) throw new Error('that is not a door to another workstation');
                 if (this.#browser === null) this.#held = this.#held.map((e) => (e.kind === 'open' && e.remote?.key === key ? { ...e, remote: { ...e.remote, port, ca } } : e));
                 else this.#emit({ kind: 'remoteVia', key, port, ca });
+                return null;
+            }
+            case 'remoteRefused': {
+                const [key, name, reason] = args;
+                const host = genSiteName(name);
+                if (typeof key !== 'string' || !key.startsWith('relay:') || host === null || typeof reason !== 'string') throw new Error('that is not a site another workstation refused');
+                // With no browser linked there is no tab to say it in.
+                if (this.#browser !== null) this.#emit({ kind: 'remoteRefused', key, host, reason });
                 return null;
             }
             case 'register': {

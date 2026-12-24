@@ -41,6 +41,7 @@ import type { ProviderProgramChosen } from './components/ProviderProgramChoice.j
 import { ChatFlyout, type ChatThread } from './components/ChatFlyout.js';
 import { useNow } from './use-now.js';
 import { Dashboard } from './components/Dashboard.js';
+import { DeckRow } from './components/DeckRow.js';
 import { Onboarding } from './components/Onboarding.js';
 import { Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
@@ -53,7 +54,7 @@ import { UpdateWindow } from './components/UpdateWindow.js';
 import { Workspace, type WorkspaceOpsProps } from './components/Workspace.js';
 import { PanelHostContext } from './components/PluginPane.js';
 import { useArtboardWaiting } from './artboard-waiting.js';
-import { rememberGone } from '../core/waiting.js';
+import { rememberGone, withoutGone } from '../core/waiting.js';
 import { answerGoing, useWithLeftAnswers } from './kept-answers.js';
 import { WorkspaceTabs } from './components/WorkspaceTabs.js';
 import { readPlanOpen, writePlanOpen } from '../core/plan-column.js';
@@ -68,6 +69,8 @@ import { councilWaitingHere } from '../core/council-deck.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
 import { ComplianceSurface, type ComplianceBodyProps } from './components/CompliancePage.js';
 import { complianceWorkspace, waitingHere } from '../core/compliance-view.js';
+import type { SiteGuest } from './components/hosting-rows.js';
+import type { SharedSitesView } from './shared-sites-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
 import { GenieMailPage } from './components/PersonInbox.js';
@@ -361,6 +364,10 @@ export interface ShellProps {
     onSelectRow: (rowId: string | null) => void;
     /** Driving another machine: the title bar's REMOTE badge. Absent on the local machine. */
     remote?: ShellRemote | undefined;
+    /** What a share link's guest may do with that machine's sites (Tynn #1261); undefined = no guest's window. */
+    siteGuest?: SiteGuest | undefined;
+    /** The sites a one-workspace link shares, once read. */
+    sharedSites?: SharedSitesView | undefined;
     /**
      * WHAT THIS WINDOW MAY SHOW (Tynn #690), from the host's welcome (core/workspace-window.ts windowScopeOf): a workstation
      * window, or ONE workspace's — that workspace and nothing of the workstation; read-only, no send or act controls.
@@ -560,6 +567,8 @@ export function Shell({
     deckFormRefusal,
     deckBusy,
     refusedAnswer = null,
+    siteGuest,
+    sharedSites,
     remote,
     remoteConnect,
     onShareWorkstation,
@@ -663,6 +672,15 @@ export function Shell({
     useEffect(() => {
         setDeckGone((prev) => rememberGone(rememberGone(prev, deckRefusal, deckItemsNow), deckFormRefusal ?? null, deckItemsNow));
     }, [deckRefusal, deckFormRefusal, deckItemsNow]);
+    // A WINDOW OF ONE WORKSPACE HAS NO DASHBOARD (Tynn #1264): with Control its page draws that workspace's agents' questions, to
+    // be answered there. The agent decides whose one is, never its label; one that left while being written in has only that.
+    const pageQuestions = scoped && !readOnly && remote?.viewOnly !== true
+        ? withoutGone(withLeft ?? NO_DECK_ITEMS, deckGone).filter((item) => {
+            if (item.source !== 'agent-question' || item.agentId === null) return false;
+            const agent = snapshot.agents.find((a) => a.id === item.agentId);
+            return agent ? agent.workspaceId === scoped.workspaceId : item.workspaceId === scoped.workspaceId && !deckItemsNow.some((i) => i.id === item.id);
+        })
+        : NO_DECK_ITEMS;
     const [installAsked, setInstallAsked] = useState(false);
     const askInstall = (): void => {
         setInstallAsked(true);
@@ -889,8 +907,8 @@ export function Shell({
             ) : null}
             {restartScreen && !scoped ? <InstallScreen screen={restartScreen} onForce={() => { void updates.forceDrain?.(); }} /> : null}
             {/* A workspace's background processes or sites, from its row's indicator (Genie 1's modals). */}
-            {runtimeModal && runtimeWorkspace && !scoped ? (
-                <WorkspaceRuntimeModal kind={runtimeModal.kind} workspace={runtimeWorkspace} data={features} onAction={onFeature} onClose={() => setRuntimeModal(null)} />
+            {runtimeModal && runtimeWorkspace && (!scoped || runtimeModal.kind === 'sites') ? (
+                <WorkspaceRuntimeModal guest={siteGuest} shared={scoped ? sharedSites ?? { sites: [], refusal: null } : undefined} kind={runtimeModal.kind} workspace={runtimeWorkspace} data={features} onAction={onFeature} onClose={() => setRuntimeModal(null)} />
             ) : null}
 
             {/* THE DOCK'S NOTICE (§4.4): a second pin replaces the first VISIBLY; a refusal says why and offers pop-out. */}
@@ -1139,7 +1157,7 @@ export function Shell({
                     ) : null}
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
-                    {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface guest={siteGuest} tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={askForCouncil} waiting={councilWaiting} onAnswerWaiting={(item, optionId) => onAnswerDeckItem(item, optionId)} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'compliance' ? (
                         <ErrorBoundary surface="Compliance" resetKeys={[parsed.workspaceId]}>
@@ -1278,7 +1296,8 @@ export function Shell({
                             // Offered once the trust steps are known (so a workspace not read yet is not offered an Untrust).
                             onUntrust={features.trust && !scoped ? () => Promise.resolve(onFeature({ kind: 'workspace.untrust', workspaceId: parsed.workspaceId })) : undefined}
                             // Settings → Hosting opens the same modals as the row's indicators.
-                            onOpenRuntime={scoped ? undefined : (kind) => setRuntimeModal({ kind, workspaceId: parsed.workspaceId })}
+                            onOpenRuntime={(kind) => setRuntimeModal({ kind, workspaceId: parsed.workspaceId })}
+                            sitesOnly={scoped !== null}
                             workspace={workspaceFor(parsed.workspaceId)!}
                             terminals={shownTerminals}
                             readOnly={readOnly}
@@ -1303,6 +1322,13 @@ export function Shell({
                             rows={snapshot.agents}
                             // The workspace dashboard's "waiting on you" (q_09d1f4a0): a row opens its item on the Dashboard, on its agent's row.
                             deckItems={snapshot.deckItems ?? NO_DECK_ITEMS}
+                            questions={pageQuestions.length === 0 ? undefined : {
+                                ids: new Set(pageQuestions.map((item) => item.id)),
+                                rows: pageQuestions.map((item) => (
+                                    <DeckRow key={item.id} item={item} answering={answeringApproval} onAnswer={(it, optionId, note) => onAnswerDeckItem(it, optionId, note)} onOpenItem={openItem} onAnswerForm={onAnswerDeckForm}
+                                        formRefusal={deckRefusal ?? deckFormRefusal ?? null} refusedAnswer={refusedAnswer} focusId={null} focusRef={noticeFocus} now={Date.now()} busy={deckBusy} onDismiss={dismissQuestion} />
+                                )),
+                            }}
                             onOpenDeckItem={scoped ? undefined : (id) => onNavigate(`genie://dashboard?item=${encodeURIComponent(id)}`)}
                             onOpenAgent={onOpenAgent}
                             agentTabs={agentTabsOf(snapshot.agents, parsed.workspaceId)}
