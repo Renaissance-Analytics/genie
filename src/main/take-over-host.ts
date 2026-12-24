@@ -3,6 +3,7 @@ import type { AgentId, AgentRecord } from '../core/identity.js';
 import { type Burst, type TakeOverProbe } from '../core/observed.js';
 import { randomUUID } from 'node:crypto';
 import { takeOverEnv } from '../core/take-over-env.js';
+import type { NoTynn } from '../core/take-over-tynn.js';
 import type { TerminalsApi } from './terminals-host.js';
 
 /**
@@ -63,6 +64,8 @@ interface Live {
     startedAt: number;
     lastOutputAt: number | null;
     bursts: Burst[];
+    /** Why its agent has no Tynn in it (Tynn #1230), for whoever opens its window. */
+    noTynn: NoTynn | undefined;
     /** What was made for this TUI goes with it (take-over-launch.ts). */
     ended: () => void;
 }
@@ -126,12 +129,12 @@ export class TakeOverHost {
      *
      * `tui` is the whole command line and `ended` what to do when it is over (take-over-launch.ts).
      */
-    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean; ended?: () => void } = {}): { ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string } {
+    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean; noTynn?: NoTynn | undefined; ended?: () => void } = {}): { ok: true; terminalId: string; started?: boolean; noTynn?: NoTynn } | { ok: false; reason: string } {
         const window = options.window !== false;
         const existing = this.#live.get(record.id);
         if (existing) {
             if (window) this.#openWindow(`genie://takeover/${existing.terminalId}`);
-            return window ? { ok: true, terminalId: existing.terminalId } : { ok: true, terminalId: existing.terminalId, started: false };
+            return window ? { ok: true, terminalId: existing.terminalId } : { ok: true, terminalId: existing.terminalId, started: false, ...(existing.noTynn ? { noTynn: existing.noTynn } : {}) };
         }
 
         // The attribution id the TUI will pass as `terminalId` on every tool call. Minted HERE, before
@@ -156,9 +159,9 @@ export class TakeOverHost {
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
         const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) });
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
-        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], ended: options.ended ?? (() => {}) });
+        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: options.ended ?? (() => {}) });
         this.#changed();
-        if (!window) return { ok: true, terminalId: opened.id, started: true };
+        if (!window) return { ok: true, terminalId: opened.id, started: true, ...(options.noTynn ? { noTynn: options.noTynn } : {}) };
         this.#openWindow(`genie://takeover/${opened.id}`);
         return { ok: true, terminalId: opened.id };
     }

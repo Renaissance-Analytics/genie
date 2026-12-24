@@ -4,6 +4,8 @@ import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
 import { unsafeBatchArgument } from '../core/program-lookup.js';
 import { terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import type { NoTynn } from '../core/take-over-tynn.js';
+import type { TakeOverKey } from './agent-tynn-prep.js';
 import { CLAUDE_LAUNCH_SETTINGS } from './claude-launch-settings.js';
 import { pidAlive } from './engine-launch.js';
 
@@ -15,14 +17,14 @@ import { pidAlive } from './engine-launch.js';
  * used in its place. The key is in a file only this user may read, in a folder of this Take Over's own that goes with it. It is
  * not in the command line, and not in the environment, which every command the TUI runs could print.
  */
-export type TakeOverLaunch = { readonly ok: true; readonly command: string; ended(): void } | { readonly ok: false; readonly reason: string };
+export type TakeOverLaunch = { readonly ok: true; readonly command: string; /** Why it has no Tynn, which its window says. */ readonly noTynn?: NoTynn | undefined; ended(): void } | { readonly ok: false; readonly reason: string };
 
 export interface TakeOverLaunchPorts {
     /** The CLI's own file, found the way a session finds it, or `undefined`: its bare name. */
     readonly configured: (provider: string) => string | undefined;
     readonly lookup: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>;
-    /** The agent's own Tynn server with its key, or `null`: it has none. */
-    readonly tynn: (record: AgentRecord) => Promise<McpServer | null>;
+    /** The agent's own Tynn server with its key, or why it has none (`null`: its workspace is not linked to Tynn). */
+    readonly tynn: (record: AgentRecord) => Promise<TakeOverKey>;
     /** Folders to make this Take Over's private one in, the first that will do. */
     readonly places: readonly string[];
     /** Only this user may read it. */
@@ -45,15 +47,15 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
     if (started.includes(null)) return { ok: false, reason: `Take Over cannot start ${program.file}: its path has a space and a quotation mark. Nothing was opened.` };
     if (record.provider !== 'claude') return { ok: true, command: started.join(' '), ended: () => {} };
 
-    let tynn: McpServer | null = null;
-    try { tynn = await ports.tynn(record); } catch (error) { ports.log?.(`take over: no Tynn key for ${record.name}: ${reasonOf(error)}`); }
+    let key: TakeOverKey = { server: null, why: 'failed' };
+    try { key = await ports.tynn(record); } catch (error) { ports.log?.(`take over: no Tynn key for ${record.name}: ${reasonOf(error)}`); }
     const problems: string[] = [];
     for (const place of ports.places) {
         // Windows runs a batch file through cmd, which reads some characters of a path as part of a command: no quoting stops it.
         if (commandWord(place) === null || unsafeBatchArgument(program.file, [place]) !== null) { problems.push(`${place} has a character that cannot be given to ${program.file}`); continue; }
         try {
-            const files = await privateFiles(place, tynn, ports);
-            return { ok: true, command: [...started, ...files.args.map(commandWord)].join(' '), ended: files.remove };
+            const files = await privateFiles(place, key.server, ports);
+            return { ok: true, command: [...started, ...files.args.map(commandWord)].join(' '), ...(key.why === null ? {} : { noTynn: key.why }), ended: files.remove };
         } catch (error) { problems.push(`${place}: ${reasonOf(error)}`); }
     }
     return { ok: false, reason: `Take Over did not open: Genie found no folder for the private files Claude Code starts with. ${problems.join('; ')}.` };

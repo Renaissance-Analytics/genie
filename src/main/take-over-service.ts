@@ -1,6 +1,7 @@
 import { Coalescer, realSchedule } from '../core/coalesce.js';
 import type { AgentRecord } from '../core/identity.js';
 import type { TakeOverProbe } from '../core/observed.js';
+import type { NoTynn } from '../core/take-over-tynn.js';
 import type { Caller } from './mcp-tools.js';
 import type { TakeOverHost } from './take-over-host.js';
 import type { TakeOverLaunch } from './take-over-launch.js';
@@ -14,7 +15,7 @@ import type { TakeOverLaunch } from './take-over-launch.js';
 /** How often a window hears about a TUI that keeps printing. Starting and ending are told at once. */
 export const TAKE_OVER_PUSH_MS = 1_000;
 
-export type TakeOverStart = { ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string };
+export type TakeOverStart = { ok: true; terminalId: string; started?: boolean; /** Why its agent has no Tynn in it, which its window says (Tynn #1230). */ noTynn?: NoTynn } | { ok: false; reason: string };
 
 export interface TakeOverView {
     readonly live: Readonly<Record<string, TakeOverProbe>>;
@@ -70,7 +71,7 @@ export class TakeOverService {
         // Asked again: trust, the account or the workspace may have changed while the key was read.
         const now = this.#mayStart(agentId);
         let started: TakeOverStart;
-        try { started = now.ok ? this.#ports.host.start(now.record, now.path, launch.command, { window: false, ended: () => { launch.ended(); } }) : now; }
+        try { started = now.ok ? this.#ports.host.start(now.record, now.path, launch.command, { window: false, noTynn: launch.noTynn, ended: () => { launch.ended(); } }) : now; }
         catch (error) { started = { ok: false, reason: `Take Over did not open: ${error instanceof Error ? error.message : String(error)}` }; }
         if (!started.ok || started.started === false) launch.ended();
         return started;

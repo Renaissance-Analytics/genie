@@ -4,11 +4,15 @@ import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
+import { isNoTynn, type NoTynn } from '../core/take-over-tynn.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import type { AgentSecrets, TynnAgentSettings } from './tynn-agent-identities.js';
 import { tynnAgentTokens, tynnUnavailableNote, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
 import { CODEX_MCP_FILE, nodeTynnConfigFs, reconcileLegacyTynnConfig, tynnHeldByFileNote } from './tynn-config-cleanup.js';
+
+/** What a Take Over is given (Tynn #1230): the agent's own server, or why there is none; `null` when its workspace is not linked to Tynn. */
+export interface TakeOverKey { readonly server: McpServer | null; readonly why: NoTynn | null }
 
 /**
  * PREPARING AN AGENT'S TYNN SERVER: its own key, minted the first time, asked after at each start, held in the keychain. genie-host does
@@ -76,6 +80,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         unverified: new Map<string, { agent: AgentRecord; path: string; text: string | null }>(),
         restart: new Set<string>(),
     });
+    type Book = ReturnType<typeof book>;
     const sessions = book();
     const { without, heldByFile, prepared, unverified, restart } = sessions;
 
@@ -124,9 +129,20 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         return [...named];
     };
 
-    /** `forSession: false`: a Take Over's (Tynn #1230), beside the agent's session, whose own book it never touches. */
-    const prepare = async (agent: AgentRecord, signal: AbortSignal, forSession = true): Promise<readonly McpServer[]> => {
-        const { without, heldByFile, prepared, unverified, restart } = forSession ? sessions : book();
+    const prepare = (agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => prepareIn(sessions, agent, signal);
+    /** For a Take Over (Tynn #1230), beside the agent's session, whose own book it never touches. `why`: linked to Tynn, and no key all the same. */
+    const takeOver = async (agent: AgentRecord, signal: AbortSignal): Promise<TakeOverKey> => {
+        const own = book();
+        try {
+            const server = (await prepareIn(own, agent, signal))[0] ?? null;
+            return { server, why: server === null ? own.without.get(agent.id) ?? null : null };
+        } catch (error) {
+            if (!(error instanceof McpPreparationError)) return { server: null, why: 'failed' };
+            // Cut off by the wait's end: Tynn did not answer in time.
+            return { server: null, why: error.code === 'cancelled' ? 'offline' : isNoTynn(error.code) ? error.code : 'failed' };
+        }
+    };
+    const prepareIn = async ({ without, heldByFile, prepared, unverified, restart }: Book, agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
         const checkStop = () => { if (signal.aborted) throw new McpPreparationError('cancelled'); };
         checkStop();
         if (agent.workspaceId === OS_WORKSPACE) return [];
@@ -190,5 +206,5 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         return tokens.push({ workspacePath: workspace.path, agent, tynn: options.tynn() ?? null, fs: { read: async () => text, write: async () => { throw new Error('Private agent credentials never enter a workspace'); } } });
     };
 
-    return { prepare, note, recovery, waiting, push, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
+    return { prepare, takeOver, note, recovery, waiting, push, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
 }

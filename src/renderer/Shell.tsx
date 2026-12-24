@@ -22,6 +22,8 @@ import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
 import { folderName } from '../core/workspace-name.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
+import type { TakeOverAsk } from './use-take-overs.js';
+import { TakeOverNotice } from './components/TakeOverNotice.js';
 import { type DockPanel, type DockNotice, type PinnedPanel } from '../core/dock.js';
 import { chatScope, followChat } from '../core/chat-scope.js';
 import { composerMeter } from '../core/composer.js';
@@ -330,6 +332,9 @@ export interface ShellProps {
     /** This window's own build, when it reads this machine's host: compared with that host's (Tynn #1129). */
     clientBuild?: string | null;
     onTakeOver?: ((agentId: string) => void) | undefined;
+    /** The Take Overs being opened, and those that did not open, until read (use-take-overs.ts). */
+    takeOvers?: readonly TakeOverAsk[] | undefined;
+    onDismissTakeOver?: ((agentId: string) => void) | undefined;
     /** The safe-mode banner's "Send a crash report" (Tynn #386 part 4). Absent = this window cannot send one. */
     crashReport?: import('./components/SafeModeBanner.js').CrashReportPort | undefined;
     /** The workspace header's Terminal button (Tynn story #378): a throwaway terminal in a window. Absent = no button. */
@@ -574,6 +579,8 @@ function ShellBody({
     windowChrome,
     clientBuild = null,
     onTakeOver,
+    takeOvers = [],
+    onDismissTakeOver,
     crashReport,
     onOpenScratchTerminal,
     onChooseProviderProgram,
@@ -985,6 +992,8 @@ function ShellBody({
                 </div>
             ) : null}
 
+            {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onDismiss={onDismissTakeOver} />)}
+
             {/* SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726): on the machine being reached, never on a window driving another. */}
             {remote ? null : <ConnectedHereBanner remote={features.remote} onAction={onFeature} onNavigate={onNavigate} />}
 
@@ -1301,6 +1310,7 @@ function ShellBody({
                                 onRange={(next) => onNavigate(formatRoute({ ...parsed, range: next }))}
                                 // Take over is the host owner's (main/remote-host.ts), never a shared workspace's.
                                 onTakeOver={scoped ? undefined : onTakeOver}
+                                takingOver={takeOvers.some((t) => t.agentId === agentDetail.agent.id && t.refused === null)}
                                 approvalInToast={inToast(agentDetail.agent.id)}
                                 answeringApproval={answeringFor(answeringApproval, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
                                 approvalRefusal={refusalFor(approvalRefusal, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}

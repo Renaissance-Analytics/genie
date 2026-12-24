@@ -1,3 +1,5 @@
+import type { NoTynn } from './take-over-tynn.js';
+
 /**
  * THE TAKE OVER WINDOW'S ROUTE, MADE AND READ IN ONE PLACE (Tynn #529 part A; the Azure pair run, 2026-11-08).
  *
@@ -8,9 +10,9 @@
  * makes the route with `takeOverRouteOf`; the window reads either form with `takeOverTerminalOf`.
  */
 
-/** The route main opens a Take Over window on, for a terminal. */
-export function takeOverRouteOf(terminalId: string): string {
-    return `genie://takeover/${encodeURIComponent(terminalId)}`;
+/** The route main opens a Take Over window on, for a terminal. `noTynn`: why its agent has no Tynn there, which the window says. */
+export function takeOverRouteOf(terminalId: string, noTynn?: NoTynn): string {
+    return `genie://takeover/${encodeURIComponent(terminalId)}${noTynn === undefined ? '' : `?tynn=${noTynn}`}`;
 }
 
 /**

@@ -308,6 +308,8 @@ export interface AgentViewProps {
     onRange?: ((range: TimeRange | null) => void) | undefined;
     /** Take Over (§1): open this agent's TUI in a new window. */
     onTakeOver?: ((agentId: string) => void) | undefined;
+    /** It is being opened: its buttons show it (Tynn #1230). */
+    takingOver?: boolean | undefined;
     /** The chat is already on this page beside the view (the doctor window): no Chat button that would go nowhere. */
     chatInView?: boolean | undefined;
     /** Agent operations (§6.2); absent = none offered. */
@@ -427,7 +429,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
-    chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, bar, chatInView = false, ops,
+    chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, bar, chatInView = false, ops,
     startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
@@ -906,14 +908,14 @@ function AgentViewBody({
                             )}
                             {/* Take over and Open TUI only where this window can open one: a button with nothing behind it is not drawn. */}
                             {onTakeOver ? (
-                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="take-over" onClick={() => onTakeOver(agent.id)} aria-label="Take over" title="Take over (⌘⇧T)" className={BAR_ACTION}>
-                                    <Icon name="square-terminal" size="xs" />
+                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-busy={takingOver || undefined} data-action="take-over" onClick={() => onTakeOver(agent.id)} aria-label="Take over" title="Take over (⌘⇧T)" className={BAR_ACTION}>
+                                    <Icon name={takingOver ? 'loader' : 'square-terminal'} size="xs" className={takingOver ? 'animate-spin' : ''} />
                                 </Button>
                             ) : null}
                             {/* In the error state (the board): the agent's TUI, to diagnose it — called what it is, never "terminal" (Tynn #851). */}
                             {actions.openTerminal && onTakeOver ? (
-                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="open-tui-header" aria-label="Open TUI" title="Open the agent’s TUI: diagnostics and logins" onClick={() => onTakeOver(agent.id)} className={BAR_ACTION}>
-                                    <Icon name="app-window" size="xs" />
+                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-busy={takingOver || undefined} data-action="open-tui-header" aria-label="Open TUI" title="Open the agent’s TUI: diagnostics and logins" onClick={() => onTakeOver(agent.id)} className={BAR_ACTION}>
+                                    <Icon name={takingOver ? 'loader' : 'app-window'} size="xs" className={takingOver ? 'animate-spin' : ''} />
                                 </Button>
                             ) : null}
                     {ops && menu.length > 0 ? (
@@ -1436,9 +1438,9 @@ function AgentViewBody({
                                             {has.has('tui') && onTakeOver ? (
                                                 <div data-settings-row="tui" className={rowClass}>
                                                     <span className={labelClass}>TUI</span>
-                                                    <Button size="xs" type="button" data-action="open-tui" title="Open the agent’s TUI in a window of its own" onClick={() => onTakeOver(agent.id)} className="flex items-center gap-1.5 rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
-                                                        <Icon name="square-terminal" size="xs" />
-                                                        Open TUI
+                                                    <Button size="xs" type="button" aria-busy={takingOver || undefined} data-action="open-tui" title="Open the agent’s TUI in a window of its own" onClick={() => onTakeOver(agent.id)} className="flex items-center gap-1.5 rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
+                                                        <Icon name={takingOver ? 'loader' : 'square-terminal'} size="xs" className={takingOver ? 'animate-spin' : ''} />
+                                                        {takingOver ? 'Opening…' : 'Open TUI'}
                                                     </Button>
                                                     {help('Diagnostics and logins.')}
                                                 </div>
@@ -1708,8 +1710,8 @@ function AgentViewBody({
                                 <span className="text-[11px] text-[var(--fg-4)]">live, read-only here</span>
                                 <span className="flex-1" />
                                 {onTakeOver ? (
-                                    <Button size="xs" labelClassName="contents" type="button" data-action="take-over-rail" onClick={() => onTakeOver(agent.id)} className="flex items-center gap-1.5 text-[12px] text-[var(--fg-2)]">
-                                        Take over
+                                    <Button size="xs" labelClassName="contents" type="button" aria-busy={takingOver || undefined} data-action="take-over-rail" onClick={() => onTakeOver(agent.id)} className="flex items-center gap-1.5 text-[12px] text-[var(--fg-2)]">
+                                        {takingOver ? 'Opening…' : 'Take over'}
                                         <span className="font-mono text-[10px] text-[var(--fg-4)]">⌘⇧T</span>
                                     </Button>
                                 ) : null}
@@ -1731,7 +1733,7 @@ function AgentViewBody({
                             <div className="flex items-center gap-2">
                                 {/* No Restart of its own (genie#1238): the header's Restart is the one, in the same view. */}
                                 {/* The board's door in the block: the agent's TUI (Take Over) — the same door the header offers, where the reader is looking. Never called a terminal (Tynn #851). */}
-                                {onTakeOver ? <Button size="xs" type="button" data-action="open-tui-rail" title="Open the agent’s TUI: diagnostics and logins" onClick={() => onTakeOver(agent.id)} className="flex h-[26px] items-center rounded-lg border border-[var(--border-1)] px-2.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Open TUI</Button> : null}
+                                {onTakeOver ? <Button size="xs" type="button" aria-busy={takingOver || undefined} data-action="open-tui-rail" title="Open the agent’s TUI: diagnostics and logins" onClick={() => onTakeOver(agent.id)} className="flex h-[26px] items-center rounded-lg border border-[var(--border-1)] px-2.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">{takingOver ? 'Opening…' : 'Open TUI'}</Button> : null}
                                 <CopyLogButton text={[ended.reason, ended.lastTool ?? '', ended.log].filter(Boolean).join('\n')} />
                             </div>
                         </section>

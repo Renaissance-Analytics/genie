@@ -966,13 +966,14 @@ async function main(): Promise<void> {
     const ownTakeOver: Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> = {
         takeOver: async (args, context) => {
             const started = await takeOverService.start(args[0]);
-            if (started.ok) {
-                openCallersTerminalWindow(terminalWindowPorts, context, takeOverRouteOf(started.terminalId), {
-                    startedHere: started.started === true,
-                    ended: () => takeOverService.ended(started.terminalId),
-                });
-            }
-            return started;
+            if (!started.ok) return started;
+            // Its window says when the agent has no Tynn in it; another machine opens its own window on the same route.
+            const route = takeOverRouteOf(started.terminalId, started.noTynn);
+            openCallersTerminalWindow(terminalWindowPorts, context, route, {
+                startedHere: started.started === true,
+                ended: () => takeOverService.ended(started.terminalId),
+            });
+            return { ...started, route };
         },
     };
     /** Where a Take Over's private files go: Genie's own folder, and one outside the profile for a batch file that cannot be given a path with the person's name in it. */

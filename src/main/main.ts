@@ -7,7 +7,7 @@ import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { MainErrorBook, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
 import { forwardRendererConsole } from '../core/render-error.js';
 import { relayWorkstationOf, remoteFromSearch, remoteWindowSearch } from '../core/remote-window.js';
-import { takeOverRouteOf } from '../core/take-over-route.js';
+import { takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
 import { browserConnectionFor } from '../core/browser-connection.js';
 import { drivablePages } from './page-navigation-electron.js';
 import { livenessOf } from '../core/liveness.js';
@@ -1576,8 +1576,8 @@ async function boot(): Promise<void> {
     // connecting out (Tynn #423): Tynn decides who may reach a host, and the host whom it admits.
     ipcMain.handle('genie:remote-takeover-open', (_event, url: unknown, terminalId: unknown, ticket: unknown, name: unknown, route: unknown) => {
         if (typeof url !== 'string' || typeof terminalId !== 'string' || typeof ticket !== 'string' || ticket === '') return { ok: false, reason: 'not a Take Over window' };
-        // A sign-in's window shows its steps (Tynn #896): its login route, when it is that same terminal's.
-        openRemoteTakeOverWindow(url, terminalId, ticket, typeof name === 'string' ? name : null, typeof route === 'string' && loginTerminalOf(route) === terminalId ? route : null);
+        // A sign-in's window shows its steps (Tynn #896), a Take Over's why its agent has no Tynn (Tynn #1230): the host's route, when it is that same terminal's.
+        openRemoteTakeOverWindow(url, terminalId, ticket, typeof name === 'string' ? name : null, typeof route === 'string' && (loginTerminalOf(route) === terminalId || takeOverTerminalOf(route) === terminalId) ? route : null);
         return { ok: true };
     });
     // The Take Over window's ticket, read ONCE: the read deletes it.

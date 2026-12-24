@@ -1,6 +1,6 @@
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
-import { agentTynnPrep, type AgentTynnPrepOptions } from './agent-tynn-prep.js';
+import { agentTynnPrep, type AgentTynnPrepOptions, type TakeOverKey } from './agent-tynn-prep.js';
 import type { AgentSecrets } from './tynn-agent-identities.js';
 
 /**
@@ -32,8 +32,8 @@ export interface HostAgentKeysResult {
     readonly note: string | null;
 }
 export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSignal) => Promise<HostAgentKeysResult>) & {
-    /** The agent's own Tynn server for a Take Over (Tynn #1230), or `null`. What its session goes by, its note and its restarts, is left alone. */
-    takeOver(agent: AgentRecord): Promise<McpServer | null>;
+    /** The agent's own Tynn server for a Take Over (Tynn #1230), or why there is none. What its session goes by, its note and its restarts, is left alone. */
+    takeOver(agent: AgentRecord): Promise<TakeOverKey>;
     recovery(options?: { readonly secretsMoved?: boolean }): Promise<string[]>;
     waiting(): boolean;
     /** The keys the keychain lost: their ids on record, and forgetting them so each agent's next start mints one (P7.3). */
@@ -59,6 +59,6 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         options.onPrepared?.();
         return { servers, note: prep.note(agent.id) };
     };
-    const takeOver = async (agent: AgentRecord): Promise<McpServer | null> => (await prep.prepare(agent, AbortSignal.timeout(TAKE_OVER_KEY_MS), false))[0] ?? null;
+    const takeOver = (agent: AgentRecord): Promise<TakeOverKey> => prep.takeOver(agent, AbortSignal.timeout(TAKE_OVER_KEY_MS));
     return Object.assign(read, { takeOver, recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push });
 }

@@ -112,7 +112,7 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     writeFileSync(join(home, 'settings.json'), JSON.stringify({ enableAllProjectMcpServers: true, permissions: { allow: ['mcp__tynn'] } }));
     const launch = how === 'neither' ? { ok: true as const, command: 'claude', ended: () => {} } : await takeOverLaunch(agentRecord({ id: mintAgentId(), workspaceId: 'probe', provider: 'claude', name: 'probe' }), {
         configured: providerBinary, lookup: realProgramPorts(process.env), places: [genie], restrict: (folder) => restrictPrivateDirectories([folder]), log: say,
-        tynn: async () => (how === 'handed' ? { type: 'http', name: 'tynn', url: `${base}/own/tynn`, headers: [{ name: 'Authorization', value: `Bearer ${OWN}` }] } : null),
+        tynn: async () => (how === 'handed' ? { why: null, server: { type: 'http', name: 'tynn', url: `${base}/own/tynn`, headers: [{ name: 'Authorization', value: `Bearer ${OWN}` }] } } : { server: null, why: 'refused' }),
     });
     if (!launch.ok) { say(`ROW ${label}\n    NOT OPENED: ${launch.reason}`); wrong.push(label); return; }
     const words = parseCommandLine(launch.command), at = words.args.indexOf('--mcp-config'), mcpFile = at < 0 ? null : words.args[at + 1]!;

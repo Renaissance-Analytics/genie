@@ -376,7 +376,7 @@ export interface GenieBridge {
      * watches. The answer says whether it opened and which terminal, or why not.
      */
     /** From another machine (Tynn #529 part A) the answer also carries the ticket for this machine's Take Over window. */
-    takeOver(agentId: string): Promise<{ ok: true; terminalId: string; ticket?: string; started?: boolean } | { ok: false; reason: string }>;
+    takeOver(agentId: string): Promise<{ ok: true; terminalId: string; ticket?: string; route?: string; started?: boolean } | { ok: false; reason: string }>;
 
     /** The safe-mode banner's crash report (Tynn #386 part 4): never sent until the person presses Send. Absent = remote. */
     crashReport?: {
