@@ -178,9 +178,6 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
                 params.set('workspace', r.commandRun.workspaceId);
             }
             return withQuery(`${ws}/hosting`, params);
-        case 'compliance':
-            if (r.workspaceId !== null) params.set('workspace', r.workspaceId);
-            return withQuery(`${ws}/compliance`, params);
         case 'settings':
             return `genie://${ws}/settings${r.section ? `/${r.section}` : ''}`;
         case 'browser':
@@ -246,7 +243,8 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
         // The Deck merged into the Dashboard (Tynn #730): its address is the Dashboard's, on the item it named.
         case 'deck': return `genie://dashboard${q(keep(['item']))}`;
         case 'hosting': return `genie://hosting${q(keep(['tab', 'process', 'workspace']))}`;
-        case 'compliance': return `genie://compliance${q(keep(['workspace']))}`;
+        // Compliance is a workspace's tab now (Tynn #1290): the address its page had leads there.
+        case 'compliance': return params.get('workspace') ? `genie://workspace/${params.get('workspace')}?view=compliance` : 'genie://compliance';
         case 'settings': return third ? `genie://settings/${third}` : 'genie://settings';
         case 'browser': return `genie://browser${q(keep(['url']))}`;
         case 'takeover': return third ? `genie://takeover/${third}${q(keep(['login', 'switch', 'choose', 'account']))}` : null;

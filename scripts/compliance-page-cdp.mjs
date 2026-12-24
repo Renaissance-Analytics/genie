@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * THE COMPLIANCE PAGE, OPENED AND ANSWERED AS A PERSON DOES (Tynn #518, #1200), in the real app on a TEST MACHINE, never a desktop.
+ * A WORKSPACE'S COMPLIANCE TAB, OPENED AND ANSWERED AS A PERSON DOES (Tynn #518, #1200, #1290), in the real app on a TEST MACHINE, never a desktop.
  *
  *   npm ci && node node_modules/electron/install.js && npm run build
  *   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-page-cdp.mjs [out-dir]
  *
  * The app, its genie-host, git and the content are real, on a home of their own. One picture a state:
  *   1 the first visit: one question, and "All questions" with how many there are     2 one answered: the next question, and what applies
- *   3 the list opened: what is still unresolved
+ *   3 the list opened: what is still unresolved      4 back from another tab and the Dashboard: where they were in it
+ *   5 opened by the command, from the Dashboard
  *
  * How many questions there are is read from the host, never written here, so new content does not break this.
  * Prints a PASS/FAIL line per check, then `### compliance-page=PASS|FAIL`; exits non-zero on FAIL.
@@ -86,8 +87,10 @@ try {
     const there = await page((id) => window.genieTest.compliance.scope(id).then((r) => (r.ok ? { questions: new Set(r.scope.obligations.flatMap((o) => o.open.map((q) => q.question_id))).size, obligations: r.scope.obligations.length } : { reason: r.reason })), WORKSPACE);
     check(there.questions > 1, '0-the-host-has-questions-to-ask', JSON.stringify(there));
 
-    // 1. THE FIRST VISIT, from the rail.
-    await press('[data-nav="genie://compliance"]');
+    // 1. THE FIRST VISIT: the workspace, and its tab.
+    await press(`[data-nav="genie://workspace/${WORKSPACE}"]`);
+    await press('[data-workspace-tab="compliance"]');
+    check(await page(() => document.querySelector('[data-nav="genie://compliance"], [data-action="open-compliance"]') === null), '1-no-row-in-the-sidebar-and-no-button-on-the-bar');
     const first = await until(asking, 20_000, 200);
     check(first !== null, '1a-the-page-opens-on-one-question', first ?? (await text('body'))?.slice(0, 300));
     const all = await heading();
@@ -108,6 +111,33 @@ try {
     const now = await heading();
     check(listed > 0 && now?.name === 'Unresolved' && now.count === listed, '3-the-list-opens-with-as-many-as-it-says', `${listed} listed; ${JSON.stringify(now)}`);
     await shot('3-the-list');
+
+    // 4. ELSEWHERE AND BACK: the list is still open, and the page is where they had scrolled it.
+    const place = () => page(() => { const e = document.querySelector('[data-workspace-body="compliance"] [data-kept-tab]'); return e ? { top: Math.round(e.scrollTop), listed: e.querySelectorAll('[data-compliance-group="unresolved"] [data-obligation]').length } : null; });
+    const middle = await page(() => { const r = document.querySelector('[data-kept-tab]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: middle.x, y: middle.y, deltaX: 0, deltaY: 400 });
+    await sleep(700);
+    const left = await place();
+    check(left !== null && left.top > 0 && left.listed === listed, '4a-scrolled-down-the-list', JSON.stringify(left));
+    await press('[data-workspace-tab="files"]');
+    check(Boolean(await until(async () => (await place()) === null, 10_000, 100)), '4b-another-tab');
+    await press('[data-nav="genie://dashboard"]');
+    await until(() => page(() => document.querySelector('[data-surface="dashboard"]') !== null), 10_000, 100);
+    await press(`[data-nav="genie://workspace/${WORKSPACE}"]`);
+    await press('[data-workspace-tab="compliance"]');
+    const back = await until(place, 10_000, 100);
+    check(JSON.stringify(back) === JSON.stringify(left), '4c-back-where-they-were', JSON.stringify({ left, back }));
+    await shot('4-back-where-they-were');
+
+    // 5. THE COMMAND, from the Dashboard: the tab of the workspace they were in last.
+    await press('[data-nav="genie://dashboard"]');
+    await until(() => page(() => document.querySelector('[data-surface="dashboard"]') !== null), 10_000, 100);
+    const key = { key: 'k', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: 2 };
+    for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, ...key });
+    await press('[data-command-item="action:go-compliance"]');
+    const opened = await until(() => page((id) => (document.querySelector(`[data-workspace-body="compliance"] [data-compliance-ready="${id}"]`) ? window.location.hash : null), WORKSPACE), 10_000, 100);
+    check(/[/]compliance$/.test(opened ?? ''), '5-the-command-opens-that-workspaces-tab', opened);
+    await shot('5-by-the-command');
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
 }

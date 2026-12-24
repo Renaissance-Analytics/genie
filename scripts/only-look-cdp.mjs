@@ -40,7 +40,7 @@ const has = (page, selector, ms = 30_000) => until(() => page.evaluate((sel) => 
 
 /** The controls that write, by their own handles: each that is on screen and can be pressed. */
 const WRITES = ['[data-add-agent]', '[data-action="add-agent"]', '[data-action="add-workspace"]', '[data-action="remove-workspace"]', '[data-action="hibernate"]', '[data-action="ws-move-open"]',
-    '[data-action="restart"]', '[data-action="stop-turn"]', '[data-action="add-site"]', '[data-action="add-process"]', '[data-action="share-workspace"]', '[data-action="storage-measure"]',
+    '[data-action="restart"]', '[data-action="stop-turn"]', '[data-action="add-site"]', '[data-action="add-process"]', '[data-action="share-workspace"]', '[data-action="storage-measure"]', '[data-answer]',
     '[data-setting-control] :is(button, input, select, [role="switch"])', '[data-ws-card] :is(input, select, [role="switch"])', '[data-chat-composer] :is([role="textbox"], button)'];
 const live = (page) => page.evaluate((list) => list.flatMap((sel) => {
     const on = [...document.querySelectorAll(sel)].filter((el) => !el.disabled && !el.closest('fieldset[disabled], [inert]') && el.getClientRects().length > 0);
@@ -85,8 +85,8 @@ async function joined(name, cap, scope) {
 
 const HOME = `genie://workspace/${WORKSPACE}`;
 const PAGES = {
-    whole: [['dashboard', 'genie://dashboard'], ['workspace', HOME], ['workspace-settings', `${HOME}?view=settings`], ['agent-settings', `genie://agent/${ATLAS}?tab=settings`], ['settings', 'genie://settings/general'], ['processes', 'genie://hosting?tab=processes'], ['services', 'genie://hosting?tab=services']],
-    one: [['workspace', HOME], ['workspace-settings', `${HOME}?view=settings`], ['agent-settings', `genie://agent/${ATLAS}?tab=settings`]],
+    whole: [['dashboard', 'genie://dashboard'], ['workspace', HOME], ['workspace-settings', `${HOME}?view=settings`], ['agent-settings', `genie://agent/${ATLAS}?tab=settings`], ['settings', 'genie://settings/general'], ['compliance', `${HOME}?view=compliance`], ['processes', 'genie://hosting?tab=processes'], ['services', 'genie://hosting?tab=services']],
+    one: [['workspace', HOME], ['compliance', `${HOME}?view=compliance`], ['workspace-settings', `${HOME}?view=settings`], ['agent-settings', `genie://agent/${ATLAS}?tab=settings`]],
 };
 
 /** Each page: its picture, the controls that write and can be pressed, and what it says. */
@@ -151,6 +151,11 @@ try {
         const on = await live(page), says = await reasons(page);
         check(on.length === 0, 'reads-1-a-link-that-only-reads-has-none', on.join(', '));
         check(says.length > 0, 'reads-2-and-says-so', JSON.stringify(says));
+        // Its Compliance tab, by hand (Tynn #1290): what applies there is read, and nothing is answered.
+        const tab = await click(page, '[data-workspace-tab="compliance"]') && await has(page, `[data-workspace-body="compliance"] [data-compliance-ready="${WORKSPACE}"]`);
+        const words = await page.evaluate(() => document.querySelector('[data-compliance-read-only]')?.textContent ?? null);
+        await page.shot(join(OUT, 'reads-compliance.png'));
+        check(tab && words?.includes('This link only reads.') && (await live(page)).length === 0, 'reads-3-its-compliance-tab-is-read-and-not-answered', JSON.stringify(words));
         page.close();
         await finish();
     }

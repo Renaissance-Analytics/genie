@@ -761,7 +761,7 @@ export const NO_FEATURES: GenieBridge['features'] = {
     soundData: async () => null,
 };
 
-export const SERVABLE: readonly Surface[] = ['dashboard', 'mail', 'agent', 'workspace', 'takeover', 'files', 'flow', 'knowledge', 'flows', 'councils', 'hosting', 'compliance', 'settings', 'browser'];
+export const SERVABLE: readonly Surface[] = ['dashboard', 'mail', 'agent', 'workspace', 'takeover', 'files', 'flow', 'knowledge', 'flows', 'councils', 'hosting', 'settings', 'browser'];
 
 /**
  * The terminal bridge when there is NO bridge — a render test, or `App` before `window.genie`

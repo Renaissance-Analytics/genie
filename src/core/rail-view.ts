@@ -190,7 +190,7 @@ export const FEATURE_ICONS: readonly FeatureIcon[] = [
 export type Surface = 'dashboard' | 'mail' | 'agent' | 'workspace' | 'takeover' | 'files' | 'flow' | 'knowledge' | 'flows' | 'hosting' | 'councils' | 'compliance' | 'settings' | 'browser';
 
 /** The rail's fixed rows. */
-export type RailSurface = 'dashboard' | 'mail' | 'genie' | 'councils' | 'hosting' | 'compliance' | 'browser' | 'workspace' | 'settings';
+export type RailSurface = 'dashboard' | 'mail' | 'genie' | 'councils' | 'hosting' | 'browser' | 'workspace' | 'settings';
 
 /**
  * Which rail rows a build can offer, DERIVED from which surfaces it can serve.
@@ -211,7 +211,6 @@ export function railSurfacesFor(servable: readonly Surface[]): readonly RailSurf
     // Labelled rows, not palette-only (the owner, 2026-10-14: "WTF happened to all of our genie sites and bg processes
     // features?" — Hosting, Toolchain and AgentInbox were built, served, and reachable from nowhere).
     if (servable.includes('hosting')) rows.push('hosting');
-    if (servable.includes('compliance')) rows.push('compliance');
     // The Genie Browser (the owner: "we are missing the Genie Browser for testing and access to sites").
     if (servable.includes('browser')) rows.push('browser');
     // No Toolchain row (beta.33 item 20): it is Settings → Toolchain, reached through the Settings row.
