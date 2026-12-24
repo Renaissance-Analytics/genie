@@ -382,6 +382,8 @@ describe('what stays the owner’s, or this machine’s own screen’s', () => {
     it.each([
         ['letting a device in', { kind: 'remote.answerPair', id: 'p1', allow: true }, 'OC'],
         ['who may change things', { kind: 'remote.setMode', label: 'vera', mode: 'control' }, 'OC'],
+        // Tynn #1268: whom the person here takes agent mail from, the guest themself included.
+        ['whose agents may write here', { kind: 'remote.setAgentMail', id: 'c1', on: true }, 'OC'],
         ['locking the host', { kind: 'remote.lock' }, 'C'],
         ['unlocking it', { kind: 'remote.unlock' }, 'C'],
     ])('%s', async (_what, action, refused) => {
