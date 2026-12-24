@@ -302,6 +302,31 @@ describe('the other machine decides, as over Tynn', () => {
         await expect(ask(via.port, 'tracker.gen')).rejects.toThrow();
     });
 
+    it('the lock: a paired device is the owner’s own, and passes it, as the owner does over Tynn', async () => {
+        const h = here();
+        await h.register();
+        await h.dial();
+        studio.lock();
+        expect((await ask((await h.door()).port, 'tracker.gen')).status).toBe(200);
+        // CONTROL: the same lock with view only refuses it.
+        studio.setMode('my desk', 'view');
+        expect(await ask((await h.door()).port, 'tracker.gen')).toMatchObject({ status: 502, body: 'studio set my desk to view only' });
+    });
+
+    it('a device removed there that connects again is not let in: it is not listed, and opens nothing', async () => {
+        const h = here();
+        await h.register();
+        await h.dial();
+        studio.revokeDevice(studio.status().devices[0]!.id);
+        await until(() => h.last()!.machines.length === 0, 'it is off the list');
+        const { channel } = await h.call('w1', 'open', URL_A) as { channel: string };
+        await h.call('w1', 'send', channel, JSON.stringify({ kind: 'hello', auth: { kind: 'saved', label: 'my desk' } }));
+        await until(() => h.toWindow.some((f) => f.channel === channel && f.text.includes('is not paired with studio')), 'it is refused');
+        expect(h.last()!.machines).toEqual([]);
+        expect(await h.call('w1', 'openBrowser', channel, 'https://tracker.gen/', [], {})).toMatchObject({ ok: false });
+        expect(dials).toEqual([]);
+    });
+
     it('a malformed site frame opens nothing and ends nothing', async () => {
         const { client, server } = inMemoryPair();
         const said: string[] = [];
