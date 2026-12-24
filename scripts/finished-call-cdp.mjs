@@ -85,7 +85,8 @@ try {
     hostRecord = json(join(runtime, 'host.json'));
     await page.send('Page.enable');
     // Wide enough for the Stream beside the chat: at a test machine's 1024 px what a row says is out of view.
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1680, height: 900, deviceScaleFactor: 1, mobile: false });
+    const wide = () => page.send('Emulation.setDeviceMetricsOverride', { width: 1680, height: 900, deviceScaleFactor: 1, mobile: false });
+    await wide();
 
     await closeWhatsNew((expression) => page.evaluate(expression));
 
@@ -139,6 +140,12 @@ try {
     const three = await says();
     check('3-all-have-ended', OK.test(three[0] ?? '') && OK.test(three[1] ?? '') && APPLIED.test(three[2] ?? ''), 'every call says how it ended', three);
     await shot('3-all-have-ended');
+    // The same rows at the machine's own width: what is cut there is written down, not judged (Tynn #1297).
+    await page.send('Emulation.clearDeviceMetricsOverride'); await sleep(1_000);
+    const own = { width: await page.evaluate('innerWidth'), rows: (await calls()).map(({ kind, says: word, seen }) => ({ kind, says: word, seen })) };
+    console.log(`FACT the machine's own width :: ${JSON.stringify(own)}`);
+    writeFileSync(join(OUT, 'own-width.png'), Buffer.from((await page.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    await wide(); await sleep(500);
 
     await until('the turn to be over', () => page.evaluate(() => !document.querySelector('[data-surface="agent"] [data-pill$="running"]')), 20_000).catch(() => null);
     await press(FIELD);
