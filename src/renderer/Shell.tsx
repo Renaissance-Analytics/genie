@@ -148,6 +148,8 @@ function useUpdateState(updates: GenieBridge['updates']): UpdateState | null {
 
 export interface ShellProps {
     route: string;
+    /** How often the person asked for the chat with its key: a chat folded away in a narrow window opens (Tynn #1306). */
+    chatAsked?: number | undefined;
     /** What the title bar shows: the ADDRESS (genie://{workstation}/{workspace-slug}/{tab}, core/address.ts); the route when absent. */
     address?: string | undefined;
     snapshot: GenieSnapshot;
