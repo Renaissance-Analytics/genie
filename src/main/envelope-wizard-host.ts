@@ -1,4 +1,4 @@
-import { basename, join } from 'node:path';
+import { basename, join, normalize } from 'node:path';
 import { convertCommitMessage, envelopeRepos, isLocalPathLike, planProblem, type EntryKind, type EnvelopePlan, type SourceAnalysis } from '../core/envelope-plan.js';
 import { repoFolderName } from '../core/workspace-model.js';
 import { remoteChoiceProblem, type Published, type RemoteChoice } from '../core/agi-remote.js';
@@ -133,7 +133,7 @@ export async function buildEnvelope(ops: WorkspaceOpsPorts, env: EnvelopePorts, 
         try {
             const manifest = (await ops.fs.readJson(join(ws, 'project.json'))) as Record<string, unknown> | null;
             await ops.fs.writeJson(join(ws, 'project.json'), { ...manifest, ...envelopeRepos(members, plan.primary) }, manifest);
-        } catch (error) { return leftAsItIs(error, (why) => `Genie made ${ws}, but did not record its repositories: ${why}`); }
+        } catch (error) { return leftAsItIs(error, (why) => `Genie made ${normalize(ws)}, but did not record its repositories: ${why}`); }
     }
     for (const k of plan.knowledge) {
         const leaf = basename(k.from.replace(/[\\/]+$/, ''));

@@ -1,4 +1,4 @@
-import { basename, join } from 'node:path';
+import { basename, join, normalize } from 'node:path';
 import type { AgentRecord } from '../core/identity.js';
 import type { LiveSession } from '../core/roster.js';
 import { classifyFolder, gitAddPlan, hibernate, planAdd, repoFolderName, stampSchema, SCHEMA_REVISION, type FolderKind, type GitAddPlan, type PlanStep } from '../core/workspace-model.js';
@@ -417,7 +417,7 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
             const current = await ports.fs.readJson(manifestPath);
             if (!isRecord(current)) await ports.fs.writeJson(manifestPath, { ...freshManifest(path, 'empty'), ...plan.manifest }, null);
             else if (!sameLink(current.tynn, plan.manifest.tynn)) await ports.fs.writeJson(manifestPath, { ...current, tynn: plan.manifest.tynn }, current);
-        } catch (error) { return leftAsItIs(error, (why) => `Genie cloned it into ${path} and did not add it: ${why} To try again, use Open existing folder on it.`); }
+        } catch (error) { return leftAsItIs(error, (why) => `Genie cloned it into ${normalize(path)} and did not add it: ${why} To try again, use Open existing folder on it.`); }
         await ports.registry.addWorkspace({ id, path, envFile: registeredEnvFile(ports) });
         return { ok: true, id, kind: plan.kind, stamped: null };
     }
@@ -451,7 +451,7 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
         } catch (error) {
             return { ok: false, reason: `Genie added the repositories to ${path}, but git could not commit them: ${why(error)}` };
         }
-    } catch (error) { return leftAsItIs(error, (said) => `Genie made ${path}, but did not record its repositories: ${said}`); }
+    } catch (error) { return leftAsItIs(error, (said) => `Genie made ${normalize(path)}, but did not record its repositories: ${said}`); }
 
     await ports.registry.addWorkspace({ id, path, envFile: registeredEnvFile(ports) });
     return { ok: true, id, kind: 'empty', stamped: null };
