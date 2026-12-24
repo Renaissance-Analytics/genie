@@ -59,7 +59,6 @@ import { PanelHostContext } from './components/PluginPane.js';
 import { useArtboardWaiting } from './artboard-waiting.js';
 import { rememberGone, withoutGone } from '../core/waiting.js';
 import { answerGoing, useWithLeftAnswers } from './kept-answers.js';
-import { WorkspaceTabs } from './components/WorkspaceTabs.js';
 import { readPlanOpen, writePlanOpen } from '../core/plan-column.js';
 import { addTab, agentTabsOf, parseTabs, serializeTabs, workspaceViewRoute } from '../core/workspace-tabs.js';
 import { FilesPanelContainer } from './components/FilesPanelContainer.js';
@@ -1244,37 +1243,30 @@ function ShellBody({
                             <AgentView
                                 // ITS WORKSPACE'S STRIP IS ITS BAR (TopBar.tsx; the owner on beta.64: one bar for every view): the agent puts
                                 // its state, its own views and its actions at the strip's right end; nothing is drawn above or below it.
-                                bar={agentWorkspace ? (trailing) => (
-                                    <ErrorBoundary surface="Tab strip" resetKeys={[parsed.agentId]}>
-                                    <WorkspaceTabs
-                                        designed={parseTabs(typeof workspaceOps?.settings?.values?.['workspace_tabs'] === 'string' ? (workspaceOps.settings.values['workspace_tabs'] as string) : '{"tabs":[]}')}
-                                        agents={agentTabsOf(snapshot.agents, agentWorkspace.id)}
-                                        current={{ kind: 'agent', id: parsed.agentId }}
-                                        onShare={scoped || readOnly ? undefined : workspaceOps?.onShare}
-                                        color={agentWorkspace.color ?? null}
-                                        canDesign={!readOnly && Boolean(workspaceOps?.settings && workspaceOps.settings.values !== null)}
-                                        hasSettings={Boolean(workspaceOps?.settings || workspaceOps?.governs || workspaceOps?.repos)}
-                                        artboardWaiting={agentArtboardWaiting}
-                                        github={features.issueWatch?.[agentWorkspace.id]?.linked === true}
-                                        // The same strip as the workspace's own views (Tynn #545): the Tynn tab is there whatever is selected.
-                                        tynn={features.issueWatch?.[agentWorkspace.id]?.linked === true && tynnBoard !== undefined}
-                                        // Storage too, as on the workspace's own views (Tynn #697): one strip whatever is selected.
-                                        storage={Boolean(features.storage)}
-                                        onView={(v) => onNavigate(workspaceViewRoute(agentWorkspace.id, v))}
-                                        onAdd={() => {
-                                            const raw = workspaceOps?.settings?.values?.['workspace_tabs'];
-                                            const made = addTab(parseTabs(typeof raw === 'string' ? raw : '{"tabs":[]}'));
-                                            workspaceOps?.settings?.onSet('workspace_tabs', serializeTabs(made.state));
-                                            onNavigate(workspaceViewRoute(agentWorkspace.id, `tab:${made.id}`));
-                                        }}
-                                        onOpenAgent={onOpenAgent}
-                                        // The Active Plan column's toggle, at the strip's right end — only where the column exists.
-                                        {...(agentDetail.agent.fidelity !== 'observed' ? { planToggle: { open: planOpen, onToggle: () => setPlanColumn(!planOpen) } } : {})}
-                                        trailing={trailing}
-                                        path={agentDetail.agent.cwd ?? null}
-                                    />
-                                    </ErrorBoundary>
-                                ) : undefined}
+                                strip={agentWorkspace ? {
+                                    designed: parseTabs(typeof workspaceOps?.settings?.values?.['workspace_tabs'] === 'string' ? (workspaceOps.settings.values['workspace_tabs'] as string) : '{"tabs":[]}'),
+                                    agents: agentTabsOf(snapshot.agents, agentWorkspace.id),
+                                    onShare: scoped || readOnly ? undefined : workspaceOps?.onShare,
+                                    color: agentWorkspace.color ?? null,
+                                    canDesign: !readOnly && Boolean(workspaceOps?.settings && workspaceOps.settings.values !== null),
+                                    hasSettings: Boolean(workspaceOps?.settings || workspaceOps?.governs || workspaceOps?.repos),
+                                    artboardWaiting: agentArtboardWaiting,
+                                    github: features.issueWatch?.[agentWorkspace.id]?.linked === true,
+                                    // The same strip as the workspace's own views (Tynn #545): the Tynn tab is there whatever is selected.
+                                    tynn: features.issueWatch?.[agentWorkspace.id]?.linked === true && tynnBoard !== undefined,
+                                    // Storage too, as on the workspace's own views (Tynn #697): one strip whatever is selected.
+                                    storage: Boolean(features.storage),
+                                    onView: (v) => onNavigate(workspaceViewRoute(agentWorkspace.id, v)),
+                                    onAdd: () => {
+                                        const raw = workspaceOps?.settings?.values?.['workspace_tabs'];
+                                        const made = addTab(parseTabs(typeof raw === 'string' ? raw : '{"tabs":[]}'));
+                                        workspaceOps?.settings?.onSet('workspace_tabs', serializeTabs(made.state));
+                                        onNavigate(workspaceViewRoute(agentWorkspace.id, `tab:${made.id}`));
+                                    },
+                                    onOpenAgent,
+                                    // The Active Plan column's toggle, at the strip's right end — only where the column exists.
+                                    ...(agentDetail.agent.fidelity !== 'observed' ? { onPlanToggle: () => setPlanColumn(!planOpen) } : {}),
+                                } : undefined}
                                 chatRefs={chatRefs}
                                 planOpen={planOpen}
                                 onPlanCollapse={() => setPlanColumn(false)}

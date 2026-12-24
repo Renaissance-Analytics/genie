@@ -21,6 +21,8 @@ import { AppWakeCapControl } from './AppWakeCapControl.js';
 import { FidelityDot } from './Dashboard.js';
 import { Flash } from './Flash.js';
 import { BAR_ACTION, TopBar } from './TopBar.js';
+import { ErrorBoundary } from './ErrorBoundary.js';
+import { WorkspaceTabs, type WorkspaceTabsProps } from './WorkspaceTabs.js';
 import { GitReadProblem } from './GitReadProblem.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import type { TerminalPaneProps } from './TerminalPane.js';
@@ -245,12 +247,14 @@ const REPAIR_LABEL = (r: Repair): string =>
 
 export interface AgentViewProps {
     /**
-     * THE ONE BAR (TopBar.tsx; the owner on beta.64): the page's top bar, given what the agent puts at its right end (its
-     * state, its own views, its actions). Shell hands in its workspace's tab strip, so an agent opens inside its workspace's
-     * bar exactly as the workspace's own views do. Absent (the Doctor window, an agent with no workspace) = the same bar,
-     * the agent its one tab.
+     * THE ONE BAR (TopBar.tsx; the owner on beta.64): what its workspace's tab strip shows, so an agent opens inside its
+     * workspace's bar exactly as the workspace's own views do; the agent puts its state, its own views and its actions at the
+     * right end. Absent (the Doctor window, an agent with no workspace) = the same bar, the agent its one tab.
+     *
+     * DATA, never a function that draws: `stableView` hands a function on as one that never changes and answers with the props last
+     * on the screen, so the bar was missing when the workspaces came after the agent, and a new agent had no tab (Tynn #1230).
      */
-    bar?: ((trailing: ReactNode) => ReactNode) | undefined;
+    strip?: (Omit<WorkspaceTabsProps, 'current' | 'path' | 'planToggle' | 'trailing'> & { readonly onPlanToggle?: (() => void) | undefined }) | undefined;
     /** The Active Plan column shown (beta.33 item 11: hidden from the workspace tab row's toggle); absent = shown. */
     planOpen?: boolean | undefined;
     /** Where the plan column's width is remembered (genie#1280); `undefined` = the browser's localStorage, `null` = nowhere. */
@@ -435,7 +439,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
-    chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, bar, chatInView = false, ops,
+    chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
     startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
@@ -959,7 +963,14 @@ function AgentViewBody({
                         </span>
                     </>
                 );
-                if (bar) return bar(barEnd);
+                if (strip) {
+                    const { onPlanToggle, ...shown } = strip;
+                    return (
+                        <ErrorBoundary surface="Tab strip" resetKeys={[agent.id]}>
+                            <WorkspaceTabs {...shown} current={{ kind: 'agent', id: agent.id }} path={agent.cwd ?? null} trailing={barEnd} {...(onPlanToggle ? { planToggle: { open: planOpen === true, onToggle: onPlanToggle } } : {})} />
+                        </ErrorBoundary>
+                    );
+                }
                 return (
                     <TopBar trailing={barEnd}>
                         <Tabs activeTab="self" onTabChange={() => {}} className="flex min-w-0 items-stretch">

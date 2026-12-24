@@ -18,7 +18,7 @@ import { share } from '../core/share.js';
  *    identity, so `memo`'s shallow compare sees what actually changed — and so do the view's own effects and memos.
  *
  * A function prop is therefore never a way to make the view draw: a render prop whose OUTPUT depends on data would go
- * stale. Neither the Agent view nor the chat takes one.
+ * stale (Tynn #1230: the Agent view took one, and its bar went missing). Hand such a view the data instead.
  */
 type Fn = (...args: unknown[]) => unknown;
 
