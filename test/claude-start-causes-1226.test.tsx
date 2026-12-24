@@ -73,6 +73,9 @@ describe('each has its own sentence and the step that puts it right', () => {
         expect(startFixOf(failure!)).toMatchObject({ fix: 'repair', label: 'Repair it' });
         // 2.1.295 says it twice.
         expect(claudeStartFailure(QUIT, 1, null, DAMAGED_2_1_295)).toMatchObject({ repair: 'claude-config', said: [TOLD[0], TOLD[1], TOLD[2], DAMAGED_2_1_295[4]] });
+        // Where its own copy is stays; what to type to put it back by hand does not.
+        const copy = 'A backup file exists at: /home/dev/.claude/backups/.claude.json.backup.1798045600000';
+        expect(claudeStartFailure(QUIT, 1, null, [DAMAGED[0]!, copy, `You can manually restore it by running: cp "/home/dev/.claude/backups/.claude.json.backup.1798045600000" "${FILE}"`])?.said).toEqual([TOLD[0], copy]);
         // On Windows.
         expect(claudeStartFailure(QUIT, 1, null, [String.raw`Configuration error in C:\Users\dev\.claude.json: JSON Parse error: Expected '}'`])).toMatchObject({ repair: 'claude-config', said: [String.raw`Configuration error in C:\Users\dev\.claude.json`] });
     }, 30_000);

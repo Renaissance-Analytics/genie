@@ -64,7 +64,7 @@ type Reason = Exclude<StartCause, 'unknown'> | 'config-damaged' | 'conversation-
 /** Its own .claude.json only (Tynn #1226): a file of any other name is not the one the repair puts right. Up to the file's name. */
 const CONFIG_FILE = /^(?:Claude configuration file at .+[\\/]\.claude\.json is corrupted|Configuration error in .+[\\/]\.claude\.json)(?=: |$)/;
 /** What it says about that file which quotes nothing out of it. */
-const CONFIG_KEPT = /^(?:The corrupted file has (?:already )?been backed up\b|No backup of this file was found\.$)/;
+const CONFIG_KEPT = /^(?:The corrupted file has (?:already )?been backed up\b|No backup of this file was found\.$|A backup file exists at: )/;
 
 /** In this order: a damaged settings file is behind whatever else is said, and a signed-out Claude Code asked for a conversation says both. */
 const REASONS: ReadonlyArray<readonly [Reason, RegExp]> = [
