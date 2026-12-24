@@ -1,4 +1,5 @@
-import type { StartFix } from '../core/claude-start-failure.js';
+import { startFixOf, type StartFailure, type StartFix } from '../core/claude-start-failure.js';
+import type { ClaudeConfigRepair } from '../core/claude-config-repair.js';
 import type { StartFixAnswer } from './components/StartFailureCard.js';
 import { toolchainRefusalOf, type FeatureAction, type FeatureData } from './features.js';
 
@@ -6,7 +7,7 @@ type Answer = { readonly ok: true } | { readonly ok: false; readonly reason: str
 
 /** The part of a phone's connection the buttons use. */
 export interface PhoneBridge {
-    readonly agents: { readonly restart: (agentId: string, kind: 'graceful' | 'fresh') => Promise<Answer> };
+    readonly agents: { readonly restart: (agentId: string, kind: 'graceful' | 'fresh') => Promise<Answer>; readonly repairClaudeConfig: (agentId: string, agreed: string | null) => Promise<ClaudeConfigRepair> };
     readonly features: { readonly act: (action: FeatureAction) => Promise<FeatureData> };
 }
 
@@ -18,11 +19,23 @@ export interface StartFixActions {
     readonly fresh: (agentId: string) => Promise<Answer>;
     /** The provider's own login; Genie brings the agent back once the person is signed in. */
     readonly signIn: (agentId: string) => Promise<Answer>;
+    /** Claude Code's damaged .claude.json: `null` asks for the plan, its `agreed` does it (Tynn #1226). */
+    readonly repair: (agentId: string, agreed: string | null) => Promise<ClaudeConfigRepair>;
     readonly act: (action: FeatureAction) => Promise<FeatureData>;
 }
 
 /** Where a phone's person signs Claude Code in again: on the machine Genie runs on, whose browser opens the sign-in page. */
 export const signInThere = (host: string): string => `Sign in again in Genie on ${host}.`;
+
+/** What this window may do on the host: everything, what is of the one workspace it was given, or only look. */
+export type WindowMay = 'all' | 'workspace' | 'look';
+
+/** Who can press it, said INSTEAD of a button the host would refuse; `undefined` = there is nothing to say. */
+export const insteadOfButton = (_failure: StartFailure, _host: string, _may: WindowMay): string | undefined => undefined;
+
+/** A phone's: with full control too, a sign-in is finished on the machine itself (Tynn #1220). */
+export const insteadOnPhone = (failure: StartFailure, host: string, may: WindowMay): string | undefined =>
+    may !== 'look' && startFixOf(failure).fix === 'sign-in' ? signInThere(host) : undefined;
 
 /** What a PHONE does for the same buttons (Tynn #1220). `bridge` is its connection to the host, `host` that machine's name. */
 export function phoneStartFixes(bridge: PhoneBridge, host: string): StartFixActions {
@@ -32,6 +45,7 @@ export function phoneStartFixes(bridge: PhoneBridge, host: string): StartFixActi
         // The sign-in page opens in the browser of the machine Genie runs on, which hands the answer to Claude Code there: asked
         // for from a phone, it would start a sign-in nobody can finish.
         signIn: () => Promise.resolve({ ok: false, reason: signInThere(host) }),
+        repair: (agentId, agreed) => bridge.agents.repairClaudeConfig(agentId, agreed),
         act: (action) => bridge.features.act(action),
     };
 }

@@ -79,7 +79,7 @@ import { ProviderQuote } from './ProviderQuote.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import type { SaveAnswer } from '../../core/not-saved.js';
-import type { StartFix } from '../../core/claude-start-failure.js';
+import type { StartFailure, StartFix } from '../../core/claude-start-failure.js';
 
 /**
  * THE AGENT VIEW — the most important screen.
@@ -357,6 +357,8 @@ export interface AgentViewProps {
     onStart?: ((agentId: string) => void) | undefined;
     /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
     onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
+    /** Who can press it, said instead of a button the host would refuse (Tynn #1226; start-fix.ts). */
+    startInstead?: ((failure: StartFailure) => string | undefined) | undefined;
     /** Why this agent's last start was refused (`AgentDetail.refusal`). */
     startRefusal?: string | null | undefined;
     /** It is a hold (`AgentDetail.refusalHeld`): the agent starts by itself, so it is drawn as progress. */
