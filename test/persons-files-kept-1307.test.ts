@@ -181,6 +181,10 @@ describe('.gitignore', () => {
         await docs(false);
         expect(lstatSync(at('.gitignore')).isSymbolicLink()).toBe(true);
         expect(text('ignores')).toMatch(/^secret\.key\nbuild\/\n[^]*\.mcp\.json/);
+        // A line in it keeps nothing out of git, which does not follow it: "Add to .gitignore" says so.
+        const before = text('ignores');
+        expect(await pressIgnore()).toContain('git does not follow');
+        expect(text('ignores')).toBe(before);
     });
 
     it('its line ends, its mark at the start and a last line without an end are kept', async () => {
@@ -252,6 +256,9 @@ describe('the person\'s instructions', () => {
             expect(once).toBe(false);
             expect(anywhere()).toContain('Nor on a Monday.');
             expect(text('RULES.md')).toContain('Never deploy on a Friday.');
+            // Made again on what they saved, not given up.
+            expect(failed().routers).toBeUndefined();
+            expect([text('AGENTS.md').includes('@RULES.md'), text('CLAUDE.md').includes('@RULES.md')]).toEqual([true, true]);
         });
     }
 
@@ -262,6 +269,13 @@ describe('the person\'s instructions', () => {
         await Promise.all([docs(), wait(20).then(() => docs())]);
         expect(text('RULES.md')).toContain('Never deploy on a Friday.');
         expect(text('RULES.md')).toContain('Use tabs.');
+    });
+
+    it('opened twice at once: the second begins when the first has ended', async () => {
+        const said: string[] = [];
+        const files = featureWorkspaceFiles({ mayWriteInto: async () => { said.push('begins'); return true; }, settings: { snapshot: () => ({ mcp_sync_agents: true }) } as never, health, tools: () => [], tracking: () => 'files' });
+        await Promise.all([1, 2].map(() => files.syncAgentDocs(ws).then(() => { said.push('ended'); })));
+        expect(said).toEqual(['begins', 'ended', 'begins', 'ended']);
     });
 });
 

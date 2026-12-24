@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GENIE_IGNORES, writeAgentGitignore } from '../src/main/agent-gitignore.js';
+import { addIgnoreLines } from '../src/main/gitignore-file.js';
 
 /**
  * THE TOKENS GENIE WRITES ARE NEVER COMMITTED (the owner: Genie 2 manages every workspace agent file). The sync puts
@@ -20,7 +21,7 @@ function workspace(before: string | null) {
     const file = join(root, '.gitignore');
     if (before !== null) writeFileSync(file, before);
     let writes = 0;
-    return { run: () => writeAgentGitignore({ workspacePath: root, touched: () => { writes++; } }), text: () => readFileSync(file, 'utf8'), writes: () => writes };
+    return { root, run: () => writeAgentGitignore({ workspacePath: root, touched: () => { writes++; } }), text: () => readFileSync(file, 'utf8'), writes: () => writes };
 }
 
 describe('.gitignore', () => {
@@ -54,5 +55,12 @@ describe('.gitignore', () => {
         expect(b.writes()).toBe(1);
         await b.run();
         expect(b.writes()).toBe(1);
+    });
+
+    it('twenty changes at once are made one after the other: every line is there once (Tynn #1307)', async () => {
+        const w = workspace('mine\n');
+        const lines = Array.from({ length: 20 }, (_, i) => `line-${i}`);
+        await Promise.all(lines.map((line) => addIgnoreLines(w.root, join(w.root, '.gitignore'), { heading: null, lines: [line] })));
+        expect(w.text().split('\n').filter(Boolean).sort()).toEqual(['mine', ...lines].sort());
     });
 });
