@@ -18,7 +18,7 @@ const PRESSES: readonly { readonly file: string; readonly has: string; readonly 
     { file: 'renderer/App.tsx', has: "window.history.replaceState(null, '', window.location.pathname)", why: 'the phone takes its spent PIN out of the address, before it draws a page' },
     { file: 'renderer/App.tsx', has: "onSelectWorkspace={(workspaceId) => { window.history.replaceState(", why: 'the person picked a workspace on the phone' },
 ];
-const ITSELF = { file: 'renderer/window-address.ts', has: 'if (next !== null && next !== at) window.location.replace(`#${next}`);' };
+const ITSELF = { file: 'renderer/window-address.ts', has: 'window.location.replace(`#${next}`);' };
 
 const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => /\.(?:ts|tsx)$/.test(f)).map((f) => f.split(sep).join('/'));
 /** Comments out: a rule told in words is not a replace. */

@@ -371,11 +371,12 @@ export function formatRoute(route: Route): string {
 /**
  * An agent route reached by NAME (`genie://agent/genie`) settles on the resolved id: every live channel
  * and every link the Agent view builds is keyed by the minted id, so a page left at the name would never
- * update. Returns the canonical route, or `null` when the route is already canonical or not an agent's.
+ * update. Returns the canonical route, or `null` when the route is already canonical, not an agent's, or no longer the one
+ * of `asked`, the name that was resolved (Tynn #1267).
  */
-export function canonicalAgentRoute(current: string, resolvedId: string): string | null {
+export function canonicalAgentRoute(current: string, asked: string, resolvedId: string): string | null {
     const parsed = parseRoute(current);
-    if (parsed.surface !== 'agent' || parsed.agentId === resolvedId) return null;
+    if (parsed.surface !== 'agent' || parsed.agentId !== asked || parsed.agentId === resolvedId) return null;
     return formatRoute({ ...parsed, agentId: resolvedId });
 }
 
