@@ -5,7 +5,8 @@
  *   node scripts/actions-show-cdp.mjs <out>
  * The other machine's agent writes; its turn is stopped from here, with a real mouse press, over a line whose answers are held
  * back. Then the line breaks before the machine hears a second one. One state a picture:
- *   1 before the press     2 at work     3 no answer for 30 s     4 the turn has ended     5 the connection closed: why, at the button
+ *   1 before the press     2 at work     3 no answer for 30 s     4 the turn has ended     5 the connection closed: why, once, at the
+ *   button that was pressed     6 that button is gone: why, at the other one
  * `### actions-show <check>=PASS|FAIL`, then `### actions-show=`.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -34,7 +35,7 @@ const over = async () => {
 setTimeout(() => { check(false, 'the-12-min-cap'); void over(); }, 12 * 60_000).unref();
 
 /** The chat's Stop, the one with words. The Agent view's is an icon. */
-const STOP = '[data-action="stop-turn"]:not([aria-label])';
+const STOP = '[data-action="stop-turn"]:not([aria-label])', ICON = '[data-action="stop-turn"][aria-label]';
 /** What the page shows of it, and what came first after the press. */
 const SHOWN = (sel) => {
     const one = (b) => ({ text: b.innerText.trim(), works: b.getAttribute('aria-busy') === 'true', spinner: b.querySelector('.animate-spin') !== null, disabled: b.disabled });
@@ -44,7 +45,8 @@ const SHOWN = (sel) => {
     // Fancy places a bubble unseen for a frame first: only what a person sees counts.
     const seen = (e) => e.getBoundingClientRect().width > 0 && e.checkVisibility({ visibilityProperty: true });
     const waits = [...document.querySelectorAll('[data-action-waits]')].filter(seen).map((e) => e.innerText.trim());
-    return { chat: chat ? one(chat) : null, icon: icon ? { ...one(icon), fits: fits(icon), parts: icon.querySelectorAll('svg, .animate-spin').length } : null, waits, refused: [...document.querySelectorAll('[data-action-refused]')].filter(seen).map((e) => e.innerText.trim()), timed: window.__press1285 ?? null };
+    const by = (b) => !!b?.getAttribute('aria-describedby') && document.getElementById(b.getAttribute('aria-describedby'))?.closest('[data-action-refused]') != null;
+    return { saidBy: [...(by(chat) ? ['chat'] : []), ...(by(icon) ? ['bar'] : [])], chat: chat ? one(chat) : null, icon: icon ? { ...one(icon), fits: fits(icon), parts: icon.querySelectorAll('svg, .animate-spin').length } : null, waits, refused: [...document.querySelectorAll('[data-action-refused]')].filter(seen).map((e) => e.innerText.trim()), timed: window.__press1285 ?? null };
 };
 /** Times the next press: from the click to the first moment the button says it works. */
 const TIME_IT = (sel) => {
@@ -131,8 +133,8 @@ try {
 
     // 5. THE LINE BREAKS BEFORE THE MACHINE HEARS THE NEXT ONE.
     check((await goOn(g, 'Go on with the next file.')) === true, '5-CONTROL-a-turn-runs-again');
-    check((await wait(p, (s) => s.chat !== null && !s.chat.works, 30_000)) !== null, '5b-CONTROL-its-stop-is-there');
-    const next = await place(p, STOP);
+    check((await wait(p, (s) => s.chat !== null && !s.chat.works && !s.chat.disabled && s.refused.length === 0, 30_000)) !== null, '5b-the-next-turn-has-a-stop-of-its-own', words(await shown(p)));
+    const next = await place(p, ICON);
     if (!next) throw new Error('the second Stop is not where it can be pressed');
     g.relay.hold('both');
     await press(p, next);
@@ -140,8 +142,13 @@ try {
     g.relay.drop();
     const said = await until(async () => { if (await letIn(g)) say('  the person there let them in again'); const s = await shown(p); return s.chat !== null && s.refused.length > 0 ? s : null; }, 90_000, 500);
     check(said !== null && said.refused.every((t) => t.startsWith('The connection closed before an answer came.')), '5d-connected-again-it-says-why-at-the-button', words(said ?? await shown(p)));
+    check(said !== null && said.refused.length === 1 && said.saidBy.join() === 'bar', '5d2-once-at-the-button-that-was-pressed', words(said));
     check(said !== null && !said.chat.disabled && !said.chat.works && await runs(g), '5e-the-turn-still-runs-and-can-be-stopped', words(said?.chat));
     await p.shot(join(OUT, '5-the-connection-closed.png'));
+    await p.evaluate((route) => { window.location.hash = route; return true; }, '#genie://dashboard');
+    const other = await wait(p, (s) => s.icon === null && s.chat !== null && s.refused.length > 0, 20_000);
+    check(other !== null && other.refused.length === 1 && other.saidBy.join() === 'chat', '5f-that-one-is-gone-the-other-says-it', words(other ?? await shown(p)));
+    await p.shot(join(OUT, '6-that-button-is-gone.png'));
     const last = await place(p, STOP);
     if (last) await press(p, last);
     check((await until(async () => !(await runs(g)), 20_000)) === true && (await wait(p, (s) => s.chat === null && s.refused.length === 0, 20_000)) !== null, '6-pressed-again-it-stops', words(await shown(p)));

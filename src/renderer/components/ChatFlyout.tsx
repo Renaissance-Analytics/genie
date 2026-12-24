@@ -343,6 +343,8 @@ export interface ChatFlyoutProps {
     onStopTurn?: (() => unknown) | undefined;
     /** The host took that stop and the turn has not ended yet (`LiveSession.stopAsked`). */
     turnStopping?: boolean | undefined;
+    /** Which turn runs (`turnNamed`): a stop is about that one. */
+    turnName?: string | undefined;
     /**
      * `Interrupt and send` on a message waiting behind a step (beta.33 item 21): end the current turn so what waits runs
      * next. Absent = this turn cannot be stopped from here; the waiting message still says why.
@@ -470,7 +472,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
     const keeper = drafts === 'loading' ? undefined : drafts;
@@ -826,7 +828,7 @@ function ChatFlyoutBody({
                             {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                         </span>
                     ) : null}
-                    {onStopTurn ? <TurnStop of={thread?.agentId ?? ''} onStop={onStopTurn} stopping={turnStopping} agentName={thread?.name} className="ml-auto" /> : null}
+                    {onStopTurn ? <TurnStop of={thread?.agentId ?? ''} turn={turnName} onStop={onStopTurn} stopping={turnStopping} agentName={thread?.name} className="ml-auto" /> : null}
                     {onProviderLogin ? (
                         <Button size="xs" labelClassName="contents"
                             type="button"

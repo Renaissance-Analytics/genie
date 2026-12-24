@@ -277,8 +277,11 @@ describe('SessionHost.cancel — the slot stays, the agent keeps running', () =>
         expect(h.probe(agent.id)?.stopAsked).toBe(false);
         h.cancel(agent.id);
         expect(h.probe(agent.id)?.stopAsked).toBe(true);
+        // The turn it is about is numbered: the next one is another.
+        expect(h.probe(agent.id)?.turnsEnded).toBe(0);
         endTurn(CANCELLED);
         expect(h.probe(agent.id)?.stopAsked).toBe(false);
+        expect(h.probe(agent.id)?.turnsEnded).toBe(1);
         h.stop(agent.id);
     });
 
