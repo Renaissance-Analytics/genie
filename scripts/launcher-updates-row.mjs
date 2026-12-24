@@ -97,7 +97,7 @@
  */
 import {
     OS, OwnPids, SYNC_MS, WIN, alive, check, commandLine, contiguous, descends, executableOf, freePort, hostsSince, identityOf, openClient, openLinuxTrayMenu, ownHome,
-    parents, pressKey, processesNamed, providerStarts, spawnHostPids, providerUnderHost, readJson, readOr, readProcesses, refuse, restTrayTip, trayTipOnBus, restoredStream, run, since, shot, sleep, step,
+    parents, pressKey, processesNamed, providerStarts, hostBootPids, spawnHostPids, providerUnderHost, readJson, readOr, readProcesses, refuse, restTrayTip, trayTipOnBus, restoredStream, run, since, shot, sleep, step,
     testMachineOrRefuse, ticksOf, until, wireAttach, wireCall, wireHello,
 } from './launcher-row-lib.mjs';
 import { callFunction } from './cdp-call.mjs';
@@ -870,7 +870,13 @@ async function hostUpdate(broken) {
 
     step('15', 'every agent back ONCE: the providers under the new host (≤ 120 s), then 10 s for a second start to show');
     const newHost = rec?.pid ?? -1;
-    const withSpawnHosts = () => new Set([...hostPids, ...spawnHostPids(readOr(HOST_LOG))]);
+    // The hosts this update booted, the one that never served included: it has no host.json to be known by (Tynn #1272).
+    const bootedHosts = () => hostBootPids(readOr(LIFECYCLE_LOG), lifecycleAt);
+    const withSpawnHosts = () => new Set([...hostPids, ...bootedHosts(), ...spawnHostPids(readOr(HOST_LOG))]);
+    if (hung) {
+        const booted = readOr(LIFECYCLE_LOG).slice(lifecycleAt).split(/\r?\n/).filter((l) => / host boot pid=\d+ build=/.test(l));
+        check(booted.some((l) => l.includes(` build=${NEW} `)), `15. CONTROL: lifecycle.log names the new host ${NEW} that never served`, JSON.stringify(booted));
+    }
     // Agents' providers only: every host start runs the stub once more to read who is signed in to Codex (providerStarts).
     const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !beforeKeys.has(p.key) && descends(p.pid, newHost, m)), hostsSince(newHost, readOr(HOST_LOG), hostLogAt)).providers; };
     await until(async () => ((await underNew()).length >= AGENTS ? true : null), slow ? 240_000 : 120_000, 2_000);
