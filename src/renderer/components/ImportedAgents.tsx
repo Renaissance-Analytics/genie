@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Flash } from './Flash.js';
 import { importedAgentsOffer, type ImportedAgent } from '../../core/agent-adoption.js';
 import { LookOff } from '../only-look.js';
+import { widerLine, type WiderSettings } from '../../core/shared-agent-settings.js';
 import { ProviderLogo } from './ProviderLogo.js';
 
 /**
@@ -21,7 +22,7 @@ const muted = 'text-xs text-[var(--fg-3)]';
  * each with its button, or the reason Genie will not take it and no button. `verb` is the screen's word for it. Called as a
  * function, not mounted as a component: the views stay one hook-free tree a test can walk and press.
  */
-function unregisteredAgentList({ agents, busy, verb, onAct }: { agents: readonly ImportedAgent[]; busy: string | null; verb: { action: string; label: string; busyLabel: string }; onAct: (name: string) => void }) {
+function unregisteredAgentList({ agents, busy, verb, onAct }: { agents: readonly ImportedAgent[]; busy: string | null; verb: { action: string; label: string; busyLabel: string }; onAct: (name: string, accepted?: WiderSettings) => void }) {
     if (agents.length === 0) return null;
     return (
         <ul className="flex flex-col gap-1.5">
@@ -31,6 +32,13 @@ function unregisteredAgentList({ agents, busy, verb, onAct }: { agents: readonly
                         <span className="font-mono text-xs font-semibold">{a.name}{a.provider ? <ProviderLogo provider={a.provider} size="xs" className="ml-2 align-middle" /> : null}</span>
                         <span className={`${muted} font-mono`}>{a.instructions}</span>
                         {a.refusal ? <span data-adopt-refusal="" className="text-xs text-[var(--danger)]">{a.refusal}</span> : null}
+                        {/* What the shared agent may do more than a new one here (Tynn #1274): said once, taken with one click or not at all. */}
+                        {a.shared ? (
+                            <span data-shared-settings="" className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                                <span>{widerLine(a.shared)}</span>
+                                <LookOff><Button type="button" size="xs" data-with-shared={a.name} disabled={busy !== null} onClick={() => onAct(a.name, a.shared)}>{verb.label} with these settings</Button></LookOff>
+                            </span>
+                        ) : null}
                     </div>
                     {a.refusal === null ? (
                         <LookOff><Button type="button" size="xs" data-action={verb.action} data-agent={a.name} loading={busy === a.name} disabled={busy !== null} onClick={() => onAct(a.name)}>{busy === a.name ? verb.busyLabel : verb.label}</Button></LookOff>
@@ -50,7 +58,7 @@ export interface ImportedAgentsViewProps {
     readonly busy: string | null;
     readonly notice: string | null;
     readonly error: string | null;
-    readonly onAdopt: (name: string) => void;
+    readonly onAdopt: (name: string, accepted?: WiderSettings) => void;
     readonly onOpen: () => void;
 }
 
@@ -91,7 +99,7 @@ export interface AgentRosterViewProps {
     readonly busy: string | null;
     readonly notice: string | null;
     readonly error: string | null;
-    readonly onReattach: (name: string) => void;
+    readonly onReattach: (name: string, accepted?: WiderSettings) => void;
     /** Opens the New agent form for this workspace (Tynn story #381). Absent = no Add agent here. */
     readonly onAddAgent?: (() => void) | undefined;
 }
@@ -138,7 +146,7 @@ export function AgentRosterView({ registered, onDisk, busy, notice, error, onRea
 }
 
 export interface ImportedAgentsApi {
-    adopt(workspaceId: string, name: string): Promise<{ ok: true; id: string; name: string } | { ok: false; reason: string }>;
+    adopt(workspaceId: string, name: string, accepted?: WiderSettings): Promise<{ ok: true; id: string; name: string; note?: string } | { ok: false; reason: string }>;
 }
 
 /** The screen after an add, over the workspace it opened: adopt as many as wanted, then Open workspace (or close). */
@@ -165,16 +173,17 @@ export function ImportedAgentsModal({ shown, api, onClose }: { shown: { workspac
                     notice={notice}
                     error={error}
                     onOpen={close}
-                    onAdopt={(name) => {
+                    onAdopt={(name, accepted) => {
                         setBusy(name);
                         setError(null);
                         setNotice(null);
-                        void api.adopt(shown.workspaceId, name)
+                        void api.adopt(shown.workspaceId, name, accepted)
                             .then((r) => {
                                 if (!r.ok) { setError(r.reason); return; }
                                 setAdopted((a) => [...a, name]);
                                 // Name what happened and what it did NOT do.
                                 setNotice(`${name} is registered. Its .agents/${name}/AGENT.md was read, not rewritten.`);
+                                if (r.note) setError(r.note);
                             }, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
                             .finally(() => setBusy(null));
                     }}

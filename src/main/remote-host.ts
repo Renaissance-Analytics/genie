@@ -43,7 +43,7 @@ import {
     type WireMessage,
     type PreAuth,
 } from '../core/remote-protocol.js';
-import { AnswerParts, PARTS_MAX_BYTES } from '../core/answer-parts.js';
+import { AnswerParts } from '../core/answer-parts.js';
 import { fitDetail, roomForRows } from '../core/window-fit.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
@@ -360,8 +360,8 @@ function withoutPairRequests(value: unknown): unknown {
     return { ...value, remote: { ...remote, pairRequests: [] } };
 }
 
-/** What its answer holds is in the reply alone (features-host.ts `mailList`, `mailMessage`, `mailPictures`). */
-const isMailAction = (action: unknown): boolean => ['mail.list', 'mail.read', 'mail.pictures'].includes(String((action as { kind?: unknown } | null)?.kind));
+/** What these ask for is in the reply alone (features-host.ts), never in the features a revision has the window read. */
+const ANSWERED_ALONE: readonly unknown[] = ['inbox.thread', 'inbox.search', 'inbox.question', 'inbox.attachment', 'mail.list', 'mail.read', 'mail.pictures'];
 
 const isSetMode = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setMode';
 const isSetAgentMail = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setAgentMail';
@@ -1677,17 +1677,16 @@ export class RemoteHost {
 
     /**
      * `features.act`'s reply to another device (Tynn #861): a revision for a phone or a snapshot over the cap, else the snapshot
-     * as pushed. What a mail action was answered (Tynn #1247: the list, a mail, its pictures) is in this reply alone, never in the
-     * snapshot a revision has it read: that one goes whole, in parts, to a window that reads them.
+     * as pushed. What the inbox (Tynn #1271) and Mail (Tynn #1247) were asked for is in this reply alone, so it always goes: over
+     * a frame, in parts (#inParts), and where it cannot (an older Genie, more than parts hold) `#send` says so in words.
      */
     #actReply(connection: Connection, action: unknown, value: unknown): unknown {
         // A guest of one workspace holds none of the workstation's features (#guestScope): told only that it was done.
         if (connection.profile === 'mobile' || connection.auth?.workspaceId !== null) return { revision: ++this.#featuresRevision };
         let answer = withoutPairRequests(value);
         if (!connection.auth?.isOwner) answer = withoutRemoteSecrets(answer);
-        const size = Buffer.byteLength(JSON.stringify(answer) ?? '');
-        const most = isMailAction(action) && supports(connection.negotiated, CAP_ANSWER_PARTS) ? PARTS_MAX_BYTES : this.#frameBytes(connection) - 4 * 1024;
-        return size > most ? { revision: ++this.#featuresRevision } : answer;
+        if (ANSWERED_ALONE.includes((action as { kind?: unknown } | null)?.kind)) return answer;
+        return Buffer.byteLength(JSON.stringify(answer) ?? '') > this.#frameBytes(connection) - 4 * 1024 ? { revision: ++this.#featuresRevision } : answer;
     }
 
     /** A phone hears `snapshot`, and `agent:<id>` for an agent it watches as a patch on its window; nothing else. */

@@ -28,7 +28,7 @@ export interface DeviceLinkProtocolPorts {
         dropOwner(owner: string): void;
         browserSites(owner: string, channel: string, hosts: unknown, notice: unknown): void;
         agentMail(owner: string, channel: string, change?: unknown): Promise<VisitMail | null>;
-        browserVia(owner: string, channel: string): Promise<{ ok: true; workstationId: string; port: number; ca: string | null } | { ok: false; reason: string }>;
+        browserVia(owner: string, channel: string): Promise<{ ok: true; key: string; port: number; ca: string | null } | { ok: false; reason: string }>;
     };
     /** Genie's browser process's `open` (browser-service.ts): [address, activation, remote, anchor]. */
     readonly openBrowser: (args: unknown[]) => Promise<unknown>;
@@ -115,7 +115,7 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                     const [machine, notice] = [text(view.machine, TITLE_MAX), text(view.notice, NOTICE_MAX)];
                     const title = typeof view.title === 'string' && view.title.trim() !== '' ? view.title.slice(0, TITLE_MAX) : 'another workstation';
                     try {
-                        await ports.openBrowser([address, 'user-gesture', { key: `relay:${via.workstationId}`, title, port: via.port, ca: via.ca, hosts, ...(machine !== null ? { machine } : {}), ...(notice !== null ? { notice } : {}) }, anchorOf(view.anchor)]);
+                        await ports.openBrowser([address, 'user-gesture', { key: via.key, title, port: via.port, ca: via.ca, hosts, ...(machine !== null ? { machine } : {}), ...(notice !== null ? { notice } : {}) }, anchorOf(view.anchor)]);
                         return { ok: true };
                     } catch (error) {
                         return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -131,11 +131,11 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
         },
         events(event) {
             if (event.type === 'via') {
-                ports.remoteVia(`relay:${event.workstationId}`, event.port, event.ca);
+                ports.remoteVia(event.key, event.port, event.ca);
                 return [];
             }
             if (event.type === 'siteRefused') {
-                ports.remoteRefused(`relay:${event.workstationId}`, event.host, event.reason);
+                ports.remoteRefused(event.key, event.host, event.reason);
                 return [];
             }
             if (event.type === 'closed') return [{ type: 'closed', channel: event.channel, reason: event.reason }];

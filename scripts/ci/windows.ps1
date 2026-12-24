@@ -780,7 +780,7 @@ function Ceiling([string]$name) {
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
         'toolchain-remove' { return 1500 }
-        'toolchain-cli-found' { return 900 }
+        'toolchain-cli-found' { return 1200 }
         'toolchain-offers' { return 720 }
         { $_ -in 'dashboard-notices', 'mail-html' } { return 600 }
         'chat-long-lines' { return 480 }

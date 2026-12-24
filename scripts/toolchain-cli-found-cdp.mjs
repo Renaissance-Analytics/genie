@@ -9,6 +9,11 @@
  *   3. An agent that could not start for want of it then starts from its Start button, with Genie's MCP server, and answers. The
  *      stand-in is scripts/stub-claude-cli-1067.mjs: a session of it speaks the real CLI's protocol.
  *   4. Not on Windows: its own installer then puts its copy there, a link to a version folder, and that one is found.
+ *      On Windows: a program in npm's own folder, with no command for it on PATH, is found (Tynn #1229).
+ *   5. Codex is there and does not answer: "did not answer in time" with Check again, never "Not installed" or Repair; it
+ *      answers after that, and Check again finds its version (Tynn #1229).
+ *
+ * In state 1 VS Code and Claude desktop each keep a Claude Code of their own: the card names them, and neither is run.
  *
  *   node scripts/toolchain-cli-found-cdp.mjs [out-dir]
  *
@@ -45,6 +50,7 @@ const check = (ok, name, detail = '') => { console.log(`### toolchain-cli-found 
 process.env.GENIE_PAGE_PROBE ??= '1';
 const root = mkdtempSync(join(tmpdir(), 'toolchain-cli-found-'));
 const home = join(root, 'home');
+const roaming = join(home, 'AppData', 'Roaming');
 mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true });
 mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
 seedWhatsNewSeen(join(home, '.genie'));
@@ -92,6 +98,15 @@ function claudeAt(dir, name, version) {
 const readOr = (file) => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
 const broken = join(root, 'broken');
 program(broken, 'codex', `console.error('codex: this copy is damaged'); process.exit(1);`);
+// The copies VS Code and Claude desktop keep for themselves: each writes a file when it is run, which none may be.
+const ownRan = join(root, 'an-own-copy-was-run');
+for (const dir of [
+    join(home, '.vscode', 'extensions', `anthropic.claude-code-2.1.299-${process.platform}-${process.arch}`, 'resources', 'native-binary'),
+    join(WIN ? roaming : join(home, '.config'), 'Claude', 'claude-code', '2.1.298'),
+]) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, WIN ? 'claude.exe' : 'claude'), `#!/bin/sh\necho run >> "${ownRan}"\n`, { mode: 0o755 });
+}
 // The machine's own PATH without a folder that has either CLI, and the damaged Codex.
 const folders = (Object.entries(process.env).find(([key]) => key.toLowerCase() === 'path')?.[1] ?? '').split(delimiter)
     .filter((dir) => dir && !['claude', 'codex'].some((name) => ['', '.exe', '.cmd'].some((end) => existsSync(join(dir, `${name}${end}`)))));
@@ -228,7 +243,7 @@ async function shot(name) {
 /** What the list at the top and the card say of one CLI. */
 const says = (key) => cdp.evaluate((k) => {
     const inList = document.querySelector(`[data-problem="${k}"]`), card = document.querySelector(`[data-tool-card="${k}"]`);
-    return { list: inList?.textContent ?? null, listButton: inList?.querySelector('button')?.textContent.trim() ?? null, card: card?.textContent ?? null, cardButton: card?.querySelector('[data-card-primary] button')?.textContent.trim() ?? null };
+    return { list: inList?.textContent ?? null, listButton: inList?.querySelector('button')?.textContent.trim() ?? null, card: card?.textContent ?? null, cardButton: card?.querySelector('[data-card-primary] button, button[data-card-primary]')?.textContent.trim() ?? null };
 }, key);
 
 /** The agent's page: what it says of its state, and whether its session runs. */
@@ -264,10 +279,31 @@ try {
     check(/Not installed/.test(claude.card ?? '') && !/does not run/.test(claude.card ?? '') && claude.cardButton === 'Install', '1c-its-card-says-the-same');
     check(/Codex can't run/.test(codex.list ?? '') && codex.listButton === 'Repair', '1d-the-list-says-codex-does-not-run', JSON.stringify(codex));
     check(/Installed, does not run/.test(codex.card ?? '') && !/Not installed/.test(codex.card ?? '') && codex.cardButton === 'Repair', '1e-its-card-says-the-same');
+    const OWN = 'Claude desktop and VS Code keep their own copies; Genie needs Claude Code itself.';
+    check((claude.list ?? '').includes(OWN) && (claude.card ?? '').includes(OWN), '1j-both-name-the-apps-with-their-own-copy');
+    check(!(codex.card ?? '').includes('own cop') && !existsSync(ownRan), '1k-codex-has-no-such-words-and-no-own-copy-was-run');
     await shot('1-list-and-cards');
     await cdp.evaluate(() => { document.querySelector('[data-tool-card="claude-code"]')?.scrollIntoView({ block: 'center' }); return true; });
     await sleep(400);
     await shot('2-the-two-cards');
+
+    // What the other two places say of the same two: the tool's own panel, and the Providers page.
+    const panelOf = async (key) => {
+        await click(cdp, `[data-select-tool="${key}"]`);
+        await waitFor(cdp, [(k) => Boolean(document.querySelector(`[data-toolchain-panel="${k}"]`)), key], 15_000);
+        const text = await cdp.evaluate((k) => document.querySelector(`[data-toolchain-panel="${k}"]`)?.textContent ?? '', key);
+        await shot(`7-panel-${key}`);
+        await click(cdp, '[data-panel-close]');
+        return text;
+    };
+    const codexPanel = await panelOf('codex'), claudePanel = await panelOf('claude-code');
+    check(codexPanel.includes('Codex is on this machine.') && claudePanel.includes('Claude Code is not on this machine.'), '1l-their-panels-agree', JSON.stringify({ codexPanel, claudePanel }).slice(0, 600));
+    await goTo('#genie://settings/providers');
+    await waitFor(cdp, `Boolean(document.querySelector('[data-provider="codex"]'))`, 30_000);
+    const row = (p) => cdp.evaluate((k) => document.querySelector(`[data-provider="${k}"]`)?.textContent ?? '', p);
+    const codexRow = await row('codex'), claudeRow = await row('claude');
+    check(/installed/.test(codexRow) && !/not installed/.test(codexRow) && /not installed/.test(claudeRow), '1m-the-providers-page-agrees', JSON.stringify({ codexRow, claudeRow }));
+    await shot('8-providers-page');
 
     // Its agent cannot start, and says why.
     await goTo(`#genie://agent/${AGENT}?tab=stream`);
@@ -340,7 +376,35 @@ try {
         const now = await says('claude-code');
         check(own && !/isn't installed/.test(now.list ?? '') && !/Not installed/.test(now.card ?? ''), '4b-the-installers-copy-is-found', JSON.stringify(now));
         await shot('6-installers-copy');
+    } else {
+        // npm's own folder, its command gone from PATH. Any program that prints a version stands in: this Node.
+        rmSync(join(bin, 'claude.cmd'));
+        const inNpm = join(roaming, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin');
+        mkdirSync(inNpm, { recursive: true });
+        copyFileSync(process.execPath, join(inNpm, 'claude.exe'));
+        await goTo('#genie://settings/toolchain');
+        check(await waitFor(cdp, `Boolean(document.querySelector('[data-action="toolchain-check-updates"]'))`) && await click(cdp, '[data-action="toolchain-check-updates"]'), '4c-check-for-updates-clicked');
+        const off = await waitFor(cdp, [(version) => document.querySelector('[data-tool-card="claude-code"]')?.textContent.includes(version) === true, process.versions.node], 120_000);
+        check(off, '4d-one-in-npms-folder-and-on-no-path-is-found', JSON.stringify(await says('claude-code')));
     }
+
+    // 5. THERE, AND NO ANSWER (a minute is waited for it)
+    program(broken, 'codex', `setTimeout(() => {}, 600_000);`);
+    await goTo('#genie://settings/toolchain');
+    const idle = `Boolean(document.querySelector('[data-action="toolchain-check-updates"]:not([disabled])'))`;
+    check(await waitFor(cdp, idle, 60_000) && await click(cdp, '[data-action="toolchain-check-updates"]'), '5a-check-for-updates-clicked');
+    const silent = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('did not answer in time') === true`, 180_000, 500);
+    const quiet = await says('codex');
+    check(silent && quiet.cardButton === 'Check again' && !/Not installed|does not run/i.test(quiet.card ?? ''), '5b-its-card-says-it-did-not-answer', JSON.stringify(quiet));
+    check(/Codex did not answer/.test(quiet.list ?? '') && quiet.listButton === 'Check again', '5c-so-does-the-list');
+    await cdp.evaluate(() => { document.querySelector('[data-tool-card="codex"]')?.scrollIntoView({ block: 'center' }); return true; });
+    await sleep(400);
+    await shot('9-did-not-answer');
+    program(broken, 'codex', `console.log('codex-cli 0.179.0');`);
+    check(await waitFor(cdp, `Boolean(document.querySelector('[data-tool-card="codex"] [data-action="toolchain-check-again"]:not([disabled])'))`, 60_000) && await click(cdp, '[data-tool-card="codex"] [data-action="toolchain-check-again"]'), '5d-check-again-clicked');
+    const answers = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('0.179.0') === true`, 120_000);
+    check(answers, '5e-now-it-answers', JSON.stringify(await says('codex')));
+    check(!existsSync(ownRan), '5f-no-own-copy-was-ever-run');
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));
     try { if (cdp) await shot('error'); } catch { /* gone */ }

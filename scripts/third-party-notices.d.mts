@@ -1,7 +1,8 @@
 /** The third-party notices of what is really in a package (scripts/third-party-notices.mjs, Tynn #1202). */
 import type { Plugin } from 'vite';
 export interface ThirdParty {
-    from: 'npm' | 'crate';
+    /** `rust`: a part of the Rust standard library, as Rust itself lists it. */
+    from: 'npm' | 'crate' | 'go' | 'rust';
     name: string;
     version: string;
     /** The SPDX expression it names, or null when it names none. */
@@ -9,6 +10,8 @@ export interface ThirdParty {
     texts: Array<{ file: string; text: string }>;
     /** A package for one system: the package whose licence it is under. */
     of?: string;
+    /** The program of somebody else's that it is in, as the file says it. */
+    within?: string;
     /** Of an npm package's own package.json: its hash, and who it says made it and where, as they stand there. */
     manifest?: { sha256: string; author?: unknown; repository?: unknown } | undefined;
 }
@@ -32,8 +35,8 @@ export const THIRD_PARTY_FILE: string;
 export const APP_NOTICES: string;
 export const LAUNCHER_NOTICES: string;
 export const BROWSER_NOTICES: string;
-export const APP_UNLISTED: string;
-export const LAUNCHER_UNLISTED: string;
+export const APP_ALSO: string;
+export const LAUNCHER_ALSO: string;
 export function packageOf(id: string): { dir: string; helper?: boolean } | { unknown: string } | null;
 export function bundled(bundle: Record<string, unknown>, moduleIds?: Iterable<string>): Bundle;
 export function recordBundle(name: string, out?: string): Plugin;
