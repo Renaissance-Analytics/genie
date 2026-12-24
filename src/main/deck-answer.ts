@@ -5,7 +5,7 @@ import { DECK_ITEM_GONE, deckAnswerNotes, deckNoteRefusal } from '../core/deck-a
 import { resolveDeckAnswer, resolveDeckForm } from '../core/deck-resolve.js';
 import { questionImagesOf } from '../core/question-images.js';
 import { HUMAN } from '../core/inbox.js';
-import type { AttentionStore } from './attention-store.js';
+import { questionsAt, type AttentionStore } from './attention-store.js';
 import type { HostsSyncResult } from './hosts-file.js';
 import type { InboxStore } from './inbox-store.js';
 import type { ComplianceFiles } from './compliance-files.js';
@@ -35,6 +35,8 @@ export interface DeckAnswerPorts {
     readonly tynnApprovals?: Pick<TynnApprovals, 'answer' | 'isWaiting'> | undefined;
     /** Compliance files git would commit (Tynn #511). Absent or undefined = this caller may not answer for them. */
     readonly complianceDoor?: Pick<ComplianceFiles, 'answer'> | undefined;
+    /** This caller is a guest, by the host's word. Absent: the owner. */
+    readonly guest?: boolean;
     /** What a council asks its owner (Tynn #866). Absent or undefined = this caller may not decide one. */
     readonly councilNotices?: Pick<CouncilNotices, 'answer'> | undefined;
     readonly inbox: Pick<InboxStore, 'unread' | 'receive'>;
@@ -49,6 +51,8 @@ export interface DeckAnswerPorts {
     /** `retryHostCopy`, `openLog` (Tynn #693): the window's. `openLog` answers why it could not open, or `null`. */
     /** A rate-limit alert's kept notice (Tynn #748): Dismiss forgets it. */
     readonly limitNotices?: { dismiss(id: string): boolean };
+    /** The agents that stay after a switch that did not take (Tynn #1248): Dismiss puts the card away. */
+    readonly accountStays?: { dismiss(id: string): boolean };
     /** A Playwright install Genie could not finish (Tynn #846): Retry installs it again, Dismiss puts it away. */
     readonly playwrightNotices?: { retry(id: string): Promise<boolean>; dismiss(id: string): boolean };
     /** A PHP security patch Genie installed by itself, or could not (Tynn #1066): Dismiss puts it away. */
@@ -57,6 +61,8 @@ export interface DeckAnswerPorts {
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
+    /** Save now a chat that is not being saved (Tynn #1251); a refusal is thrown in words. */
+    readonly saveChat?: (agentId: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** A turn Genie ended as stalled (Tynn #855): Stop or Restart the agent, or Dismiss; `false` when there is no such item. */
     readonly stalledTurns?: { act(agentId: string, action: 'stop' | 'restart' | 'dismiss'): Promise<boolean> };
     /** `deckItems`: the window's own record of them, the items an answer to one is resolved against (Tynn #861). */
@@ -78,12 +84,23 @@ async function ownItem(ports: DeckAnswerPorts, id: unknown): Promise<DeckItem | 
     return (Array.isArray(errors) ? errors : []).find((i) => i.id === id) ?? null;
 }
 
+/** An agent's question as the person read it: the earlier version their answer names, when this host keeps it; else as it is now. */
+function asRead(item: DeckItem, action: DeckAnswerAction, ports: DeckAnswerPorts): DeckItem {
+    if (action.kind !== 'deck.answerForm' || item.answer.kind !== 'form') return item;
+    const revision = (action.item as { revision?: unknown }).revision ?? 0;
+    if (typeof revision !== 'number' || revision === (item.revision ?? 0)) return item;
+    const current = ports.attention.pending().find((q) => q.id === item.id);
+    const questions = current ? questionsAt(current, revision) : null;
+    return questions ? { ...item, answer: { kind: 'form', fields: questions.length, questions } } : item;
+}
+
 export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPorts): Promise<void> {
     // THE ANSWER ONLY (Tynn #861): the id, the option or the picks, the notes. A note over the cap is refused, never cut.
     const refusal = deckNoteRefusal(deckAnswerNotes(action));
     if (refusal) throw new Error(refusal);
-    const item = await ownItem(ports, (action.item as { id?: unknown } | null | undefined)?.id);
-    if (!item) throw new Error(DECK_ITEM_GONE);
+    const held = await ownItem(ports, (action.item as { id?: unknown } | null | undefined)?.id);
+    if (!held) throw new Error(DECK_ITEM_GONE);
+    const item = asRead(held, action, ports);
     const command = action.kind === 'deck.answer'
         ? resolveDeckAnswer(item, String(action.optionId), typeof action.note === 'string' ? action.note : '')
         : resolveDeckForm(item, Array.isArray(action.selections) ? action.selections : [], Array.isArray(action.notes) ? action.notes : [], typeof action.note === 'string' ? action.note : '');
@@ -100,16 +117,18 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             // within the caps, each under one of the host's own questions — so a refusal leaves the question asked.
             const questionCount = item.answer.kind === 'form' ? (item.answer.questions?.length ?? 0) : 0;
             const images = questionImagesOf((action as { images?: unknown }).images, questionCount);
-            // THE COPY THE PERSON ANSWERED (Tynn #600): its agent may have rewritten the question since (`update`), or it may
-            // have left. An answer to an older copy would record labels the agent never offered; it is refused in words,
-            // and the Deck then shows the question as it is now.
+            // THE COPY THE PERSON ANSWERED (Tynn #600, #1250): its agent may have rewritten the question since (`update`), or it
+            // may have left. An answer to an earlier version this host keeps is an answer to that version, checked against
+            // ITS options (`asRead`) and told to the agent as that. One to a version it does not keep would record labels
+            // nobody can check; it is refused in words, and the person keeps what they wrote.
             const current = ports.attention.pending().find((q) => q.id === command.questionId);
             if (!current) throw new Error('This question is no longer waiting: it was answered, dismissed or withdrawn. Nothing was sent.');
             // The revision the person answered is the one fact of the item an answer brings: it is checked, never trusted.
-            if ((current.revision ?? 0) !== (action.item.revision ?? 0)) {
+            const older = (current.revision ?? 0) !== (action.item.revision ?? 0) ? action.item.revision ?? 0 : null;
+            if (older !== null && !questionsAt(current, older)) {
                 throw new Error(`This question was changed since you opened it (it is on version ${(current.revision ?? 0) + 1} now). Nothing was sent: read it again and answer the current one.`);
             }
-            await ports.attention.answer(command.questionId, { selections: command.selections, notes: command.notes, note: command.note, ...(images.length > 0 ? { images } : {}) });
+            await ports.attention.answer(command.questionId, { selections: command.selections, notes: command.notes, note: command.note, ...(images.length > 0 ? { images } : {}), ...(older !== null ? { revision: older } : {}), ...(ports.guest ? { by: 'guest' as const } : {}) });
             break;
         }
         case 'resolve-approval': {
@@ -131,7 +150,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
         }
         case 'answer-tynn-approval': {
             // THE PERSON DECIDES IT IN TYNN FROM HERE (Tynn #1184), and this is the only way Genie does.
-            if (!ports.tynnApprovals) throw new Error('only the owner of this Genie, signed in to Tynn here, can answer this');
+            if (!ports.tynnApprovals) throw new Error('only someone with full control of this Genie, signed in to Tynn here, can answer this');
             const approve = command.optionId === TYNN_APPROVE;
             const text = ports.tynnApprovals.isWaiting(command.id) && item.agentId
                 ? approvalNoteText({ what: `“${item.title}”`, outcome: approve ? 'allowed' : 'denied', option: command.optionId, note: command.note }) : null;
@@ -143,7 +162,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
         }
         // THE PERSON DECIDES WHAT A COUNCIL COULD NOT, from here (Tynn #866), and this is the only way Genie does.
         case 'answer-council':
-            if (!ports.councilNotices) throw new Error('only the owner of this Genie can answer this');
+            if (!ports.councilNotices) throw new Error('only someone with full control of this Genie can answer this');
             await ports.councilNotices.answer(command.id, command.optionId, command.note);
             break;
         // An approval nobody answered in time (Tynn #1006): its notice goes; there is no verdict to give any more.
@@ -221,13 +240,19 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.phpPatchNotices?.dismiss(command.id)) throw new Error(`no PHP update item ${command.id}`);
             break;
         case 'answer-compliance':
-            if (!ports.complianceDoor) throw new Error('only the owner of this Genie can answer this');
+            if (!ports.complianceDoor) throw new Error('only someone with full control of this Genie can answer this');
             await ports.complianceDoor.answer(command.id, command.optionId);
             break;
         case 'attach':
             if (!ports.attach) throw new Error('this Genie keeps no record of what it could not restore; nothing was done');
             await ports.attach.answer(command.id, command.optionId);
             break;
+        case 'save-chat': {
+            if (!ports.saveChat) throw new Error('this Genie cannot save that chat from here; nothing was done');
+            const saved = await ports.saveChat(command.agentId);
+            if (!saved.ok) throw new Error(saved.reason);
+            break;
+        }
         case 'stalled-turn':
             // A turn Genie ended as stalled (Tynn #855): the agent is stopped or restarted on its conversation here, on its host.
             if (!ports.stalledTurns) throw new Error('this Genie does not keep stalled turns; nothing was done');
@@ -236,6 +261,10 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
         case 'dismiss-limit-alert':
             if (!ports.limitNotices) throw new Error(NEEDS_WINDOW('dismissing a rate-limit alert'));
             if (!ports.limitNotices.dismiss(command.id)) throw new Error(`no rate-limit notice ${command.id}`);
+            break;
+        case 'dismiss-account-stays':
+            if (!ports.accountStays) throw new Error(NEEDS_WINDOW('dismissing the note about a switch'));
+            if (!ports.accountStays.dismiss(command.id)) throw new Error(`no note about a switch ${command.id}`);
             break;
         case 'dismiss-main-error':
             // Read, and put aside. Refused with its reason when nothing is wired or the item is already gone.

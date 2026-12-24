@@ -10,6 +10,7 @@ import { shortDateTime } from '../../core/clock-words.js';
 import { usedWords } from '../../core/headroom.js';
 import { parseSwitchOfferWindows } from '../../core/switch-offer.js';
 import { ProviderLogo } from './ProviderLogo.js';
+import { PlanChip } from './AccountsChip.js';
 import { AccountFailure } from './AccountFailure.js';
 import { AccountSettingsFollow } from './AccountSettingsFollow.js';
 import { AddAccountForm } from './AddAccountForm.js';
@@ -185,7 +186,7 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                     <Input size="sm" value={renaming} onValueChange={setRenaming} data-account-rename-input="" aria-label={`New name for ${account.label}`} className="w-48" />
                 )}
                 {account.email && account.email !== account.label ? <span className="truncate text-xs text-[var(--fg-3)]">{account.email}</span> : null}
-                {account.plan ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{account.plan}</Badge> : null}
+                <PlanChip plan={account.plan} />
                 {account.active ? <Badge size="sm" variant="outline" color="blue" data-account-active="">Active</Badge> : null}
                 {account.live ? <LiveBadge live={account.live} /> : null}
                 {account.perUse ? <PerUseBadge perUse={account.perUse} /> : null}

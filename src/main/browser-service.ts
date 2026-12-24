@@ -1,4 +1,5 @@
 import { genSiteName } from '../core/site-reach.js';
+import { isOtherMachine, type BrowserMachine } from '../core/browser-machines.js';
 import { isCookieMessage, type CookieMessage } from '../core/cookie-sync.js';
 
 /**
@@ -45,14 +46,18 @@ export interface BrowserRemote {
     readonly port: number;
     readonly ca: string | null;
     readonly hosts: readonly string[];
+    /** That machine's name, for the words a refusal is shown in (Tynn #1261); absent = `title`. */
+    readonly machine?: string;
+    /** Why none of its sites opens over this link, shown in the browser; absent = nothing to say. */
+    readonly notice?: string;
 }
 
 function browserRemote(raw: unknown): BrowserRemote {
     const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof BrowserRemote, unknown>>;
-    const fine = typeof r.key === 'string' && r.key.startsWith('relay:') && typeof r.title === 'string' && typeof r.port === 'number'
+    const fine = isOtherMachine(r.key) && typeof r.title === 'string' && typeof r.port === 'number'
         && (typeof r.ca === 'string' || r.ca === null) && Array.isArray(r.hosts) && r.hosts.every((h) => typeof h === 'string');
     if (!fine) throw new Error('that is not another workstation to browse');
-    return { key: r.key as string, title: r.title as string, port: r.port as number, ca: r.ca as string | null, hosts: r.hosts as string[] };
+    return { key: r.key as string, title: r.title as string, port: r.port as number, ca: r.ca as string | null, hosts: r.hosts as string[], ...(typeof r.machine === 'string' ? { machine: r.machine } : {}), ...(typeof r.notice === 'string' ? { notice: r.notice } : {}) };
 }
 
 /** The Genie window that asked for the browser, in screen coordinates: where the browser window opens (Tynn #739). */
@@ -77,9 +82,15 @@ export type BrowserEvent =
     /** Whether a window holds the front door. With none, `.gen` pages cannot load until P5 moves the door to the host. */
     | { readonly kind: 'door'; readonly up: boolean }
     /** `url` null: the browser with its first site. */
-    | { readonly kind: 'open'; readonly url: string | null; readonly activation: BrowserActivation; readonly remote?: BrowserRemote; readonly anchor?: BrowserAnchor }
+    | { readonly kind: 'open'; readonly url: string | null; readonly activation: BrowserActivation; readonly remote?: BrowserRemote; readonly anchor?: BrowserAnchor; /** In a new window, whatever is open (Tynn #1078). */ readonly newWindow?: true }
     /** Another workstation's door moved, or learned that host's CA: its window's session reads it live. */
     | { readonly kind: 'remoteVia'; readonly key: string; readonly port: number; readonly ca: string | null }
+    /** The workstations connected now, for the picker (Tynn #1078). */
+    | { readonly kind: 'machines'; readonly machines: readonly BrowserMachine[] }
+    /** Another workstation did not open a site, and why (Tynn #1261). */
+    | { readonly kind: 'remoteRefused'; readonly key: string; readonly host: string; readonly reason: string }
+    /** The person left another machine, or this device was `removed` there (Tynn #1078). */
+    | { readonly kind: 'remoteLeft'; readonly key: string; readonly removed: boolean }
     | { readonly kind: 'pages'; readonly pages: readonly BrowserPage[] }
     /** A panel's site, alone in its own window (the owner: "a single site ux"). */
     | { readonly kind: 'openSingle'; readonly panelKey: string; readonly url: string }
@@ -120,6 +131,8 @@ export interface BrowserServicePorts {
     /** Why this host has no Genie browser (P10.1d: plain Node, no Electron to start it with). Absent = it has one. */
     readonly unavailable?: string;
     readonly now?: () => number;
+    /** The door to a connected machine, by its key, made when there is none (Tynn #1078); null = it is not connected. */
+    readonly remoteDoor?: (key: string) => Promise<{ port: number; ca: string | null } | null>;
     /**
      * Tynn #1103: make a Genie site reachable from the person's normal browser (site-reach-open.ts: the #743 setup when one
      * is due) and answer its URL; the Genie browser's process opens it. Absent = this host has no hosting.
@@ -136,6 +149,7 @@ export class BrowserService {
     /** How to start the browser, as a window last said it. */
     #launch: BrowserLaunch | null = null;
     #browser: string | null = null;
+    #machines: readonly BrowserMachine[] = [];
     #held: Array<Extract<BrowserEvent, { kind: 'open' | 'openSingle' }>> = [];
     readonly #popped = new Map<string, string>();
     #pages: readonly BrowserPage[] = [];
@@ -180,6 +194,13 @@ export class BrowserService {
         this.#startIfWanted();
     }
 
+    /** The workstations connected now (Tynn #1078), as genie-host's device link says them. */
+    machines(machines: readonly BrowserMachine[]): void {
+        if (JSON.stringify(this.#machines) === JSON.stringify(machines)) return;
+        this.#machines = machines;
+        this.#emit({ kind: 'machines', machines });
+    }
+
     /** What a browser is given: genie-host's door, with the launch when a window has said it. */
     #facts(): BrowserFacts {
         return { ...this.#door!, ...(this.#launch ? { launch: this.#launch } : {}) };
@@ -203,7 +224,7 @@ export class BrowserService {
                 const remote = args[2] === undefined || args[2] === null ? undefined : browserRemote(args[2]);
                 // The Genie window that asked: where the browser window opens (Tynn #739).
                 const anchor = browserAnchor(args[3]);
-                const event = { kind: 'open' as const, url: args[0] ?? null, activation: args[1] === 'user-gesture' ? 'user-gesture' as const : 'background' as const, ...(remote ? { remote } : {}), ...(anchor ? { anchor } : {}) };
+                const event = { kind: 'open' as const, url: args[0] ?? null, activation: args[1] === 'user-gesture' ? 'user-gesture' as const : 'background' as const, ...(remote ? { remote } : {}), ...(anchor ? { anchor } : {}), ...(args[4] === true ? { newWindow: true as const } : {}) };
                 if (this.#browser === null) {
                     this.#held.push(event);
                     if (this.#held.length > HELD_LIMIT) this.#held.shift();
@@ -220,6 +241,26 @@ export class BrowserService {
                 else this.#emit({ kind: 'remoteVia', key, port, ca });
                 return null;
             }
+            case 'remoteDoor': {
+                if (from !== this.#browser) throw new Error('only the linked browser asks for a door to another workstation');
+                const key = args[0];
+                if (!isOtherMachine(key)) throw new Error('that is not another workstation to browse');
+                return await this.#ports.remoteDoor?.(key) ?? null;
+            }
+            case 'remoteRefused': {
+                const [key, name, reason] = args;
+                const host = genSiteName(name);
+                if (!isOtherMachine(key) || host === null || typeof reason !== 'string') throw new Error('that is not a site another workstation refused');
+                // With no browser linked there is no tab to say it in.
+                if (this.#browser !== null) this.#emit({ kind: 'remoteRefused', key, host, reason });
+                return null;
+            }
+            case 'remoteLeft': {
+                if (!isOtherMachine(args[0]) || typeof args[1] !== 'boolean') throw new Error('that is not another workstation to leave');
+                // With no browser linked nothing holds a login of it: they are in the browser's memory.
+                if (this.#browser !== null) this.#emit({ kind: 'remoteLeft', key: args[0], removed: args[1] });
+                return null;
+            }
             case 'register': {
                 if (this.#browser === null) this.#emit({ kind: 'browserUp', up: true });
                 this.#browser = from;
@@ -227,7 +268,7 @@ export class BrowserService {
                 const held = this.#held;
                 this.#held = [];
                 for (const event of held) this.#emit(event);
-                return { facts: this.#door ? this.#facts() : null, doorUp: this.#door !== null };
+                return { facts: this.#door ? this.#facts() : null, doorUp: this.#door !== null, ...(this.#machines.length > 0 ? { machines: this.#machines } : {}) };
             }
             case 'cookies': {
                 if (!isCookieMessage(args[1])) throw new Error('only a .gen cookie crosses');

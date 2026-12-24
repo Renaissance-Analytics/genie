@@ -1,8 +1,8 @@
 import { createPublicKey, randomBytes, verify } from 'node:crypto';
 import type { ServerConnection, ServerTransport } from '../core/remote-protocol.js';
 import { acceptMember, E2E_HOST_WORDS, E2E_REST_TEXT_MAX_BYTES, RelayE2eError, type FrameCipher, type HostExchange } from './relay-e2e.js';
-import { principalOf, type GrantCheck, type HostGrant } from './relay-grant.js';
-import { isGenHost, pipeSiteStream, type SiteDial, type SiteFrame, type SitePipe } from './relay-site.js';
+import { guestOf, principalOf, type GrantCheck, type HostGrant } from './relay-grant.js';
+import { hostSiteStreams, type HostSites } from './relay-site.js';
 import { decodeFrame, encodeFrame, jwkThumbprint, OPEN, popSignedInput, textOf, type Frame, type PopJwk, type RelaySocket, type RelaySocketFactory, type TicketHostHello } from './relay-wire.js';
 import { fitRemoteFrame } from '../core/remote-frame.js';
 
@@ -56,11 +56,14 @@ export interface RelayHostLinkDeps {
     onState?(state: RelayLinkState, detail?: string): void;
     log?(message: string): void;
     /**
-     * This host's own `.gen` sites, for the owner's windows on other workstations (`relay-site.ts`): CONNECT its front
+     * This host's own `.gen` sites, for windows on other machines (`relay-site.ts`): CONNECT its front
      * door for a name; `ca` is the CA its front door signs with, sent with each accepted open so the client's browser
      * trusts this host's certificates (and only those). Absent = every site stream is refused.
+     *
+     * `refusal` (Tynn #1261): why THIS connection may not open that name now, or null; RemoteHost's answer (siteRefusal),
+     * asked before the dial, after it, and for every open stream each time `onAccess` says the answer may have changed.
      */
-    site?: { dial(host: string): Promise<SiteDial>; ca?(): string | null };
+    site?: HostSites;
 }
 
 export interface RelayHostLink extends ServerTransport {
@@ -81,17 +84,14 @@ interface Session {
     token: string;
     readonly messages: Set<(text: string) => void>;
     readonly closes: Set<() => void>;
-    /** Its open site streams, by reqId (relay-site.ts). */
-    readonly sites: Map<string, SitePipe>;
+    /** What RemoteHost was handed for it: who this session is there (Tynn #1261). */
+    connection: ServerConnection | null;
+    /** Its open site streams (relay-site.ts). */
+    readonly sites: ReturnType<typeof hostSiteStreams>;
     /** The session's seal (relay-e2e.ts): every rest and site frame goes through it, both ways. */
     readonly cipher: FrameCipher;
-}
-
-/** Why this grant may not open a site stream, or null: only the owner's own control link browses this host's sites. */
-function siteRefusal(grant: HostGrant, signedInHere: string | null): string | null {
-    const who = principalOf(grant, signedInHere);
-    if (!who.ok || !who.principal.isOwner || who.principal.readonly) return "only the owner's own control link may browse this workstation's sites";
-    return null;
+    /** Its grant being asked about now. */
+    checking: Promise<string | null> | null;
 }
 
 export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
@@ -107,6 +107,8 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
     let ws: RelaySocket | null = null;
     let state: RelayLinkState = 'idle';
     let closing = false;
+    /** Stops hearing that who may open which site changed. */
+    let offAccess: (() => void) | null = null;
     let reconnectDelay = deps.reconnect?.minMs ?? 1_000;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let revalidateTimer: ReturnType<typeof setInterval> | null = null;
@@ -148,8 +150,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         const session = sessions.get(sid);
         if (!session) return;
         sessions.delete(sid);
-        for (const pipe of [...session.sites.values()]) pipe.destroy();
-        session.sites.clear();
+        session.sites.end();
         for (const l of session.closes) l();
     };
 
@@ -159,46 +160,15 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         forget(sid);
     };
 
-    const site = (sid: string, session: Session, frame: Frame) => {
-        const reqId = frame.reqId;
-        if (!reqId) return;
-        const say = (f: SiteFrame) => { sendSealed(sid, session, { ...f, channel: 'site', sid, reqId }); };
-        if (frame.kind !== 'open') {
-            session.sites.get(reqId)?.receive(frame);
-            return;
-        }
-        if (session.sites.has(reqId)) return;
-        const host = (frame.payload as { host?: unknown } | undefined)?.host;
-        const refusal = siteRefusal(session.grant, deps.signedInHere()) ?? (!deps.site ? 'this Genie does not serve its sites over the relay' : !isGenHost(host) ? 'a site stream names one .gen site' : null);
-        if (refusal !== null || !deps.site || !isGenHost(host)) {
-            say({ kind: 'error', reason: refusal ?? 'refused' });
-            return;
-        }
-        // Until the front door answers, what the member sends for this stream waits (it sends nothing before `open`).
-        const early: SiteFrame[] = [];
-        let cancelled = false;
-        const opening: SitePipe = {
-            receive: (f) => { if (early.length < MAX_PENDING_FRAMES) early.push(f); },
-            destroy: () => { cancelled = true; },
-        };
-        session.sites.set(reqId, opening);
-        void deps.site.dial(host).then((dialed) => {
-            if (cancelled || sessions.get(sid) !== session || session.sites.get(reqId) !== opening) {
-                if (dialed.ok) dialed.socket.destroy();
-                return;
-            }
-            if (!dialed.ok) {
-                session.sites.delete(reqId);
-                say({ kind: 'error', reason: dialed.reason });
-                return;
-            }
-            const ca = deps.site?.ca?.() ?? null;
-            say({ kind: 'data', payload: { t: 'open', ...(ca !== null ? { ca } : {}) } });
-            const pipe = pipeSiteStream(dialed.socket, say, () => { if (session.sites.get(reqId) === pipe) session.sites.delete(reqId); });
-            session.sites.set(reqId, pipe);
-            for (const f of early) pipe.receive(f);
-        });
-    };
+    /** The answer may have changed: every open stream is judged again, and one that is refused now ends, in words. */
+    const judgeSites = () => { for (const session of [...sessions.values()]) session.sites.judge(); };
+
+    /** A session's site streams (relay-site.ts), each frame sealed as it goes. */
+    const sitesOf = (sid: string, session: () => Session): Session['sites'] => hostSiteStreams({
+        sites: () => deps.site,
+        connection: () => session().connection,
+        say: (reqId, frame) => { sendSealed(sid, session(), { ...frame, channel: 'site', sid, reqId }); },
+    });
 
     const deliver = (sealed: Frame) => {
         const session = sessions.get(sealed.sid);
@@ -215,7 +185,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             for (const l of session.messages) l(frame.payload);
             return;
         }
-        if (frame.channel === 'site') site(frame.sid, session, frame);
+        if (frame.channel === 'site') { if (frame.reqId) session.sites.receive(frame.reqId, frame); }
     };
 
     const accept = (sid: string, grant: HostGrant, token: string, cipher: FrameCipher) => {
@@ -224,11 +194,14 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             reject(sid, who.reason);
             return;
         }
-        const session: Session = { grant, token, messages: new Set(), closes: new Set(), sites: new Map(), cipher };
+        const session: Session = { connection: null, grant, token, messages: new Set(), closes: new Set(), sites: sitesOf(sid, () => session), cipher, checking: null };
         sessions.set(sid, session);
         const connection: ServerConnection = {
             remoteAddress: `relay:${grant.name ?? grant.sub}`,
-            preAuth: who.principal,
+            // Which person a guest is, for who their agents' mail is from (Tynn #1268): Tynn's account, as a hash.
+            preAuth: { ...who.principal, ...(who.principal.isOwner ? {} : { guest: guestOf(grant.sub) }) },
+            recheck: () => recheck(sid, session),
+            maxFrameBytes: E2E_REST_TEXT_MAX_BYTES,
             // The relay's size cap (Tynn #579): a frame over it is a refusal or not sent, never a disconnect.
             send: (text) => {
                 if (sessions.get(sid) !== session) return;
@@ -244,6 +217,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
                 forget(sid);
             },
         };
+        session.connection = connection;
         for (const l of listeners) l(connection);
         const buffered = preAdmit.get(sid) ?? [];
         preAdmit.delete(sid);
@@ -572,16 +546,28 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         silenceTimer.unref?.();
     };
 
-    const revalidate = async () => {
-        for (const [sid, session] of [...sessions]) {
+    /** Ask about a session's grant now: one that no longer holds ends the session. Calls meanwhile share the one question. */
+    const recheck = (sid: string, session: Session): Promise<string | null> => {
+        session.checking ??= (async () => {
             let check: GrantCheck;
             try {
                 check = await deps.validateGrant(session.token);
             } catch {
                 check = { ok: false, reason: 'revalidation error' };
             }
+            if (state !== 'open' || sessions.get(sid) !== session) return 'this connection has ended';
+            if (check.ok) return null;
+            const reason = check.reason || 'grant revoked';
+            reject(sid, reason);
+            return reason;
+        })().finally(() => { session.checking = null; });
+        return session.checking;
+    };
+
+    const revalidate = async () => {
+        for (const [sid, session] of [...sessions]) {
+            await recheck(sid, session);
             if (state !== 'open') return;
-            if (!check.ok && sessions.get(sid) === session) reject(sid, check.reason || 'grant revoked');
         }
     };
 
@@ -591,10 +577,13 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         unavailable: () => (state === 'open' ? null : 'not connected to the Tynn relay'),
         connect: () => {
             closing = false;
+            offAccess ??= deps.site?.onAccess?.(judgeSites) ?? null;
             if (state === 'idle' || state === 'closed') void dial();
         },
         close: () => {
             closing = true;
+            offAccess?.();
+            offAccess = null;
             if (reconnectTimer) clearTimeout(reconnectTimer);
             reconnectTimer = null;
             teardown();

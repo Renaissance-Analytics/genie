@@ -168,8 +168,9 @@ export function serveSpawnHost(channel: SpawnChannel, impl: SpawnHostImpl): { ki
                     event('pty.opened', { id: ptyId, pid: opened.pid, shell: opened.shell, ...counter.snapshot() });
                 } catch (error) {
                     if (!current.ended) {
-                        output(ptyId, counter, `[genie] could not start ${spawn.command ?? 'the process'}: ${error instanceof Error ? error.message : String(error)}\r\n`);
-                        event('pty.exit', { id: ptyId, code: -1, ...counter.snapshot() });
+                        const refused = error instanceof Error ? error.message : String(error);
+                        output(ptyId, counter, `[genie] could not start ${spawn.command ?? 'the process'}: ${refused}\r\n`);
+                        event('pty.exit', { id: ptyId, code: -1, refused, ...counter.snapshot() });
                     }
                 } finally { opening = previous; }
                 return;

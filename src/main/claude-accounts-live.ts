@@ -2,6 +2,7 @@ import { claudeAccounts, type ClaudeAccountSelection, type ClaudeAccountStatus }
 import { accountPayment, type PaymentFacts } from '../core/account-payment.js';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
+import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../core/plan-name.js';
 import type { KnownAccount } from '../core/switch-offer.js';
 
 /**
@@ -15,7 +16,7 @@ import type { KnownAccount } from '../core/switch-offer.js';
  */
 export interface ClaudeAccountsLivePorts {
     readonly accounts: () => readonly AccountRecord[];
-    readonly describe: (configDir: string | null) => Promise<ClaudeAccountStatus>;
+    readonly describe: (configDir: string | null) => Promise<ClaudeAccountStatus & ClaudePlanFacts>;
     /** The default account's directory as a launch uses it (`claudeLaunchConfigDir`): `null`, or Genie's own CLAUDE_CONFIG_DIR. */
     readonly defaultDir: () => string | null;
     /** Record what the CLI reported about who an account is (email, plan). */
@@ -139,7 +140,7 @@ export class ClaudeAccountsLive extends AccountsLive {
     protected async read(): Promise<Record<string, ClaudeAccountLive>> {
         const claude = this.#p.accounts().filter((a) => a.provider === 'claude');
         const next: Record<string, ClaudeAccountLive> = {};
-        const tell = async (account: AccountRecord, status: ClaudeAccountStatus, configDir: string | null) => {
+        const tell = async (account: AccountRecord, status: ClaudeAccountStatus & ClaudePlanFacts, configDir: string | null) => {
             const selection: ClaudeAccountSelection = {
                 configDir,
                 // What the person chose; a default-home account never chose, so the CLI's own answer is what it expects.
@@ -147,9 +148,12 @@ export class ClaudeAccountsLive extends AccountsLive {
                 ...(account.identity.email ? { email: account.identity.email } : {}),
             };
             next[account.id] = claudeLiveOf(status, claudeAccounts.compare(selection, status));
-            if (account.configDir !== undefined && status.email && (!sameEmail(status.email, account.identity.email) || (status.subscriptionType ?? null) !== account.identity.plan)) {
-                await this.#p.recordIdentity(account.id, { name: null, email: status.email, plan: status.subscriptionType ?? null }).catch(() => undefined);
-            }
+            // An older name is corrected here, with no new sign-in (Tynn #1236). A check that cannot tell Max from Ultra leaves what an
+            // earlier one could, by its present name: the person is the same, and the plan is still one of the two.
+            const had = account.identity.plan, told = claudePlanName(status), earlier = planName(had);
+            const same = sameEmail(status.email, account.identity.email);
+            const plan = same && told === MAX_UNSURE && (earlier === 'Ultra' || earlier === 'Max') ? earlier : told;
+            if (status.email && !(same && plan === had)) await this.#p.recordIdentity(account.id, { name: same ? account.identity.name : null, email: status.email, plan }).catch(() => undefined);
         };
         await Promise.all(claude.filter((a) => a.configDir !== undefined).map(async (account) => {
             try { await tell(account, await this.#p.describe(account.configDir!), account.configDir!); } catch { /* says nothing */ }

@@ -426,16 +426,9 @@ pub fn act(ctx: Arc<Context>, action: Action) {
                 }
             }
             Action::InstallHostUpdate => {
-                let asked = {
-                    let _g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
-                    crate::updates::ask_host(&ctx.updates, &ctx.roots, control::attached_pids(&ctx).len())
-                };
-                match asked {
-                    Ok(v) => eprintln!("genie: tray: the host's update: {v}"),
-                    Err(why) => eprintln!("genie: tray: Update the host: {why}"),
-                }
-                // The host's update screen (its agents, the three steps) shows how it goes.
+                // The Updates window shows how it goes, from the launcher's own update on (Tynn #1234).
                 open_updates(&ctx);
+                control::update(&ctx, &[crate::layout::Track::Host], true);
             }
             Action::ShutDown => {
                 let at_logon = crate::logon::read_settings(&ctx.roots).setting;

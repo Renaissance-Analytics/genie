@@ -56,7 +56,8 @@ import { readJson, reportFlush, writeJsonAtomic } from './store.js';
  *   the person left on a question ("Note on <header>: …"); "Dismiss all stale" sends exactly the ones the person saw;
  * - **withdrawn** by the agent that asked (ForceTheQuestion `action: 'cancel'`) — nothing is mailed: the agent knows;
  * - **updated** by the agent that asked (`action: 'update'`) — not a leaving: same id, same place in the queue, new
- *   content, and a new `revision` so a half-filled form for the old content is dropped.
+ *   content, and a new `revision`. The versions before it are kept (`earlier`): a person who had begun on one of them may
+ *   answer that one, and the agent is told which wording was answered (Tynn #1250).
  *
  * Only the asking agent, in its own workspace, may withdraw or update its question. Before this, nothing removed a
  * question but an answer, and the Deck kept eight from the day before that the person had never been shown (the owner,
@@ -131,10 +132,21 @@ export interface PendingQuestion {
     readonly askedAt: string;
     /** How many times its agent updated it; absent (a question never updated, or filed before updates existed) = 0. */
     readonly revision?: number;
+    /** What it asked before each update, oldest first (the last EARLIER_KEPT): an answer may be to one of these. */
+    readonly earlier?: readonly { readonly revision: number; readonly questions: readonly Question[] }[];
     /** How many times its agent asked it AGAIN (a rejoined repeat); absent = never. */
     readonly asks?: number;
     /** When it was last asked again (ISO); absent = never. Its agent's liveness is judged from this ask. */
     readonly reaskedAt?: string;
+}
+
+/** How many earlier versions of a question are kept: an answer to one older than these is refused, and the person keeps their text. */
+const EARLIER_KEPT = 10;
+
+/** What `q` asked at `revision`; `null` when that version is not kept (or never was). */
+export function questionsAt(q: Pick<PendingQuestion, 'questions' | 'revision' | 'earlier'>, revision: number): readonly Question[] | null {
+    if ((q.revision ?? 0) === revision) return q.questions;
+    return q.earlier?.find((e) => e.revision === revision)?.questions ?? null;
 }
 
 /** The asking agent, as the MCP caller resolves it: a question is withdrawn or updated only by the agent that asked it. */
@@ -172,6 +184,10 @@ export interface Answer {
      * host gives them. Never kept in the record, never in what a waiting flow or a window is told.
      */
     readonly images?: readonly QuestionImage[];
+    /** The version answered, when it is not the current one (Tynn #1250; `questionsAt`). The answer is then to that wording. */
+    readonly revision?: number;
+    /** A guest answered (the host's word for who called); absent, the owner did. */
+    readonly by?: 'guest';
 }
 
 interface ListRecord {
@@ -200,6 +216,8 @@ export interface AskedRecord {
     readonly notes: readonly string[];
     /** The overall note; '' when none. */
     readonly note: string;
+    /** As in {@link Answer}. */
+    readonly by?: 'guest';
 }
 
 /** How many decided questions are kept (oldest go first): a year of heavy use, a few hundred kB. */
@@ -486,10 +504,10 @@ export class AttentionStore {
     }
 
     /** Keep a decided question (written by the caller's flush). */
-    #keep(q: PendingQuestion, outcome: AskedRecord['outcome'], selections: readonly (readonly string[])[], notes: readonly string[], note: string): void {
+    #keep(q: PendingQuestion, outcome: AskedRecord['outcome'], selections: readonly (readonly string[])[], notes: readonly string[], note: string, by?: 'guest'): void {
         const record: AskedRecord = {
             id: q.id, agentId: q.agentId, agentName: q.agentName, askedAt: q.askedAt, at: this.#now(), outcome,
-            questions: q.questions, selections, notes: q.questions.map((_, i) => notes[i] ?? ''), note,
+            questions: q.questions, selections, notes: q.questions.map((_, i) => notes[i] ?? ''), note, ...(by ? { by } : {}),
         };
         const kept = [...(this.#data.asked ?? []).filter((r) => r.id !== q.id), record];
         this.#data.asked = kept.length > ASKED_KEPT ? kept.slice(kept.length - ASKED_KEPT) : kept;
@@ -504,11 +522,17 @@ export class AttentionStore {
      * agent's ordinary `receive` carries the decision and the record shows who made it.
      */
     async answer(questionId: string, answer: Answer): Promise<void> {
-        const q = this.#data.questions.find((x) => x.id === questionId);
-        if (!q) throw new Error(`no pending question ${questionId}`);
+        const pending = this.#data.questions.find((x) => x.id === questionId);
+        if (!pending) throw new Error(`no pending question ${questionId}`);
+        // THE WORDING THAT WAS ANSWERED (Tynn #1250): from here on, the question is what the person read.
+        const now = pending.revision ?? 0;
+        const answered = answer.revision ?? now;
+        const read = questionsAt(pending, answered);
+        if (!read) throw new Error(`no version ${answered + 1} of question ${questionId} is kept`);
+        const q: PendingQuestion = { ...pending, questions: read };
         this.#data.questions = this.#data.questions.filter((x) => x.id !== questionId);
         // How it left is known the moment it leaves the queue — before the write — so nothing can look in between.
-        this.#keep(q, 'answered', answer.selections, answer.notes ?? [], answer.note.trim());
+        this.#keep(q, 'answered', answer.selections, answer.notes ?? [], answer.note.trim(), answer.by);
         // The images' bytes stay out of what leaves: every window hears this (agent-stores-host.ts), and a flow needs none.
         const { images: _bytes, ...told } = answer;
         void _bytes;
@@ -536,7 +560,10 @@ export class AttentionStore {
         });
         const overall = answer.note.trim();
         const text = [
-            `Answer to your question ${questionId}:`,
+            ...(answered === now ? [`Answer to your question ${questionId}:`] : [
+                `Answer to version ${answered + 1} of your question ${questionId}, which is at version ${now + 1} now.`,
+                'The person had begun before you changed it, and answered the wording below:',
+            ]),
             ...lines,
             ...(overall ? [`\nNote: ${overall}`] : []),
             ...(files.length > 0 ? [`\nThe images are attachments of this message: fetch one with agentinbox saveAttachment.`] : []),
@@ -553,9 +580,12 @@ export class AttentionStore {
      * `notes` — one per question, as the form holds them — travel with the dismissal (the owner, 2026-10-15: "I NEED THE
      * ABILITY TO ADD NOTES TO ANY AND ALL QUESTIONS"): a person putting a question aside can still say why, or what to do.
      */
-    async dismiss(questionId: string, notes: readonly string[] = []): Promise<void> {
-        const q = this.#data.questions.find((x) => x.id === questionId);
-        if (!q) throw new Error(`no pending question ${questionId}`);
+    async dismiss(questionId: string, notes: readonly string[] = [], revision?: number): Promise<void> {
+        const pending = this.#data.questions.find((x) => x.id === questionId);
+        if (!pending) throw new Error(`no pending question ${questionId}`);
+        // Each note is under the question it was written for: the version the person read, when that is an older one.
+        const read = revision === undefined ? null : questionsAt(pending, revision);
+        const q: PendingQuestion = read ? { ...pending, questions: read } : pending;
         this.#data.questions = this.#data.questions.filter((x) => x.id !== questionId);
         this.#keep(q, 'dismissed', [], notes, '');
         this.#left(questionId, { kind: 'dismissed', notes });
@@ -612,7 +642,8 @@ export class AttentionStore {
 
     /**
      * The ASKING agent replaces its question's content (and, if given, its priority). Same id, same `askedAt` — so it
-     * keeps its place in the queue — and `revision` + 1, so a form holding a draft for the old content starts clean.
+     * keeps its place in the queue — and `revision` + 1. What it asked until now is kept (`earlier`), so a person who had
+     * begun to answer can still answer that.
      * Validated like an ask; an update identical to another of the agent's pending questions is refused.
      */
     async update(input: UpdateInput): Promise<{ ok: true; questionId: string; revision: number }> {
@@ -625,7 +656,8 @@ export class AttentionStore {
         const revision = (q.revision ?? 0) + 1;
         // The asking agent changed it, so it waits for it NOW (2026-11-08): judged from this, not the first ask. Without it a
         // question an earlier run asked stayed "earlier run" after its update: stale, out of the window and the count.
-        const next: PendingQuestion = { ...q, key, questions: input.questions, priority: input.priority ?? q.priority, revision, reaskedAt: this.#now() };
+        const earlier = [...(q.earlier ?? []), { revision: q.revision ?? 0, questions: q.questions }].slice(-EARLIER_KEPT);
+        const next: PendingQuestion = { ...q, key, questions: input.questions, priority: input.priority ?? q.priority, revision, earlier, reaskedAt: this.#now() };
         this.#data.questions = this.#data.questions.map((x) => (x.id === q.id ? next : x));
         await this.#flush();
         return { ok: true, questionId: q.id, revision };

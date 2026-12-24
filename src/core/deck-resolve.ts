@@ -6,12 +6,14 @@ import { MAIN_ERROR_DECK_PREFIX } from './main-errors.js';
 import { SITE_REACH_DECK_PREFIX, SITE_REACH_LATER_OPTION, SITE_REACH_OPEN_OPTION, siteReachUrl } from './site-reach.js';
 import { ATTACH_DECK_PREFIX } from './attach-report.js';
 import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
+import { ACCOUNT_STAYS_DECK_PREFIX } from './account-stays.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
 import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
 import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
+import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from './not-saved.js';
 import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
 
 /**
@@ -53,6 +55,8 @@ export type DeckCommand =
     | { kind: 'dismiss-main-error'; id: string }
     /** A rate-limit alert's kept notice (core/limit-alerts.ts): the person has read it. */
     | { kind: 'dismiss-limit-alert'; id: string }
+    /** The agents that stay after a switch that did not take (core/account-stays.ts, Tynn #1248): the person has read it. */
+    | { kind: 'dismiss-account-stays'; id: string }
     /** A Playwright install Genie could not finish (main/playwright-auto.ts, Tynn #846): Retry installs it again, Dismiss puts it away. */
     | { kind: 'playwright-install'; id: string; retry: boolean }
     /** A PHP security patch Genie installed by itself, or could not (main/php-patch-keeper.ts, Tynn #1066): the person has read it. */
@@ -64,6 +68,8 @@ export type DeckCommand =
     | { kind: 'answer-compliance'; id: string; optionId: string }
     /** Something a host could not restore on a rebuilt machine (core/attach-report.ts, Tynn #419): its action, or Dismiss. */
     | { kind: 'attach'; id: string; optionId: string }
+    /** A chat that is not being saved (core/not-saved.ts, Tynn #1251): save it now. */
+    | { kind: 'save-chat'; agentId: string }
     /** A turn Genie ended as stalled (core/hung-call.ts, Tynn #855): Stop the agent, Restart it, or put the item away. */
     | { kind: 'stalled-turn'; agentId: string; action: 'stop' | 'restart' | 'dismiss' }
     /** Open an editable issue draft for an internal error; the diagnostic log stays local (#636). */
@@ -217,6 +223,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
                 if (optionId === COPY_DETAIL_OPTION) return refuse('the block is copied in the window that shows it; nothing was answered');
             }
             if (item.id.startsWith(LIMIT_NOTICE_DECK_PREFIX)) return { kind: 'dismiss-limit-alert', id: item.id };
+            if (item.id.startsWith(ACCOUNT_STAYS_DECK_PREFIX)) return { kind: 'dismiss-account-stays', id: item.id };
             if (item.id.startsWith(COMPLIANCE_DECK_PREFIX)) return { kind: 'answer-compliance', id: item.id, optionId };
             if (item.id.startsWith(ATTACH_DECK_PREFIX)) return { kind: 'attach', id: item.id, optionId };
             if (item.id.startsWith(STALLED_DECK_PREFIX)) {
@@ -224,6 +231,8 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
                 if (agentId === '') return refuse(`${item.id} names no agent`);
                 return { kind: 'stalled-turn', agentId, action: optionId === 'stop' ? 'stop' : optionId === 'restart' ? 'restart' : 'dismiss' };
             }
+            // A CHAT THAT IS NOT BEING SAVED (Tynn #1251): its one button, here and in the chat.
+            if (item.id.startsWith(NOT_SAVED_DECK_PREFIX) && optionId === SAVE_CHAT_OPTION) return { kind: 'save-chat', agentId: item.id.slice(NOT_SAVED_DECK_PREFIX.length) };
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
             if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
             if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: 'dismiss-php-patch', id: item.id };

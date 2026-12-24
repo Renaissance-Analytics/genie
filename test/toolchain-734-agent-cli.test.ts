@@ -108,7 +108,7 @@ describe('the sign-in read runs the agent\'s own program', () => {
 describe('the "too old" message offers Genie\'s own Update', () => {
     it('points at Toolchain > Update, and no longer at a command to run by hand', async () => {
         const { CLAUDE_CLI_TOO_OLD } = await tooOld();
-        expect(CLAUDE_CLI_TOO_OLD).toContain('Update Claude Code to 2.1.295 or later');
+        expect(CLAUDE_CLI_TOO_OLD).toContain('Update Claude Code to 2.1.296 or later');
         expect(CLAUDE_CLI_TOO_OLD).toMatch(/Settings.*Toolchain.*Update/);
         expect(CLAUDE_CLI_TOO_OLD).not.toContain('claude update');
     });

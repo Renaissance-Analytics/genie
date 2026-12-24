@@ -1,5 +1,7 @@
 import { posix, win32 } from 'node:path';
 import { genieCopy, inNodeModules, occupiedPlace, otherCopies, type CopyPorts, type CopyUsed, type ProviderCopy } from './provider-copies.js';
+import { commandWord } from './php-versions.js';
+import { findProgram } from './program-lookup.js';
 import { PROVIDER_PROGRAM_PROBLEM, isProviderProgramProblem, providerOfProgramProblem } from './provider-program-words.js';
 
 export { isProviderProgramProblem, providerOfProgramProblem };
@@ -36,10 +38,17 @@ const RUNNABLE = /\.(exe|com|js|mjs|cjs)$/i;
 const PROGRAM = /\.(exe|com)$/i;
 /** What a wrapper starts the real program WITH. Never the answer. */
 const INTERPRETERS = new Set(['node', 'nodejs', 'cmd', 'powershell', 'pwsh', 'bash', 'sh', 'wscript', 'cscript', 'volta', 'npx', 'npm', 'pnpm', 'conhost', 'where']);
-const PACKAGES: Readonly<Record<string, { name: string; entry: string }>> = {
-    claude: { name: '@anthropic-ai\\claude-code', entry: 'cli.js' },
-    codex: { name: '@openai\\codex', entry: 'bin\\codex.js' },
+const PACKAGES: Readonly<Record<string, { name: string; entries: readonly string[] }>> = {
+    claude: { name: '@anthropic-ai\\claude-code', entries: ['bin\\claude.exe', 'cli.js'] },
+    codex: { name: '@openai\\codex', entries: ['bin\\codex.js'] },
 };
+/** The folder WinGet unpacks a package to when it may not make a link: the package, then its source. */
+const WINGET_PACKAGES: Readonly<Record<string, string>> = { claude: 'Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe' };
+/**
+ * An older Claude desktop puts a `Claude.exe` of its own among the Store apps' commands, ahead of Claude Code on PATH
+ * (code.claude.com/docs/en/troubleshoot-install). It opens that app, so it is no Claude Code (Tynn #1229).
+ */
+const DESKTOP_APP = /[\\/]Microsoft[\\/]WindowsApps[\\/]claude\.exe$/i;
 
 function variable(env: ProviderProgramPorts['env'], name: string): string | undefined {
     const lower = name.toLowerCase();
@@ -52,7 +61,7 @@ const copyPorts = (ports: ProviderProgramPorts): CopyPorts => ({
 });
 
 /** What the driver would find for this name in each PATH folder, as it searches: absolute entries only, by PATHEXT on Windows. */
-function* onPath(provider: string, ports: ProviderProgramPorts): Generator<string> {
+function* everyOnPath(provider: string, ports: ProviderProgramPorts): Generator<string> {
     if (ports.platform !== 'win32') {
         for (const directory of (ports.env['PATH'] ?? '').split(':')) {
             if (directory.startsWith('/') && ports.isFile(posix.join(directory, provider))) yield posix.join(directory, provider);
@@ -68,6 +77,17 @@ function* onPath(provider: string, ports: ProviderProgramPorts): Generator<strin
             if (ports.isFile(candidate)) { yield candidate; break; }
         }
     }
+}
+
+/** The same, without Claude desktop's own command. */
+function* onPath(provider: string, ports: ProviderProgramPorts): Generator<string> {
+    for (const file of everyOnPath(provider, ports)) if (!DESKTOP_APP.test(file)) yield file;
+}
+
+/** Whether `<provider>` by its bare name would open Claude desktop: the driver and cmd.exe take the first on PATH. */
+export function opensDesktopApp(provider: string, ports: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile'>): boolean {
+    for (const file of everyOnPath(provider, ports as ProviderProgramPorts)) return DESKTOP_APP.test(file);
+    return false;
 }
 
 function firstOnPath(provider: string, ports: ProviderProgramPorts): string | null {
@@ -109,22 +129,30 @@ function namedByWrapper(file: string, text: string, ports: ProviderProgramPorts)
     return null;
 }
 
-/** Where the common installers keep it, whatever the wrapper says. */
-function installed(provider: string, ports: ProviderProgramPorts): string | null {
+/** Where the common installers keep it, whatever the wrapper or PATH says. `programs`: only what starts by itself. */
+function installed(provider: string, ports: ProviderProgramPorts, programs = false): string | null {
     const home = variable(ports.env, 'userprofile'), local = variable(ports.env, 'localappdata');
+    const roaming = variable(ports.env, 'appdata'), shared = variable(ports.env, 'programfiles');
     const scoop = variable(ports.env, 'scoop') ?? (home ? `${home}\\scoop` : undefined);
     const pnpm = variable(ports.env, 'pnpm_home') ?? (local ? `${local}\\pnpm` : undefined);
     const known = PACKAGES[provider];
+    const inPackage = (...roots: string[]): string[] => (known ? roots.flatMap((root) => known.entries.map((entry) => `${root}\\${known.name}\\${entry}`)) : []);
+    const winget = [...(local ? [`${local}\\Microsoft\\WinGet`] : []), ...(shared ? [`${shared}\\WinGet`] : [])];
+    const unpacked = WINGET_PACKAGES[provider];
     const candidates = [
         ...(scoop ? [`${scoop}\\apps\\${provider}\\current\\${provider}.exe`, `${scoop}\\apps\\${provider}-code\\current\\${provider}.exe`] : []),
-        ...(known && local ? [`${local}\\Volta\\tools\\image\\packages\\${known.name}\\node_modules\\${known.name}\\${known.entry}`, `${local}\\Volta\\tools\\image\\packages\\${known.name}\\${known.entry}`] : []),
-        ...(known && pnpm ? [`${pnpm}\\global\\5\\node_modules\\${known.name}\\${known.entry}`] : []),
+        ...(known && local ? inPackage(`${local}\\Volta\\tools\\image\\packages\\${known.name}\\node_modules`, `${local}\\Volta\\tools\\image\\packages`) : []),
+        ...(pnpm ? inPackage(`${pnpm}\\global\\5\\node_modules`) : []),
+        ...winget.map((root) => `${root}\\Links\\${provider}.exe`),
+        ...(unpacked ? winget.map((root) => `${root}\\Packages\\${unpacked}\\${provider}.exe`) : []),
+        ...(roaming ? inPackage(`${roaming}\\npm\\node_modules`) : []),
     ];
-    return candidates.find((path) => ports.isFile(path)) ?? null;
+    return candidates.find((path) => (!programs || PROGRAM.test(path)) && ports.isFile(path)) ?? null;
 }
 
 /**
- * What to run for a provider: the person's choice, then Genie's copy (provider-copies.ts), then what PATH has.
+ * What to run for a provider: the person's choice, then Genie's copy (provider-copies.ts), then what PATH has, then the
+ * person's own copy in the vendor's place, then where npm and WinGet put it. The check and an agent's start both ask this.
  * `default`: leave it to the driver (not Windows, an .exe or npm shim comes first on PATH, or
  * nothing is there, which the driver says in its own words). `wrapper`: a batch file Genie found nothing behind.
  */
@@ -134,16 +162,66 @@ export function resolveProviderProgram(provider: string, ports: ProviderProgramP
     const chosen = win ? ports.chosen(provider) : null;
     if (chosen !== null && WHOLE.test(chosen) && PROGRAM.test(chosen) && ports.isFile(chosen)) return { kind: 'found', path: chosen, using: mine?.file.toLowerCase() === chosen.toLowerCase() ? 'genie' : 'chosen' };
     if (mine?.ours) return { kind: 'found', path: mine.file, using: 'genie' };
-    if (!win) return { kind: 'default' };
     const first = firstOnPath(provider, ports);
-    if (first === null || !/\.(cmd|bat)$/i.test(first)) return { kind: 'default' };
+    // The person's own in the vendor's place, and none on PATH: that one, by its whole path, as the driver would not find it.
+    if (mine !== null && first === null) return { kind: 'found', path: mine.file, using: 'path' };
+    if (!win) return { kind: 'default' };
+    if (first === null) {
+        const off = installed(provider, ports, true);
+        return off === null ? { kind: 'default' } : { kind: 'found', path: off, using: 'path' };
+    }
+    // Left to the driver only when it would find this one: with Claude desktop's command ahead of it, its path is passed.
+    const app = opensDesktopApp(provider, ports);
+    if (!/\.(cmd|bat)$/i.test(first)) return app ? { kind: 'found', path: first, using: 'path' } : { kind: 'default' };
     const text = ports.readText(first);
-    if (NPM_SHIM.test(text)) return { kind: 'default' };
+    if (NPM_SHIM.test(text) && !app) return { kind: 'default' };
     const home = variable(ports.env, 'userprofile');
     const native = home ? `${home}\\.local\\bin\\${provider}.exe` : null;
     if (native !== null && ports.isFile(native)) return { kind: 'found', path: native, using: 'path' };
     const path = namedByWrapper(first, text, ports) ?? installed(provider, ports);
     return path !== null ? { kind: 'found', path, using: 'path' } : { kind: 'wrapper', file: first };
+}
+
+/** npm's batch shim names its target relative to itself, in both of its shapes (with a `%_prog%` interpreter, or none). */
+const SHIM_TARGET = /"%dp0%\\([^"%\r\n]+)"/;
+/**
+ * The file an npm shim runs, read the way cmd runs it. The shim's `IF EXIST "%dp0%\node.exe" (SET "_prog=%dp0%\node.exe")
+ * ELSE (SET "_prog=node")` is a PROBE for an optional interpreter, not the target: without that node.exe beside it cmd
+ * runs `node` from PATH (Tynn #712). So conditionals and assignments are skipped, and the target is the first
+ * `"%dp0%\..."` on a line that runs something.
+ */
+export function npmShimTarget(shimText: string): string | undefined {
+    for (const line of shimText.split(/\r?\n/)) {
+        if (/^\s*(?:IF\s|SET\s|\))/i.test(line)) continue;
+        const target = SHIM_TARGET.exec(line)?.[1];
+        if (target) return target;
+    }
+    return undefined;
+}
+
+/**
+ * WHAT A TERMINAL STARTS FOR A PROVIDER (Tynn #1303): the words, and the file Windows runs for them. npm's `claude` is a batch file,
+ * and Windows hands a batch file's arguments to cmd, which reads `&` and `%` in a folder's name as its own. So the program behind
+ * it is started instead, as a session's driver does: the .exe, or the script with the node the shim would take. A wrapper nothing
+ * can be read from stays as it is.
+ */
+export function terminalProgram(provider: string, configured: string | undefined, ports: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>): { readonly words: readonly string[]; readonly file: string } {
+    const own = configured ?? provider;
+    if (ports.platform !== 'win32') return { words: [own], file: own };
+    const file = configured ?? providerOnPath(provider, ports) ?? provider, asItIs = { words: [own], file };
+    const batch = /\.(cmd|bat)$/i.test(file);
+    const behind = batch ? npmShimTarget(ports.readText(file)) : undefined;
+    const target = behind === undefined ? file : win32.join(win32.dirname(file), behind);
+    if ((batch && behind === undefined) || !RUNNABLE.test(target) || (batch && !ports.isFile(target))) return asItIs;
+    if (PROGRAM.test(target)) return batch ? { words: [target], file: target } : asItIs;
+    const beside = win32.join(win32.dirname(file), 'node.exe');
+    const node = batch && ports.isFile(beside) ? beside : findProgram('node', { platform: 'win32', env: { ...ports.env }, isFile: ports.isFile });
+    return node === null ? asItIs : { words: [node, target], file: node };
+}
+
+/** {@link terminalProgram} as a terminal's command line. */
+export function terminalCommand(...asked: Parameters<typeof terminalProgram>): string {
+    return terminalProgram(...asked).words.map(commandWord).join(' ');
 }
 
 /** What is wrong when a wrapper hides the program, naming the file; `null` when nothing is. Ends without a full stop: callers go on. */

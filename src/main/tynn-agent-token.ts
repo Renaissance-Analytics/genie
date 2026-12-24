@@ -2,6 +2,8 @@ import { join } from 'node:path';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import type { SyncFlags, SyncFs } from './config-sync-targets.js';
 import type { AgentRecord } from '../core/identity.js';
+import type { WiderSettings } from '../core/shared-agent-settings.js';
+import { tynnKeyNote, type TynnKeyState } from '../core/tynn-key-state.js';
 import { tynnAgentIdentities, type AgentCredentialPorts, type TynnAgentSettings } from './tynn-agent-identities.js';
 
 /** The scoped desktop account is a main-process API port; it never enters a provider's environment. */
@@ -22,20 +24,24 @@ export type TynnAgentToken =
         /** A stored key handed back without Tynn's word on it (signed out, or Tynn unreachable): checked once Tynn answers. */
         readonly unverified?: true;
         /** MOUNTED (Tynn #1016): this agent was bound to Tynn's shared agent of its name just now; these are the settings Tynn holds. */
-        readonly adopted?: TynnAgentSettings }
-    | { readonly status: 'failed'; readonly reason: string; readonly code?: 'offline' | 'inactive' | 'conflict' | 'pending' | 'storage' | 'refused' };
+        readonly adopted?: TynnAgentSettings;
+        /** ...and the ones that would let it do more here than it may: not applied (Tynn #1274). */
+        readonly kept?: WiderSettings }
+    | { readonly status: 'failed'; readonly reason: string; readonly code?: 'offline' | 'inactive' | 'conflict' | 'pending' | 'storage' | 'refused';
+        /** What is the matter with this agent's key on this computer, when that is why (Tynn #1289). */
+        readonly key?: TynnKeyState };
 export type TynnFailure = NonNullable<Extract<TynnAgentToken, { status: 'failed' }>['code']>;
 const TYNN_NOTES: Record<TynnFailure, string> = {
     refused: 'Genie is not signed in to Tynn, so this agent started without its Tynn tools. They come back by themselves when you sign in (Settings → Accounts).',
     offline: 'Tynn could not be reached, so this agent started without its Tynn tools. They come back when Genie signs in to Tynn again, or restart this agent once Tynn answers.',
-    inactive: 'This agent’s Tynn identity or key is inactive, so it started without its Tynn tools. Renew its key in Tynn, then restart the agent.',
+    inactive: tynnKeyNote('revoked'),
     conflict: 'This agent has a conflicting Tynn identity or project binding, so it started without its Tynn tools. Resolve it in Tynn, then restart the agent.',
-    pending: 'An earlier Tynn key request for this agent is unconfirmed, so it started without its Tynn tools. Review its keys in Tynn, then restart the agent.',
+    pending: tynnKeyNote('unconfirmed'),
     storage: 'This agent’s private Tynn credential could not be read from the keychain, so it started without its Tynn tools. Unlock or start the keyring, then restart the agent.',
 };
 /** What an agent's chat says when it started without its Tynn tools, wherever it was started from. */
-export const tynnUnavailableNote = (code: TynnFailure, through: string | null = null): string =>
-    `Tynn unavailable — ${through ? `Tynn could not be reached through the proxy ${through}, so this agent started without its Tynn tools. Check that proxy, then restart this agent.` : TYNN_NOTES[code] ?? TYNN_NOTES.refused} Nothing else is affected, and no shared workspace credential was used.`;
+export const tynnUnavailableNote = (code: TynnFailure, through: string | null = null, key?: TynnKeyState): string =>
+    `Tynn unavailable — ${key ? tynnKeyNote(key) : through ? `Tynn could not be reached through the proxy ${through}, so this agent started without its Tynn tools. Check that proxy, then restart this agent.` : TYNN_NOTES[code] ?? TYNN_NOTES.refused} Nothing else is affected, and no shared workspace credential was used.`;
 export const TYNN_SERVER_KEY = 'tynn';
 export const TYNN_TOML_BEGIN = '# >>> tynn — managed by Genie; edits between the markers are replaced on sync';
 export const TYNN_TOML_END = '# <<< tynn';
@@ -67,12 +73,14 @@ export function tynnAgentTokens(credentials?: AgentCredentialPorts) {
             workspacePath: string; fs: SyncFs; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal;
             // Accepted for older callers of the identity module; config switches never govern private credentials.
             flags?: SyncFlags; ignore?: () => Promise<void>;
+            /** The person asked for a new key (Tynn #1289); `revokeUnused`: and, by the button's own words, for the unused one to be revoked first. */
+            renew?: boolean; revokeUnused?: boolean;
         }): Promise<TynnAgentToken> {
             if (!input.agent) return { status: 'failed', code: 'refused', reason: 'A Genie agent identity is required. Shared workspace credentials are disabled.' };
             if (!identities) return { status: 'failed', code: 'storage', reason: 'Private Tynn agent credential storage is not configured.' };
             try {
                 const projectId = tynnProjectIdOf(await input.fs.read(join(input.workspacePath, 'project.json').replace(/\\/g, '/')));
-                return projectId ? identities.ensure({ projectId, agent: input.agent, tynn: input.tynn, ...(input.signal ? { signal: input.signal } : {}) }) : { status: 'unlinked' };
+                return projectId ? identities.ensure({ projectId, agent: input.agent, tynn: input.tynn, ...(input.signal ? { signal: input.signal } : {}), ...(input.renew ? { renew: true, revokeUnused: input.revokeUnused === true } : {}) }) : { status: 'unlinked' };
             } catch { return { status: 'failed', code: 'storage', reason: 'The workspace Tynn link could not be read.' }; }
         },
     };

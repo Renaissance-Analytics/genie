@@ -92,6 +92,8 @@ import { ActivityFeeds } from './activity-feeds.js';
 import { PauseAlerts } from '../core/account-pause.js';
 import { featureWindow } from './feature-window.js';
 import { QuestionWindow } from './question-window.js';
+import { QuestionDraftStore } from './question-draft-store.js';
+import { readQuestionDraft } from '../core/kept-question-draft.js';
 import { RemoteQuestions } from './remote-questions.js';
 import { electronQuestionWindow } from './question-window-electron.js';
 import { readV1Settings } from './v1-settings.js';
@@ -879,14 +881,17 @@ const isRemoteWindow = (sender: Electron.WebContents): boolean => [...remoteWind
 const remoteWindowAccount = new Map<BrowserWindow, string | null>();
 /** The Tynn account genie-host is signed in to, as its summary says (Tynn #954, 2g-3a); `null` = signed out. */
 const tynnAccountKeyNow = (): string | null => hostSummaryNow.tynnAccountKey;
-function openRemoteWindow(url: string, name?: string | null): void {
+/** Another machine's window is there: every window hears it, so the share link dialog that waited for it closes (Tynn #1305). */
+function remoteWindowThere(): true { broadcast('genie:remote-window-opened'); return true; }
+/** Whether that machine's window is there after it. */
+function openRemoteWindow(url: string, name?: string | null): boolean {
     // Another host's window is dialled through this computer's host today (its deviceLink and Tynn grants); with no host
     // linked yet the directory is what there is to show (a client's own way to other hosts is step 4 of the split).
-    if (agentEngineLink === null) { revealMainWindow(`open ${url} with no host linked`); return; }
+    if (agentEngineLink === null) { revealMainWindow(`open ${url} with no host linked`); return false; }
     // The machine's NAME rides with the window (Genie 1's openWorkstationById: "The display name drives the host window
     // title"): its connecting screen says it, never the raw `relay:<id>`.
     const search = remoteWindowSearch(url, name);
-    if (remoteFromSearch(search) === null) return;
+    if (remoteFromSearch(search) === null) return false;
     const open = remoteWindows.get(url);
     const exists = open !== undefined && !open.isDestroyed();
     const account = tynnAccountKeyNow();
@@ -905,12 +910,13 @@ function openRemoteWindow(url: string, name?: string | null): void {
         // Asked for by the person: the rail's Open, or a Tynn share link they clicked.
         bringUp(open, { activation: 'user-gesture', reason: 'remote window', ledger: activationLedger, label: 'remote' });
         if (action === 'reconnect') open.webContents.send('genie:remote-reconnect');
-        return;
+        return remoteWindowThere();
     }
     const win = createWindow(true, search);
     remoteWindows.set(url, win);
     remoteWindowAccount.set(win, account);
     win.on('closed', () => { if (remoteWindows.get(url) === win) remoteWindows.delete(url); remoteWindowAccount.delete(win); });
+    return remoteWindowThere();
 }
 /** The Tynn account changed: a relay window opened under another account holds that account's grant, and goes. */
 function closeRelayWindowsOfOtherAccounts(): void {
@@ -1064,8 +1070,8 @@ function askBrowser(args: readonly unknown[]): Promise<{ ok: true } | { ok: fals
     if (agentEngineLink?.live !== true) return Promise.resolve({ ok: false as const, error: 'Genie’s host is not connected' });
     return agentEngineLink.client.browserCall('open', args).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }));
 }
-/** `anchor`: the Genie window that asked, which the browser window opens over (Tynn #739). */
-const openLocalBrowser = (url: string | undefined, activation: Activation, anchor: { x: number; y: number; width: number; height: number } | null = null) => askBrowser(anchor ? [url ?? null, activation, null, anchor] : [url ?? null, activation]);
+/** `anchor`: the Genie window that asked, which the browser window opens over (Tynn #739); `newWindow`: a new one (Tynn #1078). */
+const openLocalBrowser = (url: string | undefined, activation: Activation, anchor: { x: number; y: number; width: number; height: number } | null = null, newWindow = false) => askBrowser(newWindow ? [url ?? null, activation, null, anchor, true] : anchor ? [url ?? null, activation, null, anchor] : [url ?? null, activation]);
 /** The Genie browser process's pages, for the `pages` tool. */
 const browserPages = new BrowserPagesReplica((pageId, method, args) => agentEngineLink?.client.browserCall('pageCall', [pageId, method, args]) ?? Promise.reject(new Error('no host')));
 /** This window's side of each workspace's cookie sync. Set once the services are composed. */
@@ -1077,10 +1083,6 @@ let browserLinked = false;
 /** What a browser needs, said whenever it changes and whenever the link comes back. Set once the services are composed. */
 let publishBrowserFacts: () => void = () => {};
 
-/**
- * Where "latest" comes from, per tool (toolchain-prober.ts `latestIndex`): every command it runs goes through the same
- * platform routing as the probe and the update, so on Windows `npm outdated -g` reaches npm.cmd through cmd.exe.
- */
 /** Genie 2's own toolchain data: the CA bundle and its ini, the remembered PATH order (toolchain-ops.ts). */
 const toolchainDataDir = (): string => join(genieRoot(), 'genie2-toolchain');
 /** T4: where Genie's managed PHP versions live, and how a site's pin finds one (read at each start — no cache). */
@@ -1562,14 +1564,14 @@ async function boot(): Promise<void> {
     // driving a Tynn workstation — that workstation's, over that window's own relay channel. Never by what it says.
     // A window driving a Tynn workstation opens THAT workstation's browser over its own session (deviceLink.openBrowser,
     // genie-host's, on the channel it owns; Tynn #941 2f-2). Here only this machine's own windows open this machine's.
-    ipcMain.handle('genie:browser-window-open', async (event, address: unknown) => {
+    ipcMain.handle('genie:browser-window-open', async (event, address: unknown, _hosts: unknown, newWindow: unknown) => {
         const at = typeof address === 'string' ? address : undefined;
         const remoteUrl = [...remoteWindows].find(([, w]) => !w.isDestroyed() && w.webContents === event.sender)?.[0] ?? null;
         const conn = browserConnectionFor({ remoteUrl, relays: [] });
         if (conn.kind !== 'local') return { ok: false, error: conn.kind === 'refused' ? conn.reason : 'This window opens its workstation’s browser over its own connection.' };
         // The window that asked: the browser opens over it, on its display, never on whichever is primary (Tynn #739).
         const anchor = BrowserWindow.fromWebContents(event.sender)?.getBounds() ?? null;
-        return openLocalBrowser(at, 'user-gesture', anchor);
+        return openLocalBrowser(at, 'user-gesture', anchor, newWindow === true);
     });
     // THE DASHBOARD'S WINDOWS COLUMN (Tynn #706): a workspace's terminals view in a window of its own; a second ask brings it up.
     ipcMain.handle('genie:terminals-popout', (_event, workspaceId: unknown) => { if (typeof workspaceId === 'string' && workspaceId !== '') openTerminalsWindow(terminalsWindowRoute(workspaceId), 'user-gesture'); });
@@ -1955,7 +1957,25 @@ async function boot(): Promise<void> {
     ipcMain.on('genie:remote-question-acted', (event, id: unknown, outcome: unknown) => {
         if (typeof id === 'string') remoteQuestions.settle(event.sender.id, id, outcome);
     });
+    // WHAT IS WRITTEN IN A QUESTION AND NOT SENT, on this device (Tynn #1250): the question window's, and the Dashboard's by the
+    // host it drives. Written a moment after the typing pauses, and whatever is left when this process ends, however it ends.
+    const questionDrafts = QuestionDraftStore.open(app.getPath('userData'));
+    process.on('exit', () => questionDrafts.flush());
+    app.on('will-quit', () => questionDrafts.flush());
+    ipcMain.handle('genie:question-answers', () => questionDrafts.under('dashboard:'));
+    ipcMain.on('genie:question-answer', (_event, host: unknown, id: unknown, raw: unknown) => {
+        if (typeof host !== 'string' || typeof id !== 'string') return;
+        const draft = raw === null ? null : readQuestionDraft(id, raw);
+        if (raw === null || draft) questionDrafts.save(`dashboard:${host}`, id, draft);
+    });
+    let hostDeckKnown = false;
     questionWindow = new QuestionWindow({
+        kept: {
+            all: () => questionDrafts.of('window'),
+            save: (name, draft) => questionDrafts.save('window', name, draft),
+            nameOf: (id) => remoteQuestions.keyOf(id),
+            known: () => hostDeckKnown,
+        },
         // genie-host's Deck (deck.watch, Tynn #941 2f-2): the same questions every window's Pending Questions shows, judged
         // stale there; and the connected machine's (Tynn #726).
         items: () => [...hostDeckNow, ...remoteQuestions.items()],
@@ -1980,6 +2000,7 @@ async function boot(): Promise<void> {
     // The host's Deck as it changes: the question window, and the tray's count (Tynn #941, 2f-2).
     ownProtocol.watchDeck((items) => {
         hostDeckNow = items;
+        hostDeckKnown = true;
         questionWindow?.changed();
     });
     // Do Not Disturb turned OFF, by hand or on its schedule, opens what waited (Tynn #721).

@@ -25,15 +25,15 @@ describe('the baton — exactly one driver', () => {
         expect(b.take('conn_b', 'phone')).toEqual({ ok: true, driver: 'conn_b' });
     });
 
-    it('a READ is never gated on the baton; a WRITE is; an UPGRADE is gated on host OWNERSHIP, not the baton', () => {
+    it('a READ is never gated on the baton; a WRITE is; an UPGRADE takes full control of the host, not the baton', () => {
         const b = new Baton();
         b.take('conn_a', 'studio');
         expect(b.may('conn_b', 'read')).toEqual({ ok: true });
         expect(b.may('conn_b', 'write')).toEqual({ ok: false, reason: 'studio is driving; take the baton to make changes' });
         expect(b.may('conn_a', 'write')).toEqual({ ok: true });
-        // The owner on another connection may upgrade without the baton; the driver who is not the owner may not.
-        expect(b.may('conn_b', 'upgrade', { isOwner: true })).toEqual({ ok: true });
-        expect(b.may('conn_a', 'upgrade', { isOwner: false })).toEqual({ ok: false, reason: 'only the host owner may upgrade this Genie' });
+        // Full control on another connection may upgrade without the baton; the driver without it may not.
+        expect(b.may('conn_b', 'upgrade', { fullControl: true })).toEqual({ ok: true });
+        expect(b.may('conn_a', 'upgrade', { fullControl: false })).toEqual({ ok: false, reason: 'only someone with full control of this Genie may upgrade it' });
     });
 
     it('a dropped connection releases the baton it held, and nobody else’s', () => {

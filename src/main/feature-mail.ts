@@ -1,7 +1,9 @@
-import { GENIE_MAIL_LIST_MAX, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailSection } from '../core/genie-mail-inbox.js';
+import { GENIE_MAIL_LIST_MAX, MAIL_HTML_MAX, setupWords, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailPictures, type GenieMailSection, type GenieMailSetup } from '../core/genie-mail-inbox.js';
 import type { Inbox } from '../core/mail.js';
 import { routeMessage, type MailSource, type MailSummary } from '../core/mail-routing.js';
 import type { MailEventsSource, MailEventsSubscription } from './mailpit-events.js';
+import { inlinePictures, remotePictures, type PictureFetch } from './mail-pictures.js';
+import type { MailSetup } from './mail-setup.js';
 import type { MailPort } from './mcp-tools-mail.js';
 import type { MailpitMessage, MailpitReader, MailpitSummary } from './mailpit-reader.js';
 
@@ -14,8 +16,9 @@ import type { MailpitMessage, MailpitReader, MailpitSummary } from './mailpit-re
  *
  * - The unread count is Mailpit's own. It is read again when a message is opened, when the drawer lists, and when Mailpit's
  *   websocket says mail arrived (G7's subscription, held only while a window listens); then the window is told.
- * - A message is answered as TEXT. Its HTML is never sent to the window: Genie has no HTML sanitiser for mail, and an
- *   app's mail is arbitrary markup. One with only HTML says so (`htmlOnly`); Mailpit's own web inbox shows it.
+ * - A message is answered with its text, its HTML as the mail has it, and the pictures that came in it (Tynn #1247). Nothing it
+ *   names is fetched by reading it. The window makes the HTML safe to look at (renderer/mail-html.ts); a remote picture is
+ *   fetched when the person asks (main/mail-pictures.ts).
  */
 export interface PersonMailPort {
     /** The shared Mailpit's API, or null when there is none to read. */
@@ -26,19 +29,28 @@ export interface PersonMailPort {
     workspaceName(workspaceId: string): string | null;
     /** Mailpit's websocket (G7): new mail. Absent/null = only what is asked is read. */
     events?(): MailEventsSource | null;
+    /** `mail.gen` leads to the Mailpit that is read here (Tynn #1242); absent = it does not. */
+    webInbox?(): boolean;
+    /** One remote picture of a mail (Tynn #1247). Absent = this host fetches none. */
+    readonly fetchPicture?: PictureFetch | undefined;
+    /** Makes and starts Genie's own Mailpit when there is none to read (Tynn #1242). Absent = nobody here can. */
+    readonly setup?: Pick<MailSetup, 'view' | 'open' | 'onChange'> | undefined;
 }
 
 /** The port as the host composes it: the `mail` tool's own port (its reader, its book, its websocket), for every workspace. */
-export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'events'>, workspaces: () => ReadonlyArray<{ readonly id: string; readonly name?: string | undefined }>): PersonMailPort {
+export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'events' | 'webInbox'>, workspaces: () => ReadonlyArray<{ readonly id: string; readonly name?: string | undefined }>, setup?: MailSetup | null, fetchPicture?: PictureFetch): PersonMailPort {
     return {
         reader: () => mail.reader(),
         inboxes: () => workspaces().flatMap((w) => mail.inboxes(w.id).filter((i) => i.workspaceId === w.id)),
         workspaceName: (id) => workspaces().find((w) => w.id === id)?.name ?? null,
         events: () => mail.events?.() ?? null,
+        webInbox: () => mail.webInbox?.() === true,
+        ...(setup ? { setup } : {}),
+        ...(fetchPicture ? { fetchPicture } : {}),
     };
 }
 
-const NO_MAILPIT = 'Genie Mail is not running: Genie’s shared Mailpit is not there to read (Services shows it).';
+const NOT_RUNNING = 'Genie Mail is not running here.';
 const ID_MAX = 200;
 const addresses = (list: ReadonlyArray<{ readonly Address: string }> | null | undefined): string[] => (list ?? []).map((a) => a.Address);
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
@@ -70,7 +82,7 @@ export function mailItemOf(s: MailpitSummary, inboxes: readonly Inbox[], source:
 }
 
 /**
- * One message as the Inbox opens it: its text, never its HTML. Mailpit marked it read by being asked for it. Routed on
+ * One message as the Inbox opens it, but for its HTML (`read` adds that). Mailpit marked it read by being asked for it. Routed on
  * its recipients (the whole message carries no SMTP user, so an inbox that only SENT it is not named here).
  */
 export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], source: MailSource, name: (id: string) => string | null): GenieMailMessage {
@@ -128,18 +140,23 @@ export class PersonMail {
     #socketDown = false;
     /** Which watch is current: an older watch's stop never stops a newer one (its subscription may have been renewed). */
     #watchToken = 0;
+    /** Genie Mail was being set up when last looked: ready now, an open drawer lists. */
+    #settingUp = false;
+    readonly #offSetup: (() => void) | undefined;
 
     constructor(port: PersonMailPort | null, onChange: () => void) {
         this.#port = port;
         this.#onChange = onChange;
         this.#told = this.#says();
+        this.#offSetup = port?.setup?.onChange(() => this.#setupMoved());
     }
 
     /** What the snapshot carries. The first call with a Mailpit configured reads the count, and the window is told once it is known. */
-    section(): Pick<GenieMailSection, 'unread' | 'available' | 'changed'> {
+    section(): Pick<GenieMailSection, 'unread' | 'available' | 'changed' | 'setup'> {
         // Once a read has failed its retries carry on by themselves; a snapshot never adds one.
         if (!this.#succeeded && !this.#closed && this.#refreshing === null && this.#retries === 0 && this.#port?.reader()) this.#refreshAndTell();
-        return { unread: this.#unread, available: this.#available, changed: this.#changed };
+        const setup = this.#port?.setup?.view() ?? null;
+        return { unread: this.#unread, available: this.#available, changed: this.#changed, ...(setup ? { setup } : {}) };
     }
 
     /** Read Mailpit's unread count again. One read at a time; a failure is no count, never a made-up 0. */
@@ -162,15 +179,26 @@ export class PersonMail {
         return work;
     }
 
-    /** What Mailpit caught, newest first (its own order), every workspace's. */
-    async list(limit: number = GENIE_MAIL_LIST_MAX): Promise<GenieMailList> {
+    /**
+     * What Mailpit caught, newest first (its own order), every workspace's. None to read: Genie sets its own up (Tynn #1242)
+     * and the answer is how that stands. `setUp: false`: a caller who may not have it done.
+     */
+    async list(limit: number = GENIE_MAIL_LIST_MAX, options: { readonly setUp?: boolean } = {}): Promise<GenieMailList> {
         const reader = this.#port?.reader() ?? null;
-        if (!reader) {
+        const setup = options.setUp === false ? undefined : this.#port?.setup;
+        let page: Awaited<ReturnType<MailpitReader['page']>> | null = null;
+        try {
+            page = await reader?.page({ start: 0, limit: Math.max(1, Math.min(GENIE_MAIL_LIST_MAX, Math.floor(limit))) }) ?? null;
+        } catch (error) {
+            if (!setup) throw error;
+        }
+        if (!reader || !page) {
             this.#available = false;
             this.#unread = null;
-            return { items: [], total: 0, problem: NO_MAILPIT };
+            await setup?.open('inbox');
+            const now = setup?.view() ?? null;
+            return { items: [], total: 0, problem: now ? setupWords(now) : NOT_RUNNING, ...(now ? { setup: now } : {}) };
         }
-        const page = await reader.page({ start: 0, limit: Math.max(1, Math.min(GENIE_MAIL_LIST_MAX, Math.floor(limit))) });
         this.#count(page);
         this.#available = true;
         this.#readOnce();
@@ -180,16 +208,43 @@ export class PersonMail {
         return { items: page.messages.map((s) => mailItemOf(s, inboxes, reader.source, name)), total: page.total };
     }
 
-    /** One message, as text. Mailpit marks it read; the count is read again and the window told. */
-    async read(id: string): Promise<GenieMailMessage> {
-        if (typeof id !== 'string' || id.trim() === '' || id.length > ID_MAX) throw new Error('mail.read needs a message id, from the Inbox’s list');
+    /** The person's press on what the drawer offers (Start, Try again): how it stands then. */
+    async setUp(): Promise<GenieMailSetup | null> {
+        if (!this.#port?.setup) throw new Error(NOT_RUNNING);
+        await this.#port.setup.open('person');
+        return this.#port.setup.view();
+    }
+
+    async #message(id: string): Promise<{ reader: MailpitReader; message: MailpitMessage }> {
+        if (typeof id !== 'string' || id.trim() === '' || id.length > ID_MAX) throw new Error('a mail is read by its message id, from the Inbox’s list');
         const reader = this.#port?.reader() ?? null;
-        if (!reader) throw new Error(NO_MAILPIT);
-        const message = await reader.message(id);
+        if (!reader) throw new Error(NOT_RUNNING);
+        return { reader, message: await reader.message(id) };
+    }
+
+    /** A message's remote pictures: the person asked for them. Only what this message names is fetched. */
+    async pictures(id: string, urls: readonly unknown[]): Promise<GenieMailPictures> {
+        const fetchPicture = this.#port?.fetchPicture;
+        if (!fetchPicture) throw new Error('this Genie fetches no pictures');
+        const { message } = await this.#message(id);
+        return { id, pictures: await remotePictures(typeof message.HTML === 'string' ? message.HTML : '', Array.isArray(urls) ? urls : [], fetchPicture) };
+    }
+
+    /** One message. Mailpit marks it read; the count is read again and the window told. */
+    async read(id: string): Promise<GenieMailMessage> {
+        const { reader, message } = await this.#message(id);
         const view = mailMessageOf(message, this.#port!.inboxes(), reader.source, (w) => this.#port!.workspaceName(w));
         await this.refresh();
         this.#tell(true);
-        return view;
+        const html = typeof message.HTML === 'string' ? message.HTML : '';
+        const drawn = html.trim() !== '' && html.length <= MAIL_HTML_MAX;
+        const inline = drawn && reader.part ? await inlinePictures(html, message.Inline ?? [], (part) => reader.part!(id, part)) : {};
+        return {
+            ...view,
+            ...(view.htmlOnly && this.#port?.webInbox?.() ? { webInbox: true } : {}),
+            ...(drawn ? { html } : html.length > MAIL_HTML_MAX ? { htmlTooLarge: true } : {}),
+            ...(Object.keys(inline).length > 0 ? { inline } : {}),
+        };
     }
 
     /** Listen to Mailpit's websocket while a window listens: each new message reads the count again and tells the window. */
@@ -205,7 +260,19 @@ export class PersonMail {
     close(): void {
         this.#closed = true;
         if (this.#retry) { clearTimeout(this.#retry); this.#retry = null; }
+        this.#offSetup?.();
         this.#stopWatching();
+    }
+
+    /** Each step is told. Ready: the count is read, and an open drawer lists. */
+    #setupMoved(): void {
+        if (this.#closed) return;
+        const now = this.#port?.setup?.view() ?? null;
+        const ready = this.#settingUp && now === null;
+        this.#settingUp = now !== null;
+        if (!ready) { this.#tell(); return; }
+        this.#changed += 1;
+        this.#refreshAndTell();
     }
 
     #subscribe(): MailEventsSubscription | null {
@@ -256,7 +323,7 @@ export class PersonMail {
     }
 
     /** What section() reports, as one string to compare. */
-    #says(): string { return JSON.stringify([this.#unread, this.#available, this.#changed]); }
+    #says(): string { return JSON.stringify([this.#unread, this.#available, this.#changed, this.#port?.setup?.view() ?? null]); }
 
     /** Tell the window, when what section() reports is not what it was last told (`always`: whatever it was). */
     #tell(always = false): void {

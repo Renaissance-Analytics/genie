@@ -111,7 +111,7 @@ export const SETTINGS: readonly SettingDef[] = [
     // WHAT FOLLOWS A SWITCH (Tynn #1182; core/account-settings-follow.ts): one choice per provider, as JSON, and what stayed behind
     // that the person has put away. Hidden: drawn under the provider's accounts in Settings → Providers.
     { key: 'account_settings_follow', group: 'agents', scope: 'host', label: 'Settings that follow a switch', description: 'Which of your own settings agents keep when you switch accounts.', type: 'string', default: '{}', hidden: true },
-    { key: 'account_settings_left_seen', group: 'agents', scope: 'host', label: 'What stayed behind, seen', description: 'The notice about settings that stay with the main account, once put away.', type: 'string', default: '{}', hidden: true },
+    { key: 'account_settings_left_seen', group: 'agents', scope: 'host', label: 'What stayed behind, seen', description: 'The notice about deny and ask rules that stay with the main account, once put away.', type: 'string', default: '{}', hidden: true },
     { key: 'rate_limit_refresh', group: 'workstation', scope: 'host', label: 'Rate-limit refresh on the Dashboard', description: 'How often each provider’s rate-limit reading in the Dashboard header may change, in seconds. A reading that arrives sooner is ignored, so many agents reporting at once do not churn the window.', type: 'enum', options: ['30', '60', '120', '300'], default: '60' },
     { key: 'theme', group: 'appearance', scope: 'device', label: 'Theme', description: 'Dark, light, or follow the system.', type: 'enum', options: ['dark', 'light', 'system'], default: 'system' },
     { key: 'sidebar_width', group: 'appearance', scope: 'device', label: 'Sidebar width', description: 'Pixels.', type: 'string', default: '208' },

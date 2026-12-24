@@ -10,6 +10,7 @@ import type { AgentRecord } from '../core/identity.js';
 import type { ProcessTree } from '../core/process-tree.js';
 import { workspaceDisplayName } from '../core/workspace-name.js';
 import { AccountsHost } from './accounts-host.js';
+import { AgentChats } from './agent-chats.js';
 import { AttentionStore } from './attention-store.js';
 import { askAndWait } from './doctor-mcp.js';
 import { genieToolDeps } from './genie-tool-deps.js';
@@ -56,8 +57,6 @@ export interface DoctorRunOptions {
     /** Tests only: the drivers the agent's session starts with. Absent = the real providers. */
     readonly driverFor?: DriverFor;
     readonly processTree?: ProcessTree;
-    /** Tests: whether an account's history holds a conversation (SessionHost's own probe when absent). */
-    readonly threadInAccount?: (threadId: string, configDir: string | null) => 'present' | 'absent' | 'indeterminate';
 }
 
 interface Opened {
@@ -121,12 +120,23 @@ export class DoctorRun {
      * Genie's account book, read (Tynn #1142): never made (no book, no lookup: the provider's default home, as before), and a
      * book that cannot be read never stops doctor, which is there to repair a broken install.
      */
-    async #accounts(home: string): Promise<(SessionAccounts & { readonly accountReady: (account: AccountRecord) => string | null }) | null> {
+    async #accounts(home: string): Promise<(SessionAccounts & { readonly accountReady: (account: AccountRecord) => string | null; readonly chatReady: (record: AgentRecord, account: AccountRecord, free: boolean) => void }) | null> {
         if (!existsSync(join(runtimeDir(home), 'accounts.json'))) return null;
         try {
             const book = await AccountsHost.open({ root: home, legacyHomes: legacyProviderHomes() });
+            // The agent's chat is where its CLI looks for it here too (Tynn #1244). Beside a running Genie no folder is set aside: this
+            // cannot see what runs in it.
+            const chats = new AgentChats({
+                places: (provider) => book.chatPlaces(provider),
+                join: (account, free) => { if (account.configDir !== undefined) (account.provider === 'codex' ? book.prepareCodexDir(account.configDir, free) : book.prepareClaudeDir(account.configDir, free)); },
+                log: () => {},
+            });
             // A Codex account's links are looked at before its start here too (Tynn #1190).
-            return { ...sessionAccountsOf(book), accountReady: (account) => accountStartRefusal(account, (dir) => book.prepareCodexDir(dir)) };
+            return {
+                ...sessionAccountsOf(book),
+                accountReady: (account) => accountStartRefusal(account, (dir) => book.prepareCodexDir(dir)),
+                chatReady: (record, account, free) => { chats.ready(record, account, free && home === this.#o.genieHome); },
+            };
         } catch {
             return null;
         }
@@ -181,9 +191,7 @@ export class DoctorRun {
                 userData: this.#o.genieHome,
                 ...(this.#o.driverFor ? { driverFor: this.#o.driverFor } : {}),
                 ...(this.#o.processTree ? { processTree: this.#o.processTree } : {}),
-                ...(this.#o.threadInAccount ? { threadInAccount: this.#o.threadInAccount } : {}),
-                // The accounts normal Genie starts on (Tynn #1142): the active one, and the one whose history holds the
-                // conversation when the active one's does not (#1131), read from Genie's account book (or doctor's copy of it).
+                // The account normal Genie starts on (Tynn #1142): the active one, read from Genie's account book (or doctor's copy of it).
                 ...(accounts ?? {}),
                 mcpServersFor: (record) => genieMcpServers(endpoint, book.keyFor(record.id)),
                 // A TRIAL OF THE TRUST GATE: this one agent starts as an untrusted workspace's does, when the trial asks for it. Doctor's alone.

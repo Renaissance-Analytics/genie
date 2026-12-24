@@ -12,12 +12,15 @@
  *                { "waitfor": "<selector>", "ms": n }  wait until it is in the page (a FAIL when it never is)
  *                { "hover": "<selector>" }             the pointer moves onto its middle
  *                { "click": "<selector>" }             a real click on its middle (a FAIL when it is not there)
+ *                { "wheel": "<selector>", "by": -900, "until": "<js>", "times": 80 }   the wheel turned over its middle, that
+ *                                                      far at a time, until the expression is true (a FAIL when it never is)
  *                { "eval": "<js>" }                    run in the page (setup only; its value is logged)
  *                { "check": "<name>", "expr": "<js>" } a check: the expression must be truthy; its value is kept
  *                { "wait": ms }
  *                { "size": [width, height] }           the page is made this size (a narrow window)
  *                { "checkFile": "<name>", "file": "<in out-dir>", "contains": [..], "lacks": [..] }   what a stub wrote
- *                { "shot": "<name>" } ] }             <out>/<name>.png
+ *                { "shot": "<name>", "settle": ms } ] } <out>/<name>.png, after `settle` (600 unless said)
+ * `seed.copy` ({ "<path in the home>": "<file>" }) puts a file too large for the spec in the home.
  * Agents are seeded as stub-codex agents (scripts/stub-codex.mjs), or Claude ones (`"provider": "claude"`) run by the stub the
  * spec names in `"claudeStub"` (a script under scripts/), copied into the output folder so what it writes beside itself
  * comes home with the shots. What's New is recorded as seen for the running version
@@ -78,6 +81,11 @@ for (const [rel, text] of Object.entries(seed.files ?? {})) {
     const file = join(home, rel);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, text);
+}
+for (const [rel, from] of Object.entries(seed.copy ?? {})) {
+    const file = join(home, rel);
+    mkdirSync(dirname(file), { recursive: true });
+    copyFileSync(resolve(from), file);
 }
 const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
 try { chmodSync(stub, 0o755); } catch { /* Windows */ }
@@ -162,8 +170,8 @@ async function waitFor(selector, ms = 30_000) {
     }
     return false;
 }
-async function shot(name) {
-    await sleep(600);
+async function shot(name, settle = 600) {
+    await sleep(settle);
     const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
     if (!r.result?.data) throw new Error(`${name}: no image came back`);
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
@@ -214,6 +222,17 @@ try {
             if (!check(`click ${step.click}`, at !== null)) throw new Error(`nothing to click: ${step.click}`);
             for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await mouse(type, at);
             await sleep(step.ms ?? 600);
+        } else if (step.wheel) {
+            const at = await centre(step.wheel);
+            if (!at) throw new Error(`nothing to scroll: ${step.wheel}`);
+            await mouse('mouseMoved', at);
+            let there = false, turns = 0;
+            for (; turns < (step.times ?? 80) && !(there = Boolean(await ev(step.until))); turns += 1) {
+                await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: step.by ?? -900 });
+                await sleep(step.ms ?? 60);
+            }
+            there ||= Boolean(await ev(step.until));
+            if (!check(`the wheel over ${step.wheel} until ${step.until}`, there, { turns })) throw new Error(`the wheel never got there: ${step.until}`);
         } else if (step.eval) { const v = await ev(step.eval); proof.log.push({ eval: step.eval.slice(0, 120), value: v }); say(`eval → ${JSON.stringify(v)}`); }
         else if (step.check) { let v; try { v = await ev(step.expr); } catch (error) { v = `threw: ${error?.message ?? error}`; } check(step.check, v && !(typeof v === 'string' && v.startsWith('threw:')), v); }
         else if (step.checkFile) {
@@ -226,7 +245,7 @@ try {
         }
         else if (step.size) { await cdp.send('Emulation.setDeviceMetricsOverride', { width: step.size[0], height: step.size[1], deviceScaleFactor: 1, mobile: false }); await sleep(700); }
         else if (step.wait) await sleep(step.wait);
-        else if (step.shot) await shot(step.shot);
+        else if (step.shot) await shot(step.shot, step.settle);
     }
 } catch (error) {
     failed = true;

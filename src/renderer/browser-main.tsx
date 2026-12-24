@@ -21,12 +21,18 @@ interface BrowserBridge {
     /** A site chip: that site's tab, shown — or a new one (genie#1196). */
     showSite(address: string): Promise<Answer>;
     newTab(): Promise<Answer>;
+    /** Another window of the browser, beside this one (Tynn #1078). */
+    newWindow(): Promise<void>;
     activate(id: string): Promise<void>;
     close(id: string): Promise<void>;
     back(): Promise<void>;
     forward(): Promise<void>;
     reload(): Promise<void>;
     setPreset(id: string): Promise<void>;
+    /** The workstation picker (Tynn #1078). */
+    chooseMachine(key: string): Promise<Answer>;
+    /** The question about unsaved text: close those pages, or keep them. */
+    answer(id: number, close: boolean): Promise<void>;
     /** The sites row's "»": a native menu over the page (Tynn #900); the host picked, or null when dismissed. */
     sitesMenu(hosts: readonly string[], at: { x: number; y: number }): Promise<string | null>;
     popBack(): Promise<void>;
@@ -67,7 +73,7 @@ function Browser({ bridge }: { bridge: BrowserBridge }) {
     }, [report]);
     // The rows above the page change height (a site row, an error line): the box moved.
     const active = snapshot.tabs.find((t) => t.id === snapshot.active);
-    useLayoutEffect(report, [report, snapshot.sites.length, active?.error, refusal]);
+    useLayoutEffect(report, [report, snapshot.sites.length, snapshot.notice, active?.error, refusal]);
     const answer = (call: Promise<Answer>) => { void call.then((a) => setRefusal(a.ok ? null : a.error)); };
     if (new URLSearchParams(window.location.search).has('single')) {
         return <SingleSiteWindow snapshot={snapshot} pageRef={pageRef} onBack={() => void bridge.back()} onForward={() => void bridge.forward()} onReload={() => void bridge.reload()} onPop={() => void bridge.popBack()} {...(bridge.openInYourBrowser ? { onOpenInYourBrowser: (host: string) => bridge.openInYourBrowser!(host) } : {})} />;
@@ -82,14 +88,17 @@ function Browser({ bridge }: { bridge: BrowserBridge }) {
             onNavigate={(address) => answer(bridge.navigate(address))}
             onOpen={(address) => answer(bridge.showSite(address))}
             onNewTab={() => answer(bridge.newTab())}
+            onNewWindow={() => void bridge.newWindow()}
             onActivate={(id) => { setRefusal(null); void bridge.activate(id); }}
             onClose={(id) => void bridge.close(id)}
             onBack={() => void bridge.back()}
             onForward={() => void bridge.forward()}
             onReload={() => void bridge.reload()}
             onPreset={(id) => void bridge.setPreset(id)}
+            onMachine={(key) => answer(bridge.chooseMachine(key))}
             onSitesMenu={(hosts, at) => bridge.sitesMenu(hosts, at)}
             onRestart={() => void bridge.restart()}
+            onAnswer={(id, close) => void bridge.answer(id, close)}
             {...(bridge.openInYourBrowser ? { onOpenInYourBrowser: (host: string) => { const call = bridge.openInYourBrowser!(host); answer(call); return call; } } : {})}
         />
     );

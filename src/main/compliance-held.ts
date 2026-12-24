@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { choiceHolds, choiceOnceSeen, COMPLIANCE_DECK_PREFIX, consentItem, type Asked, type RepoSeen, type WriteChoice } from '../core/compliance/consent.js';
+import { choiceHolds, choiceOnceSeen, COMPLIANCE_DECK_PREFIX, consentItem, type Asked, type RepoSeen, type TakenOut, type WriteChoice } from '../core/compliance/consent.js';
 import { realDay } from '../core/compliance/validate.js';
 import type { DeckItem } from '../core/deck.js';
-import type { WriteOutcome } from './compliance-files.js';
+import type { Settled, WriteOutcome } from './compliance-files.js';
 import { writeJsonAtomic } from './store.js';
 
 /**
@@ -22,6 +22,10 @@ export interface HeldWrite {
     readonly name: string;
     /** What its agent hears by how it ended (compliance-mail.ts), or null when nobody is to hear. */
     readonly note: string | null;
+    /** Whoever else is to know how it ended: the run it is the report of (compliance-runs.ts). */
+    readonly settled?: Settled | null;
+    /** Who says it about what: said again, it takes the place of the one before, which would only be written over. */
+    readonly same?: string | null;
     readonly run: () => Promise<WriteOutcome>;
 }
 
@@ -29,8 +33,8 @@ export interface Hold {
     readonly told: 'public' | 'not_known';
     readonly repo: string;
     readonly line: string | null;
-    /** Git already has the file, and it can be taken out. */
-    readonly tracked: boolean;
+    /** Git already has the file, and the folder can be taken out: what goes then. */
+    readonly tracked: TakenOut | false;
 }
 
 interface Asking extends Hold {
@@ -49,6 +53,7 @@ export interface ComplianceHeldPorts {
 
 /** What may wait in one workspace. An agent that keeps trying does not fill the host. */
 const MAX_WAITING = 50;
+const sameOut = (a: Hold['tracked'], b: Hold['tracked']): boolean => (a && b ? a.folder === b.folder && a.reports === b.reports : a === b);
 const day = (at: number): string => new Date(at).toISOString().slice(0, 10);
 
 function choicesOf(raw: unknown): Map<string, WriteChoice> {
@@ -114,17 +119,20 @@ export class ComplianceHeld {
         await this.#save(workspaceId, { told: hold.told, repo: hold.repo, on: day(this.#now()) });
     }
 
-    room(workspaceId: string): boolean { return (this.#waiting.get(workspaceId) ?? []).length < MAX_WAITING; }
+    room(workspaceId: string, write: Pick<HeldWrite, 'key' | 'same'>): boolean { return (this.#waiting.get(workspaceId) ?? []).filter((w) => !isSame(w, write)).length < MAX_WAITING; }
 
-    /** The same question keeps its item; another question is another item. */
+    /** The mail that was promised for the one this takes the place of: it is for this one then. */
+    noteOf(workspaceId: string, write: Pick<HeldWrite, 'key' | 'same'>): string | null { return (this.#waiting.get(workspaceId) ?? []).find((w) => isSame(w, write))?.note ?? null; }
+
+    /** The same question keeps its item; another question is another item. Said again, it waits once, after what came in between. */
     hold(workspaceId: string, write: HeldWrite, why: Hold): void {
-        const waiting = this.#waiting.get(workspaceId) ?? [];
+        const waiting = (this.#waiting.get(workspaceId) ?? []).filter((w) => !isSame(w, write));
         const was = this.#asking.get(workspaceId);
         // A line that helps one of the writes is worth offering.
         const line = why.line ?? (waiting.length > 0 ? was?.line ?? null : null);
-        const tracked = why.tracked || (waiting.length > 0 && was?.tracked === true);
+        const tracked = why.tracked || (waiting.length > 0 && was ? was.tracked : false);
         this.#waiting.set(workspaceId, [...waiting, write]);
-        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || was.tracked !== tracked) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null });
+        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || !sameOut(was.tracked, tracked)) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null });
         this.#changed();
     }
 
@@ -189,4 +197,5 @@ export class ComplianceHeld {
     }
 }
 
+const isSame = (a: Pick<HeldWrite, 'key' | 'same'>, b: Pick<HeldWrite, 'key' | 'same'>): boolean => typeof b.same === 'string' && a.key === b.key && a.same === b.same;
 const idOf = (workspaceId: string, a: { readonly n: number }): string => `${COMPLIANCE_DECK_PREFIX}${workspaceId}:${a.n}`;

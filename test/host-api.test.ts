@@ -68,6 +68,7 @@ function fakes() {
         },
         agentOps: {
             restart: async (id, kind) => { calls.push(`agent-restart:${id}:${kind}`); return { ok: true, kind }; },
+            repairClaudeConfig: async (id, agreed) => { calls.push(`agent-repair:${id}:${String(agreed)}`); return { ok: true, done: true, put: null }; },
             previewDelete: async () => ({ ok: true, plan: { outcome: 'unmount', removes: [], keeps: [], external: [] } }),
             delete: async (id, outcome) => { calls.push(`agent-delete:${id}:${outcome}`); return { ok: true, plan: { outcome, removes: [], keeps: [], external: [] } }; },
             switchDriver: async (id, to) => { calls.push(`agent-switch:${id}:${to}`); return { ok: true, from: 'claude', to }; },
@@ -76,6 +77,7 @@ function fakes() {
             setAccessScope: async (id, scope) => { calls.push(`agent-scope:${id}:${scope}`); return { ok: true }; },
             setAccessAgents: async (id, ids) => { calls.push(`agent-chosen:${id}:${ids === null ? 'off' : ids.join(',')}`); return { ok: true }; },
             models: async (id, refresh) => { calls.push(`agent-models:${id}:${refresh}`); return { ok: true }; },
+            renewTynnKey: async (id, revokeUnused) => { calls.push(`agent-renew-tynn-key:${id}:${String(revokeUnused)}`); return { ok: true, made: true }; },
             setAutoApprove: async (id, on) => { calls.push(`agent-auto:${id}:${on}`); return { ok: true }; },
             setManageTabs: async (id, on) => { calls.push(`agent-tabs:${id}:${on}`); return { ok: true }; },
             setDrivePages: async (id, on) => { calls.push(`agent-pages:${id}:${on}`); return { ok: true }; },
@@ -180,6 +182,13 @@ describe('invoke', () => {
         expect(f.calls).toEqual(['agent-restart:agent_a:fresh', 'agent-delete:agent_a:delete', 'agent-switch:agent_a:codex', 'agent-budget:agent_a:null']);
     });
 
+    it('agents.renewTynnKey revokes an unused key only for an explicit true (Tynn #1289)', async () => {
+        const f = fakes();
+        const api = buildHostApi(f.deps);
+        for (const more of [[], ['yes'], [1], [{}], [false], [true]]) await api.invoke('agents.renewTynnKey', ['agent_a', ...more]);
+        expect(f.calls).toEqual([...Array(5).fill('agent-renew-tynn-key:agent_a:false'), 'agent-renew-tynn-key:agent_a:true']);
+    });
+
     it('agents.toolOutput (Tynn story #386): a tool row’s whole output, on demand, from the host; a read; its arguments narrowed', async () => {
         const f = fakes();
         const asked: string[] = [];
@@ -203,6 +212,20 @@ describe('invoke', () => {
         expect(await api.invoke('agents.attachment' as never, ['agent_a', ''])).toMatchObject({ ok: false });
         expect(asked).toHaveLength(1);
         expect(capabilityOf('agents.attachment' as never)).toBe('read');
+    });
+
+    it('agents.olderMessages (Tynn #1252): a page of messages from before the ledger, from the host; its arguments narrowed', async () => {
+        const f = fakes();
+        const asked: unknown[] = [];
+        const olderMessages = async (agentId: string, ask: unknown) => { asked.push([agentId, ask]); return { ok: true as const, rows: [], before: 12 }; };
+        const api = buildHostApi({ ...f.deps, agentOps: { ...f.deps.agentOps, olderMessages } } as typeof f.deps);
+        expect(await api.invoke('agents.olderMessages' as never, ['agent_a', { before: 900, from: 3, scanBytes: 1e12 }])).toEqual({ ok: true, rows: [], before: 12 });
+        expect(await api.invoke('agents.olderMessages' as never, ['agent_a', { before: null }])).toMatchObject({ ok: true });
+        expect(asked).toEqual([['agent_a', { before: 900, from: 3 }], ['agent_a', { before: null }]]);
+        for (const bad of [[7, { before: 1 }], ['agent_a'], ['agent_a', 900], ['agent_a', {}], ['agent_a', { before: '' }], ['agent_a', { before: {} }], ['agent_a', { before: -1 }], ['agent_a', { before: 9, from: 'x' }]]) {
+            expect(await api.invoke('agents.olderMessages' as never, bad as never), JSON.stringify(bad)).toMatchObject({ ok: false });
+        }
+        expect(asked).toHaveLength(2);
     });
 
     it('host-only methods throw with where to do them — the RemoteHost refuses them earlier; this is the backstop', async () => {

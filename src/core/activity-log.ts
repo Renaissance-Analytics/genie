@@ -107,6 +107,7 @@ export function activityCueOf(raw: unknown): NewCue | null {
         ...(step !== undefined ? { step } : {}),
         ...(what !== undefined ? { what } : {}),
         ...(deckId !== undefined ? { deckId } : {}),
+        ...(r.kind === 'outsidemail' && r.person === true ? { person: true as const } : {}),
     };
 }
 
@@ -215,6 +216,13 @@ export function logDeck(state: ActivityLogState, present: ReadonlySet<string>, g
     }).map((r) => r.id);
     if (left.length === had.size && left.every((id) => had.has(id))) return state;
     return { ...state, left };
+}
+
+/** Rows of what is over have left: seen by everyone, still in the history (as a Deck item's that left). */
+export function logOver(state: ActivityLogState, over: (row: NewCue) => boolean): ActivityLogState {
+    const had = new Set(state.left);
+    const fresh = state.rows.filter((r) => !had.has(r.id) && over(r)).map((r) => r.id);
+    return fresh.length === 0 ? state : { ...state, left: [...state.left, ...fresh] };
 }
 
 /**

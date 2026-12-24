@@ -1,8 +1,14 @@
-import { BUILTIN_FLOWS, BUILTIN_STEPS, isBuiltinFlowId, RUN_AGENT, type BuiltinFlow } from '../core/builtin-flows.js';
-import { canonicalKind } from '../core/flow-canvas.js';
+import { BUILTIN_FLOWS, BUILTIN_STEPS, isBuiltinFlowId, RUN_AGENT, type BuiltinFlow, type FlowNeeds } from '../core/builtin-flows.js';
+import type { AnsweredBy } from '../core/compliance/profile.js';
+import type { LookUp } from '../core/compliance/review-steps.js';
+import { reviewOf, type RunEnd } from '../core/compliance/runs.js';
+import type { RunReply } from '../core/compliance-view.js';
+import { canonicalKind, type NodeOutcome } from '../core/flow-canvas.js';
 import { flowNodes } from '../core/flow-form.js';
-import type { WriteOutcome } from './compliance-files.js';
+import type { ComplianceAsking } from './compliance-asking.js';
+import type { Settled, WriteOutcome } from './compliance-files.js';
 import type { HeldMail } from './compliance-mail.js';
+import type { ComplianceRuns } from './compliance-runs.js';
 import type { FlowPorts } from './flow-executors.js';
 import { importFlowDocument } from './flow-kinds.js';
 import type { createFlowRunner } from './flow-runner.js';
@@ -13,10 +19,14 @@ import type { UnarmedVerdict } from './workspace-verdict.js';
 /**
  * RUNNING THE FLOWS GENIE BRINGS (Tynn #513; core/builtin-flows.ts says why they need no arming).
  *
- * A run is started by an agent, in its own workspace, and done in a session of Genie's own that can only read
- * (review-session.ts, Tynn #514): the agent itself is not prompted. One at a time in a workspace. It has no record in the
- * flow store, no schedule and no trigger, so nothing of a flow's life (arm, edit, copy over, remove) applies to it. It lives
- * in memory: when Genie stops under it, it is over, and its agent is told so at the next start by the promise its mail is (compliance-mail.ts).
+ * A run is started by an agent, in its own workspace, or by a person, for the workspace's agent (Tynn #520). It is done in a
+ * session of Genie's own that can only read (review-session.ts, Tynn #514): the agent itself is not prompted. One at a time in
+ * a workspace. It has no record in the flow store, no schedule and no trigger, so nothing of a flow's life (arm, edit, copy
+ * over, remove) applies to it. It lives in memory: when Genie stops under it, it is over. That it was, and how each run ended,
+ * is in compliance-runs.ts; an agent that started one is told by the promise its mail is (compliance-mail.ts).
+ *
+ * ONLY A PERSON STOPS ONE. Its session is ended at once and nothing is written. Stop names the run and not the Flow: a page
+ * that is behind shows a run that is over, and a newer one of the same Flow is not its to end (Tynn #1201).
  */
 export interface RunFor {
     readonly id: string;
@@ -28,6 +38,8 @@ export interface SeenBuiltinFlow {
     readonly title: string;
     readonly says: string;
     readonly running: boolean;
+    /** What a run has to be given; none, nothing. */
+    readonly needs?: FlowNeeds;
 }
 
 export type BuiltinStart = { readonly ok: true; readonly title: string } | { readonly ok: false; readonly reason: string };
@@ -35,9 +47,14 @@ export type BuiltinStart = { readonly ok: true; readonly title: string } | { rea
 export interface BuiltinFlowsDeps {
     /** The runner every flow has (flow-runner.ts), over ports that `builtinPorts` made. */
     readonly run: ReturnType<typeof createFlowRunner>;
-    /** The one write of a run: a report, through the one door (Tynn #511). `agentId` hears if it has to wait. */
-    readonly report: (workspaceId: string, given: unknown, agentId: string) => Promise<WriteOutcome>;
+    /** The one write of a run: a report, through the one door (Tynn #511). `agentId` hears if it has to wait, and `settled` how that ended. */
+    readonly report: (workspaceId: string, given: unknown, agentId: string | null, settled: Settled) => Promise<WriteOutcome>;
+    /** Where a run's answers go (Tynn #515): why there is nothing to run for, or null; and how the saving went. */
+    readonly answers: Pick<ComplianceAsking, 'refusal' | 'save'>;
+    /** Whether a place a review names is in that workspace's repo (Tynn #516). */
+    readonly look: (workspaceId: string) => LookUp;
     readonly mail: Pick<HeldMail, 'waits' | 'ended'>;
+    readonly runs: Pick<ComplianceRuns, 'begin' | 'progress' | 'end'>;
     /** The session a run is done in. The ports of `run` ask it. */
     readonly review: Pick<ReviewSessions, 'refusal' | 'open' | 'end' | 'endAll'>;
     /** The workspace's verdict (`unarmed`, workspace-verdict.ts). An armed flow has a person's yes behind it; these have not, so only `trusted` starts one. */
@@ -46,7 +63,7 @@ export interface BuiltinFlowsDeps {
 
 const refuse = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason: `${reason} Nothing was run.` });
 
-/** Why nothing starts, for the agent that asked and for the person on the Compliance page. */
+/** Why nothing starts, for the agent that asked and for the person in the workspace's Compliance tab. */
 const NOT_TRUSTED: Readonly<Record<Exclude<UnarmedVerdict, 'trusted'>, string>> = {
     untrusted: 'This workspace is not trusted on this computer, so no Flow runs in it.',
     unread: 'Genie is still reading whether this workspace is trusted. Try again in a moment.',
@@ -75,9 +92,26 @@ export function builtinPorts(prompt: FlowPorts['promptAgent'], agentId: string, 
     };
 }
 
+/** A run under way. */
+interface Going {
+    readonly abort: AbortController;
+    /** What it hands in is being written: too late to stop it. */
+    saving: boolean;
+    /** Its book-keeping (compliance-runs.ts), once it has begun. */
+    run: string | null;
+}
+
+/** How a run ended, for the history, and in the words of the mail to its agent. */
+interface Ended { readonly end: RunEnd; readonly told: string }
+const NOT_FINISHED = 'It did not finish, so there is no report:';
+const noReport = (reason: string): Ended => ({ end: { kind: 'no_report', reason }, told: reason });
+const STOPPED: Ended = { end: { kind: 'stopped' }, told: 'A person stopped it, so there is no report. Do not run it again unless they ask for it.' };
+const isPrompt = (kind: unknown): boolean => canonicalKind(String(kind)) === 'genie/agent_prompt';
+const NOT_YET: ReadonlySet<NodeOutcome> = new Set(['not reached', 'running', 'queued', 'paused']);
+
 export class BuiltinFlows {
     readonly #deps: BuiltinFlowsDeps;
-    readonly #running = new Set<string>();
+    readonly #running = new Map<string, Going>();
     #quitting = false;
     readonly #listeners = new Set<() => void>();
 
@@ -87,13 +121,19 @@ export class BuiltinFlows {
     inFlightCount(): number { return this.#running.size; }
 
     list(workspaceId: string): readonly SeenBuiltinFlow[] {
-        return BUILTIN_FLOWS.map(({ id, title, says }) => ({ id, title, says, running: this.#running.has(keyOf(workspaceId, id)) }));
+        return BUILTIN_FLOWS.map(({ id, title, says, needs }) => ({ id, title, says, running: this.#running.has(keyOf(workspaceId, id)), ...(needs === undefined ? {} : { needs }) }));
     }
 
-    /** Starts one for an agent, in that agent's workspace, and answers at once. How it ended comes by mail. */
-    async start(workspaceId: string, id: string, agent: RunFor): Promise<BuiltinStart> {
-        const flow = BUILTIN_FLOWS.find((f) => f.id === id);
-        if (!flow) return refuse('Genie brings no Flow with that id.');
+    /**
+     * Starts one, done by an agent of that workspace, and answers at once. An agent that asked for it hears by mail how it
+     * ended; a person sees it on the page. `given`: what the Flow needs (Tynn #517), checked by the Flow before anything runs.
+     */
+    async start(workspaceId: string, id: string, agent: RunFor, by: AnsweredBy = 'agent', given?: unknown): Promise<BuiltinStart> {
+        const listed = BUILTIN_FLOWS.find((f) => f.id === id);
+        if (!listed) return refuse('Genie brings no Flow with that id.');
+        const ready = listed.prepare?.(given, by);
+        if (ready?.ok === false) return refuse(ready.reason);
+        const flow: BuiltinFlow = ready ? { ...listed, document: ready.document, report: ready.report } : listed;
         const problem = builtinFlowProblem(flow);
         if (problem !== null) return refuse(`This Flow cannot be run: ${problem}.`);
         const trust = this.#deps.trust(workspaceId);
@@ -102,45 +142,102 @@ export class BuiltinFlows {
         if (refusal !== null) return refuse(refusal);
         const key = keyOf(workspaceId, id);
         const under = BUILTIN_FLOWS.find((f) => this.#running.has(keyOf(workspaceId, f.id)));
-        if (under) return refuse(`"${under.title}" is running in this workspace already. Its report will be in \`runs\`.`);
+        if (under) return refuse(`"${under.title}" is running in this workspace already.${by === 'agent' && under.hands_in === 'report' ? ' Its report will be in `runs`.' : ''}`);
         // Taken before anything is waited for, so that two asked for together are not both started.
-        this.#running.add(key);
-        const end = (): void => { this.#running.delete(key); this.#changed(); };
-        const note = await this.#deps.mail.waits(agent.id, `the run of "${flow.title}"`, 'run').catch(() => null);
-        if (note === null) { end(); return refuse('Genie could not write down that you are to hear how it ends.'); }
+        const going: Going = { abort: new AbortController(), saving: false, run: null };
+        this.#running.set(key, going);
+        const over = (): void => { this.#running.delete(key); this.#changed(); };
+        const nothing = flow.hands_in === 'answers' ? await this.#deps.answers.refusal(workspaceId).catch(() => 'Genie could not read what is answered here.') : null;
+        if (nothing !== null) { over(); return refuse(nothing); }
+        const note = by !== 'agent' ? null : await this.#deps.mail.waits(agent.id, whatOf(flow), 'run').catch(() => null);
+        if (note === null && by === 'agent') { over(); return refuse('Genie could not write down that you are to hear how it ends.'); }
+        const run = going.run = this.#deps.runs.begin(workspaceId, { flow: flow.id, title: flow.title, by, agent: agent.name }, promptsOf(flow).length);
         this.#changed();
-        void this.#run(workspaceId, flow, agent).catch(() => 'It failed, and Genie cannot say why. There is no report.')
-            // Over first: an agent that reads the mail may run it again.
-            .then((told) => {
-                end();
-                // Genie is stopping: the promise stays, and the next start says that the run was interrupted.
-                return this.#quitting ? undefined : this.#deps.mail.ended(note, { told });
+        void this.#run(workspaceId, flow, agent, by, going, run).catch(() => noReport('It failed, and Genie cannot say why. There is no report.'))
+            .then(async ({ end, told }) => {
+                // Over first: an agent that reads the mail may run it again.
+                this.#running.delete(key);
+                // Genie is stopping: the run and the promise stay as they are, and the next start says that it was interrupted. What was saved is there.
+                if (!this.#quitting || end.kind === 'report' || end.kind === 'answers') this.#deps.runs.end(run, end);
+                this.#changed();
+                if (!this.#quitting) await this.#deps.mail.ended(note, { told });
             }).catch(() => undefined);
         return { ok: true, title: flow.title };
+    }
+
+    /** THE PERSON'S STOP (compliance-host.ts, for a person's client only). */
+    stop(workspaceId: string, run: string): RunReply {
+        const here = BUILTIN_FLOWS.flatMap((f) => this.#running.get(keyOf(workspaceId, f.id)) ?? []);
+        const going = here.find((g) => g.run === run);
+        if (!going) {
+            return { ok: false, over: true, reason: here.length === 0 ? 'It is not running any more. Nothing was stopped.'
+                : 'That run had already ended. Nothing was stopped: the one that runs now is another, and it goes on.' };
+        }
+        if (going.saving) return { ok: false, over: true, reason: 'It has just ended, and what it found is being saved. Nothing was stopped.' };
+        // Pressed again while it ends, it is the same stop.
+        this.#deps.runs.progress(run, { stopping: true });
+        going.abort.abort();
+        return { ok: true };
     }
 
     /** Genie stops: every run's session is told to end before this returns. */
     quit(): void { this.#quitting = true; void this.#deps.review.endAll(); }
 
-    /** One run, whole; how it ended, in words. */
-    async #run(workspaceId: string, flow: BuiltinFlow, agent: RunFor): Promise<string> {
-        const outputs: Record<string, unknown> = {};
+    /** One run, whole. */
+    async #run(workspaceId: string, flow: BuiltinFlow, agent: RunFor, by: AnsweredBy, going: Going, run: string): Promise<Ended> {
+        const { runs, review } = this.#deps, { signal } = going.abort;
+        const outputs: Record<string, unknown> = {}, prompts = promptsOf(flow);
         const at = new Date().toISOString();
         const record: FlowRecord = {
             id: flow.id, workspaceId, name: flow.title, document: flow.document as Record<string, unknown>, armed: false,
             createdBy: { kind: 'agent', id: agent.id, name: agent.name }, createdAt: at, updatedAt: at, refusals: [], runs: [],
         };
-        try { await this.#deps.review.open(workspaceId, agent.id); } catch (error) { return `It did not start, so there is no report: ${(error as Error).message}`; }
+        // Stopped before it began: no session is started at all.
+        if (signal.aborted) return STOPPED;
+        // The stop ends the session itself, also while it is still starting.
+        try { await review.open(workspaceId, agent.id, signal); } catch (error) {
+            const { message } = error as Error;
+            return signal.aborted ? STOPPED : { ...noReport(message), told: `It did not start, so there is no report: ${message}` };
+        }
         // Its session goes with the run, however that ends; the report is written after.
-        const ran = await this.#deps.run(record, null, { output: (nodeId, value) => { outputs[nodeId] = value; } }).finally(() => this.#deps.review.end(workspaceId));
-        if (ran.outcome !== 'ran') return `It did not finish, so there is no report: ${ran.reason}`;
+        const ran = await this.#deps.run(record, null, {
+            output: (nodeId, value) => { outputs[nodeId] = value; },
+            nodes: (now) => runs.progress(run, { done: prompts.filter((id) => !NOT_YET.has(now[id] ?? 'not reached')).length }),
+        }, undefined, { signal, stoppedBy: () => (signal.aborted ? 'a person' : null) }).finally(() => review.end(workspaceId));
+        if (signal.aborted) return STOPPED;
+        if (ran.outcome !== 'ran') return { ...noReport(ran.reason), told: `${NOT_FINISHED} ${ran.reason}` };
         let given: unknown;
-        try { given = flow.report(outputs); } catch { return 'It ended, and what came back is not a report. Nothing was saved.'; }
-        const saved = await this.#deps.report(workspaceId, given, agent.id);
-        return saved.ok ? `It ended, and its report is saved: ${saved.path}. \`runs\` and \`result\` of the \`compliance\` tool read it.` : `It ended. ${saved.reason}`;
+        try { given = await flow.report(outputs, this.#deps.look(workspaceId)); } catch { return noReport(`It ended, and what came back is not a ${flow.hands_in === 'answers' ? 'list of findings' : 'report'}. Nothing was saved.`); }
+        // Looking takes a moment, and a stop in it counts.
+        if (signal.aborted) return STOPPED;
+        if (flow.hands_in === 'answers') {
+            going.saving = true;
+            let later: RunEnd | null = null;
+            const { end, told } = await this.#deps.answers.save(workspaceId, given, agent, by, (now) => { later = now; runs.end(run, now); });
+            return { end: later ?? end, told: `It ended. ${told}` };
+        }
+        // Compared with the last of its own name, so a report of another name is no report of this review.
+        if ((given as { flow?: unknown } | null)?.flow !== reviewOf(flow.id)) return noReport('It ended, and what came back is the report of another review. Nothing was saved.');
+        going.saving = true;
+        let settled: RunEnd | null = null;
+        const saved = await this.#deps.report(workspaceId, given, by !== 'agent' ? null : agent.id, (end) => {
+            settled = end === 'dropped' ? { kind: 'no_report', reason: 'A person chose not to save its report.' }
+                : 'saved' in end ? { kind: 'report', report: idOf(end.saved) } : { kind: 'no_report', reason: end.refused };
+            runs.end(run, settled);
+        });
+        if (saved.ok) return { end: { kind: 'report', report: idOf(saved.path) }, told: `It ended, and its report is saved: ${saved.path}. \`runs\` and \`result\` of the \`compliance\` tool read it.` };
+        return { end: settled ?? (saved.held === undefined ? { kind: 'no_report', reason: saved.reason } : { kind: 'waits' }), told: `It ended. ${saved.reason}` };
     }
 
     #changed(): void { for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change says it again */ } } }
 }
 
 const keyOf = (workspaceId: string, id: string): string => JSON.stringify([workspaceId, id]);
+const whatOf = (flow: BuiltinFlow): string => `the run of "${flow.title}"`;
+/** The steps an agent does: what a person counts. */
+const promptsOf = (flow: BuiltinFlow): readonly string[] => {
+    const read = importFlowDocument(flow.document);
+    return read.ok ? flowNodes(read.document).filter((n) => isPrompt(n.kind)).map((n) => n.id) : [];
+};
+/** A report's id is its file's name. */
+const idOf = (path: string): string => path.split('/').at(-1)!.replace(/\.md$/, '');

@@ -1,3 +1,5 @@
+import type { OlderReply } from '../core/older-chat.js';
+import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
 import type { LocalFramePort } from '../core/local-frame.js';
 import { bindTerminalViews, watchTerminal } from './local-terminal-client.js';
 import type { GenieBridge, LocalOwnerBridge } from './bridge.js';
@@ -295,6 +297,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
                 hosts: () => ownerRead(b => b.deviceLink.hosts()),
                 forget: (url) => ownerRead(b => b.deviceLink.forget(url)),
                 adopt: (url, token) => ownerRead(b => b.deviceLink.adopt(url, token)),
+                leave: (url) => { void ownerRead(async b => { b.deviceLink.leave?.(url); }).catch(() => {}); },
             },
             tynnNetwork: {
                 // A channel to another machine (Tynn #941, 2f-2), on this session; its frames, closes and steps are heard here.
@@ -304,6 +307,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
                 onMessage: devices.onMessage, onClosed: devices.onClosed, onOpenStep: devices.onOpenStep,
                 openBrowser: (channel, address, hosts, view) => ownerRead(b => b.tynnNetwork.openBrowser!(channel, address, hosts, view))
                     .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) })),
+                browserSites: (channel, hosts, notice) => { void ownerRead(async b => { b.tynnNetwork.browserSites!(channel, hosts, notice); }).catch(() => {}); },
+                agentMail: (channel, change) => ownerRead(b => b.tynnNetwork.agentMail!(channel, change)),
                 workstations: () => ownerRead(b => b.tynnNetwork.workstations()),
                 shares: {
                     list: (id) => ownerRead(b => b.tynnNetwork.shares!.list(id)),
@@ -351,6 +356,12 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             scope: (id) => requestBridge((bridge) => bridge.compliance!.scope(id)),
             record: (id, what) => requestBridge((bridge) => bridge.compliance!.record(id, what)),
             answer: (id, given) => requestBridge((bridge) => bridge.compliance!.answer(id, given)),
+            reviews: (id) => requestBridge((bridge) => bridge.compliance!.reviews(id)),
+            report: (id, report) => requestBridge((bridge) => bridge.compliance!.report(id, report)),
+            guides: (id) => requestBridge((bridge) => bridge.compliance!.guides(id)),
+            run: (id, flow, given) => requestBridge((bridge) => (given === undefined ? bridge.compliance!.run(id, flow) : bridge.compliance!.run(id, flow, given))),
+            stop: (id, run) => requestBridge((bridge) => bridge.compliance!.stop(id, run)),
+            onRuns: (listener) => subscribe((bridge) => bridge.compliance!.onRuns(listener)),
         },
         onHeadroom: (listener) => subscribe((bridge) => bridge.onHeadroom!(listener)),
         accountRetry: (id) => requestBridge((bridge) => bridge.accountRetry!(id)),
@@ -369,6 +380,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         dismissSwitchOffer: async (id) => (await requestBridge((bridge) => bridge.dismissSwitchOffer!(id))) === true,
         agents: {
             restart: (id, kind) => requestAgent((agents) => agents.restart(id, kind)),
+            repairClaudeConfig: (id, agreed) => requestAgent((agents) => agents.repairClaudeConfig(id, agreed)),
             previewDelete: (id, outcome, also) => requestAgent((agents) => agents.previewDelete(id, outcome, also)),
             delete: (id, outcome, also, handoff) => requestAgent((agents) => agents.delete(id, outcome, also, handoff)),
             switchDriver: (id, to) => requestAgent((agents) => agents.switchDriver(id, to)),
@@ -385,10 +397,12 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             setIssueWatch: (id, setting) => requestAgent((agents) => agents.setIssueWatch(id, setting)),
             setPermissions: (id, permissions) => requestAgent((agents) => agents.setPermissions(id, permissions)),
             setModel: (id, model) => requestAgent((agents) => agents.setModel(id, model)),
+            renewTynnKey: (id, revokeUnused) => requestAgent<RenewTynnKeyAnswer>((agents) => agents.renewTynnKey?.(id, revokeUnused) ?? Promise.resolve({ ok: false as const, reason: 'this host makes no Tynn keys' })),
             models: (id, refresh) => requestAgent((agents) => agents.models!(id, refresh)),
             diagnose: (id) => requestAgent((agents) => agents.diagnose(id)),
             toolOutput: (id, toolCallId) => requestAgent((agents) => agents.toolOutput(id, toolCallId)),
             attachment: (id, attachmentId) => requestAgent((agents) => agents.attachment(id, attachmentId)),
+            olderMessages: (id, ask) => requestAgent((agents) => agents.olderMessages?.(id, ask) ?? Promise.resolve<OlderReply>({ ok: false, reason: 'this host cannot read earlier messages' })),
             // Tynn #730: what this window types, and what another window on an agent types, across a reconnect.
             typing: (id, text, source) => requestAgent((agents) => agents.typing?.(id, text, source) ?? Promise.resolve({ ok: false, reason: 'this host relays no typing' })),
             onTyping: (listener) => subscribe((b) => b.agents.onTyping?.(listener) ?? (() => {})),
@@ -414,7 +428,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             tynnOwnerOptions: () => request((ws) => ws.tynnOwnerOptions!()),
             createTynnProject: (input) => request((ws) => ws.createTynnProject!(input)),
             importedAgents: (id) => request((ws) => ws.importedAgents!(id)),
-            adoptAgent: (id, name) => request((ws) => ws.adoptAgent!(id, name)),
+            adoptAgent: (id, name, accepted) => request((ws) => (accepted ? ws.adoptAgent!(id, name, accepted) : ws.adoptAgent!(id, name))),
             previewAddFromTynn: (project, parent) => request((ws) => ws.previewAddFromTynn(project, parent)),
             confirmAddFromTynn: (parent, project) => request((ws) => ws.confirmAddFromTynn(parent, project)),
             listRepos: (id) => request((ws) => ws.listRepos(id)),

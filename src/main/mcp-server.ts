@@ -1,4 +1,6 @@
+import { request as httpRequest } from 'node:http';
 import { LoopbackHttpTransport, Server, type ServerTransport } from '@particle-academy/prism-mcp-server';
+import { McpPortError, plainListenRefusal } from './mcp-listening.js';
 import type { Registration } from './mcp-tools.js';
 
 /**
@@ -23,12 +25,17 @@ import type { Registration } from './mcp-tools.js';
  * "Native transport verified at boot" (§6.4): `verify()` is a REAL `server/discover` through the server's
  * own door — over the loopback it is an HTTP request with the bearer, like a client's first probe; over an
  * in-memory transport it is the transport's own request. The answer is the one revision served, or a reason.
+ *
+ * IT CAN BE STARTED AGAIN (Tynn #1230, mcp-listening.ts): `start` closes the door it had and opens one anew, with the same
+ * token, so a port that would not open or does not answer is followed by another without Genie being restarted.
  */
 
 export interface GenieMcpServerInput {
     readonly registrations: readonly Registration[];
     /** An in-memory transport for tests; absent = the real loopback. */
     readonly transport?: ServerTransport | undefined;
+    /** How long the self-check waits for an answer (a test). */
+    readonly checkTimeoutMs?: number | undefined;
     /** 0 lets the OS pick; the URL carries the port actually bound. */
     readonly port?: number | undefined;
     /**
@@ -38,10 +45,11 @@ export interface GenieMcpServerInput {
     readonly remember?: { read(): { port: number; token: string } | null; write(value: { port: number; token: string }): void } | undefined;
 }
 
-export type Verification = { ok: true; versions: readonly string[] } | { ok: false; reason: string };
+export type Verification = { ok: true; versions: readonly string[] } | { ok: false; reason: string; /** It only ran out of time: the host may have been too busy to answer itself. */ timedOut?: true };
 
 export interface GenieMcpServer {
-    start(): Promise<{ url: string; token: string }>;
+    /** Open the door, or (Tynn #1230) close it and open one again: `otherPort` = not the one it had. */
+    start(options?: { readonly otherPort?: boolean }): Promise<{ url: string; token: string }>;
     stop(): Promise<void>;
     /** `null` until started and after stopped — config sync and terminals read this, never a stale URL. */
     endpoint(): { url: string; token: string } | null;
@@ -54,8 +62,49 @@ export interface GenieMcpServer {
 }
 
 const NOT_LISTENING = 'the MCP server is not listening';
+/** The self-check answers in milliseconds; a host busy with its start may take seconds. */
+const CHECK_TIMEOUT_MS = 10_000;
 /** A tool set's Server answers through `handle`; only the one door below ever listens. */
 const NEVER_LISTENS: ServerTransport = { listen: async () => { throw new Error('this Server is answered through its door'); }, close: async () => {} };
+
+/** The self-check's limit passed with no answer. */
+class OutOfTime extends Error {}
+
+/**
+ * The registrations an MCP server takes. prism refuses a tool whose `x-mcp-header` parameters it cannot send (the name of
+ * Genie's own `terminalId` header, a name no header may have, a list or an object), and an installed plugin's manifest can
+ * say any of these (Tynn #1230). A tool `mayLeaveOut` allows is then left out by name; one of Genie's own is a fault and throws.
+ */
+export function registrable(registrations: readonly Registration[], mayLeaveOut: (name: string) => boolean, leftOut: (name: string, reason: string) => void): Registration[] {
+    const trial = new Server({ server: 'genie', transport: NEVER_LISTENS });
+    return registrations.filter((r) => {
+        try {
+            trial.register(r.definition, r.handler as never);
+            return true;
+        } catch (error) {
+            if (!mayLeaveOut(r.definition.name)) throw error;
+            leftOut(r.definition.name, error instanceof Error ? error.message : String(error));
+            return false;
+        }
+    });
+}
+
+/** One POST to this server's own door, straight to 127.0.0.1: never through a proxy, and never waited on for ever (Tynn #1230). */
+function askLoopback(endpoint: { url: string; token: string }, body: string, timeoutMs: number): Promise<{ status: number; text: string }> {
+    return new Promise((resolve, reject) => {
+        const limit = AbortSignal.timeout(timeoutMs);
+        const failed = (error: Error) => reject(limit.aborted ? new OutOfTime(`no answer in ${timeoutMs / 1000} s`) : error);
+        const req = httpRequest(endpoint.url, { method: 'POST', agent: false, signal: limit,
+            headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), authorization: `Bearer ${endpoint.token}` } }, (res) => {
+            const parts: Buffer[] = [];
+            res.on('data', (part: Buffer) => parts.push(part));
+            res.once('error', failed);
+            res.once('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8') }));
+        });
+        req.once('error', failed);
+        req.end(body);
+    });
+}
 
 export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
     /*
@@ -78,45 +127,59 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
     const door = (options: { port: number; token?: string }): ServerTransport => input.transport ?? new LoopbackHttpTransport({ ...options, abortOnDisconnect: true });
     let current = serving(input.registrations);
     const answer = (request: Parameters<Server['handle']>[0]) => current.handle(request);
-    const remembered = input.remember?.read() ?? null;
-    let transport = door(remembered ? { port: remembered.port, token: remembered.token } : { port: input.port ?? 0 });
+    let kept = input.remember?.read() ?? null;
+    let token = kept?.token;
+    let transport: ServerTransport | null = null;
     let endpoint: { url: string; token: string } | null = null;
+    let stopped = false;
 
     const discover = async (): Promise<unknown> => {
         if (!endpoint) throw new Error(NOT_LISTENING);
         if (input.transport && 'request' in input.transport && typeof (input.transport as { request?: unknown }).request === 'function') {
             return (input.transport as { request: (r: { method: string }) => Promise<unknown> }).request({ method: 'server/discover' });
         }
-        const res = await fetch(endpoint.url, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.token}` },
-            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'server/discover' }),
-        });
-        if (!res.ok) throw new Error(`server/discover answered ${res.status}`);
-        const body = (await res.json()) as { result?: unknown; error?: { message?: string } };
+        const res = await askLoopback(endpoint, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'server/discover' }), input.checkTimeoutMs ?? CHECK_TIMEOUT_MS);
+        if (res.status !== 200) throw new Error(`server/discover answered ${res.status}`);
+        const body = JSON.parse(res.text) as { result?: unknown; error?: { message?: string } };
         if (body.error) throw new Error(body.error.message ?? 'server/discover failed');
         return body.result;
     };
 
     return {
-        start: async () => {
-            let listening: { url: string; token?: string | null };
-            try {
-                listening = await transport.listen(answer);
-            } catch (error) {
-                // The remembered port is taken: a new one, the SAME token (so only the port in synced files changes).
-                if (!remembered || input.transport) throw error;
-                transport = door({ port: 0, token: remembered.token });
-                listening = await transport.listen(answer);
+        start: async ({ otherPort = false } = {}) => {
+            endpoint = null;
+            await transport?.close();
+            transport = null;
+            // The port it had; else a new one with the SAME token (so only the port in synced files changes); else both new.
+            const doors: Array<{ port: number; token?: string }> = input.transport ? [{ port: 0 }] : [
+                ...(kept && !otherPort ? [{ port: kept.port, token: kept.token }] : []),
+                { port: kept || otherPort ? 0 : input.port ?? 0, ...(token === undefined ? {} : { token }) },
+                ...(token === undefined ? [] : [{ port: 0 }]),
+            ];
+            let listening: { url: string; token?: string | null } | null = null;
+            let failed: unknown = null;
+            for (const options of doors) {
+                if (stopped) break;
+                try {
+                    // A remembered port or token that cannot be one is refused here, and the next door is tried.
+                    const next = door(options);
+                    listening = await next.listen(answer);
+                    transport = next;
+                    break;
+                } catch (error) { failed = error; }
             }
+            if (stopped) { await transport?.close(); throw new Error(NOT_LISTENING); }
+            if (listening === null) throw input.transport ? failed : new McpPortError(await plainListenRefusal());
             endpoint = { url: listening.url, token: listening.token ?? '' };
+            token = endpoint.token;
             const bound = Number(new URL(endpoint.url).port);
-            if (input.remember && (!remembered || remembered.port !== bound || remembered.token !== endpoint.token)) input.remember.write({ port: bound, token: endpoint.token });
+            if (input.remember && (!kept || kept.port !== bound || kept.token !== token)) { kept = { port: bound, token }; input.remember.write(kept); }
             return endpoint;
         },
         stop: async () => {
+            stopped = true;
             endpoint = null;
-            await transport.close();
+            await transport?.close();
             await current.close();
         },
         endpoint: () => endpoint,
@@ -127,7 +190,7 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
                 const versions = Array.isArray(result.supportedVersions) ? result.supportedVersions.filter((v): v is string => typeof v === 'string') : [];
                 return versions.length > 0 ? { ok: true, versions } : { ok: false, reason: 'server/discover named no protocol version' };
             } catch (error) {
-                return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+                return { ok: false, reason: error instanceof Error ? error.message : String(error), ...(error instanceof OutOfTime ? { timedOut: true as const } : {}) };
             }
         },
     };

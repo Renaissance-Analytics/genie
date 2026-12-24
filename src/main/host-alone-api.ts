@@ -26,6 +26,7 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import type { InboxMessage } from './inbox-store.js';
 import type { Registry } from './registry.js';
+import type { TynnKeyState } from '../core/tynn-key-state.js';
 import type { HostApi } from './remote-host.js';
 import type { SessionHost } from './session-host.js';
 import { startForWork, startForYourMessage } from './start-on-demand.js';
@@ -54,9 +55,9 @@ export const PHONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
  * after the remote host's own owner, read-only and workspace checks. Later families of P5d.5 join {@link HOST_ALONE_METHODS}.
  */
 export const CLIENT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
-    'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
+    'agents.restart', 'agents.repairClaudeConfig', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
     'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions',
-    'agents.setModel', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment',
+    'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages',
     // What someone is typing (Tynn #730): with no window open, a client and a guest still see each other's.
     'agents.typing',
 ]);
@@ -106,7 +107,7 @@ export const HOST_LAST_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod
     // A question's files and visuals, from genie-host's own Deck; a file opened on its own screen (Tynn #912, 2f-1).
     'questions.files', 'questions.file', 'questions.visuals', 'questions.visualPart', 'files.openExternal', 'files.reveal',
     // A remote window's transport to another machine, owned by the calling connection (Tynn #941, 2f-2).
-    'deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser',
+    'deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.leave', 'deviceLink.openBrowser', 'deviceLink.browserSites', 'deviceLink.agentMail',
     // What an older Genie sealed, into genie-host's own keychain; Tynn asked again (Tynn #959, 2g-3b).
     'keychain.adoptLegacy', 'tynn.recheck', 'approvals.gate', 'window.view',
     // A write to genie-host's registry, by main's window registry (Tynn #1007, 2g-4e).
@@ -122,7 +123,7 @@ export const HOST_ALONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMetho
 export type HostAloneEngine = Pick<SessionHost,
     'probe' | 'start' | 'stop' | 'ended' | 'deliverOwed' | 'cancel' | 'stopToolCall' | 'resumeLimit' | 'prompt' | 'promptWith' | 'resolvePrompt' | 'answerApproval'
     | 'subscribe' | 'needsNewDriver' | 'notice' | 'ledgerFor' | 'historyPending' | 'turnsFor' | 'recentStderrFor' | 'rowsFor' | 'refusals' | 'startHeld'
-    | 'modelState' | 'switchModel' | 'settleParked' | 'historyRows' | 'toolOutput' | 'forgetShown' | 'attachment' | 'pausedAgents'>;
+    | 'modelState' | 'switchModel' | 'settleParked' | 'historyRows' | 'toolOutput' | 'forgetShown' | 'attachment' | 'olderMessages' | 'pausedAgents'>;
 
 export interface HostAlonePorts {
     readonly hostName: string;
@@ -132,11 +133,19 @@ export interface HostAlonePorts {
     readonly cwdFor: HostApiDeps['cwdFor'];
     /** Why a start would be refused (an asleep workspace, the agent cap), as Start always obeys. */
     readonly startRefusal: AgentOpsWiring['startRefusal'];
+    /** Claude Code's damaged .claude.json (Tynn #1226), of the account in use. Absent = refused in words. */
+    readonly repairClaudeConfig?: AgentOpsWiring['repairClaudeConfig'];
+    readonly chatNotice?: AgentOpsWiring['chatNotice'];
     /** Each provider's model list, asked of its CLI once and kept. */
     readonly models: AgentOpsWiring['models'];
     readonly providerInstalled: AgentOpsWiring['providerInstalled'];
+    readonly providerProblem?: AgentOpsWiring['providerProblem'];
+    readonly providerAgain?: AgentOpsWiring['providerAgain'];
     /** What the provider's status call last said (Tynn #698). Absent = not measured here, so nothing is claimed. */
     readonly signedIn?: AgentOpsWiring['signedIn'];
+    /** What is the matter with an agent's Tynn key here, and the person's click that makes a new one (Tynn #1289). */
+    readonly tynnKeyState?: ((agentId: string) => TynnKeyState | null) | undefined;
+    readonly renewTynnKey?: AgentOpsWiring['renewTynnKey'];
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
     readonly lifecycleLog?: ((line: string) => void) | undefined;
     /** The sign-ins (Tynn #896, host-sign-ins.ts): the provider's own login for whoever asked. Absent = this host cannot. */
@@ -268,9 +277,14 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         startRefusal: ports.startRefusal,
         finished: () => ports.attention.finished(),
         providerInstalled: ports.providerInstalled,
+        ...(ports.providerProblem ? { providerProblem: ports.providerProblem } : {}),
+        ...(ports.providerAgain ? { providerAgain: ports.providerAgain } : {}),
         signedIn: ports.signedIn ?? (() => true),
         applyOnStart: (id) => settingApplier.requested(id),
+        ...(ports.chatNotice ? { chatNotice: ports.chatNotice } : {}),
+        ...(ports.repairClaudeConfig ? { repairClaudeConfig: ports.repairClaudeConfig } : {}),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),
+        ...(ports.renewTynnKey ? { renewTynnKey: ports.renewTynnKey } : {}),
     });
     // A model change waiting for its agent to be free applies the moment it is, with or without a window.
     const settingApplier = new SettingApplier(agentOps, (id) => agentShells(ports.engine()?.rowsFor(id) ?? []).count);
@@ -311,7 +325,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         subscribeSnapshot: (listener) => registry.subscribe(listener),
         subscribeAgentRecords: (listener) => registry.subscribeAgentRecords(listener),
         find: (id) => registry.find(id as AgentId),
-        detailFor: (id) => agentDetailFor({ registry, engine: ports.engine(), cwdFor: ports.cwdFor, takeOver: ports.takeOver, mail: (agentId, limit) => ports.inbox.involving(agentId, limit), ...(ports.signedIn ? { providerSignedIn: ports.signedIn } : {}) }, id as AgentId),
+        detailFor: (id) => agentDetailFor({ registry, engine: ports.engine(), cwdFor: ports.cwdFor, takeOver: ports.takeOver, mail: (agentId, limit) => ports.inbox.involving(agentId, limit), ...(ports.signedIn ? { providerSignedIn: ports.signedIn } : {}), ...(ports.tynnKeyState ? { tynnKeyState: ports.tynnKeyState } : {}) }, id as AgentId),
         cwdFor: ports.cwdFor,
         startForWork: startOnDemand,
         ...(ports.saveUploads ? { saveUploads: ports.saveUploads } : {}),

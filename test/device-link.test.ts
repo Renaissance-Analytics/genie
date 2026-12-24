@@ -295,6 +295,17 @@ describe('the channel: whose it is, and how it ends', () => {
         expect(r.sockets).toEqual([]);
     });
 
+    it('a secure machine that does not answer is dialled once, over wss://, and never again without it (Tynn #1273)', async () => {
+        for (const how of ['fails', 'ends', 'silent'] as const) {
+            const r = rig(keychain(), { dialTimeoutMs: 5 });
+            const pending = r.service.open(OWNER, URL_A);
+            if (how !== 'silent') r.sockets[0]!.socket[how]();
+            expect((await pending).ok, how).toBe(false);
+            await new Promise((done) => setTimeout(done, 30));
+            expect(r.sockets.map((s) => s.url), how).toEqual([URL_A]);
+        }
+    });
+
     it('a socket that fails before it opens says which machine, and leaves no channel', async () => {
         const r = rig();
         const pending = r.service.open(OWNER, URL_A);
@@ -417,7 +428,7 @@ describe('what a window can ask for over the link', () => {
             send: (owner, event) => { for (const payload of protocol!.events(event)) remote?.eventTo(owner, LOCAL_EVENTS.device, payload); },
             log: () => {},
         });
-        protocol = deviceLinkProtocol({ link: service, openBrowser: async () => null, remoteVia: () => {} });
+        protocol = deviceLinkProtocol({ link: service, openBrowser: async () => null, remoteVia: () => {}, remoteLeft: () => {}, remoteRefused: () => {} });
         const inner = buildHostApi({ features: {}, workspaceOps: {}, agentOps: {}, updates: null, deviceLinkProtocol: protocol } as unknown as HostApiDeps);
         const api = { invoke: (m: RemoteMethod, a: unknown[], c?: CallContext) => inner.invoke(m, a, c), releaseCaller: (c: CallContext) => inner.releaseCaller?.(c), onEvent: () => () => {}, workspaceOfAgent: () => null } as unknown as HostApi;
         const devices = await DeviceStore.open(dir, { now: Date.now, random: () => 'tok' });

@@ -80,6 +80,8 @@ export interface EngineServerOptions {
     readonly proxy?: { remember(answers: Record<string, string>): Promise<void> };
     /** An agent's Tynn key with no window connected (genie#1457: host-agent-keys.ts). */
     readonly agentKeys?: HostAgentKeys;
+    /** Before a provider is started: looked for once more when it is found nowhere (saved-path.ts). */
+    readonly providerReady?: (provider: string) => Promise<void>;
     /** The token a window must say in `hello` (constant-time compared). */
     readonly token: string;
     /** This host's build: a window of another build replaces it (core/engine-protocol.ts `hostDecision`). */
@@ -251,6 +253,7 @@ export class SessionEngineServer {
             // The host's Genie entry first (P3.1: it owns the MCP server and the caller book), then the agent's own Tynn server, which the
             // host prepares, window or no window (host-agent-keys.ts). What it could not hand out, it says why in the agent's chat.
             prepareMcpServers: async (record, cwd, signal) => {
+                await this.#options.providerReady?.(record.provider);
                 const own = this.#options.mcp?.sessionServers(record) ?? [];
                 const held = await this.#options.agentKeys?.(record, cwd, signal);
                 if (held?.note) this.#host?.notice(record.id, held.note);
@@ -596,6 +599,8 @@ export class SessionEngineServer {
                 return host.toolOutput(id(), typeof args[1] === 'string' ? args[1] : '');
             case 'engine.attachment':
                 return host.attachment(id(), typeof args[1] === 'string' ? args[1] : '');
+            case 'engine.olderMessages':
+                return host.olderMessages(id(), args[1]);
             case 'engine.settled':
                 await host.settled();
                 return true;

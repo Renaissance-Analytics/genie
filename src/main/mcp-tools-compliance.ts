@@ -1,5 +1,5 @@
 import type { JsonObject, McpToolResult } from '@particle-academy/prism-mcp';
-import { appliesAnswer, askAnswer, flowsAnswer, guidesAnswer, recordAnswer, resultAnswer, runsAnswer } from '../core/compliance/agent-answers.js';
+import { appliesAnswer, askAnswer, flowsAnswer, guidesAnswer, recordAnswer, resultAnswer, runsAnswer, tableAnswer } from '../core/compliance/agent-answers.js';
 import { claimsIn, reasonForAgent } from '../core/compliance/claims.js';
 import { complianceFile, PROFILE_FILE } from '../core/compliance/profile.js';
 import { COMPLIANCE_KINDS, type ComplianceContent, type ComplianceRecord, type NotAClaim } from '../core/compliance/types.js';
@@ -42,20 +42,24 @@ const TAKES = {
     ask: ['question!'],
     answer: ['answers!'],
     flows: [],
-    run: ['flow!'],
+    run: ['flow!', 'controls', 'questions'],
     runs: [],
     result: ['id!', 'control'],
 } as const;
 type Action = keyof typeof TAKES;
 const ACTIONS = Object.keys(TAKES) as Action[];
 const LONGEST = 1_000;
+/** A customer's list of questions is longer than what an agent asks. */
+const LONGEST_LIST = 20_000;
+const longestOf = (name: string): number => (name === 'questions' ? LONGEST_LIST : LONGEST);
 
 function refusal(action: Action, args: Readonly<Record<string, unknown>>): string | null {
     const takes = new Map((TAKES[action] as readonly string[]).map((name) => [name.replace('!', ''), name.endsWith('!')] as const));
     for (const [name, value] of Object.entries(args)) {
         if (name === 'action' || name === 'terminalId') continue;
         if (!takes.has(name)) return `\`${action}\` takes ${[...takes.keys()].join(', ') || 'nothing'}, and was given something else. The workspace is your session's. Nothing was done.`;
-        if (name !== 'answers' && (typeof value !== 'string' || value.trim() === '' || value.length > LONGEST)) return `\`${name}\` is a text of at most ${LONGEST} characters. Nothing was done.`;
+        if (name === 'controls') { if (!Array.isArray(value) || value.some((id) => typeof id !== 'string')) return '`controls` is a list of control ids. Nothing was done.'; continue; }
+        if (name !== 'answers' && (typeof value !== 'string' || value.trim() === '' || value.length > longestOf(name))) return `\`${name}\` is a text of at most ${longestOf(name)} characters. Nothing was done.`;
     }
     const missing = [...takes].find(([name, needed]) => needed && args[name] === undefined);
     return missing ? `\`${action}\` needs \`${missing[0]}\`. Nothing was done.` : null;
@@ -69,10 +73,11 @@ function notClaims(content: ComplianceContent): readonly NotAClaim[] {
     return known;
 }
 
-/** Whether a text anywhere in an answer claims something. An address is no sentence. */
+/** Whether a text anywhere in an answer claims something. An address is no sentence, and a customer's question is the customer's. */
+const NO_SENTENCE: ReadonlySet<string> = new Set(['url', 'customer_asks']);
 function claims(value: unknown, not: readonly NotAClaim[]): boolean {
     if (typeof value === 'string') return claimsIn(value, not).length > 0;
-    return typeof value === 'object' && value !== null && Object.entries(value).some(([key, v]) => key !== 'url' && claims(v, not));
+    return typeof value === 'object' && value !== null && Object.entries(value).some(([key, v]) => !NO_SENTENCE.has(key) && claims(v, not));
 }
 
 async function act(compliance: ComplianceForAgents, caller: Caller, action: Action, args: Readonly<Record<string, any>>): Promise<McpToolResult> {
@@ -96,14 +101,15 @@ async function act(compliance: ComplianceForAgents, caller: Caller, action: Acti
             const base = { as_of: view.today, source: complianceFile(PROFILE_FILE), by: 'agent' };
             if (done.ok) return say({ ...base, saved: true, changed: done.changed });
             // Nothing is wrong with the call: an agent that reads an error tries again.
-            return done.held === undefined ? no(done.reason) : say({ ...base, saved: false, says: done.reason });
+            return done.held === undefined && !done.full ? no(done.reason) : say({ ...base, saved: false, says: done.reason });
         }
         case 'flows': {
             const found = await compliance.flows(workspaceId);
             return found.ok ? say(flowsAnswer(found)) : no(found.reason);
         }
         case 'run': {
-            const started = await compliance.run(workspaceId, args.flow, { id: agentId, name: caller.agentName });
+            const given = args.controls !== undefined ? { controls: (args.controls as string[]).map((id) => ({ id })) } : args.questions !== undefined ? { questions: args.questions as string } : undefined;
+            const started = await compliance.run(workspaceId, args.flow, { id: agentId, name: caller.agentName }, 'agent', given);
             return started.ok ? say({ as_of: started.today, source: 'The Flows built into Genie', started: started.title, says: 'It runs now, and prompts you as it goes. Its only write is a report. You get a mail when it has ended: do not ask again.' }) : no(started.reason);
         }
         case 'runs': {
@@ -112,7 +118,7 @@ async function act(compliance: ComplianceForAgents, caller: Caller, action: Acti
         }
         case 'result': {
             const found = await compliance.result(workspaceId, args.id);
-            return found.ok ? say(resultAnswer(found, args.control), 'That report has no such control.') : no(found.reason);
+            return found.ok ? say(found.table === null ? resultAnswer(found, args.control) : tableAnswer({ ...found, table: found.table }, args.control), 'That report has no such control.') : no(found.reason);
         }
     }
 }
@@ -145,7 +151,7 @@ export const COMPLIANCE_TOOL: BuiltinTool = declareBuiltinTool(
         + 'Actions: `applies` — what applies, what does not and why, what is open. '
         + '`guides` {search?}, `guide` {id} — a task, step by step. `control` {id}, `obligation` {id} — one record. `ask` {question} — in your own words. '
         + '`answer` {answers: {question_id: yes | no | null}} — answer open questions from what you read in the repo; it is marked as an agent\'s, and never replaces a person\'s or a guest\'s. `by` is what was written down, not proof of who answered. '
-        + '`flows`, `run` {flow} — Genie\'s own reviews of the repo, one at a time each; a run only reads and writes one report, and a mail says how it ended. '
+        + '`flows`, `run` {flow, controls?, questions?} — Genie\'s own reviews of the repo, one at a time each, with what a flow `needs`; a run only reads, saves a report or the answers it found, and a mail says how it ended. '
         + '`runs`, `result` {id, control?} — reports. '
         + 'RULES. Never say that anything is compliant, certified, audited, exempt or secure, and give no score: a thing applies, does not apply (say why) or is unresolved. '
         + 'A control is not assessed until there is evidence; a repo shows only a part. Never invent evidence or hide a gap. '
@@ -162,6 +168,8 @@ export const COMPLIANCE_TOOL: BuiltinTool = declareBuiltinTool(
             answers: { type: 'object', description: 'answer: by question id, from `applies`. null takes an agent\'s answer back.' },
             flow: { type: 'string', description: 'run: a Flow\'s id, from `flows`.' },
             control: { type: 'string', description: 'result: only this control.' },
+            controls: { type: 'array', items: { type: 'string' }, description: 'run: for a flow that needs controls, their ids, from `applies`.' },
+            questions: { type: 'string', description: 'run: for a flow that needs questions, the customer\'s, one on a line, in their words.' },
         },
         required: ['action'],
     },

@@ -71,7 +71,11 @@ function Window({ route, snapshot, alerts }: { route: string; snapshot: GenieSna
 }
 const snapshots = new Map<readonly DeckItem[], GenieSnapshot>();
 const snapshotOf = (items: readonly DeckItem[]): GenieSnapshot => { const s = snapshots.get(items) ?? { ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_shop', path: '/w/shop.example', name: 'shop.example' }, { id: 'ws_other', path: '/w/other.example', name: 'other.example' }] as never, deckItems: [...items] }; snapshots.set(items, s); return s; };
-const open = (route: string, items: readonly DeckItem[], alerts: readonly DeckItem[] = []) => act(async () => { root.render(<Window route={route} snapshot={snapshotOf(items)} alerts={alerts} />); });
+const open = async (route: string, items: readonly DeckItem[], alerts: readonly DeckItem[] = []) => {
+    await act(async () => { root.render(<Window route={route} snapshot={snapshotOf(items)} alerts={alerts} />); });
+    // One card is drawn, the rest is counted (Tynn #1255): the list opened, to see which have a card.
+    await act(async () => { host.querySelector<HTMLElement>('[data-toast-more]')?.click(); });
+};
 const drawnAs = (attr: string) => [...host.querySelectorAll(`[${attr}]`)].map((e) => e.getAttribute(attr)!.replace(/^alert:/, '')).sort();
 const over = (): Cards => [drawnAs('data-approval-toast'), drawnAs('data-notice-toast'), drawnAs('data-alert-toast')];
 const PAGE = `genie://councils/ui-kit/${REF}`, FILES_PAGE = 'genie://compliance?workspace=ws_shop';
@@ -106,21 +110,26 @@ describe('what is open on the page', () => {
 
 /** One page, its item, its card, and what the page has of it. */
 const PAGES = [
-    { page: 'the councils page', route: PAGE, item: START, at: 0, on: '[data-council-decide]' },
-    { page: 'the compliance page', route: FILES_PAGE, item: FILES, at: 1, on: '[data-compliance-waiting]' },
+    { page: 'the councils page', route: PAGE, item: START, at: 0, on: '[data-council-decide]', unread: 'card' },
+    { page: 'the compliance page', route: FILES_PAGE, item: FILES, at: 1, on: '[data-compliance-waiting]', unread: 'page' },
 ] as const;
-describe.each(PAGES)('$page has an item only while it draws it', ({ route, item, at, on }) => {
+describe.each(PAGES)('$page has an item only while it draws it', ({ route, item, at, on, unread }) => {
     const one = [item];
     /** Where the item is: on the page, on a card, on both or on neither. */
-    const where = () => [host.querySelector(on) ? 'page' : null, over()[at].length ? 'card' : null].filter(Boolean).join('+') || 'nowhere';
+    const where = () => [host.querySelector(on) ? 'page' : null, over()[at].length ? (over()[at].join() === item.id ? 'card' : 'another card') : null].filter(Boolean).join('+') || 'nowhere';
 
+    /** After a read that failed: a council's card is there, whatever the page still draws; compliance files stay on the page alone. */
+    const notRead = (): void => { if (unread === 'card') expect(over()[at]).toEqual([item.id]); else expect(where()).toBe('page'); };
+
+    // `unread`: a council's proposal is drawn once it is read. What compliance files wait for is the host's own item, drawn above
+    // every tab of the page (Tynn #520): it needs no read, so it is there before one and when one fails.
     it('READING: its card stays until the page draws it, and is gone from then on', async () => {
         let read = (): void => {};
         answers.hold = new Promise((ok) => { read = ok; });
         await open('genie://dashboard', one);
         expect(where()).toBe('card');
         await open(route, one);
-        expect(where()).toBe('card');
+        expect(where()).toBe(unread);
         await act(async () => { read(); });
         expect(where()).toBe('page');
         // It is read again, and nothing moves meanwhile.
@@ -135,13 +144,14 @@ describe.each(PAGES)('$page has an item only while it draws it', ({ route, item,
     it('A READ THAT FAILS keeps the card, and brings it back when the page had drawn it', async () => {
         answers.broken = true; answers.compliance = 'failed';
         await open(route, one);
-        expect(over()[at]).toEqual([item.id]);
+        notRead();
+        if (unread === 'page') expect(host.querySelector('[data-compliance-failed]')).not.toBeNull();
         answers.broken = false; answers.compliance = 'ready';
         await news();
         expect(where()).toBe('page');
         answers.broken = true; answers.compliance = 'failed';
         await news();
-        expect(over()[at]).toEqual([item.id]);
+        notRead();
     });
 
     it('AN ITEM THAT COMES while the page is open is on the page, and it sounds once however it moves', async () => {
@@ -152,7 +162,7 @@ describe.each(PAGES)('$page has an item only while it draws it', ({ route, item,
         expect(where()).toBe('page');
         answers.broken = true; answers.compliance = 'failed';
         await news();
-        expect(over()[at]).toEqual([item.id]);
+        notRead();
         answers.broken = false; answers.compliance = 'ready';
         await news();
         await open('genie://dashboard', one);
@@ -262,13 +272,44 @@ describe('the page can be scrolled clear of the cards', () => {
         } finally { spy.mockRestore(); }
     });
 
+    it('A CARD THAT LEAVES DOES NOT MOVE THE PAGE (Tynn #1250): the room it had stays under what is scrolled to, and goes as the person scrolls', async () => {
+        let resized = (): void => {}, height = 300;
+        vi.stubGlobal('ResizeObserver', class { constructor(say: () => void) { resized = say; } observe() { resized(); } unobserve() {} disconnect() {} });
+        const spy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
+        try {
+            const clear = () => host.style.getPropertyValue('--toast-clear'), room = () => Number.parseInt(clear() || '0', 10);
+            await act(async () => { root.render(<><main><div className="pb-[var(--toast-clear,0px)]">rows</div></main><ToastColumn>card</ToastColumn></>); });
+            // A page of 1000 px and the room below it, seen through 400: scrolled to its end, over the cards.
+            const main = host.querySelector('main')!;
+            Object.defineProperties(main, { clientHeight: { get: () => 400 }, scrollHeight: { get: () => 1000 + room() } });
+            const to = (top: number) => { main.scrollTop = top; main.dispatchEvent(new Event('scroll')); };
+            to(1000 + 332 - 400);
+            height = 120; resized();
+            expect(clear()).toBe('332px');
+            height = 0; resized();
+            expect(clear()).toBe('332px');
+            // Up a little: what is no longer needed is given back, and nothing on the screen moves by it.
+            to(800);
+            expect(clear()).toBe('200px');
+            // Another card needs less than that; a taller one more.
+            height = 120; resized();
+            expect(clear()).toBe('200px');
+            height = 300; resized();
+            expect(clear()).toBe('332px');
+            height = 0; resized(); to(600);
+            expect(clear()).toBe('');
+        } finally { spy.mockRestore(); }
+    });
+
     it('the councils page leaves that much below its content, and there is always room above the cards', async () => {
         await show([]);
         const scroll = host.querySelector('[data-councils-scroll]')!;
         expect(scroll.firstElementChild!.className).toContain('var(--toast-clear');
         expect(scroll.className).toContain('scroll-pb-[var(--toast-clear');
-        const column = (route: string) => window_(route, [START]).match(/<div[^>]*data-toast-column=""[^>]*>/)![0];
+        const column = (route: string, items = [START]) => window_(route, items).match(/<div[^>]*data-toast-column=""[^>]*>/)![0];
         expect(column('genie://councils/ui-kit')).toContain('max-h-[50%]');
-        expect(column('genie://dashboard')).toContain('max-h-[calc(100%-2rem)]');
+        // On any page while an approval waits (Tynn #1255); a notice alone keeps the column's own height.
+        expect(column('genie://dashboard')).toContain('max-h-[50%]');
+        expect(column('genie://dashboard', [FILES])).toContain('max-h-[calc(100%-2rem)]');
     });
 });

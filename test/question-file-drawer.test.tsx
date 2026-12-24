@@ -33,6 +33,22 @@ describe('the files a question names', () => {
     });
 });
 
+describe('the files of several questions on one card', () => {
+    const q = (header: string, question: string) => ({ header, question, options: [{ label: 'Yes' }, { label: 'No' }] });
+    const card = { ...item, answer: { kind: 'form', fields: 3, questions: [q('One', 'Does a contract ask for it?'), q('Two', 'Is that so? **Seen in the repo:** an id (src/schema.ts:1)'), q('Three', 'And `src/pay.ts:2`, with `src/schema.ts:4` and `docs/gone.md`?')] } } as unknown as DeckItem;
+
+    it('each file sits with the question that names it, under its words, and none above the card', () => {
+        const html = render({ view: { item: card, waiting: 0 }, existing: new Set(['src/schema.ts', 'src/pay.ts']) });
+        const [above, ...asked] = html.split(/(?=<fieldset[^>]*data-deck-question=")/);
+        const files = (part: string) => [...part.matchAll(/data-question-file="([^"]+)"[^>]*>[\s\S]*?(:\d+)/g)].map((m) => `${m[1]}${m[2]}`);
+        expect(files(above!)).toEqual([]);
+        expect(asked.map(files)).toEqual([[], ['src/schema.ts:1'], ['src/pay.ts:2', 'src/schema.ts:4']]);
+        expect(asked.map((part) => part.includes('data-question-file-missing="docs/gone.md"'))).toEqual([false, false, true]);
+        for (const part of asked.slice(1)) expect(part.indexOf('data-question-text=')).toBeLessThan(part.indexOf('data-question-files='));
+        for (const part of asked.slice(1)) expect(part.indexOf('data-question-files=')).toBeLessThan(part.indexOf('data-question-option='));
+    });
+});
+
 describe('the drawer', () => {
     it('open on a Markdown file: beside the question, named, the file as prose', () => {
         const html = render({ existing: null, drawer: { path: '.ai/plans/spec.md', text: '# Spec\n\n§3 **holds**.', line: null } });

@@ -1,6 +1,7 @@
 import { Badge, Button } from '@particle-academy/react-fancy';
 import { PAID_PER_USE, PAYMENT_UNKNOWN, perUseWords, usageReadCosts, type PerUseQuestion } from '../../core/account-payment.js';
 import type { AccountView } from '../../core/accounts-view.js';
+import { Acts } from '../only-look.js';
 
 /** What an account that is not known to be a subscription says of itself (Tynn #1205): "Paid per use" only when that is known. */
 export const perUseName = (perUse: 'known' | 'unknown'): string => (perUse === 'known' ? PAID_PER_USE : PAYMENT_UNKNOWN);
@@ -46,10 +47,10 @@ export function PerUseConfirm({ question, onConfirm, onCancel }: { readonly ques
         <div data-per-use-confirm="" role="alertdialog" aria-label={`Switch to ${question.label}, ${perUseName(question.known ? 'known' : 'unknown').toLowerCase()}`}
             className="flex flex-col gap-1.5 rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 p-2 text-xs text-[var(--fg-1)]">
             <span className="break-words">{perUseWords(question)}</span>
-            <div className="flex flex-wrap gap-1.5">
+            <Acts><div className="flex flex-wrap gap-1.5">
                 <Button type="button" size="xs" icon="arrow-right-left" data-action="per-use-confirm" onClick={onConfirm}>{`Switch to ${question.label}`}</Button>
                 <Button type="button" size="xs" variant="ghost" data-action="per-use-cancel" onClick={onCancel}>Cancel</Button>
-            </div>
+            </div></Acts>
         </div>
     );
 }

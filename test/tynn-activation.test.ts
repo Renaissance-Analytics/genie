@@ -264,13 +264,13 @@ it('an agent started on an unverified stored key is checked once Tynn answers, a
     expect(await t.s.tynnRecovery(), 'the verified one is settled; the refused one waits for its restart').toEqual([lose.id]);
 });
 
-it('refuses a malformed config or an unrecognized Tynn entry without overwriting it or minting', async () => {
+it('a malformed config or an unrecognized Tynn entry in one provider’s file stops no agent and is not overwritten (Tynn #1230)', async () => {
     const t = await fixture(); const file = join(t.workspace, '.mcp.json');
     for (const text of ['{bad-json', JSON.stringify({ mcpServers: { tynn: { command: 'user-server' } } })]) {
-        await writeFile(file, text); await expect(t.prepare(t.agent())).rejects.toThrow(/Tynn.*config/i);
+        await writeFile(file, text);
+        for (const provider of ['claude', 'codex'] as const) expect((await t.prepare(t.agent(provider))).map((s) => s.name), provider).toEqual(['tynn']);
         expect((await readFile(file, 'utf8')) === text).toBe(true);
     }
-    expect(t.state.minted).toBe(0);
 });
 
 it('does not provision an unlinked or OS agent, refuses unknown workspace binding, and respects cancellation', async () => {

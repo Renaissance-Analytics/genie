@@ -13,13 +13,14 @@ import type { TynnTabHost } from '../../core/tynn-pages.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { IssueWatchPanelView } from '../../core/issue-watch.js';
-import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
 import { SitePanel } from './SitePanel.js';
 import { siteWebviewLayerFor, tabsChanged, type SeenTabs } from '../site-webview-layer.js';
 import { TerminalCell } from './TerminalCell.js';
 import { TrustStep } from './TrustStep.js';
+import { AgentFilesCard } from './AgentFilesCard.js';
 import type { ActOutcome, FeatureAction, TrustStepView } from '../features.js';
 import type { StorageView } from '../../core/workspace-storage.js';
 import { StoragePanel } from './StoragePanel.js';
@@ -38,7 +39,7 @@ import {
 import { closeCancelled, closeRequested, codeClosed, codeOpened, OUTPUT_CAP, pluginClosed, pluginOpened, terminalHidden, terminalShown, terminalSuspended } from '../../core/workspace-view.js';
 import { outputBatch } from '../terminal-output-batch.js';
 import { Badge, Button, Dropdown, Icon, MultiSwitch, Select, Switch } from '@particle-academy/react-fancy';
-import { agentFilesLine, agentFilesWhen, type AgentFilesReport } from '../../core/agent-files-health.js';
+import { FILES_HOLD_WORDS, type AgentFilesReport } from '../../core/agent-files-health.js';
 import type { SyncResult } from '../../core/integrations.js';
 import type { GenieBridge } from '../bridge.js';
 import type { RepoEntry } from '../../core/repo-registry.js';
@@ -58,10 +59,11 @@ import { workspaceDashboard } from '../../core/workspace-dashboard.js';
 import type { DeckItem } from '../../core/deck.js';
 import { lockedRepos, repoChip } from '../../core/repo-status.js';
 import { BAR_ACTION } from './TopBar.js';
-import { WorkspaceDashboard } from './WorkspaceDashboard.js';
+import { WorkspaceDashboard, type WorkspaceDashboardProps } from './WorkspaceDashboard.js';
 import { AgentRosterView, type AgentRosterViewProps } from './ImportedAgents.js';
 import { WorkspaceColorPicker } from './WorkspaceColorPicker.js';
 import { AppInboxCard, type AppInboxCardProps } from './AppInboxCard.js';
+import { KeptAway, LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { MoveWorkspaceCard, type MoveWorkspaceOps } from './MoveWorkspaceCard.js';
 import { useWorkspaceColor } from '../workspace-colors.js';
 
@@ -161,6 +163,10 @@ export interface WorkspaceOpsProps {
     readonly agentFiles?: {
         readonly report: AgentFilesReport | null;
         readonly results: readonly SyncResult[] | null;
+        /** Sync now was clicked and has not answered yet (Tynn #1238). */
+        readonly syncing: boolean;
+        /** Why the last Sync now did not run; null = it ran, or none was asked. */
+        readonly problem: string | null;
         readonly onSync: () => void;
     } | undefined;
     /**
@@ -178,6 +184,8 @@ export interface WorkspaceProps {
     onUntrust?: (() => Promise<unknown>) | undefined;
     /** Open this workspace's Background processes or Sites (Genie 1's modals) — the Settings page's Hosting card. Absent = no card. */
     onOpenRuntime?: ((kind: 'processes' | 'sites') => void) | undefined;
+    /** A share link to this workspace gives its sites, not its background processes (Tynn #1261). */
+    sitesOnly?: boolean | undefined;
     /** The registry's workspace row. `name` is optional there, so the id stands in — never an invented label. */
     workspace: { id: string; name?: string; path: string };
     terminals: GenieBridge['terminals'];
@@ -257,8 +265,10 @@ export interface WorkspaceProps {
     deckItems?: readonly DeckItem[] | undefined;
     /** Open a Deck item (a question or approval waiting on you). */
     onOpenDeckItem?: ((itemId: string) => void) | undefined;
-    /** What applies here (Tynn #518), where no sidebar has its row. */
-    onOpenCompliance?: (() => void) | undefined;
+    /** The questions its page draws itself (Tynn #1264): a window of one workspace, with Control. */
+    questions?: WorkspaceDashboardProps['questions'];
+    /** The Compliance tab's page (Tynn #1290). */
+    compliance?: ReactNode | undefined;
     onOpenAgent?: ((agentId: string) => void) | undefined;
     /** The agents open as tabs in this workspace's strip (Tynn #805), and closing one. */
     agentTabs?: ReadonlyArray<{ id: string; name: string; state: string }> | undefined;
@@ -279,15 +289,18 @@ function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
     const wsColor = useWorkspaceColor(workspace.id);
     // THE TABS YOU DESIGNED (Tynn #282), kept in this workspace's `workspace_tabs` setting; read forgivingly.
+    // One that may only look (Tynn #1265) reads the settings, the tabs and the layout; nothing here changes them.
+    const lookingWhy = useOnlyLook();
+    const looking = readOnly || lookingWhy !== null;
     const tabsRaw = ops?.settings?.values?.['workspace_tabs'];
     const designed = parseTabs(typeof tabsRaw === 'string' ? tabsRaw : '{"tabs":[]}');
-    const canDesign = Boolean(ops?.settings && ops.settings.values !== null);
+    const canDesign = !looking && Boolean(ops?.settings && ops.settings.values !== null);
     const saveTabs = (next: TabsState): void => { ops?.settings?.onSet('workspace_tabs', serializeTabs(next)); };
     // A terminal panel's new terminal, placed in its cell. Two panels starting at once each build on the other's placement
     // (the setting's round trip has not come back yet), never on the same stale tabs.
@@ -404,7 +417,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
     const gridRef = useRef<HTMLDivElement | null>(null);
     const startDrag = (index: number, axis: 'columns' | 'rows') => (e: ReactPointerEvent<HTMLDivElement>) => {
         const el = gridRef.current;
-        const set = ops?.settings?.onSet;
+        const set = looking ? undefined : ops?.settings?.onSet;
         if (!el || !set) return;
         const total = axis === 'columns' ? el.clientWidth : el.clientHeight;
         const start = axis === 'columns' ? e.clientX : e.clientY;
@@ -427,7 +440,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
     const terminalsBody = (<>
             {/* Tab strip, 32px. One tab per terminal; the add button last. */}
             <div data-terminal-tabs="" className="flex h-8 shrink-0 items-stretch border-b border-[var(--border-1)] bg-[var(--bg-1)]">
-                {ops?.settings ? (
+                {ops?.settings && !looking ? (
                     <div data-layout-control className="flex items-center gap-0.5 border-r border-[var(--border-1)] px-1.5" title="Terminal layout — remembered for this workspace">
                         {/* A choice of one, so a react-fancy MultiSwitch (a radio group, the mode in use checked), not four Buttons (Tynn #1115). */}
                         <MultiSwitch size="xs" aria-label="Terminal layout" value={layout} list={LAYOUT_MODES.map((m) => ({ value: m, label: m }))}
@@ -688,14 +701,13 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
                             <Icon name="circle-alert" className="h-3 w-3 shrink-0" />
                             <span className="truncate">{chip.label}</span>
                         </span>
-                        {chip.fix ? <Button size="xs" type="button" data-action="remove-stale-lock" data-repo-slug={r.slug} onClick={() => ops.repos?.onRemoveLock?.(r.slug)} className="shrink-0 whitespace-nowrap rounded-md border border-[var(--border-2)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{chip.fix}</Button> : null}
+                        {chip.fix && !looking ? <Button size="xs" type="button" data-action="remove-stale-lock" data-repo-slug={r.slug} onClick={() => ops.repos?.onRemoveLock?.(r.slug)} className="shrink-0 whitespace-nowrap rounded-md border border-[var(--border-2)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{chip.fix}</Button> : null}
                     </span>
                 );
             }) : null}
             <span data-bar-actions="" className="flex shrink-0 items-center">
-                {onOpenCompliance ? <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="open-compliance" aria-label="Compliance" title="Compliance" onClick={onOpenCompliance} className={BAR_ACTION}><Icon name="scale" size="xs" /></Button> : null}
                 {onOpenScratchTerminal ? <ScratchTerminalButton open={onOpenScratchTerminal} /> : null}
-                {ops ? <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="remove-workspace" aria-label="Remove from Genie" title="Remove from Genie…" onClick={ops.onPreviewRemove} className={BAR_ACTION}><Icon name="trash-2" size="xs" /></Button> : null}
+                {ops && !looking ? <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="remove-workspace" aria-label="Remove from Genie" title="Remove from Genie…" onClick={ops.onPreviewRemove} className={BAR_ACTION}><Icon name="trash-2" size="xs" /></Button> : null}
             </span>
         </>
     );
@@ -727,7 +739,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
                 onView={(v) => { if (v === 'files') { if (!filesInline) onTogglePanel?.(); } else onViewChange?.(v as WorkspaceView); }}
                 onAdd={() => { const made = addTab(designed); saveTabs(made.state); onViewChange?.(`tab:${made.id}`); }}
                 onOpenAgent={(id) => onOpenAgent?.(id)}
-                onShare={ops?.onShare}
+                onShare={looking ? undefined : ops?.onShare}
                 trailing={barEnd}
                 path={workspace.path}
             />
@@ -736,12 +748,12 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
             <div data-view-body="" className="flex min-h-0 flex-1 flex-col">
             {ops?.asleep ? (
                 <p data-asleep className="shrink-0 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-5 py-2 text-xs text-[var(--fg-2)]">
-                    {workspace.name ?? workspace.id} is hibernating: nothing starts here until you wake it. It stays asleep through restarts and upgrades.
-                    <Button size="xs" type="button" icon="play" data-action="wake-from-banner" onClick={ops.onWake} className="ml-2">Wake</Button>
+                    {workspace.name ?? workspace.id} is hibernating: nothing starts here until {looking ? 'it is woken' : 'you wake it'}. It stays asleep through restarts and upgrades.
+                    {looking ? null : <Button size="xs" type="button" icon="play" data-action="wake-from-banner" onClick={ops.onWake} className="ml-2">Wake</Button>}
                 </p>
             ) : null}
             {ops?.lastOutcome ? <p data-ops-outcome className="shrink-0 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">{ops.lastOutcome}</p> : null}
-            {ops?.removePreview ? (
+            {ops?.removePreview && !looking ? (
                 <div data-remove-confirm className="shrink-0 border-b border-[var(--warning)] bg-[var(--bg-1)] px-5 py-3 text-xs">
                     <p className="font-semibold">Remove {workspace.name ?? workspace.id} from Genie?</p>
                     <p className="mt-1 text-[var(--fg-2)]">
@@ -754,6 +766,9 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
                 </div>
             ) : null}
 
+            {/* THE SETTINGS, READ AND OFF, for one that may only look (Tynn #1265); Hosting's doors stay: they open what can be read. */}
+            {onScreen === 'settings' && ops ? <OnlyLookLine className="px-6 pt-4" /> : null}
+            <LookOff>
             {onScreen === 'settings' && ops?.settings ? (
                 <section data-workspace-settings data-ws-card="general" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div className="flex items-center gap-3">
@@ -841,18 +856,20 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
                     <AppInboxCard {...ops.appInbox} />
                 </section>
             ) : null}
+            </LookOff>
             {onScreen === 'settings' && onOpenRuntime ? (
                 <section data-ws-card="hosting" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div>
                         <h2 className="text-sm font-semibold">Hosting</h2>
-                        <p className="text-xs text-[var(--fg-3)]">What keeps running for {workspace.name ?? workspace.id}: its background processes and its sites.</p>
+                        <p className="text-xs text-[var(--fg-3)]">{sitesOnly ? `The sites of ${workspace.name ?? workspace.id}.` : `What keeps running for ${workspace.name ?? workspace.id}: its background processes and its sites.`}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        <Button type="button" size="sm" data-action="ws-open-processes" onClick={() => onOpenRuntime('processes')}>Background processes</Button>
+                        {sitesOnly ? null : <Button type="button" size="sm" data-action="ws-open-processes" onClick={() => onOpenRuntime('processes')}>Background processes</Button>}
                         <Button type="button" size="sm" data-action="ws-open-sites" onClick={() => onOpenRuntime('sites')}>Sites</Button>
                     </div>
                 </section>
             ) : null}
+            <LookOff>
             {onScreen === 'settings' && ops?.repos ? (
                 <section data-repos data-ws-card="repos" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div className="flex items-center gap-3">
@@ -890,37 +907,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
             {onScreen === 'settings' && ops?.move ? <MoveWorkspaceCard workspaceId={workspace.id} workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
             {onScreen === 'settings' && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
             {onScreen === 'settings' && ops?.agentFiles ? (
-                <section data-ws-agent-files="" data-ws-card="agent-files" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
-                    <div className="flex items-center gap-3">
-                        <h2 className="text-sm font-semibold">Agent files</h2>
-                        <span className="text-[var(--fg-4)]">Genie’s instructions for agents here, and its MCP endpoint in this workspace’s Claude Code, Cursor and Codex configs; Genie syncs them when it starts</span>
-                        <span className="ml-auto" />
-                        <Button data-action="ws-sync-agent-files" size="sm" onClick={ops.agentFiles.onSync}>Sync now</Button>
-                    </div>
-                    {ops.agentFiles.report === null ? (
-                        <p data-ws-agent-files-state="none" className="mt-1 text-[var(--fg-3)]">Not synced since Genie started.</p>
-                    ) : (() => {
-                        const r = ops.agentFiles.report;
-                        const state = r.failed.length > 0 ? 'failed' : r.changed.length > 0 ? 'upgraded' : 'current';
-                        return (
-                            <p data-ws-agent-files-state={state} className="mt-1 flex flex-wrap items-center gap-2">
-                                <span className={state === 'failed' ? 'text-[var(--danger)]' : 'text-[var(--fg-2)]'}>{agentFilesLine(r)}</span>
-                                <span className="text-[var(--fg-4)]">{agentFilesWhen(r)}</span>
-                            </p>
-                        );
-                    })()}
-                    {ops.agentFiles.results ? (
-                        <ul className="mt-1 divide-y divide-[var(--border-1)]">
-                            {ops.agentFiles.results.map((r) => (
-                                <li key={r.id} data-sync-result={r.id} data-ok={r.ok ? 'true' : 'false'} className="flex items-center gap-3 py-1">
-                                    <span>{r.label}</span>
-                                    <Badge variant="soft" size="sm">{r.ok ? 'written' : 'failed'}</Badge>
-                                    {r.error ? <span className="text-[var(--danger)]">{r.error}</span> : null}
-                                </li>
-                            ))}
-                        </ul>
-                    ) : null}
-                </section>
+                <AgentFilesCard {...ops.agentFiles} held={trustStep ? FILES_HOLD_WORDS.untrusted : ops.asleep ? FILES_HOLD_WORDS.asleep : null} />
             ) : null}
             {onScreen === 'settings' && ops?.governs ? (
                 <section data-governs data-ws-card="governs" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
@@ -947,6 +934,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
                     )}
                 </section>
             ) : null}
+            </LookOff>
             {panel === 'files' && files && !filesPinned && filesPopped ? (
                 <div data-files-popped={workspace.id} className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-3 py-2 text-xs text-[var(--fg-3)]">
                     {/* THE POPPED-OUT BAR (the board): `external-link` · "<name> files are open in their own window." · the window's route in mono · `Bring back` (primary). */}
@@ -968,7 +956,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
             {/* HOME — the workspace dashboard. */}
             {onScreen === 'home' ? (
                 <div data-workspace-body="home" className="flex min-h-0 flex-1">
-                    <ErrorBoundary surface="Workspace dashboard" resetKeys={[workspace.id]}><WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={(id) => onOpenDeckItem?.(id)} onAddAgent={() => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} /></ErrorBoundary>
+                    <ErrorBoundary surface="Workspace dashboard" resetKeys={[workspace.id]}><WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} /></ErrorBoundary>
                 </div>
             ) : null}
             {/* THE ARTBOARD — ITS OWN TAB, BESIDE FILES (Tynn #739): what agents made, every version and verdict kept; a link opens it on one item. */}
@@ -986,7 +974,10 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
             {onScreen === 'storage' && onStorageAction ? <div data-workspace-body="storage" className="min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="Storage" resetKeys={[workspace.id]}><StoragePanel workspaceId={workspace.id} view={storage} onAction={onStorageAction} /></ErrorBoundary></div> : null}
             {onScreen === 'github' && issueWatch ? <div data-workspace-body="github" className="min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="GitHub" resetKeys={[workspace.id]}><IssueWatchPanel view={issueWatch} {...(onRefreshIssueWatch ? { onRefresh: onRefreshIssueWatch } : {})} {...(onSetIssueWatchRepo ? { onSetRepo: onSetIssueWatchRepo } : {})} /></ErrorBoundary></div> : null}
             {/* THE TYNN TAB (genie#1295): the linked project's workspace (its pages, the board among them), natively — no user menu, no project picker. */}
-            {onScreen === 'tynn' && tynnBoard && issueWatch?.linked === true ? <div data-workspace-body="tynn" className="flex min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="Tynn" resetKeys={[workspace.id]}><TynnTab workspaceId={workspace.id} host={tynnBoard} issues={tynnIssues} updates={tynnUpdates} /></ErrorBoundary></div> : null}
+            {/* A window that may only look is refused the project itself (its host: full control only), so it is told why (Tynn #1265). */}
+            {onScreen === 'tynn' && tynnBoard && issueWatch?.linked === true ? <div data-workspace-body="tynn" className="flex min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="Tynn" resetKeys={[workspace.id]}><OnlyLookLine className="p-5" /><KeptAway><TynnTab workspaceId={workspace.id} host={tynnBoard} issues={tynnIssues} updates={tynnUpdates} /></KeptAway></ErrorBoundary></div> : null}
+            {/* COMPLIANCE (Tynn #1290): the Shell's, which keeps the person's place in it (kept-tabs.tsx). */}
+            {onScreen === 'compliance' ? <div data-workspace-body="compliance" className="flex min-h-0 flex-1 flex-col">{compliance}</div> : null}
             {/* A TAB YOU DESIGNED (Tynn #282): its grid of panels, designed in place. */}
             {onScreen.startsWith('tab:') ? (() => {
                 const tab = designed.tabs.find((t) => `tab:${t.id}` === view);
@@ -1003,6 +994,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
                     <DesignedTab
                         tab={tab}
                         notice={designNotice}
+                        looking={looking}
                         onLayout={(l) => { const r = setLayout(designed, tab.id, l); setDesignNotice(r.dropped.length > 0 ? `${r.dropped.length} panel${r.dropped.length === 1 ? '' : 's'} did not fit the new grid and ${r.dropped.length === 1 ? 'was' : 'were'} removed` : null); saveTabs(r.state); }}
                         onPlace={(cell, p) => saveTabs(placePanel(designed, tab.id, cell, p))}
                         onClear={(cell) => saveTabs(clearCell(designed, tab.id, cell))}
@@ -1030,7 +1022,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
                                 );
                             }
                             if (p.kind === 'files') return files ? <FilesPanelContainer workspace={workspace} files={files} pinned={false} onPin={onPinFiles} onClose={() => {}} onPause={onPauseAgent} onResume={onResumeAgent} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">This window has no file host.</p>;
-                            if (p.kind === 'widget') return <WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={(id) => onOpenDeckItem?.(id)} onAddAgent={() => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} />;
+                            if (p.kind === 'widget') return <WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} />;
                             if (p.kind === 'artboard') {
                                 const board = pluginPanels.find((pp) => pp.pluginId.includes('artboard'));
                                 return board ? <PluginPane panel={board} workspace={workspace} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">The ArtBoard plugin is not enabled in this workspace.</p>;

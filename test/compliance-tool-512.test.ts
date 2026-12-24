@@ -39,7 +39,7 @@ function run(ports: Partial<ComplianceFilePorts> = {}) {
     const mail = new HeldMail({ file: join(dir, 'home', 'waiting.json'), send: async (to, text) => { if (!world.inbox) throw new Error('no inbox'); mails.push({ to, text }); } });
     const held = new ComplianceHeld({ file: join(dir, 'home', 'choices.json'), workspaceName: (id) => id });
     const door = new ComplianceFiles({ held, mail, isPrivate: async () => false, ...ports });
-    const host = new ComplianceHost({ folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today: () => TODAY, flows: () => ({ list: () => [], start: async (_ws, id) => ({ ok: true, title: id }) }) });
+    const host = new ComplianceHost({ folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today: () => TODAY, flows: () => ({ list: () => [], start: async (_ws, id) => ({ ok: true, title: id }), stop: () => ({ ok: false, reason: 'no' }) }) });
     const caller = (name: string, workspaceId: string): Caller => ({ agentId: `agent-${name}` as AgentId, agentName: name, workspaceId, workspacePath: join(dir, workspaceId) });
     const callers: Record<string, Caller> = { a: caller('a', 'shop'), a2: caller('a2', 'shop'), b: caller('b', 'other'), gone: caller('gone', 'nowhere') };
     callers.flow = { ...callers.a!, kind: 'flow' };
@@ -188,7 +188,7 @@ describe('whose workspace', () => {
             for (const [action, args] of [['runs', {}], ['result', { id: REPORT }], ['applies', {}], ['answer', { answers: { 'Q-CARD-DATA': 'yes' } }]] as const) expect(await g.b(action, { ...args, [name]: 'shop' }), `${action} ${name}`).toMatchObject({ ok: false, isError: true });
         }
         expect(existsSync(at('.ai', 'other'))).toBe(false);
-        expect(Object.keys((COMPLIANCE_TOOL.inputSchema as Answer).properties).sort()).toEqual(['action', 'answers', 'control', 'flow', 'id', 'question', 'search', 'terminalId']);
+        expect(Object.keys((COMPLIANCE_TOOL.inputSchema as Answer).properties).sort()).toEqual(['action', 'answers', 'control', 'controls', 'flow', 'id', 'question', 'questions', 'search', 'terminalId']);
     });
 
     it('nobody\'s session, a workspace that is gone, a flow and an app get nothing', async () => {
@@ -361,6 +361,20 @@ describe('a write that waits', () => {
         expect(g.mails).toEqual([{ to: 'agent-a', text: expect.stringMatching(/saved now/) }]);
     });
 
+    it('given again by its agent while it waits: one mail for both', async () => {
+        publicRepo();
+        const g = run();
+        await g.a('answer', NO);
+        await g.a('answer', NO);
+        expect(g.mails).toEqual([]);
+        await g.press('write');
+        expect(g.mails).toEqual([{ to: 'agent-a', text: expect.stringMatching(/saved now/) }]);
+        // No promise is left of the first one: the next start would say that it was lost.
+        const next = run();
+        await next.mail.tellLost();
+        expect(next.mails).toEqual([]);
+    });
+
     it('that has to wait again is not over: no mail until it is, then one', async () => {
         publicRepo();
         const g = run();
@@ -401,7 +415,7 @@ describe('a write that waits', () => {
 
     it('that cannot be kept is told at once, and promises no mail', async () => {
         const g = run({ gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) });
-        for (let i = 0; i < 50; i++) await g.a('answer', NO);
+        for (let i = 0; i < 50; i++) await g.host.writeReport('shop', review(), 'agent-a');
         const said = await g.a('answer', NO);
         expect(said.says).toMatch(/this was not kept/);
         expect(said.says).not.toMatch(/mail/);

@@ -1,4 +1,4 @@
-import { catalogLine, currentPhpCatalog, type PhpCatalog } from './php-releases.js';
+import { catalogLine, currentPhpCatalog, lineOf, type PhpCatalog } from './php-releases.js';
 
 /**
  * THE PHP VERSIONS GENIE WILL NOT RUN QUIETLY (the owner, 2026-10-22: "there is a big security issue with php. we need
@@ -85,7 +85,7 @@ export function phpVersionRisk(version: string, catalog: PhpCatalog = currentPhp
     return baked;
 }
 
-/** The words a person reads beside the version, or `null` for a safe one. Names the CVEs (or php.net's release) and what to do. */
+/** The words a person reads beside the version, or `null` for a safe one. Names the CVEs (or php.net's release) and what to do; a line that gets no fixes says only that, and where to move. */
 export function phpAdvisoryText(version: string, catalog: PhpCatalog = currentPhpCatalog()): string | null {
     const r = phpVersionRisk(version, catalog);
     if (r.risk === 'safe') return null;
@@ -94,5 +94,12 @@ export function phpAdvisoryText(version: string, catalog: PhpCatalog = currentPh
             ? `PHP ${version} is vulnerable to ${r.cves.join(' / ')} (remote code execution); update to ${r.fixedIn}`
             : `PHP ${version} is missing the fixes of PHP ${r.fixedIn}, a php.net security release; update to ${r.fixedIn}`;
     }
-    return `PHP ${version} is vulnerable to ${r.cves.join(' / ')} (remote code execution) and its line gets no fix; move to ${r.supported.join(', ')}`;
+    // Each line's newest now, not the first one that was fixed: that is what Genie installs.
+    const to = r.supported.map((v) => catalogLine(catalog, lineOf(v))?.newest ?? v);
+    return `PHP ${lineOf(version.trim())} is no longer supported and gets no security fixes; move to ${to.join(', ')}`;
+}
+
+/** The line of `version` gets no fixes at all: nothing about it may say there is one (Tynn #1237). */
+export function phpGetsNoFixes(version: string, catalog: PhpCatalog = currentPhpCatalog()): boolean {
+    return phpVersionRisk(version, catalog).risk === 'unsupported';
 }

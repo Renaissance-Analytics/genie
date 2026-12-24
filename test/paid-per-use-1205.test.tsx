@@ -18,6 +18,7 @@ import { ClaudeSignIns, type ClaudeSignInPorts } from '../src/main/claude-sign-i
 import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
 import { PerUseConfirm } from '../src/renderer/components/PerUseConfirm.js';
+import { OnlyLookProvider } from '../src/renderer/only-look.js';
 
 /**
  * AN ACCOUNT PAID PER USE IS THE PERSON'S OWN CHOICE (Tynn #1205). When another account runs out it is not suggested, Genie never makes it
@@ -42,6 +43,7 @@ describe('how an account is paid', () => {
         ['signed out, added as a Console account', { live: { signedIn: false, billing: 'none', method: 'none', plan: null }, method: 'console' }, 'perUse'],
         ['not asked yet: the plan it last reported', { plan: 'pro' }, 'subscription'],
         ['not asked yet: what the person chose', { method: 'subscription' }, 'subscription'],
+        ['a Max plan nobody told apart, by the name Genie records', { plan: 'Max or Ultra' }, 'subscription'],
         ['nothing is known', {}, 'unknown'],
         ['a plan called unknown says nothing', { plan: 'unknown' }, 'unknown'],
     ])('%s', (_name, facts, expected) => { expect(accountPayment(facts)).toBe(expected); });
@@ -449,6 +451,14 @@ describe('in the windows', () => {
         await click(host.querySelector('[data-account-chip="codex"]'));
         const card = document.querySelector(`[data-account-popover="codex"] [data-account="${B}"]`)!;
         expect([badge(card)?.textContent, card.querySelector(READ), card.querySelector('[data-action="check-usage"]')!.textContent]).toEqual(['Paid per use', null, expect.stringContaining('Check usage now')]);
+    });
+    it('a plan billed by use has the name of one that is not: what it costs is taken from the plan as it was said (Tynn #1236)', () => {
+        const studio = (plan: string) => accountsView([{ id: B, provider: 'codex', label: 'Studio', identity: { email: null, plan }, configDir: '/g/b' }], [], { codex: B })[0]!.accounts[0]!;
+        expect(['self_serve_business_usage_based', 'business'].map((plan) => [studio(plan).plan, studio(plan).perUse])).toEqual([['Business', 'known'], ['Business', undefined]]);
+    });
+    it('a window that may only look shows the question and no button that answers it (Tynn #1265)', () => {
+        const buttons = (reason: string | null) => { act(() => root.render(<OnlyLookProvider reason={reason}><PerUseConfirm question={Q} onConfirm={() => {}} onCancel={() => {}} /></OnlyLookProvider>)); return [host.textContent!.includes('Example Org'), host.querySelectorAll('button').length]; };
+        expect([buttons(null), buttons('Only looking')]).toEqual([[true, 2], [true, 0]]);
     });
     it('they are not among the accounts to switch to next, but under a heading of their own', async () => {
         const pop = await popover(A);

@@ -1,5 +1,6 @@
 import { formatRange, parseRange, type TimeRange } from './lanes.js';
 import { councilRoute } from './council-page.js';
+import { isPersonInbox, mailRoute } from './person-inbox.js';
 import { followChat, type ChatRosterAgent } from './chat-scope.js';
 import { sectionFromRoute, type SectionId } from './settings-nav.js';
 /**
@@ -41,7 +42,7 @@ import { sectionFromRoute, type SectionId } from './settings-nav.js';
 export type Pin = 'right';
 
 /** Modifiers that ride any surface. The chat flyout is not a surface of its own. */
-interface Common {
+export interface Common {
     chat: string | null;
     pin: Pin | null;
     /**
@@ -55,13 +56,13 @@ interface Common {
 export type AgentTab = 'stream' | 'files' | 'changes' | 'shells' | 'terminal' | 'activity' | 'settings';
 export type WorkspacePanel = 'files';
 /** `tab:<id>` is a tab the person designed (Tynn #282, core/workspace-tabs.ts). */
-export type WorkspaceView = 'home' | 'terminals' | 'settings' | 'github' | 'tynn' | 'artboard' | 'storage' | `tab:${string}`;
+export type WorkspaceView = 'home' | 'terminals' | 'settings' | 'github' | 'tynn' | 'artboard' | 'storage' | 'compliance' | `tab:${string}`;
 /**
  * A workspace's named views. THE ONE LIST: the window's address (core/address.ts) names its tabs from it, so a view added
  * here is a tab the address can carry. ArtBoard (#739) and Storage (#697) were added here only, and the address wrote them
  * as the Dashboard: their tabs did nothing (beta.64).
  */
-export const WORKSPACE_VIEWS: readonly WorkspaceView[] = ['home', 'terminals', 'settings', 'github', 'tynn', 'artboard', 'storage'];
+export const WORKSPACE_VIEWS: readonly WorkspaceView[] = ['home', 'terminals', 'settings', 'github', 'tynn', 'artboard', 'storage', 'compliance'];
 /** A designed tab's id, as `core/workspace-tabs.ts` mints it; anything else in `view=` falls back to the Agents view. */
 const DESIGNED_TAB = /^tab:[A-Za-z0-9-]{1,40}$/;
 function workspaceViewOf(raw: string | null): WorkspaceView {
@@ -115,11 +116,16 @@ export type Route =
     | ({ surface: 'flow'; flowId: string | null; workspaceId: string | null; /** Tynn #860: the run to open in review. */ run?: number | null } & Common)
     /** The feature surfaces (§4.0's title-bar icons and the rest of §6): one route each. */
     | ({ surface: PlainFeature } & Common)
+    /** THE INBOX (Tynn #1258): Genie Mail, on its list (`null`) or with one mail open. */
+    | ({ surface: 'mail'; message: string | null } & Common)
     /** The councils (Tynn #867): all of them, one by its slug, or one of its proposals. */
     | ({ surface: 'councils'; council: string | null; ref: string | null } & Common)
     | ({ surface: 'hosting'; tab?: HostingTab; commandRun?: { processId: string; workspaceId: string } } & Common)
-    /** COMPLIANCE (Tynn #518): what applies in one workspace; `null` = none named, so the one last visited. */
-    | ({ surface: 'compliance'; workspaceId: string | null } & Common)
+    /**
+     * A LINK TO COMPLIANCE THAT NAMES NO WORKSPACE. Compliance is a tab of every workspace (Tynn #1290), so this is no page: the
+     * window opens the tab of the workspace the person is in, or was in last (compliance-view.ts `complianceLink`).
+     */
+    | ({ surface: 'compliance' } & Common)
     /** Genie 1's sidebar (core/settings-nav.ts): the page shown; `null` = none asked for (General). */
     | ({ surface: 'settings'; section: SectionId | null } & Common)
     /** The Genie browser; the page it shows rides the URL so back and deep links work. */
@@ -132,6 +138,11 @@ const PLAIN_FEATURES: readonly PlainFeature[] = ['knowledge', 'flows'];
 
 function dashboard(common: Common): Route {
     return { surface: 'dashboard', ...common };
+}
+
+/** A workspace's Compliance tab (Tynn #1290), with what rides the route `common`. */
+export function complianceTab(workspaceId: string, common: Common): Route {
+    return { ...common, surface: 'workspace', workspaceId, view: 'compliance', panel: null, file: null, line: null, filter: null, detached: false };
 }
 
 /**
@@ -170,6 +181,9 @@ export function parseRoute(input: string): Route {
         pin: params.get('pin') === 'right' ? 'right' : null,
         ...(params.has('inbox') ? { inbox: params.get('inbox') ?? '' } : {}),
     };
+
+    // The Inbox was a drawer over any page (`inbox=you`); it is a page now (Tynn #1258). A window that is no page never had it.
+    if (isPersonInbox(common.inbox) && !['takeover', 'files', 'flow'].includes(head)) return { surface: 'mail', message: null, chat: common.chat, pin: common.pin };
 
     switch (head) {
         // The Deck merged into the Dashboard (Tynn #730): its route is the Dashboard, on the item it named.
@@ -256,6 +270,9 @@ export function parseRoute(input: string): Route {
         case 'browser':
             return { surface: 'browser', url: params.get('url') || null, ...common };
 
+        case 'mail':
+            return { surface: 'mail', message: plain(tail) || null, ...common };
+
         case 'councils': {
             const [council = '', ref = ''] = rest.map(plain);
             return { surface: 'councils', council: council || null, ref: council && ref ? ref : null, ...common };
@@ -273,8 +290,11 @@ export function parseRoute(input: string): Route {
             return { surface: 'hosting', ...(HOSTING_TABS.includes(tab as HostingTab) ? { tab: tab as HostingTab } : {}), ...(tab === 'processes' && processId && workspaceId ? { commandRun: { processId, workspaceId } } : {}), ...common };
         }
 
-        case 'compliance':
-            return { surface: 'compliance', workspaceId: params.get('workspace') || null, ...common };
+        // Compliance was a page with a workspace picked on it; it is that workspace's tab now (Tynn #1290).
+        case 'compliance': {
+            const workspaceId = params.get('workspace');
+            return workspaceId ? complianceTab(workspaceId, common) : { surface: 'compliance', ...common };
+        }
 
         // The AgentInbox is a flyout now, not a page: an old link to the page opens the flyout over the Dashboard.
         case 'inbox':
@@ -301,9 +321,6 @@ export function formatRoute(route: Route): string {
                 params.set('process', route.commandRun.processId);
                 params.set('workspace', route.commandRun.workspaceId);
             }
-            break;
-        case 'compliance':
-            if (route.workspaceId !== null) params.set('workspace', route.workspaceId);
             break;
         case 'dashboard':
             if (route.item) params.set('item', route.item);
@@ -349,6 +366,7 @@ export function formatRoute(route: Route): string {
         : route.surface === 'files' ? `files/${route.workspaceId}`
         : route.surface === 'flow' ? `flow/${route.flowId === null ? 'new' : encodeURIComponent(route.flowId)}`
         : route.surface === 'settings' && route.section !== null ? `settings/${route.section}`
+        : route.surface === 'mail' ? mailRoute(route.message).slice('genie://'.length)
         : route.surface === 'councils' ? councilRoute(route.council, route.ref).slice('genie://'.length)
         : route.surface;
 
@@ -361,11 +379,12 @@ export function formatRoute(route: Route): string {
 /**
  * An agent route reached by NAME (`genie://agent/genie`) settles on the resolved id: every live channel
  * and every link the Agent view builds is keyed by the minted id, so a page left at the name would never
- * update. Returns the canonical route, or `null` when the route is already canonical or not an agent's.
+ * update. Returns the canonical route, or `null` when the route is already canonical, not an agent's, or no longer the one
+ * of `asked`, the name that was resolved (Tynn #1267).
  */
-export function canonicalAgentRoute(current: string, resolvedId: string): string | null {
+export function canonicalAgentRoute(current: string, asked: string, resolvedId: string): string | null {
     const parsed = parseRoute(current);
-    if (parsed.surface !== 'agent' || parsed.agentId === resolvedId) return null;
+    if (parsed.surface !== 'agent' || parsed.agentId !== asked || parsed.agentId === resolvedId) return null;
     return formatRoute({ ...parsed, agentId: resolvedId });
 }
 

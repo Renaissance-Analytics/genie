@@ -68,6 +68,11 @@ const bridge: PreloadBridge = {
             return () => { ipcRenderer.removeListener('genie:remote-reconnect', handler); };
         },
     },
+    // What is written in a question on the Dashboard and not sent, kept on this device (Tynn #1250).
+    questionAnswers: {
+        load: () => ipcRenderer.invoke('genie:question-answers') as Promise<never>,
+        save: (host, id, draft) => { ipcRenderer.send('genie:question-answer', host, id, draft); },
+    },
     // The connected machine's questions in THIS machine's question window (Tynn #726): reported while driving it; an
     // answer main sends back is put to the host here, and how it went is said to main.
     remoteQuestions: {
@@ -98,12 +103,17 @@ const bridge: PreloadBridge = {
         },
     },
     // The Genie browser window (beta.35 item 36): the rail's Browser row opens it.
-    browserWindow: { open: (address, hosts) => ipcRenderer.invoke('genie:browser-window-open', address, hosts) as Promise<never> },
+    browserWindow: { open: (address, hosts, newWindow) => ipcRenderer.invoke('genie:browser-window-open', address, hosts, newWindow) as Promise<never> },
     // This machine's disk, one folder at a time, for every picker (Tynn #835).
     // The Tynn network (Tynn #837): genie-host holds the grant, the proof key and every socket to another machine; a window's
     // channel is its own protocol session's since 2f-2 (Tynn #941, renderer/device-channels.ts). Only a pasted link is here.
     tynnNetwork: {
         openLink: (text) => ipcRenderer.invoke('genie:connect-link', text) as Promise<never>,
+        onWindowOpened: (listener) => {
+            const handler = () => listener();
+            ipcRenderer.on('genie:remote-window-opened', handler);
+            return () => { ipcRenderer.removeListener('genie:remote-window-opened', handler); };
+        },
     },
 
     files: {

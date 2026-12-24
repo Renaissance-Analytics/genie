@@ -1,11 +1,17 @@
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
-import { PROFILE_PATH, type YesNo } from './compliance/profile.js';
+import { PROFILE_PATH, type AnsweredBy, type YesNo } from './compliance/profile.js';
+import type { FlowNeeds } from './builtin-flows.js';
+import type { PersonsState } from './compliance/questionnaire.js';
+import type { ReportView } from './compliance/report-view.js';
+import type { TableView } from './compliance/tables.js';
+import type { HistoryRow, RunProgress } from './compliance/runs.js';
 import type { DeckItem } from './deck.js';
+import { complianceTab, formatRoute, parseRoute } from './route.js';
 import type { ComplianceScope, ObligationStanding, RuledOut, ScopedRecord } from './compliance/scope.js';
-import type { IsoDate } from './compliance/types.js';
+import type { GuideId, IsoDate } from './compliance/types.js';
 
 /**
- * WHAT THE COMPLIANCE PAGE DRAWS (Tynn #518), pure: the host's scope arranged for a person. The page is a client: it reads no
+ * WHAT A WORKSPACE'S COMPLIANCE TAB DRAWS (Tynn #518, #1290), pure: the host's scope arranged for a person. The page is a client: it reads no
  * file and decides nothing about what applies. `core/compliance/scope.ts` does that, on the host.
  */
 
@@ -17,8 +23,56 @@ export type RecordReply = ({ readonly ok: true } & ScopedRecord) | Refused;
 /** `held`: nothing is wrong with the answer; it waits for something to be settled about the repo. */
 export type AnswerReply = { readonly ok: true; readonly changed: boolean } | (Refused & { readonly held?: string });
 
+/** A review Genie brings (Tynn #520), and how it stands in this workspace. */
+export interface SeenReview {
+    readonly id: string;
+    readonly title: string;
+    readonly says: string;
+    /** What a person fills in before it runs; none, nothing. */
+    readonly needs?: FlowNeeds;
+    /** `id`: the run's own. Another run of the same review has another. */
+    readonly running: (RunProgress & { readonly id: string; readonly by: AnsweredBy; readonly agent: string; readonly started: string }) | null;
+    /** How the last one ended. */
+    readonly last: HistoryRow | null;
+    /** Its last report, whatever came after. */
+    readonly report: { readonly id: string; readonly on: IsoDate } | null;
+}
+
+export type ReviewsReply = {
+    readonly ok: true;
+    /** The agent that does a review a person starts; null when the workspace has none. */
+    readonly agent: string | null;
+    readonly reviews: readonly SeenReview[];
+    /** The newest first. */
+    readonly history: readonly HistoryRow[];
+    /** How many more there are than `history` has. */
+    readonly older: number;
+    /** Why the reports in the repo cannot be listed, or null. */
+    readonly unread: string | null;
+    /** Runs that left no report are missing from the history: what an earlier Genie kept cannot be read. */
+    readonly lost: boolean;
+} | Refused;
+/** `table`: the rows of a report that is one (Tynn #517); `view` has no controls then. */
+export type ReportReply = { readonly ok: true; readonly view: ReportView; readonly table?: TableView } | Refused;
+/** What a person filled in for a Flow that `needs` it. The host checks it, and says who gave it. */
+export type FlowGiven =
+    | { readonly controls: readonly { readonly id: string; readonly owner?: string }[] }
+    | { readonly questions: string; readonly answers?: readonly { readonly question: number; readonly state: PersonsState; readonly text: string }[] };
+export type GuidesReply = { readonly ok: true; readonly guides: readonly { readonly id: GuideId; readonly title: string; readonly when: string; readonly steps: number; readonly may_be_out_of_date: boolean }[] } | Refused;
+/** `over`: the run that was to be stopped has ended already. Nothing is wrong, and nothing was stopped. */
+export type RunReply = { readonly ok: true } | (Refused & { readonly over?: true });
+
 /** The host's Compliance, as a page on any machine reaches it. */
 export interface ComplianceBridge {
+    reviews(workspaceId: string): Promise<ReviewsReply>;
+    report(workspaceId: string, id: string): Promise<ReportReply>;
+    guides(workspaceId: string): Promise<GuidesReply>;
+    /** Starts a review, by the Flow's id. */
+    run(workspaceId: string, flow: string, given?: FlowGiven): Promise<RunReply>;
+    /** Stops that run, by its own id (`running.id`), and no other of the same review (Tynn #1201). */
+    stop(workspaceId: string, run: string): Promise<RunReply>;
+    /** That a review started, went on or ended, by its workspace. */
+    onRuns(listener: (workspaceId: string) => void): () => void;
     scope(workspaceId: string): Promise<ScopeReply>;
     record(workspaceId: string, id: string): Promise<RecordReply>;
     answer(workspaceId: string, given: Readonly<Record<string, YesNo | null>>): Promise<AnswerReply>;
@@ -95,8 +149,15 @@ export function nextQuestion(questions: readonly AskedQuestion[], skipped: Reado
     return questions.find((q) => !skipped.has(q.id)) ?? questions[0] ?? null;
 }
 
-/** The workspace the page shows: the one its address names, else the one last visited, else the first. A hibernated one is in no list. */
-export function complianceWorkspace(asked: string | null, last: string | null, workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[]): string | null {
+/**
+ * A LINK TO COMPLIANCE THAT NAMES NO WORKSPACE (the command, an old link; Tynn #1290) is the tab of the workspace the person is in or was
+ * in last, else of the first; a hibernated one is in no list. With no workspace it is the Dashboard, which offers to add one.
+ * Any other page is left as it is, and so is this one while the workspaces are not read (`null`).
+ */
+export function complianceLink(route: string, last: string | null, workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | null): string {
+    const asked = parseRoute(route);
+    if (asked.surface !== 'compliance' || workspaces === null) return route;
     const awake = workspaces.filter((w) => w.asleep !== true);
-    return [asked, last].find((id) => awake.some((w) => w.id === id)) ?? awake[0]?.id ?? null;
+    const to = awake.find((w) => w.id === last) ?? awake[0];
+    return formatRoute(to ? complianceTab(to.id, asked) : { ...asked, surface: 'dashboard' });
 }

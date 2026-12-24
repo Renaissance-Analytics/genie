@@ -271,6 +271,39 @@ describe('one session per run', () => {
         await expect(setup().sessions.open('shop', 'a', AbortSignal.abort())).rejects.toThrow('The run was stopped');
     });
 
+    const gate = () => { let resolve!: () => void; return { promise: new Promise<void>((r) => { resolve = r; }), resolve }; };
+    it('Stop while it waits for its turn to start the CLI: the CLI is not even looked up', async () => {
+        const waiting = gate(), turn = gate(), stop = new AbortController(), asked: string[] = [];
+        let over = false;
+        const g = setup({
+            run: async (_p, read) => { waiting.resolve(); await turn.promise; try { return await read({ signal: new AbortController().signal, gone: () => undefined }); } finally { over = true; } },
+            driver: (record) => { asked.push(record.id); return () => ({ cliSessionId: null, start: () => { asked.push('started'); }, prompt: () => undefined, kill: () => undefined, stop: async () => undefined }); },
+        });
+        const opened = expect(g.sessions.open('shop', 'a', stop.signal)).rejects.toThrow('The run was stopped');
+        await waiting.promise;
+        stop.abort();
+        await opened;
+        turn.resolve();
+        await until('its turn to be over', () => over);
+        expect(asked).toEqual([]);
+    });
+
+    it('Stop while the CLI is looked up: it is not started once it is found', async () => {
+        const looking = gate(), found = gate(), stop = new AbortController(), made: string[] = [];
+        let over = false;
+        const g = setup({
+            run: async (_p, read) => { try { return await read({ signal: new AbortController().signal, gone: () => undefined }); } finally { over = true; } },
+            driver: async () => { looking.resolve(); await found.promise; return () => { made.push('made'); return { cliSessionId: null, start: () => { made.push('started'); }, prompt: () => undefined, kill: () => undefined, stop: async () => undefined }; }; },
+        });
+        const opened = expect(g.sessions.open('shop', 'a', stop.signal)).rejects.toThrow('The run was stopped');
+        await looking.promise;
+        stop.abort();
+        await opened;
+        found.resolve();
+        await until('its turn to be over', () => over);
+        expect(made).toEqual([]);
+    });
+
     it('an update of its CLI ends it, and is told when its process has left', async () => {
         const update = new AbortController(), gone: Promise<unknown>[] = [], providers: string[] = [];
         let left = false, over = false;

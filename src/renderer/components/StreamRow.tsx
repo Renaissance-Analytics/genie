@@ -170,10 +170,9 @@ export const StreamRow = memo(function StreamRow({ row, selected, live = false, 
             {row.minus !== null ? <span data-minus={row.minus} className="shrink-0 font-mono text-[11px] text-[var(--danger)]">−{row.minus}</span> : null}
 
             {/*
-             * What is MISSING from this row's data, said once and inline — `(kind not
-             * reported)`, `(arguments not reported)`. Not a dash and not a silent default,
-             * which is the difference between a row that is honest about a gap and one that
-             * invents a category the provider never claimed.
+             * What is MISSING from this row's data, said once and inline — `(arguments not
+             * reported)`. Not a dash and not a silent default. A missing KIND is not said: it
+             * tells a person nothing (Tynn #1296); its icon alone differs from `other`.
              */}
             {row.note ? (
                 <span data-note className="shrink-0 font-mono text-[11px] text-[var(--fg-4)]">

@@ -1,3 +1,4 @@
+import type { BrowserMachine } from '../core/browser-machines.js';
 import type { BrowserActivation, BrowserAnchor, BrowserEvent, BrowserFacts, BrowserRemote } from './browser-service.js';
 
 /**
@@ -19,9 +20,15 @@ export interface BrowserLinkPorts {
     facts(facts: BrowserFacts): void;
     door(up: boolean): void;
     /** `anchor`: the Genie window that asked, where the browser window opens (Tynn #739). */
-    open(url: string | null, activation: BrowserActivation, remote?: BrowserRemote, anchor?: BrowserAnchor): void;
+    open(url: string | null, activation: BrowserActivation, remote?: BrowserRemote, anchor?: BrowserAnchor, newWindow?: boolean): void;
+    /** The workstations connected now (Tynn #1078). */
+    machines?(connected: readonly BrowserMachine[]): void;
     /** Another workstation's door moved, or learned its CA. */
     remoteVia?(key: string, port: number, ca: string | null): void;
+    /** Another workstation did not open a site, and why (Tynn #1261). */
+    remoteRefused?(key: string, host: string, reason: string): void;
+    /** The person left another machine, or this device was `removed` there (Tynn #1078). */
+    remoteLeft?(key: string, removed: boolean): void;
     openSingle?(panelKey: string, url: string): void;
     closeSingle?(panelKey: string): void;
     /** A call into a page, from the `pages` tool. */
@@ -58,10 +65,14 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
         else if (event.kind === 'closeSingle') ports.closeSingle?.(event.panelKey);
         else if (event.kind === 'openSingle') { if (known) ports.openSingle?.(event.panelKey, event.url); else held.push(() => ports.openSingle?.(event.panelKey, event.url)); }
         else if (event.kind === 'pageCall') { if (client) ports.pageCall?.(event, client); }
+        else if (event.kind === 'machines') ports.machines?.(event.machines);
+        else if (event.kind === 'remoteRefused') ports.remoteRefused?.(event.key, event.host, event.reason);
+        else if (event.kind === 'remoteLeft') ports.remoteLeft?.(event.key, event.removed);
         else if (event.kind === 'remoteVia') ports.remoteVia?.(event.key, event.port, event.ca);
         else {
             const open = (): void => {
-                if (event.anchor) ports.open(event.url, event.activation, event.remote, event.anchor);
+                if (event.newWindow) ports.open(event.url, event.activation, event.remote, event.anchor, true);
+                else if (event.anchor) ports.open(event.url, event.activation, event.remote, event.anchor);
                 else if (event.remote) ports.open(event.url, event.activation, event.remote);
                 else ports.open(event.url, event.activation);
             };
@@ -81,9 +92,11 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
             if (found === null) { await ports.sleep(RETRY_MS); continue; }
             client = found;
             found.onBrowserEvent(onEvent);
-            const answer = await found.browserCall('register', []) as { facts: BrowserFacts | null; doorUp: boolean };
+            const answer = await found.browserCall('register', []) as { facts: BrowserFacts | null; doorUp: boolean; machines?: readonly BrowserMachine[] };
             // Linked first: what a held open starts (a store asking for its cookies) needs the link.
             ports.linked?.(found);
+            // Before what waited for this browser is opened; an older host says none.
+            ports.machines?.(answer.machines ?? []);
             if (answer.facts !== null) onFacts(answer.facts);
             ports.door(answer.doorUp);
             firstLink();

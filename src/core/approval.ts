@@ -35,6 +35,8 @@ export interface ApprovalOption {
     tone: OptionTone;
     /** The page it opens: a surface on another machine than the host's opens it itself, and answers nothing (Tynn #1195). */
     link?: string | undefined;
+    /** It says that something was read, so it is pressed where that is: on its page, never on a short card (Tynn #1255). */
+    readFirst?: boolean | undefined;
 }
 
 export interface Approval {

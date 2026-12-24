@@ -3,6 +3,7 @@ import type { VisualContentField } from '../core/question-visual-parts.js';
 import type { NativeTerminalPort } from './local-terminal-native.js';
 import { startWhyOf, type StartWhy } from '../core/start-why.js';
 import { isLocalTerminalMethod, decodeTerminalNativeArguments } from '../core/local-terminals.js';
+import type { ClaudeConfigRepair } from '../core/claude-config-repair.js';
 import type { Headroom } from '../core/headroom.js';
 import { isAcpProvider } from '../core/engine.js';
 import { homedir } from 'node:os';
@@ -14,6 +15,7 @@ import type { AgentPermissions, AgentRecord } from '../core/identity.js';
 import { cancelIntent, type CancelIntent, type CancelOutcome } from '../core/session.js';
 import type { Diagnosis, FolderKind } from '../core/workspace-model.js';
 import { councilsOwnAnswers, isCouncilsMethod } from './council-page.js';
+import { acceptedWider, type WiderSettings } from '../core/shared-agent-settings.js';
 import { LOCAL_EVENTS, RESTRICTED_CALL_CONTEXT, TYPING_EVENT, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { TYPING_MAX_CHARS, type TypingEvent } from '../core/typing-mirror.js';
 import type { AgentDetail, GenieSnapshot, UpdateState } from '../renderer/bridge.js';
@@ -38,6 +40,8 @@ import { invokeLocalDrafts, type LocalDraftsStore } from './local-drafts-api.js'
 import { isLocalArtboardMethod } from '../core/local-artboard.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
+import { olderAsk, type OlderAsk, type OlderReply } from '../core/older-chat.js';
+import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
 import { invokeLocalArtboard, type LocalArtboardPort } from './local-artboard-api.js';
 import { isMarketplaceMethod, type MarketplaceApi } from '../core/marketplace.js';
 import { isGappMethod, type GAppsApi } from '../core/gapps.js';
@@ -228,7 +232,7 @@ export interface HostApiDeps {
         createTynnProject?(input: unknown): Promise<unknown>;
         /** "It came with agents" (Add workspace parity item 6); optional, refused where absent. */
         importedAgents?(workspaceId: string): Promise<unknown>;
-        adoptAgent?(workspaceId: string, name: string): Promise<unknown>;
+        adoptAgent?(workspaceId: string, name: string, accepted?: WiderSettings): Promise<unknown>;
         previewAddFromTynn?(projectId: string, parent: string): Promise<unknown>;
         locateRepo?(workspaceId: string, slug: string, path: string): Promise<unknown>;
         /** "Locate folder" (host split P7): where the workspace's folder is now; only its record's path changes. */
@@ -301,6 +305,8 @@ export interface HostApiDeps {
          * reason the log records (Tynn #1085); absent = the person's own Restart (`restart`, or `fresh`).
          */
         restart(agentId: string, kind: 'graceful' | 'fresh', why?: StartWhy): Promise<{ ok: true; kind: 'graceful' | 'fresh'; discarded?: string | null } | StartRefused>;
+        /** Claude Code's damaged .claude.json (Tynn #1226): the plan, or, with that plan's `agreed`, the repair. */
+        repairClaudeConfig(agentId: string, agreed: string | null): Promise<ClaudeConfigRepair>;
         previewDelete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
         /** `handoff`: ask a running agent for a handoff first (bounded wait); see agent-ops-host `deleteAgent`. */
         delete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], handoff: boolean): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
@@ -322,6 +328,8 @@ export interface HostApiDeps {
         setIssueWatch(agentId: string, setting: unknown): Promise<unknown>;
         setPermissions(agentId: string, permissions: AgentPermissions): Promise<unknown>;
         setModel(agentId: string, model: string | null): Promise<unknown>;
+        /** A new Tynn key for an agent whose key here no longer works (Tynn #1289): the person's click; `revokeUnused`: on the button that says it revokes the unused one first. Absent = this host makes none. */
+        renewTynnKey?(agentId: string, revokeUnused: boolean): Promise<RenewTynnKeyAnswer>;
         /** The provider's models for the agent's picker; `refresh` asks the provider again. */
         models(agentId: string, refresh: boolean): Promise<unknown>;
         diagnose(agentId: string): Promise<{ ok: true; diagnosis: Diagnosis } | { ok: false; reason: string }>;
@@ -329,6 +337,8 @@ export interface HostApiDeps {
         toolOutput?(agentId: string, toolCallId: string): Promise<ToolOutputReply>;
         /** One image a thread kept (Tynn #642), for a sent message's pill. */
         attachment?(agentId: string, attachmentId: string): Promise<AttachmentReply>;
+        /** A page of messages from before the ledger, from the host's store, bounded (Tynn #1252). Absent = the ledger only. */
+        olderMessages?(agentId: string, ask: OlderAsk): Promise<OlderReply>;
     };
     /** Every agent's activity feed (the Dashboard's lanes, beta.33 item 10): one workspace's, and each as it changes. */
     activity?: {
@@ -560,6 +570,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 if (typeof args[0] !== 'string' || (args[1] !== 'graceful' && args[1] !== 'fresh')) return { ok: false, reason: 'a restart names an agent and a kind: graceful or fresh' };
                 // A reason only when the caller gave one: the person's own Restart passes two arguments, as it always did.
                 return args[2] === undefined ? deps.agentOps.restart(args[0], args[1]) : deps.agentOps.restart(args[0], args[1], startWhyOf(args[2]));
+            case 'agents.repairClaudeConfig':
+                if (typeof args[0] !== 'string' || (args[1] !== null && typeof args[1] !== 'string')) return { ok: false, reason: 'a repair names an agent, and what was agreed to' };
+                return deps.agentOps.repairClaudeConfig(args[0], args[1]);
             case 'agents.previewDelete':
                 if (typeof args[0] !== 'string' || (args[1] !== 'unmount' && args[1] !== 'delete')) return { ok: false, reason: 'a delete names an agent and an outcome: unmount or delete' };
                 return deps.agentOps.previewDelete(args[0], args[1], Array.isArray(args[2]) ? args[2].map(String) : []);
@@ -609,6 +622,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 if (typeof args[0] !== 'string' || (args[1] !== null && typeof args[1] !== 'string')) return { ok: false, reason: 'a model is a name, or null for the provider default' };
                 // Only explicit null clears it. The operation keeps its existing empty-name refusal.
                 return deps.agentOps.setModel(args[0], args[1]);
+            case 'agents.renewTynnKey':
+                if (typeof args[0] !== 'string') return { ok: false, reason: 'unknown agent' };
+                return deps.agentOps.renewTynnKey ? deps.agentOps.renewTynnKey(args[0], args[1] === true) : { ok: false, reason: 'this host makes no Tynn keys' };
             case 'agents.models':
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'unknown agent' };
                 // Only an explicit `true` asks the provider again: a refresh starts its CLI.
@@ -622,6 +638,11 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'agents.attachment':
                 if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || args[1] === '') return { ok: false, reason: 'attachment names an agent and an image' };
                 return deps.agentOps.attachment ? deps.agentOps.attachment(args[0], args[1]) : { ok: false, reason: 'this host keeps no images' };
+            case 'agents.olderMessages': {
+                const ask = olderAsk(args[1]);
+                if (typeof args[0] !== 'string' || ask === null) return { ok: false, reason: 'olderMessages names an agent and where to read before' };
+                return deps.agentOps.olderMessages ? deps.agentOps.olderMessages(args[0], ask) : { ok: false, reason: 'this host cannot read earlier messages' };
+            }
             /*
              * WHAT A COMPOSER HOLDS NOW (Tynn #730): relayed, never kept, to every window on this machine and every remote one
              * (RemoteHost filters a guest to its workspace). Whoever typed is the CALLER, as RemoteHost admitted it: this
@@ -695,7 +716,11 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'workspaces.adoptAgent':
                 if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || args[1] === '') return { ok: false, reason: 'name a workspace and an agent' };
                 if (!deps.workspaceOps.adoptAgent) throw new Error('this host cannot adopt agents');
-                return deps.workspaceOps.adoptAgent(args[0], args[1]);
+                {
+                    // The shared settings the person took with it (Tynn #1274). Anything else is no accept.
+                    const accepted = acceptedWider(args[2]);
+                    return accepted ? deps.workspaceOps.adoptAgent(args[0], args[1], accepted) : deps.workspaceOps.adoptAgent(args[0], args[1]);
+                }
             case 'workspaces.tynnProjects':
                 if (!deps.workspaceOps.tynnProjects) throw new Error('this host cannot list Tynn projects');
                 return deps.workspaceOps.tynnProjects();
@@ -827,7 +852,10 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'deviceLink.openRelay':
             case 'deviceLink.send':
             case 'deviceLink.close':
+            case 'deviceLink.leave':
             case 'deviceLink.openBrowser':
+            case 'deviceLink.browserSites':
+            case 'deviceLink.agentMail':
                 if (!deps.deviceLinkProtocol || !context) return { ok: false, reason: 'this Genie connects to no other machines' };
                 return deps.deviceLinkProtocol.call(context.connectionId, method.slice('deviceLink.'.length), args);
             // WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b; host-legacy-adopt.ts). `local` keeps every other machine out (RemoteHost's);

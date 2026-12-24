@@ -17,6 +17,7 @@ import { Store, type RecordChange, type RecordPatch, type WorkspaceRecord } from
  * host applies them to the files as they are then, so a stale copy here cannot clobber another writer's change.
  */
 export type RegistryStore = Pick<Store, 'readWorkspaces' | 'readAgents' | 'readRunningAtQuit' | 'readInterruptedAtQuit' | 'beginRestore' | 'restoreStarted' | 'changeWorkspaces' | 'changeAgents' | 'writeRunningAtQuit' | 'writeInterruptedAtQuit' | 'dropped'>;
+import { WIDER_KEYS, isWider, splitShared, type WiderKey, type WiderSettings } from '../core/shared-agent-settings.js';
 import { withMcpSeen, withWorkspaceMcpServer } from '../core/agent-mcp.js';
 import { isOsAgent, OS_WORKSPACE, withOsAgentPolicy } from '../core/os-agent.js';
 import { folderName } from '../core/workspace-name.js';
@@ -454,6 +455,11 @@ export class Registry {
         return () => this.#recordListeners.delete(listener);
     }
 
+    /** Something this agent's detail says changed, though no setting did (its Tynn key, Tynn #1289): its page reads it again. */
+    touchAgent(agentId: AgentId): void {
+        this.#changed(agentId);
+    }
+
     /** Call when live session state changed. The registry does not watch anything itself. */
     touch(): void {
         this.#emit();
@@ -784,7 +790,7 @@ export class Registry {
     }
 
     async setPermissions(agentId: AgentId, permissions: AgentPermissions): Promise<AgentRecord | null> {
-        return this.#update(agentId, (a) => ({ ...a, permissions }), ['permissions']);
+        return this.#update(agentId, (a) => ({ ...ownNow(a, 'permissions'), permissions }), ['permissions']);
     }
 
     /** The model the agent's provider starts with; `null` clears it — back to the provider's default. Read when its session starts. */
@@ -798,7 +804,7 @@ export class Registry {
     /** The agent's own half of who may message it (§6.4). */
     /** Autonomous or asked (Tynn #801); kept on the record like every other setting of the agent. */
     async setAutoApprove(agentId: AgentId, autoApprove: boolean): Promise<AgentRecord | null> {
-        return this.#update(agentId, (a) => ({ ...a, autoApprove }), ['autoApprove']);
+        return this.#update(agentId, (a) => ({ ...ownNow(a, 'autoApprove'), autoApprove }), ['autoApprove']);
     }
 
     /** May manage the workspace's tabs (beta.35 item 36): the `workspaceTabs` tool appears in its next tools/list. */
@@ -841,16 +847,22 @@ export class Registry {
     /**
      * A MOUNTED AGENT TAKES TYNN'S SETTINGS (Tynn #1016), as ONE per-record change (#1007): written setter by setter, each
      * half-applied state was sent to Tynn by the settings sync. Only what is given, and every given field is SET: it lands
-     * even when this copy is behind the files and already shows that value, as each setter's does.
+     * even when this copy is behind the files and already shows that value, as each setter's does. `kept`: what Tynn holds that
+     * would let it do more here, not applied and noted on the record (Tynn #1274).
      */
-    async applyMountedSettings(agentId: AgentId, settings: { readonly permissions?: AgentPermissions; readonly mode?: AgentRecord['mode']; readonly autoApprove?: boolean; readonly accessScope?: AgentRecord['accessScope']; readonly model?: string }): Promise<AgentRecord | null> {
+    async applyMountedSettings(agentId: AgentId, settings: { readonly permissions?: AgentPermissions; readonly mode?: AgentRecord['mode']; readonly autoApprove?: boolean; readonly accessScope?: AgentRecord['accessScope']; readonly model?: string }, kept: WiderSettings = {}): Promise<AgentRecord | null> {
         const given = (['permissions', 'mode', 'autoApprove', 'accessScope', 'model'] as const).filter((key) => settings[key] !== undefined);
-        if (given.length === 0) return this.find(agentId);
-        return this.#update(agentId, (a) => ({ ...a, ...Object.fromEntries(given.map((key) => [key, settings[key]])) }), given);
+        if (given.length === 0 && !isWider(kept)) return this.find(agentId);
+        return this.#update(agentId, ({ sharedKept: _before, ...a }) => {
+            const next = { ...a, ...Object.fromEntries(given.map((key) => [key, settings[key]])) };
+            // Against the record as it is NOW: one the agent has by now is not kept aside.
+            const { wider } = splitShared(kept, next);
+            return isWider(wider) ? { ...next, sharedKept: WIDER_KEYS.filter((key) => wider[key] !== undefined) } : next;
+        }, given);
     }
 
     async setAccessScope(agentId: AgentId, accessScope: AgentRecord['accessScope']): Promise<AgentRecord | null> {
-        return this.#update(agentId, (a) => ({ ...a, accessScope }), ['accessScope']);
+        return this.#update(agentId, (a) => ({ ...ownNow(a, 'accessScope'), accessScope }), ['accessScope']);
     }
 
     /**
@@ -987,6 +999,13 @@ export class Registry {
         this.#emit();
         for (const listener of this.#recordListeners) listener(agentId);
     }
+}
+
+/** The person set this one here: it is no longer kept aside from Tynn's (Tynn #1274). */
+function ownNow(agent: AgentRecord, key: WiderKey): AgentRecord {
+    const { sharedKept, ...rest } = agent;
+    const left = sharedKept?.filter((k) => k !== key) ?? [];
+    return left.length > 0 ? { ...rest, sharedKept: left } : rest;
 }
 
 /**

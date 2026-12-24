@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EMPTY_WORKBENCH, activeText, dirtyPaths, workbench, type Workbench, type WorkbenchAction } from '../../core/editor-workbench.js';
 import { editorFor } from '../../core/plugin-editors.js';
 import { usePluginEditors } from '../plugin-editors-context.js';
+import { OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { PluginEditorBody } from './PluginEditorBody.js';
 import { useTheme } from '@particle-academy/react-fancy';
 import { readPanelPrefs, writePanelPrefs, type PanelPrefs, type PrefsStorage } from '../../core/files-panel-prefs.js';
@@ -97,6 +98,8 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         return openOrError(() => files.open(workspace.id, path), path);
     }, [files, workspace.id]);
     const [state, setState] = useState<FilesPanelState | null>(null);
+    // One that may only look reads the files (Tynn #1265): what was typed stays in its tab, unsaved, until it may act again.
+    const looking = useOnlyLook() !== null;
     // Git's state of each changed file, for the tree's colours (Genie 1 FileTree) — re-read with the tree, on the host's push.
     const [git, setGit] = useState<Readonly<Record<string, 'modified' | 'added' | 'deleted' | 'untracked'>>>({});
     const [gitProblem, setGitProblem] = useState<string | null>(null);
@@ -139,11 +142,11 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     useEffect(() => {
         const adds = pauseRequests(state?.activity ?? [], dirty, paused);
         const lifted = resumed(paused, dirty);
-        if (adds.length === 0 && lifted.length === 0) return;
+        if (looking || (adds.length === 0 && lifted.length === 0)) return;
         for (const p of adds) onPause?.(p.agent, p.path);
         for (const p of lifted) onResume?.(p.agent, p.path);
         setPaused([...paused.filter((p) => !lifted.includes(p)), ...adds]);
-    }, [state, dirtyKey, paused, onPause, onResume]);
+    }, [state, dirtyKey, paused, onPause, onResume, looking]);
 
     // Read a text tab (never a plugin tab: its editor reads the bytes itself). A dirty tab's read is kept out by the workbench.
     // One read per path at a time: a click and a disk change landing together read once.
@@ -322,7 +325,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
             }
         }, (error: unknown) => setSaveError(error instanceof Error ? error.message : String(error)));
     };
-    const edit: FilesEdit | undefined = open?.ok
+    const edit: FilesEdit | undefined = open?.ok && !looking
         ? {
               dirty: bench.buffers[open.path] !== undefined,
               // A conflict belongs to the file it was met on: another tab in front does not show it.
@@ -348,7 +351,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
      * trash). The tree is listed again, a new file opens, and open tabs follow a rename or close with a delete. A refusal
      * stays in the dialog so it can be fixed.
      */
-    const ops = files.create && files.rename && files.duplicate && files.trash ? { create: files.create, rename: files.rename, duplicate: files.duplicate, trash: files.trash } : null;
+    const ops = !looking && files.create && files.rename && files.duplicate && files.trash ? { create: files.create, rename: files.rename, duplicate: files.duplicate, trash: files.trash } : null;
     const [fileOp, setFileOp] = useState<{ dialog: FileOpDialog; error: string | null; busy: boolean } | null>(null);
     // Where an operation landed is shown: its folders open (a new folder itself too), and the tree listed again.
     const landed = (path: string, expand: boolean) => {
@@ -425,7 +428,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         return [{
             path: t,
             pluginName: p.editor.pluginName,
-            dirty: p.dirty,
+            dirty: p.dirty && !looking,
             onSave: () => { void pluginSaves.current.get(t)?.(); },
             node: <PluginEditorBody key={`${t}:${p.rev}`} pluginId={p.editor.pluginId} fancyExport={p.editor.fancyEditor.export} workspaceId={workspace.id} path={t} files={files} onDirtyChange={(d) => act({ kind: 'plugin-dirty', path: t, dirty: d })} registerSave={(fn) => { pluginSaves.current.set(t, fn); }} />,
         }];
@@ -435,9 +438,10 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     return (
         <>
             {gitProblemRow}
+            {looking ? <OnlyLookLine className="shrink-0 px-3 py-1.5" /> : null}
             {panel}
             {discard ? <DiscardModal paths={discard.paths} onCancel={() => setDiscard(null)} onDiscard={() => { const then = discard.then; setDiscard(null); then(); }} /> : null}
-            {fileOp && fileOp.dialog.action !== 'duplicate' ? <FileOpModal key={`${fileOp.dialog.action}:${fileOp.dialog.node.path}`} dialog={fileOp.dialog} error={fileOp.error} busy={fileOp.busy} onConfirm={(name) => runFileOp(fileOp.dialog, name)} onCancel={() => setFileOp(null)} /> : null}
+            {fileOp && !looking && fileOp.dialog.action !== 'duplicate' ? <FileOpModal key={`${fileOp.dialog.action}:${fileOp.dialog.node.path}`} dialog={fileOp.dialog} error={fileOp.error} busy={fileOp.busy} onConfirm={(name) => runFileOp(fileOp.dialog, name)} onCancel={() => setFileOp(null)} /> : null}
         </>
     );
 }

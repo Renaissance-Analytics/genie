@@ -117,8 +117,14 @@ describe('built-in tabs are icons with a tooltip; yours keep their names', () =>
         }
     });
 
-    it('the built-ins are the strip\'s fixed tabs: Dashboard, Files, ArtBoard, Tynn, GitHub, Storage, Settings', () => {
-        expect(Object.keys(BUILT_IN_TAB).sort()).toEqual(['artboard', 'files', 'github', 'home', 'settings', 'storage', 'tynn']);
+    it('the built-ins are the strip\'s fixed tabs: Dashboard, Files, ArtBoard, Tynn, GitHub, Storage, Compliance, Settings', () => {
+        expect(Object.keys(BUILT_IN_TAB).sort()).toEqual(['artboard', 'compliance', 'files', 'github', 'home', 'settings', 'storage', 'tynn']);
+    });
+
+    it('no two are the same drawing: the strip shows nothing else', () => {
+        const icons = Object.values(BUILT_IN_TAB).flatMap(({ icon }) => icon ?? []);
+        expect(icons).toContain('scale');
+        expect(new Set(icons).size).toBe(icons.length);
     });
 
     it('their icons are registered (an unregistered name renders an empty span)', () => {

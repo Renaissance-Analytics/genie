@@ -207,3 +207,5 @@ body.only .win,body.only .desk{border-radius:0;border:0;box-shadow:none}
   .poof{display:none}
   .now .st,.sl.now i{border-color:var(--accent)}
 }
+/* Thin and dark, whatever scrolls: Windows draws a wide white bar otherwise (Tynn #1232). */
+*{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}

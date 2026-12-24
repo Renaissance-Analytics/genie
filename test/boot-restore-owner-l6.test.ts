@@ -31,7 +31,7 @@ describe('who restores the agents at boot', () => {
 
     it('genie-host restores through restoreAfterRelaunch when it is the one, once it serves; main.ts only when it is', () => {
         const host = readFileSync('src/main/genie-host.ts', 'utf8');
-        expect(host).toMatch(/if \(restoresAtBoot\('host', process\.env\)\) \{[\s\S]{0,200}void restoreAfterRelaunch\(\{/);
+        expect(host).toMatch(/if \(restoresAtBoot\('host', process\.env\)\) \{[\s\S]{0,400}void restoreAfterRelaunch\(\{/);
         expect(host.indexOf("restoresAtBoot('host', process.env)")).toBeGreaterThan(host.indexOf('say(`serving ${endpoint}'));
         const main = readFileSync('src/main/main.ts', 'utf8');
         expect(main).toMatch(/if \(restoresAtBoot\('window', process\.env\)\) void restoreAfterRelaunch\(\{/);

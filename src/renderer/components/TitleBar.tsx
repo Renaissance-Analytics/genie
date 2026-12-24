@@ -14,6 +14,7 @@ import { WorkspaceSwatch, wsStyle } from '../workspace-colors.js';
 import type { DndHeaderView } from '../../core/dnd-header.js';
 import { FlowPills, type FlowPillsProps } from './FlowPills.js';
 import { RateLimitPills, type RateLimitPillsProps } from './Dashboard.js';
+import { AgentMailButton, type AskAgentMail } from './AgentMailButton.js';
 import { HostUpdateMenu, type HostUpdateControl } from './HostUpdatePrompt.js';
 import type { OutsideExchange } from '../../core/outside-comms.js';
 
@@ -138,6 +139,8 @@ export interface TitleBarProps {
         /** Read Tynn's list again — every time the menu opens (M0 finding 1) — and where that read stands. */
         onRefresh?: (() => void) | undefined;
         refresh?: ConnectProgress | undefined;
+        /** Ask again without a word, while a share link's machine is on the list (Tynn #1299). */
+        onRecheck?: (() => void) | undefined;
         /** The host and PIN form, your machines and the ones remembered, in a dialog of their own (Tynn #640). */
         onOpenOther?: (() => void) | undefined;
     } | undefined;
@@ -155,12 +158,22 @@ export interface RemoteBadge {
     readonly lostTo?: string | null | undefined;
     /** The person at the host set this window to watch only (Tynn #732): said, and Take control is not offered. */
     readonly viewOnly?: boolean | undefined;
+    /** The link itself only reads (Tynn #1265). */
+    readonly readonly?: boolean | undefined;
     readonly onTakeControl?: (() => void) | undefined;
+    /** Which of this computer's agents may message the visited machine (Tynn #1268). Absent = no button. */
+    readonly agentMail?: AskAgentMail | undefined;
     /** End this window's link to the host (Tynn #640: it used to be on Settings → Remote access). Absent = no button. */
     readonly onDisconnect?: (() => void) | undefined;
     /** The host's menu (Tynn #1108): its version and Update host at any time. Given to the host's OWNER only; absent = no menu. */
     readonly update?: HostUpdateControl | undefined;
 }
+
+/**
+ * A menu opens under the mouse that pressed its button, where that button's own tooltip already is: while it is open the
+ * bubble is not drawn (Tynn #1305). The button itself stays as it is, so nothing is mounted again under the mouse.
+ */
+const tipBeside = (open: boolean): string => (open ? 'hidden' : '');
 
 export function TitleBar(props: TitleBarProps) {
     // A workspace window (Tynn #690) carries none of the workstation's controls, whatever it was handed.
@@ -298,7 +311,7 @@ export function TitleBar(props: TitleBarProps) {
                     </Tooltip>
                 )}
                 {scopedHome ? null : FEATURE_ICONS.map((f) => (
-                    <Tooltip key={f.label} content={f.label} placement="bottom">
+                    <Tooltip key={f.label} content={f.label} placement="bottom" className={tipBeside(f.route === 'genie://gapps' && storeOpen)}>
                         <Button variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-feature={f.label}
@@ -332,7 +345,7 @@ export function TitleBar(props: TitleBarProps) {
                     </Tooltip>
                 ) : null}
                 {inbox ? (
-                    <Tooltip content={inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox'} placement="bottom">
+                    <Tooltip content={inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox'} placement="bottom" className={tipBeside(inbox.open)}>
                         <Button variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-system-icon="AgentInbox"
@@ -373,7 +386,7 @@ export function TitleBar(props: TitleBarProps) {
                           * OS took the click and the host picker never opened.
                           */}
                         <Popover.Trigger>
-                            <Tooltip content={CONNECT_LABEL} placement="bottom">
+                            <Tooltip content={CONNECT_LABEL} placement="bottom" className={tipBeside(connectOpen)}>
                                 <Button variant="ghost" size="xs" labelClassName="contents"
                                     type="button"
                                     data-system-icon="Connect"
@@ -391,6 +404,7 @@ export function TitleBar(props: TitleBarProps) {
                                 onOpenWorkstation={connect.onOpenWorkstation}
                                 refresh={connect.refresh}
                                 onRefresh={connect.onRefresh}
+                                onRecheck={connect.onRecheck}
                                 onOpenLink={connect.onOpenLink ? () => { setConnectOpen(false); connect.onOpenLink?.(); } : undefined}
                                 onOpenSurface={() => { setConnectOpen(false); connect.onOpenOther?.(); }}
                             />
@@ -448,7 +462,7 @@ export function TitleBar(props: TitleBarProps) {
                             </Popover.Content>
                         </Popover>
                     ) : null}
-                    <span className="text-[var(--fg-3)]">{remote.viewOnly ? 'view only' : remote.locked ? 'locked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
+                    <span className="text-[var(--fg-3)]">{remote.readonly ? 'read only' : remote.viewOnly ? 'view only' : remote.locked ? 'locked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
                     {remote.onTakeControl && !remote.driving && !remote.locked && !remote.viewOnly ? (
                         <Button size="xs" type="button" data-action="take-control" onClick={remote.onTakeControl}
                             // no-drag: in the bar's drag region a click is the OS's.
@@ -456,6 +470,8 @@ export function TitleBar(props: TitleBarProps) {
                             {remote.driver ? `Take control from ${remote.driver}` : 'Take control'}
                         </Button>
                     ) : null}
+                    {remote.agentMail ? <AgentMailButton host={remote.host} ask={remote.agentMail}
+                        className="[-webkit-app-region:no-drag] rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20" /> : null}
                     {remote.onDisconnect ? (
                         <Button size="xs" type="button" data-action="disconnect-host" onClick={remote.onDisconnect}
                             className="[-webkit-app-region:no-drag] rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">

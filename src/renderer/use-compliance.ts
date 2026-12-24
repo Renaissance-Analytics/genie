@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { YesNo } from '../core/compliance/profile.js';
 import type { ComplianceBridge, RecordReply } from '../core/compliance-view.js';
 import type { ComplianceScope } from '../core/compliance/scope.js';
+import { useInSight } from './kept-tabs.js';
 
 /**
  * ONE WORKSPACE'S COMPLIANCE, FROM ITS HOST (Tynn #518). The page keeps no answer of its own: it asks the host, and after a
  * save it asks again, so what it shows is what the host has. It also asks when the window comes back into view: an agent or a
- * pull may have changed the answers meanwhile.
+ * pull may have changed the answers meanwhile. Kept while the person is elsewhere (kept-tabs.tsx) it asks nothing, and asks again when
+ * they are back.
  */
 export interface Answering {
     readonly question: { readonly id: string; readonly ask: string };
@@ -38,10 +40,15 @@ export interface Compliance {
     readonly record: (id: string) => Promise<RecordReply>;
 }
 
-const NOT_THERE = 'Compliance is not here yet. Update Genie on that machine.';
+export const NOT_THERE = 'Compliance is not here yet. Update Genie on that machine.';
 /** An older Genie's own words for a method it does not have (remote-protocol.ts), which name no way forward. */
-const saidOf = (reason: string): string => (/is not a bridge method/.test(reason) ? NOT_THERE : reason);
-const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+export const saidOf = (reason: string): string => (/is not a bridge method/.test(reason) ? NOT_THERE : reason);
+export const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** Whether the answers there are say this by now. */
+function isThere({ profile }: ComplianceScope, { question, answer }: Answering): boolean {
+    return profile.state !== 'not_known' && (profile.state === 'known' ? profile.answers.find((a) => a.question_id === question.id)?.answer ?? null : null) === answer;
+}
 
 export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId: string): Compliance {
     const [reading, setReading] = useState<ComplianceReading>(bridge ? { state: 'reading' } : { state: 'failed', reason: NOT_THERE });
@@ -55,8 +62,12 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         const mine = ++turn.current;
         if (!bridge) { setReading({ state: 'failed', reason: NOT_THERE }); return; }
         const got = await bridge.scope(workspaceId).catch((error: unknown) => ({ ok: false as const, reason: wordsOf(error) }));
-        if (turn.current === mine) setReading(got.ok ? { state: 'ready', scope: got.scope, you: got.you } : { state: 'failed', reason: saidOf(got.reason) });
+        if (turn.current !== mine) return;
+        // It may have been saved meanwhile, by a person on another machine or by a later write that took it along.
+        if (got.ok) setUnsaved((now) => (now?.held && isThere(got.scope, now) ? null : now));
+        setReading(got.ok ? { state: 'ready', scope: got.scope, you: got.you } : { state: 'failed', reason: saidOf(got.reason) });
     }, [bridge, workspaceId]);
+    const inSight = useInSight(() => { if (!busy.current) void read(); });
 
     useEffect(() => {
         setReading({ state: 'reading' });
@@ -64,7 +75,7 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         setSaving(null);
         busy.current = false;
         void read();
-        const again = () => { if (!busy.current) void read(); };
+        const again = () => { if (inSight.current && !busy.current) void read(); };
         window.addEventListener('focus', again);
         return () => { turn.current += 1; window.removeEventListener('focus', again); };
     }, [read]);

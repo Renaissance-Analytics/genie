@@ -1,5 +1,6 @@
 import { codexAccountReadInput, CODEX_ACCOUNT_READ_REPLY, parseClaudeAuthStatus, parseCodexAccountRead } from '../core/account-identity.js';
 import { type AccountIdentity, type AccountRecord } from '../core/accounts.js';
+import { claudePlanName, MAX_UNSURE } from '../core/plan-name.js';
 import { ACP_PROVIDERS, type AcpProvider } from '../core/engine.js';
 import { argvFor, locateProviderProgram, type ProviderHealthPorts } from './provider-health.js';
 
@@ -17,7 +18,10 @@ import { argvFor, locateProviderProgram, type ProviderHealthPorts } from './prov
 const CLAUDE_STATUS_TIMEOUT_MS = 30_000;
 const CODEX_APP_SERVER_TIMEOUT_MS = 30_000;
 
-export async function readAccountIdentity(account: Pick<AccountRecord, 'provider'>, ports: ProviderHealthPorts): Promise<AccountIdentity | null> {
+/** The plan's display name for that email, asked only when the CLI's own answer cannot tell (Tynn #1236). */
+export type PlanDisplay = (email: string) => Promise<string | null>;
+
+export async function readAccountIdentity(account: Pick<AccountRecord, 'provider'>, ports: ProviderHealthPorts, display?: PlanDisplay): Promise<AccountIdentity | null> {
     const program = locateProviderProgram(account.provider, ports);
     if (program === null || !program.exists) return null;
     try {
@@ -25,7 +29,9 @@ export async function readAccountIdentity(account: Pick<AccountRecord, 'provider
             const [binary, args] = argvFor('claude', program, ['auth', 'status'], ports);
             const answer = await ports.run(binary, args, { timeoutMs: CLAUDE_STATUS_TIMEOUT_MS });
             // Signed out exits non-zero and prints no account: that is an identity of "unknown", not a failure to read.
-            return parseClaudeAuthStatus(answer.streams?.stdout ?? answer.stdout);
+            const identity = parseClaudeAuthStatus(answer.streams?.stdout ?? answer.stdout);
+            if (identity.plan !== MAX_UNSURE || identity.email === null || !display) return identity;
+            return { ...identity, plan: claudePlanName({ subscriptionType: 'max', planDisplayName: await display(identity.email) }) };
         }
         const [binary, args] = argvFor('codex', program, ['app-server', '--listen', 'stdio://'], ports);
         const answer = await ports.run(binary, args, { timeoutMs: CODEX_APP_SERVER_TIMEOUT_MS, input: codexAccountReadInput(), endInputOnOutput: CODEX_ACCOUNT_READ_REPLY });
@@ -59,9 +65,10 @@ export class AccountIdentityReader {
     readonly #inFlight = new Map<AcpProvider, Promise<void>>();
 
     readonly #hooks: IdentityReadHooks | undefined;
+    readonly #display: PlanDisplay | undefined;
 
-    constructor(book: IdentityBook, ports: () => ProviderHealthPorts, log: (line: string) => void = () => {}, hooks?: IdentityReadHooks) {
-        this.#book = book; this.#ports = ports; this.#log = log; this.#hooks = hooks;
+    constructor(book: IdentityBook, ports: () => ProviderHealthPorts, log: (line: string) => void = () => {}, hooks?: IdentityReadHooks, display?: PlanDisplay) {
+        this.#book = book; this.#ports = ports; this.#log = log; this.#hooks = hooks; this.#display = display;
     }
 
     refreshProvider(provider: AcpProvider): Promise<void> {
@@ -88,7 +95,7 @@ export class AccountIdentityReader {
             // never takes its place. Its own identity is read in its own directory (claude-accounts-live.ts).
             const active = this.#book.activeFor(provider);
             if (active.configDir !== undefined) return;
-            const identity = await readAccountIdentity(active, this.#ports());
+            const identity = await readAccountIdentity(active, this.#ports(), this.#display);
             if (identity === null || identity.email === null) return;
             await this.#book.recordSignedIn(provider, identity);
         } catch (error) {

@@ -18,6 +18,8 @@ export interface TynnWorkstationRow {
     readonly mine?: boolean | undefined;
     /** Connected to its relay now (genie#1278 presence); `null`/absent = not known. */
     readonly online?: boolean | null | undefined;
+    /** Reached by a share link: a pass for one visit, listed while it lasts and never remembered (Tynn #1299). */
+    readonly sessionOnly?: boolean | undefined;
 }
 
 export type TynnWorkstationList = { readonly ok: true; readonly workstations: readonly TynnWorkstationRow[] } | { readonly ok: false; readonly reason: string };
@@ -38,8 +40,14 @@ export interface TynnNetworkBridge {
      * workstation's door, for the channel this window owns. `view`: the window's title and place, where the browser opens.
      */
     openBrowser?(channel: string, address: string | null, hosts: readonly string[], view: import('./device-channels.js').BrowserView): Promise<{ ok: true } | { ok: false; error: string }>;
+    /** The sites of the machine a channel reaches, for that browser's workstation picker (Tynn #1078). */
+    browserSites?(channel: string, hosts: readonly string[], notice: string | null): void;
+    /** Agent mail with the machine a channel visits (Tynn #1268): who of this computer's agents may write there. */
+    agentMail?(channel: string, change?: unknown): Promise<import('../core/guest-mail.js').VisitMail | null>;
     /** A pasted share link (genie#1278 C1): main classifies it and acts (core/connect-link.ts). */
-    openLink?(text: string): Promise<{ ok: boolean; note: string }>;
+    openLink?(text: string): Promise<import('../core/connect-link.js').ConnectLinkOutcome>;
+    /** Another machine's window is there, whatever opened it: a pasted link, or an invite accepted in the browser (Tynn #1305). */
+    onWindowOpened?(listener: () => void): () => void;
     send(channel: string, text: string): void;
     close(channel: string): void;
     onMessage(listener: (channel: string, text: string) => void): () => void;

@@ -53,6 +53,15 @@ export const PHP_RECIPES: readonly PhpRecipe[] = [
 
 /** What a version is: `8`, `8.3` or `8.3.35` — Genie 1's `cleanEngineVersion` (sites-config.ts), the same shape. */
 export const PHP_VERSION = /^\d+(?:\.\d+){0,2}$/;
+/**
+ * A site's PIN: a version, which follows its line's patches ({@link pickPinned}), or `=8.4.28`: that patch and no other (Tynn
+ * #1237). Only the person, or an agent whose change the person approved, writes the second; Genie keeps that patch for the site.
+ */
+export const PHP_PIN = /^(?:\d+(?:\.\d+){0,2}|=\d+\.\d+\.\d+)$/;
+export const exactPin = (version: string): string => `=${version}`;
+export const isExactPin = (pin: string): boolean => pin.startsWith('=');
+/** A pin as the person reads it: `8.4.28`, `exactly 8.4.28`. */
+export const pinWords = (pin: string): string => (isExactPin(pin) ? `exactly ${pin.slice(1)}` : pin);
 /** An installed version's directory name: always the full `major.minor.patch`. */
 const FULL_VERSION = /^\d+\.\d+\.\d+$/;
 
@@ -211,9 +220,10 @@ export function satisfiesPin(version: string, pin: string): boolean {
  * The managed install a pin runs on — the newest that satisfies it — or `null`. A pin to a PATCH (`8.4.27`) keeps its LINE
  * (Tynn #1066: "every installed or pinned PHP is kept on the newest patch of its major.minor"): it runs the newest
  * installed patch of 8.4 at or above 8.4.27 — so a security patch Genie installs reaches it — and never a patch below it
- * or another line.
+ * or another line. `=8.4.27` runs 8.4.27 alone.
  */
 export function pickPinned(managed: readonly ManagedPhp[], pin: string): ManagedPhp | null {
+    if (isExactPin(pin)) return managed.find((m) => exactPin(m.version) === pin) ?? null;
     const sorted = [...managed].sort((a, b) => compareVersionsDesc(a.version, b.version));
     if (FULL_VERSION.test(pin)) {
         const line = pin.split('.').slice(0, 2).join('.');
@@ -232,9 +242,9 @@ export const PHP_VERSIONS_WHERE = 'Toolchain → PHP versions';
 export function missingPinReason(pin: string, managed: readonly ManagedPhp[], platform: PhpPlatform): string {
     const choices = managed.map((m) => m.version);
     if (platform === 'darwin' && choices.length === 0) {
-        return `this site is pinned to PHP ${pin}, and Genie does not install PHP versions on macOS yet — on this machine it serves the PHP on your PATH. Remove the pin to serve it with that PHP`;
+        return `this site is pinned to PHP ${pinWords(pin)}, and Genie does not install PHP versions on macOS yet — on this machine it serves the PHP on your PATH. Remove the pin to serve it with that PHP`;
     }
-    return `this site is pinned to PHP ${pin}, which Genie does not manage on this machine. ${choices.length > 0 ? `Install it in ${PHP_VERSIONS_WHERE}, or pin the site to one Genie manages: ${choices.join(', ')}` : `Install it in ${PHP_VERSIONS_WHERE}, then start the site again`}`;
+    return `this site is pinned to PHP ${pinWords(pin)}, which Genie does not manage on this machine. ${choices.length > 0 ? `Install it in ${PHP_VERSIONS_WHERE}, or pin the site to one Genie manages: ${choices.join(', ')}` : `Install it in ${PHP_VERSIONS_WHERE}, then start the site again`}`;
 }
 
 /** A command-line word for the pty's parser (`"…"` when it has a space; fancy-term-host `parseCommandLine`). */
@@ -418,9 +428,14 @@ export function phpCaSettings(existingIni: string | null, bundle: string | null,
     return { ...(cainfo !== undefined ? { cainfo } : {}), ...(cafile !== undefined ? { cafile } : {}) };
 }
 
-/** The opcache file cache's directory for a managed version — it must exist before php-cgi starts. */
+/**
+ * The opcache file cache's directory for a managed version — it must exist before php-cgi starts. BESIDE THE VERSIONS, not in
+ * the version's own folder (Tynn #1245): `php-versions/8.4.29` keeps its files in `php-cache/8.4.29`,
+ * so Genie can clear it (main/php-cache.ts) and a version's folder holds the PHP and nothing else.
+ */
 export function phpCacheDir(versionDir: string): string {
-    return `${versionDir}\\opcache`;
+    const at = versionDir.replace(/[\\/]+$/, '').split(/[\\/]/);
+    return [...at.slice(0, -2), 'php-cache', at[at.length - 1]].join('\\');
 }
 
 /** php.net's gzipped source tarball: `php-8.4.27.tar.gz`. */

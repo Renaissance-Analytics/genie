@@ -192,6 +192,21 @@ describe('Sign out and remove: prism-acp logout(), then the folder (its shared-h
         expect(w.calls).toEqual([`logout ${OWN.configDir}`, `remove ${OWN.configDir}`, `forget ${OWN.id}`, 'changed']);
         expect(w.notices.at(-1)).toMatch(/signed out and removed/);
     });
+    it('while its folder goes, nothing starts in it and it is not signed in, switched to or removed again (Tynn #1240)', async () => {
+        let gone: () => void = () => {};
+        const w = world({ describe: async () => ({ signedIn: false }), removeDir: () => new Promise((done) => { gone = () => { done({ ok: true }); }; }) });
+        const removal = w.s.signOut(OWN.id);
+        await vi.waitFor(() => expect(w.s.busy(OWN.configDir!)).toBe(true));
+        const refused = { ok: false, reason: expect.stringMatching(/is being removed/) };
+        expect(await w.s.signIn(OWN.id, ctx)).toEqual(refused);
+        expect(await w.s.switchTo(OWN.id, ctx)).toEqual(refused);
+        expect(await w.s.signOut(OWN.id)).toEqual(refused);
+        expect(w.calls.filter((call) => call.startsWith('forget'))).toEqual([]);
+        gone();
+        expect(await removal).toEqual({ ok: true });
+        expect(w.calls.filter((call) => call.startsWith('forget'))).toEqual([`forget ${OWN.id}`]);
+        expect(w.s.busy(OWN.configDir!)).toBe(false);
+    });
     it('still signed in after logout: kept, and said', async () => {
         const w = world({ describe: async () => ({ signedIn: true }) });
         await w.s.signOut(OWN.id);

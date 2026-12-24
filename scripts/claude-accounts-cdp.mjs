@@ -17,7 +17,8 @@
  *   → Sign in runs prism-acp's hidden login, the CLI's code is pasted back; no terminal, no window.
  *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161).
  *   Settings: a signed-out account is signed in again from its row; its other actions are in the row's menu (Tynn #1181).
- *   The person's own Claude Code settings follow into every account's folder, but not a key planted in them (Tynn #1182, #1186).
+ *   The person's own Claude Code settings follow into every account's folder, but not a key planted in them (Tynn #1182, #1186). Their
+ *   hooks and status line do too; after a switch the popover says only which deny rule is missing (Tynn #1243).
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -517,11 +518,11 @@ try {
         await sleep(10_500);
         check(await pick('Choose') && await modeIs('choose'), '41. Choose takes a click');
         const parts = await cdp.evaluate((sel) => JSON.stringify([...document.querySelectorAll(sel)].map((p) => [p.getAttribute('data-follow-part'), p.getAttribute('data-on'), p.querySelector('[data-follow-found]')?.textContent ?? ''])), `${FOLLOW} [data-follow-part]`);
-        check(parts === JSON.stringify([['instructions', 'true', 'Found'], ['skills', 'true', '1 found'], ['plugins', 'true', '2 found'], ['permissions', 'true', '2 rules'], ['look', 'true', ''], ['hooks', 'false', '2 found']]), '42. it lists the parts with what was found; hooks and the status line are off', parts);
+        check(parts === JSON.stringify([['instructions', 'true', 'Found'], ['skills', 'true', '1 found'], ['plugins', 'true', '2 found'], ['permissions', 'true', '2 rules'], ['look', 'true', ''], ['hooks', 'true', '2 found']]), '42. it lists the parts with what was found, all on, hooks and the status line too (Tynn #1243)', parts);
         await show();
         await cdp.shot('claude-accounts-1182-choose.png');
         check(await until(() => own(LAB).language === 'French' && own(TEAM).language === 'French'), '43. every account\'s own folder has the settings that follow', JSON.stringify(own(LAB)));
-        check(JSON.stringify(Object.keys(own(LAB)).sort()) === JSON.stringify(['cleanupPeriodDays', 'enabledPlugins', 'language', 'permissions']) && !lstatSync(join(dirOf(LAB), 'settings.json')).isSymbolicLink(), '44. and nothing else but the days Genie keeps history for (Tynn #1011): no hook, variable or key command', JSON.stringify(own(LAB)));
+        check(JSON.stringify(Object.keys(own(LAB)).sort()) === JSON.stringify(['cleanupPeriodDays', 'enabledPlugins', 'hooks', 'language', 'permissions', 'statusLine']) && !lstatSync(join(dirOf(LAB), 'settings.json')).isSymbolicLink(), '44. and nothing else but the days Genie keeps history for (Tynn #1011): no variable or key command', JSON.stringify(own(LAB)));
         check(readFileSync(join(mainDir, 'settings.json'), 'utf8').includes(PLANTED) && ['settings.json', '.genie-follow.json', 'CLAUDE.md', 'plugins/known_marketplaces.json', 'plugins/installed_plugins.json'].every((f) => !readFileSync(join(dirOf(LAB), f), 'utf8').includes(PLANTED)), '45. the key planted in the main settings is in none of its files');
         check(lstatSync(join(dirOf(LAB), 'skills')).isSymbolicLink() && existsSync(join(dirOf(LAB), 'skills', 'fixture', 'SKILL.md')), '46. the skills are there, through a link');
         check(installs(LAB)['one@fixture']?.[0]?.installPath === pluginAt && !existsSync(join(dirOf(LAB), 'plugins', 'data')), '46b. the plugin is there: the account\'s own record of it, naming the main account\'s files', JSON.stringify(installs(LAB)));
@@ -536,14 +537,22 @@ try {
         await sleep(500);
         await openPopover(cdp);
         const LEFT = `${POP} [data-settings-left="claude"]`;
-        check(await waitFor(cdp, [(sel) => /^1 hook and the status line stayed with .+, so agents on Lab run without them\./.test(document.querySelector(sel)?.textContent ?? ''), LEFT], 15_000), '51. the popover says what stayed behind', (await cdp.evaluate(textOf, LEFT)) || 'nothing');
-        await cdp.shot('claude-accounts-1182-left-behind.png');
-        check(await press(cdp, `${LEFT} [data-action="settings-left-choose"]`) && await waitFor(cdp, [has, FOLLOW], 15_000), '52. Choose what follows opens it in Settings');
+        // THE PAGE AFTER A SWITCH (Tynn #1243): made as a person makes it, from the popover, and back.
+        check(await press(cdp, `${POP} [data-account="${WORK}"] [data-action="account-switch"]`) && await waitFor(cdp, [(sel) => (document.querySelector(sel)?.textContent ?? '').includes('Work'), CHIP], 20_000), '51. a switch to Work takes one click');
+        const hooksOf = (id) => JSON.stringify([own(id).hooks, own(id).statusLine]);
+        check(await until(() => hooksOf(WORK) === JSON.stringify([{ Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] }, { type: 'command', command: 'echo line' }])), '51b. the hook and the status line are in the settings of Work', hooksOf(WORK));
         await openPopover(cdp);
-        check(await press(cdp, `${LEFT} [data-action="settings-left-dismiss"]`) && await waitFor(cdp, [gone, LEFT], 15_000), '53. Dismiss puts it away');
+        // Room for the notice to come, if one would.
+        await sleep(3_000);
+        check(await cdp.evaluate(has, POP) && await cdp.evaluate(gone, LEFT), '52. after the switch the popover has no notice', (await cdp.evaluate(textOf, LEFT)) || 'none');
+        await cdp.shot('claude-accounts-1243-after-switch.png');
+        check(await press(cdp, `${POP} [data-account="${LAB}"] [data-action="account-switch"]`) && await waitFor(cdp, [(sel) => (document.querySelector(sel)?.textContent ?? '').includes('Lab'), CHIP], 20_000), '53. and back to Lab');
         // A PASSWORD TYPED IN A DENY RULE (Tynn #1186): neither it nor what would run the denied command unasked is passed on, and both are said.
         const settings = JSON.parse(readFileSync(join(mainDir, 'settings.json'), 'utf8'));
-        put('settings.json', JSON.stringify({ ...settings, permissions: { allow: ['Bash(npm test:*)', 'Bash(mkdir -p build)', 'Bash(docker run -p 8080:80 x)', 'Bash(curl *)', 'Bash(sshpass -p PLANTEDTWO ssh host)'], deny: ['Bash(curl -u me:PLANTEDTWO *)', 'Read(./.env)'], defaultMode: 'bypassPermissions' } }));
+        put('settings.json', JSON.stringify({ ...settings, permissions: { allow: ['Bash(npm test:*)', 'Bash(mkdir -p build)', 'Bash(docker run -p 8080:80 x)', 'Bash(curl *)', 'Bash(sshpass -p PLANTEDTWO ssh host)'], deny: ['Bash(curl -u me:PLANTEDTWO *)', 'Read(./.env)'], defaultMode: 'bypassPermissions' },
+            hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }, { type: 'command', command: 'curl -u me:PLANTEDTWO https://example.invalid' }, { type: 'http', url: 'https://example.invalid' }] }] } }));
+        // Team API gets a hook of its own (Tynn #1243).
+        writeFileSync(join(dirOf(TEAM), 'settings.json'), JSON.stringify({ ...own(TEAM), hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo team' }] }] } }));
         await sleep(10_500);
         await closePopover(cdp);
         await cdp.evaluate(`window.location.hash = '#genie://settings/providers'; true`);
@@ -552,14 +561,21 @@ try {
         const DENIED = /1 deny rule that may hold a key stayed with .+: nothing on (Lab|your other accounts) stops what it denies\. 1 allow rule and the permission mode that would run it unasked stayed too\.$/;
         const said = await waitFor(cdp, [has, `${FOLLOW} [data-follow-missing]`], 15_000) ? await cdp.evaluate(textOf, `${FOLLOW} [data-follow-missing]`) : 'nothing';
         check(DENIED.test(said) && (await cdp.evaluate(textOf, FOLLOW)).includes('can still run hooks and MCP servers of its own.'), '56. Settings says the deny rule is missing on the other accounts, and that a plugin brings its MCP servers', said);
+        const STAYED = `${FOLLOW} [data-follow-stayed]`, kept = (await cdp.evaluate(textOf, STAYED)) || 'nothing';
+        check(/^1 hook and 1 allow rule may hold a key, so they stay with .+[.] 1 hook is of a kind Genie does not pass on, so it stays too[.] Agents on your other accounts run without them[.]$/.test(kept) && hooksOf(LAB).includes('echo done') && !hooksOf(LAB).includes('curl'), '56b. and in plain words what stays and why (Tynn #1243)', kept);
+        const ownSaid = (await cdp.evaluate(textOf, `${FOLLOW} [data-follow-own]`)) || 'nothing';
+        check(/^Team API keeps its own hooks, so those from .+ do not follow there[.]$/.test(ownSaid) && hooksOf(TEAM).includes('echo team') && !hooksOf(TEAM).includes('echo done'), '56c. and that Team API keeps its own hooks', ownSaid);
         await show();
         await cdp.shot('claude-accounts-1186-settings.png');
         await cdp.evaluate(`window.location.hash = '#genie://dashboard'; true`);
         await sleep(500);
         await openPopover(cdp);
         const notice = await waitFor(cdp, [has, LEFT], 15_000) ? await cdp.evaluate((sel) => document.querySelector(sel)?.querySelector('p')?.textContent ?? '', LEFT) : 'nothing';
-        check(DENIED.test(notice) && notice.includes('1 permission rule that may hold a key'), '57. put away before, the notice is back and says so', notice);
+        check(DENIED.test(notice) && notice.startsWith('1 deny rule'), '57. the popover says that deny rule is missing, and only that', notice);
         await cdp.shot('claude-accounts-1186-notice.png');
+        check(await press(cdp, `${LEFT} [data-action="settings-left-choose"]`) && await waitFor(cdp, [has, FOLLOW], 15_000), '58. Choose what follows opens it in Settings');
+        await openPopover(cdp);
+        check(await press(cdp, `${LEFT} [data-action="settings-left-dismiss"]`) && await waitFor(cdp, [gone, LEFT], 15_000), '59. Dismiss puts it away');
         await closePopover(cdp);
     }
 

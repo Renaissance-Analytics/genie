@@ -151,6 +151,9 @@ try {
     check('L1c', /Spent is out until .+ · Roomy has room\./.test(chipLine ?? '') && /Switch to Roomy/.test(chipLine ?? ''), 'the Accounts chip says the same, with Switch to Roomy', chipLine);
     check('L1d', /weekly limit/.test((await chatText()) ?? ''), 'the provider\'s own words are in the chat');
     check('L1e', !calls().some((c) => c.dir === roomyDir && !c.probe && c.args?.includes('--print')), 'Ask me: nothing switched by itself (no run on Roomy)');
+    // The sidebar's mark of the pause: there while atlas is held, gone once it runs on Roomy (L3h).
+    const pauseMark = () => page.evaluate(`Boolean(document.querySelector('[data-sound-cue="limited"]'))`);
+    check('L1f', Boolean(await maybe('the pause mark', pauseMark, 10_000)), 'the sidebar shows the pause while atlas is held');
     await shot('01-held-ask');
 
     // L2: a message while held waits.
@@ -184,6 +187,7 @@ try {
     const reply = await maybe('the reply', async () => ((await chatText()) ?? '').includes('got: why do I keep getting this?') || null, 30_000);
     check('L3f', Boolean(reply), 'atlas answered it on Roomy');
     check('L3g', !(await page.evaluate(`Boolean(document.querySelector(${q(`${CHAT} [data-chat-active-out]`)}))`)), 'the active-out line is gone once Roomy is active');
+    check('L3h', Boolean(await maybe('no pause mark', async () => !(await pauseMark()), 10_000)), 'the sidebar\'s pause mark is gone: atlas is not held any more');
     await shot('04-delivered-after-move');
 
     // L4: Roomy runs out too — nothing has room, said plainly — and two messages wait. The agent is stopped, so they are kept

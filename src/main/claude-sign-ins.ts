@@ -6,7 +6,9 @@ import type { AccountsAction, AccountsActResult } from '../core/account-settings
 import { perUseWords, type AccountPayment, type PerUseQuestion } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
+import { claudePlanName, type ClaudePlanFacts } from '../core/plan-name.js';
 import type { CallContext } from '../core/remote-protocol.js';
+import { withPlanDisplay } from './claude-plan-display.js';
 import { afterSignedIn } from './login-host.js';
 
 /**
@@ -63,14 +65,14 @@ export interface ClaudeSignInPorts {
     readonly activated: (provider: string, id: string) => void;
     readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
     readonly forget: (id: string) => Promise<void>;
-    readonly removeDir: (configDir: string) => RemovedDir;
+    readonly removeDir: (configDir: string) => RemovedDir | Promise<RemovedDir>;
     /** Open a URL in the person's browser, on the machine of the window that asked (or this machine's). */
     readonly open: (url: string, context: CallContext | undefined) => Promise<void>;
     readonly changed: () => void;
     /** Say how one came out; `retry` when it failed: the same thing again (Tynn #1160). */
     readonly tell: (words: string, retry?: AccountsAction, about?: string) => void;
     readonly platform: NodeJS.Platform;
-    readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string; readonly subscriptionType?: string }>;
+    readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string } & ClaudePlanFacts>;
     readonly logout: (configDir: string, options?: { signal?: AbortSignal }) => Promise<void>;
     readonly describe: (configDir: string) => Promise<{ readonly signedIn: boolean }>;
     /** How many agent runs are in that folder now (one still stopping included): a folder is never removed under one. */
@@ -179,6 +181,8 @@ export class ClaudeSignIns {
     readonly #failures = new Map<string, ClaudeSignInFailure>();
     /** The account each intent under way is for, as a person knows it. */
     readonly #labels = new Map<string, string>();
+    /** The folders being removed (Tynn #1240: that takes a while, and the host goes on meanwhile). */
+    readonly #going = new Set<string>();
 
     constructor(ports: ClaudeSignInPorts) { this.#p = ports; this.#cli = ports.cli ?? CLAUDE_SIGN_IN; }
 
@@ -203,9 +207,9 @@ export class ClaudeSignIns {
         return (this.#p.designSignInsIn?.(configDir) ?? 0) > 0 ? 'A Design sign-in window is open on this account. Close it first.' : null;
     }
 
-    /** A folder a sign-in is running in: nothing is launched there meanwhile. */
+    /** A folder a sign-in is running in, or that is being removed: nothing is launched there meanwhile. */
     busy(configDir: string): boolean {
-        return [...this.#running.values()].some((r) => r.configDir === configDir);
+        return this.#going.has(configDir) || [...this.#running.values()].some((r) => r.configDir === configDir);
     }
 
     /**
@@ -216,6 +220,7 @@ export class ClaudeSignIns {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
+        if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
         // A click that asks for it to become active, on one already signing in, is heard.
         const flying = this.#running.get(id);
         if (flying && how.activate === true) { flying.activate = true; flying.perUse ||= how.perUse === true; }
@@ -264,6 +269,7 @@ export class ClaudeSignIns {
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         if (this.#p.activeId() === id) return { ok: true };
+        if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
         // Already signing in: this click joins it, and it is active once it is in.
         const signingIn = this.#running.has(id) || this.#intents.has(`account:${id}`);
         if (signingIn && how.signIn === false) return { ok: false, reason: `${account.label} is still being signed in.` };
@@ -307,6 +313,13 @@ export class ClaudeSignIns {
     /** One that cannot be read is not known. */
     async #payment(id: string, fresh: boolean): Promise<{ readonly payment: AccountPayment; readonly billedTo: string | null }> {
         try { return await this.#p.payment(id, fresh); } catch { return { payment: 'unknown', billedTo: null }; }
+    }
+
+    #leaving(account: AccountRecord): boolean { return account.configDir !== undefined && this.#going.has(account.configDir); }
+    /** The folder removed; until that has ended nothing may start or sign in in it. */
+    async #takeAway(configDir: string): Promise<RemovedDir> {
+        this.#going.add(configDir);
+        try { return await this.#p.removeDir(configDir); } finally { this.#going.delete(configDir); }
     }
 
     async #signedInNow(account: AccountRecord): Promise<boolean | null> { try { return await this.#p.signedInNow(account); } catch { return null; } }
@@ -408,7 +421,7 @@ export class ClaudeSignIns {
         return { ok: true };
     }
 
-    async #finished(running: Running, account: AccountRecord, how: How, status: { readonly signedIn: boolean; readonly email?: string; readonly subscriptionType?: string }): Promise<void> {
+    async #finished(running: Running, account: AccountRecord, how: How, status: { readonly signedIn: boolean; readonly email?: string } & ClaudePlanFacts): Promise<void> {
         if (!status.signedIn) {
             const kept = how.created ? await this.#discard(account) : null;
             this.#sayFailed(running, how, `${account.label} is not signed in. Sign in again when you are ready.${kept ? ` ${kept}` : ''}`);
@@ -416,7 +429,7 @@ export class ClaudeSignIns {
         }
         running.signedIn = true;
         // Who it is. A book that cannot be written now does not undo the sign-in: the next read of its state records it.
-        if (status.email) await this.#p.recordIdentity(account.id, { name: null, email: status.email, plan: status.subscriptionType ?? null }).catch(() => undefined);
+        if (status.email) await this.#p.recordIdentity(account.id, { name: null, email: status.email, plan: this.#cli.provider === 'claude' ? claudePlanName(status) : status.subscriptionType ?? null }).catch(() => undefined);
         // It was to become the active one, and is not a subscription after all: signed in, and left for the person to choose.
         const payment = running.activate && !running.perUse && this.#p.activeId() !== account.id ? (await this.#payment(account.id, true)).payment : 'subscription';
         // (A yes may have come while its provider was asked.)
@@ -456,7 +469,7 @@ export class ClaudeSignIns {
     async #discard(account: AccountRecord): Promise<string | null> {
         if (account.configDir === undefined) return null;
         let removed: RemovedDir;
-        try { removed = this.#p.removeDir(account.configDir); } catch (error) { removed = { ok: false, reason: words(error), partial: true }; }
+        try { removed = await this.#takeAway(account.configDir); } catch (error) { removed = { ok: false, reason: words(error), partial: true }; }
         if (!removed.ok) return `The account made for it is still listed: ${removed.reason}`;
         try { await this.#p.forget(account.id); } catch (error) { return `The account made for it is still listed: ${words(error)}`; }
         return null;
@@ -486,6 +499,7 @@ export class ClaudeSignIns {
         const configDir = account.configDir;
         const refused = forgetRefusal({ label: account.label, active: this.#p.activeId() === id });
         if (refused) return { ok: false, reason: refused };
+        if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
         if (this.busy(configDir)) return { ok: false, reason: `${account.label} is signing in right now. Cancel that first.` };
         const using = this.#stillUsed(configDir);
         if (using !== null) return { ok: false, reason: using };
@@ -506,7 +520,7 @@ export class ClaudeSignIns {
         // Asked again after the waits above: a run that came into the folder meanwhile keeps it.
         const now = this.#stillUsed(configDir);
         if (now !== null) return { ok: false, reason: now };
-        const removed = this.#p.removeDir(configDir);
+        const removed = await this.#takeAway(configDir);
         if (!removed.ok && removed.partial === true) {
             this.#p.changed();
             this.#p.tell(`${account.label} is signed out, but its folder is not gone yet. ${removed.reason} Use Sign out and remove again to finish.`);
@@ -525,7 +539,7 @@ export type ClaudeCliOptions = Pick<ClaudeAccountOptions, 'binary' | 'binaryArgs
 /** prism-acp 0.47.0's `claudeAccounts.login()` / `logout()`: Claude Code's own sign-in and sign-out, hidden, no terminal. */
 export function realClaudeLogin(cli: () => ClaudeCliOptions): Pick<ClaudeSignInPorts, 'login' | 'logout'> {
     return {
-        login: (configDir, options) => claudeAccounts.login(configDir, { ...cli(), ...options }),
+        login: async (configDir, options) => withPlanDisplay(await claudeAccounts.login(configDir, { ...cli(), ...options }), configDir, { home: configDir }),
         logout: async (configDir, options) => { await claudeAccounts.logout(configDir, { ...cli(), ...(options?.signal ? { signal: options.signal } : {}) }); },
     };
 }

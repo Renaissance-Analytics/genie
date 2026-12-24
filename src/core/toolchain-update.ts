@@ -76,6 +76,39 @@ export function onInstalledLine(tool: string, installed: string, version: string
     return !isLineBound(tool) || languageLine(tool, version) === languageLine(tool, installed);
 }
 
+/** Every language Genie keeps versions of. */
+export type VersionedLanguage = LanguageTool | 'rust' | 'ruby' | 'java' | 'dotnet';
+
+/** A version's line, for any language: Java's is its major, like Node's; Go and Rust have one (a newer minor is a drop-in); the rest major.minor. */
+function lineIn(lang: VersionedLanguage, version: string): string {
+    const parts = version.split(/[.+]/);
+    return lang === 'node' || lang === 'java' || lang === 'go' || lang === 'rust' ? parts[0]! : parts.slice(0, 2).join('.');
+}
+
+/** Above 0: `a` is newer. Java's build (`+8`) counts only when both name one: `java -version` answers 25.0.5, Adoptium's list 25.0.5+8. */
+function compareInUse(a: string, b: string): number {
+    const [av, ab] = a.split('+', 2);
+    const [bv, bb] = b.split('+', 2);
+    const byVersion = compareVersionsDesc(bv!, av!);
+    return byVersion !== 0 || ab === undefined || bb === undefined ? byVersion : compareVersionsDesc(bb, ab);
+}
+
+/**
+ * WHAT GENIE OFFERS BESIDE THE VERSION IN USE (Tynn #1239), for every language, here and nowhere else. A machine whose own .NET
+ * was 10.0.405 was offered "Install Genie's 10.0.402" as its card's one button.
+ *
+ * `newerOnLine`: the card's button: the newest offered version on the line in use, only when it is newer than it.
+ * `notBelow`: what the details may list: anything but an older version of that line. Another line is a choice of its own there.
+ */
+export function newerOnLine(lang: VersionedLanguage, inUse: string, offered: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>): string | null {
+    const newer = offered.filter((o) => !o.installed && lineIn(lang, o.version) === lineIn(lang, inUse) && compareInUse(o.version, inUse) > 0).map((o) => o.version);
+    return newer.sort((a, b) => compareInUse(b, a))[0] ?? null;
+}
+
+export function notBelow(lang: VersionedLanguage, inUse: string | null, version: string): boolean {
+    return inUse === null || lineIn(lang, version) !== lineIn(lang, inUse) || compareInUse(version, inUse) >= 0;
+}
+
 export interface UpdateChoices {
     /** The newest installable version in the installed line, newer than it — the primary action. */
     readonly patch: string | null;

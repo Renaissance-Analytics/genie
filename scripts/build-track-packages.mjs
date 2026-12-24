@@ -30,7 +30,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { engineProtocolIn, feedHostIdentity } from './feed-host-identity.mjs';
 import { packTrack } from './pack-track.mjs';
-import { APP_NOTICES, refuse, unlisted, writeLauncherNotices } from './third-party-notices.mjs';
+import { leftOut } from './program-parts.mjs';
+import { APP_NOTICES, LAUNCHER_NOTICES, refuse, unlisted, writeLauncherNotices } from './third-party-notices.mjs';
 import { bridgeConfig, clientBuilderConfig, copyLicences, launcherInstallerConfig, launcherNotices, layoutBrowser, layoutHost, layoutLauncher, layoutWindowApp, programName, treeOf, trackTreeProblems } from './track-packages.mjs';
 
 const require = createRequire(import.meta.url);
@@ -155,6 +156,10 @@ async function packages(a) {
     await biggest('host', made.host);
     // What electron-builder really packed, held to the list the build made (the client's modules are the same ones).
     refuse(unlisted(join(made.host, 'app', 'node_modules'), await readFile(join(ROOT, APP_NOTICES), 'utf8')).map((p) => `npm:${p}: packed, and not in ${APP_NOTICES}`));
+    // And the two programs that are not npm's, by what each says it was made from (Tynn #1224).
+    const caddy = await readFile(join(made.host, 'resources', 'runtime', platform === 'win32' ? 'caddy.exe' : 'caddy'));
+    refuse(leftOut({ notices: await readFile(join(ROOT, APP_NOTICES), 'utf8'), caddy }).map((p) => `${p}: packed, and not in ${APP_NOTICES}`));
+    refuse(leftOut({ notices: await readFile(join(ROOT, LAUNCHER_NOTICES), 'utf8'), launcher: await readFile(resolve(a.launcher)) }).map((p) => `${p}: packed, and not in ${LAUNCHER_NOTICES}`));
     console.log(`[tracks] host: ${h.files} files; ${h.leftOut.length} left out by Tynn #437's rule${h.leftOut.length ? ` (${h.leftOut.slice(0, 8).map((l) => l.file).join(', ')}${h.leftOut.length > 8 ? ', ...' : ''})` : ''}`);
     // electron-builder's record of the file patterns it applied (builder-debug.yml beside its output), said before that
     // output goes: what packed-tree-client reads when the client's asar holds more than the app and its modules.

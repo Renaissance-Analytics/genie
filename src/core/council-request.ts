@@ -135,7 +135,7 @@ export function councilAskItem(input: AskItemInput): DeckItem {
             wrote('name', ask.name), wrote('it decides', ask.domain), wrote('its proposals touch', ask.subjects.join(', ')), wrote('the kind it takes', ask.kind), ...(ask.why === null ? [] : [wrote('why', ask.why)]),
         ]),
         say('Project', ask.project),
-        say('Its members', ask.members.map((m) => `${face(m.id).name} (${face(m.id).workspace ?? 'gone'}${m.weight === null || m.weight === default_ ? '' : `, weight ${m.weight}`})`).join(', ')),
+        say('Its members', ask.members.map((m) => `${face(m.id).name} (${face(m.id).workspace ?? 'gone'}, vote weight ${m.weight ?? default_})`).join(', ')),
         ...(ask.steward === null ? [] : [say('Steward', face(ask.steward).name)]),
         ...ruleLines(rules).map((l) => (usual.get(l.label) === l.text ? l : say(l.label, `${l.text} (not the usual for ${ask.preset})`))),
     ];

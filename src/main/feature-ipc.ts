@@ -1,5 +1,5 @@
 import { applyMachineFeatureAction, machineFeatureSnapshot } from './feature-machine.js';
-import type { GenieMailList, GenieMailMessage } from '../core/genie-mail-inbox.js';
+import type { GenieMailList, GenieMailMessage, GenieMailPictures } from '../core/genie-mail-inbox.js';
 import { applyToolchainCoreFeatureAction, toolchainSection } from './feature-toolchain.js';
 export { toolchainSection, toolchainStateFrom } from './feature-toolchain.js';
 import { applyHostingFeatureAction, hostingFeatureSnapshot } from './feature-hosting.js';
@@ -33,6 +33,7 @@ import type { PlaywrightBrowsersView, PlaywrightInstallOutcome } from './playwri
 import type { DefaultOutcome } from './toolchain-defaults.js';
 import type { MachinePathOutcome } from './machine-path.js';
 import type { DefaultLang } from '../core/toolchain-defaults.js';
+import type { KeptPatch, PatchOutcome } from '../core/patch-line.js';
 import type { NodeInstallOutcome, NodeRemoveOutcome, NodeVersionsView } from './node-versions.js';
 import type { PhpInstallOutcome, PhpRemoveOutcome, PhpVersionsView, SitePin } from './php-versions.js';
 import type { WindowServices as ComposedServices } from './host-services.js';
@@ -76,6 +77,8 @@ export interface FeaturePorts {
      * answered on the Deck or a toast (beta.33 item 16). Absent = no sessions here, and a note is refused, never dropped.
      */
     readonly deliverToAgent?: ((agentId: string, text: string) => boolean | Promise<boolean>) | undefined;
+    /** Genie's own MCP server (Tynn #1230): try again now. Absent = this Genie does not run it. */
+    readonly genieMcp?: { retry(): void };
     /** Tailscale on this machine (main/tailscale-cli.ts, Tynn #821): its cached status, up, install. */
     readonly tailscale?: {
         status(): import('./tailscale-cli.js').TailscaleStatus | null;
@@ -238,6 +241,21 @@ export interface FeaturePorts {
             list(): Record<DefaultLang, string | null>;
             set(lang: DefaultLang, version: string | null): DefaultOutcome;
         };
+        /**
+         * Tynn #1237: a new patch takes the older one's place (main/patch-replace.ts). `replace`: after an update from `replaces`
+         * to `installed`. `chose`: the person's own install or default. `left`: an update went past it with "Update only". `tidy`:
+         * every language, for what earlier updates left. `kept`: why an older patch is still here, by `<lang>:<version>`. None of
+         * them rejects.
+         */
+        older?: {
+            replace(lang: DefaultLang, installed: string, replaces: string): Promise<PatchOutcome[]>;
+            chose(lang: DefaultLang, version: string): Promise<void>;
+            left(lang: DefaultLang, version: string): Promise<void>;
+            /** Genie's own version that answers for `lang` now, or `null`: none, or the system's copy. */
+            runs(lang: DefaultLang): string | null;
+            tidy(): Promise<PatchOutcome[]>;
+            kept(): Readonly<Record<string, KeptPatch>>;
+        };
         /** The machine's own PATH (main/machine-path.ts): the `current` entries, once, with consent; Undo restores it exactly. */
         machinePath?: {
             status(): Promise<MachinePathStatus>;
@@ -285,6 +303,8 @@ export interface FeatureState {
     whatsNewShown?: boolean;
     /** Refused or failed toolchain actions, one per row, each cleared by that row's next action. */
     toolchainRefusals?: readonly ToolchainRefusal[] | null;
+    /** Why each older patch is still installed, by `<lang>:<version>` (Tynn #1237). */
+    toolchainKept?: Readonly<Record<string, KeptPatch>> | null;
     toolchainPhp?: PhpVersionsView | null;
     toolchainNode?: NodeVersionsView | null;
     toolchainGo?: GoVersionsView | null;
@@ -324,8 +344,10 @@ export interface FeatureState {
     servedQuestion?: { id: string; record: AskedRecord | null } | null;
     /** Transient (Tynn #1135): the Genie Mail list a `mail.list` action asked for, served in its answer only. */
     mailList?: GenieMailList | null;
-    /** Transient (Tynn #1135): the message a `mail.read` action opened, as text, served in its answer only. */
+    /** Transient (Tynn #1135): the message a `mail.read` action opened, served in its answer only. */
     mailMessage?: GenieMailMessage | null;
+    /** Transient (Tynn #1247): the remote pictures a `mail.pictures` action asked for, served in its answer only. */
+    mailPictures?: GenieMailPictures | null;
 }
 
 /** What the machine-PATH card shows: whether it is applied, where, and exactly what would change. */

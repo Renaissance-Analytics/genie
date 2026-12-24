@@ -58,8 +58,13 @@ export class PushedState<T> {
     readonly #read = (): T => this.#latest;
 }
 
+/** Why the estate could not be read, or is not kept up any more, and the way to ask again (Tynn #1260: another machine's). */
+export interface SnapshotProblem { readonly reason: string; readonly retry: () => void }
+
 /** The estate, read once and then kept current by main's pushes. */
-export function useSnapshot(bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> | undefined): GenieSnapshot {
+export function useSnapshot(bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> | undefined, onProblem?: (problem: SnapshotProblem | null) => void): GenieSnapshot {
+    const problemNow = useRef(onProblem);
+    problemNow.current = onProblem;
     const [snapshot, setSnapshot] = useState<GenieSnapshot>(EMPTY_SNAPSHOT);
     const state = useRef<PushedState<GenieSnapshot> | null>(null);
     const shown = useRef(snapshot);
@@ -84,13 +89,22 @@ export function useSnapshot(bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> 
         // Each push arrives as a new object graph (a structured clone): what did not change keeps its identity
         // (core/share.ts), so a view keyed on an agent's row or a workspace draws only when that changed. A push is the whole
         // estate, so a first read that answers after one is older than it, and dropped.
-        // A closed link keeps the last estate (or honest loading); the next push can still recover it (#636).
-        try {
-            void bridge.snapshot().then((s) => { if (live && !pushedYet) store.offer(share(store.latest, s), true); }).catch(() => {});
-        } catch { /* The bridge can refuse before returning a promise; keep the push subscription below. */ }
-        const off = bridge.subscribe((s) => { if (!live) return; pushedYet = true; store.offer(share(store.latest, s)); });
+        // A closed link keeps the last estate (or honest loading); the next push can still recover it (#636). Any other
+        // refusal is said (Tynn #1260): the window drew loading for good over a list the other machine could not send.
+        const said = (reason: string | null): void => { if (live) problemNow.current?.(reason === null ? null : { reason, retry: () => { said(null); read(); } }); };
+        const read = (): void => {
+            const from = pushedYet;
+            try {
+                void bridge.snapshot().then((s) => { if (live && (from || !pushedYet)) store.offer(share(store.latest, s), true); }).catch((error: unknown) => {
+                    const reason = error instanceof Error ? error.message : '';
+                    if (reason !== '' && !reason.includes('the connection closed')) said(reason);
+                });
+            } catch { /* The bridge can refuse before returning a promise; keep the push subscription below. */ }
+        };
+        read();
+        const off = bridge.subscribe((s) => { if (!live) return; pushedYet = true; store.offer(share(store.latest, s)); }, said);
 
-        return () => { live = false; off(); if (state.current === store) state.current = null; };
+        return () => { live = false; problemNow.current?.(null); off(); if (state.current === store) state.current = null; };
     }, [bridge]);
 
     return snapshot;

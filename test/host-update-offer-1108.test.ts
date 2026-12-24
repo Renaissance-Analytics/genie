@@ -39,7 +39,7 @@ describe('hostBehind: is the host older than this client?', () => {
 });
 
 describe('hostUpdateOffered: the prompt on connection', () => {
-    const behind = { connected: true, host: 'studio', isOwner: true, hostUpdate: view({ needed: true }), hostBuild: '2.0.0-beta.67' };
+    const behind = { connected: true, host: 'studio', isOwner: true, workspaceId: null, hostUpdate: view({ needed: true }), hostBuild: '2.0.0-beta.67' };
 
     it('is offered to the host’s owner when the host is behind', () => {
         expect(hostUpdateOffered(behind, '2.0.0-beta.68', [])).toBe(true);
@@ -49,8 +49,9 @@ describe('hostUpdateOffered: the prompt on connection', () => {
         expect(hostUpdateOffered({ ...behind, connected: false, hostUpdate: view({ needed: true, compatible: false }) }, '2.0.0-beta.68', [])).toBe(true);
     });
 
-    it('is never offered to anyone but the owner: the host refuses `host.update` to them (remote-host.ts)', () => {
-        expect(hostUpdateOffered({ ...behind, isOwner: false }, '2.0.0-beta.68', [])).toBe(false);
+    it('is offered with full control of the host and to nobody else: the host refuses `host.update` to them (remote-host.ts)', () => {
+        expect(hostUpdateOffered({ ...behind, isOwner: false }, '2.0.0-beta.68', [])).toBe(true);
+        for (const who of [{ isOwner: false, workspaceId: 'shop' }, { isOwner: false, viewOnly: true }, { isOwner: false, readonly: true }, { readonly: true }]) expect(hostUpdateOffered({ ...behind, ...who }, '2.0.0-beta.68', [])).toBe(false);
     });
 
     it('CONTROL: not when the host is current, not on a dropped link, not once dismissed for that host', () => {

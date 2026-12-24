@@ -50,12 +50,12 @@ describe('which browser a window gets', () => {
         for (const r of down) expect(r.reason).toMatch(/not connected/i);
     });
 
-    it('a window that reaches its host directly (ws/wss) is refused, pointing at the Tynn network — not given this machine', async () => {
+    it('a window that reaches its host directly (ws/wss) is refused too: its browser is opened over its own connection, never this machine’s', async () => {
         const { browserConnectionFor } = await connection();
         for (const url of ['ws://alphar.example.test:7421', 'wss://alphar.example.test:7421']) {
             const r = browserConnectionFor({ remoteUrl: url, relays: [] });
             expect(r.kind).toBe('refused');
-            expect(r.reason).toMatch(/Tynn/);
+            expect(r.reason).toMatch(/over its own connection/);
         }
     });
 });
@@ -121,13 +121,37 @@ describe('one door per workstation connection', () => {
         expect(via.port()).toBe(40001);
     });
 
-    it('a different connection for the same workstation replaces the old one: its door closes', async () => {
+    // One Genie browser window shows a workstation, whichever of this machine's windows opened it (Tynn #1261): a door
+    // that closed under it for a second connection left its pages on a dead port.
+    it('a second connection to the same workstation uses the same door, and the last one that browsed opens the streams', async () => {
         const { RemoteBrowsers } = await remoteBrowsers();
         const doors = fakeDoors();
         const browsers = new RemoteBrowsers(doors.door);
-        await browsers.connect('ws_a', fakeTransport('HOST-CA'));
-        await browsers.connect('ws_a', fakeTransport('HOST-CA'));
-        expect(doors.made.map((d) => d.closed)).toEqual([1, 0]);
+        const [first, second] = [fakeTransport('HOST-CA'), fakeTransport('HOST-CA')];
+        const a = await browsers.connect('ws_a', first);
+        const b = await browsers.connect('ws_a', second);
+        expect(doors.made.map((d) => d.closed)).toEqual([0]);
+        await doors.made[0]!.open('app.gen');
+        expect([first.opened, second.opened]).toEqual([[], ['app.gen']]);
+        expect([a.port(), a.ca(), b.port(), b.ca()]).toEqual([40000, 'HOST-CA', 40000, 'HOST-CA']);
+        await browsers.connect('ws_a', first);
+        await doors.made[0]!.open('shop.gen');
+        expect(first.opened).toEqual(['shop.gen']);
+    });
+
+    it('one of two connections closing leaves the door to the other; the last one closes it', async () => {
+        const { RemoteBrowsers } = await remoteBrowsers();
+        const doors = fakeDoors();
+        const browsers = new RemoteBrowsers(doors.door);
+        const [first, second] = [fakeTransport('HOST-CA'), fakeTransport('HOST-CA')];
+        await browsers.connect('ws_a', first);
+        await browsers.connect('ws_a', second);
+        second.fireClose();
+        expect(doors.made[0]!.closed).toBe(0);
+        await doors.made[0]!.open('app.gen');
+        expect([first.opened, second.opened]).toEqual([['app.gen'], []]);
+        first.fireClose();
+        expect(doors.made[0]!.closed).toBe(1);
     });
 
     it('two workstations: two doors, each opening on its own connection', async () => {
@@ -176,13 +200,14 @@ describe('the Electron half, from source', () => {
 
     it('a relay window’s browser is genie-host’s to open, on the channel the CALLER owns (Tynn #941, 2f-2)', () => {
         const service = readFileSync('src/main/device-link-service.ts', 'utf8');
-        expect(service).toMatch(/if \(!r \|\| r\.owner !== owner \|\| r\.closed\) return \{ ok: false/);
-        expect(readFileSync('src/main/device-link-protocol.ts', 'utf8')).toMatch(/key: `relay:\$\{via\.workstationId\}`/);
+        expect(service).toMatch(/return c && c\.owner === owner && !c\.closed \? c : null;/);
+        expect(service).toMatch(/async browserVia\([^\n]*\n\s*const r = this\.#browsedBy\(owner, id\);\n\s*if \(!r\) return \{ ok: false/);
+        expect(readFileSync('src/main/device-link-protocol.ts', 'utf8')).toMatch(/\{ key: via\.key, title, port: via\.port, ca: via\.ca, hosts/);
     });
 
-    it('the preload carries the host’s site names; the relay window’s bridge is given the browser (the direct one is not)', () => {
-        expect(preload).toMatch(/ipcRenderer\.invoke\('genie:browser-window-open', address, hosts\)/);
-        expect(count(app, /connectRemote\([^\n]*browse/g)).toBe(1);
-        expect(app).toMatch(/connectRemote\(transport, \{ kind: 'relay'[^\n]*browse: \(address: string \| undefined, hosts: readonly string\[\]\) => net\.openBrowser!/);
+    it('the preload carries the host’s site names; a remote window’s bridge is given the browser, whichever way it is connected (Tynn #1078)', () => {
+        expect(preload).toMatch(/ipcRenderer\.invoke\('genie:browser-window-open', address, hosts, newWindow\)/);
+        expect(count(app, /connectRemote\([^\n]*\.\.\.browserLent\(net, opened\.channel/g)).toBe(2);
+        expect(app).toMatch(/browse: \(address: string \| undefined, hosts: readonly string\[\], about\?: BrowseAbout\) => net\.openBrowser!\(channel,/);
     });
 });

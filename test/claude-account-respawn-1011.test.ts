@@ -67,7 +67,7 @@ describe('SessionHost: the active Claude account changes under a running agent',
             userData: dir, driverFor, processTree: tree, stopGraceMs: 0,
             activeAccount: () => active,
             onAction: (_id, kind) => { actions.push(kind); },
-            // The conversation is in A's history (it started there); `store` is what B's says. A start asks too (Tynn #1131).
+            // A look through A's folder finds the chat; `store` is what one through B's says. A start looks too (Tynn #1131).
             threadInAccount: (threadId, configDir) => { probed.push({ threadId, configDir }); return configDir === (B.configDir ?? null) ? opts.store ?? 'present' : 'present'; },
         });
         hosts.push(host);
@@ -96,13 +96,14 @@ describe('SessionHost: the active Claude account changes under a running agent',
         // No "Run started" row for the move. The positive control is the test above it: the run it moved from showed one.
         await vi.waitFor(() => expect(w.host.historyPending(w.record.id)).toBe(false));
         expect(w.host.ledgerFor(w.record.id).filter((r) => r.event.kind === 'run')).toEqual([]);
-        expect(w.notices()).toEqual([]);
+        // Said in its chat (Tynn #1248), and nothing is wrong: no warning.
+        await vi.waitFor(() => expect(w.notices()).toEqual(['Running on Account 2 now.']));
     });
 
     /** Steps the faked clock until `done`, letting what each timer starts run (the move awaits a stop, then starts). */
     const stepUntil = async (done: () => boolean, maxMs: number) => { for (let t = 0; t < maxMs && !done(); t += 50) await vi.advanceTimersByTimeAsync(50); };
 
-    it('a BUSY agent finishes its turn on the old account, and moves only once it is quiet (its turn and Cooling over)', async () => {
+    it('a turn the agent has not begun is not cut, and one that ends meanwhile is followed by Cooling before the move', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
             const w = world();
@@ -146,8 +147,8 @@ describe('SessionHost: the active Claude account changes under a running agent',
         } finally { vi.useRealTimers(); }
     });
 
-    it('a thread the new account cannot find is never forked: the agent stays on its old process and account, told once', async () => {
-        const w = world({ store: 'absent' });
+    it('a thread Genie could not look for is never forked: the agent stays on its old process and account, told once', async () => {
+        const w = world({ store: 'indeterminate' });
         w.host.start(w.record, dir);
         w.switchTo(B);
         await new Promise((r) => setTimeout(r, 20));
