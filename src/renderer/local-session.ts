@@ -419,7 +419,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             tynnOwnerOptions: () => request((ws) => ws.tynnOwnerOptions!()),
             createTynnProject: (input) => request((ws) => ws.createTynnProject!(input)),
             importedAgents: (id) => request((ws) => ws.importedAgents!(id)),
-            adoptAgent: (id, name) => request((ws) => ws.adoptAgent!(id, name)),
+            adoptAgent: (id, name, accepted) => request((ws) => (accepted ? ws.adoptAgent!(id, name, accepted) : ws.adoptAgent!(id, name))),
             previewAddFromTynn: (project, parent) => request((ws) => ws.previewAddFromTynn(project, parent)),
             confirmAddFromTynn: (parent, project) => request((ws) => ws.confirmAddFromTynn(parent, project)),
             listRepos: (id) => request((ws) => ws.listRepos(id)),

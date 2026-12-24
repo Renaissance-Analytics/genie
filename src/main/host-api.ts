@@ -14,6 +14,7 @@ import type { AgentPermissions, AgentRecord } from '../core/identity.js';
 import { cancelIntent, type CancelIntent, type CancelOutcome } from '../core/session.js';
 import type { Diagnosis, FolderKind } from '../core/workspace-model.js';
 import { councilsOwnAnswers, isCouncilsMethod } from './council-page.js';
+import { acceptedWider, type WiderSettings } from '../core/shared-agent-settings.js';
 import { LOCAL_EVENTS, RESTRICTED_CALL_CONTEXT, TYPING_EVENT, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { TYPING_MAX_CHARS, type TypingEvent } from '../core/typing-mirror.js';
 import type { AgentDetail, GenieSnapshot, UpdateState } from '../renderer/bridge.js';
@@ -229,7 +230,7 @@ export interface HostApiDeps {
         createTynnProject?(input: unknown): Promise<unknown>;
         /** "It came with agents" (Add workspace parity item 6); optional, refused where absent. */
         importedAgents?(workspaceId: string): Promise<unknown>;
-        adoptAgent?(workspaceId: string, name: string): Promise<unknown>;
+        adoptAgent?(workspaceId: string, name: string, accepted?: WiderSettings): Promise<unknown>;
         previewAddFromTynn?(projectId: string, parent: string): Promise<unknown>;
         locateRepo?(workspaceId: string, slug: string, path: string): Promise<unknown>;
         /** "Locate folder" (host split P7): where the workspace's folder is now; only its record's path changes. */
@@ -703,7 +704,11 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'workspaces.adoptAgent':
                 if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || args[1] === '') return { ok: false, reason: 'name a workspace and an agent' };
                 if (!deps.workspaceOps.adoptAgent) throw new Error('this host cannot adopt agents');
-                return deps.workspaceOps.adoptAgent(args[0], args[1]);
+                {
+                    // The shared settings the person took with it (Tynn #1274). Anything else is no accept.
+                    const accepted = acceptedWider(args[2]);
+                    return accepted ? deps.workspaceOps.adoptAgent(args[0], args[1], accepted) : deps.workspaceOps.adoptAgent(args[0], args[1]);
+                }
             case 'workspaces.tynnProjects':
                 if (!deps.workspaceOps.tynnProjects) throw new Error('this host cannot list Tynn projects');
                 return deps.workspaceOps.tynnProjects();

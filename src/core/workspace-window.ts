@@ -1,4 +1,4 @@
-import { formatRoute, parseRoute } from './route.js';
+import { complianceTab, formatRoute, parseRoute } from './route.js';
 
 /**
  * A WORKSPACE-SHARE WINDOW (Tynn #690; the owner, 2026-11-13: "make sure the genie window UI for workspace shares doesn't
@@ -37,7 +37,7 @@ export function workspaceHome(workspaceId: string): string {
 
 /**
  * The route a window may show. A workstation window shows what it is asked. A workspace window shows its workspace's page,
- * its Compliance or one of its agents' — never the Dashboard, the Deck, Settings, Hosting, Flows, Knowledge, the browser, another
+ * or one of its agents' — never the Dashboard, the Deck, Settings, Hosting, Flows, Knowledge, the browser, another
  * workspace, another workspace's agent or Genie's own agent; a deep link to any of them lands on the workspace's page.
  * What rides the route is kept to the workspace too: no AgentInbox flyout (the workstation's mail), no chat naming an agent
  * outside it.
@@ -46,10 +46,10 @@ export function routeInScope(route: string, scope: WindowScope, agents: readonly
     if (scope.kind === 'workstation') return route;
     const home = workspaceHome(scope.workspaceId);
     const asked = parseRoute(route);
-    // Compliance is the workspace's own (Tynn #518): with none named, this one's.
-    const parsed = asked.surface === 'compliance' && asked.workspaceId === null ? { ...asked, workspaceId: scope.workspaceId } : asked;
+    // A link to Compliance that names no workspace is this one's tab (Tynn #1290).
+    const parsed = asked.surface === 'compliance' ? complianceTab(scope.workspaceId, asked) : asked;
     const ownAgent = (id: string | null | undefined): boolean => typeof id === 'string' && agents.some((a) => a.id === id && a.workspaceId === scope.workspaceId);
-    const inside = ((parsed.surface === 'workspace' || parsed.surface === 'compliance') && parsed.workspaceId === scope.workspaceId) || (parsed.surface === 'agent' && ownAgent(parsed.agentId));
+    const inside = (parsed.surface === 'workspace' && parsed.workspaceId === scope.workspaceId) || (parsed.surface === 'agent' && ownAgent(parsed.agentId));
     if (!inside) return home;
     const dropInbox = parsed.inbox !== undefined && parsed.inbox !== null;
     const dropChat = parsed.chat !== null && !ownAgent(parsed.chat);

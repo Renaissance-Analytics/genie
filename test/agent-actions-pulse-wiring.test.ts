@@ -72,8 +72,9 @@ describe('preload and the window', () => {
         expect(app).toMatch(/resolvedBridge\?\.onWorkspacePulse\?\.\(\(p\) => setPulses\(\(s\) => pulse\(s, p\)\)\)/);
         // Every change of the ROUTE is one, so every way the person moves counts: a click, a key, the palette, Back.
         expect(app).toMatch(/useEffect\(\(\) => \{ arriveNow\(\); \}, \[route\]\);/);
-        // Clicking the row of the workspace already on screen is an arrival too (the hash does not change).
-        expect(app).toMatch(/const navigate = \(next: string\): void => \{[^]*?if \(next === route\) arriveNow\(\);\s*\};/);
+        // Clicking the row of the workspace already on screen is an arrival too (the hash does not change). What is
+        // compared is the page a link leads to (#1290), not the link as asked.
+        expect(app).toMatch(/const navigate = \(asked: string\): void => \{\s*const next = throughLink\(asked\);[^]*?if \(next === route\) arriveNow\(\);\s*\};/);
         expect(app).toMatch(/pulsingWorkspaces=\{pulsingIds\(pulses\)\}/);
     });
 

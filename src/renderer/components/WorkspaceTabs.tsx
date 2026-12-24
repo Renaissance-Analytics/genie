@@ -59,13 +59,14 @@ export interface WorkspaceTabsProps {
  * selected one's tooltip also carries the path (the owner on beta.64: no path column eating space). A tab you designed and
  * an agent's tab keep their names. `icon: null` = drawn by its logo (Tynn: logos over words). Registered in icons.ts.
  */
-export const BUILT_IN_TAB: Readonly<Record<'home' | 'files' | 'artboard' | 'tynn' | 'github' | 'storage' | 'settings', { readonly label: string; readonly icon: string | null }>> = {
+export const BUILT_IN_TAB: Readonly<Record<'home' | 'files' | 'artboard' | 'tynn' | 'github' | 'storage' | 'compliance' | 'settings', { readonly label: string; readonly icon: string | null }>> = {
     home: { label: 'Dashboard', icon: 'layout-dashboard' },
     files: { label: 'Files', icon: 'folder-tree' },
     artboard: { label: 'ArtBoard', icon: 'palette' },
     tynn: { label: 'Tynn', icon: null },
     github: { label: 'GitHub', icon: 'github' },
     storage: { label: 'Storage', icon: 'hard-drive' },
+    compliance: { label: 'Compliance', icon: 'scale' },
     settings: { label: 'Settings', icon: 'settings' },
 };
 
@@ -130,7 +131,7 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
                         </Tabs.Tab>
                     );
                 }
-                const view = t.kind === 'dashboard' ? 'home' : t.kind === 'settings' ? 'settings' : t.kind === 'github' ? 'github' : t.kind === 'tynn' ? 'tynn' : t.kind === 'files' ? 'files' : t.kind === 'artboard' ? 'artboard' : t.kind === 'storage' ? 'storage' : `tab:${t.id}`;
+                const view = t.kind === 'dashboard' ? 'home' : t.kind === 'designed' ? `tab:${t.id}` : t.kind;
                 const on = current.kind === 'view' && current.view === view;
                 const badge = t.kind === 'artboard' && artboardWaiting > 0 ? <span data-artboard-badge={String(artboardWaiting)} title={`${artboardWaiting} waiting for your verdict`} className="ml-1.5 inline-flex min-w-4 items-center justify-center rounded-full bg-[var(--warning)] px-1 text-[10px] font-semibold leading-4 text-[var(--bg-0)]">{artboardWaiting}</span> : null;
                 const marker = on ? <span ref={SHOW_SELECTED} aria-hidden="true" /> : null;

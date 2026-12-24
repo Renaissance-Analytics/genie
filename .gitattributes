@@ -22,5 +22,7 @@ src/core/council/vectors/change-council-LICENSE text eol=lf
 # Genie's licence and notices are packed, signed for and fingerprinted (Tynn #1202): the same bytes on every system.
 /LICENSE text eol=lf
 /NOTICE text eol=lf
+# The Go modules in Caddy with their licences, as npm run write:caddy-modules writes it (Tynn #1224).
+scripts/caddy-modules.json text eol=lf
 # Licence files as their own repositories have them, held by hash.
 scripts/third-party-licences/* -text

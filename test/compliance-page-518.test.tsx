@@ -7,16 +7,14 @@ import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addressOf, routeOfAddress, type AddressContext } from '../src/core/address.js';
 import { claimsIn } from '../src/core/compliance/claims.js';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
 import type { NotAClaim } from '../src/core/compliance/types.js';
-import { complianceView, complianceWorkspace, nextQuestion, type AskedQuestion, type ComplianceBridge } from '../src/core/compliance-view.js';
+import { complianceView, nextQuestion, type AskedQuestion, type ComplianceBridge } from '../src/core/compliance-view.js';
 import { mobileHash, mobileView } from '../src/core/mobile.js';
-import { railSurfacesFor } from '../src/core/rail-view.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { inMemoryPair, type ServerConnection } from '../src/core/remote-protocol.js';
-import { formatRoute, parseRoute } from '../src/core/route.js';
+import { parseRoute } from '../src/core/route.js';
 import { routeInScope, type WindowScope } from '../src/core/workspace-window.js';
 import { ComplianceFiles } from '../src/main/compliance-files.js';
 import { ComplianceHost } from '../src/main/compliance-host.js';
@@ -26,7 +24,7 @@ import { hostRemoteApi } from '../src/main/remote-access-host.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost } from '../src/main/remote-host.js';
 import { EMPTY_SNAPSHOT, SERVABLE, type GenieSnapshot } from '../src/renderer/bridge.js';
-import { ComplianceBody, ComplianceSurface } from '../src/renderer/components/CompliancePage.js';
+import { ComplianceBody, ComplianceTab } from '../src/renderer/components/CompliancePage.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
@@ -80,34 +78,6 @@ const page = async (over: Partial<Parameters<typeof ComplianceBody>[0]> = {}) =>
     await draw(<ComplianceBody bridge={bridgeTo()} workspaceId="shop" {...over} />);
     await until('the page is read', () => at('[data-compliance-ready]') !== null);
 };
-
-describe('the page has a row, an address and a workspace', () => {
-    it('the rail lists it only when the surface is served', () => {
-        expect(railSurfacesFor(['dashboard', 'compliance'])).toEqual(['dashboard', 'compliance']);
-        expect(railSurfacesFor(['dashboard'])).not.toContain('compliance');
-        expect(SERVABLE).toContain('compliance');
-    });
-
-    it('its route keeps the workspace, and so does its address', () => {
-        expect(parseRoute('genie://compliance?workspace=shop')).toMatchObject({ surface: 'compliance', workspaceId: 'shop' });
-        expect(parseRoute('genie://compliance')).toMatchObject({ surface: 'compliance', workspaceId: null });
-        const ctx: AddressContext = { workstation: 'alphar', workspaces: [{ id: 'shop', name: 'Shop', path: '/w/shop' }], agents: [] };
-        for (const route of ['genie://compliance', 'genie://compliance?workspace=shop']) {
-            expect(formatRoute(parseRoute(route))).toBe(route);
-            expect(addressOf(route, ctx)).toBe(route.replace('genie://', 'genie://alphar/'));
-            expect(routeOfAddress(addressOf(route, ctx), ctx)).toBe(route);
-        }
-    });
-
-    it('it opens on the workspace named, else the one last visited, else the first; a hibernated one is none of them', () => {
-        const list = [{ id: 'sleepy', asleep: true }, { id: 'shop' }, { id: 'other' }];
-        expect(complianceWorkspace('other', 'shop', list)).toBe('other');
-        expect(complianceWorkspace(null, 'other', list)).toBe('other');
-        expect(complianceWorkspace(null, null, list)).toBe('shop');
-        expect(complianceWorkspace('sleepy', 'gone', list)).toBe('shop');
-        expect(complianceWorkspace(null, null, [])).toBeNull();
-    });
-});
 
 describe('what the page is given to draw', () => {
     const view = async (answers: Record<string, 'yes' | 'no'>) => { await put(answered(answers)); const r = await real().scope('shop'); if (!r.ok) throw new Error(r.reason); return complianceView(r.scope); };
@@ -444,7 +414,7 @@ describe('the page never judges', () => {
     it('no element reads "compliant" or "pass", no score, and no tick', async () => {
         registerAppIcons();
         await put(answered({ 'Q-SOC2-ASKED': 'yes', 'Q-CARD-DATA': 'no', 'Q-EU-PERSONAL-DATA': 'yes' }));
-        await draw(<ComplianceSurface bridge={bridgeTo()} workspaceId="shop" workspaces={[{ id: 'shop', path: '/w/shop', name: 'Shop' }]} />);
+        await draw(<ComplianceTab bridge={bridgeTo()} workspaceId="shop" />);
         await until('the page is read', () => at('[data-compliance-ready]') !== null);
         for (const group of ['unresolved', 'left_out']) await open(group);
         for (const row of all('[data-compliance-group="applies"] [data-action="toggle-obligation"], [data-compliance-group="does_not_apply"] [data-action="toggle-obligation"]')) await click(row);
@@ -459,7 +429,7 @@ describe('the page never judges', () => {
     });
 
     it('says what it is under its name', async () => {
-        await draw(<ComplianceSurface bridge={bridgeTo()} workspaceId="shop" workspaces={[{ id: 'shop', path: '/w/shop', name: 'Shop' }]} />);
+        await draw(<ComplianceTab bridge={bridgeTo()} workspaceId="shop" />);
         expect(at('h1')?.textContent).toBe('Compliance');
         expect(box.textContent).toContain('What applies, what\'s open. Genie never certifies anything.');
     });
@@ -473,18 +443,86 @@ describe('in the window', () => {
             onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} onFeature={() => {}} {...over} />
     );
 
-    it('the rail has its row, and it opens on the workspace last visited', async () => {
-        await draw(shell('genie://workspace/other'));
-        expect(at('[data-nav="genie://compliance"]')?.textContent).toContain('Compliance');
-        await draw(shell('genie://compliance'));
-        await until('that workspace', () => at('[data-surface="compliance"] [data-compliance-ready="other"]') !== null);
-        await draw(shell('genie://compliance?workspace=shop'));
-        await until('the one named', () => at('[data-surface="compliance"] [data-compliance-ready="shop"]') !== null);
+    const TAB = '[data-workspace-body="compliance"]';
+
+    it('every workspace has the tab, and it is that workspace\'s; the sidebar has no row for it, and it has no picker', async () => {
+        const went: string[] = [];
+        await draw(shell('genie://workspace/other', { onNavigate: (r) => { went.push(r); } }));
+        expect(at('[data-workspace-tab="compliance"]')?.getAttribute('aria-label')).toBe('Compliance');
+        expect(at('[data-nav^="genie://compliance"]')).toBeNull();
+        expect(at('[data-action="open-compliance"]')).toBeNull();
+        await click(at('[data-workspace-tab="compliance"]'));
+        expect(parseRoute(went.at(-1)!)).toMatchObject({ surface: 'workspace', workspaceId: 'other', view: 'compliance', panel: null });
+        await draw(shell(went.at(-1)!));
+        await until('that workspace', () => at(`${TAB} [data-compliance-ready="other"]`) !== null);
+        expect(at('[data-workspace-tab="compliance"]')?.getAttribute('aria-selected')).toBe('true');
         expect(at('[data-surface="dashboard"]')).toBeNull();
-        // Before the workspaces are read it says nothing about them.
+        expect(at(`${TAB} [aria-label="Workspace"]`)).toBeNull();
+        // The link there always was, to the workspace it names.
+        await draw(shell('genie://compliance?workspace=shop'));
+        await until('the one named', () => at(`${TAB} [data-compliance-ready="shop"]`) !== null);
+        expect(all('[data-compliance-ready]')).toHaveLength(1);
+        // A link that names none, before the workspaces are read, says nothing about them.
         await draw(shell('genie://compliance', { snapshot: { ...snapshot, workspaces: null } }));
-        expect(at('[data-surface="compliance"] [data-skeleton]')).not.toBeNull();
-        expect(box.textContent).not.toContain('Add a workspace first');
+        expect(at('main [data-skeleton]')).not.toBeNull();
+        expect(all('[data-compliance-ready]')).toHaveLength(0);
+    });
+
+    const atlas = { id: 'atlas', name: 'atlas', provider: 'claude', workspaceId: 'shop', fidelity: 'declared', state: 'idle', duration: null, ask: null, reason: null, fixes: [], step: null, target: null, activity: null } as unknown as GenieSnapshot['agents'][number];
+    const atlasOpen = { snapshot: { ...snapshot, agents: [atlas] }, agentResolved: true, agentDetail: { agent: { id: 'atlas', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w/shop' }, session: null, rows: [], turns: 0, cost: null, refusal: null } } as unknown as Partial<Parameters<typeof Shell>[0]>;
+
+    it('it is there beside an agent\'s page too', async () => {
+        const went: string[] = [];
+        await draw(shell('genie://agent/atlas?tab=stream', { ...atlasOpen, onNavigate: (r) => { went.push(r); } }));
+        await click(at('[data-workspace-tab="compliance"]'));
+        expect(went).toEqual(['genie://workspace/shop?view=compliance']);
+    });
+
+    it('where the person was in it stays: an agent\'s page, another tab, another workspace, the Dashboard, and back', async () => {
+        const one = bridgeTo();
+        const go = (route: string) => draw(shell(route, { ...atlasOpen, compliance: one }));
+        await go('genie://workspace/shop?view=compliance');
+        await until('a question', () => asking() === FIRST.id);
+        await click(at('[data-action="skip-question"]'));
+        const second = asking();
+        expect(second).not.toBe(FIRST.id);
+        await open('unresolved');
+        const scroller = at('[data-kept-tab]')!;
+        for (const away of ['genie://agent/atlas?tab=stream', 'genie://workspace/shop', 'genie://workspace/other?view=compliance', 'genie://dashboard']) {
+            scroller.scrollTop = 120;
+            await go(away);
+            expect(at('[data-compliance-ready="shop"]'), away).toBeNull();
+            // A browser forgets how far a thing was scrolled once it is off the page.
+            scroller.scrollTop = 0;
+            await go('genie://workspace/shop?view=compliance');
+            await until('the page again', () => at(`${TAB} [data-compliance-ready="shop"]`) !== null);
+            expect(asking(), away).toBe(second);
+            expect(at('[data-compliance-group="unresolved"] [data-action="toggle-group"]')?.getAttribute('aria-expanded'), away).toBe('true');
+            expect(at('[data-kept-tab]')!.scrollTop, away).toBe(120);
+        }
+        // A workspace that is gone is not kept: where it comes back, it starts again.
+        await draw(shell('genie://dashboard', { compliance: one, snapshot: { ...snapshot, workspaces: snapshot.workspaces!.filter((w) => w.id !== 'shop') } }));
+        await go('genie://workspace/shop?view=compliance');
+        await until('a question', () => asking() !== null);
+        expect(asking()).toBe(FIRST.id);
+    });
+
+    it('away from it nothing is asked of the host; back on it, it shows what holds now', async () => {
+        const host = real(), asked: string[] = [];
+        const one: ComplianceBridge = { ...bridgeTo(host), scope: (id) => { asked.push(id); return host.scope(id); } };
+        const go = (route: string) => draw(shell(route, { compliance: one }));
+        await go('genie://workspace/shop?view=compliance');
+        await until('a question', () => asking() === FIRST.id);
+        expect(asked).toEqual(['shop']);
+        await go('genie://workspace/shop');
+        await act(async () => { window.dispatchEvent(new Event('focus')); });
+        expect(asked).toEqual(['shop']);
+        await host.answer('shop', { [FIRST.id]: 'yes' }, 'person');
+        await go('genie://workspace/shop?view=compliance');
+        await until('what holds now', () => asking() !== null && asking() !== FIRST.id);
+        expect(asked).toEqual(['shop', 'shop']);
+        await act(async () => { window.dispatchEvent(new Event('focus')); });
+        expect(asked, 'CONTROL: on it, the window coming back into view asks').toHaveLength(3);
     });
 
     it('answers that cannot be read: the file opens in this workspace\'s Files, and its own agent is the one asked', async () => {
@@ -511,13 +549,13 @@ describe('in the window', () => {
     it('a guest of one workspace reaches that workspace\'s page and no other\'s; one that only reads is offered no answer', async () => {
         const scope = (readonly: boolean): WindowScope => ({ kind: 'workspace', workspaceId: 'shop', readonly });
         expect(routeInScope('genie://compliance?workspace=shop', scope(true), [])).toBe('genie://compliance?workspace=shop');
-        expect(routeInScope('genie://compliance', scope(true), [])).toBe('genie://compliance?workspace=shop');
+        expect(routeInScope('genie://compliance', scope(true), [])).toBe('genie://workspace/shop?view=compliance');
         expect(routeInScope('genie://compliance?workspace=other', scope(true), [])).toBe('genie://workspace/shop');
         const went: string[] = [];
         const remote = { host: 'alphar', driver: null, driving: false, locked: false };
         await draw(shell('genie://workspace/shop', { windowScope: scope(true), remote, onNavigate: (r) => { went.push(r); } }));
-        await click(at('[data-action="open-compliance"]'));
-        expect(went).toEqual(['genie://compliance?workspace=shop']);
+        await click(at('[data-workspace-tab="compliance"]'));
+        expect(went).toEqual(['genie://workspace/shop?view=compliance']);
         await draw(shell('genie://compliance?workspace=shop', { windowScope: scope(true), remote }));
         await until('the page', () => at('[data-compliance-ready="shop"]') !== null);
         expect(at('[data-compliance-read-only]')).not.toBeNull();

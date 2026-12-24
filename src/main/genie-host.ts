@@ -111,7 +111,7 @@ import { AppInboxHost } from './app-inbox-host.js';
 import { shutDownHosted } from './host-shutdown.js';
 import { startBeat } from './safe-mode-beat.js';
 import { SafeMode } from './safe-mode-host.js';
-import { hostHostingOptions, hostMachinePaths } from './hosting-inputs.js';
+import { hostHostingOptions, hostMachinePaths, phpCacheInputs } from './hosting-inputs.js';
 import { TerminalHost } from './terminal-host.js';
 import { TerminalsService } from './terminals-host.js';
 import { terminalWorkspaceOf, workspaceFolders } from './host-share-scope.js';
@@ -268,6 +268,7 @@ import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwri
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
 import { playwrightServerPort } from './playwright-server.js';
 import { nodePhpVersionsFs } from './php-versions.js';
+import { keepPhpCache, PhpCacheKeeper } from './php-cache.js';
 import { toolchainTrash } from './tree-trash.js';
 import { checkProviderHealth, locateProviderProgram, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
 import { SavedPath } from './saved-path.js';
@@ -1139,14 +1140,14 @@ async function main(): Promise<void> {
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
         isLocalAgent: (id) => hostRegistry.listAgents().some((a) => a.id === id),
         // ...and a mounted one takes the settings Tynn holds for it, written before its first session gets its servers.
-        onAdopted: async (agent, settings) => {
+        onAdopted: async (agent, settings, kept) => {
             const registry = phoneRegistryNow;
             if (!registry) return;
             // A tool setting is Claude's alone (agent-ops-host setPermissions); one write for all of it.
             const { permissions, ...rest } = settings;
-            await registry.applyMountedSettings(agent.id, { ...rest, ...(permissions && agent.provider === 'claude' ? { permissions } : {}) });
+            await registry.applyMountedSettings(agent.id, { ...rest, ...(permissions && agent.provider === 'claude' ? { permissions } : {}) }, kept);
             registry.touch();
-            lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'}`);
+            lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'} kept=${Object.keys(kept).join(',') || 'none'}`);
         },
     });
     // THE HOST BRINGS TYNN TOOLS BACK, with no window (host-tynn-recovery.ts). Built once the session host exists.
@@ -2768,7 +2769,10 @@ async function main(): Promise<void> {
         progress,
         log: (line) => { say(line); lifecycleLog(line); },
     }, update, (outcome) => (outcome.kind === 'repaired' ? null : outcome.reason));
-    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, download: downloadFeature, busy: step => hostFeatures?.busy(step),
+    // PHP'S CACHE FILES HAVE A LIMIT (Tynn #1245): looked at once the sites are up, then every hour. Only PHP on Windows keeps such files.
+    const phpCache = process.platform === 'win32' ? new PhpCacheKeeper({ ...phpCacheInputs(home), log: (line) => { say(line); lifecycleLog(line); } }) : undefined;
+    if (phpCache) keepPhpCache(phpCache);
+    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {

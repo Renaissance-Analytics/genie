@@ -5,10 +5,12 @@
  *
  *   node scripts/third-party-notices.mjs app
  *       the last step of `npm run build`. The packages whose modules the bundler put in dist/ (each bundle records them,
- *       `recordBundle` below), and the production packages of package-lock.json, which are packed whole. The client and the
+ *       `recordBundle` below), the production packages of package-lock.json, which are packed whole, and the Go modules in
+ *       Caddy (scripts/program-parts.mjs). The client and the
  *       host carry this list. It is also put in dist/, where Settings opens it. On Windows, the list of genie-launch.exe too.
  *   node scripts/third-party-notices.mjs launcher
- *       the crates linked into the launcher on Windows and on Linux, from `cargo metadata` (scripts/build-track-packages.mjs)
+ *       the crates linked into the launcher on Windows and on Linux, from `cargo metadata` (scripts/build-track-packages.mjs),
+ *       and the Rust standard library of the toolchain that builds it (scripts/program-parts.mjs)
  *
  * IT FAILS THE BUILD on a part whose licence is not on the allowed list (scripts/third-party-licences.json), or that brings
  * no whole licence text. A person settles such a part: they add its exact version to `accepted`, with the licence it is taken
@@ -20,7 +22,8 @@
  * shows the standard text of the licence, marked as such. When a text turns up, the build stops: the acceptance is out of date.
  *
  * THE SAME COMMIT GIVES THE SAME BYTES on Windows and Linux: sorted by code point, LF alone, no path and no date, and
- * a package that is only for one system is listed on all of them. The file counts in the tracks' fingerprints.
+ * a package that is only for one system is listed on all of them. The file counts in the tracks' fingerprints. The launcher's
+ * is the same where the Rust is: it lists the standard library of the one it was built with.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -28,6 +31,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CADDY_MODULES, IN_CADDY, IN_RUST, caddyParts, leftOut, namedIn, readCaddyModules, rustPartsOf } from './program-parts.mjs';
 
 export const THIRD_PARTY_FILE = 'THIRD-PARTY-NOTICES';
 export const APP_NOTICES = 'build/third-party/THIRD-PARTY-NOTICES';
@@ -46,9 +50,9 @@ What others made in it is listed in the client's THIRD-PARTY-NOTICES file, and i
 LICENSE.electron.txt and LICENSES.chromium.html beside the client's program.
 `;
 
-/** What is in the package and not in the list, said in it. */
-export const APP_UNLISTED = "Caddy's program contains Go modules that are not listed here one by one.";
-export const LAUNCHER_UNLISTED = 'The launcher contains the Rust standard library, whose parts are not listed here one by one.';
+/** Where the parts that are not from the registry named above are from, said in the file. */
+export const APP_ALSO = `Those marked "${IN_CADDY}" are the Go modules its program is made of, and Go itself:\nhttps://pkg.go.dev/<name>@<version>`;
+export const LAUNCHER_ALSO = `Those marked "${IN_RUST}" are the ones Rust\nnames for the version the launcher was built with. Rust names those of every\nsystem, so not all of them are in the launcher.`;
 
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const slashes = (path) => path.replaceAll(String.fromCharCode(92), '/');
@@ -128,6 +132,7 @@ export function kindsIn(text) {
     if (asIs && s.includes('permission is hereby granted, free of charge') && s.includes('this permission notice')) kinds.push('MIT');
     if (asIs && /permission to use, copy, modify,? and (?:or )?distribute/.test(s)) kinds.push('ISC');
     if (asIs && s.includes('redistribution and use in source and binary forms')) kinds.push(/neither the names?|names? of [^.]{0,120}may (?:not )?be used/.test(s) ? 'BSD-3-Clause' : 'BSD-2-Clause');
+    if (s.includes('cc0 1.0 universal') && s.includes('statement of purpose') && s.includes('waiver')) kinds.push('CC0-1.0');
     if (s.includes('apache license') && s.includes('terms and conditions for use, reproduction, and distribution') && s.includes('grant of patent license')) kinds.push('Apache-2.0');
     return kinds;
 }
@@ -300,7 +305,7 @@ export function noticesText({ parts, rules, whose, source, also }) {
     const line = (part) => {
         const accepted = rules.accepted[keyOf(part)];
         const licence = part.licence ?? (licenceOf(part) ? `${licenceOf(part)} (by its licence text)` : 'no licence named');
-        return `${part.name} ${part.version}: ${licence}${part.of ? ` (for one system; its licence is that of ${part.of})` : ''}${accepted ? `. ${accepted.declared ? withoutText(accepted.licence) : accepted.reason}` : ''}`;
+        return `${part.name} ${part.version}: ${licence}${part.of ? ` (for one system; its licence is that of ${part.of})` : ''}${part.within ? ` (${part.within})` : ''}${accepted ? `. ${accepted.declared ? withoutText(accepted.licence) : accepted.reason}` : ''}`;
     };
     const groups = new Map();
     for (const part of sorted) {
@@ -318,9 +323,9 @@ export function noticesText({ parts, rules, whose, source, also }) {
     return `${[`Third-party notices\n\n${whose}\nEach part stays under its own licence. ${source}${also ? `\n${also}` : ''}`, `${RULE}\nWhat others made\n${RULE}\n\n${sorted.map(line).join('\n')}`, ...sections, ...without].join('\n\n')}\n`;
 }
 
-/** The packages under a `node_modules` folder that `notices` does not name. */
+/** The packages under a `node_modules` folder that `notices` does not name, or names without a text. */
 export function unlisted(root, notices) {
-    const named = new Set(notices.split('\n').map((l) => /^(\S+ \S+): /.exec(l)?.[1]));
+    const named = namedIn(notices);
     const missing = new Set();
     const walk = (dir) => {
         for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -357,25 +362,28 @@ export function writeAppNotices(root) {
     for (const f of [APP_NOTICES, WINDOW_NOTICES]) rmSync(join(root, f), { force: true });
     const { rules, problems: kept } = readRules(root);
     const bundles = BUNDLES.map((b) => read(join(root, 'build', 'third-party', `bundle-${b}.json`)));
-    const parts = npmParts({ root, bundles });
-    sayKinds('the app', parts);
+    const packages = npmParts({ root, bundles });
+    const caddy = caddyParts(readCaddyModules(root));
+    const parts = [...packages, ...caddy];
+    sayKinds('the app', packages);
+    sayKinds(`Caddy (${CADDY_MODULES})`, caddy);
     const problems = [...kept, ...bundles.flatMap((b) => b.unknown).map((id) => `${JSON.stringify(id)}: a bundled module of no known package`), ...problemsOf(parts, rules)];
     if (problems.length) return problems;
     const text = noticesText({
         parts, rules,
         whose: 'What others made in the Genie app: its client and its host. The launcher\'s own\nlist is in its folder.',
         source: 'The source of each is at\nhttps://www.npmjs.com/package/<name>/v/<version>. Where one brings a\nLICENSE.third-party.md, that file is beside it in the app.',
-        also: APP_UNLISTED,
+        also: APP_ALSO,
     });
     write(join(root, APP_NOTICES), text);
     write(join(root, WINDOW_NOTICES), JSON.stringify({ text }));
     return [];
 }
 
-function cargo() {
-    const exe = process.platform === 'win32' ? 'cargo.exe' : 'cargo';
+function rustTool(name) {
+    const exe = process.platform === 'win32' ? `${name}.exe` : name;
     const at = [join(homedir(), '.cargo', 'bin'), ...(process.env.PATH ?? '').split(process.platform === 'win32' ? ';' : ':')].filter(Boolean).map((d) => join(d, exe)).find((p) => existsSync(p));
-    if (!at) throw new Error('no cargo: the launcher\'s third-party notices are made from its crates');
+    if (!at) throw new Error(`no ${name}: the launcher's third-party notices are made from its crates and its Rust`);
     return at;
 }
 
@@ -385,16 +393,23 @@ export function writeLauncherNotices(root, out = LAUNCHER_NOTICES) {
     const { rules, problems: kept } = readRules(root);
     const crate = join(root, 'native', 'launcher');
     // Both systems' crates on either, so that both builds write one file.
-    const metadata = (target) => JSON.parse(execFileSync(cargo(), ['metadata', '--format-version', '1', '--locked', '--filter-platform', target, '--manifest-path', join(crate, 'Cargo.toml')], { cwd: crate, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] }));
-    const parts = crateParts(['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu'].map(metadata));
-    sayKinds('the launcher', parts);
-    const problems = [...kept, ...problemsOf(parts, rules)];
+    const metadata = (target) => JSON.parse(execFileSync(rustTool('cargo'), ['metadata', '--format-version', '1', '--locked', '--filter-platform', target, '--manifest-path', join(crate, 'Cargo.toml')], { cwd: crate, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] }));
+    const crates = crateParts(['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu'].map(metadata));
+    sayKinds('the launcher', crates);
+    // The Rust this folder is built with (cargo and rustc read the folder's own choice of toolchain, when it has one).
+    const rustc = (...args) => execFileSync(rustTool('rustc'), args, { cwd: crate, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+    const rust = rustPartsOf(rustc('--print', 'sysroot'), rustc('-vV'));
+    sayKinds('the Rust standard library', rust);
+    // Rust names those of systems Genie is not made for too, some under other licences: they are listed, not held to the rules.
+    const problems = [...kept, ...problemsOf(crates, rules)];
     if (problems.length) return problems;
+    const linked = new Set(crates.map((p) => `${p.name}@${p.version}`));
+    const parts = [...crates, ...rust.filter((p) => !linked.has(`${p.name}@${p.version}`))];
     write(join(root, out), noticesText({
         parts, rules,
         whose: 'What others made in the Genie launcher, on Windows and on Linux.',
         source: 'The source of each is at\nhttps://crates.io/crates/<name>/<version>.',
-        also: LAUNCHER_UNLISTED,
+        also: LAUNCHER_ALSO,
     }));
     return [];
 }
@@ -403,7 +418,7 @@ export function writeLauncherNotices(root, out = LAUNCHER_NOTICES) {
 export function refuse(problems) {
     if (problems.length === 0) return;
     for (const p of problems) console.error(`### THIRD PARTY ${p}`);
-    throw new Error(`${problems.length} third-party part(s) (above) have a licence nobody has allowed, or no whole licence text. A person decides on each (scripts/third-party-licences.json).`);
+    throw new Error(`${problems.length} third-party part(s) (above) are not in the notices, have a licence nobody has allowed, or bring no whole licence text. A person decides on each (scripts/third-party-licences.json).`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
@@ -413,7 +428,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
         if (what === 'app') {
             // The single app on Windows holds the launcher as genie-launch.exe, when this machine could build it.
             const launch = existsSync(join(root, 'build', 'win-launcher', 'genie-launch.exe'));
-            refuse([...writeAppNotices(root), ...(launch ? writeLauncherNotices(root, 'build/win-launcher/THIRD-PARTY-NOTICES') : [])]);
+            const beside = 'build/win-launcher/THIRD-PARTY-NOTICES';
+            refuse([...writeAppNotices(root), ...(launch ? writeLauncherNotices(root, beside) : [])]);
+            if (launch) refuse(leftOut({ notices: readFileSync(join(root, beside), 'utf8'), launcher: readFileSync(join(root, 'build', 'win-launcher', 'genie-launch.exe')) }).map((p) => `${p}: in genie-launch.exe, and not in ${beside}`));
         } else if (what === 'launcher') refuse(writeLauncherNotices(root));
         else throw new Error('usage: third-party-notices.mjs app|launcher');
     } catch (e) {

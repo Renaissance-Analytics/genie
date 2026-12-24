@@ -11,7 +11,7 @@
  *   1 a public repo: the warning waits      2 Add to .gitignore: saved, git leaves it out, nothing waits
  *   3 not known to be public or private     4 Write anyway: saved, and the next write asks nobody
  *   5 git already has the file: no line is offered                6 the warning in a narrow window
- * and on the Compliance page (Tynn #519), pressed as a person presses it:
+ * and in the workspace's Compliance tab (Tynn #519, #1290), pressed as a person presses it:
  *   7 the warning where the answer was given     8 added to .gitignore: saved, and what applies is up to date
  *   9 it did not work: why, and Retry            10 git has the files already     11 taken out of git
  *   12 "Write anyway" while Genie works on it    13 written anyway
@@ -338,7 +338,7 @@ try {
     check(withReports?.text.includes(FOLDER) === true, '5c-with-a-report-in-git-it-says-that-reports-go-too', JSON.stringify(withReports));
     await shot('5c-git-has-a-report-too');
 
-    // ── ON THE COMPLIANCE PAGE (Tynn #519) ──
+    // ── IN THE WORKSPACE'S COMPLIANCE TAB (Tynn #519, #1290) ──
     /** A real press, where the thing is: what is covered is found here, not by a person. */
     const pressAt = async (sel) => {
         const p = await until(`${sel} to be pressable`, () => ev((s) => { const e = document.querySelector(s); if (!e || e.disabled) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return e.contains(document.elementFromPoint(x, y)) ? { x, y } : null; }, sel), 15_000);
@@ -349,9 +349,10 @@ try {
     const waits = () => ev(() => { const w = document.querySelector('[data-compliance-waiting]'); return w ? { text: w.textContent, failed: w.querySelector('[data-waiting-failed]')?.textContent ?? null, buttons: [...w.querySelectorAll('button')].map((b) => b.textContent.trim()), whole: w.getBoundingClientRect().top >= 0 && w.getBoundingClientRect().bottom <= innerHeight, cut: [...w.querySelectorAll('*')].some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible') } : null; });
     const settled = (option) => until(`"${option}" to be done`, () => ev((o) => document.querySelector(`[data-compliance-settled="${o}"]`)?.textContent ?? null, option), 20_000);
     const nextAsked = () => ev(() => document.querySelector('[data-compliance-next]')?.getAttribute('data-compliance-next') ?? null);
-    /** Opens the page of one workspace and answers its first question; the warning, once it is there. */
-    const answerOnPage = async (workspace) => {
-        await ev((ws) => { window.location.hash = `#genie://compliance?workspace=${ws}`; return true; }, workspace);
+    /** Opens the tab of one workspace, by hand or by the link its page had, and answers its first question; the warning, once it is there. */
+    const answerOnPage = async (workspace, byLink = false) => {
+        if (byLink) await ev((ws) => { window.location.hash = `#genie://compliance?workspace=${ws}`; return true; }, workspace);
+        else if (!(await pressAt(`[data-nav="genie://workspace/${workspace}"]`)) || !(await pressAt(`[data-surface="workspace"][data-workspace="${workspace}"] [data-workspace-tab="compliance"]`))) return null;
         await until(`the page of ${workspace}`, () => ev((ws) => Boolean(document.querySelector(`[data-compliance-ready="${ws}"] [data-compliance-next]`)), workspace), 20_000);
         await pressAt('[data-compliance-next] [data-answer="yes"]');
         return until('the warning on the page', waits, 20_000);
@@ -359,7 +360,7 @@ try {
 
     // Nothing older is on screen: what these pictures show is the page's own.
     check((await press('Don’t save')) && (await gone()) === true && Object.keys(saved('ledger')).length === 0, '7a-dont-save-drops-it');
-    const onPage = await answerOnPage('catalog');
+    const onPage = await answerOnPage('catalog', true);
     const before = await nextAsked();
     check(onPage?.text.includes('This repo is public.') && ['Add to .gitignore', 'Write anyway', 'Don’t save'].every((b) => onPage.buttons.includes(b)) && !onPage.cut && (await card()) === null, '7-the-page-shows-the-warning-and-no-toast-says-it-again', JSON.stringify(onPage));
     await shot('7-page-the-warning');

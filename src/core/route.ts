@@ -42,7 +42,7 @@ import { sectionFromRoute, type SectionId } from './settings-nav.js';
 export type Pin = 'right';
 
 /** Modifiers that ride any surface. The chat flyout is not a surface of its own. */
-interface Common {
+export interface Common {
     chat: string | null;
     pin: Pin | null;
     /**
@@ -56,13 +56,13 @@ interface Common {
 export type AgentTab = 'stream' | 'files' | 'changes' | 'shells' | 'terminal' | 'activity' | 'settings';
 export type WorkspacePanel = 'files';
 /** `tab:<id>` is a tab the person designed (Tynn #282, core/workspace-tabs.ts). */
-export type WorkspaceView = 'home' | 'terminals' | 'settings' | 'github' | 'tynn' | 'artboard' | 'storage' | `tab:${string}`;
+export type WorkspaceView = 'home' | 'terminals' | 'settings' | 'github' | 'tynn' | 'artboard' | 'storage' | 'compliance' | `tab:${string}`;
 /**
  * A workspace's named views. THE ONE LIST: the window's address (core/address.ts) names its tabs from it, so a view added
  * here is a tab the address can carry. ArtBoard (#739) and Storage (#697) were added here only, and the address wrote them
  * as the Dashboard: their tabs did nothing (beta.64).
  */
-export const WORKSPACE_VIEWS: readonly WorkspaceView[] = ['home', 'terminals', 'settings', 'github', 'tynn', 'artboard', 'storage'];
+export const WORKSPACE_VIEWS: readonly WorkspaceView[] = ['home', 'terminals', 'settings', 'github', 'tynn', 'artboard', 'storage', 'compliance'];
 /** A designed tab's id, as `core/workspace-tabs.ts` mints it; anything else in `view=` falls back to the Agents view. */
 const DESIGNED_TAB = /^tab:[A-Za-z0-9-]{1,40}$/;
 function workspaceViewOf(raw: string | null): WorkspaceView {
@@ -121,8 +121,11 @@ export type Route =
     /** The councils (Tynn #867): all of them, one by its slug, or one of its proposals. */
     | ({ surface: 'councils'; council: string | null; ref: string | null } & Common)
     | ({ surface: 'hosting'; tab?: HostingTab; commandRun?: { processId: string; workspaceId: string } } & Common)
-    /** COMPLIANCE (Tynn #518): what applies in one workspace; `null` = none named, so the one last visited. */
-    | ({ surface: 'compliance'; workspaceId: string | null } & Common)
+    /**
+     * A LINK TO COMPLIANCE THAT NAMES NO WORKSPACE. Compliance is a tab of every workspace (Tynn #1290), so this is no page: the
+     * window opens the tab of the workspace the person is in, or was in last (compliance-view.ts `complianceLink`).
+     */
+    | ({ surface: 'compliance' } & Common)
     /** Genie 1's sidebar (core/settings-nav.ts): the page shown; `null` = none asked for (General). */
     | ({ surface: 'settings'; section: SectionId | null } & Common)
     /** The Genie browser; the page it shows rides the URL so back and deep links work. */
@@ -135,6 +138,11 @@ const PLAIN_FEATURES: readonly PlainFeature[] = ['knowledge', 'flows'];
 
 function dashboard(common: Common): Route {
     return { surface: 'dashboard', ...common };
+}
+
+/** A workspace's Compliance tab (Tynn #1290), with what rides the route `common`. */
+export function complianceTab(workspaceId: string, common: Common): Route {
+    return { ...common, surface: 'workspace', workspaceId, view: 'compliance', panel: null, file: null, line: null, filter: null, detached: false };
 }
 
 /**
@@ -282,8 +290,11 @@ export function parseRoute(input: string): Route {
             return { surface: 'hosting', ...(HOSTING_TABS.includes(tab as HostingTab) ? { tab: tab as HostingTab } : {}), ...(tab === 'processes' && processId && workspaceId ? { commandRun: { processId, workspaceId } } : {}), ...common };
         }
 
-        case 'compliance':
-            return { surface: 'compliance', workspaceId: params.get('workspace') || null, ...common };
+        // Compliance was a page with a workspace picked on it; it is that workspace's tab now (Tynn #1290).
+        case 'compliance': {
+            const workspaceId = params.get('workspace');
+            return workspaceId ? complianceTab(workspaceId, common) : { surface: 'compliance', ...common };
+        }
 
         // The AgentInbox is a flyout now, not a page: an old link to the page opens the flyout over the Dashboard.
         case 'inbox':
@@ -310,9 +321,6 @@ export function formatRoute(route: Route): string {
                 params.set('process', route.commandRun.processId);
                 params.set('workspace', route.commandRun.workspaceId);
             }
-            break;
-        case 'compliance':
-            if (route.workspaceId !== null) params.set('workspace', route.workspaceId);
             break;
         case 'dashboard':
             if (route.item) params.set('item', route.item);
