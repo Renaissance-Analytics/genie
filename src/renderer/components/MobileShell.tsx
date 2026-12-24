@@ -46,6 +46,7 @@ import { readsOnPage } from '../../core/council-deck.js';
 import { councilRoute, isCouncilRoute } from '../../core/council-page.js';
 import { CouncilsSurface } from './CouncilsPage.js';
 import { headroomOf } from '../../core/headroom.js';
+import { useCallsNow } from '../use-calls-now.js';
 
 /**
  * THE PHONE'S SHELL — the owner, 2026-10-30: "The mobile ui only need the workspace selector, workstation dashboard, agent
@@ -493,6 +494,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const thread = useMemo(() => (detail ? chatThreadFrom(detail, detail.agent.id, agentRows ?? [], Date.now, undefined, null, older?.pages) : null), [detail, agentsKey, older?.pages]);
     // A plan's limit reading in the ledger: its costs read as API prices, in the plan (Tynn #747).
     const detailOnPlan = useMemo(() => (detail ? headroomOf(detail.rows) !== null : false), [detail]);
+    const calls = useCallsNow(detail?.session ?? null, detail?.agent.fidelity);
     const followKey = chatFollowKey(thread?.agentId ?? null, thread?.messages ?? []);
     // Following the end of the chat, as the desktop's does: new words come into view unless you scrolled up to read.
     useLayoutEffect(() => {
@@ -645,6 +647,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     <div className="min-h-0 flex-1">
                         <Stream
                             rows={detail.rows}
+                            calls={calls}
                             lanes={null}
                             at={null}
                             selectedId={selectedRow}

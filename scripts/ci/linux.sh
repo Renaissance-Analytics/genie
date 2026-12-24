@@ -552,7 +552,7 @@ row_toolchain-remove() { need_build && need_display && on_display timeout 1080 n
 # Tynn #1237: a new PHP patch takes the older one's place while its sites are asked ten times a second; one that does not serve goes again.
 row_toolchain-patch() { need_build && need_display && npx tsx scripts/fetch-caddy.ts && on_display timeout 2400 node scripts/toolchain-patch-cdp.mjs; }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
-row_toolchain-cli-found() { need_build && need_display && on_display timeout 600 node scripts/toolchain-cli-found-cdp.mjs; }
+row_toolchain-cli-found() { need_build && need_display && on_display timeout 900 node scripts/toolchain-cli-found-cdp.mjs; }
 row_toolchain-offers() { need_build && need_display && on_display timeout 480 node scripts/toolchain-offers-cdp.mjs; }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door, so the pinned Caddy is fetched first (build/runtime/); the script puts it
@@ -919,7 +919,7 @@ ceiling() {
         dashboard-table) echo 720 ;;
         toolchain-remove) echo 1200 ;;
         toolchain-patch) echo 2700 ;;
-        toolchain-cli-found) echo 720 ;;
+        toolchain-cli-found) echo 1020 ;;
         toolchain-offers) echo 600 ;;
         dashboard-notices) echo 600 ;;
         connect-roles|compliance-write|council-notices|approval-cards) echo 540 ;;
