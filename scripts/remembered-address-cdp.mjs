@@ -275,6 +275,17 @@ try {
     }
     await waitFor(main, 'the pairing to be kept', [(url) => window.genieTest.deviceLink.hosts().then((h) => h.includes(url)), STUDIO_URL], 20_000);
 
+    // Its own window lies on the main one. Windows gives a page that is wholly covered no presses at all (14 of 14 measured, none
+    // arrived), and no person could press there either: that window is closed first, and the main one must then be in view.
+    const inView = () => document.visibilityState;
+    const covered = await main.evaluate(inView);
+    await win.evaluate('setTimeout(() => window.close(), 0); true');
+    const closed = await (async () => { for (const until = Date.now() + 15_000; Date.now() < until; await sleep(250)) if (!(await targets()).some((t) => t.type === 'page' && String(t.url).includes('remote='))) return true; return false; })();
+    const uncovered = await waitFor(main, 'the main window to be in view', () => document.visibilityState === 'visible', 15_000);
+    proof.seen.mainWindow = { under: covered, closed, after: await main.evaluate(inView) };
+    say(`the main window: ${JSON.stringify(proof.seen.mainWindow)}`);
+    if (!closed || !uncovered) throw new Error('the main window is not in view, so nothing pressed there would count');
+
     say('the form in the main window');
     await main.evaluate('location.reload(); true').catch(() => {});
     await sleep(2_000);
@@ -331,7 +342,9 @@ try {
     const seenWhole = {};
     await typeIn(safe, HOST, 'ws://studio.your-tailnet.ts.net:7421/genie');
     for (const [at, width] of [['window', ''], ['dialog', '462px']]) seenWhole[at] = await safe.evaluate((selector, w) => { const f = document.querySelector(selector); f.form.style.width = w; const seen = { inside: f.clientWidth, text: f.scrollWidth }; f.form.style.width = ''; return seen; }, HOST, width);
-    check('8-an-ordinary-address-is-seen-whole', Object.values(seenWhole).every((f) => f.inside > 0 && f.text <= f.inside), seenWhole);
+    // CONTROL: in the width the field had before, the same address does not fit, so the measure can say so.
+    const tooNarrow = await safe.evaluate((selector) => { const f = document.querySelector(selector), had = f.style.width; f.style.width = '217px'; const seen = { inside: f.clientWidth, text: f.scrollWidth }; f.style.width = had; return seen; }, HOST);
+    check('8-an-ordinary-address-is-seen-whole', Object.values(seenWhole).every((f) => f.inside > 0 && f.text <= f.inside) && tooNarrow.text > tooNarrow.inside, { ...seenWhole, tooNarrow });
 } catch (error) {
     check('the-run-threw', false, error instanceof Error ? error.message : String(error));
 }
