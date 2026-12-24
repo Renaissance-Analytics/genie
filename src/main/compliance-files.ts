@@ -275,6 +275,7 @@ export class ComplianceFiles {
                 return { ok: false, full: true, reason: `Not saved. ${WARNING[hold.told]} ${full}` };
             }
             const note = await this.#noteFor(workspaceId, writing);
+            for (const w of held.replacedBy(workspaceId, writing).gone) w.settled?.({ refused: 'A later run shows the same, and that one took its place.' });
             held.hold(workspaceId, { key: writing.key, what: writing.what, said: writing.said, folder, name: planned.name, note, settled: writing.settled, run: (said) => this.#write(place, { ...writing, said, note }) }, hold);
             return { ok: false, held: hold.told, reason: `Not saved yet. ${WARNING[hold.told]} It waits on Genie's Deck, where only a person can answer; it is lost if Genie stops before that.${note === null ? '' : ' You get a mail when it is saved, when it is not, or when it is lost: do not ask again.'}` };
         }
