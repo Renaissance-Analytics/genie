@@ -19,7 +19,7 @@ export function isComplianceMethod(method: string): method is ComplianceMethod {
 /** One call, checked. Remote-host holds a guest to its workspace first; the same check is here for any other way in. */
 export async function answerCompliance(port: CompliancePort | undefined, method: ComplianceMethod, args: readonly unknown[], context: CallContext = RESTRICTED_CALL_CONTEXT): Promise<unknown> {
     if (!port) return NOT_READY;
-    const [workspaceId, what] = args;
+    const [workspaceId, what, given] = args;
     if (typeof workspaceId !== 'string' || workspaceId === '') return { ok: false, reason: 'Name a workspace.' };
     if (context.workspaceId !== null && context.workspaceId !== workspaceId) return { ok: false, reason: 'That is not the workspace this link shares.' };
     const id = typeof what === 'string' ? what : '';
@@ -40,7 +40,7 @@ export async function answerCompliance(port: CompliancePort | undefined, method:
         case 'compliance.guides':
             return port.guides(workspaceId);
         case 'compliance.run':
-            return context.readonly ? ONLY_READS : port.runAsPerson(workspaceId, id, you);
+            return context.readonly ? ONLY_READS : port.runAsPerson(workspaceId, id, you, given);
         case 'compliance.stop':
             // `id`: a run's, not a review's.
             return context.readonly ? ONLY_READS : port.stop(workspaceId, id);

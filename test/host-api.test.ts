@@ -76,6 +76,7 @@ function fakes() {
             setAccessScope: async (id, scope) => { calls.push(`agent-scope:${id}:${scope}`); return { ok: true }; },
             setAccessAgents: async (id, ids) => { calls.push(`agent-chosen:${id}:${ids === null ? 'off' : ids.join(',')}`); return { ok: true }; },
             models: async (id, refresh) => { calls.push(`agent-models:${id}:${refresh}`); return { ok: true }; },
+            renewTynnKey: async (id, revokeUnused) => { calls.push(`agent-renew-tynn-key:${id}:${String(revokeUnused)}`); return { ok: true, made: true }; },
             setAutoApprove: async (id, on) => { calls.push(`agent-auto:${id}:${on}`); return { ok: true }; },
             setManageTabs: async (id, on) => { calls.push(`agent-tabs:${id}:${on}`); return { ok: true }; },
             setDrivePages: async (id, on) => { calls.push(`agent-pages:${id}:${on}`); return { ok: true }; },
@@ -178,6 +179,13 @@ describe('invoke', () => {
         expect(await api.invoke('agents.setBudget', ['agent_a', null])).toMatchObject({ ok: true });
         expect(await api.invoke('agents.diagnose', ['agent_a'])).toMatchObject({ ok: true, diagnosis: { state: 'healthy' } });
         expect(f.calls).toEqual(['agent-restart:agent_a:fresh', 'agent-delete:agent_a:delete', 'agent-switch:agent_a:codex', 'agent-budget:agent_a:null']);
+    });
+
+    it('agents.renewTynnKey revokes an unused key only for an explicit true (Tynn #1289)', async () => {
+        const f = fakes();
+        const api = buildHostApi(f.deps);
+        for (const more of [[], ['yes'], [1], [{}], [false], [true]]) await api.invoke('agents.renewTynnKey', ['agent_a', ...more]);
+        expect(f.calls).toEqual([...Array(5).fill('agent-renew-tynn-key:agent_a:false'), 'agent-renew-tynn-key:agent_a:true']);
     });
 
     it('agents.toolOutput (Tynn story #386): a tool row’s whole output, on demand, from the host; a read; its arguments narrowed', async () => {

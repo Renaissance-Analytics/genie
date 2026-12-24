@@ -199,3 +199,7 @@ Comparing advance WIDTHS cannot detect tofu in a monospace font, where every gly
 width by definition — tofu included. The control (an ASCII `A` must not match tofu) failed in
 the mono stack and the script refused to report, rather than announcing that every monospace
 character was missing. **A control that refuses to report is worth more than a result.**
+
+## D10 — "Write anyway" and a repo that was private in between
+
+Genie asks again about compliance files when a repo goes from public to private and back, but only if it wrote one while the repo was private: it looks at the repo when it writes, and at no other time.

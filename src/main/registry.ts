@@ -455,6 +455,11 @@ export class Registry {
         return () => this.#recordListeners.delete(listener);
     }
 
+    /** Something this agent's detail says changed, though no setting did (its Tynn key, Tynn #1289): its page reads it again. */
+    touchAgent(agentId: AgentId): void {
+        this.#changed(agentId);
+    }
+
     /** Call when live session state changed. The registry does not watch anything itself. */
     touch(): void {
         this.#emit();

@@ -45,6 +45,11 @@ export const NOT_THERE = 'Compliance is not here yet. Update Genie on that machi
 export const saidOf = (reason: string): string => (/is not a bridge method/.test(reason) ? NOT_THERE : reason);
 export const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** Whether the answers there are say this by now. */
+function isThere({ profile }: ComplianceScope, { question, answer }: Answering): boolean {
+    return profile.state !== 'not_known' && (profile.state === 'known' ? profile.answers.find((a) => a.question_id === question.id)?.answer ?? null : null) === answer;
+}
+
 export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId: string): Compliance {
     const [reading, setReading] = useState<ComplianceReading>(bridge ? { state: 'reading' } : { state: 'failed', reason: NOT_THERE });
     const [saving, setSaving] = useState<Answering | null>(null);
@@ -57,7 +62,10 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         const mine = ++turn.current;
         if (!bridge) { setReading({ state: 'failed', reason: NOT_THERE }); return; }
         const got = await bridge.scope(workspaceId).catch((error: unknown) => ({ ok: false as const, reason: wordsOf(error) }));
-        if (turn.current === mine) setReading(got.ok ? { state: 'ready', scope: got.scope, you: got.you } : { state: 'failed', reason: saidOf(got.reason) });
+        if (turn.current !== mine) return;
+        // It may have been saved meanwhile, by a person on another machine or by a later write that took it along.
+        if (got.ok) setUnsaved((now) => (now?.held && isThere(got.scope, now) ? null : now));
+        setReading(got.ok ? { state: 'ready', scope: got.scope, you: got.you } : { state: 'failed', reason: saidOf(got.reason) });
     }, [bridge, workspaceId]);
     const inSight = useInSight(() => { if (!busy.current) void read(); });
 
