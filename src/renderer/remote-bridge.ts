@@ -40,6 +40,7 @@ import type { DisplayPost } from '../core/artboard.js';
 import type { QuestionMedia } from '../core/question-media.js';
 import type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { readTypingEvent } from '../core/typing-mirror.js';
+import { onlyLook } from '../core/only-look.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { CouncilAnswer, CouncilsView, ProposalView } from '../core/council-page.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
@@ -696,7 +697,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 if (state.connected) void call('agent.unwatch', agentId);
             };
         },
-        openAgent: (agentId) => fire('openAgent', agentId),
+        // Sent by the window itself as a chat is shown, not by a press: a window that may only look has nothing to ask (Tynn #1265).
+        openAgent: (agentId) => { if (onlyLook(state) === null) fire('openAgent', agentId); },
         stopAgent: (agentId) => fire('stopAgent', agentId),
         cancelTurn: (agentId, intent) => answer<{ ok: true } | { ok: false; reason: string }>('cancelTurn', agentId, intent),
         stopToolCall: (agentId, toolCallId) => answer<{ ok: true; ended: number } | { ok: false; reason: string }>('stopToolCall', agentId, toolCallId),
@@ -828,7 +830,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // Inline always: a page is bounded well under every frame (core/older-chat.ts OLDER_PAGE_BYTES).
             olderMessages: (agentId, ask) => (remoteAgents ? remoteAgents.older(agentId, ask) : older(agentId, ask)),
             // What this window's composer holds (Tynn #730), and what another window on an agent is typing.
-            typing: (agentId, text, source) => answer('agents.typing', agentId, text, source),
+            typing: (agentId, text, source) => (onlyLook(state) === null ? answer('agents.typing', agentId, text, source) : Promise.resolve({ ok: false, reason: 'this window may only look' })),
             onTyping: (listener) => on(local ? LOCAL_EVENTS.typing : TYPING_EVENT, (p) => { const event = readTypingEvent(p); if (event) listener(event); }),
         },
         // The file panel is host-local today: a remote window gets the honest "no files host" rather than another machine's tree.

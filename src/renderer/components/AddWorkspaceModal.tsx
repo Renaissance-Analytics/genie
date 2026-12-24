@@ -5,6 +5,7 @@ import { defaultRemoteChoice, remoteChoiceProblem, type Published, type RemoteCh
 import type { GithubView } from '../../core/github.js';
 import { PublishedView, RemoteChoiceView, type GithubAsk } from './AgiRemoteChoice.js';
 import { TynnProjectLink, type TynnLinkApi } from './TynnProjectLink.js';
+import { LookOff, OnlyLookLine } from '../only-look.js';
 
 /**
  * ADD A WORKSPACE — GENIE 1'S MODAL (the owner, 2026-10-21: "WTf happened to my fucking new workspace UX … Look at Genie
@@ -101,12 +102,15 @@ export function NewWorkspaceForm({ name, parent, sep, busy, error, onName, onBro
                 </div>
                 <span data-lands-at="" className="text-xs text-[var(--fg-3)]">{lands ? `Lands at ${lands}` : 'Pick the folder your workspaces live in.'}</span>
             </div>
+            <LookOff>
             {tynnLink ?? null}
             {remote && onRemote ? <RemoteChoiceView choice={remote} github={github ?? null} folder={folder} onChoice={onRemote} onGithub={onGithub ?? (() => {})} /> : null}
+            </LookOff>
             {error ? <p data-add-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
+            <OnlyLookLine />
             <div className="flex items-center justify-end gap-2">
                 <Button size="xs" type="button" data-action="cancel-add" onClick={onCancel} className={button}>Cancel</Button>
-                <Button size="xs" labelClassName="contents" type="button" data-action="create-workspace" disabled={!ready} onClick={onCreate} className={primary}><Icon name="check" size="xs" />{busy ? 'Working…' : 'Create workspace'}</Button>
+                <LookOff><Button size="xs" labelClassName="contents" type="button" data-action="create-workspace" disabled={!ready} onClick={onCreate} className={primary}><Icon name="check" size="xs" />{busy ? 'Working…' : 'Create workspace'}</Button></LookOff>
             </div>
         </div>
     );

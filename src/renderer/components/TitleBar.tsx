@@ -155,6 +155,8 @@ export interface RemoteBadge {
     readonly lostTo?: string | null | undefined;
     /** The person at the host set this window to watch only (Tynn #732): said, and Take control is not offered. */
     readonly viewOnly?: boolean | undefined;
+    /** The link itself only reads (Tynn #1265). */
+    readonly readonly?: boolean | undefined;
     readonly onTakeControl?: (() => void) | undefined;
     /** End this window's link to the host (Tynn #640: it used to be on Settings → Remote access). Absent = no button. */
     readonly onDisconnect?: (() => void) | undefined;
@@ -448,7 +450,7 @@ export function TitleBar(props: TitleBarProps) {
                             </Popover.Content>
                         </Popover>
                     ) : null}
-                    <span className="text-[var(--fg-3)]">{remote.viewOnly ? 'view only' : remote.locked ? 'locked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
+                    <span className="text-[var(--fg-3)]">{remote.readonly ? 'read only' : remote.viewOnly ? 'view only' : remote.locked ? 'locked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
                     {remote.onTakeControl && !remote.driving && !remote.locked && !remote.viewOnly ? (
                         <Button size="xs" type="button" data-action="take-control" onClick={remote.onTakeControl}
                             // no-drag: in the bar's drag region a click is the OS's.

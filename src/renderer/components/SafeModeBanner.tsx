@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
+import { Acts, KeptAway } from '../only-look.js';
 import { Button, Icon, Modal, Progress } from '@particle-academy/react-fancy';
 import { clockAmPm, fullDateTime } from '../../core/clock-words.js';
 import { UNKNOWN_CAUSE, type SafeModeView } from '../../core/safe-mode.js';
@@ -135,7 +136,7 @@ function HeldBanner({ view, active, estate, clock = clockAmPm, sleep = timer, on
                 <span role={running ? 'status' : 'alert'} data-safe-mode-words="" className="min-w-0">{words}{!active && !running ? ' Safe mode is off.' : ''}</span>
                 {running ? <Progress value={run.begun} max={run.total} size="sm" className="w-28 shrink-0" aria-label={words} /> : null}
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <Acts><div className="flex flex-wrap items-center gap-1.5">
                 {failed > 0 && !running ? (
                     <Button type="button" size="xs" variant="ghost" data-action="safe-mode-failures" onClick={() => setChoosing(new Set(items.filter((_, i) => statuses[i]!.kind === 'failed').map((i) => i.key)))}>See why</Button>
                 ) : null}
@@ -155,10 +156,10 @@ function HeldBanner({ view, active, estate, clock = clockAmPm, sleep = timer, on
                             {leaving?.phase === 'busy' ? 'Leaving…' : 'Leave safe mode'}
                         </Button>
                     )}
-            </div>
+            </div></Acts>
             {/* Last on the line; open, it takes a row of its own below. Hidden, not dropped, while a run goes on: a report being written is kept. */}
-            {crashReport && active ? <div className={running ? 'hidden' : 'contents'}><CrashReport port={crashReport} quiet /></div> : null}
-            {confirming ? (
+            {crashReport && active ? <div className={running ? 'hidden' : 'contents'}><KeptAway><CrashReport port={crashReport} quiet /></KeptAway></div> : null}
+            <Acts>{confirming ? (
                 <Modal open onClose={() => setConfirming(false)} size="sm">
                     <Modal.Header>Start everything?</Modal.Header>
                     <Modal.Body>
@@ -175,7 +176,7 @@ function HeldBanner({ view, active, estate, clock = clockAmPm, sleep = timer, on
                 <ChooseDialog items={choosing === 'all' ? items : items.filter((i) => choosing.has(i.key))} all={choosing === 'all'} started={started} total={items.length} estate={estate}
                     statusOf={(item) => statusOf(item)} onStart={(item) => void starter.startOne(item)} onStartMany={(many) => void starter.startMany(many)}
                     onAll={() => setChoosing('all')} onClose={() => setChoosing(null)} />
-            ) : null}
+            ) : null}</Acts>
         </div>
     );
 }

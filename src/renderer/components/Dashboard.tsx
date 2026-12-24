@@ -20,6 +20,7 @@ import type { AccountsAction, AccountsActResult } from '../../core/account-setti
 import { offerWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { WORKSPACE_PULSE } from './Sidebar.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
+import { Acts, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { agentStatusStyle } from '../agent-status-color.js';
 import { useDashboardFilter, useNeedsYouFilter } from '../dashboard-filter.js';
 import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, type DeckItem, type SignalAction, type SignalState } from '../../core/deck.js';
@@ -332,6 +333,8 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     const context = contextOf(row);
     const account = accountWords(row.account);
     const has = (column: DashboardColumn) => columns.includes(column);
+    // One that may only look (Tynn #1265): what is wrong is said, without the button that mends it.
+    const looking = useOnlyLook() !== null;
     // A Terminal that did not open is said on the row's windows button (Tynn #851), never a dead click; the next try clears it.
     const { failed: terminalFailed, open: openTerminal } = useTerminalOpener(windows?.onTerminal);
 
@@ -359,7 +362,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                  * address beside every name cut every name to a letter). Moving off it, or staying on it, is the warning colour.
                  */}
                 <ProviderLogo provider={row.provider} title={account?.words} className={account?.warn ? 'text-[var(--warning)]' : ''} />
-                {switchOffer ? (
+                {switchOffer && !looking ? (
                     <Button type="button" size="xs" variant="ghost" icon="arrow-right-left" data-switch-offer-row={switchOffer.offer.id}
                         aria-label={`${offerWords(switchOffer.offer)} Switch account`}
                         title={`${offerWords(switchOffer.offer)} Switch account`}
@@ -373,7 +376,8 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 {onOpenWorkspace ? (
                     <Button type="button" variant="ghost" size="xs" data-open-workspace={row.workspaceId} className="min-w-0 max-w-[16rem] px-0 text-xs font-normal text-[var(--fg-2)]" labelClassName="truncate" onClick={(event) => { event.stopPropagation(); onOpenWorkspace(row.workspaceId); }} title={workspaceName}>{workspaceName}</Button>
                 ) : <span className="max-w-[16rem] truncate text-xs text-[var(--fg-3)]" title={workspaceName}>{workspaceName}</span>}
-                {workspaceFault?.kind === 'folder'
+                {workspaceFault && looking ? <span data-workspace-fault-seen="" role="img" aria-label={workspaceFault.text} title={workspaceFault.text} className="shrink-0 text-[var(--warning)]"><Icon name="triangle-alert" size="xs" /></span>
+                    : workspaceFault?.kind === 'folder'
                     ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateFolder?.(row.workspaceId); }} />
                     : workspaceFault ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateRepo?.(row.workspaceId, workspaceFault.repo); }} /> : null}
             </div> : null}
@@ -409,7 +413,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 ) : null}
 
                 {/* Broken: the target is replaced by the ROUTE TO FIX IT. */}
-                {target?.kind === 'fixes' ? (
+                {target?.kind === 'fixes' && !looking ? (
                     <div className="flex min-w-0 gap-1.5">
                         {target.fixes.map((f) => (
                             <Button
@@ -520,7 +524,8 @@ export interface DashboardProps {
     /** Sidebar-only metadata exists even when there are no active workspaces. */
     hasHibernatedWorkspaces?: boolean | undefined;
     onOpenAgent: (agentId: string) => void;
-    onAddAgent: (workspaceId: string) => void;
+    /** Absent in a window that may only look (Tynn #1265). */
+    onAddAgent: ((workspaceId: string) => void) | undefined;
     onAddWorkspace?: (() => void) | undefined;
     onAddWorkspaceFromGit?: (() => void) | undefined;
     /** The third source (§6.1): the envelope from the Tynn project the token belongs to. */
@@ -721,6 +726,7 @@ const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px]
 const TAB_PILL = 'rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
 
 export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
+    const looking = useOnlyLook() !== null;
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
     const hibernatedIds = new Set((knownWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const rows = reportedRows.filter((row) => !hibernatedIds.has(row.workspaceId));
@@ -803,7 +809,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const band = deckBand(items);
     const staleItems = dismissableStale(band);
     const olderItems = dismissableOlderThan(band, waiting?.now ?? Date.now(), DAY_MS);
-    const strip = waiting ? signalStrip(waiting.signals) : [];
+    // One that may only look (Tynn #1265) has no AgentInbox to open.
+    const strip = waiting ? signalStrip(waiting.signals).filter((s) => !looking || (s.kind !== 'mail' && s.action === undefined)) : [];
     const chips = summaryChips(all);
     const workspaceOf = (row: AgentRow) => workspaces?.find((workspace) => workspace.id === row.workspaceId);
     const nameOf = (row: AgentRow) => {
@@ -848,6 +855,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     A workspace is a folder Genie works in. Add one and its agents appear here, with
                     what each is doing and what it has produced.
                 </p>
+                <Acts instead={<OnlyLookLine />}>
                 <Button type="button" size="md" icon="plus" data-add-workspace onClick={onAddWorkspace}>
                     Add a workspace
                 </Button>
@@ -861,6 +869,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                         From Tynn
                     </Button>
                 ) : null}
+                </Acts>
             </div>
         );
     }
@@ -880,13 +889,13 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 {/* The table's own controls are the Agents tab's (Tynn #1134): the Activity tab has its own filters. */}
                 {tab === 'agents' ? <>
                 {/* The questions nobody waits for any more: exactly the ones on screen, put aside in one go (the Deck's, kept). */}
-                {waiting?.onDismissStale && staleItems.length > 0 ? (
+                {!looking && waiting?.onDismissStale && staleItems.length > 0 ? (
                     <Button size="xs" type="button" data-action="deck-dismiss-stale" data-deck-stale={staleItems.length} onClick={() => waiting.onDismissStale?.(staleItems.map((i) => i.id))} title="Every question whose agent no longer waits; each agent is told" className={HEADER_BUTTON}>
                         {`Dismiss all stale (${staleItems.length})`}
                     </Button>
                 ) : null}
                 {/* The questions nobody is going to answer: put aside in one go, each agent told. Only when there are such. */}
-                {waiting?.onDismissOlder && olderItems.length > 0 ? (
+                {!looking && waiting?.onDismissOlder && olderItems.length > 0 ? (
                     <Button size="xs" type="button" data-action="deck-dismiss-older" data-deck-older={olderItems.length} onClick={() => waiting.onDismissOlder?.(DAY_MS)} title="Each agent is told its question was dismissed without an answer" className={HEADER_BUTTON}>
                         {`Dismiss all older than 1 day (${olderItems.length})`}
                     </Button>
@@ -979,12 +988,12 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 {faults?.[workspace.id]?.kind === 'folder' ? (() => { const text = faults[workspace.id]!.text; const parts = faultTextParts(text); return (
                     <span data-workspace-missing={workspace.id} title={text} className="order-last flex min-w-0 flex-1 basis-full text-[var(--warning)] @2xl:order-none @2xl:basis-0"><span className="truncate">{parts.head}</span><span className="shrink-0 whitespace-nowrap">{parts.tail}</span></span>
                 ); })() : null}
-                <span data-workspace-actions={workspace.id} className={`flex shrink-0 items-center gap-2${faults?.[workspace.id]?.kind === 'folder' ? ' ml-auto' : ''}`}>
-                    <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent(workspace.id)}>Add an agent</Button>
+                {looking ? null : <span data-workspace-actions={workspace.id} className={`flex shrink-0 items-center gap-2${faults?.[workspace.id]?.kind === 'folder' ? ' ml-auto' : ''}`}>
+                    <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent?.(workspace.id)}>Add an agent</Button>
                     {faults?.[workspace.id]?.kind === 'folder' ? <Button type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" onClick={() => onLocateFolder?.(workspace.id)}>Locate folder</Button> : null}
-                </span>
+                </span>}
                 {faults?.[workspace.id]?.kind === 'folder' ? null
-                    : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Button type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" onClick={() => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo)}>Locate repo</Button></> : null}
+                    : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Acts><Button type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" onClick={() => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo)}>Locate repo</Button></Acts></> : null}
             </div>)}
             <MailSignalLayer signals={mailSignals ?? []} />
             {arcs.paths ? <FlightPaths arcs={arcs.paths.arcs} size={arcs.paths.size} pointer={arcs.paths.pointer} reducedMotion={arcs.paths.reducedMotion} /> : null}
