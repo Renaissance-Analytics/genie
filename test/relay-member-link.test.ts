@@ -186,6 +186,64 @@ describe('the relay member, in genie-host', () => {
         expect(doors).toHaveLength(2);
     });
 
+    // Two connections to one workstation, only one of them let in by its person (Tynn #1261): the browser stood on the other,
+    // and somebody who WAS let in read "has not let this connection in".
+    describe('of two connections the host has let in one', () => {
+        const two = async () => {
+            const asked: string[] = [];
+            const dialled: Array<ReturnType<typeof fakeTransport>> = [];
+            let ask: (host: string) => Promise<unknown> = async () => { throw new Error('no door'); };
+            const browsers = new RemoteBrowsers(async (input) => { ask = input.open; return { port: 47001, close: () => {} }; });
+            const r = rig({ open: async () => {
+                const t = fakeTransport(), name = `connection ${dialled.length + 1}`;
+                (t.transport as { openSite: unknown }).openSite = async () => { asked.push(name); return { ok: true, stream: null }; };
+                dialled.push(t);
+                return { ok: true, transport: t.transport };
+            } }, browsers);
+            const dial = async (owner: string) => (await r.service.call(owner, 'openRelay', ['ws_alpha']) as { channel: string }).channel;
+            const letIn = (n: number) => { dialled[n - 1]!.hear(JSON.stringify({ kind: 'welcome', connectionId: `c${n}`, host: 'studio', isOwner: false, workspaceId: 'sample' })); };
+            return { r, dial, letIn, dialled, asked, ask: async () => { await ask('app.gen'); return asked.at(-1); } };
+        };
+
+        it('the one not let in browsed last: the site is asked for on the other', async () => {
+            const t = await two();
+            const mine = await t.dial('window-1'), other = await t.dial('window-2');
+            await t.r.service.call('window-1', 'browserVia', [mine]);
+            await t.r.service.call('window-2', 'browserVia', [other]);
+            // CONTROL: while the host has let in neither, the last to browse is asked, and the host's own words are shown.
+            expect(await t.ask()).toBe('connection 2');
+            t.letIn(1);
+            expect(await t.ask()).toBe('connection 1');
+            // Once both are in, the last to browse again.
+            t.letIn(2);
+            expect(await t.ask()).toBe('connection 2');
+        });
+
+        it('two windows come back after a drop, and only the second is let in: a reload is asked on the second', async () => {
+            const t = await two();
+            await t.r.service.call('window-1', 'browserVia', [await t.dial('window-1')]);
+            t.letIn(1);
+            t.dialled[0]!.drop('gone');
+            await t.dial('window-1');
+            await t.dial('window-2');
+            await new Promise((done) => setTimeout(done, 0));
+            t.letIn(3);
+            expect(await t.ask()).toBe('connection 3');
+        });
+
+        it('what a window sends counts for nothing: only the host’s own welcome lets it in', async () => {
+            const t = await two();
+            const mine = await t.dial('window-1'), other = await t.dial('window-2');
+            await t.r.service.call('window-2', 'browserVia', [other]);
+            await t.r.service.call('window-1', 'browserVia', [mine]);
+            t.letIn(1);
+            await t.r.service.call('window-2', 'browserVia', [other]);
+            await t.r.service.call('window-2', 'send', [other, JSON.stringify({ kind: 'welcome' })]);
+            t.dialled[1]!.hear(JSON.stringify({ kind: 'event', channel: 'welcome', payload: { kind: 'welcome' } }));
+            expect(await t.ask()).toBe('connection 1');
+        });
+    });
+
     it('a connection that never browsed keeps the site open when the one that did goes', async () => {
         const doors: Array<{ closed: boolean; open: (host: string) => Promise<unknown> }> = [];
         const browsers = new RemoteBrowsers(async (input) => { const d = { closed: false, open: input.open }; doors.push(d); return { port: 47001, close: () => { d.closed = true; } }; });
