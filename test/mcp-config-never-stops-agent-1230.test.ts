@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
@@ -303,8 +303,36 @@ describe('the sync: each file stands alone', () => {
     });
 });
 
-it('no words tell a person to edit an MCP file', async () => {
-    const words = await readFile('src/main/mcp-preparation-error.ts', 'utf8');
-    expect(words).toMatch(/Tynn could not be reached/);
-    expect(words).not.toMatch(/\.mcp\.json|config\.toml|conflicting custom tynn entry/);
+/** A sentence that asks for a step on a file: it begins with the step, or says the person must take it. */
+const ASKS = /(?:^|[.!?:;,] )(?:please |then |or |and )*(?:edit|open|change|fix|repair|remove|delete|rename|correct|check|restore|move|add|put|replace)\b[^.!?]*?(?:\bfiles?\b|[.]json\b|[.]toml\b|\bentry\b|\bentries\b|\bconfig\b)|\b(?:must|please|by hand|you (?:can|need to|have to))\b[^.!?]*?(?:[.]json\b|[.]toml\b|(?:tynn|genie|mcp|server) entry\b)/i;
+/** What an agent reads (its tools), and the compliance pages: no step for the person about an agent's MCP files. */
+const NOT_FOR_THE_PERSON = /^(?:main[/]mcp-tools|core[/]mcp-tool-summaries|core[/]compliance[/])/;
+const textsOf = (code: string): string[] => [...code.replace(/[/][*][^]*?[*][/]|^ *[/][/].*$/gm, '').matchAll(/'([^'\n]*)'|`([^`]*)`|"([^"\n]*)"|>([^<>{}]+)</g)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '').trim());
+
+describe('no words ask a person to edit an MCP file', () => {
+    it('in what Genie says when an agent’s Tynn cannot be prepared', async () => {
+        const words = await readFile('src/main/mcp-preparation-error.ts', 'utf8');
+        expect(words).toMatch(/Tynn could not be reached/);
+        expect(words).not.toMatch(/\.mcp\.json|config\.toml|conflicting custom tynn entry/);
+    });
+
+    it('in any other text of Genie’s about its agents’ servers and their files', async () => {
+        const files = (await readdir('src', { recursive: true })).map((f) => f.split(sep).join('/')).filter((f) => /[.]tsx?$/.test(f) && !NOT_FOR_THE_PERSON.test(f));
+        const found: string[] = [];
+        let read = 0;
+        for (const file of files) {
+            const texts = textsOf(await readFile(join('src', file), 'utf8')).filter((t) => t.length > 25 && t.length < 900 && /mcp|codex|cursor|claude code|tynn|toml|genie entry/i.test(t));
+            read += texts.length;
+            found.push(...texts.filter((t) => ASKS.test(t)).map((t) => `${file}: ${t}`));
+        }
+        expect(read).toBeGreaterThan(200);
+        expect(found).toEqual([]);
+    }, 60_000);
+
+    it('CONTROL: such words are seen, and what Genie did itself is none', () => {
+        for (const text of ['Remove the tynn entry from .mcp.json, then restart.', 'Codex did not start. Fix .codex/config.toml, then start it again.', 'Your .mcp.json is not valid. Please edit the file.', 'It has another one. You need to rename the tynn entry.'])
+            expect(ASKS.test(text), text).toBe(true);
+        for (const text of ['It has a genie entry that Genie did not write, so Genie left it as it is.', 'Codex did not start: the keep server in .codex/config.toml has no address and no command.'])
+            expect(ASKS.test(text), text).toBe(false);
+    });
 });
