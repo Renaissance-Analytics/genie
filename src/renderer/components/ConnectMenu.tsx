@@ -2,6 +2,7 @@ import { Button, Icon, Modal } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
 import { Flash } from './Flash.js';
 import { CONNECT_EMPTY_GUIDANCE, type ConnectProgress } from '../../core/connect-machine.js';
+import type { ConnectLinkOutcome } from '../../core/connect-link.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
 
 type OpenWorkstation = (workstation: TynnWorkstationRow) => void | Promise<unknown>;
@@ -221,7 +222,7 @@ export function ConnectMenu({ workstations, onOpenWorkstation, onOpenSurface, on
  * THE COMMAND WINDOW'S TWO WAYS IN (genie#1278 C1), in a window of their own: "Open a share link…" (paste, Open, its
  * progress) and "Connect to my workstations" (the same menu as the title bar's button).
  */
-export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, onOpenSurface, openLink, onSwitch, refresh, onRefresh, other }: {
+export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, onOpenSurface, openLink, onWindowOpened, onSwitch, refresh, onRefresh, other }: {
     refresh?: ConnectProgress | undefined;
     onRefresh?: (() => void) | undefined;
     /** `other`: the host and PIN form, your machines, the ones remembered (Tynn #640), as the window draws them. */
@@ -232,7 +233,9 @@ export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, 
     onOpenWorkstation?: OpenWorkstation | undefined;
     onOpenSurface: () => void;
     /** Main decides and acts (core/connect-link.ts); absent = this window cannot open links (not a desktop Genie). */
-    openLink?: ((text: string) => Promise<{ ok: boolean; note: string }>) | undefined;
+    openLink?: ((text: string) => Promise<ConnectLinkOutcome>) | undefined;
+    /** Tells when another machine's window is there: an invite's comes only after it was accepted in the browser. */
+    onWindowOpened?: ((listener: () => void) => () => void) | undefined;
     onSwitch: (mode: 'link' | 'workstations' | 'other') => void;
 }) {
     const [value, setValue] = useState('');
