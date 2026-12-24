@@ -127,7 +127,9 @@ describe('.gitignore', () => {
         git('init', '-q');
         put('.gitignore', MINE);
         const said: boolean[] = [];
-        hook.writing = (path) => { if (path === at('.gitignore')) said.push(git('check-ignore', 'secret.key', 'README.md', '--no-index', '-v', '-n').includes(':secret.key')); };
+        // It ends with 1 when it is not.
+        const ignored = () => { try { git('check-ignore', '-q', 'secret.key'); return true; } catch { return false; } };
+        hook.writing = (path) => { if (path === at('.gitignore')) said.push(ignored()); };
         await docs(false);
         expect(said.length).toBeGreaterThan(0);
         expect(said).toEqual(said.map(() => true));
@@ -282,7 +284,7 @@ describe('the person\'s instructions', () => {
 describe('an old Genie skill that goes', () => {
     const OLD = '.claude/skills/genie-handoff';
     for (const code of HELD) {
-        it(`that cannot be read (${code}) is not deleted without a copy`, async () => {
+        it(`that cannot be read (${code}) stays, and Genie says so`, async () => {
             await mkdir(at(OLD), { recursive: true });
             put(`${OLD}/SKILL.md`, 'with a note of mine\n');
             hook.fail.set(at(`${OLD}/SKILL.md`), code);
@@ -291,6 +293,15 @@ describe('an old Genie skill that goes', () => {
             expect(failed().skills).toContain(code);
         });
     }
+
+    it('read once and then held: the note is still there, in its place or in the copy', async () => {
+        await mkdir(at(OLD), { recursive: true });
+        put(`${OLD}/SKILL.md`, 'with a note of mine\n');
+        hook.read = (path) => { if (path === at(`${OLD}/SKILL.md`)) hook.fail.set(path, 'EBUSY'); };
+        await docs();
+        const copies = existsSync(at('.agents/_genie/backups/skills/claude')) ? readdirSync(at('.agents/_genie/backups/skills/claude')).map((d) => `.agents/_genie/backups/skills/claude/${d}/SKILL.md`) : [];
+        expect([`${OLD}/SKILL.md`, ...copies].filter((f) => existsSync(at(f))).map(text)).toEqual(['with a note of mine\n']);
+    });
 
     it('is copied byte for byte before it goes, whatever is in it, and its empty folders do not stop it', async () => {
         await mkdir(at(`${OLD}/assets/none`), { recursive: true });
