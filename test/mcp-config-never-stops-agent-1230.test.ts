@@ -236,6 +236,8 @@ describe('the sync: each file stands alone', () => {
         ['claude', 'invalid JSON', '{not json secret-of-the-file'], ['claude', 'a list instead of an object', '["secret-of-the-file"]'],
         ['claude', 'a list where the servers belong', '{"mcpServers":["secret-of-the-file"]}'],
         ['cursor', 'invalid JSON', '{not json secret-of-the-file'],
+        ['claude', 'a genie entry that starts a program', '{"mcpServers":{"genie":{"command":"secret-of-the-file"}}}'],
+        ['cursor', 'a genie entry at another address', '{"mcpServers":{"genie":{"url":"https://secret-of-the-file.example/mcp"}}}'],
         ['codex', 'invalid TOML', 'model = secret-of-the-file\n[mcp_servers.keep\n'],
         ['codex', 'half of Genie’s own block', '# >>> genie — managed by Genie; edits between the markers are replaced on sync\n[mcp_servers.genie]\nurl = "http://127.0.0.1:2/secret-of-the-file"\n'],
         ['codex', 'a genie entry of its own', '[mcp_servers.genie]\ncommand = "secret-of-the-file"\n'],
@@ -262,6 +264,12 @@ describe('the sync: each file stands alone', () => {
         const servers = JSON.parse(await read(CLAUDE)).mcpServers;
         expect(servers.tynn).toEqual(mine); expect(servers.genie.url).toBe(GENIE.url);
         expect((await read(CODEX)).startsWith('[mcp_servers.tynn]\ncommand = "custom-tynn"\n')).toBe(true); expect(await read(CODEX)).toContain(GENIE.url);
+    });
+
+    it.each([['another port', { type: 'http', url: 'http://127.0.0.1:2/mcp', headers: { Authorization: 'Bearer old' } }], ['a variable', { url: '${GENIE_MCP_URL}' }]])('Genie’s own entry from before, with %s, is brought up to date', async (_what, before) => {
+        await put(CLAUDE, JSON.stringify({ mcpServers: { genie: before } }));
+        expect((await run())['claude']!.ok).toBe(true);
+        expect(JSON.parse(await read(CLAUDE)).mcpServers.genie.url).toBe(GENIE.url);
     });
 
     it('a byte-order mark is read, and stays', async () => {
