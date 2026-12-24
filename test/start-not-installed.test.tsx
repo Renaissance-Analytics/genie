@@ -76,7 +76,7 @@ describe('an agent started where its CLI is not installed', () => {
     it('another failure of the preparation keeps its own words, though the CLI is not there either', async () => {
         const { McpPreparationError } = await import('../src/main/mcp-preparation-error.js');
         const failure = await started('claude', async () => { throw new McpPreparationError('inactive'); });
-        expect(failure.reason).toContain('This Tynn agent or key is inactive.');
+        expect(failure.reason).toContain('This agent’s Tynn key on this computer no longer works.');
         expect(failure.start).toBeUndefined();
     }, 45_000);
 
@@ -114,7 +114,7 @@ describe('once the CLI is there', () => {
         const { McpPreparationError } = await import('../src/main/mcp-preparation-error.js');
         const { host, record } = await start('claude', async () => { throw new McpPreparationError('inactive'); });
         host.cliMeasured('claude');
-        expect(host.probe(record.id)?.failure?.reason).toContain('This Tynn agent or key is inactive.');
+        expect(host.probe(record.id)?.failure?.reason).toContain('This agent’s Tynn key on this computer no longer works.');
     }, 45_000);
 
     it('genie-host says so after every measurement of a CLI: a check for updates, an install, the page and a start', () => {
