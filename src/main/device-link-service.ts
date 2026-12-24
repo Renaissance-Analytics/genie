@@ -183,7 +183,12 @@ export class DeviceLinkService {
         this.#options.log(`relay open ${workstationId}: open (${id})`);
         const channel: RelayChannel = { id, owner, workstationId, transport: opened.transport, closed: false };
         this.#relays.set(id, channel);
-        opened.transport.onMessage((text) => { if (!channel.closed) this.#options.send(owner, { type: 'frame', channel: id, text }); });
+        let welcomed = false;
+        opened.transport.onMessage((text) => {
+            // The browser's sites go over a connection the host has let in (Tynn #1261).
+            if (!welcomed && frameOf(text)?.kind === 'welcome') { welcomed = true; this.#options.browsers?.letIn(opened.transport); }
+            if (!channel.closed) this.#options.send(owner, { type: 'frame', channel: id, text });
+        });
         opened.transport.onClose(() => {
             if (channel.closed) return;
             channel.closed = true;

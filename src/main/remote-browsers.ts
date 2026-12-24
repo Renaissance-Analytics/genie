@@ -2,8 +2,8 @@ import type { SiteOpen } from './relay-site.js';
 
 /**
  * ONE DOOR PER WORKSTATION (browser rebuild step 4). The Genie browser's session for another workstation is routed to a
- * loopback door (relay-site.ts `siteDoor`) that opens `site` streams on a relay connection of this machine's to it: the
- * one that browsed last, or another still open once that one is gone (Tynn #1261: two windows on one workstation share
+ * loopback door (relay-site.ts `siteDoor`) that opens `site` streams on a relay connection of this machine's to it: of
+ * those the host has let in, the one that browsed last, or another once that one is gone (Tynn #1261: two windows on one workstation share
  * its one browser window). The door closes with the last of them, and a reconnect gets a new one (a new port, which the
  * session is re-routed to), without a site being opened from Genie again. The host's CA arrives with the host's
  * answer to an open, over the authenticated session; it is what that connection's browser trusts, and nothing else
@@ -34,8 +34,10 @@ interface Entry {
 export class RemoteBrowsers {
     readonly #makeDoor: MakeDoor;
     readonly #by = new Map<string, Entry>();
-    /** Every open connection to a workstation; the last of the list opens the streams, and it is the one that browsed last. */
+    /** Every open connection to a workstation, the one that browsed last at the end. */
     readonly #open = new Map<string, SiteTransport[]>();
+    /** Those the host has let in (its welcome came). */
+    readonly #letIn = new WeakSet<SiteTransport>();
     /** The workstations whose browser was opened here: a reconnect to one makes its door again. */
     readonly #browsed = new Set<string>();
     readonly #changed = new Set<(workstationId: string) => void>();
@@ -63,6 +65,17 @@ export class RemoteBrowsers {
         if (!this.#browsed.has(workstationId) || this.#by.has(workstationId)) return;
         await this.#door(workstationId);
         for (const l of [...this.#changed]) l(workstationId);
+    }
+
+    /** The host let this connection in. */
+    letIn(transport: SiteTransport): void {
+        this.#letIn.add(transport);
+    }
+
+    /** Which connection opens a site: the last to browse of those the host has let in; with none in, the last, for the host's own words. */
+    #carrier(workstationId: string): SiteTransport | undefined {
+        const open = this.#open.get(workstationId) ?? [];
+        return open.filter((t) => this.#letIn.has(t)).at(-1) ?? open.at(-1);
     }
 
     async connect(workstationId: string, transport: SiteTransport): Promise<RemoteVia> {
@@ -100,7 +113,7 @@ export class RemoteBrowsers {
                 door: this.#makeDoor({
                     allowed: () => true,
                     open: async (host) => {
-                        const last = this.#open.get(workstationId)?.at(-1);
+                        const last = this.#carrier(workstationId);
                         if (!last) return { ok: false, reason: 'the connection to that machine is closed' };
                         const opened = await last.openSite(host);
                         if (opened.ok && opened.ca !== undefined && this.#by.get(workstationId) === fresh && fresh.ca !== opened.ca) {
