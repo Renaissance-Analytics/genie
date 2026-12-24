@@ -171,7 +171,7 @@ export interface RemoteBadge {
  * A menu opens under the mouse that pressed its button, where that button's own tooltip already is: while it is open the
  * bubble is not drawn (Tynn #1305). The button itself stays as it is, so nothing is mounted again under the mouse.
  */
-const tipBeside = (open: boolean): string | undefined => (open ? 'hidden' : undefined);
+const tipBeside = (open: boolean): string => (open ? 'hidden' : '');
 
 export function TitleBar(props: TitleBarProps) {
     // A workspace window (Tynn #690) carries none of the workstation's controls, whatever it was handed.
