@@ -160,6 +160,8 @@ describe('a push costs what it changed (the real Shell, rendered)', () => {
         const id = drawn[0]!, row = base.rows.find((r) => r.id === id)!;
         if (row.event.kind !== 'tool') throw new Error('the row is no call');
         const running: TimedEvent[] = base.rows.map((r) => (r === row ? { ...r, event: { ...row.event, status: 'in_progress' } as TimedEvent['event'] } : r));
+        // Opened anew: a finished call never runs again on the wire, so this is no push to the view above.
+        await act(async () => root.render(null));
         await act(async () => root.render(draw(estate('idle'), { ...base, rows: running })));
         const said = () => host.querySelector(`[data-stream-row="${id}"] [data-meta]`)?.textContent;
         expect(said()).toBe('running');
