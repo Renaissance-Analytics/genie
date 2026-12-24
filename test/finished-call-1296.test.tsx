@@ -8,6 +8,8 @@ import type { LiveSession } from '../src/core/roster.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
 import { StreamPrep, prepareStream } from '../src/core/stream-prep.js';
 import { activityRows, ledgerRow, type TimedEvent } from '../src/core/stream-view.js';
+import type { AgentDetail } from '../src/renderer/bridge.js';
+import { MobileAgent } from '../src/renderer/components/MobileShell.js';
 import { AgentView } from '../src/renderer/components/AgentView.js';
 
 /**
@@ -134,6 +136,91 @@ describe('the rest of the Agent view reads one row per call', () => {
     });
 });
 
+describe('an edit says what is true of it', () => {
+    const edit = (call: string, s: number, over: Partial<Tool> = {}) => starts(call, s, { name: 'Edit', title: 'Edit', toolKind: 'edit', rawInput: { file_path: '/w/alpha/src/a.ts', old_string: 'a', new_string: 'b' }, ...over });
+    const amber = (id: string) => row(id)?.querySelector('[data-meta]')?.className.includes('--warning') ?? null;
+    const asked = (toolCallId: string | null) => ({ ...session, pendingApproval: { question: 'Edit', options: [{ id: 'y', label: 'Allow', tone: 'ok' }], toolCallId } }) as unknown as LiveSession;
+
+    it.each(['pending', 'in_progress'] as const)('under way (%s): it is being applied', async (status) => {
+        await push([turn, edit('E', 1, { status }), starts('A', 2)]);
+        expect(meta('E-start')).toBe('applying');
+        expect(amber('E-start')).toBe(true);
+    });
+
+    it('a new file under way is not said to be there', async () => {
+        const write = edit('E', 1, { name: 'Write', title: 'Write', rawInput: { file_path: '/w/alpha/src/n.ts', old_string: '', new_string: 'b' } });
+        await push([turn, write]);
+        expect(meta('E-start')).toBe('applying');
+        await draw([turn, write, ends('E', 3)]);
+        expect(meta('E-start')).toMatch(/^(applied|new file)/);
+    });
+
+    it('waiting for approval: the one asked about says so, and only while it waits', async () => {
+        const two = [turn, edit('E', 1, { status: 'pending' }), edit('F', 2, { status: 'pending' })];
+        await draw(two, { session: asked('E') });
+        expect([meta('E-start'), meta('F-start')]).toEqual(['waiting for approval', 'applying']);
+        await draw(two);
+        expect(meta('E-start')).toBe('applying');
+    });
+
+    it('an approval that does not name its call: no row is said to wait', async () => {
+        await draw([turn, edit('E', 1)], { session: asked(null) });
+        expect(meta('E-start')).toBe('applying');
+    });
+
+    it('failed, and applied only once it is', async () => {
+        await push([turn, edit('E', 1), edit('F', 2), ends('E', 3, { status: 'failed' }), ends('F', 4)]);
+        expect([meta('E-start'), meta('F-start')]).toEqual(['failed', 'applied']);
+    });
+
+    describe('no answer came', () => {
+        const open = [turn, edit('E', 1), starts('A', 2)];
+        const over = (change: Partial<LiveSession>) => ({ ...session, ...change }) as LiveSession;
+        it.each<[string, LiveSession | null]>([
+            ['its turn is over', over({ turnState: 'idle' })],
+            ['its turn was stopped', over({ turnState: 'stopped' })],
+            ['its process has gone', over({ running: false })],
+            ['an earlier run asked for it', over({ startedAt: T0 + 30_000 })],
+            ['the agent is not started', null],
+        ])('%s: the edit and the command both say so', async (_name, then) => {
+            await draw(open);
+            expect([meta('E-start'), meta('A-start')]).toEqual(['applying', 'running']);
+            await draw(open, { session: then });
+            expect([meta('E-start'), meta('A-start')]).toEqual(['no answer', 'no answer']);
+            expect(amber('E-start')).toBe(false);
+        });
+
+        it('a later turn runs: what the one before left open does not run with it', async () => {
+            await push([...open, at('t2', { kind: 'turn', n: 2, by: 'you' }, 9), edit('F', 10)]);
+            expect([meta('E-start'), meta('A-start'), meta('F-start')]).toEqual(['no answer', 'no answer', 'applying']);
+        });
+
+        it('CONTROL: a turn still open though the agent reads idle, and a subagent’s call after the turn, still run', async () => {
+            await draw(open, { session: over({ turnState: 'idle', inTurn: true }) });
+            expect([meta('E-start'), meta('A-start')]).toEqual(['applying', 'running']);
+            await draw([turn, starts('S', 1, { parentToolCallId: 'T' })], { session: over({ turnState: 'idle' }) });
+            expect(meta('S-start')).toBe('running');
+        });
+
+        it('an answer that comes late is shown', async () => {
+            await draw(open, { session: over({ turnState: 'idle' }) });
+            await draw([...open, ends('E', 5), ends('A', 6)], { session: over({ turnState: 'idle' }) });
+            expect([meta('E-start'), meta('A-start')]).toEqual(['applied', 'ok · 4s']);
+        });
+
+        it.each<[LiveSession, string[]]>([[session, ['applying', 'running']], [over({ turnState: 'idle' }), ['no answer', 'no answer']]])('the phone’s work panel says the same (%#)', async (now, said) => {
+            const detail = { agent: { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w/alpha' }, session: now, rows: open, comms: [], turns: 1, cost: null, refusal: null } as unknown as AgentDetail;
+            await act(async () => { root.render(<MobileAgent detail={detail} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} needs={[]} answering={null} onAnswer={() => {}} agents={{ rows: [], onOpen: () => {} }} initialPanel="work" />); });
+            expect([meta('E-start'), meta('A-start')]).toEqual(said);
+        });
+
+        it('one card per turn says the same', async () => {
+            await draw(open, { session: over({ turnState: 'idle' }), layout: 'turns' });
+            expect([meta('E-start'), meta('A-start')]).toEqual(['no answer', 'no answer']);
+        });
+    });
+});
+
 describe('a call without a kind', () => {
     it.each(['mcp__tynn__find', 'SendMessage', null])('%s: nothing is said about the kind', (name) => {
         const r = ledgerRow(starts('A', 1, { name, title: null, toolKind: null }));
@@ -164,6 +251,25 @@ describe('StreamPrep is told when it is given rows it cannot follow', () => {
             prep.update(frames.slice(0, n));
             prep.update([...frames.slice(0, n - 1), { ...frames[n - 1]! }]);
         }
+        expect(said).toEqual([]);
+    });
+
+    it('calls that never ended are no reason to log: a cut-off history, many pushes, watched again', () => {
+        const said: string[] = [];
+        const prep = new StreamPrep((why) => { said.push(why); });
+        // Forty calls nobody answered, then two hundred rows of later work, one a push, the newest growing each time.
+        const history: TimedEvent[] = [turn];
+        for (let n = 0; n < 40; n += 1) history.push(starts(`old${n}`, n + 1));
+        prep.update([...history]);
+        for (let n = 0; n < 200; n += 1) {
+            history.push(n % 3 === 0 ? starts(`new${n}`, 100 + n) : at(`k${n}`, { kind: 'think', text: 'on it', tokens: null }, 100 + n));
+            prep.update([...history]);
+            history[history.length - 1] = { ...history.at(-1)! };
+            prep.update([...history]);
+        }
+        // Watched again: every row a new object, twice, then a shorter history than before.
+        for (let n = 0; n < 2; n += 1) prep.update(history.map((r) => ({ ...r })));
+        prep.update(history.slice(0, 60).map((r) => ({ ...r })));
         expect(said).toEqual([]);
     });
 });
