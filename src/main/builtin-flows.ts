@@ -1,5 +1,6 @@
-import { BUILTIN_FLOWS, BUILTIN_STEPS, isBuiltinFlowId, RUN_AGENT, type BuiltinFlow } from '../core/builtin-flows.js';
+import { BUILTIN_FLOWS, BUILTIN_STEPS, isBuiltinFlowId, RUN_AGENT, type BuiltinFlow, type FlowNeeds } from '../core/builtin-flows.js';
 import type { AnsweredBy } from '../core/compliance/profile.js';
+import type { LookUp } from '../core/compliance/review-steps.js';
 import { reviewOf, type RunEnd } from '../core/compliance/runs.js';
 import type { RunReply } from '../core/compliance-view.js';
 import { canonicalKind, type NodeOutcome } from '../core/flow-canvas.js';
@@ -37,6 +38,8 @@ export interface SeenBuiltinFlow {
     readonly title: string;
     readonly says: string;
     readonly running: boolean;
+    /** What a run has to be given; none, nothing. */
+    readonly needs?: FlowNeeds;
 }
 
 export type BuiltinStart = { readonly ok: true; readonly title: string } | { readonly ok: false; readonly reason: string };
@@ -48,6 +51,8 @@ export interface BuiltinFlowsDeps {
     readonly report: (workspaceId: string, given: unknown, agentId: string | null, settled: Settled) => Promise<WriteOutcome>;
     /** Where a run's answers go (Tynn #515): why there is nothing to run for, or null; and how the saving went. */
     readonly answers: Pick<ComplianceAsking, 'refusal' | 'save'>;
+    /** Whether a place a review names is in that workspace's repo (Tynn #516). */
+    readonly look: (workspaceId: string) => LookUp;
     readonly mail: Pick<HeldMail, 'waits' | 'ended'>;
     readonly runs: Pick<ComplianceRuns, 'begin' | 'progress' | 'end'>;
     /** The session a run is done in. The ports of `run` ask it. */
@@ -116,16 +121,19 @@ export class BuiltinFlows {
     inFlightCount(): number { return this.#running.size; }
 
     list(workspaceId: string): readonly SeenBuiltinFlow[] {
-        return BUILTIN_FLOWS.map(({ id, title, says }) => ({ id, title, says, running: this.#running.has(keyOf(workspaceId, id)) }));
+        return BUILTIN_FLOWS.map(({ id, title, says, needs }) => ({ id, title, says, running: this.#running.has(keyOf(workspaceId, id)), ...(needs === undefined ? {} : { needs }) }));
     }
 
     /**
      * Starts one, done by an agent of that workspace, and answers at once. An agent that asked for it hears by mail how it
-     * ended; a person sees it on the page.
+     * ended; a person sees it on the page. `given`: what the Flow needs (Tynn #517), checked by the Flow before anything runs.
      */
-    async start(workspaceId: string, id: string, agent: RunFor, by: AnsweredBy = 'agent'): Promise<BuiltinStart> {
-        const flow = BUILTIN_FLOWS.find((f) => f.id === id);
-        if (!flow) return refuse('Genie brings no Flow with that id.');
+    async start(workspaceId: string, id: string, agent: RunFor, by: AnsweredBy = 'agent', given?: unknown): Promise<BuiltinStart> {
+        const listed = BUILTIN_FLOWS.find((f) => f.id === id);
+        if (!listed) return refuse('Genie brings no Flow with that id.');
+        const ready = listed.prepare?.(given, by);
+        if (ready?.ok === false) return refuse(ready.reason);
+        const flow: BuiltinFlow = ready ? { ...listed, document: ready.document, report: ready.report } : listed;
         const problem = builtinFlowProblem(flow);
         if (problem !== null) return refuse(`This Flow cannot be run: ${problem}.`);
         const trust = this.#deps.trust(workspaceId);
@@ -199,11 +207,14 @@ export class BuiltinFlows {
         if (signal.aborted) return STOPPED;
         if (ran.outcome !== 'ran') return { ...noReport(ran.reason), told: `${NOT_FINISHED} ${ran.reason}` };
         let given: unknown;
-        try { given = flow.report(outputs); } catch { return noReport(`It ended, and what came back is not a ${flow.hands_in === 'answers' ? 'list of findings' : 'report'}. Nothing was saved.`); }
+        try { given = await flow.report(outputs, this.#deps.look(workspaceId)); } catch { return noReport(`It ended, and what came back is not a ${flow.hands_in === 'answers' ? 'list of findings' : 'report'}. Nothing was saved.`); }
+        // Looking takes a moment, and a stop in it counts.
+        if (signal.aborted) return STOPPED;
         if (flow.hands_in === 'answers') {
             going.saving = true;
-            const { end, told } = await this.#deps.answers.save(workspaceId, given, agent, by);
-            return { end, told: `It ended. ${told}` };
+            let later: RunEnd | null = null;
+            const { end, told } = await this.#deps.answers.save(workspaceId, given, agent, by, (now) => { later = now; runs.end(run, now); });
+            return { end: later ?? end, told: `It ended. ${told}` };
         }
         // Compared with the last of its own name, so a report of another name is no report of this review.
         if ((given as { flow?: unknown } | null)?.flow !== reviewOf(flow.id)) return noReport('It ended, and what came back is the report of another review. Nothing was saved.');

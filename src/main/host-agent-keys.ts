@@ -1,5 +1,6 @@
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
+import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
 import { agentTynnPrep, type AgentTynnPrepOptions, type TakeOverKey } from './agent-tynn-prep.js';
 import type { AgentSecrets } from './tynn-agent-identities.js';
 
@@ -25,6 +26,8 @@ export interface HostAgentKeysOptions {
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
     /** How long a Take Over waits for Tynn. Absent = {@link TAKE_OVER_KEY_MS}. */
     readonly takeOverWaitMs?: number;
+    /** What is the matter with an agent's key here changed (Tynn #1289). */
+    readonly onKeyState?: AgentTynnPrepOptions['onKeyState'];
 }
 /** A click does not wait longer than this for Tynn: the TUI opens with the key the agent already has, or without one and the name denied. */
 const TAKE_OVER_KEY_MS = 20_000;
@@ -42,6 +45,10 @@ export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSig
     readonly lostKeys: { ids(): Promise<string[]>; forget(): Promise<number> };
     /** A later setting change of this agent, sent to its Tynn agent (Tynn #1001). */
     push(agent: AgentRecord): Promise<'sent' | 'unbound' | 'failed' | 'unlinked'>;
+    /** What is the matter with this agent's Tynn key here; null = nothing known to be (Tynn #1289). */
+    keyState(agentId: string): TynnKeyState | null;
+    /** The person's click on its page: one new key for them on this machine. `revokeUnused`: the button that says it revokes the unused one first. */
+    renew(agent: AgentRecord, revokeUnused?: boolean): Promise<RenewTynnKeyAnswer>;
 };
 
 export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
@@ -55,6 +62,7 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.settled ? { settled: options.settled } : {}),
         ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
+        ...(options.onKeyState ? { onKeyState: options.onKeyState } : {}),
     });
     const read = async (agent: AgentRecord, _cwd: string, signal: AbortSignal = new AbortController().signal): Promise<HostAgentKeysResult> => {
         const servers = await prep.prepare(agent, signal);
@@ -62,5 +70,5 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         return { servers, note: prep.note(agent.id) };
     };
     const takeOver = (agent: AgentRecord): Promise<TakeOverKey> => prep.takeOver(agent, options.takeOverWaitMs ?? TAKE_OVER_KEY_MS);
-    return Object.assign(read, { takeOver, recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push });
+    return Object.assign(read, { takeOver, recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push, keyState: prep.keyState, renew: prep.renew });
 }

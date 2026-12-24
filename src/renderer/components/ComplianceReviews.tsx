@@ -8,6 +8,7 @@ import type { Standing } from '../../core/compliance/scope.js';
 import type { Guide } from '../../core/compliance/types.js';
 import type { ComplianceBridge, GuidesReply, RecordReply, ReportReply, SeenReview } from '../../core/compliance-view.js';
 import { useHostRead, useReviews, type Reviews } from '../use-reviews.js';
+import { ComplianceForm, TableRows, type Drafts } from './ComplianceTables.js';
 import { Failed, MUTED, Reading, ROW, STALE, thumb, WHO, WHO_ICON } from './compliance-parts.js';
 
 /**
@@ -34,17 +35,29 @@ const Panel = ({ id, children }: { id: string; children: ReactNode }) => <div da
 const NotRead = ({ reviews, touch }: { reviews: Reviews; touch: boolean }) => (reviews.read.state === 'failed' ? <Failed data-reviews-failed="" reason={reviews.read.reason} onAgain={reviews.again} touch={touch} /> : <Reading />);
 
 const END_ICON: Readonly<Record<RunEnd['kind'], string>> = { report: 'file-text', answers: 'list-checks', waits: 'pause', no_report: 'circle-alert', stopped: 'square', interrupted: 'circle-alert' };
+/** What a person has to do something about, what simply ended, and what is as good as it gets. */
+const toneOf = (end: RunEnd): 'waits' | 'over' | 'done' => (end.kind === 'answers' ? (end.waits ? 'waits' : end.not_saved !== undefined ? 'over' : 'done') : end.kind === 'report' ? 'done' : end.kind === 'stopped' ? 'over' : 'waits');
+const TONE_COLOR = { waits: 'amber', over: 'zinc', done: 'blue' } as const;
+const iconOf = (end: RunEnd): string => (end.kind === 'answers' && end.waits ? END_ICON.waits : END_ICON[end.kind]);
+/** Answers that are not in the workspace's file are never said to be given. */
+const answersWords = ({ found, waits, not_saved }: Extract<RunEnd, { kind: 'answers' }>): string => {
+    if (found === 0) return 'The repo alone answered nothing.';
+    const what = found === 1 ? 'the answer to one question' : `the answers to ${found} questions`;
+    if (waits) return `The repo shows ${what}. Not saved yet: that waits for a person.`;
+    if (not_saved !== undefined) return `The repo showed ${what}. ${not_saved}`;
+    return `The repo answered ${found === 1 ? 'one question' : `${found} questions`}.`;
+};
 const endWords = (end: RunEnd): string | null => {
     switch (end.kind) {
         case 'report': return null;
-        case 'answers': return `${end.found === 0 ? 'The repo alone answered nothing.' : `The repo answered ${end.found === 1 ? 'one question' : `${end.found} questions`}.`}${end.asked === 0 ? '' : ` Genie asks you ${end.asked === 1 ? 'the other one' : `the other ${end.asked}`}.`}`;
+        case 'answers': return `${answersWords(end)}${end.asked === 0 ? '' : ` Genie asks you ${end.asked === 1 ? 'the other one' : `the other ${end.asked}`}.`}`;
         case 'waits': return 'It ended, and its report waits for a person.';
         case 'stopped': return 'A person stopped it, so there is no report.';
         case 'no_report': case 'interrupted': return end.reason;
     }
 };
 
-export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly, onReport }: Shared & { readonly readOnly: boolean; readonly onReport: (id: string) => void }) {
+export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly, drafts, onReport }: Shared & { readonly readOnly: boolean; readonly drafts: Drafts; readonly onReport: (id: string) => void }) {
     const reviews = useReviews(bridge, workspaceId, after);
     if (reviews.read.state !== 'ready') return <Panel id="runs"><NotRead reviews={reviews} touch={touch} /></Panel>;
     const { value } = reviews.read;
@@ -54,13 +67,13 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
             {value.reviews.length > 0 && value.agent === null && !readOnly ? (
                 <p data-reviews-no-agent="" className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="bot" size="sm" />An agent does a review, and this workspace has no agent yet.</p>
             ) : null}
-            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} />)}
+            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} form={{ bridge, workspaceId, drafts }} />)}
             {value.unread !== null ? <p data-reports-unread="" className="flex items-center gap-2 text-[13px] text-[var(--warning)]"><Icon name="circle-alert" size="sm" />{`Reports are missing here. ${value.unread}`}</p> : null}
             {value.history.length > 0 ? (
                 <section className="flex flex-col gap-3">
                     <h2 className="flex items-center gap-2 text-sm font-semibold"><Icon name="history" size="sm" className="text-[var(--fg-2)]" />History</h2>
                     <Timeline animated={false}>
-                        {value.history.map((h) => <Timeline.Item key={h.key} date={h.started === null ? h.on : dayAndClock(h.started)} color={h.end.kind === 'report' || h.end.kind === 'answers' ? 'blue' : h.end.kind === 'stopped' ? 'zinc' : 'amber'}><Run row={h} touch={touch} onReport={onReport} /></Timeline.Item>)}
+                        {value.history.map((h) => <Timeline.Item key={h.key} date={h.started === null ? h.on : dayAndClock(h.started)} color={TONE_COLOR[toneOf(h.end)]}><Run row={h} touch={touch} onReport={onReport} /></Timeline.Item>)}
                     </Timeline>
                     {value.older > 0 ? <p className={MUTED}>{`${value.older} older not shown.`}</p> : null}
                 </section>
@@ -75,8 +88,12 @@ const ReportButton = ({ id, on, touch, onReport }: { id: string; on: string; tou
 );
 
 /** One review: Run, how far it is, or how the last one ended. `agent`: who would do it; null offers no Run. */
-function Review({ review, reviews, agent, canStop, touch, onReport }: { review: SeenReview; reviews: Reviews; agent: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void }) {
-    const { id, running, last, report } = review;
+function Review({ review, reviews, agent, canStop, touch, onReport, form }: { review: SeenReview; reviews: Reviews; agent: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void; form: { bridge: ComplianceBridge | undefined; workspaceId: string; drafts: Drafts } }) {
+    const { id, running, last, report, needs } = review;
+    /** What it needs is being filled in. It closes once it runs, and what was typed stays for the next time. */
+    const [filling, setFilling] = useState(false);
+    const runs = running !== null;
+    useEffect(() => { if (runs) setFilling(false); }, [runs]);
     const { busy, refused } = reviews;
     const size = touch ? 'md' : 'sm';
     const pressed = busy?.flow === id ? busy.what : null;
@@ -96,15 +113,20 @@ function Review({ review, reviews, agent, canStop, touch, onReport }: { review: 
                     {running !== null ? (canStop ? (
                         // A button for each run: a press begun on the one before does not end on the newer.
                         <Button key={running.id} size={size} type="button" icon="square" data-action="stop-review" disabled={busy !== null || running.stopping} loading={pressed === 'stop' || running.stopping} aria-busy={pressed === 'stop' || running.stopping} onClick={() => reviews.stop(id, running.id)} className={thumb(touch)}>{running.stopping ? 'Stopping' : 'Stop'}</Button>
-                    ) : null) : agent !== null ? (
+                    ) : null) : agent !== null && needs !== undefined ? (
+                        <Button size={size} type="button" icon={needs === 'controls' ? 'list-checks' : 'clipboard-list'} data-action="fill-review" aria-expanded={filling} disabled={busy !== null} onClick={() => setFilling(!filling)} className={thumb(touch)}>{needs === 'controls' ? 'Choose controls' : 'Add the questions'}</Button>
+                    ) : agent !== null ? (
                         <Button size={size} type="button" icon={last === null ? 'play' : 'refresh-cw'} data-action="run-review" title={`${agent} looks at the repo, and Genie saves what it found. Nothing else is changed.`} disabled={busy !== null} loading={pressed === 'run'} aria-busy={pressed === 'run'}
                             onClick={() => reviews.run(id)} className={thumb(touch)}>{last === null ? 'Run' : last.end.kind === 'no_report' ? 'Retry' : 'Run again'}</Button>
                     ) : null}
                 </div>
                 {running !== null ? <Running now={running} title={review.title} /> : null}
+                {filling && !runs && agent !== null && needs !== undefined ? (
+                    <ComplianceForm {...form} flow={id} needs={needs} touch={touch} agent={agent} busy={busy !== null} running={pressed === 'run'} onRun={(given) => reviews.run(id, given)} />
+                ) : null}
                 {ended !== null ? (
-                    <p data-review-ended={ended.kind} role="status" className={`flex items-start gap-2 text-[13px] ${ended.kind === 'stopped' || ended.kind === 'answers' ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
-                        <Icon name={END_ICON[ended.kind]} size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{endWords(ended)}</span>
+                    <p data-review-ended={ended.kind} role="status" className={`flex items-start gap-2 text-[13px] ${toneOf(ended) === 'waits' ? 'text-[var(--warning)]' : 'text-[var(--fg-2)]'}`}>
+                        <Icon name={iconOf(ended)} size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{endWords(ended)}</span>
                     </p>
                 ) : null}
                 {no !== null ? <p data-review-refused="" role={tooLate ? 'status' : 'alert'} className={`flex items-start gap-2 text-[13px] ${tooLate ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}><Icon name={tooLate ? 'info' : 'circle-alert'} size="sm" className="mt-0.5 shrink-0" /><span>{no.reason}</span></p> : null}
@@ -136,7 +158,7 @@ function Run({ row, touch, onReport }: { row: HistoryRow; touch: boolean; onRepo
                 <span className="font-medium">{row.title}</span>
                 {row.by === null ? <span className={MUTED}>came with the repo</span> : <span className={`flex items-center gap-1 ${MUTED}`}><Icon name={WHO_ICON[row.by]} size="xs" />{WHO[row.by]}</span>}
             </p>
-            {words === null ? null : <p className="flex items-start gap-1.5 text-[13px] text-[var(--fg-2)]"><Icon name={END_ICON[end.kind]} size="xs" className="mt-1 shrink-0" /><span className="min-w-0 break-words">{words}</span></p>}
+            {words === null ? null : <p className="flex items-start gap-1.5 text-[13px] text-[var(--fg-2)]"><Icon name={iconOf(end)} size="xs" className="mt-1 shrink-0" /><span className="min-w-0 break-words">{words}</span></p>}
             {end.kind === 'report' ? <div><ReportButton id={end.report} on={row.on} touch={touch} onReport={onReport} /></div> : null}
         </div>
     );
@@ -177,32 +199,35 @@ function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & 
             </Failed>
         );
     }
-    const { view } = read.value;
+    const { view, table } = read.value;
+    const same = table ? table.rows.every((r) => r.change === 'same') && table.gone.length === 0 : view.controls.every((c) => c.change === 'same') && view.gone.length === 0;
+    const gone = table ? table.gone : view.gone.map((c) => c.title), others = table ? table.others : view.others;
     return (
         <article data-report={id} className="flex flex-col gap-3">
             <header className="flex flex-col gap-1">
                 <h2 className="text-[15px] font-medium leading-snug">{title}</h2>
-                <p className="text-[13px] text-[var(--fg-2)]">What an agent saw in the repo that day. It does not say whether a law, a contract or a scheme is met; a person decides that.</p>
-                <p data-report-since={view.since.state} className={MUTED}>{sinceWords(view)}</p>
+                <p className="text-[13px] text-[var(--fg-2)]">{table ? table.says : 'What an agent saw in the repo that day. What was not found can be there under another name, or be done elsewhere. It does not say whether a law, a contract or a scheme is met; a person decides that.'}</p>
+                {table && !table.compared ? null : <p data-report-since={view.since.state} className={MUTED}>{sinceWords(view.since, same)}</p>}
             </header>
-            {view.controls.map((c) => <OneFinding key={c.id} control={c} touch={touch} />)}
-            {view.gone.length > 0 ? <p data-findings-gone="" className="text-[13px] text-[var(--fg-2)]">{`Not in this one any more: ${view.gone.map((c) => c.title).join('; ')}`}</p> : null}
-            {view.others > 0 ? <p data-findings-others="" className={MUTED}>{`${view.others} ${view.others === 1 ? 'control' : 'controls'} in the file ${view.others === 1 ? 'is' : 'are'} not in this Genie.`}</p> : null}
+            {table ? <TableRows table={table} touch={touch} /> : view.controls.map((c) => <OneFinding key={c.id} control={c} touch={touch} />)}
+            {gone.length > 0 ? <p data-findings-gone="" className="text-[13px] text-[var(--fg-2)]">{`Not in this one any more: ${gone.join('; ')}`}</p> : null}
+            {others > 0 ? <p data-findings-others="" className={MUTED}>{`${others} ${others === 1 ? 'control' : 'controls'} in the file ${others === 1 ? 'is' : 'are'} not in this Genie.`}</p> : null}
         </article>
     );
 }
 
-function sinceWords({ since, controls, gone }: ReportView): string {
+function sinceWords(since: ReportView['since'], same: boolean): string {
     if (since.state === 'first') return 'The first report of this review.';
     const last = dayOf(since.id, since.on);
     if (since.state === 'not_known') return `What changed is not known: the last one, of ${last}, cannot be read.`;
-    return controls.every((c) => c.change === 'same') && gone.length === 0 ? `Nothing changed since the last one, of ${last}.` : `Compared with the last one, of ${last}.`;
+    return same ? `Nothing changed since the last one, of ${last}.` : `Compared with the last one, of ${last}.`;
 }
 
-const LISTS = [['seen', 'Seen'], ['missing', 'Missing'], ['ask', 'Ask a person']] as const;
+const LISTS = [['gaps', 'Gaps seen'], ['seen', 'Seen'], ['missing', 'Looked for, not found in the repo'], ['ask', 'Ask a person']] as const;
 
 function OneFinding({ control: c, touch }: { control: ReportControl; touch: boolean }) {
-    const [open, setOpen] = useState(c.change !== 'same');
+    // With nothing to compare it with, every control would be open: then only a gap is.
+    const [open, setOpen] = useState(c.change === null ? c.state === 'gap' : c.change !== 'same');
     const mark = c.change === 'new' ? 'New' : c.change === 'changed' ? 'Changed' : null;
     return (
         <Card data-finding={c.id} data-change={c.change ?? undefined} padding="sm">

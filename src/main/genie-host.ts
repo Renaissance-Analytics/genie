@@ -231,6 +231,7 @@ import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
 import { ComplianceRuns } from './compliance-runs.js';
+import { repoPlaces } from './repo-places.js';
 import { codexServersOf, reviewDriverFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
@@ -1153,6 +1154,7 @@ async function main(): Promise<void> {
         ready: () => tynnOpening.catch(() => null),
         settled: () => stores.registrySettled(),
         onPrepared: () => tynnRecovery?.kick(),
+        onKeyState: (id) => phoneRegistryNow?.touchAgent(id as AgentId),
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
         isLocalAgent: (id) => hostRegistry.listAgents().some((a) => a.id === id),
         // ...and a mounted one takes the settings Tynn holds for it, written before its first session gets its servers.
@@ -3158,6 +3160,14 @@ async function main(): Promise<void> {
         cwdFor: phoneCwd,
         // A changed agent setting is one line of this host's lifecycle log (Tynn #1053).
         lifecycleLog,
+        // AN AGENT'S TYNN KEY THAT NO LONGER WORKS (Tynn #1289): said on its page, and made new by the click there alone.
+        tynnKeyState: (id) => agentKeys.keyState(id),
+        renewTynnKey: async (agent, revokeUnused) => {
+            const answer = await agentKeys.renew(agent, revokeUnused);
+            lifecycleLog(`agent tynn key asked for agent=${agent.id}${revokeUnused ? ' revoke-unused' : ''} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
+            if (answer.ok) void tynnRecovery?.recover();
+            return answer;
+        },
         // The sign-ins (Tynn #896): the provider's own login, started here for the caller, whose window shows it.
         signIns,
         // A PROVIDER'S PROGRAM (Tynn #577; #897 2c-3): the .exe the owner picked on this host's disk, from any of their
@@ -3455,7 +3465,7 @@ async function main(): Promise<void> {
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
                 // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
-                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), answers: complianceAsking, mail: complianceMail, runs: complianceRuns, review: reviews, trust: hostUnarmedTrust },
+                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), answers: complianceAsking, look: (workspaceId) => repoPlaces(hostRegistry.workspace(workspaceId)?.path ?? null), mail: complianceMail, runs: complianceRuns, review: reviews, trust: hostUnarmedTrust },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];

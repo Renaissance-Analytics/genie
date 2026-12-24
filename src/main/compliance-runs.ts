@@ -19,8 +19,13 @@ export type SeenRun = ReviewRun & { readonly progress: RunProgress | null };
 
 const UNDER_WAY = 'Genie stopped while it was under way, so there is no report.';
 const WAITED = 'Genie stopped while its report waited for a person, so it was not saved.';
+const ANSWERS_WAITED = 'Genie stopped while that waited for a person, so it was not saved.';
 /** As the next start finds it: what was not over then is over. */
-const afterRestart = (run: ReviewRun): ReviewRun => (run.end === null || run.end.kind === 'waits' ? { ...run, end: { kind: 'interrupted', reason: run.end === null ? UNDER_WAY : WAITED } } : run);
+function afterRestart(run: ReviewRun): ReviewRun {
+    const { end } = run;
+    if (end?.kind === 'answers' && end.waits) return { ...run, end: { kind: 'answers', found: end.found, asked: end.asked, not_saved: ANSWERS_WAITED } };
+    return end === null || end.kind === 'waits' ? { ...run, end: { kind: 'interrupted', reason: end === null ? UNDER_WAY : WAITED } } : run;
+}
 
 export class ComplianceRuns {
     readonly #ports: RunsPorts;

@@ -44,7 +44,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'terminals.close', 'files.upload', 'compliance.answer', 'compliance.run', 'compliance.stop', 'inbox.sendFile',
     ],
     'OC---': [
-        'providerLogin', 'agents.setAppWakeCap', 'takeOver', 'workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create',
+        'providerLogin', 'agents.setAppWakeCap', 'agents.renewTynnKey', 'takeOver', 'workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create',
         'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit',
         'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects',
         'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent',
@@ -284,6 +284,17 @@ describe('what a person with Control of the workstation does', () => {
             expect(await g.call('host.listDir', '/etc')).toMatchObject({ ok: false });
             expect(await g.call('host.home')).toMatchObject({ ok: true, value: '/w/tynn' });
         }
+    });
+
+    it('makes a new Tynn key for an agent; who may only look is refused by the host itself, whatever its window shows (Tynn #1289)', async () => {
+        expect(await (await admitted('C')).call('agents.renewTynnKey', A)).toMatchObject({ ok: true });
+        expect(asked('agents.renewTynnKey')).toBe(1);
+        for (const letter of ['V', 'R'] as const) {
+            const reply = await (await admitted(letter)).call('agents.renewTynnKey', A);
+            expect(reply, letter).toMatchObject({ ok: false });
+            plain(reply);
+        }
+        expect(asked('agents.renewTynnKey'), 'the host is not asked for them').toBe(1);
     });
 
     it('opens Genie’s own terminal, which one workspace’s link cannot', async () => {

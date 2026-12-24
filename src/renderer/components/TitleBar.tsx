@@ -139,6 +139,8 @@ export interface TitleBarProps {
         /** Read Tynn's list again — every time the menu opens (M0 finding 1) — and where that read stands. */
         onRefresh?: (() => void) | undefined;
         refresh?: ConnectProgress | undefined;
+        /** Ask again without a word, while a share link's machine is on the list (Tynn #1299). */
+        onRecheck?: (() => void) | undefined;
         /** The host and PIN form, your machines and the ones remembered, in a dialog of their own (Tynn #640). */
         onOpenOther?: (() => void) | undefined;
     } | undefined;
@@ -166,6 +168,12 @@ export interface RemoteBadge {
     /** The host's menu (Tynn #1108): its version and Update host at any time. Given to the host's OWNER only; absent = no menu. */
     readonly update?: HostUpdateControl | undefined;
 }
+
+/**
+ * A menu opens under the mouse that pressed its button, where that button's own tooltip already is: while it is open the
+ * bubble is not drawn (Tynn #1305). The button itself stays as it is, so nothing is mounted again under the mouse.
+ */
+const tipBeside = (open: boolean): string => (open ? 'hidden' : '');
 
 export function TitleBar(props: TitleBarProps) {
     // A workspace window (Tynn #690) carries none of the workstation's controls, whatever it was handed.
@@ -303,7 +311,7 @@ export function TitleBar(props: TitleBarProps) {
                     </Tooltip>
                 )}
                 {scopedHome ? null : FEATURE_ICONS.map((f) => (
-                    <Tooltip key={f.label} content={f.label} placement="bottom">
+                    <Tooltip key={f.label} content={f.label} placement="bottom" className={tipBeside(f.route === 'genie://gapps' && storeOpen)}>
                         <Button variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-feature={f.label}
@@ -337,7 +345,7 @@ export function TitleBar(props: TitleBarProps) {
                     </Tooltip>
                 ) : null}
                 {inbox ? (
-                    <Tooltip content={inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox'} placement="bottom">
+                    <Tooltip content={inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox'} placement="bottom" className={tipBeside(inbox.open)}>
                         <Button variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-system-icon="AgentInbox"
@@ -378,7 +386,7 @@ export function TitleBar(props: TitleBarProps) {
                           * OS took the click and the host picker never opened.
                           */}
                         <Popover.Trigger>
-                            <Tooltip content={CONNECT_LABEL} placement="bottom">
+                            <Tooltip content={CONNECT_LABEL} placement="bottom" className={tipBeside(connectOpen)}>
                                 <Button variant="ghost" size="xs" labelClassName="contents"
                                     type="button"
                                     data-system-icon="Connect"
@@ -396,6 +404,7 @@ export function TitleBar(props: TitleBarProps) {
                                 onOpenWorkstation={connect.onOpenWorkstation}
                                 refresh={connect.refresh}
                                 onRefresh={connect.onRefresh}
+                                onRecheck={connect.onRecheck}
                                 onOpenLink={connect.onOpenLink ? () => { setConnectOpen(false); connect.onOpenLink?.(); } : undefined}
                                 onOpenSurface={() => { setConnectOpen(false); connect.onOpenOther?.(); }}
                             />

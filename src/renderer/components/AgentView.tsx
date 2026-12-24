@@ -78,6 +78,8 @@ import { costWords } from '../../core/cost-words.js';
 import { ProviderQuote } from './ProviderQuote.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import { TynnKeyStrip } from './TynnKeyStrip.js';
+import type { RenewTynnKeyAnswer, TynnKeyState } from '../../core/tynn-key-state.js';
 import type { SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
 
@@ -178,6 +180,8 @@ export interface AgentOpsProps {
     /** The agent's own half of who may message it (§6.4). */
     readonly accessScope: 'none' | 'self' | 'specific' | 'all';
     readonly onSetMode: (mode: 'automated' | 'manual') => void;
+    /** "Make a new key" (Tynn #1289). Absent = an older host. */
+    readonly onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
     /** Its app wake cap (Tynn #1053): turns an hour an app's mail may give it, or no limit. Absent setter = no row. */
     readonly appWakeCap?: number | 'unlimited';
     readonly onSetAppWakeCap?: (cap: number | 'unlimited') => void;
@@ -369,6 +373,8 @@ export interface AgentViewProps {
     coming?: ComingAgent | null | undefined;
     /** Its provider's CLI says it is signed out (Tynn #698): Log in is offered beside Start. */
     providerSignedOut?: boolean | undefined;
+    /** What is the matter with its Tynn key here (`AgentDetail.tynnKey`). */
+    tynnKey?: TynnKeyState | undefined;
     /** The Settings tab's sub-tab — controlled, for tests that render server-side; otherwise the view keeps its own (General first). */
     settingsSection?: SettingsSection | undefined;
 }
@@ -430,7 +436,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
     chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, bar, chatInView = false, ops,
-    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
+    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
     // Tynn #1084: the fresh restart of an agent that cannot move is asked first.
@@ -967,6 +973,7 @@ function AgentViewBody({
 
             {/* EVERYTHING UNDER THE BAR is the page's body: notices, then the content. */}
             <div data-view-body="" className="flex min-h-0 flex-1 flex-col">
+            <TynnKeyStrip key={agent.id} state={tynnKey} onRenew={ops?.onRenewTynnKey} />
             {ops?.lastOutcome ? (
                 <p data-ops-outcome className="shrink-0 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">{ops.lastOutcome}</p>
             ) : null}

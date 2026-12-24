@@ -27,7 +27,7 @@ const clocks = (id: ObligationId, who: RegExp, notify: RegExp) => obligation(id)
 describe('what ships', () => {
     it('is the code and these content files, nothing else', () => {
         expect(readdirSync('src/core/compliance', { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).sort()).toEqual([
-            'agent-answers.ts', 'ask.ts', 'claims.ts', 'consent.ts', 'content', 'content/NOTICE', 'content/controls.ts', 'content/forms.ts', 'content/guides.ts', 'content/index.ts', 'content/notices.ts', 'content/obligations.ts', 'content/requirements.ts', 'content/sources.ts', 'forms.ts', 'graph.ts', 'plans.ts', 'profile.ts', 'report-view.ts', 'report.ts', 'review-rules.ts', 'runs.ts', 'scope.ts', 'types.ts', 'validate.ts', 'which-apply.ts',
+            'agent-answers.ts', 'ask.ts', 'claims.ts', 'consent.ts', 'content', 'content/NOTICE', 'content/controls.ts', 'content/forms.ts', 'content/guides.ts', 'content/index.ts', 'content/notices.ts', 'content/obligations.ts', 'content/requirements.ts', 'content/sources.ts', 'evidence-plan.ts', 'forms.ts', 'gap-review.ts', 'graph.ts', 'plans.ts', 'profile.ts', 'questionnaire.ts', 'report-view.ts', 'report.ts', 'review-rules.ts', 'review-steps.ts', 'runs.ts', 'scope.ts', 'tables.ts', 'types.ts', 'validate.ts', 'which-apply.ts',
         ]);
     });
 

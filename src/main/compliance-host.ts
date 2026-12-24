@@ -1,19 +1,21 @@
 import { loadCompliance } from '../core/compliance/content/index.js';
 import { complianceFile, PROFILE_FILE, profileChangesOf, readProfile, withAnswers, type AnsweredBy, type Profile } from '../core/compliance/profile.js';
-import { readReport, reportInputOf, reportPlace, reportsIn, reportText, REPORTS_FOLDER, type ReportId } from '../core/compliance/report.js';
+import { readReport, reportInputOf, reportPlace, reportsIn, reportText, REPORTS_FOLDER, type EarlierReport, type ReportId } from '../core/compliance/report.js';
+import { partsOf, rowsOf, tableInputOf, tableOf, tableText, tableView, type ReadRow } from '../core/compliance/tables.js';
 import { reportView } from '../core/compliance/report-view.js';
 import { historyOf, reviewOf } from '../core/compliance/runs.js';
 import { questionsOf, scopeCompliance, scopedRecord, type ComplianceScope, type ScopedRecord } from '../core/compliance/scope.js';
 import type { ComplianceContent, IsoDate } from '../core/compliance/types.js';
+import type { FlowNeeds } from '../core/builtin-flows.js';
 import type { GuidesReply, ReportReply, ReviewsReply, RunReply, SeenReview } from '../core/compliance-view.js';
 import { ComplianceFiles, type FoundText, type Settled, type WriteOutcome } from './compliance-files.js';
 import { ComplianceRuns } from './compliance-runs.js';
 
 /** The Flows that Genie brings (builtin-flows.ts), as an agent's tool lists and starts them. */
 export interface ReviewFlows {
-    list(workspaceId: string): readonly { readonly id: string; readonly title: string; readonly says: string; readonly running: boolean }[];
-    /** `by`: who asked for it. The agent does it either way. */
-    start(workspaceId: string, id: string, agent: { readonly id: string; readonly name: string }, by?: AnsweredBy): Promise<{ readonly ok: true; readonly title: string } | Refused>;
+    list(workspaceId: string): readonly { readonly id: string; readonly title: string; readonly says: string; readonly running: boolean; readonly needs?: FlowNeeds }[];
+    /** `by`: who asked for it. The agent does it either way. `given`: what the Flow needs (Tynn #517), in the caller's shape. */
+    start(workspaceId: string, id: string, agent: { readonly id: string; readonly name: string }, by?: AnsweredBy, given?: unknown): Promise<{ readonly ok: true; readonly title: string } | Refused>;
     /** `run`: one run's id, as compliance-runs.ts gave it. */
     stop(workspaceId: string, run: string): RunReply;
 }
@@ -100,9 +102,9 @@ export class ComplianceHost {
     }
 
     /** Starts one, done by this agent of the workspace. An agent that asked for it hears by mail how it ended. */
-    async run(workspaceId: string, flowId: string, agent: { readonly id: string; readonly name: string }, by: AnsweredBy = 'agent'): Promise<{ readonly ok: true; readonly today: IsoDate; readonly title: string } | Refused> {
+    async run(workspaceId: string, flowId: string, agent: { readonly id: string; readonly name: string }, by: AnsweredBy = 'agent', given?: unknown): Promise<{ readonly ok: true; readonly today: IsoDate; readonly title: string } | Refused> {
         if (this.#folderOf(workspaceId) === null) return NO_WORKSPACE;
-        const started = await (this.#flows()?.start(workspaceId, flowId, agent, by) ?? FLOWS_OPENING);
+        const started = await (this.#flows()?.start(workspaceId, flowId, agent, by, given) ?? FLOWS_OPENING);
         return started.ok ? { ...started, today: this.#today() } : started;
     }
 
@@ -117,8 +119,8 @@ export class ComplianceHost {
         }
     }
 
-    /** One of them, whole. An id is one `runs` gives, so nothing but a report of this workspace is ever opened. */
-    async result(workspaceId: string, id: string): Promise<{ readonly ok: true; readonly path: string; readonly report: ReportId; readonly bodies: ReadonlyMap<string, string>; readonly content: ComplianceContent; readonly today: IsoDate } | Refused> {
+    /** One of them, whole; `table`: its rows, where it is one (Tynn #517). An id is one `runs` gives, so nothing but a report of this workspace is ever opened. */
+    async result(workspaceId: string, id: string): Promise<{ readonly ok: true; readonly path: string; readonly report: ReportId; readonly bodies: ReadonlyMap<string, string>; readonly table: readonly ReadRow[] | null; readonly content: ComplianceContent; readonly today: IsoDate } | Refused> {
         const folder = this.#folderOf(workspaceId);
         const runs = await this.runs(workspaceId);
         if (folder === null || !runs.ok) return runs.ok ? NO_WORKSPACE : runs;
@@ -127,8 +129,9 @@ export class ComplianceHost {
         const name = `${REPORTS_FOLDER}/${report.id}.md`;
         const found = await this.#files.read(folder, name);
         const read = readReport(name, found.state === 'text' ? found.text : null);
-        if (read.state !== 'known') return { ok: false, reason: 'That report cannot be read whole, so what it found is not known. It was left as it is.' };
-        return { ok: true, path: complianceFile(name), report, bodies: read.bodies, content: this.#shown(), today: this.#today() };
+        const table = found.state === 'text' ? rowsOf(report.review, found.text) : null;
+        if (read.state !== 'known' || (table === null && tableOf(report.review) !== null)) return { ok: false, reason: 'That report cannot be read whole, so what it found is not known. It was left as it is.' };
+        return { ok: true, path: complianceFile(name), report, bodies: read.bodies, table, content: this.#shown(), today: this.#today() };
     }
 
     /** WHAT THE PAGE SHOWS OF THE REVIEWS (Tynn #520): each Genie brings, how it stands here, and every run by how it ended. */
@@ -139,10 +142,10 @@ export class ComplianceHost {
         const history = historyOf(kept, found.ok ? found.reports : null, new Map(flows.flows.map((f) => [f.id, f.title])));
         return {
             ok: true, agent: this.#agentFor(workspaceId)?.name ?? null,
-            reviews: flows.flows.map(({ id, title, says }): SeenReview => {
+            reviews: flows.flows.map(({ id, title, says, needs }): SeenReview => {
                 const now = kept.find((r) => r.flow === id && r.end === null), report = found.ok ? found.reports.find((r) => r.review === reviewOf(id)) : undefined;
                 return {
-                    id, title, says, last: history.find((h) => h.flow === id) ?? null, report: report ? { id: report.id, on: report.on } : null,
+                    id, title, says, ...(needs === undefined ? {} : { needs }), last: history.find((h) => h.flow === id) ?? null, report: report ? { id: report.id, on: report.on } : null,
                     running: now?.progress ? { ...now.progress, id: now.id, by: now.by, agent: now.agent, started: now.started } : null,
                 };
             }),
@@ -157,7 +160,8 @@ export class ComplianceHost {
         const same = runs.ok ? runs.reports.filter((r) => r.review === now.report.review) : [];
         const before = same[same.findIndex((r) => r.id === id) + 1];
         const last = before ? await this.result(workspaceId, before.id) : null;
-        return { ok: true, view: reportView(now, before ? { report: before, bodies: last?.ok ? last.bodies : null } : null, now.content, now.today) };
+        const view = reportView(now, before ? { report: before, bodies: last?.ok ? last.bodies : null } : null, now.content, now.today);
+        return { ok: true, view, ...(now.table === null ? {} : { table: tableView(now.report, now.table, last?.ok ? last.table : null, now.content, now.today) }) };
     }
 
     /** Every guide: each is for a task somebody has, so no answer leaves one out. One whole is a `record`. */
@@ -171,11 +175,11 @@ export class ComplianceHost {
      * A RUN FROM THE PAGE, the owner's or a guest's (`by`): the workspace's agent does it, by the one call an agent's own run
      * goes through (`run`). What the agent may do in one is settled behind that call (Tynn #514), and nowhere else.
      */
-    async runAsPerson(workspaceId: string, flowId: string, by: 'person' | 'guest'): Promise<RunReply> {
+    async runAsPerson(workspaceId: string, flowId: string, by: 'person' | 'guest', given?: unknown): Promise<RunReply> {
         if (this.#folderOf(workspaceId) === null) return NO_WORKSPACE;
         const agent = this.#agentFor(workspaceId);
         if (agent === null) return { ok: false, reason: 'This workspace has no agent that could do it. Nothing was run.' };
-        const started = await this.run(workspaceId, flowId, agent, by);
+        const started = await this.run(workspaceId, flowId, agent, by, given);
         return started.ok ? { ok: true } : started;
     }
 
@@ -192,14 +196,14 @@ export class ComplianceHost {
         const changes = profileChangesOf(given, questionsOf(this.#shown()));
         if (changes === null) return { ok: false, reason: 'Each answer names a question there is, with yes, no, or null to take it back.' };
         return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (found) => withAnswers(profileOf(found), changes, by, this.#today()),
-            agentId === null ? null : { agentId, what: `your answers to ${[...changes.keys()].join(', ')}` });
+            agentId === null ? null : { agentId, what: `your answers to ${[...changes.keys()].join(', ')}` }, { same: JSON.stringify([by, agentId, [...changes.keys()].sort()]) });
     }
 
     /**
      * The yeses that a review found in the repo's code, each with where (Tynn #515), as an agent's. Only what is still open when
-     * it is written: an answer that anybody gave meanwhile stays.
+     * it is written: an answer that anybody gave meanwhile stays. `settled` hears how it ended if it has to wait.
      */
-    async fill(workspaceId: string, found: ReadonlyMap<string, readonly string[]>, agentId: string | null): Promise<WriteOutcome> {
+    async fill(workspaceId: string, found: ReadonlyMap<string, readonly string[]>, agentId: string | null, settled: Settled | null = null): Promise<WriteOutcome> {
         const folder = this.#folderOf(workspaceId);
         if (folder === null) return NO_WORKSPACE;
         const ids = [...found.keys()], questions = questionsOf(this.#shown());
@@ -207,7 +211,7 @@ export class ComplianceHost {
         return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (text) => {
             const profile = profileOf(text), open = ids.filter((id) => profile.state !== 'known' || !profile.answers.has(id));
             return withAnswers(profile, new Map(open.map((id) => [id, 'yes'] as const)), 'agent', this.#today(), found);
-        }, agentId === null ? null : { agentId, what: `what the repo shows about ${ids.join(', ')}` });
+        }, agentId === null ? null : { agentId, what: `what the repo shows about ${ids.join(', ')}` }, { settled });
     }
 
     /**
@@ -218,13 +222,21 @@ export class ComplianceHost {
         const folder = this.#folderOf(workspaceId);
         if (folder === null) return NO_WORKSPACE;
         const content = this.#shown();
-        const read = reportInputOf(given, content);
+        const flow = (given as { flow?: unknown } | null)?.flow, isTable = typeof flow === 'string' && tableOf(flow) !== null;
+        const read = isTable ? tableInputOf(given, content) : reportInputOf(given, content);
         if (!read.ok) return read;
         const on = this.#today(), { input } = read, what = `the ${input.flow} report of ${on}`;
+        const earlier = (last: string, text: string | null): EarlierReport => {
+            const was = readReport(last, text), rows = isTable && text !== null ? rowsOf(input.flow, text) : null;
+            return !isTable || was.state !== 'known' ? was : rows === null ? { state: 'not_known', name: last } : { ...was, bodies: partsOf(rows) };
+        };
         return this.#files.add({ workspaceId, folder }, REPORTS_FOLDER, {
             what,
             place: (names) => reportPlace(names, input.flow, on),
-            text: (found, last) => reportText(input, on, last === null ? { state: 'none' } : readReport(last, found.state === 'text' ? found.text : null), content),
+            text: (found, last) => {
+                const before = last === null ? { state: 'none' as const } : earlier(last, found.state === 'text' ? found.text : null);
+                return 'rows' in input ? tableText(input, on, before, content) : reportText(input, on, before, content);
+            },
         }, agentId === null ? null : { agentId, what }, settled);
     }
 

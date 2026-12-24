@@ -1,6 +1,9 @@
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { PROFILE_PATH, type AnsweredBy, type YesNo } from './compliance/profile.js';
+import type { FlowNeeds } from './builtin-flows.js';
+import type { PersonsState } from './compliance/questionnaire.js';
 import type { ReportView } from './compliance/report-view.js';
+import type { TableView } from './compliance/tables.js';
 import type { HistoryRow, RunProgress } from './compliance/runs.js';
 import type { DeckItem } from './deck.js';
 import { complianceTab, formatRoute, parseRoute } from './route.js';
@@ -25,6 +28,8 @@ export interface SeenReview {
     readonly id: string;
     readonly title: string;
     readonly says: string;
+    /** What a person fills in before it runs; none, nothing. */
+    readonly needs?: FlowNeeds;
     /** `id`: the run's own. Another run of the same review has another. */
     readonly running: (RunProgress & { readonly id: string; readonly by: AnsweredBy; readonly agent: string; readonly started: string }) | null;
     /** How the last one ended. */
@@ -47,7 +52,12 @@ export type ReviewsReply = {
     /** Runs that left no report are missing from the history: what an earlier Genie kept cannot be read. */
     readonly lost: boolean;
 } | Refused;
-export type ReportReply = { readonly ok: true; readonly view: ReportView } | Refused;
+/** `table`: the rows of a report that is one (Tynn #517); `view` has no controls then. */
+export type ReportReply = { readonly ok: true; readonly view: ReportView; readonly table?: TableView } | Refused;
+/** What a person filled in for a Flow that `needs` it. The host checks it, and says who gave it. */
+export type FlowGiven =
+    | { readonly controls: readonly { readonly id: string; readonly owner?: string }[] }
+    | { readonly questions: string; readonly answers?: readonly { readonly question: number; readonly state: PersonsState; readonly text: string }[] };
 export type GuidesReply = { readonly ok: true; readonly guides: readonly { readonly id: GuideId; readonly title: string; readonly when: string; readonly steps: number; readonly may_be_out_of_date: boolean }[] } | Refused;
 /** `over`: the run that was to be stopped has ended already. Nothing is wrong, and nothing was stopped. */
 export type RunReply = { readonly ok: true } | (Refused & { readonly over?: true });
@@ -58,7 +68,7 @@ export interface ComplianceBridge {
     report(workspaceId: string, id: string): Promise<ReportReply>;
     guides(workspaceId: string): Promise<GuidesReply>;
     /** Starts a review, by the Flow's id. */
-    run(workspaceId: string, flow: string): Promise<RunReply>;
+    run(workspaceId: string, flow: string, given?: FlowGiven): Promise<RunReply>;
     /** Stops that run, by its own id (`running.id`), and no other of the same review (Tynn #1201). */
     stop(workspaceId: string, run: string): Promise<RunReply>;
     /** That a review started, went on or ended, by its workspace. */

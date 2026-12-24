@@ -199,6 +199,10 @@ describe('a review, from Run to its report', () => {
         await click(`${card()} [data-action="open-report"]`);
         await until('the report', () => at(`[data-report="${TODAY}-gap-review"]`) !== null);
         expect(at('[data-compliance-tab="findings"]')!.getAttribute('aria-selected')).toBe('true');
+        // What the repo shows is closed in a first report; its detail is one click away (Tynn #516).
+        expect(at('[data-finding="CTRL-GOV-01"]')!.textContent).toContain('Seen in the repo');
+        expect(at('[data-finding="CTRL-GOV-01"]')!.textContent).not.toContain('A list is kept in docs/services.md');
+        await click('[data-finding="CTRL-GOV-01"] [data-action="toggle-finding"]');
         expect(at('[data-finding="CTRL-GOV-01"]')!.textContent).toContain('A list is kept in docs/services.md');
     });
 
@@ -238,6 +242,20 @@ describe('a review, from Run to its report', () => {
         g.reply('wren', 'x');
         await until('step two', () => /Step 2 of 2/.test(at(`${card(TWO)} [data-review-running]`)?.textContent ?? ''));
         expect(at(`${card(TWO)} [role="progressbar"]`)!.getAttribute('aria-valuenow')).toBe('1');
+    });
+
+    it.each([
+        [{ found: 1, asked: 26, waits: true as const }, 'The repo shows the answer to one question. Not saved yet: that waits for a person. Genie asks you the other 26.', 'text-[var(--warning)]'],
+        [{ found: 3, asked: 1, not_saved: 'A person chose not to save that.' }, 'The repo showed the answers to 3 questions. A person chose not to save that. Genie asks you the other one.', 'text-[var(--fg-2)]'],
+    ] as const)('a review whose answers are not saved never says that the repo answered: %j', async (how, words, colour) => {
+        const g = await genie();
+        g.runs.end(g.runs.begin('shop', { flow: GAP, title: 'Gap review', by: 'person', agent: 'wren' }, 1), { kind: 'answers', ...how });
+        await runs(g);
+        await until('its end', () => at('[data-run-end="answers"]') !== null);
+        expect(at(`${card()} [data-review-ended="answers"]`)!.textContent).toBe(words);
+        expect(at(`${card()} [data-review-ended="answers"]`)!.className).toContain(colour);
+        expect(at('[data-run-end="answers"]')!.textContent).toContain(words);
+        expect(box.textContent).not.toContain('The repo answered');
     });
 
     it.each([[1, 26, 'The repo answered one question. Genie asks you the other 26.'], [3, 1, 'The repo answered 3 questions. Genie asks you the other one.'], [0, 27, 'The repo alone answered nothing. Genie asks you the other 27.'], [2, 0, 'The repo answered 2 questions.']])('one that hands in answers says how many (%i, %i), as no warning and with no report', async (found, asked, words) => {
@@ -529,6 +547,7 @@ describe('what a review found', () => {
         await page(g);
         await tab('findings');
         await until('the report', () => at('[data-report]') !== null);
+        await click('[data-finding="CTRL-GOV-01"] [data-action="toggle-finding"]');
         expect(all('[data-report] a, [data-report] img, [data-report] b')).toEqual([]);
         expect(at('[data-report]')!.textContent).toMatch(/3 lines.*not shown/);
     });
