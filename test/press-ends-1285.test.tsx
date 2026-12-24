@@ -125,13 +125,16 @@ describe('a press the host never answered ends when the host shows its outcome',
     });
 
     it('what one part of the window passes on leaves what another said as it was', async () => {
-        await says(agentSays(`t${n}`, session({})));
-        await draw(<HostButton action="agent.stop" of={`t${n}`} run={() => new Promise(() => {})}>Stop</HostButton>);
+        // Pressed on a page that is a moment behind the list: the list already reads as if nothing held the agent.
+        const open = { rows: [{ id: `t${n}`, limit: { state: 'open' } }] };
+        await says(open);
+        await draw(<HostButton action="agent.resume-limit" of={`t${n}`} run={() => new Promise(() => {})}>Resume now</HostButton>);
         await press();
         await says({ update: { phase: 'available' } });
-        await says({ rows: [] });
+        await says(open);
         expect(button().disabled).toBe(true);
-        await says(agentSays(`t${n}`, session({ running: false })));
+        await says({ rows: [{ id: `t${n}`, limit: { state: 'paused' } }] });
+        await says(open);
         expect(button().disabled).toBe(false);
     });
 
