@@ -103,6 +103,58 @@ describe('four tabs, and the first is this workspace', () => {
         expect(at('[data-compliance-waiting]')).toBeNull();
     });
 
+    it('what became of the answer is said in the part it was given in, and goes when another part is opened', async () => {
+        const g = await genie({ files: { gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) } });
+        const settled = () => at('[data-compliance-settled="write"]')?.textContent ?? null;
+        const show = () => <ComplianceBody bridge={bridgeOf(g)} workspaceId="shop" waiting={waitingHere(g.held.items(), 'shop')} onAnswerWaiting={async (item, id) => { await g.door.answer(item.id, id); return { state: 'done' }; }} />;
+        g.held.onChange(() => { act(() => { root?.render(show()); }); });
+        await draw(show());
+        await until('the page is read', () => at('[data-compliance-ready]') !== null);
+        await tab('runs');
+        await press(g);
+        g.reply('wren', one);
+        await until('the warning', () => at('[data-compliance-waiting]') !== null);
+        await click('[data-waiting-option="write"]');
+        await until('it is said', () => settled() !== null);
+        expect(settled()).toBe('Saved. Git will commit these files.');
+        await until('the report is there', () => at(`${card()} [data-action="open-report"]`) !== null);
+        // Opening the report is opening another part.
+        await click(`${card()} [data-action="open-report"]`);
+        await until('the report', () => at('[data-report]') !== null);
+        expect(settled()).toBeNull();
+        await tab('guides');
+        expect(settled()).toBeNull();
+        await tab('runs');
+        expect(settled()).toBeNull();
+    });
+
+    it('an answer still on its way when the person opens another part is said where it was given, once they are back', async () => {
+        const g = await genie({ files: { gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) } });
+        let go!: () => void;
+        const gate = new Promise<void>((r) => { go = r; });
+        const settled = () => at('[data-compliance-settled="write"]') !== null;
+        const show = () => <ComplianceBody bridge={bridgeOf(g)} workspaceId="shop" waiting={waitingHere(g.held.items(), 'shop')} onAnswerWaiting={async (item, id) => { await gate; await g.door.answer(item.id, id); return { state: 'done' }; }} />;
+        g.held.onChange(() => { act(() => { root?.render(show()); }); });
+        await draw(show());
+        await until('the page is read', () => at('[data-compliance-ready]') !== null);
+        await tab('runs');
+        await press(g);
+        g.reply('wren', one);
+        await until('the warning', () => at('[data-compliance-waiting]') !== null);
+        await click('[data-waiting-option="write"]');
+        await tab('guides');
+        expect(at('[data-compliance-waiting]')).not.toBeNull();
+        go();
+        await until('nothing waits', () => at('[data-compliance-waiting]') === null);
+        await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+        expect(settled()).toBe(false);
+        await tab('runs');
+        expect(settled()).toBe(true);
+        await tab('findings');
+        await tab('runs');
+        expect(settled()).toBe(false);
+    });
+
     it('a report not saved on another machine, then "Add to .gitignore" pressed on a page that has not heard: it was answered elsewhere, and the run says how it ended', async () => {
         const g = await genie({ files: { gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) } });
         // It hears of nothing by itself, neither of its runs nor of what waits.
@@ -152,6 +204,33 @@ describe('a review, from Run to its report', () => {
         expect(at('[data-finding="CTRL-GOV-01"]')!.textContent).not.toContain('A list is kept in docs/services.md');
         await click('[data-finding="CTRL-GOV-01"] [data-action="toggle-finding"]');
         expect(at('[data-finding="CTRL-GOV-01"]')!.textContent).toContain('A list is kept in docs/services.md');
+    });
+
+    it('reports of one day have the same names wherever they are named, and a run of this Genie has its time', async () => {
+        const g = await genie();
+        const folder = join(dir, 'shop', '.ai', 'compliance', 'reports');
+        await runs(g);
+        for (const n of [1, 2]) { await press(g); g.reply('wren', one); await until(`report ${n}`, () => all('[data-run-end="report"]').length === n); }
+        const button = (within: string) => all(`${within} [data-action="open-report"]`).map((b) => b.textContent);
+        expect(button(card())).toEqual([`Report of ${TODAY} (2)`]);
+        expect(button('[data-run]')).toEqual([`Report of ${TODAY} (2)`, `Report of ${TODAY}`]);
+        // One that came with the repo: its day is all that is known of it.
+        await writeFile(join(folder, '2026-12-01-gap-review.md'), await readFile(join(folder, `${TODAY}-gap-review.md`), 'utf8'));
+        await tab('guides'); await tab('runs');
+        await until('the third', () => all('[data-run]').length === 3);
+        const said = at('[data-react-fancy-timeline]')!.textContent!;
+        for (const run of await g.runs.of('shop')) {
+            const d = new Date(run.started), two = (v: number) => String(v).padStart(2, '0');
+            expect(said).toContain(`${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}Gap review`);
+        }
+        expect(said).toContain('2026-12-01Gap review');
+        // In Findings: its name, and that of the one it is compared with.
+        await press(g); g.reply('wren', one);
+        await until('the fourth', () => all('[data-run]').length === 4);
+        await tab('findings');
+        await until('the third of the day', () => at(`[data-report="${TODAY}-gap-review.3"]`) !== null);
+        expect(at('[data-report] h2')!.textContent).toBe(`Gap review, ${TODAY} (3)`);
+        expect(at('[data-report-since]')!.textContent).toBe(`Nothing changed since the last one, of ${TODAY} (2).`);
     });
 
     it('with more than one step it says which, and goes on by itself', async () => {

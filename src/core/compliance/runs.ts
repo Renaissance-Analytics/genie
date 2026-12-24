@@ -43,6 +43,8 @@ export interface RunProgress {
 export interface HistoryRow {
     readonly key: string;
     readonly on: IsoDate;
+    /** When this Genie started it; null for a report that came from elsewhere, of which only the day is known. */
+    readonly started: string | null;
     /** The Flow, where this Genie knows it. */
     readonly flow: string | null;
     readonly title: string;
@@ -106,12 +108,12 @@ export function historyOf(runs: readonly ReviewRun[], reports: readonly ReportId
         const mine = id !== null && !told.has(id) && (reports === null || there.has(id));
         if (id !== null && mine) told.add(id);
         const end: RunEnd = id === null || mine ? run.end : { kind: 'no_report', reason: 'Its report is not in the repo any more.' };
-        rows.push({ row: { key: mine ? id! : run.id, on: there.get(id ?? '')?.on ?? run.started.slice(0, 10), flow: run.flow, title: run.title, by: run.by, end }, n: runs.length - i });
+        rows.push({ row: { key: mine ? id! : run.id, on: there.get(id ?? '')?.on ?? run.started.slice(0, 10), started: run.started, flow: run.flow, title: run.title, by: run.by, end }, n: runs.length - i });
     });
     for (const r of reports ?? []) {
         if (told.has(r.id)) continue;
         const flow = flowOf.get(r.review) ?? null;
-        rows.push({ row: { key: r.id, on: r.on, flow, title: flow === null ? r.review : titles.get(flow)!, by: null, end: { kind: 'report', report: r.id } }, n: 0 });
+        rows.push({ row: { key: r.id, on: r.on, started: null, flow, title: flow === null ? r.review : titles.get(flow)!, by: null, end: { kind: 'report', report: r.id } }, n: 0 });
     }
     // Of one day, the runs of this Genie in their order, then what came from elsewhere.
     return rows.sort((a, b) => (a.row.on === b.row.on ? b.n - a.n : a.row.on < b.row.on ? 1 : -1)).map(({ row }) => row);
