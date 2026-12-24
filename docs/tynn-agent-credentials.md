@@ -12,11 +12,11 @@ An unlinked workspace and the workstation agent receive no Tynn server. Their in
 
 If no usable private credential can be prepared, the agent starts without its Tynn server and receives a note explaining the reason. Genie never supplies a shared workspace key to recover. Cancellation and workspace-link changes still stop preparation. A pending key request needs review in Tynn before another key is issued. Signing in recovers agents whose missing Tynn tools were caused by account availability; inactive, conflicting or locked storage requires the indicated recovery instead of repeated restarts.
 
-Config sync no longer requests a workspace token. Genie removes its old Tynn entries from `.mcp.json`, `.cursor/mcp.json` and its marked blocks in `.codex/config.toml`, including when ordinary harness sync is disabled. Unrelated servers and settings are preserved. An ambiguous or unreadable configuration stops preparation rather than discarding the file. Rename or remove a conflicting custom `tynn` entry before restarting the agent.
+Config sync never requests a workspace token. Genie removes only what is provably its own: the block between its marker lines in `.codex/config.toml`, including when ordinary harness sync is disabled. Every other `tynn` entry stays as it is, in all three files, the ones an older Genie wrote into `.mcp.json` and `.cursor/mcp.json` included: JSON has no marker lines, and such an entry looks the same as one pasted from the Tynn site.
 
-The JSON files have no ownership markers. The reserved `tynn` entry with Genie's canonical Tynn URL and simple bearer header is treated as legacy configuration. A custom endpoint, transport or extra field is preserved and reported for manual reconciliation. TOML marker examples inside strings are preserved and reported too.
+Genie's agents do not use an entry that stays. Claude Code takes the whole entry Genie hands it for the name, and an agent with no key of its own is denied the name. Codex merges two entries of one name, so beside a `tynn` that is not Genie's it is never handed Genie's key under that name. An unreadable file stops no agent and is never rewritten.
 
-Removing a config entry does not revoke the old key remotely or erase historical copies from backups or git history. Review and revoke obsolete shared keys in Tynn after migrating any external clients that still use them.
+An old entry in a file still holds its key. Review and revoke obsolete shared keys in Tynn after migrating any other clients that use them.
 
 Users whose previous Genie sign-in depended on browser cookies must pair Tynn again. The scoped desktop pairing migration is separate from per-agent keys.
 

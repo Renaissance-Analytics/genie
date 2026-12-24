@@ -8,7 +8,7 @@ import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import type { AgentSecrets, TynnAgentSettings } from './tynn-agent-identities.js';
 import { tynnAgentTokens, tynnUnavailableNote, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
-import { nodeTynnConfigFs, reconcileLegacyTynnConfig, tynnHeldByFileNote, type AgentMcpFile } from './tynn-config-cleanup.js';
+import { CODEX_MCP_FILE, nodeTynnConfigFs, reconcileLegacyTynnConfig, tynnHeldByFileNote } from './tynn-config-cleanup.js';
 
 /**
  * PREPARING AN AGENT'S TYNN SERVER: its own key, minted the first time, asked after at each start, held in the keychain. genie-host does
@@ -25,8 +25,6 @@ import { nodeTynnConfigFs, reconcileLegacyTynnConfig, tynnHeldByFileNote, type A
  *   tools, that entry off (session-host.ts mcpPolicyOptions), and its chat says so.
  * - CLAUDE CODE documents that it takes one whole entry of a name and merges none, so it is always handed Genie's.
  */
-const MERGED_FROM: Readonly<Partial<Record<string, AgentMcpFile>>> = { codex: '.codex/config.toml' };
-
 export interface AgentTynnPrepOptions {
     readonly vaultFile: string;
     readonly secrets: AgentSecrets;
@@ -131,17 +129,15 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         if (!workspace || workspace.asleep) throw new McpPreparationError('workspace');
         const here = workspace;
         const text = await projectText(here.path);
-        const files = await withConfig(here.path, () => reconcileLegacyTynnConfig({ workspacePath: here.path, fs: nodeTynnConfigFs(here.path) }));
+        const codexFile = await withConfig(here.path, () => reconcileLegacyTynnConfig({ workspacePath: here.path, fs: nodeTynnConfigFs(here.path) }));
         checkStop();
         heldByFile.delete(agent.id);
         const projectId = tynnProjectIdOf(text);
         if (projectId === null) return [];
-        const file = MERGED_FROM[agent.provider];
-        const state = file === undefined ? 'clear' : files[file];
-        if (file !== undefined && state !== 'clear') {
+        if (agent.provider === 'codex' && codexFile !== 'clear') {
             // Nothing of an earlier start waits for a sign-in: none can change this.
             without.delete(agent.id); prepared.delete(agent.id); restart.delete(agent.id); unverified.delete(agent.id);
-            heldByFile.set(agent.id, tynnHeldByFileNote(file, state));
+            heldByFile.set(agent.id, tynnHeldByFileNote(CODEX_MCP_FILE, codexFile));
             return [];
         }
         await options.ready?.();

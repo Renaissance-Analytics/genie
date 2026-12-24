@@ -7,7 +7,7 @@ import { ConfigFileError } from './agent-config-files.js';
 import { AGENT_MCP_FILES, nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
 
 /**
- * ONE WRITER OF A WORKSPACE'S AGENT CONFIG (P3.4). The legacy cleanup and the normal sync read and rewrite the same three files, and each must hold the same lock, or a sync
+ * ONE WRITER OF A WORKSPACE'S AGENT CONFIG (P3.4). The legacy cleanup and the normal sync read and rewrite the same files, and each must hold the same lock, or a sync
  * that read before a cleanup writes the removed credential back. With a host, all of it runs in the host, under the lock its agent preparation holds; a window running its own
  * engine does the same under its own. A window with a host writes none of it, even when the host fails: that would be the second writer again.
  */
