@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { reviewRefusal } from '../src/core/compliance/review-rules.js';
 import { linuxRow, linuxRows, linuxSh, windowsFunction, windowsPs1, windowsRows } from './helpers/ci-scripts.js';
 
 /*
@@ -45,5 +46,13 @@ describe('the compliance-journey row', () => {
         for (const part of ["'tools/call'", "action: 'run'", "answerWaiting('drop')", "answerWaiting('ignore')", 'process.exit(failures.length === 0 ? 0 : 1)']) expect(script).toContain(part);
         // Not skipped on either: nothing in it leaves because of the platform.
         expect(script).not.toMatch(/platform[^\n]*process\.exit/);
+    });
+
+    it('its agents are ones Genie gives a review: on Windows a stand-in Claude Code, for Codex gets none there', () => {
+        const script = read(`scripts/${ROW}-cdp.mjs`);
+        expect([reviewRefusal('claude', 'win32', []), reviewRefusal('codex', 'linux', [])]).toEqual([null, null]);
+        expect(reviewRefusal('codex', 'win32', [])).not.toBeNull();
+        expect(script).toContain("provider: WIN ? 'claude' : 'codex'");
+        expect(script).toContain("GENIE2_CLAUDE_BINARY: join(ROOT, 'scripts', 'stub-claude-review.mjs')");
     });
 });
