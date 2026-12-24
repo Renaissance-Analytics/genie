@@ -52,11 +52,11 @@ const at = () => parseRoute(routeOfAddress(hash(), desk) ?? hash());
 /** The App at `address` over a host that has not listed its workspaces yet. `listed` sends the list, `pulse` what an agent did there. */
 async function open(address: string) {
     let list!: (s: GenieSnapshot) => void, onPulse: (p: WorkspacePulse) => void = () => {};
-    const details = new Map<string, (d: AgentDetail) => void>();
+    const details: { readonly id: string; readonly answer: (d: AgentDetail) => void }[] = [];
     const first = new Promise<GenieSnapshot>((ok) => { list = ok; });
     const bridge = {
         snapshot: () => first, subscribe: () => () => {}, onWorkspacePulse: (hear: typeof onPulse) => { onPulse = hear; return () => {}; },
-        agentDetail: (id: string) => new Promise<AgentDetail>((ok) => { details.set(id, ok); }), subscribeAgent: () => () => {},
+        agentDetail: (id: string) => new Promise<AgentDetail>((answer) => { details.push({ id, answer }); }), subscribeAgent: () => () => {},
         workspaces: quiet(), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES, features: NO_FEATURES,
     } as unknown as GenieBridge;
     window.location.hash = `#${address}`;
@@ -65,7 +65,7 @@ async function open(address: string) {
     return {
         listed: async () => { await act(async () => { list(estate); }); await settle(); },
         pulse: (file: string) => act(async () => { onPulse({ workspaceId: WS, reason: 'openFileForUser', file, line: null }); }),
-        detail: async (asked: string, d: AgentDetail) => { await act(async () => { details.get(asked)!(d); }); await settle(); },
+        detail: async (asked: string, d: AgentDetail) => { await act(async () => { for (const read of details) if (read.id === asked) read.answer(d); }); await settle(); },
     };
 }
 
@@ -100,12 +100,21 @@ describe('arriving at a workspace where an agent opened a file', () => {
         expect(at()).toMatchObject({ surface: 'workspace', workspaceId: WS, view: 'settings', file: 'notes.md' });
     });
 
-    it('the row of the workspace on the screen, pressed after Settings before the window went there, is where it ends', async () => {
+    it.each([[null], ['notes.md']])('the row of the workspace on the screen, pressed after Settings before the window went there, is where it ends (what waits there: %s)', async (file) => {
         const w = await open(addressOf(HOME, desk));
         await w.listed();
         expect(at()).toMatchObject({ surface: 'workspace', workspaceId: WS });
-        await w.pulse('notes.md');
+        if (file !== null) await w.pulse(file);
         ask('genie://settings');
+        await act(async () => { page.querySelector<HTMLElement>(`[data-nav="${HOME}"]`)!.click(); });
+        await heard();
+        expect(at()).toMatchObject({ surface: 'workspace', workspaceId: WS, file });
+    });
+
+    it('CONTROL: that row pressed with nothing else asked for opens what an agent opened there since', async () => {
+        const w = await open(addressOf(HOME, desk));
+        await w.listed();
+        await w.pulse('notes.md');
         await act(async () => { page.querySelector<HTMLElement>(`[data-nav="${HOME}"]`)!.click(); });
         await heard();
         expect(at()).toMatchObject({ surface: 'workspace', workspaceId: WS, file: 'notes.md' });
