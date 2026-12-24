@@ -353,6 +353,8 @@ export interface ChatFlyoutProps {
     onProviderLogin?: { provider: string; run: () => void } | undefined;
     /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
     onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
+    /** Who can press it, said instead of a button the host would refuse (Tynn #1226; start-fix.ts). Words, not a function: this view redraws only for what it shows. */
+    startInstead?: string | undefined;
     /** Its account paused by the provider: `Try again` on the context line, for every agent on that login. */
     onAccountRetry?: (() => void) | undefined;
     /** A tool was refused for want of Claude Design's login (#1081): `Log in to Claude Design` on the context line. */
@@ -467,7 +469,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
     const keeper = drafts === 'loading' ? undefined : drafts;
@@ -997,7 +999,7 @@ function ChatFlyoutBody({
                 {/* The board's error rule: a broken session ends the transcript with the failure, in red. */}
                 {thread?.context?.start ? (
                     <div data-chat-error="" className="border-y border-[var(--danger)] py-2">
-                        <StartFailureCard key={thread.agentId} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} />
+                        <StartFailureCard key={thread.agentId} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} instead={startInstead} />
                     </div>
                 ) : thread?.context?.tone === 'bad' ? (
                     <div data-chat-error="" className="flex items-center gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
