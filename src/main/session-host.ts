@@ -164,7 +164,7 @@ import {
     type StopVerdict,
     type TurnOutcomeLike,
 } from '../core/session.js';
-import type { NativeStopVerdict, OverloadedPrompt } from '../core/session.js';
+import { againWhenHeld, type NativeStopVerdict, type OverloadedPrompt } from '../core/session.js';
 import type { StreamEvent } from '../core/stream-event.js';
 import type { CommandRunRef } from '../core/command-run.js';
 import type { TimedEvent } from '../core/stream-view.js';
@@ -174,7 +174,7 @@ import { putBackMissed } from '../core/put-back.js';
 import { chatsNotSaved, saveChatNow } from '../core/unsaved-chat.js';
 import { providerChatFile } from './provider-chat-file.js';
 import type { NotSaved, SaveAnswer } from '../core/not-saved.js';
-import { openAgentThread, openDurableStore, readHistory, readPromptRows, RUN_FIELD, ThreadStore } from '../core/thread-store.js';
+import { openAgentThread, openDurableStore, readHistory, readPromptRows, RUN_FIELD, ThreadStore, type HistoryRow } from '../core/thread-store.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { olderAsk, type OlderReply } from '../core/older-chat.js';
@@ -725,10 +725,17 @@ export interface VerdictNow {
 
 /** A stopped agent's ledger before its history is read: one empty array, so two reads are the same ledger. */
 const NO_ROWS: readonly TimedEvent[] = [];
+const NOT_TOLD = 'The agent was not told to carry on: ';
+interface OwedWords { readonly id: string; readonly text: string; readonly by: string }
 
 export class SessionHost {
-    /** Serialises draft actions: two rapid Send presses must never deliver the same draft twice. */
-    #promptActions: Promise<unknown> = Promise.resolve();
+    /** Serialises one agent's draft actions: two rapid Send presses must never deliver the same draft twice. */
+    readonly #promptActions = new Map<AgentId, Promise<void>>();
+    /**
+     * GENIE'S WORDS AN AGENT IS OWED (Tynn #1248): that its turn was cut, and to carry on. Here from the moment a move or a Restart has
+     * them until the agent's provider took them, or they are in its chat as a message not delivered. `id`: the message's, once written.
+     */
+    readonly #owedWords = new Map<AgentId, Set<OwedWords>>();
     readonly #userData: string;
     readonly #store: () => SessionStore;
     readonly #driverFor: DriverFor;
@@ -1654,6 +1661,8 @@ export class SessionHost {
                     const running = this.#running.get(record.id);
                     if (running) running.freshTrust = false;
                     this.#onTurnNumbered?.(record.id, event.n);
+                    // It works again: that it was not told to carry on is over.
+                    if (this.refusals.get(record.id)?.startsWith(NOT_TOLD)) this.refusals.delete(record.id);
                 }
                 // A PLAN ARRIVED: kept on the record now, so the next run — after a relaunch, a restart, a new conversation — shows it.
                 if (event.kind === 'plan') this.#onPlan?.(record.id, planStepsOf(event));
@@ -2227,9 +2236,9 @@ export class SessionHost {
             return;
         }
         const cut = this.#cutByMove.get(agentId);
-        this.#cutByMove.delete(agentId);
         if (entry.account && session.running) entry.session.notice(runningWords(entry.account.label), { level: 'info', chat: true });
         this.#emit(agentId);
+        this.#cutByMove.delete(agentId);
         await this.#carryOn(agentId, entry, cut ? cutWorkWords(cut.cut, cut.of) : null, cut?.paused === true);
         // Switched again while it came up: it is looked at now.
         if (this.#running.get(agentId) === entry && this.#elsewhere(entry) !== null) this.#scheduleMove(agentId);
@@ -2238,9 +2247,11 @@ export class SessionHost {
     /** What the agent is owed goes to this run, and then what its move ended: with its next message when the person had stopped it. */
     async #carryOn(agentId: AgentId, entry: Running, words: string | null, paused: boolean): Promise<void> {
         if (paused && words !== null) entry.session.holdForNextWork(words, null, 'Genie told it what the move ended.');
+        // Owed before anything here can fail.
+        else if (words !== null) this.#owe(agentId, words, 'genie');
         // What was sent while it came up waits in this run already.
         entry.session.releaseWork();
-        await this.deliverOwed(agentId, words !== null && !paused ? { text: words, by: 'genie' } : undefined, paused ? (by) => by === 'you' : undefined);
+        await this.deliverOwed(agentId, undefined, paused ? (by) => by === 'you' : undefined);
     }
 
     async #moveIfItCan(agentId: AgentId, entry: Running, fresh: boolean): Promise<void> {
@@ -2317,7 +2328,7 @@ export class SessionHost {
             const verdict = await this.ended(agentId);
             const started = this.start(runRecord, cwd, { account: active, quiet: true, movedFrom: from, why: 'account-move', ...(gone ? { fromRecord: 'gone' as const } : fresh ? { fromRecord: 'asked' as const } : {}) });
             // Its old process could not be ended: the start refuses to put a second one beside it, and says so on the agent.
-            if (verdict && !verdict.verified && verdict.survivors.length > 0 && !started.ok) { this.#cutByMove.delete(agentId); return; }
+            if (verdict && !verdict.verified && verdict.survivors.length > 0 && !started.ok) { await this.#keepCut(agentId); return; }
             if (!started.ok) { this.refusals.delete(agentId); this.#moveBack(runRecord, cwd, from, active, started.reason); return; }
             this.#toldStayed.delete(agentId);
             if (this.#stayedWhy.delete(agentId)) this.#movesChanged();
@@ -2355,7 +2366,6 @@ export class SessionHost {
     #moveBack(record: AgentRecord, cwd: string, from: AccountRecord, to: AccountRecord | undefined, reason: string | null = null): void {
         const id = record.id;
         const cut = this.#cutByMove.get(id);
-        this.#cutByMove.delete(id);
         // Why, in the provider's own words, on one line (Tynn #1248).
         const said = (reason ?? '').replace(/\s+/g, ' ').trim().replace(/[.]+$/, '').slice(0, 300);
         const why = `it could not start on ${to?.label ?? 'the new account'}${reason === null ? '' : `: ${said}`}`;
@@ -2387,13 +2397,92 @@ export class SessionHost {
                 }
                 // And what the move cut: it carries on here, with no message from the person (Tynn #1248).
                 const running = this.#running.get(id);
-                if (again.ok && running) await this.#carryOn(id, running, cut ? cutWorkWords(cut.cut, { ...cut.of, back: true, fresh: gone }) : null, cut?.paused === true);
-            })().catch(() => { /* the refusal is on the agent's row (start says why) */ }).finally(() => {
+                if (!again.ok || !running) { await this.#keepCut(id, gone); return; }
+                this.#cutByMove.delete(id);
+                await this.#carryOn(id, running, cut ? cutWorkWords(cut.cut, { ...cut.of, back: true, fresh: gone }) : null, cut?.paused === true);
+            })().catch(async (error: unknown) => {
+                const untold = this.#cutByMove.has(id);
+                await this.#keepCut(id);
+                if (untold || !this.#running.has(id)) this.#sayNotTold(id, error instanceof Error ? error.message : String(error));
+            }).finally(() => {
                 // Nothing brought it back and nothing said why: it is shown as what it is, not as restarting for ever.
                 if (this.#wayBack.get(id)?.starting === true) { this.#wayBack.delete(id); this.#emit(id); }
                 back();
             });
         }, 0);
+    }
+
+    /** A move left no run to tell: what it cut is owed, in the agent's chat, to its next Restart. Not to one the person had stopped. */
+    async #keepCut(agentId: AgentId, fresh?: boolean): Promise<void> {
+        const cut = this.#cutByMove.get(agentId);
+        this.#cutByMove.delete(agentId);
+        const words = cut && !cut.paused ? cutWorkWords(cut.cut, { ...cut.of, ...(fresh === undefined ? {} : { fresh }) }) : null;
+        if (words === null) return;
+        const owed = this.#owe(agentId, words, 'genie');
+        await this.#inOrder(agentId, () => this.#keepWords(agentId, owed));
+    }
+
+    #owe(agentId: AgentId, text: string, by: string): OwedWords {
+        const words = { id: randomUUID(), text, by };
+        const owed = this.#owedWords.get(agentId);
+        if (owed) owed.add(words); else this.#owedWords.set(agentId, new Set([words]));
+        return words;
+    }
+
+    #owedNoMore(agentId: AgentId, words: OwedWords): void {
+        const owed = this.#owedWords.get(agentId);
+        if (owed?.delete(words) && owed.size === 0) this.#owedWords.delete(agentId);
+    }
+
+    /** In the agent's chat as a message not delivered, which a Restart sends. While that cannot be written, they stay owed here. */
+    async #keepWords(agentId: AgentId, words: OwedWords): Promise<void> {
+        // Deleted meanwhile: nobody is owed anything, and its chat is not made again.
+        if (this.#currentRecord && this.#currentRecord(agentId) === null) { this.#owedNoMore(agentId, words); return; }
+        try { await this.#writeOwed(agentId, words.text, words.by, words.id); this.#owedNoMore(agentId, words); }
+        catch { /* still in `#owedWords`: the next hand-over has them */ }
+    }
+
+    /**
+     * Hands over the words owed, each one once: it is owed no more the moment the provider took it, whatever fails after that. To the run
+     * that is there NOW: switched again while the record was read, the new one gets them.
+     */
+    async #handWords(agentId: AgentId, only?: (by: string | null) => boolean): Promise<void> {
+        for (const words of [...this.#owedWords.get(agentId) ?? []]) {
+            if (only && !only(words.by)) continue;
+            const entry = this.#running.get(agentId);
+            // Between two runs of a move: the next one's hand-over has them.
+            if (!entry && this.#moving.has(agentId)) return;
+            let refused = 'it is not running';
+            if (entry?.session.running) {
+                try {
+                    entry.session.deliver(words.text, words.by);
+                    this.#owedNoMore(agentId, words);
+                } catch (error) { refused = error instanceof Error ? error.message : String(error); }
+                if (!this.#owedWords.get(agentId)?.has(words)) {
+                    try { this.#emit(agentId); } catch { /* a listener's failure is its own: the agent has them */ }
+                    continue;
+                }
+            }
+            await this.#keepWords(agentId, words);
+            if (entry) this.#sayNotTold(agentId, refused);
+        }
+    }
+
+    /** On the agent's page and in its chat. Its next start or turn takes it off the page. */
+    #sayNotTold(agentId: AgentId, why: string): void {
+        const words = `${NOT_TOLD}${why.replace(/[.\s]+$/, '')}. Press Restart, and it carries on.`;
+        this.refusals.set(agentId, words);
+        this.#running.get(agentId)?.session.notice(words, { chat: true });
+        this.#emit(agentId);
+    }
+
+    /** One thing at a time with what an agent is owed, in the order asked. */
+    #inOrder<T>(agentId: AgentId, work: () => Promise<T>): Promise<T> {
+        const result = (this.#promptActions.get(agentId) ?? Promise.resolve()).then(work);
+        const tail = result.then(() => undefined, () => undefined);
+        this.#promptActions.set(agentId, tail);
+        void tail.then(() => { if (this.#promptActions.get(agentId) === tail) this.#promptActions.delete(agentId); });
+        return result;
     }
 
     /** The panel's "still on / stays on" count changed: its windows read the accounts again. A listener's failure is its own. */
@@ -2568,9 +2657,7 @@ export class SessionHost {
             this.#emit(agentId);
             return { ok: true };
         };
-        const result = this.#promptActions.then(resolve, resolve);
-        this.#promptActions = result.catch(() => undefined);
-        return result;
+        return this.#inOrder(agentId, resolve);
     }
 
     /**
@@ -2607,9 +2694,7 @@ export class SessionHost {
      */
     recordOwed(agentId: AgentId, text: string, by: string | null): Promise<void> {
         const record = (): Promise<void> => this.#writeOwed(agentId, text, by);
-        const result = this.#promptActions.then(record, record);
-        this.#promptActions = result.catch(() => undefined);
-        return result;
+        return this.#inOrder(agentId, record);
     }
 
     /**
@@ -2632,13 +2717,12 @@ export class SessionHost {
             this.#histories.delete(agentId);
             this.#emit(agentId);
         };
-        this.#promptActions = this.#promptActions.then(write, write).catch(() => undefined);
+        void this.#inOrder(agentId, write).catch(() => undefined);
         return true;
     }
 
     /** The rows a session writes for a prompt it queued and could not deliver (`promptRow`, `#leaveQueuedAsDrafts`). */
-    async #writeOwed(agentId: AgentId, text: string, by: string | null): Promise<void> {
-        const id = randomUUID();
+    async #writeOwed(agentId: AgentId, text: string, by: string | null, id: string = randomUUID()): Promise<void> {
         const run = randomUUID();
         const yours = by === null || by === 'you';
         await openAgentThread(this.#store(), agentId).record([
@@ -2660,16 +2744,19 @@ export class SessionHost {
      * at the agent's next run (Tynn #826), leaving the person's drafts for them.
      */
     deliverOwed(agentId: AgentId, then?: { text: string; by: string }, only?: (by: string | null) => boolean): Promise<number> {
-        const deliver = async (): Promise<number> => {
-            await this.settled();
+        // `then` (the word to carry on after a Restart cut a turn) goes AFTER what was owed. Owed from here on, whatever fails below.
+        if (then) this.#owe(agentId, then.text, then.by);
+        const waited = async (): Promise<number> => {
+            // This agent's rows only: no other agent writes to its chat.
+            await this.settled(agentId);
             const entry = this.#running.get(agentId);
             if (!entry || !entry.session.running) return 0;
-            // `then` (the word to carry on after a Restart cut a turn) goes AFTER what was owed: it is queued last.
-            const after = (): void => {
-                if (!then || this.#running.get(agentId) !== entry || !entry.session.running) return;
-                try { entry.session.deliver(then.text, then.by); this.#emit(agentId); } catch { /* the run ended under us */ }
-            };
-            const { rows } = await readPromptRows(this.#store(), agentId);
+            let rows: HistoryRow[];
+            try { ({ rows } = await againWhenHeld(() => readPromptRows(this.#store(), agentId))); }
+            catch (error) {
+                if (this.#running.get(agentId) === entry) entry.session.notice(`Genie could not read this chat (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))}), so a message that waited here may not have been sent. Press Restart to send it.`, { chat: true });
+                return 0;
+            }
             // The run may have been stopped or replaced while the record was read: deliver only into the one asked for.
             if (this.#running.get(agentId) !== entry || !entry.session.running) return 0;
             const states = promptDeliveries(rows);
@@ -2677,6 +2764,8 @@ export class SessionHost {
             for (const { event: e } of rows) {
                 if (e.kind !== 'message' || !e.pending) continue;
                 const status = states.get(e.pending.id);
+                // Written after all, though the write said it failed: the message is what is owed, not the words kept here.
+                for (const words of this.#owedWords.get(agentId) ?? []) if (words.id === e.pending.id) this.#owedNoMore(agentId, words);
                 if (status !== 'queued' && status !== 'undelivered' && status !== 'carried') continue;
                 // `only`: whose prompts this delivery is for — the flows' own at an agent's next run (Tynn #826), never the person's drafts.
                 if (only && !only(e.speaker === 'you' ? 'you' : e.peerName ?? null)) continue;
@@ -2696,12 +2785,11 @@ export class SessionHost {
                 if (this.#running.get(agentId) === entry && entry.session.running) entry.session.flushOwed();
                 this.#emit(agentId);
             }
-            after();
             return handed;
         };
-        const result = this.#promptActions.then(deliver, deliver);
-        this.#promptActions = result.catch(() => undefined);
-        return result;
+        // The words need nothing of the record but their place, after what waited in it.
+        const deliver = async (): Promise<number> => { try { return await waited(); } finally { await this.#handWords(agentId, only); } };
+        return this.#inOrder(agentId, deliver);
     }
 
     /**
@@ -2949,9 +3037,7 @@ export class SessionHost {
             }
             await this.#writeOwed(agentId, text, by);
         };
-        const result = this.#promptActions.then(keep, keep);
-        this.#promptActions = result.catch(() => undefined);
-        return result;
+        return this.#inOrder(agentId, keep);
     }
 
     /** Whether a prompt `deliverFlowPrompt` handed is still held, waiting for a turn. */
@@ -3111,10 +3197,10 @@ export class SessionHost {
      * A stopped session is forgotten only when its provider had EXITED (`exit` set) BEFORE this wait began — not merely
      * when it reads as not running. The exit handler is what writes the reply it closes, and `running` can read false
      * before that handler has run; an exit recorded before the wait had already queued its write, so the wait covered
-     * it. One that exits during the wait stays, and the next `settled()` covers it.
+     * it. One that exits during the wait stays, and the next `settled()` covers it. `of`: this agent's rows only.
      */
-    async settled(): Promise<void> {
-        const sessions = [...[...this.#running.values()].map((e) => e.session), ...this.#stopped];
+    async settled(of?: AgentId): Promise<void> {
+        const sessions = [...[...this.#running.values()].map((e) => e.session), ...this.#stopped].filter((s) => of === undefined || s.agentId === of);
         const exited = sessions.filter((s) => this.#stopped.has(s) && s.exit !== null);
         await Promise.all(sessions.map((s) => s.settled()));
         for (const s of exited) this.#stopped.delete(s);

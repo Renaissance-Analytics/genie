@@ -6,7 +6,7 @@ import type { AccountRecord } from '../src/core/accounts.js';
 import { RESUME_AFTER_USER_RESTART } from '../src/core/agent-ops.js';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
-import type { DriverEvents, SessionDriver } from '../src/core/session.js';
+import { AgentSession, type DriverEvents, type SessionDriver } from '../src/core/session.js';
 import { ThreadStore } from '../src/core/thread-store.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 
@@ -136,8 +136,10 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
 
         it('that got through are never sent again, also when what came after them failed', async () => {
             const w = world(), id = await w.working();
-            let failed = 0;
-            w.host.subscribe((agent) => { if (failed === 0 && agent === id && w.last(id).prompts.join('\n').includes(words)) { failed += 1; throw new Error('a window went away'); } });
+            let failed = 0, given = false;
+            const real = AgentSession.prototype.deliver;
+            vi.spyOn(AgentSession.prototype, 'deliver').mockImplementation(function (this: AgentSession, ...args) { const held = real.apply(this, args); if (args[0].includes(words)) given = true; return held; });
+            w.host.subscribe((agent) => { if (failed === 0 && given && agent === id) { failed += 1; throw new Error('a window went away'); } });
             await go(w, id);
             await vi.waitFor(() => { expect(failed).toBe(1); }, { timeout: 20_000 });
             await w.host.moved();
@@ -164,6 +166,17 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             } finally { letGo(); }
             await theirs;
         });
+    });
+
+    it('that it was not told is off its page once it works again', async () => {
+        const w = world(), id = await w.working();
+        w.state.refuse = true;
+        w.switchTo(B);
+        await vi.waitFor(() => { expect(w.host.refusals.get(id)).toMatch(/not told to carry on/); }, { timeout: 20_000 });
+        w.state.refuse = false;
+        w.host.prompt(id, 'go on', 'you');
+        expect(w.last(id).prompts.join('\n')).toContain('go on');
+        expect(w.host.refusals.has(id)).toBe(false);
     });
 
     it('a message that waited goes first, once the chat can be read again', async () => {
