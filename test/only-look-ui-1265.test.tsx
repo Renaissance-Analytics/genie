@@ -6,7 +6,7 @@ import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { DeckItem } from '../src/core/deck.js';
 import { workspaceHome, type WindowScope } from '../src/core/workspace-window.js';
 import { SHELL_WRITES, Shell, type ShellProps } from '../src/renderer/Shell.js';
-import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot } from '../src/renderer/bridge.js';
+import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot, type UpdateState } from '../src/renderer/bridge.js';
 import { AddWorkspaceModal } from '../src/renderer/components/AddWorkspaceModal.js';
 import { CouncilsSurface } from '../src/renderer/components/CouncilsPage.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
@@ -75,14 +75,14 @@ const detail = {
     rows: [{ id: 'r1', event: { kind: 'message', speaker: 'you', peerName: null, text: 'Hello' }, at: 1 }], turns: 1, cost: null, refusal: null,
 } as unknown as NonNullable<ShellProps['agentDetail']>;
 
-function shell(route: string, how: How, scope: WindowScope = WORKSTATION): ReactNode {
+function shell(route: string, how: How, scope: WindowScope = WORKSTATION, over: Partial<ShellProps> = {}): ReactNode {
     const windowScope: WindowScope = scope.kind === 'workspace' && how === 'link' ? { ...scope, readonly: true } : scope;
     return (
         <Shell {...handlers} route={route} windowScope={windowScope} snapshot={snapshot} features={features} servable={['dashboard', 'agent', 'workspace', 'hosting', 'settings', 'mail', 'knowledge']}
             agentDetail={detail} agentResolved selectedRowId={null} chatThread={{ agentId: 'a_atlas', name: 'atlas', rows: detail.rows } as unknown as ShellProps['chatThread']} pinned={null} files={NO_FILES} agentOps={agentOps} workspaceOps={workspaceOps} siteGuest={how === 'control' ? scope.kind === 'workspace' ? 'open' : undefined : 'look'}
             remote={{ host: 'studio', driver: null, driving: how === 'control', locked: how === 'locked', viewOnly: how === 'view', readonly: how === 'link', isOwner: false, onTakeControl: () => { wrote.push('takeControl'); }, onDisconnect: () => {} }}
             onNavigate={() => {}} onOpenAgent={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}} onCloseChat={() => {}} onAddAgent={writes('onAddAgent')} onAddWorkspace={writes('onAddWorkspace')}
-            onSend={writes('onSend') as unknown as ShellProps['onSend']} answeringApproval={null} onAnswerApproval={writes('onAnswerApproval')} onAnswerDeckItem={writes('onAnswerDeckItem')} onFeature={writes('onFeature') as unknown as ShellProps['onFeature']} />
+            onSend={writes('onSend') as unknown as ShellProps['onSend']} answeringApproval={null} onAnswerApproval={writes('onAnswerApproval')} onAnswerDeckItem={writes('onAnswerDeckItem')} onFeature={writes('onFeature') as unknown as ShellProps['onFeature']} {...over} />
     );
 }
 const off = (el: Element) => (el as HTMLButtonElement).disabled === true || el.closest('fieldset[disabled], [inert]') !== null;
@@ -163,6 +163,39 @@ describe('switched while the window is open', () => {
         expect(values!.querySelectorAll('button, input, select').length).toBeGreaterThan(0);
         await render(shell('genie://settings', 'control'));
         expect(document.body.querySelector('[data-look-off]')).toBeNull();
+    });
+
+    /** The host's updater, as a window is given it: what it says, and each verb that changes the machine. */
+    const updater = (state: Partial<UpdateState>): NonNullable<ShellProps['updates']> => ({
+        state: async () => ({ phase: 'none', version: null, percent: null, error: null, checkedAt: 1, ...state }), subscribe: () => () => {},
+        ...Object.fromEntries(['check', 'download', 'install', 'forceDrain', 'openLauncher'].map((n) => [n, writes(`updates.${n}`)])),
+    }) as unknown as NonNullable<ShellProps['updates']>;
+
+    it('Settings: when the machine last checked for updates is read on View as with Control', async () => {
+        const updates = updater({});
+        for (const how of ['control', 'view'] as const) {
+            await render(shell('genie://settings', how, WORKSTATION, { updates }));
+            expect(document.body.querySelector('[data-update-status]')?.textContent, how).toMatch(/^Up to date — checked /);
+        }
+    });
+
+    it.each(['genie://settings', 'genie://dashboard'])('%s: an update that waits there is not offered on View', async (route) => {
+        const updates = updater({ phase: 'available', version: '9.9.9' });
+        const { changed } = await sweep(() => shell(route, 'view', WORKSTATION, { updates }));
+        expect(changed).toEqual([]);
+        await render(shell('genie://dashboard', 'view', WORKSTATION, { updates }));
+        expect(document.body.textContent).not.toContain('9.9.9');
+        await render(shell('genie://dashboard', 'control', WORKSTATION, { updates }));
+        expect(document.body.innerHTML, 'CONTROL: it is offered with Control').toContain('9.9.9');
+    }, 60_000);
+
+    it.each([['processes', 'No background processes yet.', 'Add one'], ['services', 'No service engines yet.', 'Add an engine']])('Hosting, %s: an empty page says so on View, and does not say to add one', async (tab, empty, add) => {
+        const none = { ...features, hosting: { ...features.hosting, processes: [] }, services: { instances: [], adding: null, updating: null } } as unknown as FeatureData;
+        await render(shell(`genie://hosting?tab=${tab}`, 'view', WORKSTATION, { features: none }));
+        expect(document.body.textContent).toContain(empty);
+        expect(document.body.textContent).not.toContain(add);
+        await render(shell(`genie://hosting?tab=${tab}`, 'control', WORKSTATION, { features: none }));
+        expect(document.body.textContent).toContain(`${empty} ${add}`);
     });
 
     it('the badge says what this window may do', async () => {
