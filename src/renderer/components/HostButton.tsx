@@ -50,8 +50,8 @@ export function HostButton({ action, of, run, underWay = false, disabled, childr
                     {bare && (busy || late) ? null : late ? 'No answer yet' : children}
                 </Button>
             </Popover.Trigger>
-            <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className={`flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>
-                <span className="min-w-0 break-words">{refused === null ? 'No answer yet' : wordsFor(refused)}</span>
+            <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
+                <span className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : wordsFor(refused)}</span>
                 <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); if (refused === null) putAway(true); else work.clear(key); }} />
             </Popover.Content>
         </Popover>
