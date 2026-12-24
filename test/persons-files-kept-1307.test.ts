@@ -207,6 +207,11 @@ describe('.gitignore', () => {
     });
 });
 
+it('nothing else in Genie writes a `.gitignore` of the person (two make a new one, in a folder Genie just made)', () => {
+    const writes = readdirSync('src/main').filter((f) => f.endsWith('.ts') && /write[A-Za-z]*[(][^;]*?[.]gitignore'/i.test(readFileSync(join('src/main', f), 'utf8')));
+    expect(writes).toEqual(['chat-uploads.ts', 'workspace-ops-host.ts']);
+});
+
 describe('the person\'s instructions', () => {
     const THEIRS = '# House rules\n\nNever deploy on a Friday.\n';
     /** Everything Genie keeps of the workspace's instructions, its copies among them. */
@@ -240,8 +245,9 @@ describe('the person\'s instructions', () => {
             put(file, THEIRS);
             // RULES.md is only written when there is something to add to it.
             if (file === 'RULES.md') put('AGENTS.md', '# Mine\n\nUse tabs.\n');
-            let once = true;
-            hook.read = (path) => { if (once && path === at(file)) { once = false; writeFileSync(path, `${THEIRS}Nor on a Monday.\n`); } };
+            // RULES.md is looked at once before that, for the protocol.
+            let once = true, looks = file === 'RULES.md' ? 2 : 1;
+            hook.read = (path) => { if (once && path === at(file) && --looks === 0) { once = false; writeFileSync(path, `${THEIRS}Nor on a Monday.\n`); } };
             await docs();
             expect(once).toBe(false);
             expect(anywhere()).toContain('Nor on a Monday.');
