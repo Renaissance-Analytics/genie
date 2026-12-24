@@ -199,7 +199,7 @@ export function npmShimTarget(shimText: string): string | undefined {
 }
 
 /**
- * WHAT A TERMINAL STARTS FOR A PROVIDER (Tynn #1230): the words, and the file Windows runs for them. npm's `claude` is a batch file,
+ * WHAT A TERMINAL STARTS FOR A PROVIDER (Tynn #1303): the words, and the file Windows runs for them. npm's `claude` is a batch file,
  * and Windows hands a batch file's arguments to cmd, which reads `&` and `%` in a folder's name as its own. So the program behind
  * it is started instead, as a session's driver does: the .exe, or the script with the node the shim would take. A wrapper nothing
  * can be read from stays as it is.

@@ -966,7 +966,7 @@ async function main(): Promise<void> {
     });
     const ownTakeOver: Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> = {
         takeOver: async (args, context) => {
-            const started = await takeOverService.start(args[0]);
+            const started = await takeOverService.open(args[0]);
             if (!started.ok) return started;
             // Its window says when the agent has no Tynn in it; another machine opens its own window on the same route.
             const route = takeOverRouteOf(started.terminalId, started.noTynn);
@@ -994,6 +994,7 @@ async function main(): Promise<void> {
             restrict: (folder) => restrictPrivateDirectories([folder]),
             log: (line) => lifecycleLog(line),
         }),
+        startRefusal: (id) => terminalHost.startRefusal(id),
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).

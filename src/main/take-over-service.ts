@@ -3,7 +3,7 @@ import type { AgentRecord } from '../core/identity.js';
 import type { TakeOverProbe } from '../core/observed.js';
 import type { NoTynn } from '../core/take-over-tynn.js';
 import type { Caller } from './mcp-tools.js';
-import type { TakeOverHost } from './take-over-host.js';
+import { takeOverRefused, type TakeOverHost } from './take-over-host.js';
 import type { TakeOverLaunch } from './take-over-launch.js';
 
 /**
@@ -35,6 +35,8 @@ export interface TakeOverServicePorts {
     untrustedNow(record: AgentRecord): boolean;
     /** Why its provider's CLI may not start now (it is being replaced, Tynn #1153), or `null`. */
     heldNow?(record: AgentRecord): string | null;
+    /** Why the terminal just opened was not started, or `null` once it was (`TerminalHost.startRefusal`). */
+    startRefusal?(terminalId: string): Promise<string | null>;
     onChange(view: TakeOverView): void;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly now?: () => number;
@@ -72,7 +74,7 @@ export class TakeOverService {
         const now = this.#mayStart(agentId);
         let started: TakeOverStart;
         try { started = now.ok ? this.#ports.host.start(now.record, now.path, launch.command, { window: false, noTynn: launch.noTynn, env: launch.env, ended: () => { launch.ended(); } }) : now; }
-        catch (error) { started = { ok: false, reason: `Take Over did not open: ${error instanceof Error ? error.message : String(error)}` }; }
+        catch (error) { started = { ok: false, reason: takeOverRefused(error instanceof Error ? error.message : String(error)) }; }
         if (!started.ok || started.started === false) launch.ended();
         return started;
     }
@@ -93,6 +95,13 @@ export class TakeOverService {
         return { ok: true, record, path };
     }
 
+    /** The click: {@link start}, answered once its terminal runs. One that was not started is the reason, never an empty window (Tynn #1303). */
+    async open(agentId: unknown): Promise<TakeOverStart> {
+        const started = await this.start(agentId);
+        const refused = started.ok && started.started === true ? await this.#ports.startRefusal?.(started.terminalId) ?? null : null;
+        return refused === null ? started : { ok: false, reason: takeOverRefused(refused) };
+    }
+
     ended(terminalId: string): void {
         this.#ports.host.windowClosed(terminalId);
     }
@@ -105,7 +114,7 @@ export class TakeOverService {
     call(method: string, args: readonly unknown[]): unknown {
         switch (method) {
             case 'status': return this.view();
-            case 'start': return this.start(args[0]);
+            case 'start': return this.open(args[0]);
             case 'ended': this.ended(typeof args[0] === 'string' ? args[0] : ''); return null;
             default: throw new Error(`take over has no ${method}`);
         }

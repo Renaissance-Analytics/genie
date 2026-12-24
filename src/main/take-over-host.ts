@@ -57,6 +57,9 @@ export function takeOverSignInWords(account: Pick<AccountRecord, 'label' | 'conf
     return account.configDir !== undefined && busy(account.configDir) ? `${account.label} is being signed in right now. Finish or cancel that first, then Take Over.` : null;
 }
 
+/** The TUI was not started: what the person who clicked is told (Tynn #1303). */
+export const takeOverRefused = (reason: string): string => `Take Over did not open: ${reason}`;
+
 interface Live {
     terminalId: string;
     /** The account's own folder it runs in; absent for the CLI's default one. */
@@ -158,7 +161,9 @@ export class TakeOverHost {
             ...(configDir === undefined ? {} : { [record.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: configDir }),
         };
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
-        const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) });
+        let opened: { id: string };
+        try { opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) }); }
+        catch (error) { return { ok: false, reason: takeOverRefused(error instanceof Error ? error.message : String(error)) }; }
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
         this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: options.ended ?? (() => {}) });
         this.#changed();
