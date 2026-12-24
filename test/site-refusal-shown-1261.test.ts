@@ -102,14 +102,16 @@ describe('the reason goes to the browser beside the connection', () => {
     });
 });
 
-function browser(hosts: string[] = ['tracker.gen', 'docs.gen'], o: { loopback?: boolean; machine?: () => string } = {}) {
+const OTHER = 'relay:ws_studio';
+function browser(hosts: string[] = ['tracker.gen', 'docs.gen'], other?: string) {
     const views: Array<{ events: TabViewEvents; loads: string[] }> = [];
     const snapshots: BrowserSnapshot[] = [];
     let n = 0;
     const b = new GenieBrowser({
-        ...o, enabledHosts: () => hosts, newTabId: () => `t${++n}`, push: (s) => { snapshots.push(s); },
+        enabledHosts: () => hosts, newTabId: () => `t${++n}`, push: (s) => { snapshots.push(s); },
         createView: (_id, events) => { const v = { events, loads: [] as string[] }; views.push(v); return { load: (u: string) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible() {}, destroy() {} } as TabViewPort; },
     });
+    if (other !== undefined) { b.seeMachine({ key: OTHER, name: other, hosts: [], notice: null }); b.choose(OTHER); }
     const fail = (i: number, url = 'https://tracker.gen/') => views[i]!.events.failed(...TUNNEL, url, true);
     return { b, views, fail, error: (i = 0) => snapshots.at(-1)!.tabs[i]?.error ?? null };
 }
@@ -126,12 +128,12 @@ describe('the tab shows the reason, not the engine’s code', () => {
     });
 
     it('in a window onto another machine, a site its list lacks is asked for there, and that machine’s reason is shown', () => {
-        const there = browser([], { loopback: false });
+        const there = browser([], 'studio');
         expect(there.b.open('https://tracker.gen/')).toEqual({ ok: true });
         expect(there.views[0]!.loads).toEqual(['https://tracker.gen/']);
         expect(there.b.navigate('payroll.gen')).toEqual({ ok: true });
         expect(there.views[0]!.loads).toEqual(['https://tracker.gen/', 'https://payroll.gen/']);
-        there.b.refused('payroll.gen', 'payroll.gen did not open: no.');
+        there.b.refused('payroll.gen', 'payroll.gen did not open: no.', OTHER);
         there.fail(0, 'https://payroll.gen/');
         expect(there.error()).toBe('payroll.gen did not open: no.');
         // CONTROL: this machine's own window still opens only what it serves; the other's never opens this machine's loopback.
@@ -140,7 +142,7 @@ describe('the tab shows the reason, not the engine’s code', () => {
     });
 
     it('that window says it shows another machine, where Open in your browser has nothing to open', () => {
-        expect(browser([], { loopback: false }).b.snapshot().elsewhere).toBe(true);
+        expect(browser([], 'studio').b.snapshot().elsewhere).toBe(true);
         expect(browser([]).b.snapshot().elsewhere, 'CONTROL: this machine’s own').toBeUndefined();
     });
 
@@ -165,7 +167,7 @@ describe('the tab shows the reason, not the engine’s code', () => {
     });
 
     it('the connection to the other machine is gone: said in words, with what to do; a reload that opens clears it', () => {
-        const t = browser([], { loopback: false, machine: () => 'studio' });
+        const t = browser([], 'studio');
         t.b.open('tracker.gen');
         t.views[0]!.events.failed(...NO_DOOR, 'https://tracker.gen/', true);
         t.views[0]!.events.loaded();
@@ -177,9 +179,9 @@ describe('the tab shows the reason, not the engine’s code', () => {
     });
 
     it('CONTROL: while it is connected the machine’s own reason is shown, or the failure as it is', () => {
-        const t = browser([], { loopback: false, machine: () => 'studio' });
+        const t = browser([], 'studio');
         t.b.open('tracker.gen');
-        t.b.refused('tracker.gen', WORDS);
+        t.b.refused('tracker.gen', WORDS, OTHER);
         t.fail(0);
         expect(t.error()).toBe(WORDS);
         t.b.open('docs.gen');

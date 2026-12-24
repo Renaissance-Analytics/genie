@@ -509,7 +509,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     setRelayConnect({ kind: 'working', step: 'host' });
                     const transport = channelTransport(net, opened.channel);
                     // A host older than this client needs is said as such, never as its protocol words (Tynn #651).
-                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => net.openBrowser!(opened.channel, address ?? null, hosts, { ...browserView(), ...about }) } : {}), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
+                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => net.openBrowser!(opened.channel, address ?? null, hosts, { ...browserView(), ...about }) } : {}), ...(net.browserSites && !companionTicket.current ? { browseSites: (hosts: readonly string[], notice: string | null) => net.browserSites!(opened.channel, hosts, notice) } : {}), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
                     setClient(next);
                     setState(next.state());
                     return next.ready.then((r) => {

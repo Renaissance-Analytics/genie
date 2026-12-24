@@ -13,6 +13,7 @@ import { DEVICE_FRAME_LIMIT_BYTES, type DeviceLinkEvent, type DeviceLinkOpened, 
  *   is said in Tynn's own words. Tynn decides who gets a grant; the host at the other end decides whom it admits.
  * - A frame crosses the window's door in pieces, both ways (core/device-frames.ts): joined here before the socket hears
  *   it, and cut here before the window does.
+ * - `browserSites`: the sites of the machine the caller's channel reaches, for the browser's picker (Tynn #1078).
  * - The relay browser: THIS machine's Genie browser on the caller's own relay channel's workstation, opened by genie-host
  *   with that workstation's door; the door moving reaches the browser from here, never through a window.
  */
@@ -23,6 +24,7 @@ export interface DeviceLinkProtocolPorts {
         send(owner: string, channel: string, text: string): void;
         close(owner: string, channel: string): void;
         dropOwner(owner: string): void;
+        browserSites(owner: string, channel: string, hosts: unknown, notice: unknown): void;
         browserVia(owner: string, channel: string): Promise<{ ok: true; workstationId: string; port: number; ca: string | null } | { ok: false; reason: string }>;
     };
     /** Genie's browser process's `open` (browser-service.ts): [address, activation, remote, anchor]. */
@@ -91,6 +93,10 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                     const channel = String(args[0] ?? '');
                     joiner.drop(key(owner, channel));
                     ports.link.close(owner, channel);
+                    return true;
+                }
+                case 'browserSites': {
+                    ports.link.browserSites(owner, String(args[0] ?? ''), args[1], (args[2] as { notice?: unknown } | null | undefined)?.notice);
                     return true;
                 }
                 case 'openBrowser': {
