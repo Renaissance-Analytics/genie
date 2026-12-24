@@ -31,7 +31,7 @@ describe('where it starts', () => {
         expect(WORK_NARROW_BELOW).toBeLessThanOrEqual(WORK_KEEP);
         // It is drawn by classes, and a class cannot read a constant: every one of them has this number.
         const said = readdirSync('src/renderer', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.tsx'))
-            .flatMap((f) => [...readFileSync(`src/renderer/${f}`, 'utf8').matchAll(/@max-[[]([0-9]+)px[]][/]work:/g)].map((m) => Number(m[1])));
+            .flatMap((f) => [...readFileSync(`src/renderer/${f}`, 'utf8').matchAll(/@max-\[(\d+)px\]\/work:/g)].map((m) => Number(m[1])));
         expect(said.length).toBeGreaterThan(10);
         expect([...new Set(said)]).toEqual([WORK_NARROW_BELOW]);
     });
