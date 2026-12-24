@@ -140,6 +140,8 @@ export interface TitleBarProps {
         /** Read Tynn's list again — every time the menu opens (M0 finding 1) — and where that read stands. */
         onRefresh?: (() => void) | undefined;
         refresh?: ConnectProgress | undefined;
+        /** Ask again without a word, while a share link's machine is on the list (Tynn #1299). */
+        onRecheck?: (() => void) | undefined;
         /** The host and PIN form, your machines and the ones remembered, in a dialog of their own (Tynn #640). */
         onOpenOther?: (() => void) | undefined;
     } | undefined;
@@ -397,6 +399,7 @@ export function TitleBar(props: TitleBarProps) {
                                 onOpenWorkstation={connect.onOpenWorkstation}
                                 refresh={connect.refresh}
                                 onRefresh={connect.onRefresh}
+                                onRecheck={connect.onRecheck}
                                 onOpenLink={connect.onOpenLink ? () => { setConnectOpen(false); connect.onOpenLink?.(); } : undefined}
                                 onOpenSurface={() => { setConnectOpen(false); connect.onOpenOther?.(); }}
                             />

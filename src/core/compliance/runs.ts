@@ -10,8 +10,11 @@ import type { IsoDate } from './types.js';
 
 export type RunEnd =
     | { readonly kind: 'report'; readonly report: string }
-    /** It handed in answers about the workspace and no report: how many the repo gave, and how many Genie asks a person (Tynn #515). */
-    | { readonly kind: 'answers'; readonly found: number; readonly asked: number }
+    /**
+     * It handed in answers about the workspace and no report: how many the repo gave, and how many Genie asks a person (Tynn #515).
+     * `waits`: the repo's are not saved yet, a person chooses first. `not_saved`: they never were, and why. Neither: they are saved.
+     */
+    | { readonly kind: 'answers'; readonly found: number; readonly asked: number; readonly waits?: true; readonly not_saved?: string }
     /** It ended, and the report waits for a person: git would commit it (Tynn #511). */
     | { readonly kind: 'waits' }
     | { readonly kind: 'no_report'; readonly reason: string }
@@ -70,7 +73,11 @@ function endOf(given: unknown): RunEnd | null | undefined {
     switch (given.kind) {
         case 'waits': case 'stopped': return { kind: given.kind };
         case 'report': return isText(given.report, 200) ? { kind: 'report', report: given.report } : undefined;
-        case 'answers': return isCount(given.found) && isCount(given.asked) ? { kind: 'answers', found: given.found, asked: given.asked } : undefined;
+        case 'answers': {
+            const { found, asked, waits, not_saved } = given;
+            if (!isCount(found) || !isCount(asked) || (waits !== undefined && waits !== true) || (not_saved !== undefined && !isText(not_saved, 20_000))) return undefined;
+            return { kind: 'answers', found, asked, ...(waits ? { waits } : {}), ...(not_saved !== undefined ? { not_saved } : {}) };
+        }
         case 'no_report': case 'interrupted': return isText(given.reason, 20_000) ? { kind: given.kind, reason: given.reason } : undefined;
         default: return undefined;
     }

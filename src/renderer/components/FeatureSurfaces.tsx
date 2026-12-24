@@ -2734,6 +2734,8 @@ export interface RemoteConnectProps {
     /** Read Tynn's list again, and where that read stands (M0 finding 1; the title bar's menu and ⌘K use them). */
     readonly onRefresh?: (() => void) | undefined;
     readonly refresh?: ConnectProgress | undefined;
+    /** Ask Tynn again without a word, while a share link's machine is on the list (Tynn #1299). */
+    readonly onRecheck?: (() => void) | undefined;
 }
 
 /** An upgrade's step, in words, for the host it is upgrading. */
@@ -2754,7 +2756,7 @@ function upgradeWords(step: HostUpgradeStep, host: string): string {
  * "DRIVE ANOTHER MACHINE" — a host, a PIN (or a remembered token), a label for this screen. While
  * connected: who you are driving and Disconnect. A refusal from the host is shown where it was caused.
  */
-export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation }: RemoteConnectProps) {
+export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation, onRecheck }: RemoteConnectProps) {
     const [opening, openWorkstation] = useOpenProgress(onOpenWorkstation);
     const button = 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]';
     // An upgrade in flight is said in place of its button — connected or not: the link DROPS while the host restarts.
@@ -2795,7 +2797,7 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
     const tynnList = tynnWorkstations === null ? null : (
         <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-[var(--fg-3)]">Your Tynn workstations</span>
-            <TynnWorkstationRows list={tynnWorkstations} onOpenWorkstation={openWorkstation} opening={opening} />
+            <TynnWorkstationRows list={tynnWorkstations} onOpenWorkstation={openWorkstation} opening={opening} onRecheck={onRecheck} />
         </div>
     );
     // Host and PIN over the tailnet is the OTHER way: folded under the Tynn list. Open when it is the only way (Tynn was

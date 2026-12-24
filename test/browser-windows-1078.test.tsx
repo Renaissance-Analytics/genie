@@ -385,9 +385,13 @@ describe('leaving a machine closes its pages', () => {
         const second = t.set.machineLeft(STUDIO.key, false);
         await settled();
         expect(t.questions).toHaveLength(1);
-        reply(true);
-        await Promise.all([first, second]);
-        expect(open(t)).toEqual(OTHERS);
+        // “Keep”: a second question, waiting behind the first, would come up now. Counted before the second leave is waited for.
+        reply(false);
+        await first;
+        await settled();
+        expect(t.questions).toHaveLength(1);
+        await second;
+        expect(t.views[0]!.destroyed).toBe(false);
     });
 
     it('removed there: every page closes without a question, typed text or not, and at once', () => {
