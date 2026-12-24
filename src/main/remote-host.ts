@@ -350,6 +350,9 @@ function withoutPairRequests(value: unknown): unknown {
     return { ...value, remote: { ...remote, pairRequests: [] } };
 }
 
+/** What these ask for is in their answer alone (features-host.ts), never in the features a revision has the window read. */
+const INBOX_ANSWERS: readonly unknown[] = ['inbox.thread', 'inbox.search', 'inbox.question', 'inbox.attachment'];
+
 const isSetMode = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setMode';
 const isAnswerPair = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.answerPair';
 
@@ -1460,7 +1463,7 @@ export class RemoteHost {
             // phone holds no feature state (#forPhone sends it none), so it is told only that the action was done; another
             // device's window gets the snapshot without pairing requests when it fits, else a revision it reads. Sent raw,
             // a busy host's snapshot was over the frame cap, and a done answer came back to the phone as "too large".
-            if (method === 'features.act') return ok(this.#actReply(connection, value));
+            if (method === 'features.act') return ok(this.#actReply(connection, args[0], value));
             if (method === 'features.snapshot' && !auth.isOwner) return ok(withoutRemoteSecrets(value));
             if (method === 'features.snapshot') return ok(withoutPairRequests(value));
             // The TUI started (or was open): a ticket for another machine's own Take Over window, which presents it (Tynn #529
@@ -1586,12 +1589,17 @@ export class RemoteHost {
         return { seq: opened.state.seq, detail: rest, rows: windowed ? opened.rows : rows69 };
     }
 
-    /** `features.act`'s reply to another device (Tynn #861): a revision for a phone or a snapshot over the cap, else the snapshot as pushed. */
-    #actReply(connection: Connection, value: unknown): unknown {
+    /**
+     * `features.act`'s reply to another device (Tynn #861): a revision for a phone or a snapshot over the cap, else the snapshot
+     * as pushed. What the inbox was asked for (Tynn #1271) is in this reply alone, so it always goes: over a frame, in parts
+     * (#inParts), and where it cannot (an older Genie, a file over the most that parts hold) `#send` says so in words.
+     */
+    #actReply(connection: Connection, action: unknown, value: unknown): unknown {
         // A guest of one workspace holds none of the workstation's features (#guestScope): told only that it was done.
         if (connection.profile === 'mobile' || connection.auth?.workspaceId !== null) return { revision: ++this.#featuresRevision };
         let answer = withoutPairRequests(value);
         if (!connection.auth?.isOwner) answer = withoutRemoteSecrets(answer);
+        if (INBOX_ANSWERS.includes((action as { kind?: unknown } | null)?.kind)) return answer;
         return Buffer.byteLength(JSON.stringify(answer) ?? '') > this.#frameBytes(connection) - 4 * 1024 ? { revision: ++this.#featuresRevision } : answer;
     }
 
