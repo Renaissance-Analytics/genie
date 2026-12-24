@@ -214,7 +214,7 @@ describe('the update window', () => {
         expect(html).toMatch(/Faster, and back to Genie 1/);
         const [button] = find(tree, (el) => el.props['data-action'] === 'update-download');
         expect(button).toBeDefined();
-        (button!.props.onClick as () => void)();
+        (button!.props.run as () => void)();
         expect(acted).toBe('update-download');
     });
 

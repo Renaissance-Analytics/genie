@@ -170,7 +170,7 @@ describe('Stop in the title bar\'s pill and the Flows view (Tynn #833)', () => {
         for (const state of ['running', 'paused'] as const) {
             const el = StopFlowButton({ pill: pill(state), onStop: (id) => stopped.push(id) }) as { type?: unknown; props?: Record<string, unknown> } | null;
             expect(el?.type).toBe(Button);
-            (el!.props!.onClick as (ev: { stopPropagation(): void }) => void)({ stopPropagation: () => {} });
+            (el!.props!.run as () => void)();
         }
         expect(stopped).toEqual(['flow_a', 'flow_a']);
     });
