@@ -535,7 +535,7 @@ describe('a report', () => {
             { id: TWO, state: 'not_assessed', ask: [{ text: 'Who owns the risks?' }] },
         ] });
         const t = text();
-        expect(section(t, ONE)).toContain('Seen in the repo\n\nSeen:\n- A list is kept (docs/services.md:3)\n\nMissing:\n- Owners\n\nAsk a person:\n- Is the console in the list?');
+        expect(section(t, ONE)).toContain('Seen in the repo\n\nSeen:\n- A list is kept (docs/services.md:3)\n\nLooked for, not found in the repo:\n- Owners\n\nAsk a person:\n- Is the console in the list?');
         expect(section(t, TWO)).toContain('Not assessed: needs a person');
         expect(section(t, ONE)).toContain(`Content checked ${SHIPPED.controls[0]!.as_of}`);
         expect(t).toContain('This is the first report of this review.');

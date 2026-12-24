@@ -155,6 +155,26 @@ export function knownHosts(storage: TokenStorage, held?: { hosts(): string[]; fo
     };
 }
 
+/** What Tynn's list says of a workstation, as far as remembering it goes. */
+type ListedWorkstations = { readonly ok: true; readonly workstations: readonly { readonly id: string; readonly sessionOnly?: boolean | undefined }[] } | { readonly ok: false };
+
+/**
+ * REMEMBER A TYNN WORKSTATION THIS DEVICE CONNECTED TO, unless a share link let it in (Tynn #1299): that is a pass for one
+ * visit. Only Tynn's list tells the two apart, so one it does not name, or a list that cannot be read, is not remembered.
+ */
+export async function rememberWorkstation(hosts: Pick<ReturnType<typeof knownHosts>, 'noteConnected'>, list: () => Promise<ListedWorkstations>, seen: { id: string; name: string | null; at: number }): Promise<void> {
+    const said = await list().catch(() => null);
+    const row = said?.ok === true ? said.workstations.find((w) => w.id === seen.id) : undefined;
+    if (row !== undefined && row.sessionOnly !== true) hosts.noteConnected(`relay:${seen.id}`, seen.name, seen.at);
+}
+
+/** Take out what an earlier Genie remembered of a share link's machine. */
+export function forgetLinkMachines(hosts: Pick<ReturnType<typeof knownHosts>, 'list' | 'forget'>, list: ListedWorkstations): void {
+    if (!list.ok) return;
+    const passes = new Set(list.workstations.filter((w) => w.sessionOnly === true).map((w) => `relay:${w.id}`));
+    for (const { url } of hosts.list()) if (passes.has(url)) hosts.forget(url);
+}
+
 /**
  * OPEN A HOST IN ITS OWN WINDOW (Genie 1's remote.open; the two-VM proof, 2026-10-20): through the bridge that can open
  * windows — the injected one (tests), else this window's own (`window.genie`, the real app) — and only with neither does

@@ -96,7 +96,7 @@ async function act(compliance: ComplianceForAgents, caller: Caller, action: Acti
             const base = { as_of: view.today, source: complianceFile(PROFILE_FILE), by: 'agent' };
             if (done.ok) return say({ ...base, saved: true, changed: done.changed });
             // Nothing is wrong with the call: an agent that reads an error tries again.
-            return done.held === undefined ? no(done.reason) : say({ ...base, saved: false, says: done.reason });
+            return done.held === undefined && !done.full ? no(done.reason) : say({ ...base, saved: false, says: done.reason });
         }
         case 'flows': {
             const found = await compliance.flows(workspaceId);

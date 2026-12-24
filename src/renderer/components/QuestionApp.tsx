@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import type { Question } from '../../core/attention.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
 import { Button, ContentRenderer, Dropdown, Tabs } from '@particle-academy/react-fancy';
 import { genieClipboardWriter } from '../clipboard.js';
@@ -9,7 +10,7 @@ import { sizeLabel, type QuestionMedia } from '../../core/question-media.js';
 import { extractFileRefs, splitByExistence, type AskFileRef } from '../../core/ask-file-refs.js';
 import { questionWindowAction } from '../../core/keys.js';
 import { ageLabel, type DeckItem } from '../../core/deck.js';
-import { activeQuestion, questionRead, queueWithLeft, type QuestionDraft, type QuestionDrafts } from '../../core/question-drafts.js';
+import { activeQuestion, queueWithLeft, type QuestionDraft, type QuestionDrafts } from '../../core/question-drafts.js';
 import { isRemoteQuestionId } from '../../core/remote-question-id.js';
 import { resetScrollOnQuestionChange } from '../../core/question-scroll.js';
 import { QuestionForm } from './QuestionForm.js';
@@ -220,7 +221,6 @@ export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismi
             <QuestionTabs queue={queue} selected={item.id} parked={parked} now={now} {...(onPick ? { onPick } : {})} />
             <div className="flex min-h-0 flex-1">
             <main ref={scrollRef} data-question-scroll="" className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-3">
-                <QuestionFiles item={questionRead(item, draft)} existing={existing} open={drawer?.path ?? null} {...(onOpenFile ? { onOpen: onOpenFile } : {})} />
                 {/* HELD, STALE (Tynn #1085): the question on screen whose agent was removed stays, and says so. The form is not
                     folded: what the person was typing stays in front of them, and the answer is still sent if they choose. */}
                 {item.stale === 'agent-gone' ? (
@@ -235,6 +235,7 @@ export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismi
                 <QuestionForm
                     key={item.id}
                     item={item}
+                    files={(q) => <QuestionFiles question={q} existing={existing} open={drawer?.path ?? null} {...(onOpenFile ? { onOpen: onOpenFile } : {})} />}
                     answering={sending ? item.id : null}
                     refusal={refusal}
                     cancelLabel="Later"
@@ -290,17 +291,16 @@ function staleNotice(item: DeckItem): string {
 }
 
 /**
- * The files the question names (core/ask-file-refs.ts, Genie 1's): a chip for each one that is in its workspace, with the
+ * The files a question names (core/ask-file-refs.ts, Genie 1's), under its words: a chip for each one that is in its workspace, with the
  * line or section it pointed at; a file it names that is NOT there is said, never offered (a chip that opens nothing is
  * worse than none).
  */
-function QuestionFiles({ item, existing, open, onOpen }: { item: DeckItem; existing: ReadonlySet<string> | null; open: string | null; onOpen?: (ref: AskFileRef) => void }) {
-    const questions = item.answer.kind === 'form' ? item.answer.questions ?? [] : [];
-    const refs = extractFileRefs(questions.map((q) => q.question).join('\n\n'));
+function QuestionFiles({ question, existing, open, onOpen }: { question: Question; existing: ReadonlySet<string> | null; open: string | null; onOpen?: (ref: AskFileRef) => void }) {
+    const refs = extractFileRefs(question.question);
     if (refs.length === 0) return null;
     const { present, missing } = splitByExistence(refs, existing);
     return (
-        <div data-question-files="" className="mb-3 flex flex-wrap items-center gap-1.5 text-[12px]">
+        <div data-question-files="" className="flex flex-wrap items-center gap-1.5 text-[12px]">
             {present.map((ref) => (
                 <Button size="xs" key={ref.path} type="button" data-question-file={ref.path} aria-pressed={open === ref.path} onClick={() => onOpen?.(ref)} title={ref.path}
                     className={`rounded-md border px-2 py-0.5 font-mono ${open === ref.path ? 'border-[var(--primary)] text-[var(--fg-1)]' : 'border-[var(--border-1)] text-[var(--fg-2)] hover:bg-[var(--bg-2)]'}`}>

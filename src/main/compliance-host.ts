@@ -197,9 +197,9 @@ export class ComplianceHost {
 
     /**
      * The yeses that a review found in the repo's code, each with where (Tynn #515), as an agent's. Only what is still open when
-     * it is written: an answer that anybody gave meanwhile stays.
+     * it is written: an answer that anybody gave meanwhile stays. `settled` hears how it ended if it has to wait.
      */
-    async fill(workspaceId: string, found: ReadonlyMap<string, readonly string[]>, agentId: string | null): Promise<WriteOutcome> {
+    async fill(workspaceId: string, found: ReadonlyMap<string, readonly string[]>, agentId: string | null, settled: Settled | null = null): Promise<WriteOutcome> {
         const folder = this.#folderOf(workspaceId);
         if (folder === null) return NO_WORKSPACE;
         const ids = [...found.keys()], questions = questionsOf(this.#shown());
@@ -207,7 +207,7 @@ export class ComplianceHost {
         return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (text) => {
             const profile = profileOf(text), open = ids.filter((id) => profile.state !== 'known' || !profile.answers.has(id));
             return withAnswers(profile, new Map(open.map((id) => [id, 'yes'] as const)), 'agent', this.#today(), found);
-        }, agentId === null ? null : { agentId, what: `what the repo shows about ${ids.join(', ')}` });
+        }, agentId === null ? null : { agentId, what: `what the repo shows about ${ids.join(', ')}` }, settled);
     }
 
     /**

@@ -87,7 +87,7 @@ import { copyText } from './components/CopyText.js';
 import type { TreeNode } from '../core/files-panel.js';
 import { fromBase64 } from '../core/mobile-wire.js';
 import type { AgentReadProblem } from './components/AgentReadState.js';
-import { deviceAuth, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, type KnownHost } from './remote-session.js';
+import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
 import { withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
@@ -415,7 +415,7 @@ function ownWindowBridge(): GenieBridge | undefined {
  * DRIVING ANOTHER MACHINE (§6.8). One client at a time; its bridge replaces the local one while
  * connected; the token a PIN pairing mints is remembered per host in this device's own storage.
  */
-function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
+function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
     const [client, setClient] = useState<RemoteClient | null>(null);
     const [state, setState] = useState<RemoteState | null>(null);
     // The channel of the workstation this window visits, whose agent mail is the channel's (Tynn #1268); null = none, or a device paired by PIN.
@@ -462,13 +462,20 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
     const [tynnRefresh, setTynnRefresh] = useState<ConnectProgress>({ kind: 'idle' });
     const tynnListNow = useRef<TynnWorkstationList | null>(null);
     useEffect(() => { tynnListNow.current = tynnWorkstations; }, [tynnWorkstations]);
+    // What Tynn listed, on screen; a share link's machine an earlier Genie remembered goes out with it (Tynn #1299).
+    const showTynnList = (list: TynnWorkstationList) => {
+        tynnListNow.current = list;
+        setTynnWorkstations(list);
+        if (hosts) { forgetLinkMachines(hosts, list); setKnown(hosts.list()); }
+    };
+    // The same read without a word: only an answer changes what is shown, so a machine whose visit is over leaves.
+    const recheckTynnWorkstations = () => { void net?.workstations().then((next) => { if (next.ok) showTynnList(next); }, () => {}); };
     const reloadTynnWorkstations = () => {
         if (!net) return;
         setTynnRefresh({ kind: 'working', step: 'Asking Tynn…' });
         const settle = (next: TynnWorkstationList) => {
             const merged = mergeWorkstationRead(tynnListNow.current, next);
-            tynnListNow.current = merged.list;
-            setTynnWorkstations(merged.list);
+            showTynnList(merged.list);
             setTynnRefresh(merged.problem ? { kind: 'failed', reason: merged.problem } : { kind: 'idle' });
         };
         net.workstations().then(settle, (error: unknown) => settle({ ok: false, reason: error instanceof Error ? error.message : String(error) }));
@@ -478,7 +485,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
     useEffect(() => {
         const features = ownWindowBridge()?.features;
         if (!net || !features) return;
-        const read = () => { void net.workstations().then(setTynnWorkstations, (error: unknown) => setTynnWorkstations({ ok: false, reason: error instanceof Error ? error.message : String(error) })); };
+        const read = () => { void net.workstations().then(showTynnList, (error: unknown) => setTynnWorkstations({ ok: false, reason: error instanceof Error ? error.message : String(error) })); };
         return watchTynnSignIn(features, read);
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -537,7 +544,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     return next.ready.then((r) => {
                         // Only once it let this window in: before that there is nothing to ask.
                         if (r.ok && !companionTicket.current) setVisiting(opened.channel);
-                        if (r.ok && hosts) { hosts.noteConnected(url.url, next.state().host, Date.now()); setKnown(hosts.list()); }
+                        if (r.ok && hosts) void rememberWorkstation(hosts, () => net.workstations(), { id: workstationId, name: next.state().host, at: Date.now() }).then(() => setKnown(hosts.list()));
                         if (!r.ok && r.skew) {
                             hostSkewed(r.skew.build, r.reason);
                             return false;
@@ -758,6 +765,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         forget: (url: string) => { hosts?.forget(url); setKnown(hosts?.list() ?? []); showRemembered(); },
         tynnWorkstations,
         reloadTynnWorkstations,
+        recheckTynnWorkstations,
         tynnRefresh,
         boundName,
         relayConnect: shownRelayConnect,
@@ -2596,6 +2604,7 @@ function DesktopApp({ bridge }: AppProps) {
                 onOpenWorkstation: (w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name),
                 onOpenLink: () => setConnectDialog('link'),
                 onRefresh: remote.reloadTynnWorkstations,
+                onRecheck: remote.recheckTynnWorkstations,
                 refresh: remote.tynnRefresh,
             }}
             agentOps={agentOps}
@@ -2986,10 +2995,11 @@ function DesktopApp({ bridge }: AppProps) {
                 workstations={remote.tynnWorkstations}
                 onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)}
                 onOpenSurface={() => setConnectDialog('other')}
-                other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} refresh={remote.tynnRefresh} />}
+                other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} onRecheck={remote.recheckTynnWorkstations} refresh={remote.tynnRefresh} />}
                 openLink={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.openLink}
                 refresh={remote.tynnRefresh}
                 onRefresh={remote.reloadTynnWorkstations}
+                onRecheck={remote.recheckTynnWorkstations}
             />
         ) : null}
         </PanelHostContext.Provider>
