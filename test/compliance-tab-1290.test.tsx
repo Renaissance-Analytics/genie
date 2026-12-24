@@ -137,7 +137,7 @@ describe('in the App', () => {
     it('it is the tab of the workspace the person is in, or was in last, whatever they opened since', async () => {
         const w = await open('genie://workspace/ws_other');
         await w.listed();
-        for (const between of ['genie://workspace/ws_other?view=settings', 'genie://dashboard', `genie://agent/${OS}?tab=stream`]) {
+        for (const between of ['genie://workspace/ws_other?view=settings', 'genie://dashboard', `genie://agent/${OS}?tab=stream`, 'genie://workspace/ws_gone']) {
             await go('genie://workspace/ws_other');
             await go(between);
             await go('genie://compliance');
