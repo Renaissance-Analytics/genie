@@ -38,8 +38,11 @@ const STOP = '[data-action="stop-turn"]:not([aria-label])';
 /** What the page shows of it, and what came first after the press. */
 const SHOWN = (sel) => {
     const one = (b) => ({ text: b.innerText.trim(), works: b.getAttribute('aria-busy') === 'true', spinner: b.querySelector('.animate-spin') !== null, disabled: b.disabled });
+    /** Its parts keep inside it, and its spinner is as wide as it is high. */
+    const fits = (b) => { const o = b.getBoundingClientRect(); return [...b.querySelectorAll('*')].every((e) => { const r = e.getBoundingClientRect(), s = e.classList.contains('animate-spin'); return r.width === 0 || (r.left >= o.left - 2 && r.right <= o.right + 2 && r.top >= o.top - 2 && r.bottom <= o.bottom + 2 && (!s || (e.offsetWidth >= 10 && e.offsetWidth === e.offsetHeight))); }); };
     const chat = document.querySelector(sel), icon = document.querySelector('[data-action="stop-turn"][aria-label]');
-    return { chat: chat ? one(chat) : null, icon: icon ? one(icon) : null, refused: [...document.querySelectorAll('[data-action-refused]')].filter((e) => e.getBoundingClientRect().width > 0).map((e) => e.innerText.trim()), timed: window.__press1285 ?? null };
+    const waits = [...document.querySelectorAll('[data-action-waits]')].filter((e) => e.getBoundingClientRect().width > 0).map((e) => e.innerText.trim());
+    return { chat: chat ? one(chat) : null, icon: icon ? { ...one(icon), fits: fits(icon), parts: icon.querySelectorAll('svg, .animate-spin').length } : null, waits, refused: [...document.querySelectorAll('[data-action-refused]')].filter((e) => e.getBoundingClientRect().width > 0).map((e) => e.innerText.trim()), timed: window.__press1285 ?? null };
 };
 /** Times the next press: from the click to the first moment the button says it works. */
 const TIME_IT = (sel) => {
@@ -102,6 +105,7 @@ try {
     check(works !== null && works.chat.spinner && works.chat.disabled, '2-it-works-at-once', words(works ?? await shown(p)));
     check(took !== null && took <= 100, '2b-within-100-ms', `${took} ms`);
     check(works?.icon?.works === true, '2c-so-does-the-same-stop-elsewhere', words(works?.icon));
+    check(works?.icon?.fits === true && works.icon.parts === 1, '2c2-the-small-one-shows-a-whole-spinner-in-its-own-box', words(works?.icon));
     check((await until(async () => !(await runs(g)), 20_000)) === true, '2d-CONTROL-the-machine-heard-it-and-the-turn-ended-there', `${g.relay.asked.frames - quiet} asked`);
     await sleep(500);
     const before = g.relay.asked.frames;
@@ -114,12 +118,13 @@ try {
     // 3. NO ANSWER FOR 30 S.
     const late = await wait(p, (s) => s.chat?.text === 'No answer yet', 45_000);
     check(late !== null && late.chat.disabled && !late.chat.spinner, '3-no-answer-is-said-and-it-stays-held', words(late ?? await shown(p)));
+    check(late?.icon?.fits === true && late.icon.text === '' && late.icon.parts === 1 && late.waits.length === 1 && late.waits[0] === 'No answer yet', '3b-the-small-one-says-it-under-itself', words(late));
     await p.shot(join(OUT, '3-no-answer-yet.png'));
 
     // 4. THE ANSWER COMES.
     g.relay.release();
     const ended = await wait(p, (s) => s.chat === null && s.icon === null, 30_000);
-    check(ended !== null && ended.refused.length === 0, '4-it-goes-with-the-turn-it-stopped', words(ended ?? await shown(p)));
+    check(ended !== null && ended.refused.length === 0 && ended.waits.length === 0, '4-it-goes-with-the-turn-it-stopped', words(ended ?? await shown(p)));
     await p.shot(join(OUT, '4-the-turn-has-ended.png'));
 
     // 5. THE LINE BREAKS BEFORE THE MACHINE HEARS THE NEXT ONE.
