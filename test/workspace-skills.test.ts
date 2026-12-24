@@ -16,7 +16,9 @@ function memFs(files: Record<string, string>) {
     const fs: SkillFs = {
         read: async (p) => store.get(p) ?? null,
         write: async (p, t) => { store.set(p, t); },
+        copy: async (from, to) => { store.set(to, store.get(from)!); },
         remove: async (p) => { store.delete(p); },
+        isFolder: async (p) => [...store.keys()].some((k) => k.startsWith(`${p}/`)),
         list: async (dir) => [...new Set([...store.keys()].filter((k) => k.startsWith(`${dir}/`)).map((k) => k.slice(dir.length + 1).split('/')[0]!))],
         removeDir: async (d) => { if ([...store.keys()].some((k) => k.startsWith(`${d}/`))) throw new Error(`${d} is not empty`); dirs.push(d); },
     };
