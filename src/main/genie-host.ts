@@ -111,7 +111,7 @@ import { AppInboxHost } from './app-inbox-host.js';
 import { shutDownHosted } from './host-shutdown.js';
 import { startBeat } from './safe-mode-beat.js';
 import { SafeMode } from './safe-mode-host.js';
-import { hostHostingOptions, hostMachinePaths } from './hosting-inputs.js';
+import { hostHostingOptions, hostMachinePaths, phpCacheInputs } from './hosting-inputs.js';
 import { TerminalHost } from './terminal-host.js';
 import { TerminalsService } from './terminals-host.js';
 import { terminalWorkspaceOf, workspaceFolders } from './host-share-scope.js';
@@ -212,7 +212,7 @@ import { agentTynnSync } from './agent-tynn-sync.js';
 import { hostAgentKeys } from './host-agent-keys.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
-import { LOCAL_EVENTS, transportHub, type CallContext, type RemoteMethod, type ServerConnection } from '../core/remote-protocol.js';
+import { LOCAL_EVENTS, transportHub, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { CAP_ELEVATION_PROMPT, ELEVATION_EVENT, type ElevatedBatch, type Elevate } from '../core/elevation.js';
 import { ElevationBroker } from './elevation-broker.js';
 import { privilegedBatch, privilegedOutcome, realSudoPath, realSudoSpawn, runElevatedWithPassword, serialized, type AskPassword } from './linux-elevation.js';
@@ -238,7 +238,8 @@ import { uploadSender } from './uploads.js';
 import { sacredNameOf } from '../core/agent-adoption.js';
 import { RelayHostService } from './relay-host-service.js';
 import { readWorkstationRoleOutcome } from './workstation-role-reader.js';
-import { dialFrontDoor } from './relay-site.js';
+import { dialFrontDoor, type HostSites } from './relay-site.js';
+import { withDirectSites } from './direct-sites.js';
 import type { HostApi } from './remote-host.js';
 import { hostAloneApi } from './host-alone-api.js';
 import { APP_WINDOW, hostLocalPorts } from './host-local-ports.js';
@@ -270,6 +271,7 @@ import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwri
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
 import { playwrightServerPort } from './playwright-server.js';
 import { nodePhpVersionsFs } from './php-versions.js';
+import { keepPhpCache, PhpCacheKeeper } from './php-cache.js';
 import { toolchainTrash } from './tree-trash.js';
 import { checkProviderHealth, locateProviderProgram, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
 import { SavedPath } from './saved-path.js';
@@ -1141,14 +1143,14 @@ async function main(): Promise<void> {
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
         isLocalAgent: (id) => hostRegistry.listAgents().some((a) => a.id === id),
         // ...and a mounted one takes the settings Tynn holds for it, written before its first session gets its servers.
-        onAdopted: async (agent, settings) => {
+        onAdopted: async (agent, settings, kept) => {
             const registry = phoneRegistryNow;
             if (!registry) return;
             // A tool setting is Claude's alone (agent-ops-host setPermissions); one write for all of it.
             const { permissions, ...rest } = settings;
-            await registry.applyMountedSettings(agent.id, { ...rest, ...(permissions && agent.provider === 'claude' ? { permissions } : {}) });
+            await registry.applyMountedSettings(agent.id, { ...rest, ...(permissions && agent.provider === 'claude' ? { permissions } : {}) }, kept);
             registry.touch();
-            lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'}`);
+            lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'} kept=${Object.keys(kept).join(',') || 'none'}`);
         },
     });
     // THE HOST BRINGS TYNN TOOLS BACK, with no window (host-tynn-recovery.ts). Built once the session host exists.
@@ -1181,7 +1183,7 @@ async function main(): Promise<void> {
     });
     // Tynn #1103: the Genie browser bar's "Open in your browser" — the same setup as a site row's and the Deck's.
     const openInYourBrowser = hostingStack ? { openInYourBrowser: (host: string) => readySiteForYourBrowser({ hosts: () => hostingStack.sites.list().map((s) => s.host), frontDoor: () => hostingStack.externalFrontDoor, trustCertificate: () => hostingStack.trustCertificate(), syncHosts: () => hostingStack.syncHosts() }, host) } : {};
-    const browserService: BrowserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (workstationId) => deviceLinkService.doorTo(workstationId) });
+    const browserService: BrowserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (key) => deviceLinkService.doorTo(key) });
     // WHAT THE GENIE BROWSER NEEDS OF THIS HOST'S FRONT DOOR (Tynn #1046 D2): its port, Genie's CA, the hosts and each site's
     // workspace and label, said by this host from its own hosting, with or without a window, again when the front door
     // changes (frontDoorWatch) or a workspace's name may have (a registry write). A window says only how to start it.
@@ -1450,7 +1452,15 @@ async function main(): Promise<void> {
             }
         },
     });
-    const remoteHub = transportHub(remoteListen.transport);
+    // This host's sites, for the browser of a machine connected here: the same answer to a connection the Tynn relay admitted
+    // (Tynn #1261) and to one made by address and PIN (direct-sites.ts, Tynn #1078).
+    const hostSites: HostSites | null = hostingStack ? {
+        dial: (name) => dialFrontDoor(hostingStack.frontDoorPort, name),
+        ca: () => hostingStack.browserTrust().caPem,
+        refusal: (connection, name) => remoteAccessHost.remote.siteRefusal(connection, name),
+        onAccess: (listener) => remoteAccessHost.remote.onSiteAccess(listener),
+    } : null;
+    const remoteHub = transportHub(hostSites ? withDirectSites(remoteListen.transport, hostSites) : remoteListen.transport);
     remoteHub.add(protocolTunnels);
     // THIS MACHINE'S KEY IS HERE (P3.4), and the relay that signs with it (Tynn #410).
     const workstationService = new WorkstationService({
@@ -1497,7 +1507,7 @@ async function main(): Promise<void> {
             attach: (transport) => remoteHub.add(transport),
             onStatus,
             log: (message) => say(`tynn relay: ${message}`),
-            ...(hostingStack ? { site: { dial: (name: string) => dialFrontDoor(hostingStack.frontDoorPort, name), ca: () => hostingStack.browserTrust().caPem, refusal: (connection: ServerConnection, name: string) => remoteAccessHost.remote.siteRefusal(connection, name), onAccess: (listener: () => void) => remoteAccessHost.remote.onSiteAccess(listener) } } : {}),
+            ...(hostSites ? { site: hostSites } : {}),
         }),
         onChange: () => { featureChanged(); pokeSummary(); },
     });
@@ -2769,7 +2779,10 @@ async function main(): Promise<void> {
         progress,
         log: (line) => { say(line); lifecycleLog(line); },
     }, update, (outcome) => (outcome.kind === 'repaired' ? null : outcome.reason));
-    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, download: downloadFeature, busy: step => hostFeatures?.busy(step),
+    // PHP'S CACHE FILES HAVE A LIMIT (Tynn #1245): looked at once the sites are up, then every hour. Only PHP on Windows keeps such files.
+    const phpCache = process.platform === 'win32' ? new PhpCacheKeeper({ ...phpCacheInputs(home), log: (line) => { say(line); lifecycleLog(line); } }) : undefined;
+    if (phpCache) keepPhpCache(phpCache);
+    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {
@@ -3216,6 +3229,7 @@ async function main(): Promise<void> {
         models: providerModels,
         providerInstalled: (provider) => providerHealth.installed(provider),
         providerProblem: (provider) => providerHealth.problem(provider),
+        providerAgain: (provider) => providerHealth.again(provider),
         signedIn: (provider) => providerHealth.signedIn(provider),
         attention: own.attention,
         approvals,

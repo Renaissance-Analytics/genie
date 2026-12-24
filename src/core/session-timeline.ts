@@ -24,8 +24,11 @@ const FACET_LABEL: Record<Facet, string> = { usage: 'Usage', approvals: 'Approva
  * over the same rows (a zero is a fact: a turn with no failures has none). No Approvals chip — see `FACETS`.
  */
 export function chipRow(rows: readonly TimedEvent[], selected: readonly StreamFilter[] | null): readonly Chip[] {
-    // Over the ACTIVITY rows — what the Stream shows; replies live in the chat, so there is no Messages chip.
-    const activity = activityRows(rows);
+    return activityChips(activityRows(rows), selected);
+}
+
+/** The same over the ACTIVITY rows — what the Stream shows; replies live in the chat, so there is no Messages chip. */
+export function activityChips(activity: readonly TimedEvent[], selected: readonly StreamFilter[] | null): readonly Chip[] {
     const counts = laneSummary(activity).counts;
     const facetCounts: Record<Facet, number> = { usage: 0, approvals: 0, errors: 0 };
     for (const row of activity) for (const facet of facetsOf(row.event)) facetCounts[facet] += 1;

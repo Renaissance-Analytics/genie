@@ -96,7 +96,7 @@ export function mailDocument(html: string, { inline = {}, pictures = {} }: MailP
         return `<${tag}${attributes(node as Element, tag)}>${VOID.has(tag) ? '' : `${inside}</${tag}>`}`;
     };
     // `<` never stands in a style sheet that is written out, so nothing in one can end it. Its old comment marks hold nothing.
-    const styles = [...mail.querySelectorAll('style')].map((s) => quietCss((s.textContent ?? '').replace(/<!--|-->/g, '')).replace(/</g, '\\3c ')).join('\n');
+    const styles = [...mail.querySelectorAll('style')].map((s) => quietCss((s.textContent ?? '').split('<!--').join('').split('-->').join('')).replace(/</g, '\\3c ')).join('\n');
     const body = mail.body ? `<body${attributes(mail.body, 'body')}>${[...mail.body.childNodes].map(written).join('')}</body>` : '<body></body>';
     const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><style>${PAPER}</style><style>${styles}</style></head>${body}</html>`;
     return { doc, remote: [...remote] };

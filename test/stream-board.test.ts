@@ -40,7 +40,7 @@ describe('the kind column', () => {
         expect(ledgerRow(timed({ kind: 'message', speaker: 'you', peerName: null, text: 'hi' })).kind).toBeNull();
         const nameless = ledgerRow(timed(tool({ name: null, toolKind: null })));
         expect(nameless.kind).toBeNull();
-        expect(nameless.note).toContain('kind not reported');
+        expect(nameless.note).toBeNull();
     });
 });
 

@@ -33,6 +33,8 @@ function fakeTynn() {
             calls.push({ path, method: init.method, body: init.body });
             const base = `/api/v1/projects/${PROJECT}/agents`;
             if (path === base && init.method === 'GET') return answer(200, { project_id: PROJECT, agents });
+            // Tynn #1274: this person is the project's only maintainer, so the shared settings are their own and apply whole.
+            if (path === `/api/v1/projects/${PROJECT}/home?section=details`) return answer(200, { project_id: PROJECT, details: { identity: { owner_type: 'User' }, members: [{ id: state.userId, role: 'owner' }] } });
             if (path === base && init.method === 'POST') {
                 state.registered++;
                 let row = agents.find((a) => a.name.toLowerCase() === init.body.name.toLowerCase());

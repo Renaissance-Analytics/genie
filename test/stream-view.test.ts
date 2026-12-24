@@ -107,14 +107,14 @@ describe('a tool row', () => {
         expect(ledgerRow(timed(tool({ title: null, name: null }))).main).toBe('(tool call)');
     });
 
-    it('marks an UNREPORTED kind once, inline, and does not call it “other”', () => {
-        // `other` is a category the provider can claim; `null` is one it did not. The design
-        // gives them different marks and says `(kind not reported)` for the second.
+    it('gives an UNREPORTED kind its own mark, not “other”, and says nothing about it (Tynn #1296)', () => {
+        // `other` is a category the provider can claim; `null` is one it did not. The icon differs; words for it tell a
+        // person nothing.
         const unknown = ledgerRow(timed(tool({ toolKind: null, status: 'completed' })));
-        expect(unknown.note).toBe('(kind not reported)');
+        expect(unknown.note).toBeNull();
         expect(unknown.icon).not.toBe('wrench');
 
-        // POSITIVE CONTROL: a declared `other` gets no such note.
+        // POSITIVE CONTROL: a declared `other` has the other mark, and no note either.
         expect(ledgerRow(timed(tool({ toolKind: 'other', status: 'completed' }))).note).toBeNull();
     });
 });

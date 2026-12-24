@@ -1,9 +1,9 @@
 import type { SiteOpen } from './relay-site.js';
 
 /**
- * ONE DOOR PER WORKSTATION (browser rebuild step 4). The Genie browser's session for another workstation is routed
- * to a loopback door (relay-site.ts `siteDoor`) that opens `site` streams on a relay connection of this machine's to
- * it: of those the host has let in, the one that browsed last, or another once that one is gone (Tynn #1261: two
+ * ONE DOOR PER MACHINE (browser rebuild step 4), by its key (core/browser-machines.ts; `workstationId` below is that key). The Genie browser's session for another workstation is routed
+ * to a loopback door (relay-site.ts `siteDoor`) that opens `site` streams on a connection of this machine's to
+ * it, through Tynn or by its address (Tynn #1078): of those the host has let in, the one that browsed last, or another once that one is gone (Tynn #1261: two
  * windows on one workstation share its one browser window). The door closes with the last of them, and a reconnect
  * gets a new one (a new port, which the session is re-routed to), without a site being opened from Genie again. The
  * host's CA arrives with the host's answer to an open, over the authenticated session; it is what that connection's

@@ -8,7 +8,7 @@
  */
 
 import type { ProviderHealth } from './provider-health.js';
-import { providerName } from './provider-health.js';
+import { cliAnswers, providerName } from './provider-health.js';
 import { PLAIN_VERSION, vendorInstaller, type Platform } from './toolchain.js';
 
 export interface RepairStep {
@@ -46,7 +46,7 @@ export function planCliRepair(input: { provider: string; platform: Platform; hea
     const tool = PROVIDER_TOOL[input.provider];
     if (!tool) return { refused: `Genie does not know how to repair ${input.provider}` };
     if (input.health.installed && input.health.fault === 'signed-out') return { refused: `${name} runs; it is not signed in. Log in to ${name}, which is not a repair` };
-    if (input.health.installed) return { refused: `${name} runs; there is nothing to repair` };
+    if (cliAnswers(input.health)) return { refused: `${name} runs; there is nothing to repair` };
     if (input.health.occupied !== undefined) return { refused: occupiedRefusal(input.provider, input.health.occupied, 'Repair') };
     return installerSteps(input.provider, input.platform);
 }
@@ -69,6 +69,7 @@ export function planCliUpdate(input: { provider: string; platform: Platform; hea
     const version = input.version ?? undefined;
     if (version !== undefined && !PLAIN_VERSION.test(version)) return { refused: `${JSON.stringify(version)} is not a version Genie will install` };
     if (!input.health.installed) return { refused: `${name} does not run, so Repair it first: an update cannot start it` };
+    if (!cliAnswers(input.health)) return { refused: `${name} did not answer in time, so its version is not known. Check it again, then update it` };
     const { program, copy } = input.health;
     if (copy?.using === 'chosen') return { refused: `you chose the ${name} at ${copy.path}, so Genie leaves its version to you` };
     if (input.health.occupied !== undefined) return { refused: occupiedRefusal(input.provider, input.health.occupied, 'Update') };
