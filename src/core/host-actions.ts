@@ -26,7 +26,6 @@ export const HOST_ACTIONS = {
     'agent.resume-limit': answer,
     'agent.account-retry': answer,
     'accounts.dismiss-offer': answer,
-    'browser.open': check,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
