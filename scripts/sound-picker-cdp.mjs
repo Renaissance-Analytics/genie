@@ -289,6 +289,8 @@ const valueOf = (cdp, selector) => cdp.evaluate(`Number(document.querySelector($
 async function volumeProof(cdp) {
     const MASTER = '[data-sound-master] input[type="range"]';
     const MUTE = '[data-action="sound-mute"]';
+    // The page is drawn a moment after it is asked for: read at once, its column was 0 px (gate 1224-060023-924e49).
+    await waitFor(cdp, `Boolean(document.querySelector('[data-settings-page="notifications"]')?.parentElement?.clientWidth)`, 10_000);
     const column = await cdp.evaluate(`Math.round(document.querySelector('[data-settings-page="notifications"]')?.parentElement?.clientWidth ?? 0)`);
     check(column >= 400, 'V0. the Notifications column is wide enough to use (>= 400 px as drawn)', `${column} px`);
     check(await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(MASTER)}))`, 10_000), 'V1. Notifications has a master volume slider');
