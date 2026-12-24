@@ -369,6 +369,8 @@ export type SignalAction = 'update-check' | 'update-download' | 'update-install'
 export interface Signal {
     kind: SignalKind;
     label: string;
+    /** How many, where it counts something: what a Dashboard too narrow for the words shows beside the icon. */
+    count?: number;
     /** **Every signal is also a door.** A route to the feature it is about. */
     route: string;
     /**
@@ -428,6 +430,7 @@ export function signalStrip(state: SignalState): readonly Signal[] {
         signals.push({
             kind: 'flows',
             label: `${state.flowsRunning} flow${state.flowsRunning === 1 ? '' : 's'} running`,
+            count: state.flowsRunning,
             route: 'genie://flows',
         });
     }
@@ -438,6 +441,7 @@ export function signalStrip(state: SignalState): readonly Signal[] {
             // Mail BETWEEN AGENTS that the agent it was sent to has not read (Tynn issue #771: "3 messages not collected" read
             // as the person's own, unexplained, above a row of chips). Not the person's mail: that is the Inbox's.
             label: `${state.uncollectedMail} message${state.uncollectedMail === 1 ? '' : 's'} between agents, not read yet`,
+            count: state.uncollectedMail,
             // The AgentInbox flyout over the Deck (beta.33 item 19: not a page); the old page's link would leave the Deck.
             route: 'genie://dashboard?inbox=',
         });

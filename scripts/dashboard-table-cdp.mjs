@@ -20,7 +20,7 @@
  *
  * Two shapes, genie's chat dock (on every page) narrowed to its minimum with its own separator and the window sized so the
  * BOARD measures: A, ~1130 px (the owner's report); B, ~600 px (the fallback: Workspace, Status and Current target still
- * drawn). Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, and of each -3-no-line.png and -4-line.png, proof.json. Exit 0 all proven; 1 a check failed;
+ * drawn). Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, and of each, and of C (~400 px), -3-no-line.png and -4-line.png, proof.json. Exit 0 all proven; 1 a check failed;
  * 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -434,6 +434,10 @@ try {
     const labelsB = b.columns.map((c) => c.label);
     check('B.9 Workspace, Status and Current target are all still drawn at ~600 px', ['Workspace', 'Status', 'Current target'].every((l) => labelsB.includes(l)), labelsB);
     await lineComesAndGoes('B', 'a narrower board, ~600 px');
+    // C. BESIDE GENIE'S CHAT in a small window, ~400 px: the line still has its room.
+    const boardC = await sizeBoard(400);
+    check('C.0 the board is sized to ~400 px', Math.abs(boardC - 400) <= 8, { board: boardC });
+    await lineComesAndGoes('C', 'a board beside the chat, ~400 px');
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
