@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { activityFeed } from '../src/core/activity-feed.js';
+import { agentIndex } from '../src/core/agent-index.js';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { LiveSession } from '../src/core/roster.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
@@ -91,9 +92,9 @@ describe('the Agent view', () => {
         expect(card).not.toContain('2 files');
     });
 
-    it('CONTROL: an agent in its own terminal, whose turns Genie has no record of, keeps every edit its log names', async () => {
-        await draw(CUT, { session: null, agent: { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'observed', cwd: ROOT, instructions: null } });
-        expect(files().sort()).toEqual(['file:done.ts', 'file:never.ts']);
+    it('CONTROL: with nothing said of its calls, as for an agent in its own terminal, every edit its log names is listed', () => {
+        const listed = agentIndex(CUT, null, ROOT, null)?.flatMap((section) => section.items.map((i) => i.id)).filter((id) => id.startsWith('file:')) ?? [];
+        expect(listed.sort()).toEqual(['file:done.ts', 'file:never.ts']);
     });
 
     it('the open edit’s place is counted in calls, not frames, and not in edits that got no answer', async () => {
