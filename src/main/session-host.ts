@@ -20,7 +20,7 @@ import type { StartRefused } from '../core/start-refused.js';
 import type { Comms } from '../core/comms.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { providerOnPath, providerProgramProblem, resolveProviderProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import { opensDesktopApp, providerOnPath, providerProgramProblem, resolveProviderProgram, type ProviderProgramPorts } from '../core/provider-program.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
@@ -339,6 +339,9 @@ export function missingCli(provider: string, env: Record<string, string | undefi
 /** The words for a provider whose wrapper hides its program, or `null`. An explicit `GENIE2_<PROVIDER>_BINARY` is the person's answer. */
 export function providerStartProblem(provider: string, env: Record<string, string | undefined> = process.env, ports: ProviderProgramPorts = realProgramPorts(env)): string | null {
     if (env[`GENIE2_${provider.toUpperCase()}_BINARY`]?.trim()) return null;
+    // The bare name would open Claude desktop, and there is no Claude Code to pass the path of (Tynn #1229). In the driver's own
+    // words for a program that is not there, which the session answers with Install (core/claude-start-failure.ts).
+    if (resolveProviderProgram(provider, ports).kind === 'default' && opensDesktopApp(provider, ports)) return `failed to spawn ${provider}: the one on PATH is Claude desktop's`;
     return providerProgramProblem(provider, ports);
 }
 
