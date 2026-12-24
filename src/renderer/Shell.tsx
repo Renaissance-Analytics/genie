@@ -1142,6 +1142,7 @@ export function Shell({
                                 onOpen={(id) => onNavigate(mailRoute(id))}
                                 list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
                                 read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
+                                pictures={(id, urls) => featureAsk({ kind: 'mail.pictures', id, urls }).then((d) => { if (d.mail?.pictures?.id !== id) throw new Error('Genie Mail did not answer with its pictures'); return d.mail.pictures.pictures; })}
                                 setup={features.mail?.setup ?? null}
                                 onSetup={(setup) => pressMailSetup(setup, featureAsk, onNavigate)}
                             />

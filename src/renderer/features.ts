@@ -397,7 +397,7 @@ export interface FeatureData {
     readonly whatsNew?: { version: string; notes: string } | null;
     /** The running version (Tynn #763: the header shows it); absent/`null` = not known yet. */
     readonly version?: string | null;
-    /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message` answer `mail.list`/`mail.read`. Absent/`null` = no Genie Mail here. */
+    /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message`/`pictures` answer `mail.list`/`mail.read`/`mail.pictures`. Absent/`null` = no Genie Mail here. */
     readonly mail?: GenieMailSection | null;
 }
 
@@ -459,9 +459,11 @@ export const EMPTY_FEATURES: FeatureData = {
 
 /** The actions a feature surface can ask the main process for. Each is a request, never a mutation of renderer state. */
 export type FeatureAction =
-    /** THE SIDEBAR INBOX (Tynn #1135): what Genie's hosted Mailpit caught, newest first; one message, as text (Mailpit marks it read). */
+    /** THE SIDEBAR INBOX (Tynn #1135): what Genie's hosted Mailpit caught, newest first; one message (Mailpit marks it read). */
     | { kind: 'mail.list'; limit?: number }
     | { kind: 'mail.read'; id: string }
+    /** The person asked for this mail's remote pictures (Tynn #1247): the addresses it names; answered in `mail.pictures`. */
+    | { kind: 'mail.pictures'; id: string; urls: readonly string[] }
     /** The Inbox's own button (Tynn #1242): start a Genie Mail the person stopped, or try its set-up again. */
     | { kind: 'mail.setUp' }
     /** The GitHub panel's Refresh: Tynn reads this workspace's repos now. */

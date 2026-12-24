@@ -43,7 +43,7 @@ ROWS=(
     typecheck unit build bundles sounds
     seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices approval-cards councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
     trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
-    flows zip64 host-plain-node mailpit genie-mail launcher-unit
+    flows zip64 host-plain-node mailpit genie-mail mail-html launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
     logon
@@ -703,6 +703,13 @@ row_genie-mail() {
     case "$docker_state" in "DOCKER server"*) ;; *) blocked="$docker_state"; return 1 ;; esac
     on_display timeout 840 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/genie-mail-cdp.mjs
 }
+# Tynn #1247: a mail with HTML opens as it looks; nothing in it runs or is reached until asked; its link opens in the browser.
+row_mail-html() {
+    need_build && need_display && need_keyring || return 1
+    say_docker
+    case "$docker_state" in "DOCKER server"*) ;; *) blocked="$docker_state"; return 1 ;; esac
+    on_display timeout 540 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/mail-html-cdp.mjs
+}
 
 # IT PACKAGES: ci.yml's Linux leg of `it packages` (on a push there): the pinned Caddy fetched, the AppImage built with
 # electron-builder, and the cookie fuse read from what was packaged. The Windows leg's checks run in windows.ps1.
@@ -919,6 +926,7 @@ ceiling() {
         tynn-approvals) echo 720 ;;
         councils-page) echo 1320 ;;
         genie-mail) echo 900 ;;
+        mail-html) echo 600 ;;
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         compliance-page) echo 480 ;;
@@ -1143,7 +1151,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices approval-cards councils-page compliance-page genie-mail host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
