@@ -165,7 +165,8 @@ export const EMPTY_BROWSER: BrowserState = { tabs: [], active: null };
 export type BrowserAction =
     /** A new tab, active, beside the active one (an address typed into +, or a page's `_blank` — Genie 1: a tab). */
     /** `background`: an agent's open (genie#1265) — the tab is made beside the active one, which stays in front. */
-    | { readonly kind: 'open'; readonly id: string; readonly url: string; readonly machine?: string; readonly background?: boolean }
+    /** `behind`: not in front even of the welcome page, which shows another machine's sites (Tynn #1078). */
+    | { readonly kind: 'open'; readonly id: string; readonly url: string; readonly machine?: string; readonly background?: boolean; readonly behind?: boolean }
     | { readonly kind: 'activate'; readonly id: string }
     | { readonly kind: 'close'; readonly id: string }
     /** The welcome page: no tab in front, every tab kept (Tynn #740). */
@@ -175,6 +176,12 @@ export type BrowserAction =
     | { readonly kind: 'navigated'; readonly id: string; readonly url: string; readonly title: string | null; readonly canGoBack: boolean; readonly canGoForward: boolean }
     | { readonly kind: 'failed'; readonly id: string; readonly url: string; readonly description: string; /** Why, in words, shown in place of the engine's (Tynn #1261). */ readonly reason?: string };
 
+/** A new browser window's key (Tynn #1078): Ctrl+N, Cmd+N on a Mac, pressed once, with no other key held. */
+export function isNewWindowKey(input: { readonly type: string; readonly key: string; readonly control: boolean; readonly meta: boolean; readonly shift: boolean; readonly alt: boolean; readonly isAutoRepeat: boolean }, platform: NodeJS.Platform): boolean {
+    const [held, other] = platform === 'darwin' ? [input.meta, input.control] : [input.control, input.meta];
+    return input.type === 'keyDown' && !input.isAutoRepeat && input.key.toLowerCase() === 'n' && held && !other && !input.shift && !input.alt;
+}
+
 /** The window's tabs after `action`. An action for a tab that is not there returns `state` itself. */
 export function browserReduce(state: BrowserState, action: BrowserAction): BrowserState {
     if (action.kind === 'open') {
@@ -182,7 +189,7 @@ export function browserReduce(state: BrowserState, action: BrowserAction): Brows
         const at = state.tabs.findIndex((t) => t.id === state.active);
         const tabs = at < 0 ? [...state.tabs, tab] : [...state.tabs.slice(0, at + 1), tab, ...state.tabs.slice(at + 1)];
         // A background open leaves the person's tab in front; with no tab at all, the new one is the only thing to show.
-        return { tabs, active: action.background === true && state.active !== null ? state.active : tab.id };
+        return { tabs, active: action.behind === true || (action.background === true && state.active !== null) ? state.active : tab.id };
     }
     if (action.kind === 'welcome') return state.active === null ? state : { ...state, active: null };
     const at = state.tabs.findIndex((t) => t.id === action.id);

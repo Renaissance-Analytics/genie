@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ActivationLedger, FIRST_SHOW_FOCUS_MS, FirstShowTrace, bringUp, traceFirstShow, onceShowable, showWhenReady, windowLabelOf, type ActivatableWindow, type FirstShowWindow } from '../src/core/window-activation.js';
+import { ActivationLedger, FIRST_SHOW_FOCUS_MS, FirstShowTrace, bringUp, traceFirstShow, onceShowable, keyboardToPage, showWhenReady, windowLabelOf, type ActivatableWindow, type FirstShowWindow } from '../src/core/window-activation.js';
 
 /**
  * GENIE NEVER TAKES THE KEYBOARD ON ITS OWN (genie#1235; the owner, 2026-10-26: "the most annoying thing ever").
@@ -148,6 +148,17 @@ describe('onceShowable — when a NEW window is shown (genie#1370)', () => {
             w.emit('ready-to-show');
             expect(shown).toBe(1);
         }
+    });
+});
+
+describe('keyboardToPage — a window’s own page, not a site in it, has the keyboard (Tynn #1078)', () => {
+    it('its page is given the keyboard; the window itself is not raised; a destroyed one is left alone', () => {
+        const calls: string[] = [];
+        const w = { isDestroyed: () => false, focus: () => { calls.push('window'); }, webContents: { focus: () => { calls.push('page'); } } };
+        keyboardToPage(w);
+        expect(calls).toEqual(['page']);
+        keyboardToPage({ ...w, isDestroyed: () => true });
+        expect(calls).toEqual(['page']);
     });
 });
 

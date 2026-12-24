@@ -120,17 +120,18 @@ export async function runBrowserProcess(): Promise<void> {
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
         facts: onFacts,
         door: (up) => { if (!locked) windows?.setNotice(doorNotice(up)); },
-        open: (url, activation, remote, anchor) => {
+        open: (url, activation, remote, anchor, newWindow) => {
             opened = true;
             if (remote) remoteDoors.set(remote.key, { port: remote.port, ca: remote.ca });
             // Its door is read live: a reconnect moves it, and the host's CA is known only after its first site is asked for.
             // `anchor`: the Genie window that asked, which the browser window opens over (Tynn #739).
-            const answer = windows?.open(url ?? undefined, activation, remote ? { key: remote.key, machine: remote.machine ?? remote.title, notice: remote.notice ?? null, hosts: remote.hosts, port: () => remoteDoors.get(remote.key)?.port ?? remote.port, ca: () => remoteDoors.get(remote.key)?.ca ?? null } : undefined, anchor);
+            const answer = windows?.open(url ?? undefined, activation, remote ? { key: remote.key, machine: remote.machine ?? remote.title, notice: remote.notice ?? null, hosts: remote.hosts, port: () => remoteDoors.get(remote.key)?.port ?? remote.port, ca: () => remoteDoors.get(remote.key)?.ca ?? null } : undefined, anchor, newWindow);
             if (answer && !answer.ok) log(`open refused: ${answer.error}`);
         },
         machines: (now) => { machines = now; windows?.machines(now); },
         remoteVia: (key, port, ca) => { if (remoteDoors.has(key)) { remoteDoors.set(key, { port, ca }); windows?.doorMoved(key); } },
         remoteRefused: (key, host, reason) => { windows?.siteRefused(key, host, reason); },
+        remoteLeft: (key, removed) => { windows?.machineLeft(key, removed); },
         openSingle: (panelKey, url) => { opened = true; windows?.openSingle(panelKey, url); },
         closeSingle: (panelKey) => { windows?.closeSingle(panelKey); },
         quit: () => { app.quit(); },
