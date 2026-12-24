@@ -191,7 +191,7 @@ describe('one click, one Take Over, and its files go when it does', () => {
         expect([r.state.opened.length, r.state.ended]).toEqual([0, 1]);
     });
 
-    it.each([['the TUI ends by itself', (r: ReturnType<typeof rig>) => { r.exit('term_1'); }], ['its window closes', (r: ReturnType<typeof rig>) => { r.service.ended('term_1'); r.exit('term_1'); }], ['Genie shuts down', (r: ReturnType<typeof rig>) => { r.host.shutDown(); r.exit('term_1'); }]])('%s: they go, once', async (_name, end) => {
+    it.each([['the TUI ends by itself', (r: ReturnType<typeof rig>) => { r.exit('term_1'); }], ['its window closes', (r: ReturnType<typeof rig>) => { r.service.ended('term_1'); r.exit('term_1'); }], ['Genie shuts down', (r: ReturnType<typeof rig>) => { r.host.shutDown(); expect(r.state.ended, 'before the terminal’s end is heard, which it may never be').toBe(1); r.exit('term_1'); }]])('%s: they go, once', async (_name, end) => {
         const r = rig(); await r.service.start(r.record.id);
         expect(r.state.ended).toBe(0);
         end(r);
