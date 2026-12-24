@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import { GUEST_MAIL_EVENT } from '../src/core/guest-mail.js';
 import { CrossStationHost } from '../src/main/cross-station-host.js';
 import { GuestMailHost } from '../src/main/guest-mail-host.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { runtimeDir } from '../src/main/paths.js';
 import { verifyMemberGrant, type TynnJwk } from '../src/main/relay-grant.js';
 import { relayHostLink } from '../src/main/relay-host.js';
 import { openRelayMember, PopKeypair } from '../src/main/relay-member.js';
@@ -71,6 +72,11 @@ beforeEach(async () => {
     chosen = agent('chosen', 'shared', 'specific');
     open = agent('open', 'shared', 'all');
     away = agent('away', 'other', 'all');
+    await boot();
+});
+
+/** This machine's Genie starts: over what it kept in `home`, on a new connection to the relay. */
+async function boot(): Promise<void> {
     relay = fakeRelay(() => WS_ID);
     link = relayHostLink({
         socket: relay.socket,
@@ -97,7 +103,15 @@ beforeEach(async () => {
     host = await RemoteAccessHost.open({ home, hostName: 'studio', api, transport: link, guestMail: mail });
     link.connect();
     await settle();
-});
+}
+/** It closes and starts again: every connection is gone, what is on disk stays. */
+async function restart(): Promise<void> {
+    for (const c of closers.splice(0)) c();
+    mail.stop();
+    link.close();
+    await host.close();
+    await boot();
+}
 afterEach(async () => {
     for (const c of closers.splice(0)) c();
     mail.stop();
@@ -286,6 +300,39 @@ describe('who sends none, and sees no agent', () => {
         host.remote.setAgentMail(host.remote.connections()[0]!.id, true);
         expect((await v.write('open@garden')).ok).toBe(true);
     });
+
+    it('turned off, it stays off when Genie starts again: for that person, whatever they are called now, and nobody else', async () => {
+        await visitor(ONE);
+        await host.remote.setAgentMail(host.remote.connections()[0]!.id, false);
+        await restart();
+        const [v, other] = [await visitor({ ...ONE, name: 'a new name' }), await visitor({ ...ONE, sub: 'user_3' })];
+        expect(host.remote.connections().map((c) => c.agentMail)).toEqual([false, true]);
+        await refusedBoth(v, 'agent mail is turned off for you on studio');
+        expect((await other.write('open@garden')).ok).toBe(true);
+        // Who they are is on disk as this host names them: neither their account nor their name.
+        const dir = runtimeDir(home);
+        const kept = (await Promise.all((await readdir(dir)).filter((f) => f.startsWith('guest-mail')).map((f) => readFile(join(dir, f), 'utf8')))).join('');
+        expect(kept).toContain('guest-');
+        expect(kept).not.toMatch(/user_2|wren|a new name/);
+
+        await host.remote.setAgentMail(host.remote.connections()[0]!.id, true);
+        await restart();
+        expect((await (await visitor(ONE)).write('open@garden')).ok, 'turned on again, and that is kept too').toBe(true);
+    }, 30_000);
+
+    it('what was kept cannot be read: nobody’s agents write until the person here says so, and the file is left as it is', async () => {
+        await visitor(ONE);
+        await host.remote.setAgentMail(host.remote.connections()[0]!.id, false);
+        const file = join(runtimeDir(home), 'guest-mail-off.json');
+        await writeFile(file, '{ "off": [');
+        await restart();
+        const v = await visitor({ ...ONE, sub: 'user_3' });
+        expect(host.remote.connections().map((c) => c.agentMail)).toEqual([false]);
+        expect((await v.write('open@garden')).ok).toBe(false);
+        await expect(host.remote.setAgentMail(host.remote.connections()[0]!.id, true)).rejects.toThrow(/until Genie closes/);
+        expect((await v.write('open@garden')).ok).toBe(true);
+        expect(await readFile(file, 'utf8')).toBe('{ "off": [');
+    }, 30_000);
 
     it('the switch is shown for no connection that carries no agent mail', async () => {
         await visitor(OWNER);
