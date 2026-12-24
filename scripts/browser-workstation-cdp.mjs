@@ -74,7 +74,7 @@ const SAYS = () => {
     return {
         chosen: picker?.getAttribute('data-browser-machine') ?? null, rows: [...(picker?.querySelectorAll('option') ?? [])].map((o) => ({ key: o.value, text: o.textContent })),
         sites: [...document.querySelectorAll('[data-browser-site]')].map((e) => e.getAttribute('data-browser-site')),
-        tabs: [...document.querySelectorAll('[data-browser-tab]')].map((e) => ({ id: e.getAttribute('data-browser-tab'), front: e.hasAttribute('data-current'), machine: e.querySelector('[data-browser-tab-machine]')?.getAttribute('data-browser-tab-machine') ?? null, text: e.textContent })),
+        tabs: [...document.querySelectorAll('[data-browser-tab]')].map((e) => ({ id: e.getAttribute('data-browser-tab'), front: e.hasAttribute('data-current'), machine: e.querySelector('[data-browser-tab-machine]')?.getAttribute('data-browser-tab-machine') ?? null, text: e.textContent, whole: (() => { const b = e.getBoundingClientRect(), n = e.querySelector('[data-browser-tab-title]')?.getBoundingClientRect(), m = e.querySelector('[data-browser-tab-machine]'), r = m?.getBoundingClientRect(); return n !== undefined && n.left >= b.left && (!r || (r.left >= n.right && r.right <= b.right + 1 && (m.textContent !== 'This computer' || m.scrollWidth <= m.clientWidth))); })() })),
         error: t('[data-browser-error]'), refusal: t('[data-browser-refusal]'), notice: t('[data-browser-notice]'), welcome: t('[data-browser-welcome]'), address: document.querySelector('[data-browser-address]')?.value ?? null,
     };
 };
@@ -110,8 +110,15 @@ const showing = (host, title) => until(async () => (await pages(host)).find((p) 
 // ── PICTURES: the window as it is on the screen (its page, and the picker's open list, are in no one page's shot) ──
 const hypr = (...a) => spawnSync('hyprctl', ['-i', '0', ...a], { encoding: 'utf8', timeout: 10_000 });
 const browserOnScreen = () => { try { return JSON.parse(hypr('-j', 'clients').stdout).find((x) => /genie browser/i.test(`${x.title} ${x.initialTitle}`)) ?? null; } catch { return null; } };
+/** A Windows test machine: the other windows are put away and the browser is brought up, as a person would for a look at it. */
+const FRONT = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public delegate bool P(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(P p,IntPtr l);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);}'
+[W]::EnumWindows({ param($h,$l) $s = New-Object Text.StringBuilder 200; [void][W]::GetWindowText($h,$s,200); $t = "$s"; if ([W]::IsWindowVisible($h) -and $t -ne '' -and $t -ne 'Program Manager') { if ($t -like 'Genie browser*') { if ([W]::IsIconic($h)) { [void][W]::ShowWindow($h,9) }; [void][W]::SetForegroundWindow($h); "front: $t" } elseif (-not [W]::IsIconic($h)) { [void][W]::ShowWindow($h,7); "away: $t" } }; $true }, [IntPtr]::Zero) | Out-Null`;
+function frontOnWindows() {
+    const r = spawnSync('powershell', ['-NoProfile', '-Command', FRONT], { encoding: 'utf8', timeout: 60_000 });
+    if (r.status !== 0 || r.stderr) say(`  the windows were not placed: ${r.status} ${r.stderr.slice(0, 200)}`);
+}
 async function place() {
-    if (WIN) return;
+    if (WIN) { frontOnWindows(); await sleep(600); return; }
     spawnSync('makoctl', ['dismiss', '--all'], { timeout: 5_000 });
     const lua = (f) => hypr('dispatch', f);
     for (let n = 0; n < 4; n += 1) {
@@ -135,7 +142,8 @@ function snap(file) {
     const r = spawnSync('grim', [...(w ? ['-g', `${w.at[0]},${w.at[1]} ${w.size[0]}x${w.size[1]}`] : []), join(OUT, file)], { encoding: 'utf8', timeout: 20_000 });
     say(`  ${file}: ${w ? w.size.join('x') : 'the whole screen'}, exit ${r.status} ${r.stderr}`);
 }
-async function photo(file) { await sleep(900); await place(); snap(file); }
+/** Beside it the frame alone, whole: a notice of the desktop's own can lie over a corner. */
+async function photo(file) { await sleep(900); await place(); snap(file); await (await chrome()).shot(join(OUT, file.replace('.png', '-frame.png'))); }
 
 const act = (p, action) => p.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => String(e)), action);
 const sitesOf = (p) => p.evaluate(() => (window.genieTest ?? window.genie).features.snapshot().then((d) => (d.hosting?.sites ?? []).map((s) => ({ id: s.id, host: s.host, state: s.state }))));
@@ -196,7 +204,7 @@ try {
     const near = await showing('tracker.gen', 'Tracker, this computer');
     const two = await saysThat((s) => s.tabs.length === 2);
     check(near !== null && asked.here.times === 1 && asked.there.times === 1 && two !== null && two.tabs.map((t) => t.machine).join() === `${THERE},${HERE}`, '8-tracker-gen-here-is-a-second-tab-and-another-site', JSON.stringify({ near, tabs: two?.tabs, there: asked.there.times, here: asked.here.times }));
-    check(two !== null && two.tabs[0].text.includes(name) && two.tabs[1].text.includes('This computer'), '9-each-tab-says-which-machine', JSON.stringify(two?.tabs));
+    check(two !== null && two.tabs[0].text.includes(name) && two.tabs[1].text.includes('This computer') && two.tabs.every((t) => t.whole), '9-each-tab-says-which-machine', JSON.stringify(two?.tabs));
     await photo('6-two-tabs-of-two-machines.png');
     await click(await chrome(), '[data-browser-nav="reload"]');
     await until(() => asked.here.times === 2, 20_000);

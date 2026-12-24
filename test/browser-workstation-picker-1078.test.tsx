@@ -228,6 +228,23 @@ describe('the chrome', () => {
         expect([...page.matchAll(/data-browser-tab-machine="([^"]*)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]])).toEqual([['local', 'This computer'], ['relay:ws_studio', 'studio']]);
     });
 
+    it('a long title is cut at its end, and the machine’s name keeps its place beside it', () => {
+        const t = browser();
+        t.b.open('tracker.gen');
+        const page = html(t.s());
+        expect(page).toMatch(/<span data-browser-tab-title="" class="min-w-0 truncate"[^>]*>https:\/\/tracker\.gen\/<\/span>/);
+        expect(page).toMatch(/<span data-browser-tab-machine="local" class="[^"]*shrink-0[^"]*truncate/);
+    });
+
+    it('a machine with no site that opens here: that is all the page says', () => {
+        const t = browser([STUDIO, ATTIC]);
+        t.b.choose(ATTIC.key);
+        expect(html(t.s())).toContain('No site of attic opens here now.');
+        expect(html(t.s())).not.toContain('The .gen sites of attic');
+        t.b.choose(STUDIO.key);
+        expect(html(t.s())).toContain('The .gen sites of studio');
+    });
+
     it('CONTROL: with this computer alone the tabs say no machine', () => {
         const t = browser([]);
         t.b.open('tracker.gen');
