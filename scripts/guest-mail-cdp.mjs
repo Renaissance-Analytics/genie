@@ -204,9 +204,9 @@ try {
     check(!(await mailOf(HERS.planner)).some((m) => m.text.includes('not ticked')), '4g-neither-arrived');
     await g.host.page.shot(join(OUT, '4-the-person-at-the-machine.png'));
     const chatSays = (p) => until(() => p.evaluate(() => (/helper@sample-project@Visiting Person → planner/.test(document.body.innerText) && /planner → helper@sample-project@Visiting Person/.test(document.body.innerText)) || null), 20_000);
-    await g.host.page.evaluate(() => { window.location.hash = '#genie://workspace/sample'; return true; });
-    check((await chatSays(g.host.page)) === true && !(await g.host.page.evaluate(() => /no longer in Genie/.test(document.body.innerText))), '4h-the-chat-names-the-other-persons-agent');
-    await g.host.page.shot(join(OUT, '4b-the-agents-chat.png'));
+    // The window of a one-workspace link opens on the planner's chat, as the machine it is on tells it.
+    check((await chatSays(remote)) === true && !(await remote.evaluate(() => /no longer in Genie/.test(document.body.innerText))), '4h-the-chat-names-the-other-persons-agent');
+    await remote.shot(join(OUT, '4b-the-agents-chat.png'));
 
     // 5. EVERY WINDOW MINIMISED.
     const pages = [g.host.page, g.viewer.page, remote];
