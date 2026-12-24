@@ -67,15 +67,16 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries
 
 const vaultFile = () => join(dir, 'agent-credentials', 'agents.json');
 /** This machine's host, started (again): its vault and keychain are the ones on disk. */
-const host = () => hostAgentKeys({
+const host = (told: string[] = []) => hostAgentKeys({
+    onKeyState: (id: string) => { told.push(id); },
     vaultFile: vaultFile(),
     keychain: {
         probe: async () => ({ ok: true as const }),
-        get: async (n) => { const v = held.get(n); return v === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value: v }; },
-        set: async (n, v) => { held.set(n, v); return { ok: true as const }; },
+        get: async (n: string) => { const v = held.get(n); return v === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value: v }; },
+        set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; },
     } as never,
     tynn: () => t.tynn as never, workspaces: () => [{ id: 'ws', path: join(dir, 'workspace') }],
-}) as any;
+} as never) as any;
 const bearer = (servers: readonly McpServer[]) => (servers.find((s) => s.name === 'tynn') as { headers?: { value: string }[] } | undefined)?.headers?.[0]?.value ?? null;
 const start = async (keys: any) => { const r = await keys(atlas, join(dir, 'workspace')); return { key: bearer(r.servers), note: r.note as string | null }; };
 const lastKey = () => `Bearer rpk_${String(t.state.minted).padStart(26, '0')}.${t.state.minted.toString(16).repeat(64).slice(0, 64)}`;
@@ -257,6 +258,26 @@ describe('a request whose answer was lost', () => {
 });
 
 describe('the agent’s page is told', () => {
+    it('the moment what is the matter changes: at a start, after a lost answer, after the new key; and only then', async () => {
+        await revoked();
+        const told: string[] = [];
+        const keys = host(told);
+        await start(keys);
+        expect(told).toEqual([atlas.id]);
+        await start(keys);
+        expect(told, 'the same again is no news').toEqual([atlas.id]);
+        t.state.mint = 'lost';
+        await keys.renew(atlas);
+        expect(told).toHaveLength(2);
+        t.state.mint = 'ok';
+        t.agents[0]!.tokens.at(-1)!.active = false;
+        await keys.renew(atlas);
+        expect(told).toHaveLength(3);
+        await start(keys);
+        expect(told).toHaveLength(3);
+        // The page reads an agent's detail when its record is said to have changed, never at a new snapshot alone.
+        expect(readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8')).toMatch(/onKeyState: \(id\) => phoneRegistryNow\?\.touchAgent\(id as AgentId\)/);
+    });
     const engine = { probe: () => null, ledgerFor: () => [], turnsFor: () => 0, recentStderrFor: () => [], rowsFor: () => [], refusals: new Map() };
     const detail = (state: string | null) => agentDetailFor({ registry: { find: () => atlas, listAgents: () => [atlas], defaultAgentOf: () => null }, engine, cwdFor: () => '/w', tynnKeyState: () => state } as never, atlas.id) as unknown as Record<string, unknown>;
     it('with what is the matter, and nothing when nothing is', () => {
