@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { repairClaudeConfig } from '../src/main/claude-config-repair.js';
 import { FilesHost } from '../src/main/files-host.js';
 import { changePersonsFile, readPersonsFile, readPersonsFileSync, whyNot } from '../src/main/persons-file.js';
 
@@ -106,5 +107,39 @@ describe('what the person reads, and what the log says', () => {
         const raw = await host.writeBytes('shop', 'new.bin', 'AAAA', null).catch((error: Error) => ({ ok: false, reason: error.message }));
         await host.close();
         expect([text, raw]).toMatchObject([{ ok: false, reason: `new.md could not be written ${FULL}. You can try again.` }, { ok: false, reason: `new.bin could not be written ${FULL}. You can try again.` }]);
+    });
+});
+
+describe('a damaged .claude.json that Genie is asked to repair (Tynn #1226)', () => {
+    const BROKEN = '{ "theme": "dark", ';
+    const place = () => ({ file: join(ws, '.claude.json'), copies: [join(ws, 'backups')] });
+    const planOf = async () => {
+        const asked = await repairClaudeConfig(place(), null);
+        if (!asked.ok || asked.done) throw new Error('it asked nothing');
+        return asked.plan;
+    };
+    beforeEach(() => { writeFileSync(place().file, BROKEN); });
+
+    it.each([
+        ['read', 'EBUSY', `could not be read ${USED}`],
+        ['read', 'EACCES', 'could not be read because Genie is not allowed to read it'],
+        ['write', 'ENOSPC', `could not be written ${FULL}`],
+        ['write', 'EIO', 'could not be written'],
+    ])('%s (%s): in words, the code and the path in the log, the file as it was', async (call, code, words) => {
+        const { agreed } = await planOf();
+        hook.fail.set(call, { code });
+        expect(await repairClaudeConfig(place(), agreed)).toEqual({ ok: false, reason: `.claude.json ${words}. Genie left it as it is.` });
+        expect(log.filter((l) => l.includes(code) && l.includes(place().file))).toHaveLength(1);
+        hook.fail.clear();
+        expect(readFileSync(place().file, 'utf8')).toBe(BROKEN);
+        // Once nothing is in the way, the same yes does it.
+        expect(await repairClaudeConfig(place(), agreed)).toMatchObject({ ok: true, done: true });
+    });
+
+    it('something else under the name it is to be kept by: named without its folder, and nothing is changed', async () => {
+        const { kept, agreed } = await planOf();
+        writeFileSync(join(ws, kept), 'something else');
+        expect(await repairClaudeConfig(place(), agreed)).toEqual({ ok: false, reason: `Genie left .claude.json as it is: ${kept} is already there with something else in it.` });
+        expect([readFileSync(place().file, 'utf8'), readFileSync(join(ws, kept), 'utf8')]).toEqual([BROKEN, 'something else']);
     });
 });
