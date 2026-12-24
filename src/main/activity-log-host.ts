@@ -231,7 +231,7 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
             return typeof signal.title === 'string' && typeof signal.body === 'string' ? { agentId: null, kind: 'limit-alert', title: signal.title, body: signal.body } : null;
         case 'mail': {
             const mail = readMailSignal(signal.mail);
-            return mail ? { agentId: mail.agentId, kind: mail.kind, ...(mail.kind === 'outsidemail' ? { id: mail.id, from: mail.from } : {}) } : null;
+            return mail ? { agentId: mail.agentId, kind: mail.kind, ...(mail.kind === 'outsidemail' ? { id: mail.id, from: mail.from, ...(mail.person ? { person: true as const } : {}) } : {}) } : null;
         }
         case 'thing':
             return readThingSignal(signal.thing);
