@@ -1,6 +1,7 @@
 import { adoptWindowEnv } from './session-engine-server.js';
 import { runCliRepair, runCliUpdate } from './cli-repair.js';
 import { occupiedRefusal } from '../core/cli-repair.js';
+import { opensDesktopApp } from '../core/provider-program.js';
 import { CliUpdateFailures, recordedCliUpdate, withUpdateFailures } from './cli-update-failures.js';
 import { cliVersion } from '../core/startup-updates.js';
 import { writeCliUpdateMark } from './cli-update-marks.js';
@@ -301,13 +302,17 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const AGENT_CLI_PROVIDER: Readonly<Record<string, string>> = { 'claude-code': 'claude', codex: 'codex' };
     const probeRunner: typeof execFileRunner = (binary, args, options) => {
         const provider = Object.values(AGENT_CLI_PROVIDER).find((p) => [binary, ...args].some((word) => new RegExp(`(?:^|[\\\\/])${p}(?:\\.cmd|\\.exe)?$`, 'i').test(word)));
-        const run = () => execFileRunner(binary, args, options);
+        // An older Claude desktop's own `claude` on PATH opens that app: never asked for a version (Tynn #1229). The row's
+        // version is the health check's, of the program the agents run.
+        const opens = provider !== undefined && opensDesktopApp(provider, { platform: process.platform, env: process.env, isFile: (path) => { try { return statSync(path).isFile(); } catch { return false; } } });
+        const run = async () => (opens ? { stdout: '', exitCode: 1, streams: { stdout: '', stderr: '' } } : execFileRunner(binary, args, options));
         return provider !== undefined && deps.cliReading ? deps.cliReading(provider, run) : run();
     };
     const onSavedPath = <T>(look: () => Promise<T>, missing: (found: T) => boolean): Promise<T> => (deps.savedPath ? deps.savedPath.check(look, missing) : look());
     // One that failed is not run again at every start, and its row says so (Tynn #1155).
     const cliFailures = new CliUpdateFailures(join(toolchainDataDir(), 'cli-update-failures.json'));
-    const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await providerHealth.refreshAll()), cliFailures));
+    // Only the CLIs among these rows are asked: a check goes tool by tool, and one that does not answer takes a minute (Tynn #1229).
+    const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await providerHealth.refreshAll(statuses.flatMap((s) => AGENT_CLI_PROVIDER[s.tool] ?? []))), cliFailures));
     return {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
             repairCli: (provider, progress) => runCliRepair(provider, cliPorts(progress)),
@@ -332,7 +337,12 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             activity: () => deps.activity(),
             ...(deps.cliDrain ? { cliDrain: deps.cliDrain } : {}),
             // Tynn #973: `elevate` is the host's, bound to the client that clicked (genie-host's effectsFor).
-            install: (tool, consent, elevate, options) => installTool(tool, consent, { ...toolchainOps(), ...(elevate ? { elevate } : {}) }, options),
+            install: async (tool, consent, elevate, options) => {
+                const outcome = await installTool(tool, consent, { ...toolchainOps(), ...(elevate ? { elevate } : {}) }, options);
+                const provider = AGENT_CLI_PROVIDER[tool];
+                if (provider !== undefined && outcome.kind !== 'refused') providerHealth.outdated(provider);
+                return outcome;
+            },
             // Tynn #970: Docker's Start, one elevated batch for the client that clicked, judged by `docker info` after.
             startDocker: (elevate) => startDocker({ platform: process.platform as Platform, run: execFileRunner, user: linuxUser(), elevate }),
             preview: async (tool) => {

@@ -19,7 +19,7 @@ import { acceleratorFromPress, hotkeyLabel, hotkeyProblem, newPromptId, parsePro
 import { browserRoute, classifyNavigation } from '../../core/browser-policy.js';
 import { mobilePageUrl } from '../../core/mobile.js';
 import { PairGuide } from './PairGuide.js';
-import { toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
+import { isHere, toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
 import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, cliFix, copiesWords, formatElapsed, installNote, langView, looksOnOpen, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
@@ -1692,6 +1692,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     let actions: React.ReactNode = null;
     if (t && t.tone === 'broken') {
         actions = <span data-card-primary={t.missing ? 'install' : 'repair'} className="contents"><CliRepairAction t={t} install={install} busy={busy} updating={updating} onAction={onAction} /></span>;
+    } else if (t && t.unanswered) {
+        actions = <Button type="button" size="sm" color="blue" data-card-primary="check" data-action="toolchain-check-again" disabled={busy} onClick={() => onAction({ kind: 'toolchain.check' })}>Check again</Button>;
     } else if (t && t.installed !== null && t.daemon) {
         // Tynn #970: Docker installed and not usable says so, ahead of any version talk; Start is one password prompt.
         const words = DOCKER_DAEMON_WORDS[t.daemon];
@@ -1865,7 +1867,7 @@ function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card
             ) : (
                 <section data-tool-panel={card.key} className="flex flex-col gap-1 px-5 py-3.5 text-sm">
                     <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">On this machine</h4>
-                    <p className="text-[var(--fg-2)]">{card.tool?.installed ? `${card.title} ${card.tool.installed}` : `${card.title} is not on this machine.`}</p>
+                    <p className="text-[var(--fg-2)]">{card.tool?.installed ? `${card.title} ${card.tool.installed}` : card.tool && isHere(card.tool) ? `${card.title} is on this machine.` : `${card.title} is not on this machine.`}</p>
                     {card.tool?.product ? <p className="text-xs text-[var(--fg-3)]">{`${card.tool.product.name} ${card.tool.product.installed}`}</p> : null}
                     {card.tool?.latest && card.tool.latest !== (card.tool.product?.installed ?? card.tool.installed) ? <p className="text-xs text-[var(--fg-3)]">Newest: {card.tool.latest}</p> : null}
                     {card.tool?.source ? <p className="text-xs text-[var(--fg-3)]">Updates from {card.tool.source}.</p> : null}
