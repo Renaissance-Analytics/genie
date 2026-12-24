@@ -451,6 +451,26 @@ describe('a public repo', () => {
         expect(await saved()).toEqual({ [CARD]: { answer: 'yes', by: 'agent', on: TODAY, seen_in: ['src/pay.ts:2'] }, [PHI]: { answer: 'no', by: 'person', on: TODAY } });
     });
 
+    it('the history says that what the repo showed waits, and how that ended: saved, not saved, or lost with Genie', async () => {
+        const last = async (g: Awaited<ReturnType<typeof host>>) => { const r = await g.compliance.reviews('shop'); if (!r.ok) throw new Error(r.reason); return r.history[0]!.end; };
+        const end = { kind: 'answers', found: 1, asked: ALL.length - 1 };
+        const g = await host({ files: PUBLIC });
+        await g.look([STRIPE]);
+        expect(await last(g)).toEqual({ ...end, waits: true });
+        await g.door.answer(g.held.items()[0]!.id, 'drop');
+        expect(await last(g)).toEqual({ ...end, not_saved: 'A person chose not to save that.' });
+        await g.look([STRIPE]);
+        expect(await last(g)).toEqual({ ...end, waits: true });
+        await g.runs.flushed();
+        // Another start of Genie finds it waiting, and what waited is gone with the one before.
+        const next = await host({ files: PUBLIC });
+        const both = await next.compliance.reviews('shop');
+        expect(both.ok && both.history.map((h) => h.end)).toEqual([{ ...end, not_saved: expect.stringMatching(/^Genie stopped while that waited for a person/) }, { ...end, not_saved: 'A person chose not to save that.' }]);
+        await g.door.answer(g.held.items()[0]!.id, 'write');
+        expect(await last(g)).toEqual(end);
+        expect(Object.keys(await saved())).toEqual([CARD]);
+    });
+
     it('"Don\'t save" writes nothing at all', async () => {
         const g = await host({ files: PUBLIC });
         await g.look([STRIPE]);
