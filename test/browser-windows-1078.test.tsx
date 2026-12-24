@@ -339,10 +339,10 @@ describe('leaving a machine closes its pages', () => {
         t.answer = async () => false;
         const raised = t.raised.length;
         await t.set.machineLeft(STUDIO.key, false);
-        expect(t.questions).toEqual([{ name: 'studio', pages: ['Payroll', 'Tracker'] }]);
-        // The window of the first of them is in front, on that page, so the person sees what is asked about.
-        expect(t.raised.slice(raised)).toEqual([{ key: t.key(0), activation: 'user-gesture' }]);
-        expect(t.now(0).active).toBe('tab-1');
+        expect(t.questions).toEqual([{ name: 'studio', pages: ['Tracker', 'Payroll'] }]);
+        // The last used window with one of them is in front, on that page, so the person sees what is asked about.
+        expect(t.raised.slice(raised)).toEqual([{ key: t.key(1), activation: 'user-gesture' }]);
+        expect(t.now(1).active).toBe('tab-3');
         expect(t.views.map((v) => v.destroyed)).toEqual([false, true, false, false, false]);
         expect(t.ended).toEqual([STUDIO.key]);
     });
