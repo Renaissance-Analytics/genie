@@ -1,4 +1,5 @@
 import { CROSS_STATION_METHODS } from './cross-station.js';
+import { GUEST_MAIL_METHODS } from './guest-mail.js';
 import { BLOB_METHODS } from './local-blobs.js';
 import { LOCAL_TERMINAL_METHODS, type LocalTerminalMethod } from './local-terminals.js';
 import { LOCAL_CONTENT_METHODS } from './local-content.js';
@@ -110,6 +111,8 @@ export const REMOTE_METHODS = [
     // A tool row's whole output, read when a person opens the row (Tynn story #386).
     'agents.toolOutput',
     'agents.attachment',
+    // A page of an agent's messages from before its ledger, when the chat scrolls back (Tynn #1252).
+    'agents.olderMessages',
     // What a composer holds now, relayed to the other windows on the agent (Tynn #730): a write, on the baton like a send.
     'agents.typing',
     'workspaces.previewAdd',
@@ -241,6 +244,10 @@ export const REMOTE_METHODS = [
     'deviceLink.send',
     'deviceLink.close',
     'deviceLink.openBrowser',
+    // The sites of the machine that channel reaches, for the browser's workstation picker (Tynn #1078).
+    'deviceLink.browserSites',
+    // Which of this computer's agents may write to those of the machine that channel visits (Tynn #1268).
+    'deviceLink.agentMail',
     // WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b): main's one-time unsealer hands each old copy to genie-host, which keeps
     // it in its own keychain (`phase: 'adopt'`), and is told which old copies main then deleted (`phase: 'removed'`).
     'keychain.adoptLegacy',
@@ -277,11 +284,14 @@ export type RemoteMethod = (typeof REMOTE_METHODS)[number];
  * workstations, said by one host to another. Taken only from the owner's own workstation (the grant's `src_ws`), never
  * on the baton.
  */
+/** `guestmail.*` (Tynn #1268, core/guest-mail.ts): mail from the agents of a share link's guest, said by their Genie. */
+/** `sites.shared` (Tynn #1261): the sites of what a share link shares, for its guest's window (core/shared-sites.ts). A read. */
 /**
  * `host.version` and `host.update` (Tynn #894): the host's version and window, read at any time, and the client's request
  * that the host update. The two calls a connection outside the support window may still make; neither takes the baton.
  */
-export const CONTROL_METHODS = ['baton.take', 'baton.release', 'baton.status', 'baton.watch', 'deck.watch', 'summary.watch', 'remote.watch', 'settings.watch', 'registry.watch', 'registry.read', 'frontdoor.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'agent.watch', 'agent.unwatch', 'activity.watch', 'activity.unwatch', 'upload.begin', 'upload.chunk', 'upload.abort', ...BLOB_METHODS, ...LOCAL_CONTENT_METHODS, ...FILES_WATCH_METHODS, ...TYNN_WATCH_METHODS, ...CROSS_STATION_METHODS] as const;
+/** `answer.part` (Tynn #1260): one part of an answer to THIS connection that was larger than a frame (core/answer-parts.ts). */
+export const CONTROL_METHODS = ['baton.take', 'baton.release', 'baton.status', 'baton.watch', 'deck.watch', 'summary.watch', 'remote.watch', 'settings.watch', 'registry.watch', 'registry.read', 'frontdoor.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'sites.shared', ...GUEST_MAIL_METHODS, 'agent.watch', 'agent.unwatch', 'answer.part', 'activity.watch', 'activity.unwatch', 'upload.begin', 'upload.chunk', 'upload.abort', ...BLOB_METHODS, ...LOCAL_CONTENT_METHODS, ...FILES_WATCH_METHODS, ...TYNN_WATCH_METHODS, ...CROSS_STATION_METHODS] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 
 /** Moved native pushes have separate local channels; existing remote subscriptions keep their channels. */
@@ -383,6 +393,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'agents.toolOutput': 'read',
     // One image a thread kept, for a sent message's pill (Tynn #642): a read, agent-scoped.
     'agents.attachment': 'read',
+    'agents.olderMessages': 'read',
     'agents.typing': 'write',
     // Tynn #835: the folder is picked IN THE WINDOW (a FileBrowser over the host's own disk); the preview reads a path.
     'workspaces.previewAdd': 'read',
@@ -507,6 +518,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'deviceLink.send': 'local',
     'deviceLink.close': 'local',
     'deviceLink.openBrowser': 'local',
+    'deviceLink.browserSites': 'local',
+    'deviceLink.agentMail': 'local',
     'keychain.adoptLegacy': 'local',
     'approvals.gate': 'local',
     'window.view': 'local',
@@ -559,7 +572,7 @@ export function capabilityOf(method: RemoteMethod): RemoteCapability {
 }
 
 /** Methods whose FIRST argument is an agent id — what a guest's workspace scope is checked against. */
-export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.typing', 'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.diagnose'];
+export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages', 'agents.typing', 'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.diagnose'];
 /** Methods whose FIRST argument is a workspace id. */
 export const WORKSPACE_SCOPED_METHODS: readonly RemoteMethod[] = [...COMPLIANCE_METHODS, 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'workspaces.setMcpServer', 'addAgent', 'activity', 'terminals.open', 'terminals.scratch', 'terminals.attach', 'terminals.list', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.listRepos', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.settings', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.commitsSince', 'workspaces.locateRepo', 'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'files.children', 'files.open', 'files.readMedia', 'files.upload', 'files.openExternal', 'files.reveal'];
 
@@ -595,6 +608,8 @@ export interface PreAuth {
      * the owner's own grant. What a host takes agent mail by (core/cross-station.ts `deliveryAdmission`). Absent otherwise.
      */
     readonly station?: string;
+    /** WHICH PERSON a guest is (Tynn #1268): `guest-<hash>` of the account their grant names. Absent for the owner. */
+    readonly guest?: string;
     /** Only with `kind: 'local'`: which window the door admitted. Absent = not known to be this machine's own (Tynn #578). */
     readonly window?: 'main' | 'remote';
 }
@@ -615,6 +630,8 @@ export interface CallContext {
     readonly label: string;
     /** This machine's own Genie client itself (PreAuth `own`), never a page in its window; absent for everyone else. */
     readonly own?: true;
+    /** The person at the host has set them to watch only (Tynn #732); absent = they have what the link gives. */
+    readonly viewOnly?: true;
 }
 
 /** A call nobody vouched for: no owner, reads only, and a workspace id no workspace has (`null` would be the whole host). */
@@ -628,12 +645,14 @@ export function forwardedCallContext(value: unknown): CallContext {
     if (value === null || typeof value !== 'object') return RESTRICTED_CALL_CONTEXT;
     const v = value as Record<string, unknown>;
     const keys = ['connectionId', 'origin', 'profile', 'isOwner', 'workspaceId', 'readonly', 'label'];
-    if (Object.keys(v).length !== keys.length || !keys.every((k) => k in v)) return RESTRICTED_CALL_CONTEXT;
+    const viewOnly = 'viewOnly' in v;
+    if (Object.keys(v).length !== keys.length + (viewOnly ? 1 : 0) || !keys.every((k) => k in v)) return RESTRICTED_CALL_CONTEXT;
+    if (viewOnly && v.viewOnly !== true) return RESTRICTED_CALL_CONTEXT;
     if (v.origin !== 'remote-window' && v.origin !== 'device' && v.origin !== 'relay') return RESTRICTED_CALL_CONTEXT;
     if (v.profile !== 'mobile' && v.profile !== 'desktop') return RESTRICTED_CALL_CONTEXT;
     if (typeof v.connectionId !== 'string' || typeof v.label !== 'string' || typeof v.isOwner !== 'boolean' || typeof v.readonly !== 'boolean') return RESTRICTED_CALL_CONTEXT;
     if (v.workspaceId !== null && typeof v.workspaceId !== 'string') return RESTRICTED_CALL_CONTEXT;
-    return { connectionId: v.connectionId, origin: v.origin, profile: v.profile, isOwner: v.isOwner, workspaceId: v.workspaceId as string | null, readonly: v.readonly, label: v.label };
+    return { connectionId: v.connectionId, origin: v.origin, profile: v.profile, isOwner: v.isOwner, workspaceId: v.workspaceId as string | null, readonly: v.readonly, label: v.label, ...(viewOnly ? { viewOnly: true as const } : {}) };
 }
 
 /**
@@ -790,6 +809,13 @@ export interface ServerConnection extends ClientTransport {
     readonly remoteAddress: string;
     /** Set by the admitting transport. A local proof accepts only `local`; a relay proof accepts only `relay`. */
     readonly preAuth?: PreAuth;
+    /**
+     * ASK AGAIN whether what admitted this connection still holds (Tynn #1268): null = it does, else why not, and the
+     * connection has ended. Absent = this transport cannot ask, so what needs it is refused.
+     */
+    readonly recheck?: () => Promise<string | null>;
+    /** The most one frame's text may be, when this transport takes less than REMOTE_FRAME_MAX_BYTES (the Tynn relay, sealed). */
+    readonly maxFrameBytes?: number;
 }
 
 /** Where connections come from — fancy-ws on a real socket, or the in-memory pair in tests. */

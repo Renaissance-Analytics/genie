@@ -10,6 +10,7 @@ import type { FlowForm, KnowledgeForm, Problem, ServiceForm, SiteForm, SiteFormD
 import type { DockerView } from '../core/docker-keeper.js';
 import type { ServiceInstance } from '../core/services.js';
 import type { ToolStatus } from '../core/toolchain.js';
+import type { KeptPatch } from '../core/patch-line.js';
 import type { RepairFinding } from '../core/toolchain-repair.js';
 import type { DeckItem } from '../core/deck.js';
 import type { QuestionImage, QuestionImageDraft } from '../core/question-images.js';
@@ -213,7 +214,7 @@ export interface RemoteSection {
     readonly devices: readonly Device[];
     /** "Pair this device?" waiting for Allow on this screen (q_8c07b142); always empty for a remote window. */
     readonly pairRequests?: readonly PairRequest[] | undefined;
-    readonly connections: readonly { id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean }[];
+    readonly connections: readonly { id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean; /** Absent = its link carries no agent mail (Tynn #1268). */ agentMail?: boolean }[];
     /** The `remote_access` switch (Tynn #820): off = nothing listens, whatever Tailscale says. */
     readonly enabled: boolean;
     /** Windows: the firewall rule can be added here (Genie 1's allowFirewall). */
@@ -256,7 +257,9 @@ export interface IntegrationsSection {
     readonly gated: readonly AnnotatedRow[];
     readonly lastSync: { workspaceId: string; results: readonly SyncResult[] } | null;
     /** Genie's own MCP server (§6.9): where it listens, and whether a real server/discover answered at boot (§6.4). */
-    readonly mcp: { url: string | null; verified: { ok: true; versions: readonly string[] } | { ok: false; reason: string } | null; tools?: readonly import('../core/mcp-tool-summaries.js').McpToolRow[] };
+    readonly mcp: { url: string | null; verified: { ok: true; versions: readonly string[] } | { ok: false; reason: string } | null; tools?: readonly import('../core/mcp-tool-summaries.js').McpToolRow[];
+        /** Why it does not serve, so no agent starts (Tynn #1230). Absent from an older host; `null` = it serves, or is only starting. */
+        problem?: import('../core/genie-mcp-wait.js').McpProblem | null };
     /** What the sync last did to each workspace's agent files: current, upgraded, or failed (absent before the first sync). */
     readonly agentFiles?: readonly AgentFilesReport[];
     /** Linux with no keyring: the card (main/linux-keyring.ts), null when the keyring is fine or off Linux. */
@@ -302,6 +305,8 @@ export interface ToolchainRefusal {
     readonly retry?: string;
     /** Tynn #785: refused only because the system is behind; the card offers "Update system, then install". */
     readonly systemUpdate?: SystemUpdateOffer;
+    /** The refused install was this version's Update (Tynn #1237): a retry is too. */
+    readonly replaces?: string;
 }
 
 /** One row's state in a "Check for updates" run (Tynn #714). `failed` carries its reason. */
@@ -333,6 +338,8 @@ export interface ToolchainSection {
     readonly checkRun?: ToolchainCheckRun;
     /** Each refused or failed action, one per row, until that row's next action. Absent when there is none. */
     readonly refusals?: readonly ToolchainRefusal[];
+    /** Why an older patch of a line is still installed beside the newer one, by `<lang>:<version>` (Tynn #1237). */
+    readonly kept?: Readonly<Record<string, KeptPatch>>;
     /** T4: Genie-managed PHP versions (with the sites pinned to each), the PATH PHP, and what can be installed. */
     readonly php?: PhpVersionsView;
     /** Genie's own Node versions, the PATH node, and what can be installed. */
@@ -390,7 +397,7 @@ export interface FeatureData {
     readonly whatsNew?: { version: string; notes: string } | null;
     /** The running version (Tynn #763: the header shows it); absent/`null` = not known yet. */
     readonly version?: string | null;
-    /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message` answer `mail.list`/`mail.read`. Absent/`null` = no Genie Mail here. */
+    /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message`/`pictures` answer `mail.list`/`mail.read`/`mail.pictures`. Absent/`null` = no Genie Mail here. */
     readonly mail?: GenieMailSection | null;
 }
 
@@ -452,9 +459,13 @@ export const EMPTY_FEATURES: FeatureData = {
 
 /** The actions a feature surface can ask the main process for. Each is a request, never a mutation of renderer state. */
 export type FeatureAction =
-    /** THE SIDEBAR INBOX (Tynn #1135): what Genie's hosted Mailpit caught, newest first; one message, as text (Mailpit marks it read). */
+    /** THE SIDEBAR INBOX (Tynn #1135): what Genie's hosted Mailpit caught, newest first; one message (Mailpit marks it read). */
     | { kind: 'mail.list'; limit?: number }
     | { kind: 'mail.read'; id: string }
+    /** The person asked for this mail's remote pictures (Tynn #1247): the addresses it names; answered in `mail.pictures`. */
+    | { kind: 'mail.pictures'; id: string; urls: readonly string[] }
+    /** The Inbox's own button (Tynn #1242): start a Genie Mail the person stopped, or try its set-up again. */
+    | { kind: 'mail.setUp' }
     /** The GitHub panel's Refresh: Tynn reads this workspace's repos now. */
     | { kind: 'issueWatch.refresh'; workspaceId: string }
     /** STORAGE (Tynn #697): measure a workspace; move one item to its .trash; put one back; empty .trash with the person's approval. Ids only, never paths. */
@@ -568,8 +579,8 @@ export type FeatureAction =
     | { kind: 'services.logs'; serviceId: string; tail?: number }
     | { kind: 'services.hideLogs' }
     | { kind: 'toolchain.check'; force?: boolean }
-    /** Tynn #714: re-check every installed tool one at a time (installs nothing); and stop it after the tool in flight. */
-    | { kind: 'toolchain.checkUpdates' }
+    /** Tynn #714: re-check every installed tool one at a time (installs nothing), or only `tool` (Tynn #1241, a row's Check now); and stop it after the tool in flight. */
+    | { kind: 'toolchain.checkUpdates'; tool?: string }
     | { kind: 'toolchain.stopCheck' }
     /**
      * `confirmed`: the person read the warning (Docker's restart, what runs on the old PHP) and chose to go ahead. A
@@ -588,32 +599,32 @@ export type FeatureAction =
     /** A Broken agent CLI's one action (Tynn #698): Genie repairs it with the vendor's installer, step by step. */
     | { kind: 'toolchain.repairCli'; tool: string }
     | { kind: 'toolchain.repair' }
-    /** Install one managed PHP version (windows.php.net, checksum-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installPhp'; version: string; consent: boolean }
+    /** Install one managed PHP version (windows.php.net, checksum-verified). `consent` is the person's click. Here and for every language: `replaces` = the click was that version's Update, and it goes once the new one serves (Tynn #1237). */
+    | { kind: 'toolchain.installPhp'; version: string; consent: boolean; replaces?: string }
     /** Tynn #1066: install the Visual C++ runtime PHP `version`'s build needs (asks for administrator), then that PHP. */
-    | { kind: 'toolchain.installVcRuntime'; version: string }
+    | { kind: 'toolchain.installVcRuntime'; version: string; replaces?: string }
     /** Remove a managed PHP version — refused while a site is pinned to it. */
     | { kind: 'toolchain.removePhp'; version: string }
     /** Install one Genie-managed Node version (nodejs.org, checksum-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installNode'; version: string; consent: boolean }
+    | { kind: 'toolchain.installNode'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeNode'; version: string }
     /** Install one Genie-managed Go version (go.dev, checksum-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installGo'; version: string; consent: boolean }
+    | { kind: 'toolchain.installGo'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeGo'; version: string }
     /** Install one Genie-managed Python version (python.org, checksum-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installPython'; version: string; consent: boolean }
+    | { kind: 'toolchain.installPython'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removePython'; version: string }
     /** Install one Genie-managed .NET SDK (Microsoft, sha512-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installDotnet'; version: string; consent: boolean }
+    | { kind: 'toolchain.installDotnet'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeDotnet'; version: string }
     /** Install one Genie-managed Rust version (rustup as the downloader). `consent` is the person's click. */
-    | { kind: 'toolchain.installRust'; version: string; consent: boolean }
+    | { kind: 'toolchain.installRust'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeRust'; version: string }
     /** Install one Genie-managed Ruby version (built from ruby-lang.org's source). `consent` is the person's click. */
-    | { kind: 'toolchain.installRuby'; version: string; consent: boolean }
+    | { kind: 'toolchain.installRuby'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeRuby'; version: string }
     /** Install one Genie-managed JDK (Temurin, sha256-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installJava'; version: string; consent: boolean }
+    | { kind: 'toolchain.installJava'; version: string; consent: boolean; replaces?: string }
     /** Install (or update to) a Playwright version's browsers into Genie's one folder; `version` null = the newest. `consent` is the person's click. */
     | { kind: 'toolchain.installPlaywright'; version: string | null; browsers?: readonly string[]; consent: boolean }
     | { kind: 'toolchain.removeJava'; version: string }
@@ -671,6 +682,8 @@ export type FeatureAction =
     | { kind: 'remote.lock' }
     /** Watch only, or full control, for one connected person (Tynn #732): from this machine's own window only. */
     | { kind: 'remote.setMode'; label: string; mode: DriveMode }
+    /** Take or refuse mail from the agents of the person behind that connection (Tynn #1268): from this machine's own window only. */
+    | { kind: 'remote.setAgentMail'; id: string; on: boolean }
     | { kind: 'remote.unlock' }
     /** Stop and start the listener (Genie 1's restart). */
     | { kind: 'remote.restart' }
@@ -699,6 +712,8 @@ export type FeatureAction =
     | { kind: 'integrations.githubRefresh' }
     | { kind: 'integrations.githubOpen'; target: { page: 'install' } | { page: 'device' } | { page: 'authorizations' } | { page: 'installation'; installationId: number } }
     | { kind: 'integrations.githubSignOut' }
+    /** Try again now to serve Genie's own MCP (Tynn #1230): the one button where it could not. */
+    | { kind: 'integrations.mcpRetry' }
     | { kind: 'workspace.syncAgentFiles'; workspaceId: string; workspacePath: string }
     /** The person's yes to what a workspace would run. */
     | { kind: 'workspace.trust'; workspaceId: string; workspacePath: string }

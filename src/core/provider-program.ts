@@ -138,19 +138,19 @@ function installed(provider: string, ports: ProviderProgramPorts, programs = fal
     const winget = [...(local ? [`${local}\\Microsoft\\WinGet`] : []), ...(shared ? [`${shared}\\WinGet`] : [])];
     const unpacked = WINGET_PACKAGES[provider];
     const candidates = [
-        ...winget.map((root) => `${root}\\Links\\${provider}.exe`),
-        ...(unpacked ? winget.map((root) => `${root}\\Packages\\${unpacked}\\${provider}.exe`) : []),
-        ...(roaming ? inPackage(`${roaming}\\npm\\node_modules`) : []),
         ...(scoop ? [`${scoop}\\apps\\${provider}\\current\\${provider}.exe`, `${scoop}\\apps\\${provider}-code\\current\\${provider}.exe`] : []),
         ...(known && local ? inPackage(`${local}\\Volta\\tools\\image\\packages\\${known.name}\\node_modules`, `${local}\\Volta\\tools\\image\\packages`) : []),
         ...(pnpm ? inPackage(`${pnpm}\\global\\5\\node_modules`) : []),
+        ...winget.map((root) => `${root}\\Links\\${provider}.exe`),
+        ...(unpacked ? winget.map((root) => `${root}\\Packages\\${unpacked}\\${provider}.exe`) : []),
+        ...(roaming ? inPackage(`${roaming}\\npm\\node_modules`) : []),
     ];
     return candidates.find((path) => (!programs || PROGRAM.test(path)) && ports.isFile(path)) ?? null;
 }
 
 /**
- * What to run for a provider: the person's choice, then Genie's copy (provider-copies.ts), then what PATH has, then where
- * the common installers put it: this process's PATH is the one it was started with, and an install changes the next one's.
+ * What to run for a provider: the person's choice, then Genie's copy (provider-copies.ts), then what PATH has, then the
+ * person's own copy in the vendor's place, then where npm and WinGet put it. The check and an agent's start both ask this.
  * `default`: leave it to the driver (not Windows, an .exe or npm shim comes first on PATH, or
  * nothing is there, which the driver says in its own words). `wrapper`: a batch file Genie found nothing behind.
  */
@@ -160,8 +160,10 @@ export function resolveProviderProgram(provider: string, ports: ProviderProgramP
     const chosen = win ? ports.chosen(provider) : null;
     if (chosen !== null && WHOLE.test(chosen) && PROGRAM.test(chosen) && ports.isFile(chosen)) return { kind: 'found', path: chosen, using: mine?.file.toLowerCase() === chosen.toLowerCase() ? 'genie' : 'chosen' };
     if (mine?.ours) return { kind: 'found', path: mine.file, using: 'genie' };
-    if (!win) return { kind: 'default' };
     const first = firstOnPath(provider, ports);
+    // The person's own in the vendor's place, and none on PATH: that one, by its whole path, as the driver would not find it.
+    if (mine !== null && first === null) return { kind: 'found', path: mine.file, using: 'path' };
+    if (!win) return { kind: 'default' };
     if (first === null) {
         const off = installed(provider, ports, true);
         return off === null ? { kind: 'default' } : { kind: 'found', path: off, using: 'path' };

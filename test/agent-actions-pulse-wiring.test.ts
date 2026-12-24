@@ -51,7 +51,7 @@ describe('main: one door to the window’s view, and it asks who', () => {
         expect(host).toMatch(/open: \(url\) => browserService\.call\('open', \[url, 'background'\], 'genie-host'\),/);
         // ...and the browser window keeps the person's tab in front (genie-browser-window.ts `showSite(…, activation)`).
         const browser = strip(readFileSync(new URL('../src/main/genie-browser-electron.ts', import.meta.url), 'utf8'));
-        expect(browser).toMatch(/return entry!\.browser\.showSite\(target, activation\);/);
+        expect(browser).toMatch(/return entry!\.browser\.showSite\(target, activation, remote\?\.key \?\? THIS_COMPUTER\);/);
     });
 
     it('every user-gesture view request sits beside the gesture that revealed the window (tray, menu) — the positive control', () => {
@@ -70,10 +70,10 @@ describe('preload and the window', () => {
 
     it('App: a pulse is kept, never navigated to; the person’s arrival clears it and shows what was opened', () => {
         expect(app).toMatch(/resolvedBridge\?\.onWorkspacePulse\?\.\(\(p\) => setPulses\(\(s\) => pulse\(s, p\)\)\)/);
-        // The arrival is read from the ROUTE, so every way the person moves counts: a click, a key, the palette, Back.
-        expect(app).toMatch(/useEffect\(\(\) => \{ arriveAt\(route\); \}, \[route\]\);/);
+        // Every change of the ROUTE is one, so every way the person moves counts: a click, a key, the palette, Back.
+        expect(app).toMatch(/useEffect\(\(\) => \{ arriveNow\(\); \}, \[route\]\);/);
         // Clicking the row of the workspace already on screen is an arrival too (the hash does not change).
-        expect(app).toMatch(/const navigate = \(next: string\): void => \{ if \(next === route\) \{ arriveAt\(next\); return; \}/);
+        expect(app).toMatch(/const navigate = \(next: string\): void => \{[^]*?if \(next === route\) arriveNow\(\);\s*\};/);
         expect(app).toMatch(/pulsingWorkspaces=\{pulsingIds\(pulses\)\}/);
     });
 

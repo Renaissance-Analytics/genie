@@ -139,6 +139,7 @@ export async function groupThreeFixture() {
             issueWatchSetRepo: async (...args) => { issueCalls.push(['setRepo', ...args]); },
             firewall: { ...firewall, allow: () => onWindows(() => ensureFirewallRule(7421, elevate(false))),
                 remove: () => onWindows(() => removeFirewallRule(elevate(true))) }, tailscale,
+            genieMcp: { retry: () => { accountCalls.push(['mcp.retry']); } },
             tynnWorkstation: () => ({ registered: true, host: 'https://tynn.example.com', workstationId: 'fixture-workstation' }),
             appVersion: () => '2.0.0-beta.63', whatsNew: () => ({ version: '2.0.0-beta.63', notes: 'fixture release notes' }),
         }, onChange,

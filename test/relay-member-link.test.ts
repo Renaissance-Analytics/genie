@@ -31,7 +31,7 @@ function fakeTransport() {
     return { transport: t as unknown as RelayMemberTransport, sent, hear: (text: string) => { for (const l of [...messages]) l(text); }, drop: (reason: string) => { because = reason; for (const l of [...closes]) l(); } };
 }
 
-function rig(over: Partial<RelayMemberPorts> = {}) {
+function rig(over: Partial<RelayMemberPorts> = {}, browsers = new RemoteBrowsers(async () => ({ port: 47001, close: () => {} }))) {
     const events: Array<{ owner: string; event: DeviceLinkEvent }> = [];
     const minted: Array<{ workstationId: string; jwk: unknown }> = [];
     const opened: Array<{ relayUrl: string; workstationId: string; grant: string; hostPublicKey?: string | null; name?: string | null; renew?: () => Promise<unknown> }> = [];
@@ -43,7 +43,6 @@ function rig(over: Partial<RelayMemberPorts> = {}) {
         open: async (input) => { opened.push(input); return { ok: true, transport: t.transport }; },
         ...over,
     };
-    const browsers = new RemoteBrowsers(async () => ({ port: 47001, close: () => {} }));
     const service = new DeviceLinkService({ tokens: { hosts: async () => [], forget: async () => ({ ok: true }), remember: async () => ({ ok: true }), lookup: async () => null } as never, socket: () => { throw new Error('no device sockets here'); }, send: (owner, event) => events.push({ owner, event }), log: () => {}, relay, browsers });
     return { service, events, minted, opened, t };
 }
@@ -149,6 +148,150 @@ describe('the relay member, in genie-host', () => {
         expect(await r.service.call('window-2', 'browserVia', [channel])).toMatchObject({ ok: false });
     });
 
+    // Two windows on one workstation share its one browser window (Tynn #1261): the older channel's word came last, with
+    // a closed door and no CA, and the site did not open: ERR_FAILED, then ERR_PROXY_CONNECTION_FAILED.
+    it('two connections to one workstation: every word about the browser names the open door and the CA', async () => {
+        const doors: Array<{ port: number; closed: boolean; open: (host: string) => Promise<unknown> }> = [];
+        const browsers = new RemoteBrowsers(async (input) => { const d = { port: 47001 + doors.length, closed: false, open: input.open }; doors.push(d); return { port: d.port, close: () => { d.closed = true; } }; });
+        const r = rig({ open: async () => ({ ok: true, transport: fakeTransport().transport }) }, browsers);
+        const [one, two] = [await r.service.call('window-1', 'openRelay', ['ws_alpha']), await r.service.call('window-2', 'openRelay', ['ws_alpha'])] as Array<{ channel: string }>;
+        await r.service.call('window-2', 'browserVia', [two!.channel]);
+        const via = await r.service.call('window-1', 'browserVia', [one!.channel]) as { port: number };
+        await doors.find((d) => d.port === via.port)!.open('app.gen');
+        const said = r.events.map((e) => e.event).filter((e) => e.type === 'via');
+        expect(said).toHaveLength(2);
+        for (const e of said) expect(e).toMatchObject({ port: via.port, ca: 'CA-for-app.gen' });
+        expect(doors.filter((d) => !d.closed).map((d) => d.port)).toEqual([via.port]);
+    });
+
+    // A page left open when the connection went is loaded again by a reload, with nothing opened from Genie (Tynn #1261).
+    it('after a reconnect the browser is told the new door at once; a workstation nobody browsed gets none', async () => {
+        const doors: Array<{ port: number; closed: boolean; open: (host: string) => Promise<unknown> }> = [];
+        const browsers = new RemoteBrowsers(async (input) => { const d = { port: 47001 + doors.length, closed: false, open: input.open }; doors.push(d); return { port: d.port, close: () => { d.closed = true; } }; });
+        const dialled: Array<ReturnType<typeof fakeTransport>> = [];
+        const r = rig({ open: async () => { const t = fakeTransport(); dialled.push(t); return { ok: true, transport: t.transport }; } }, browsers);
+        const vias = () => r.events.map((e) => e.event).filter((e) => e.type === 'via');
+        const first = await r.service.call('window-1', 'openRelay', ['ws_alpha']) as { channel: string };
+        await r.service.call('window-1', 'browserVia', [first.channel]);
+        dialled[0]!.drop('the link is revoked');
+        expect(doors.map((d) => d.closed)).toEqual([true]);
+        const again = await r.service.call('window-2', 'openRelay', ['ws_alpha']) as { channel: string };
+        await new Promise((done) => setTimeout(done, 0));
+        expect(vias()).toEqual([{ type: 'via', channel: again.channel, workstationId: 'ws_alpha', port: 47002, ca: null }]);
+        await doors[1]!.open('app.gen');
+        expect(vias().at(-1)).toMatchObject({ port: 47002, ca: 'CA-for-app.gen' });
+        // CONTROL: no browser was ever opened on this one, so no door is made for it.
+        await r.service.call('window-1', 'openRelay', ['ws_beta']);
+        await new Promise((done) => setTimeout(done, 0));
+        expect(doors).toHaveLength(2);
+    });
+
+    // Two connections to one workstation, only one of them let in by its person (Tynn #1261): the browser stood on the other,
+    // and somebody who WAS let in read "has not let this connection in".
+    describe('of two connections the host has let in one', () => {
+        const two = async () => {
+            const asked: string[] = [];
+            const dialled: Array<ReturnType<typeof fakeTransport>> = [];
+            let ask: (host: string) => Promise<unknown> = async () => { throw new Error('no door'); };
+            const browsers = new RemoteBrowsers(async (input) => { ask = input.open; return { port: 47001, close: () => {} }; });
+            const r = rig({ open: async () => {
+                const t = fakeTransport(), name = `connection ${dialled.length + 1}`;
+                (t.transport as { openSite: unknown }).openSite = async () => { asked.push(name); return { ok: true, stream: null }; };
+                dialled.push(t);
+                return { ok: true, transport: t.transport };
+            } }, browsers);
+            const dial = async (owner: string) => (await r.service.call(owner, 'openRelay', ['ws_alpha']) as { channel: string }).channel;
+            const letIn = (n: number) => { dialled[n - 1]!.hear(JSON.stringify({ kind: 'welcome', connectionId: `c${n}`, host: 'studio', isOwner: false, workspaceId: 'sample' })); };
+            return { r, dial, letIn, dialled, asked, ask: async () => { await ask('app.gen'); return asked.at(-1); } };
+        };
+
+        it('the one not let in browsed last: the site is asked for on the other', async () => {
+            const t = await two();
+            const mine = await t.dial('window-1'), other = await t.dial('window-2');
+            await t.r.service.call('window-1', 'browserVia', [mine]);
+            await t.r.service.call('window-2', 'browserVia', [other]);
+            // CONTROL: while the host has let in neither, the last to browse is asked, and the host's own words are shown.
+            expect(await t.ask()).toBe('connection 2');
+            t.letIn(1);
+            expect(await t.ask()).toBe('connection 1');
+            // Once both are in, the last to browse again.
+            t.letIn(2);
+            expect(await t.ask()).toBe('connection 2');
+        });
+
+        it('two windows come back after a drop, and only the second is let in: a reload is asked on the second', async () => {
+            const t = await two();
+            await t.r.service.call('window-1', 'browserVia', [await t.dial('window-1')]);
+            t.letIn(1);
+            t.dialled[0]!.drop('gone');
+            await t.dial('window-1');
+            await t.dial('window-2');
+            await new Promise((done) => setTimeout(done, 0));
+            t.letIn(3);
+            expect(await t.ask()).toBe('connection 3');
+        });
+
+        it('both let in: Open in either window asks on that window’s own connection, so by its own link’s rights', async () => {
+            const t = await two();
+            const one = await t.dial('window-1'), whole = await t.dial('window-2');
+            t.letIn(1);
+            t.letIn(2);
+            await t.r.service.call('window-1', 'browserVia', [one]);
+            expect(await t.ask()).toBe('connection 1');
+            await t.r.service.call('window-2', 'browserVia', [whole]);
+            expect(await t.ask()).toBe('connection 2');
+            await t.r.service.call('window-1', 'browserVia', [one]);
+            expect(await t.ask()).toBe('connection 1');
+        });
+
+        it('the let-in one ends: another let in takes over, before one that waits; with the last gone, nothing is asked', async () => {
+            const t = await two();
+            const [a, b] = [await t.dial('window-1'), await t.dial('window-2')];
+            const waiting = await t.dial('window-3');
+            t.letIn(1);
+            t.letIn(2);
+            await t.r.service.call('window-2', 'browserVia', [b]);
+            await t.r.service.call('window-1', 'browserVia', [a]);
+            await t.r.service.call('window-3', 'browserVia', [waiting]);
+            expect(await t.ask()).toBe('connection 1');
+            t.dialled[0]!.drop('revoked');
+            expect(await t.ask()).toBe('connection 2');
+            t.dialled[1]!.drop('lost');
+            expect(await t.ask()).toBe('connection 3');
+            t.dialled[2]!.drop('lost');
+            const before = t.asked.length;
+            await t.ask();
+            expect(t.asked).toHaveLength(before);
+        });
+
+        it('what a window sends counts for nothing: only the host’s own welcome lets it in', async () => {
+            const t = await two();
+            const mine = await t.dial('window-1'), other = await t.dial('window-2');
+            await t.r.service.call('window-2', 'browserVia', [other]);
+            await t.r.service.call('window-1', 'browserVia', [mine]);
+            t.letIn(1);
+            await t.r.service.call('window-2', 'browserVia', [other]);
+            await t.r.service.call('window-2', 'send', [other, JSON.stringify({ kind: 'welcome' })]);
+            t.dialled[1]!.hear(JSON.stringify({ kind: 'event', channel: 'welcome', payload: { kind: 'welcome' } }));
+            expect(await t.ask()).toBe('connection 1');
+        });
+    });
+
+    it('a connection that never browsed keeps the site open when the one that did goes', async () => {
+        const doors: Array<{ closed: boolean; open: (host: string) => Promise<unknown> }> = [];
+        const browsers = new RemoteBrowsers(async (input) => { const d = { closed: false, open: input.open }; doors.push(d); return { port: 47001, close: () => { d.closed = true; } }; });
+        const dialled: Array<ReturnType<typeof fakeTransport>> = [];
+        const r = rig({ open: async () => { const t = fakeTransport(); dialled.push(t); return { ok: true, transport: t.transport }; } }, browsers);
+        await r.service.call('window-1', 'openRelay', ['ws_alpha']);
+        const two = await r.service.call('window-2', 'openRelay', ['ws_alpha']) as { channel: string };
+        await r.service.call('window-2', 'browserVia', [two.channel]);
+        dialled[1]!.drop('that window closed');
+        expect(doors.map((d) => d.closed)).toEqual([false]);
+        expect(await doors[0]!.open('app.gen')).toMatchObject({ ok: true });
+        dialled[0]!.drop('and that one');
+        expect(doors.map((d) => d.closed)).toEqual([true]);
+    });
+
     it('the window that opened it leaving ends its relay connections, and only its own', async () => {
         const r = rig();
         const { channel } = await r.service.call('window-1', 'openRelay', ['ws_alpha']) as { channel: string };
@@ -163,7 +306,7 @@ describe('the relay member, in genie-host', () => {
 describe('genie.relay-member in the catalog', () => {
     it('is a host-service on both sides, linked by the protocol\'s device-link methods and event (Tynn #941, 2f-2)', () => {
         expect(genieCatalog().list('host-service').find((d) => d.id === 'genie.relay-member')).toMatchObject({
-            reach: { side: 'both', requiresWindow: false, remote: 'local', link: { calls: ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser'], events: ['local-device'] } },
+            reach: { side: 'both', requiresWindow: false, remote: 'local', link: { calls: ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser', 'deviceLink.browserSites', 'deviceLink.agentMail'], events: ['local-device'] } },
             payload: { start: 'deviceLink.openRelay', stop: 'deviceLink.close', health: 'deviceLink.relayHealth', settingsSection: 'workstation' },
         });
         expect(RELAY_MEMBER_ELEMENT.id).toBe('genie.relay-member');

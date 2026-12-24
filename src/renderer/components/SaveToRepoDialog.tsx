@@ -2,6 +2,7 @@ import { Button, Modal } from '@particle-academy/react-fancy';
 import { useEffect, useMemo, useState } from 'react';
 import { saveDialogView, type SaveDialogView } from '../../core/save-dialog-view.js';
 import type { SaveChoices, SavePreview, SavePreviewReply, SaveReply } from '../../core/workspace-save.js';
+import { LookOff, OnlyLookLine } from '../only-look.js';
 
 /**
  * SAVE TO REPO (Tynn #756 UI; the owner, 2026-11-16: a "Save to repo" button with a diff that is upstream-aware). Each file's
@@ -88,9 +89,10 @@ export function SaveToRepoView({ workspaceName, view, onChoose, onSave, onClose 
             {view.note ? <p data-save-note="" className={muted}>{view.note}</p> : null}
             {view.error ? <p data-save-error="" role="alert" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{view.error}</p> : null}
             {view.done ? <p data-save-done="" role="status" className="rounded-md border border-[var(--success)]/50 bg-[var(--success)]/10 px-2.5 py-1.5 text-xs">{view.done}</p> : null}
+            <OnlyLookLine />
             <div className="flex justify-end gap-2">
                 <Button size="xs" type="button" data-action="save-to-repo-close" onClick={onClose}>{view.done ? 'Close' : 'Cancel'}</Button>
-                <Button size="xs" type="button" data-action="save-to-repo-confirm" disabled={!view.canSave} onClick={onSave}>{view.saveLabel}</Button>
+                <LookOff><Button size="xs" type="button" data-action="save-to-repo-confirm" disabled={!view.canSave} onClick={onSave}>{view.saveLabel}</Button></LookOff>
             </div>
         </div>
     );

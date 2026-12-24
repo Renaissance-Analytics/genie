@@ -1,3 +1,4 @@
+import { AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { Button, Icon, Input, Tabs } from '@particle-academy/react-fancy';
 import type { QuestionImageDraft } from '../../core/question-images.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
@@ -12,6 +13,7 @@ import { comingStatus, statusOf, summaryChips } from '../../core/dashboard-view.
 import type { TreeNode } from '../../core/files-panel.js';
 import { limitTitle, limitWords } from '../../core/limit-words.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
+import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import type { DeckItem } from '../../core/deck.js';
 import { chatAgentsKey, chatFollowKey, chatThreadFrom } from '../../core/chat-view.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
@@ -25,13 +27,22 @@ import { timeLeftWords } from '../../core/pair-confirm.js';
 import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
-import { ChatMessages, ComposerSendError } from './ChatFlyout.js';
+import { ChatEarlier, ChatMessages, ComposerSendError } from './ChatFlyout.js';
+import { messagesInView, movedBy, type Place } from '../reader-place.js';
+import type { PhoneOlder } from '../older-chat.js';
 import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
+import { KeptAway, LookOff, OnlyLookLine } from '../only-look.js';
+import { signInThere } from '../start-fix.js';
+import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import type { StartFix } from '../../core/claude-start-failure.js';
+import { questionRead } from '../../core/question-drafts.js';
+import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { Stream } from './Stream.js';
 import { personLine } from '../../core/person-text.js';
+import { readsOnPage } from '../../core/council-deck.js';
 import { councilRoute, isCouncilRoute } from '../../core/council-page.js';
 import { CouncilsSurface } from './CouncilsPage.js';
 import { headroomOf } from '../../core/headroom.js';
@@ -71,9 +82,13 @@ export interface MobileShellProps {
     /** `null` until the first snapshot arrived. */
     items: readonly DeckItem[] | null;
     answering: string | null;
+    /** The last approval the host would not take (Tynn #1255): its card says why, and holds the note again. */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     /** A question with options, multi-select or free text, answered on the phone: the desktop's own form and call. */
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    /** What was written in a question no longer asked, to its agent as a message (Tynn #1250). */
+    onTell?: ((item: DeckItem, text: string) => void) | undefined;
     onDisconnect: () => void;
     /** The agents (dashboard); absent when the app does not offer it. */
     agents?: MobileAgentsSection | undefined;
@@ -136,7 +151,7 @@ function Reconnecting() {
     );
 }
 
-export function MobileShell({ host, locked, refusal, items: reportedItems, answering, onAnswer, onAnswerForm, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
+export function MobileShell({ host, locked, refusal, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
     const hibernated = new Set((registeredWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const workspaces = registeredWorkspaces?.filter((workspace) => !hibernated.has(workspace.id)) ?? registeredWorkspaces;
     const selectedWorkspace = requestedWorkspace !== null && hibernated.has(requestedWorkspace) ? null : requestedWorkspace;
@@ -158,6 +173,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
             {locked ? (
                 <p data-locked className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--warning)]">{host} is locked: every change from here is refused until it is unlocked there. Reading still works.</p>
             ) : null}
+            {locked ? null : <OnlyLookLine className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />}
             {refusal ? (
                 <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{refusal}</p>
             ) : null}
@@ -199,7 +215,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
                     <ul data-mobile-items={shownItems.length} className="flex flex-col gap-3">
                         {shownItems.map((item) => (
                             <li key={item.id} data-mobile-item={item.id} className="rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
-                                <NeedsYou item={item} onOpenCouncils={onOpenCouncils} host={host} answering={answering} onAnswer={onAnswer} onAnswerForm={onAnswerForm} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
+                                <NeedsYou item={item} onOpenCouncils={onOpenCouncils} host={host} answering={answering} refused={refusedAnswer} onAnswer={onAnswer} onAnswerForm={onAnswerForm} onTell={onTell} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
                             </li>
                         ))}
                     </ul>
@@ -211,9 +227,11 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 }
 
 /** One thing waiting on you: an inline question as the Deck's own card; a form or a forwarded one names where to answer. */
-function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerForm, label, workspace }: { item: DeckItem; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
+function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, onAnswerForm, onTell, label, workspace }: { item: DeckItem; refused?: RefusedAnswer | null | undefined; onTell?: ((item: DeckItem, text: string) => void) | undefined; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
     // A form the phone can draw (it carries its questions) is answered here, with the desktop's own form (Tynn #652).
-    const questions = item.answer.kind === 'form' && onAnswerForm ? item.answer.questions ?? null : null;
+    const draft = useKeptAnswer(item.id);
+    const read = questionRead(item, draft);
+    const questions = read.answer.kind === 'form' && onAnswerForm ? read.answer.questions ?? null : null;
     return (
         <>
             <div className="flex items-center gap-2 text-xs text-[var(--fg-3)]">
@@ -223,15 +241,17 @@ function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerFor
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard noNote={item.noNote} noteHint={item.noteHint} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
-                <p className="mt-1 text-[13px]">{personLine(item.title)}</p>
+                <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
             )}
-            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>Open</Button> : null}
+            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>{readsOnPage(item) ? 'Read it' : 'Open'}</Button> : null}
             {questions ? (
-                <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
-                    <QuestionForm key={`${item.id}:${item.revision ?? 0}`} item={item} answering={answering} onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))} showHeaders={questions.length > 1} />
-                </div>
+                <KeptAway><div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
+                    {/* The Deck's rules (Tynn #1250): an update never takes the form, a question that left keeps what was written. */}
+                    <QuestionForm key={item.id} item={item} answering={answering} onSubmit={(selections, notes, images, older) => (images ? onAnswerForm?.(older ?? item, selections, notes, images) : onAnswerForm?.(older ?? item, selections, notes))} showHeaders={questions.length > 1}
+                        {...(draft ? { initial: draft } : {})} onDraft={(d) => keepAnswer(item.id, d)} onLetGo={() => letAnswerGo(item.id)} onTell={onTell && item.agentId !== null ? (text) => onTell(item, text) : undefined} />
+                </div></KeptAway>
             ) : item.answer.kind === 'form' ? (
                 <p data-mobile-elsewhere={host} className="mt-2 flex items-center gap-1.5 text-xs text-[var(--fg-3)]">
                     <Icon name="list-checks" size="xs" />
@@ -350,10 +370,18 @@ export interface MobileAgentProps {
     /** The message, and the photos/files attached to it (the chat's own attach path on the host). What became of it: one that failed stays in the box; nothing returned = sent. */
     onSend: (text: string, files: File[]) => void | Promise<ChatSendOutcome>;
     onStart: () => void;
+    /** Claude Code did not start (Tynn #1220): the one button of its card. */
+    onFixStart?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined;
+    /** The machine Genie runs on, by name: where a signed-out Claude Code is signed in again (Tynn #1220). */
+    hostName?: string | undefined;
+    /** This phone only reads: the reason is shown, with nothing to press. */
+    readOnly?: boolean | undefined;
     /** Resume now (Tynn #794): open this agent's provider login at once, while its rate limit holds it. */
     onResumeLimit: () => void;
     /** What this agent waits on you for — answerable here. */
     needs?: readonly DeckItem[] | undefined;
+    /** The last answer the host would not take (Tynn #1255): its card is back, and says why. */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     answering?: string | null | undefined;
     onAnswer?: ((item: DeckItem, optionId: string, note?: string) => void) | undefined;
     /** Why the last send did not land, in words (the message and its files are kept to send again). */
@@ -361,6 +389,8 @@ export interface MobileAgentProps {
     reconnecting?: boolean | undefined;
     /** A question form answered here (the desktop's QuestionForm and call). */
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    /** What was written in a question no longer asked, to its agent as a message (Tynn #1250). */
+    onTell?: ((item: DeckItem, text: string) => void) | undefined;
     /** The agent list, the first panel. */
     agents?: MobileAgentsSection | undefined;
     workspaces?: readonly Workspace[] | null | undefined;
@@ -370,6 +400,10 @@ export interface MobileAgentProps {
     loadToolOutput?: ((toolCallId: string) => Promise<ToolOutputReply>) | undefined;
     /** Read one image a sent message kept, from the host (Tynn #642): the chat panel's pills, as on the desktop. */
     loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
+    /** The messages from before the rows the phone is sent (Tynn #1254). Absent = those rows are all the chat has. */
+    older?: PhoneOlder | undefined;
+    /** Why the chat could not be read, with its Retry (Tynn #1260). */
+    readProblem?: AgentReadProblem | undefined;
 }
 
 /** A picked photo or file before it is sent: a chip, removable. */
@@ -432,7 +466,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, hostName, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -443,27 +477,33 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (draft !== '') onDraftTaken?.(); }, []);
     const [heldSend, setHeldSend] = useState<{ reason: string; down: boolean; started: boolean } | null>(null);
-    const up = detail !== null && detail.session !== null;
+    const up = detail?.session?.running === true;
     useEffect(() => { setHeldSend((h) => (h === null || h.started || h.down !== up ? h : up ? { ...h, started: true } : { ...h, down: true })); }, [up, heldSend]);
     const [panel, setPanel] = useState<MobilePanel>(initialPanel);
     const [selectedRow, setSelectedRow] = useState<string | null>(null);
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
     const chatScroll = useRef<HTMLElement | null>(null);
     const following = useRef(true);
+    const place = useRef<Place>([]);
     const agentRows = agents?.rows ?? null;
     // Keyed on what the thread reads of the agents (ids, names, fidelity), not on the snapshot's array, which is new
     // whenever any agent's status changes (genie#1340) — as the desktop chat keys it.
     const agentsKey = chatAgentsKey(agentRows ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const thread = useMemo(() => (detail ? chatThreadFrom(detail, detail.agent.id, agentRows ?? [], Date.now) : null), [detail, agentsKey]);
+    const thread = useMemo(() => (detail ? chatThreadFrom(detail, detail.agent.id, agentRows ?? [], Date.now, undefined, null, older?.pages) : null), [detail, agentsKey, older?.pages]);
     // A plan's limit reading in the ledger: its costs read as API prices, in the plan (Tynn #747).
     const detailOnPlan = useMemo(() => (detail ? headroomOf(detail.rows) !== null : false), [detail]);
     const followKey = chatFollowKey(thread?.agentId ?? null, thread?.messages ?? []);
     // Following the end of the chat, as the desktop's does: new words come into view unless you scrolled up to read.
     useLayoutEffect(() => {
         const el = chatScroll.current;
-        if (el && following.current) el.scrollTop = el.scrollHeight;
-    }, [followKey, panel]);
+        if (!el) return;
+        if (following.current) { el.scrollTop = el.scrollHeight; return; }
+        // OLDER MESSAGES ABOVE (Tynn #1254): the one being read stays where it is, as on the desktop (reader-place.ts).
+        const moved = movedBy(el, place.current);
+        if (Math.abs(moved) >= 1) el.scrollTop += moved;
+        place.current = messagesInView(el);
+    }, [followKey, panel, thread?.messages[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
     if (!detail) {
         return (
             <div data-mobile-agent-view="loading" className={SCREEN} aria-busy>
@@ -474,10 +514,20 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             </div>
         );
     }
-    const running = detail.session !== null;
+    // A session that has ended is still here, with what it ended on: only one that runs is running (Tynn #1220).
+    const running = up;
     // The list's own word for it (Tynn #1164); the row can lag a session that runs.
     const coming = comingSaid && detail.session?.running !== true ? comingStatus(comingSaid).cell : null;
+    // Its last turn failed, or it never got through its start: the list's word, never the green one.
+    const broken = !coming && detail.session?.turnState === 'failed';
+    /** Claude Code did not start: the desktop chat's own card, above the composer where it is always in view. */
+    const start = coming ? null : detail.session?.failure?.start ?? null;
     const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming?.tone === 'muted' && !detail.refusal ? coming.detail : null;
+    // SIGNED OUT is put right on the machine Genie runs on, whose browser opens the sign-in page: said by its name, never a
+    // button here that could only refuse. Genie brings the agent back once it is signed in.
+    const signInOn = start?.cause === 'signed-out' ? hostName : undefined;
+    // One way to start it: the card's own, and none on a phone that only reads.
+    const startHere = !running && !readOnly && !(panel === 'chat' && start && (onFixStart || signInOn));
     // Held by its provider's limit (Tynn #794): the same words as every surface, and Resume now.
     const held = limitWords(detail.session?.limit);
     const step = (s: -1 | 0 | 1) => { if (s !== 0) setPanel((p) => panelAfter(p, s)); };
@@ -529,7 +579,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                 <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} pr-2 text-sm text-[var(--fg-3)]`}>← back</Button>
                 <span className="truncate text-sm font-semibold">{detail.agent.name}</span>
                 <ProviderLogo provider={detail.agent.provider} />
-                <span data-running={running ? 'true' : 'false'} className={`ml-auto font-mono text-[11px] ${coming ? (coming.tone === 'bad' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]') : running ? 'text-[var(--success)]' : 'text-[var(--fg-4)]'}`}>{coming ? coming.word : running ? 'running' : 'not running'}</span>
+                <span data-running={running && !broken ? 'true' : 'false'} className={`ml-auto font-mono text-[11px] ${coming ? (coming.tone === 'bad' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]') : broken ? 'text-[var(--danger)]' : running ? 'text-[var(--success)]' : 'text-[var(--fg-4)]'}`}>{coming ? coming.word : broken ? 'broken' : running ? 'running' : 'not running'}</span>
             </header>
             {/* THE PANELS' TABS — react-fancy Tabs (a menu, not buttons: the owner, 2026-11-01), thumb-sized. */}
             <nav data-mobile-panel-tabs aria-label="Panels" className="shrink-0 border-b border-[var(--border-1)] px-2 py-1">
@@ -551,7 +601,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             {held ? (
                 <div data-mobile-limit className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-4 py-2 text-xs">
                     <span className="text-[var(--warning)]" {...(limitTitle(detail.session?.limit) ? { title: limitTitle(detail.session?.limit)! } : {})}>Paused · {held}</span>
-                    <Button size="xs" type="button" data-action="resume-limit" onClick={onResumeLimit} className={`${TOUCH} ml-auto rounded-lg border border-[var(--border-1)] px-2.5 font-medium`}>Resume now</Button>
+                    {readOnly ? null : <Button size="xs" type="button" data-action="resume-limit" onClick={onResumeLimit} className={`${TOUCH} ml-auto rounded-lg border border-[var(--border-1)] px-2.5 font-medium`}>Resume now</Button>}
                 </div>
             ) : null}
             {panel === 'agents' ? (
@@ -563,7 +613,13 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ref={(el) => { chatScroll.current = el; }}
                     data-mobile-panel="chat"
                     data-mobile-scroll
-                    onScroll={(e) => { const el = e.currentTarget; following.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight); }}
+                    onScroll={(e) => {
+                        const el = e.currentTarget;
+                        following.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight);
+                        place.current = following.current ? [] : messagesInView(el);
+                        // At the top (or pulled past it, where a phone bounces): the page before comes in.
+                        if (!following.current && el.scrollTop <= 0) older?.showEarlier();
+                    }}
                     // A BLOCK scroller, as the desktop chat's (Tynn #862; the owner, 2026-11-18: "the chat can't be scrolled
                     // on mobile"). It was a flex column: its one child, the log, shrank to the scroller's height (its
                     // `min-h-full` floor) and `justify-end` pushed whatever did not fit out through the TOP, where no scroll
@@ -571,14 +627,15 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     // downward, into the scroll; a short chat still sits at the bottom.
                     className={`${SCROLL} relative`}
                 >
-                    {!thread?.loaded ? (
+                    {!thread?.loaded && readProblem ? <AgentReadState name={thread?.name ?? 'This agent'} problem={readProblem} what="chat" /> : !thread?.loaded ? (
                         // Its history is still on its way (Tynn #659 `rowsPending`): loading, never "Nothing yet.", which
                         // says the agent has no conversation.
                         <p data-mobile-chat-loading="" aria-busy className="py-4 text-center text-[13px] text-[var(--fg-3)]">Loading the chat…</p>
-                    ) : messages.length === 0 ? (
+                    ) : messages.length === 0 && thread.earlierProblem === undefined ? (
                         <p className="py-4 text-center text-[13px] text-[var(--fg-3)]">Nothing yet.</p>
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
+                            <ChatEarlier thread={thread} undrawn={0} behind={thread.earlier} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
                             <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} />
                         </div>
                     )}
@@ -600,20 +657,26 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     </div>
                 </main>
             )}
+            {panel === 'chat' && start ? (
+                <section data-mobile-start-failure="" className="max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain border-t border-[var(--danger)] px-4 py-3 [&_button]:min-h-11 [&_button]:px-4 [&_button]:text-sm">
+                    <StartFailureCard key={detail.agent.id} failure={start} onFix={readOnly || signInOn ? undefined : onFixStart} instead={signInOn && !readOnly ? signInThere(signInOn) : undefined} />
+                </section>
+            ) : null}
             {panel !== 'agents' && needs.length > 0 ? (
                 <section data-mobile-waiting className="flex max-h-[40dvh] shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain border-t border-[var(--warning)]/40 bg-[var(--warning)]/5 px-4 py-3">
                     <h2 className="text-xs font-semibold text-[var(--warning)]">Waiting on you</h2>
                     {needs.map((item) => (
                         <div key={item.id} data-mobile-item={item.id}>
-                            <NeedsYou item={item} host={detail.agent.name} answering={answering} onAnswer={(i, o, n) => onAnswer?.(i, o, n)} onAnswerForm={onAnswerForm} label={null} workspace={null} />
+                            <NeedsYou item={item} host={detail.agent.name} answering={answering} refused={refusedAnswer} onAnswer={(i, o, n) => onAnswer?.(i, o, n)} onAnswerForm={onAnswerForm} onTell={onTell} label={null} workspace={null} />
                         </div>
                     ))}
                 </section>
             ) : null}
-            {panel !== 'agents' ? (
+            {panel !== 'agents' && (running || unsent || startHere) ? (
                 <footer className="shrink-0 border-t border-[var(--border-1)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                    <OnlyLookLine className="mb-2" />
                     {running || unsent ? (
-                        <form data-mobile-composer onSubmit={submit} className="flex flex-col gap-2">
+                        <LookOff><form data-mobile-composer onSubmit={submit} className="flex flex-col gap-2">
                             {heldSend ? <ComposerSendError chat={detail.agent.id} name={detail.agent.name} error={heldSend.reason} held started={heldSend.started} startRefusal={detail.refusalHeld === true ? null : detail.refusal} /> : null}
                             {sendRefusal ? <p data-send-refusal className="text-xs text-[var(--danger)]">{sendRefusal}</p> : null}
                             <PendingAttachments files={pending} onRemove={(i) => setPending((p) => p.filter((_, j) => j !== i))} />
@@ -643,9 +706,9 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                                 <span className="flex-1" />
                                 <Button size="xs" type="submit" data-action="send-prompt" disabled={sending} className={`${PRIMARY} min-h-11`}>{sending ? 'Sending…' : 'Send'}</Button>
                             </div>
-                        </form>
+                        </form></LookOff>
                     ) : null}
-                    {running ? null : <Button size="xs" type="button" data-action="start-agent" onClick={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</Button>}
+                    {!startHere ? null : <Button size="xs" type="button" data-action="start-agent" onClick={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</Button>}
                 </footer>
             ) : null}
         </div>
@@ -677,7 +740,8 @@ export interface MobileFilesProps {
     onOpen: (entry: TreeNode) => void;
     onUp: () => void;
     onBack: () => void;
-    onUpload: (files: File[]) => void;
+    /** Absent: this phone may only look. */
+    onUpload?: ((files: File[]) => void) | undefined;
     /** What is being sent right now, in words (`Sending photo.jpg — 40%`); `false` = nothing. */
     uploading: string | false;
     /** The last upload's outcome in words. */
@@ -689,7 +753,7 @@ export interface MobileFilesProps {
 export function MobileFiles({ workspaceName, path, entries, onOpen, onUp, onBack, onUpload, uploading, outcome, error = null }: MobileFilesProps) {
     const pick = (e: ChangeEvent<HTMLInputElement>) => {
         const files = e.currentTarget.files ? [...e.currentTarget.files] : [];
-        if (files.length > 0) onUpload(files);
+        if (files.length > 0) onUpload?.(files);
         e.currentTarget.value = '';
     };
     return (
@@ -704,6 +768,7 @@ export function MobileFiles({ workspaceName, path, entries, onOpen, onUp, onBack
                     <Button size="xs" labelClassName="contents" type="button" data-action="up" onClick={onUp} className={`${BUTTON} flex items-center gap-1.5`}><Icon name="corner-left-up" size="xs" />Up</Button>
                 ) : null}
                 <span className="flex-1" />
+                {onUpload ? <>
                 <label className={`${BUTTON} flex cursor-pointer items-center gap-1.5`}>
                     <Icon name="upload" size="xs" />Upload
                     <input type="file" multiple data-action="upload" className="hidden" onChange={pick} disabled={uploading !== false} />
@@ -712,6 +777,7 @@ export function MobileFiles({ workspaceName, path, entries, onOpen, onUp, onBack
                     <Icon name="camera" size="xs" />Take photo
                     <input type="file" accept="image/*" capture="environment" data-action="upload-photo" className="hidden" onChange={pick} disabled={uploading !== false} />
                 </label>
+                </> : <OnlyLookLine />}
             </div>
             {uploading !== false ? <p data-uploading role="status" className="shrink-0 px-4 py-2 text-xs text-[var(--fg-2)]">{uploading}</p> : null}
             {outcome ? <p data-upload-outcome className="shrink-0 px-4 py-2 text-xs text-[var(--fg-3)]">{outcome}</p> : null}

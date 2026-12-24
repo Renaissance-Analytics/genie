@@ -5,21 +5,22 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ToolStatus } from '../src/core/toolchain.js';
 import { Shell } from '../src/renderer/Shell.js';
-import { SettingsSurface, ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
+import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_SNAPSHOT } from '../src/renderer/bridge.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 import { toolchainProblems } from '../src/renderer/toolchain-view.js';
 
 /*
- * The pages that said "Not installed" (Tynn #1229): the Toolchain's card, panel and problems, the Providers page and the
- * first-run page. A Claude Code that is there is never called that; one that is not has the reason and one Install; and
- * opening a page reads again what the last scan could not run.
+ * The pages that said "Not installed" (Tynn #1229): the Toolchain's card, panel and list, the Providers page and the first-run
+ * page. A Claude Code that is there is never called that; one that is not has the reason, with the apps that keep their own.
  */
 const tool = (over: Partial<ToolStatus> = {}): ToolStatus => ({ tool: 'claude-code', installed: null, latest: '2.1.300', tone: 'broken', source: null, ...over });
-const OWN = 'Claude Code is not installed: Claude desktop and VS Code keep their own copies, and Genie needs Claude Code itself';
-const gone = tool({ problem: OWN });
-const silent = tool({ tone: 'unknown', present: true, unanswered: true, problem: 'Claude Code is installed and did not answer in time' });
-const broken = tool({ present: true, problem: 'Claude Code is installed but does not run' });
+const FOUND_NONE = 'Genie found no `claude` program on this machine. ';
+const OWN = `${FOUND_NONE}Claude desktop and VS Code keep their own copies; Genie needs Claude Code itself.`;
+const missing = { missing: true, problem: 'Claude Code is not installed: Genie found no `claude` program on this machine' } as const;
+const gone = tool({ ...missing, ownCopies: ['Claude desktop', 'VS Code'] });
+const silent = tool({ tone: 'unknown', unanswered: true, problem: 'Claude Code is installed and did not answer in time' });
+const broken = tool({ problem: 'Claude Code is installed but does not run' });
 const fine = tool({ installed: '2.1.300', tone: 'up-to-date' });
 const section = (...tools: ToolStatus[]) => ({ tools, checkedAt: 1 }) as NonNullable<FeatureData['toolchain']>;
 
@@ -44,16 +45,22 @@ describe('the card', () => {
         expect(sent).toEqual([{ kind: 'toolchain.repairCli', tool: 'claude-code' }]);
     });
 
+    it('one app is named by itself, and with none the sentence is the one 69.1 has', () => {
+        const why = (over: Partial<ToolStatus>) => toolchainProblems(section(tool({ ...missing, ...over })))[0]!.why;
+        expect(why({ ownCopies: ['VS Code'] })).toBe(`${FOUND_NONE}VS Code keeps its own copy; Genie needs Claude Code itself.`);
+        expect(why({})).toBe(`${FOUND_NONE}Install adds a copy for Genie; one you already have stays as it is.`);
+    });
+
     it('there and not running: Repair, and never "Not installed"', () => {
         show(section(broken));
         expect(card().querySelector('[data-action="toolchain-repair-cli"]')!.textContent!.trim()).toBe('Repair');
-        expect(card().textContent).toContain('Version not known');
         expect(card().textContent).not.toMatch(/not installed/i);
     });
 
     it('no answer in time: said, with Check again, which reads it again', () => {
         show(section(silent));
-        expect(card().textContent).toContain('Claude Code is installed and did not answer in time');
+        expect(card().querySelector('[data-tool-problem="claude-code"]')!.textContent).toBe('Claude Code is installed and did not answer in time');
+        expect(card().querySelector('[data-in-use="claude-code"]')!.textContent).toBe('Version not known');
         expect(card().textContent).not.toMatch(/not installed/i);
         expect(card().querySelector('[data-action="toolchain-repair-cli"]')).toBeNull();
         sent = [];
@@ -71,46 +78,14 @@ describe('the card', () => {
 
     it('its panel says the same: one that is there is not "not on this machine"', () => {
         const panel = () => host.querySelector<HTMLElement>('[data-toolchain-panel="claude-code"]')!.textContent!;
-        show(section(silent), 'claude-code');
-        expect(panel()).toContain('did not answer in time');
-        expect(panel()).not.toMatch(/not installed|not on this machine/i);
-        act(() => root.render(<div />));
+        for (const there of [silent, broken]) {
+            show(section(there), 'claude-code');
+            expect(panel()).toContain('Claude Code is on this machine.');
+            expect(panel()).not.toMatch(/not installed|not on this machine/i);
+            act(() => root.render(<div />));
+        }
         show(section(gone), 'claude-code');
         expect(panel()).toContain('Claude Code is not on this machine.');
-    });
-});
-
-describe('the page is opened', () => {
-    const checks = () => sent.filter((a) => a.kind === 'toolchain.check').length;
-    it('a CLI the last scan could not run is read again, once for as long as the page is open', () => {
-        show(section(gone));
-        expect(checks()).toBe(1);
-        show(section(tool({ problem: 'Claude Code is not installed on this machine' })));
-        expect(checks()).toBe(1);
-    });
-    it('so is one that did not answer', () => {
-        show(section(silent));
-        expect(checks()).toBe(1);
-    });
-    it('CONTROL: with nothing wrong it asks nothing; never scanned, it scans once', () => {
-        show(section(fine));
-        expect(checks()).toBe(0);
-        act(() => root.render(<div />));
-        show(null);
-        show(null);
-        expect(checks()).toBe(1);
-    });
-
-    const providersPage = (toolchain: FeatureData['toolchain']) => act(() => root.render(<SettingsSurface data={{ ...EMPTY_FEATURES, toolchain }} onAction={onAction} onNavigate={() => {}} section="providers" />));
-    it('the Providers page reads it again too, once', () => {
-        providersPage(section(gone));
-        providersPage(section(gone));
-        expect(checks()).toBe(1);
-    });
-    it('CONTROL: the Providers page asks nothing when all is well, or before the first scan', () => {
-        providersPage(null);
-        providersPage(section(fine));
-        expect(checks()).toBe(0);
     });
 });
 

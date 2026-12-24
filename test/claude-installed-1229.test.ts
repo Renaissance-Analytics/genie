@@ -1,29 +1,21 @@
-import { mkdtemp, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { LAUNCH_FAILED } from '../src/core/claude-start-failure.js';
 import { planCliRepair, planCliUpdate } from '../src/core/cli-repair.js';
 import { cliAnswers, judgeProviderHealth, type ProviderHealth } from '../src/core/provider-health.js';
-import { notInstalledWords, ownCopies } from '../src/core/provider-own-copies.js';
+import { ownCopies } from '../src/core/provider-own-copies.js';
 import { opensDesktopApp, resolveProviderProgram } from '../src/core/provider-program.js';
 import { startupTasks } from '../src/core/startup-updates.js';
-import { withProviderHealth, type ToolStatus } from '../src/core/toolchain.js';
-import { diagnoseAgent } from '../src/core/workspace-model.js';
+import { isHere, withProviderHealth, type ToolStatus } from '../src/core/toolchain.js';
 import { diagnose, switchDriver, type AgentOpsPorts } from '../src/main/agent-ops-host.js';
 import { runCliRepair } from '../src/main/cli-repair.js';
-import { type ComposedServices } from '../src/main/compose.js';
-import { handleFeatureAction, type FeaturePorts, type FeatureState } from '../src/main/feature-ipc.js';
 import { ProviderHealthBook, checkProviderHealth, realProviderHealthPorts, type ProviderHealthPorts } from '../src/main/provider-health.js';
-import type { PtyPort } from '../src/main/terminal-host.js';
-import type { FeatureAction } from '../src/renderer/features.js';
-import { composeServices } from './helpers/compose-alone.js';
+import { missingCli, providerBinary, providerStartProblem } from '../src/main/session-host.js';
 
 /*
- * "CLAUDE CODE IS NOT INSTALLED" IS ONLY SAID WHEN IT IS TRUE (Tynn #1229). A person whose Claude desktop and VS Code both
- * worked read "Not installed" and had no way to tell why. Said over: a Claude Code that is there and did not answer in time;
- * one another installer put off this process's PATH; one installed since the last reading. And when it IS true, the reason
- * was missing: those apps keep a copy of their own.
+ * "CLAUDE CODE IS NOT INSTALLED" IS ONLY SAID WHEN IT IS TRUE (Tynn #1229), beside what 69.1 has for it (saved-path.test.ts,
+ * start-not-installed.test.tsx). Held here: one that did not answer in time; Claude desktop's own command; one in npm's or
+ * WinGet's folder that no PATH names; a reading older than an install; and, when it is true, the apps that keep a copy of their own.
  */
 
 const HOME = 'C:\\Users\\client';
@@ -66,7 +58,7 @@ function windows(files: readonly string[], over: { path?: string; answers?: Reco
 }
 const check = (m: ReturnType<typeof windows>) => checkProviderHealth('claude', m.ports);
 
-describe('a Claude Code another installer put here, off this process\'s PATH', () => {
+describe('a Claude Code in npm\'s or WinGet\'s own folder, on no PATH', () => {
     it.each([
         ['npm', NPM],
         ['WinGet, for this person', `${LOCAL}\\Microsoft\\WinGet\\Links\\claude.exe`],
@@ -77,6 +69,9 @@ describe('a Claude Code another installer put here, off this process\'s PATH', (
         expect(resolveProviderProgram('claude', m.ports)).toEqual({ kind: 'found', path: file, using: 'path' });
         expect(await check(m)).toMatchObject({ installed: true, version: '2.1.300', program: file, fault: null });
         expect(m.ran[0]).toMatchObject({ program: file, args: ['--version'] });
+        // An agent starts with that same copy, and is not told it is missing.
+        expect(providerBinary('claude', m.env, m.ports)).toBe(file);
+        expect(missingCli('claude', m.env, m.ports)).toBeNull();
     });
 
     it('CONTROL: the vendor\'s place comes before them, and what PATH has before them too', () => {
@@ -99,6 +94,15 @@ describe('Claude desktop\'s own `claude` command (an older one) opens that app',
         expect(m.ran).toEqual([]);
     });
 
+    it('a start does not open it either: it ends as one with no Claude Code does, which offers Install', () => {
+        const m = windows([ALIAS], { path: WINDOWS_APPS });
+        expect(providerStartProblem('claude', m.env, m.ports)).toMatch(LAUNCH_FAILED);
+        expect(missingCli('claude', m.env, m.ports)).toBe('claude-code');
+        // CONTROL: with nothing on PATH the driver says it itself, and with a real one there is no problem.
+        expect(providerStartProblem('claude', {}, windows([]).ports)).toBeNull();
+        expect(providerStartProblem('claude', {}, windows([ALIAS, VENDOR], { path: WINDOWS_APPS }).ports)).toBeNull();
+    });
+
     it('ahead of a real one on PATH, the real one\'s path is passed instead of the bare name', async () => {
         const real = 'C:\\tools\\claude.exe';
         const m = windows([ALIAS, real], { path: `${WINDOWS_APPS};C:\\tools` });
@@ -114,74 +118,56 @@ describe('Claude desktop\'s own `claude` command (an older one) opens that app',
     });
 });
 
-describe('"not installed" is said after a second look', () => {
-    it('the PATH this machine has now is read, and what is found on it is installed', async () => {
-        const m = windows(['D:\\apps\\claude.exe']);
-        let looks = 0;
-        const ports = { ...m.ports, refreshPath: async () => { looks += 1; m.env['PATH'] = 'C:\\Windows;D:\\apps'; } };
-        expect(await checkProviderHealth('claude', ports)).toMatchObject({ installed: true, program: 'D:\\apps\\claude.exe' });
-        expect(looks).toBe(1);
-        // Found at the first look: no second one.
-        await checkProviderHealth('claude', ports);
-        expect(looks).toBe(1);
-    });
-
-    it('CONTROL: still nowhere is not installed', async () => {
-        const m = windows([]);
-        expect(await checkProviderHealth('claude', { ...m.ports, refreshPath: async () => undefined })).toMatchObject({ installed: false, fault: 'missing' });
-    });
-
-    it('Genie\'s own checks have it, for the environment its agents start with; any other environment is left as it is', () => {
-        const run: ProviderHealthPorts['run'] = async () => ({ exitCode: 0, stdout: '' });
-        expect(realProviderHealthPorts(run).refreshPath).toBeTypeOf('function');
-        expect(realProviderHealthPorts(run).names).toBeTypeOf('function');
-        expect(realProviderHealthPorts(run, { PATH: '/x' }).refreshPath).toBeUndefined();
-    });
-});
-
 describe('the copies other apps keep for themselves', () => {
     it.each([
-        ['the VS Code extension', EXTENSION, 'Claude Code is not installed: VS Code keeps its own copy, and Genie needs Claude Code itself'],
-        ['the same extension in Cursor', EXTENSION.replace('.vscode', '.cursor'), 'Claude Code is not installed: Cursor keeps its own copy, and Genie needs Claude Code itself'],
-        ['Claude desktop', DESKTOP, 'Claude Code is not installed: Claude desktop keeps its own copy, and Genie needs Claude Code itself'],
-        ['Claude desktop, installed as a Windows package', PACKAGED, 'Claude Code is not installed: Claude desktop keeps its own copy, and Genie needs Claude Code itself'],
-    ])('only %s has one: said in one sentence, and that copy is never run', async (_app, file, words) => {
+        ['the VS Code extension', EXTENSION, ['VS Code']],
+        ['the same extension in Cursor', EXTENSION.replace('.vscode', '.cursor'), ['Cursor']],
+        ['Claude desktop', DESKTOP, ['Claude desktop']],
+        ['Claude desktop, installed as a Windows package', PACKAGED, ['Claude desktop']],
+    ])('only %s has one: it is named, and that copy is never run', async (_app, file, apps) => {
         const m = windows([file]);
-        expect(await check(m)).toMatchObject({ installed: false, fault: 'missing', words });
+        expect(await check(m)).toMatchObject({ installed: false, fault: 'missing', ownCopies: apps });
         expect(m.ran).toEqual([]);
     });
 
     it('both have one: both are named, each once, whatever number of versions they keep', async () => {
         const m = windows([DESKTOP, PACKAGED, DESKTOP.replace('2.1.301', '2.1.302'), EXTENSION, EXTENSION.replace('2.1.300', '2.1.299')]);
-        expect((await check(m)).words).toBe('Claude Code is not installed: Claude desktop and VS Code keep their own copies, and Genie needs Claude Code itself');
+        expect((await check(m)).ownCopies).toEqual(['Claude desktop', 'VS Code']);
     });
 
     it('said only when the program was really found: a folder left behind by an uninstall says nothing', async () => {
         const left = windows([`${HOME}\\.vscode\\extensions\\anthropic.claude-code-2.1.300-win32-x64\\package.json`, `${ROAMING}\\Claude\\claude-code\\2.1.301\\claude.exe.zst`]);
-        expect((await check(left)).words).toBe('Claude Code is not installed on this machine');
+        expect(await check(left)).not.toHaveProperty('ownCopies');
     });
 
     it('another publisher\'s extension is not it', async () => {
-        expect((await check(windows([EXTENSION.replace('anthropic.', 'someone.')]))).words).toBe('Claude Code is not installed on this machine');
+        expect(await check(windows([EXTENSION.replace('anthropic.', 'someone.')]))).not.toHaveProperty('ownCopies');
     });
 
     it('Claude Code itself is installed: they are not mentioned', async () => {
-        expect(await check(windows([VENDOR, EXTENSION, DESKTOP]))).toMatchObject({ installed: true, words: null, program: VENDOR });
+        const health = await check(windows([VENDOR, EXTENSION, DESKTOP]));
+        expect(health).toMatchObject({ installed: true, words: null, program: VENDOR });
+        expect(health).not.toHaveProperty('ownCopies');
     });
 
     it('on Linux too', async () => {
         const file = '/home/client/.vscode/extensions/anthropic.claude-code-2.1.300-linux-x64/resources/native-binary/claude';
         const m = windows([file], { platform: 'linux', env: { PATH: '/usr/bin', HOME: '/home/client' } });
-        expect((await check(m)).words).toBe('Claude Code is not installed: VS Code keeps its own copy, and Genie needs Claude Code itself');
+        expect((await check(m)).ownCopies).toEqual(['VS Code']);
         expect(ownCopies('claude', { platform: 'linux', variable: (n) => m.env[n], isFile: m.ports.isFile, names: m.ports.names! })).toEqual([{ app: 'VS Code', file }]);
         const desktop = windows(['/home/client/.config/Claude/claude-code/2.1.301/claude'], { platform: 'linux', env: { PATH: '/usr/bin', HOME: '/home/client' } });
-        expect((await check(desktop)).words).toContain('Claude desktop keeps its own copy');
+        expect((await check(desktop)).ownCopies).toEqual(['Claude desktop']);
+    });
+
+    it('Genie\'s own checks look for them, and the row carries them', () => {
+        expect(realProviderHealthPorts(async () => ({ exitCode: 0, stdout: '' })).names).toBeTypeOf('function');
+        expect(withProviderHealth([row()], [{ ...missing, ownCopies: ['VS Code'] }])[0]).toMatchObject({ missing: true, ownCopies: ['VS Code'] });
+        expect(withProviderHealth([row()], [missing])[0]).not.toHaveProperty('ownCopies');
     });
 
     it('Codex has none of these', () => {
         const { ports, env } = windows([EXTENSION, DESKTOP]);
         expect(ownCopies('codex', { platform: 'win32', variable: (n) => env[n], isFile: ports.isFile, names: ports.names! })).toEqual([]);
-        expect(notInstalledWords('Codex')).toBe('Codex is not installed on this machine');
     });
 });
 
@@ -226,12 +212,14 @@ const broken = health({ ok: false, installed: false, signedIn: null, version: nu
 describe('the Toolchain row', () => {
     it('no answer in time: the program is here, no version is claimed, and it is not broken', () => {
         // Not even the other copy's version that the row's own probe read on PATH.
-        expect(withProviderHealth([row()], [silent])).toEqual([row({ installed: null, tone: 'unknown', present: true, unanswered: true, problem: silent.words! })]);
+        expect(withProviderHealth([row()], [silent])).toEqual([row({ installed: null, tone: 'unknown', unanswered: true, problem: silent.words! })]);
     });
 
-    it('there and not running: broken, and here; nowhere: broken, and not here', () => {
-        expect(withProviderHealth([row({ installed: null, tone: 'not-installed' })], [broken])[0]).toMatchObject({ tone: 'broken', installed: null, present: true });
-        expect(withProviderHealth([row({ installed: null, tone: 'not-installed' })], [missing])[0]).not.toHaveProperty('present');
+    it('there, whether it runs, fails or did not answer; not there only when the check found none', () => {
+        const none = row({ installed: null, tone: 'not-installed' });
+        for (const found of [health(), broken, silent]) expect(isHere(withProviderHealth([none], [found])[0]!), found.fault ?? 'runs').toBe(true);
+        expect(isHere(withProviderHealth([none], [missing])[0]!)).toBe(false);
+        expect(isHere(none)).toBe(false);
     });
 });
 
@@ -272,65 +260,54 @@ describe('the last reading is not the answer once something changed', () => {
         expect(checks).toBe(1);
     });
 
-    it('asked why an agent cannot run, it reads again first: installed meanwhile, there is no problem', async () => {
+    it('asked before an agent is told it cannot run, it reads again: installed meanwhile, it can', async () => {
         const answers = [missing, health(), health()];
         let checks = 0;
         const book = new ProviderHealthBook(async () => answers[checks++]!);
         await book.refresh('claude');
         expect(book.installed('claude')).toBe(false);
-        expect(await book.problem('claude')).toBeNull();
+        await book.again('claude');
         expect(book.installed('claude')).toBe(true);
         // One that can run is not measured again.
-        await book.problem('claude');
+        await book.again('claude');
         expect(checks).toBe(2);
-    });
-
-    it('still not there: the words of the check, which name what was found', async () => {
-        const words = 'Claude Code is not installed: VS Code keeps its own copy, and Genie needs Claude Code itself';
-        const book = new ProviderHealthBook(async () => ({ ...missing, words }));
-        await book.refresh('claude');
-        expect(await book.problem('claude')).toBe(words);
     });
 });
 
 describe('an agent on it', () => {
-    const input = { threadId: 's1', lastUsedAt: 't', session: null, providerInstalled: false, signedIn: true, provider: 'claude' };
-
-    it('Diagnose says what the check found; without one, the plain words', () => {
-        expect(diagnoseAgent({ ...input, providerProblem: broken.words })).toMatchObject({ state: 'broken', cause: broken.words, repair: { action: 'install-provider' } });
-        expect(diagnoseAgent(input)).toMatchObject({ cause: 'claude is not installed' });
-    });
-
-    const ops = (problem: string | null, installed = false) => {
+    /** The last reading says it is not there; `now` is what a new one finds. */
+    const ops = (now: { installed: boolean; problem?: string }) => {
         const asked: string[] = [];
-        const record = { id: 'a1', workspaceId: 'w', provider: 'claude', name: 'atlas', instructions: 'x', threadId: null };
+        let read = { installed: false, problem: undefined as string | undefined };
         const ports = {
-            registry: { find: () => record },
+            registry: { find: () => ({ id: 'a1', workspaceId: 'w', provider: 'claude', name: 'atlas', instructions: 'x', threadId: null }) },
             workspacePathFor: () => '/w', cwdFor: () => '/w', readManifest: async () => null,
-            providerProblem: async (provider: string) => { asked.push(provider); return problem; },
-            providerInstalled: () => installed, signedIn: () => false, host: { probe: () => null },
+            providerAgain: async (provider: string) => { asked.push(provider); read = { installed: now.installed, problem: now.problem }; },
+            providerInstalled: () => read.installed, providerProblem: () => read.problem ?? null, signedIn: () => false, host: { probe: () => null },
         } as unknown as AgentOpsPorts;
         return { ports, asked };
     };
 
-    it('Diagnose reads it again before it answers', async () => {
-        const there = ops(broken.words);
-        expect(await diagnose(there.ports, 'a1')).toMatchObject({ ok: true, diagnosis: { state: 'broken', cause: broken.words } });
+    it('Diagnose reads it again before it answers: installed meanwhile, it is not called missing', async () => {
+        const there = ops({ installed: true });
+        expect(await diagnose(there.ports, 'a1')).toMatchObject({ ok: true, diagnosis: { state: 'signed-out' } });
         expect(there.asked).toEqual(['claude']);
+        expect(await diagnose(ops({ installed: false }).ports, 'a1')).toMatchObject({ ok: true, diagnosis: { state: 'broken', repair: { action: 'install-provider' } } });
     });
 
-    it('a switch reads it again, and is refused in the check\'s words: Install one that is not there, Repair one that is', async () => {
-        const gone = ops('Codex is not installed on this machine');
-        expect(await switchDriver(gone.ports, 'a1', 'codex')).toEqual({ ok: false, reason: 'Codex is not installed on this machine, so atlas cannot switch to it. Install it, then switch again.' });
-        expect(gone.asked).toEqual(['codex']);
-        expect(await switchDriver(ops('Codex is installed but does not run').ports, 'a1', 'codex')).toEqual({ ok: false, reason: 'Codex is installed but does not run, so atlas cannot switch to it. Repair it, then switch again.' });
+    it('so does a switch: installed meanwhile, it is not refused for that', async () => {
+        const there = ops({ installed: true });
+        expect(await switchDriver(there.ports, 'a1', 'codex')).toMatchObject({ ok: false, reason: expect.stringContaining('is not signed in on this machine') });
+        expect(there.asked).toEqual(['codex']);
+        expect(await switchDriver(ops({ installed: false }).ports, 'a1', 'codex')).toMatchObject({ ok: false, reason: expect.stringContaining('is not installed on this machine') });
+        expect(await switchDriver(ops({ installed: false, problem: broken.words! }).ports, 'a1', 'codex')).toMatchObject({ ok: false, reason: expect.stringContaining('repair Codex') });
     });
 
-    it('genie-host answers both from the health book, through both of its doors', () => {
+    it('genie-host reads the health book again for both, through both of its doors', () => {
         const code = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-        expect(code('src/main/genie-host.ts')).toContain('providerProblem: (provider) => providerHealth.problem(provider)');
-        expect(code('src/main/host-alone-api.ts')).toContain('providerProblem: ports.providerProblem');
-        expect(code('src/main/agent-ops-api.ts')).toContain('providerProblem: wiring.providerProblem');
+        expect(code('src/main/genie-host.ts')).toContain('providerAgain: (provider) => providerHealth.again(provider)');
+        expect(code('src/main/host-alone-api.ts')).toContain('providerAgain: ports.providerAgain');
+        expect(code('src/main/agent-ops-api.ts')).toContain('providerAgain: wiring.providerAgain');
         // And an install makes a check that began before it count for nothing.
         expect(code('src/main/feature-native-toolchain.ts')).toMatch(/installTool\(tool[\s\S]{0,300}providerHealth\.outdated\(provider\)/);
         // The row's own version probe never opens Claude desktop.
@@ -369,79 +346,5 @@ describe('Update and Repair on one that did not answer', () => {
     it('one whose update a host died in, and that does not answer, is repaired', async () => {
         const tasks = await startupTasks({ providers: [{ provider: 'claude', label: 'Claude Code', npmPackage: '@anthropic-ai/claude-code' }], check: async () => silent, latest: async () => null, update: async () => ({ kind: 'repaired', from: 'a', to: 'b' }), interrupted: () => ['claude'], repair: async () => 'ok' });
         expect(tasks).toHaveLength(1);
-    });
-});
-
-describe('the Toolchain reads it again (Claude Code installed outside Genie)', () => {
-    const pty: PtyPort = {
-        open: (o) => ({ id: 'term_1', pid: 1, shell: o.command ?? 'sh', scrollback: '' }),
-        write: () => true, resize: () => true, kill: () => true, scrollback: () => '', onData: () => () => {}, onExit: () => () => {},
-    };
-    const HOUR = 3_600_000;
-    let dir: string;
-    let services: ComposedServices;
-    let asked: string[];
-    let scans: number;
-    let steps: Array<string | null>;
-    beforeEach(async () => {
-        dir = await mkdtemp(join(tmpdir(), 'genie2-1229-'));
-        services = await composeServices({ userData: dir, pty, v1Settings: () => null, caddyBin: null, frontDoorPort: 0, roster: () => [] });
-        asked = []; scans = 0; steps = [];
-    });
-    afterEach(async () => { await services.shutdown(); await rm(dir, { recursive: true, force: true }); });
-
-    const ports = (): FeaturePorts => ({
-        toolchain: {
-            probe: async () => { scans += 1; return [row()]; },
-            probeTool: async (tool: string) => { asked.push(tool); return row({ tool }); },
-            updating: (u: { tool: string; step: string } | null) => { steps.push(u && `${u.tool}: ${u.step}`); },
-            now: () => 2 * HOUR,
-            activity: async () => ({ sessions: [], processes: [], engines: [] }),
-        },
-    } as unknown as FeaturePorts);
-    const git = row({ tool: 'git', installed: '2.56.0' }), rust = row({ tool: 'rustc', installed: null, tone: 'not-installed' });
-    const state = (claude: ToolStatus): FeatureState => ({ toolStatuses: [git, claude, rust], knowledgeQuery: '', toolchainCheckedAt: HOUR });
-    const act = (kind: string, claude: ToolStatus) => handleFeatureAction(services, { kind } as FeatureAction, state(claude), ports());
-    const gone = row({ installed: null, tone: 'broken', problem: missing.words! });
-
-    it('opening the page an hour after a scan that found none reads that row again, and only that row', async () => {
-        const next = await act('toolchain.check', gone);
-        expect(asked).toEqual(['claude-code']);
-        expect(scans).toBe(0);
-        expect(next.toolStatuses).toEqual([git, row(), rust]);
-        expect(steps).toEqual(['claude-code: Checking', null]);
-    });
-
-    it('so does one that did not answer', async () => {
-        const next = await act('toolchain.check', row({ installed: null, tone: 'unknown', present: true, unanswered: true, problem: silent.words! }));
-        expect(asked).toEqual(['claude-code']);
-        expect(next.toolStatuses).toEqual([git, row(), rust]);
-    });
-
-    it('CONTROL: with nothing broken, the last scan stands for its six hours', async () => {
-        await act('toolchain.check', row());
-        expect(asked).toEqual([]);
-        expect(scans).toBe(0);
-        expect(steps).toEqual([]);
-    });
-
-    it('CONTROL: one being repaired is left to its repair, which reads the row itself', async () => {
-        let finish!: () => void;
-        const wait = new Promise<void>((ok) => { finish = ok; });
-        const during = ports();
-        Object.assign(during.toolchain!, { repairCli: async () => { await wait; return { kind: 'repaired', version: '2.1.300', signedIn: true, words: 'ok' }; } });
-        const repair = handleFeatureAction(services, { kind: 'toolchain.repairCli', tool: 'claude-code' } as FeatureAction, state(gone), during);
-        await act('toolchain.check', gone);
-        const meanwhile = [...asked];
-        finish();
-        await repair;
-        expect(meanwhile).toEqual([]);
-        expect(scans).toBe(1);
-    });
-
-    it('Check for updates asks it too, and still leaves out a tool that is not installed', async () => {
-        const next = await act('toolchain.checkUpdates', gone);
-        expect(asked).toEqual(['git', 'claude-code']);
-        expect(next.toolStatuses?.find((t) => t.tool === 'claude-code')).toEqual(row());
     });
 });

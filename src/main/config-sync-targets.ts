@@ -1,6 +1,7 @@
 import { hasProjectRules, providerProtocol, sharedProtocol, type ProtocolTool, type WorkTracking } from '../core/genie-protocol.js';
 import { join } from 'node:path';
 import type { SyncTarget } from '../core/integrations.js';
+import { ConfigFileError, innerTable, jsonTable, splitBom, tomlTable, type Table } from './agent-config-files.js';
 
 /**
  * CONFIG SYNC TARGETS (§6.9) — Genie's MCP endpoint written into FOUR independent places in a
@@ -8,7 +9,8 @@ import type { SyncTarget } from '../core/integrations.js';
  * `.cursor/mcp.json`, Codex's `.codex/config.toml`, and the imDone Stop hook in
  * `.claude/settings.local.json`. Each MERGES into what is there — other servers and a person's own
  * entries stay — each is gated by its own setting (off = write nothing, remove nothing), and the
- * core's `configSync` reports each on its own. The filesystem is a port.
+ * core's `configSync` reports each on its own. A file that is not what it must be is left byte for byte (Tynn #1230).
+ * The filesystem is a port.
  */
 
 export interface SyncFs {
@@ -42,15 +44,25 @@ function serverEntry(payload: Payload): Record<string, unknown> {
     return { type: 'http', url: payload.GENIE_MCP_URL, ...(payload.GENIE_MCP_TOKEN ? { headers: { Authorization: `Bearer ${payload.GENIE_MCP_TOKEN}` } } : {}) };
 }
 
-async function readJson(fs: SyncFs, path: string): Promise<Record<string, unknown>> {
-    const text = await fs.read(path);
-    if (text === null) return {};
-    const parsed: unknown = JSON.parse(text);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+async function rewriteJson(fs: SyncFs, path: string, change: (current: Table) => Table): Promise<void> {
+    const { bom, body } = splitBom((await fs.read(path)) ?? '{}');
+    await fs.write(path, `${bom}${JSON.stringify(change(jsonTable(body)), null, 2)}\n`);
+}
+
+/** Genie's block put into Codex's file, only if the whole is still TOML: beside another `genie` table it would not be. */
+function codexConfig(current: string, block: string): string {
+    const { bom, body } = splitBom(current);
+    const next = putTomlBlock(body, TOML_BEGIN, TOML_END, block);
+    try { tomlTable(next); }
+    catch {
+        const has = Object.hasOwn(innerTable(tomlTable(body), 'mcp_servers'), SERVER_KEY);
+        throw new ConfigFileError(has ? 'own-entry' : 'invalid');
+    }
+    return `${bom}${next}`;
 }
 
 function mergeMcpServers(current: Record<string, unknown>, payload: Payload): Record<string, unknown> {
-    const servers = typeof current.mcpServers === 'object' && current.mcpServers !== null ? { ...(current.mcpServers as Record<string, unknown>) } : {};
+    const servers = { ...innerTable(current, 'mcpServers') };
     // UPGRADE: Genie 1's channel entry goes; every other server a person or tool wrote stays.
     delete servers[V1_CHANNEL_KEY];
     return { ...current, mcpServers: { ...servers, [SERVER_KEY]: serverEntry(payload) } };
@@ -104,7 +116,7 @@ export function configSyncTargets(input: { workspacePath: string; fs: SyncFs; fl
         label,
         write: async (payload) => {
             if (!on) return;
-            await fs.write(file, `${JSON.stringify(mergeMcpServers(await readJson(fs, file), payload), null, 2)}\n`);
+            await rewriteJson(fs, file, (current) => mergeMcpServers(current, payload));
         },
     });
     return [
@@ -127,8 +139,7 @@ export function configSyncTargets(input: { workspacePath: string; fs: SyncFs; fl
                 // UPGRADE: Genie 1's own genie table and SessionStart hook go; a person's lines and other blocks stay.
                 const current = V1_CODEX_BLOCKS.reduce((text, block) => text.replace(block, ''), (await fs.read(file)) ?? '');
                 const block = `${TOML_BEGIN}\n[mcp_servers.${SERVER_KEY}]\nurl = ${JSON.stringify(payload.GENIE_MCP_URL)}\n${payload.GENIE_MCP_TOKEN ? `http_headers = { Authorization = ${JSON.stringify(`Bearer ${payload.GENIE_MCP_TOKEN}`)} }\n` : ''}${TOML_END}`;
-                const next = putTomlBlock(current, TOML_BEGIN, TOML_END, block);
-                await fs.write(file, next);
+                await fs.write(file, codexConfig(current, block));
             },
         },
         {
@@ -137,10 +148,12 @@ export function configSyncTargets(input: { workspacePath: string; fs: SyncFs; fl
             write: async (payload) => {
                 if (!flags.mcp_sync_hooks) return;
                 const file = path('.claude', 'settings.local.json');
-                const current = await readJson(fs, file);
-                const hooks = typeof current.hooks === 'object' && current.hooks !== null ? (current.hooks as Record<string, unknown[]>) : {};
-                const stop = Array.isArray(hooks.Stop) ? hooks.Stop.filter((h) => !isGenieStopHook(h)) : [];
-                await fs.write(file, `${JSON.stringify({ ...current, hooks: { ...hooks, Stop: [...stop, stopHook(payload)] } }, null, 2)}\n`);
+                await rewriteJson(fs, file, (current) => {
+                    const hooks = innerTable(current, 'hooks');
+                    const before = hooks.Stop ?? [];
+                    if (!Array.isArray(before)) throw new ConfigFileError('invalid');
+                    return { ...current, hooks: { ...hooks, Stop: [...before.filter((h) => !isGenieStopHook(h)), stopHook(payload)] } };
+                });
             },
         },
     ];

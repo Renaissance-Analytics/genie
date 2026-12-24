@@ -1,10 +1,12 @@
 import { Button, Icon, Input } from '@particle-academy/react-fancy';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AUTONOMY_UNTRUSTED } from '../../core/agent-ops.js';
 import type { Approval, OptionTone } from '../../core/approval.js';
 import type { DeckLine } from '../../core/deck.js';
-import { visibleApprovalText } from '../../core/approval-text.js';
+import { visibleApprovalText, type ApprovalTextPart } from '../../core/approval-text.js';
+import { foldApproval, type ApprovalBlock } from '../../core/fold-approval.js';
 import { isAlertUrl } from '../../core/security-notices.js';
+import { useOnlyLook } from '../only-look.js';
 
 /**
  * A PARKED APPROVAL — the one thing on screen that an agent is genuinely blocked on.
@@ -40,6 +42,8 @@ export interface ApprovalCardProps {
     lines?: readonly DeckLine[] | undefined;
     /** The host's refusal of the last answer to THIS approval, in words; said on the card, since a refusal only in the console is nothing happening. */
     refusal?: string | null | undefined;
+    /** What the note holds when the card is drawn: an answer that came back brings its own (Tynn #1255). */
+    initialNote?: string | undefined;
     /** `note`: the person's words with the answer (beta.33 item 16) — Genie delivers them to the agent; '' = none. */
     onAnswer: (optionId: string, note: string) => void;
     /** The asking agent, for the board's heading `atlas asks to run Bash`; without it the heading names the tool alone. */
@@ -58,7 +62,18 @@ export interface ApprovalCardProps {
     noNote?: boolean | undefined;
     /** What the note field says instead of naming the agent (DeckItem.noteHint). */
     noteHint?: string | undefined;
+    /**
+     * SHORT (Tynn #1255): on a page or over one. What is asked is folded when it is long, with all of it one press away, and
+     * the note opens on a press; the card never scrolls in itself, since what it is on does. In a chat it is not `compact`:
+     * there the text scrolls inside a bounded height, beside the composer.
+     */
+    compact?: boolean | undefined;
+    /** The button that opens all of it on its own page, beside the answers. */
+    read?: ReactNode;
 }
+
+/** Genie's labels on a line that warns: such a line is never folded away. */
+const WARNS: ReadonlySet<string | undefined> = new Set(['Careful', 'Unusual']);
 
 /** Where "Trust this workspace" stands on a card. */
 export type CardTrustPhase = 'idle' | 'pending' | 'trusted' | { readonly failed: string };
@@ -72,7 +87,9 @@ const KEY_HINT: Partial<Record<OptionTone, string>> = { ok: 'A', bad: 'D' };
  * hook-free (`ApprovalCardView`), so a test can press it.
  */
 export function ApprovalCard(props: ApprovalCardProps) {
-    const [note, setNote] = useState('');
+    const [note, setNote] = useState(props.initialNote ?? '');
+    const [noteOpen, setNoteOpen] = useState(false);
+    const [whole, setWhole] = useState(false);
     const [trust, setTrust] = useState<CardTrustPhase>('idle');
     const pressTrust = (): void => {
         const run = props.onTrustWorkspace;
@@ -87,15 +104,34 @@ export function ApprovalCard(props: ApprovalCardProps) {
             (error: unknown) => { setTrust({ failed: error instanceof Error ? error.message : String(error) }); },
         );
     };
-    return <ApprovalCardView {...props} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} />;
+    // One that may only look reads what is asked (Tynn #1265): no answer, no note, no trust step (an alert's page opens on this machine). A note begun is still there after.
+    const looking = useOnlyLook() !== null;
+    const shown = looking ? { ...props, approval: { ...props.approval, options: props.approval.options.filter((o) => isAlertUrl(o.link)) }, noNote: true, onTrustWorkspace: undefined, refusal: null } : props;
+    return <ApprovalCardView {...shown} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={setWhole} />;
 }
 
 /** All of an approval's text (core/approval-text.ts). The toast draws this too. */
-export function ApprovalText({ text }: { text: string }) {
-    return <>{visibleApprovalText(text).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
+export function ApprovalText({ text, parts }: { text: string; parts?: readonly ApprovalTextPart[] | undefined }) {
+    return <>{(parts ?? visibleApprovalText(text)).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
 }
 
-export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint }: ApprovalCardProps & { note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void }) {
+export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, noteOpen = false, onOpenNote, whole = false, onWhole }: ApprovalCardProps & { note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
+    const command = approval.command && approval.command !== approval.question ? approval.command : null;
+    const blocks: ApprovalBlock[] = compact ? [
+        { text: approval.question, columns: 44 },
+        ...(lines ?? []).map((l) => ({ label: l.label, text: l.text, columns: 52, ...(WARNS.has(l.label) ? { keep: true } : {}), ...(isAlertUrl(l.link) ? { tall: 3 } : {}) })),
+        ...(command ? [{ text: command, columns: 48 }] : []),
+    ] : [];
+    // Folded only where the rest can be opened.
+    const folded = compact && onWhole ? foldApproval(blocks) : null;
+    const cut = folded && !whole ? folded : null;
+    /** What is drawn of the block at `at`: all of it, part of it, or null when it is folded away. */
+    const partOf = (at: number): readonly ApprovalTextPart[] | null | undefined => (cut ? cut.shown[at] ?? null : undefined);
+    const drawnLines = (lines ?? []).map((line, i) => ({ line, i, parts: partOf(i + 1) })).filter((l) => l.parts !== null);
+    const commandParts = partOf((lines?.length ?? 0) + 1);
+    const noteShown = !compact || noteOpen || note !== '';
+    /** Who reads the note: in the field, and on the button that opens it, before a word is written. */
+    const noteFor = noteHint ?? (agentName ? `Note for ${agentName} (optional)` : 'Note (optional)');
     // Asked ONLY because the workspace isn't trusted, on a surface that can trust it: the way out is offered right here.
     const canTrust = approval.why === AUTONOMY_UNTRUSTED && onTrustWorkspace !== undefined;
     // The board's heading and meta, each only when the request reported the piece; the question itself always.
@@ -118,25 +154,33 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
               * Deny off the bottom of the card. The question and the command read whole inside a bounded height, and
               * everything after this block (why, the note, the options) stays in view.
               */}
-            <div data-approval-body="" className="mb-2 max-h-[40vh] min-h-0 overflow-y-auto">
+            <div data-approval-body="" className={compact ? 'mb-2' : 'mb-2 max-h-[40vh] min-h-0 overflow-y-auto'}>
                 <div className="flex items-start gap-2">
                     <Icon name="circle-help" size="sm" className="mt-0.5 shrink-0 text-[var(--warning)]" />
                     <span data-approval-question className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-xs text-[var(--fg-1)] [overflow-wrap:anywhere]">
-                        <ApprovalText text={approval.question} />
+                        <ApprovalText text={approval.question} parts={partOf(0) ?? undefined} />
                     </span>
                 </div>
-                {lines && lines.length > 0 ? (
+                {drawnLines.length > 0 ? (
                     <div data-approval-lines="" className="mt-2 grid gap-1.5 text-xs leading-snug text-[var(--fg-2)] [overflow-wrap:anywhere]">
                         {/* A name with an alert's page opens it, as in the Deck's row (Tynn #1195): a line of its own, tall enough to press. */}
-                        {lines.map((line, i) => <p key={i}>{line.label && isAlertUrl(line.link) ? (
+                        {drawnLines.map(({ line, i, parts }) => <p key={i}>{line.label && isAlertUrl(line.link) ? (
                             <Button variant="ghost" size="xs" href={line.link} target="_blank" rel="noreferrer" data-approval-link="" className="flex h-auto min-h-11 w-fit max-w-full items-center justify-start whitespace-normal p-0 text-left text-xs font-medium text-[var(--accent)] underline"><ApprovalText text={line.label} /></Button>
-                        ) : line.label ? <b className="font-semibold text-[var(--fg-1)]"><ApprovalText text={line.label} />: </b> : null}<ApprovalText text={line.text} /></p>)}
+                        ) : line.label ? <b className="font-semibold text-[var(--fg-1)]"><ApprovalText text={line.label} />: </b> : null}<ApprovalText text={line.text} parts={parts ?? undefined} /></p>)}
                     </div>
                 ) : null}
-                {approval.command && approval.command !== approval.question ? (
-                    <pre data-approval-command="" className="mt-2 whitespace-pre-wrap rounded-md bg-[var(--bg-2)] px-2.5 py-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)] [overflow-wrap:anywhere]"><ApprovalText text={approval.command} /></pre>
+                {command ? commandParts === null ? null : (
+                    <pre data-approval-command="" className="mt-2 whitespace-pre-wrap rounded-md bg-[var(--bg-2)] px-2.5 py-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)] [overflow-wrap:anywhere]"><ApprovalText text={command} parts={commandParts} /></pre>
                 ) : approval.command ? (
                     <pre data-approval-command="" className="hidden">{approval.command}</pre>
+                ) : null}
+                {folded ? (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                        <Button type="button" size="xs" icon={whole ? 'chevron-up' : 'chevron-down'} data-approval-show-all={whole ? 'less' : ''} onClick={() => onWhole?.(!whole)}>{whole ? 'Show less' : `Show all (${folded.size})`}</Button>
+                        {cut && cut.named.length > 0 ? (
+                            <span data-approval-further="" className="text-[var(--fg-2)]">Further down: {cut.named.map(({ text, count }) => <span key={text} data-approval-named="" className="mr-1 rounded bg-[var(--warning)]/15 px-0.5 font-mono font-semibold text-[var(--warning)]">{count > 1 ? `${text} ×${count}` : text}</span>)}</span>
+                        ) : null}
+                    </div>
                 ) : null}
             </div>
             {/* Asked although the agent is Autonomous (Tynn #439): why, in words, before the answer. */}
@@ -157,17 +201,18 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
             ) : null}
 
             {/* An optional note, sent with the answer — the agent is told "You rejected …: <note>" (item 16). */}
-            {noNote ? null : <Input
+            {noNote || !noteShown ? null : <Input
+                autoFocus={noteOpen && note === ''}
                 data-approval-note=""
                 value={note}
                 onValueChange={onNote}
                 size="sm"
-                placeholder={noteHint ?? (agentName ? `Note for ${agentName} (optional)` : 'Note (optional)')}
+                placeholder={noteFor}
                 aria-label={noteHint ?? 'Note with your answer'}
                 className="mb-2"
             />}
             <div data-approval-actions="" className="flex shrink-0 flex-wrap gap-2">
-                {approval.options.map((option) => (isAlertUrl(option.link) ? (
+                {approval.options.filter((option) => !option.readFirst).map((option) => (isAlertUrl(option.link) ? (
                     // Opened on this device, never answered to the host (Tynn #1195).
                     <Button size="xs" labelClassName="contents" key={option.id} href={option.link} target="_blank" rel="noreferrer" data-approval-option={option.id} data-tone={option.tone} className={`h-auto min-h-11 rounded-md border px-2.5 py-1 text-xs ${TONE[option.tone]}`}>{option.label}</Button>
                 ) : (
@@ -188,7 +233,11 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                         {!flat && KEY_HINT[option.tone] ? <span data-key-hint={KEY_HINT[option.tone]} className="ml-1.5 rounded-sm border border-current/30 px-1 font-mono text-[10px] opacity-70">{KEY_HINT[option.tone]}</span> : null}
                     </Button>
                 )))}
+                {read}
+                {noNote || noteShown || !onOpenNote ? null : <Button size="xs" type="button" variant="ghost" icon="pencil" data-approval-note-open="" title={noteFor} disabled={answering !== null} onClick={onOpenNote} className="text-xs">Add a note</Button>}
             </div>
+            {/* Pressed, and on its way: said, besides the button that turns (Tynn #1255). */}
+            {answering !== null && answering !== '' ? <div data-approval-sending="" role="status" className="mt-2 text-xs text-[var(--fg-3)]">Sending your answer</div> : null}
             {/* The host would not take the last answer: say why, here, where the press was. The buttons above are live again. */}
             {refusal ? <div data-approval-refusal="" role="alert" className="mt-2 text-xs text-[var(--danger)]">{refusal}</div> : null}
         </div>
@@ -203,10 +252,11 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
  * agent looks idle and is in fact waiting on them.
  */
 export function ApprovalMarker({ where }: { where: string }) {
+    const looking = useOnlyLook() !== null;
     return (
         <div data-approval-marker className="m-3 flex items-center gap-2 rounded-md border border-[var(--border-1)] px-3 py-1.5 text-xs text-[var(--warning)]">
             <Icon name="circle-help" size="xs" className="shrink-0" />
-            This agent is waiting on a decision — answer it in {where}.
+            {looking ? 'This agent is waiting on a decision.' : `This agent is waiting on a decision — answer it in ${where}.`}
         </div>
     );
 }

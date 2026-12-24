@@ -15,9 +15,10 @@
  */
 
 import type { ToolStatus } from '../core/toolchain.js';
-import { PREREQUISITES } from '../core/toolchain.js';
+import { PREREQUISITES, updateTarget } from '../core/toolchain.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
-import { patchWithinLine } from '../core/toolchain-update.js';
+import { shouldCheckUpdates } from '../core/toolchain-indexes.js';
+import { newerOnLine, patchWithinLine } from '../core/toolchain-update.js';
 import type { FeatureAction, InstallPreview, ToolchainSection } from './features.js';
 
 /** A language Genie keeps versions of: its versions view, its default, and its install/remove actions. */
@@ -44,7 +45,7 @@ export const toolTitle = (key: string): string => TITLES[key] ?? key;
 export const cardKeyOfTool = (tool: string): string => (tool === 'rustc' ? 'rust' : tool);
 
 /**
- * - `ok`: installed, current; `quiet`: installed, newest not known (never the word "unknown", TC1);
+ * - `ok`: installed, current; `quiet`: installed, newest not known, or newer than Genie can go to (never the word "unknown", TC1);
  * - `update`: a newer version is offered; `problem`: it needs the person (the strip says why); `missing`: not here.
  */
 export type CardState = 'ok' | 'quiet' | 'update' | 'problem' | 'missing';
@@ -78,7 +79,7 @@ export interface ToolCard {
     readonly systemTool?: string | undefined;
 }
 
-type View = { readonly managed: ReadonlyArray<{ readonly version: string; readonly advisory?: string; readonly usedBy?: readonly string[] }>; readonly system: { readonly version: string; readonly advisory?: string } | null; readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean; readonly line?: number }>; readonly installRefused?: string };
+type View = { readonly managed: ReadonlyArray<{ readonly version: string; readonly advisory?: string; readonly noFixes?: true; readonly usedBy?: readonly string[] }>; readonly system: { readonly version: string; readonly advisory?: string; readonly noFixes?: true } | null; readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean; readonly line?: number }>; readonly installRefused?: string };
 
 export function langView(tc: ToolchainSection, lang: LangKey): View | undefined {
     return tc[lang] as View | undefined;
@@ -92,7 +93,7 @@ export function patchFor(lang: LangKey, version: string, view: View): string | n
 const stateOfTool = (t: ToolStatus): CardState =>
     t.tone === 'broken' || t.unanswered === true || t.tone === 'security-update' || t.signedOut === true || t.daemon !== undefined ? 'problem'
     : t.tone === 'not-installed' ? 'missing'
-    : t.tone === 'update-available' ? 'update'
+    : updateTarget(t) !== null ? 'update'
     : t.tone === 'up-to-date' ? 'ok'
     : 'quiet';
 
@@ -113,14 +114,17 @@ function langCard(tc: ToolchainSection, lang: LangKey, view: View, tool: ToolSta
     // Java: the newest LTS line; the others: what main lists first (its newest).
     const first = lang === 'java' ? [...addable].sort((a, b) => (b.line ?? 0) - (a.line ?? 0))[0] : addable[0];
     const missing = view.managed.length === 0 && view.system === null && (tool === null || tool.installed === null);
+    // Beside the system's copy only what is newer on its line is a button (Tynn #1239); anything else of Genie's is in the panel.
+    const overSystem = sideBySide && view.managed.length === 0 && view.system !== null && !view.installRefused ? newerOnLine(lang, view.system.version, view.available) : null;
     const primary = !sideBySide ? undefined
         : patched?.version ? { kind: 'patch' as const, from: patched.from, version: patched.version }
-        : view.managed.length === 0 && !view.installRefused && first ? { kind: 'install' as const, version: first.version, label: installLabel(lang, first) }
+        : overSystem !== null ? { kind: 'install' as const, version: overSystem, label: `Install ${overSystem}` }
+        : view.managed.length === 0 && view.system === null && !view.installRefused && first ? { kind: 'install' as const, version: first.version, label: installLabel(lang, first) }
         : undefined;
     const state: CardState = tool !== null && stateOfTool(tool) === 'problem' ? 'problem'
         : advisory ? 'problem'
         : missing ? 'missing'
-        : patched?.version || (tool !== null && tool.tone === 'update-available') ? 'update'
+        : patched?.version || overSystem !== null ? 'update'
         : tool !== null ? stateOfTool(tool)
         : 'ok';
     return {
@@ -220,21 +224,6 @@ export function copiesWords(copies: ToolStatus['copies']): string | null {
     return `Uses ${used} · ${n} other${n === 1 ? '' : 's'} left alone`;
 }
 
-/**
- * NOT INSTALLED IS NOT BROKEN (Tynn #1066): an agent CLI the health check found nowhere is offered Install; one that is there
- * and does not run ("installed but cannot run") reads no version either, and is offered Repair. The check's words say which.
- */
-export const cliMissing = (t: ToolStatus): boolean => t.tone === 'broken' && t.installed === null && /\bis not installed\b|^there is no `/i.test(t.problem ?? '');
-
-/** An agent CLI the last reading could not run, or got no answer from: it may be installed, or answer, by now. */
-export const cliUnread = (tc: ToolchainSection): boolean => tc.tools.some((t) => t.tone === 'broken' || t.unanswered === true);
-
-/** What stands for a version that is not known: a program that is here is not "Not installed" (Tynn #1229). */
-export const noVersionWords = (card: Pick<ToolCard, 'tool'>): string => (card.tool?.present ? 'Version not known' : 'Not installed');
-
-/** Whether the page asks for a check as it opens: a first scan, or an agent CLI that could not run read again (Tynn #1229). */
-export const askOnOpen = (tc: ToolchainSection | null): boolean => tc === null || cliUnread(tc);
-
 export interface ToolchainProblem {
     /** Stable: the tool, or `<lang>:<version>` for one installed version. */
     readonly key: string;
@@ -246,11 +235,42 @@ export interface ToolchainProblem {
     readonly label: string;
     /** What the button sends; `null` = open the tool's panel (nothing one click can fix). */
     readonly action: FeatureAction | null;
+    /** There is a security fix for it (a line that gets none is a problem too, and not one of these). */
+    readonly securityFix?: true;
     /** Said beside the button: whether it asks for a password. */
     readonly note?: 'asks once' | 'no password' | undefined;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What a version with an advisory is called: a line that gets no fixes never reads as having one (Tynn #1237). */
+const security = (what: string, noFixes: true | undefined): Pick<ToolchainProblem, 'title' | 'securityFix'> =>
+    (noFixes ? { title: `${what} gets no security fixes` } : { title: `${what} has a security fix`, securityFix: true });
+
+/** Why Claude works in other apps though Claude Code is not installed (Tynn #1229): each keeps a copy for itself. */
+function ownCopiesWords(name: string, apps: readonly string[]): string {
+    const who = apps.length === 1 ? apps[0] : `${apps.slice(0, -1).join(', ')} and ${apps.at(-1)}`;
+    return `${who} ${apps.length === 1 ? 'keeps its own copy' : 'keep their own copies'}; Genie needs ${name} itself.`;
+}
+
+/**
+ * AN AGENT CLI THAT CANNOT START, said once for the list, the card and the panel: not there, or there and not running. The health
+ * check's own finding says which (`missing`), never the words it came with. `null`: it is not that.
+ */
+export function cliFix(t: ToolStatus, plan: InstallPreview | undefined): { readonly title: string; readonly word: string; readonly why: string | null; readonly label: 'Install' | 'Repair'; readonly action: FeatureAction } | null {
+    if (t.tone !== 'broken') return null;
+    const name = toolTitle(t.tool);
+    const repair: FeatureAction = { kind: 'toolchain.repairCli', tool: t.tool };
+    if (t.missing !== true) return { title: `${name} can't run`, word: 'Installed, does not run', why: t.problem ?? null, label: 'Repair', action: repair };
+    return {
+        title: `${name} isn't installed`, word: 'Not installed', label: 'Install',
+        why: `Genie found no \`${t.tool === 'claude-code' ? 'claude' : t.tool}\` program on this machine. ${t.ownCopies?.length ? ownCopiesWords(name, t.ownCopies) : 'Install adds a copy for Genie; one you already have stays as it is.'}`,
+        action: plan && 'label' in plan ? { kind: 'toolchain.install', tool: t.tool, consent: true } : repair,
+    };
+}
+
+/** What stands where a version would: "Not installed", or that it is there and does not run, or did not answer. */
+export const noVersionWord = (card: ToolCard): string => (card.tool?.unanswered ? 'Version not known' : card.tool ? cliFix(card.tool, undefined)?.word : undefined) ?? 'Not installed';
 
 /**
  * WHAT NEEDS THE PERSON, each with its one fix, most urgent first: a security fix (a tool's, or an installed version's),
@@ -263,10 +283,10 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
     // Security first.
     for (const c of cards.values()) {
         if (c.tool && c.tool.tone === 'security-update') {
-            const to = c.tool.patch ?? c.tool.latest ?? undefined;
+            const to = updateTarget(c.tool);
             out.push({
-                key: c.key, card: c.key, title: `${c.title}${c.tool.installed ? ` ${c.tool.installed}` : ''} has a security fix`, why: c.tool.advisory ?? null,
-                label: to ? `Update to ${to}` : 'Update', action: { kind: 'toolchain.update', tool: c.tool.tool, ...(to ? { version: to } : {}) },
+                key: c.key, card: c.key, ...security(`${c.title}${c.tool.installed ? ` ${c.tool.installed}` : ''}`, c.tool.noFixes), why: c.tool.advisory ?? null,
+                label: to !== null ? `Update to ${to}` : 'Details', action: to !== null ? { kind: 'toolchain.update', tool: c.tool.tool, version: to } : null,
             });
         }
         const view = c.lang ? langView(tc, c.lang) : undefined;
@@ -275,26 +295,22 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
             if (!m.advisory) continue;
             const patch = patchFor(c.lang, m.version, view);
             const sites = m.usedBy?.length ?? 0;
-            const why = [m.advisory.replace(/\.?$/, '.'), sites > 0 ? `${plural(sites, 'site runs', 'sites run')} on it.` : null, patch ? `${patch} installs beside it, on the same line.` : null].filter(Boolean).join(' ');
+            const why = [m.advisory.replace(/\.?$/, '.'), sites > 0 ? `${plural(sites, 'site runs', 'sites run')} on it.` : null, patch ? `${patch} takes its place, and sites on it move over.` : null].filter(Boolean).join(' ');
             out.push({
-                key: `${c.lang}:${m.version}`, card: c.key, title: `${c.title} ${m.version} has a security fix`, why,
-                label: patch ? `Install ${patch}` : 'Versions',
-                action: patch ? ({ kind: INSTALL_KIND[c.lang], version: patch, consent: true } as FeatureAction) : null,
+                key: `${c.lang}:${m.version}`, card: c.key, ...security(`${c.title} ${m.version}`, m.noFixes), why,
+                label: patch ? `Update to ${patch}` : 'Versions',
+                action: patch ? ({ kind: INSTALL_KIND[c.lang], version: patch, consent: true, replaces: m.version } as FeatureAction) : null,
             });
         }
         if (view.system?.advisory) {
-            out.push({ key: `${c.lang}:system`, card: c.key, title: `The ${c.title} on your PATH has a security fix`, why: view.system.advisory, label: 'Versions', action: null });
+            out.push({ key: `${c.lang}:system`, card: c.key, ...security(`The ${c.title} on your PATH`, view.system.noFixes), why: view.system.advisory, label: 'Versions', action: null });
         }
     }
     for (const c of cards.values()) {
         if (!c.tool) continue;
         if (c.tool.unanswered) out.push({ key: c.key, card: c.key, title: `${c.title} did not answer`, why: c.tool.problem ?? null, label: 'Check again', action: { kind: 'toolchain.check' } });
-        if (c.tool.tone !== 'broken') continue;
-        // Not there: "Install", its install plan when there is one, else the vendor's installer (repairCli installs it).
-        if (cliMissing(c.tool)) {
-            const plan = tc.installs?.[c.tool.tool];
-            out.push({ key: c.key, card: c.key, title: `${c.title} isn't installed`, why: c.tool.problem ?? null, label: 'Install', action: plan && 'label' in plan ? { kind: 'toolchain.install', tool: c.tool.tool, consent: true } : { kind: 'toolchain.repairCli', tool: c.tool.tool } });
-        } else out.push({ key: c.key, card: c.key, title: `${c.title} can't run`, why: c.tool.problem ?? null, label: 'Repair', action: { kind: 'toolchain.repairCli', tool: c.tool.tool } });
+        const fix = cliFix(c.tool, tc.installs?.[c.tool.tool]);
+        if (fix) out.push({ key: c.key, card: c.key, title: fix.title, why: fix.why, label: fix.label, action: fix.action });
     }
     for (const f of tc.findings ?? []) {
         if (f.result.kind !== 'needs-install') continue;
@@ -337,7 +353,7 @@ export function toolchainTally(groups: ReadonlyArray<{ readonly cards: readonly 
     return {
         ready: cards.filter((c) => c.state === 'ok' || c.state === 'quiet').length,
         updates: cards.filter((c) => c.state === 'update').length,
-        security: problems.filter((p) => / has a security fix$/.test(p.title)).length,
+        security: problems.filter((p) => p.securityFix).length,
         needYou: problems.length,
     };
 }
@@ -436,3 +452,7 @@ export function unpinnedSitesLine(current: string | null, system: string | null,
     if (listed) return 'Sites with no version chosen cannot start until one of these is the default: choose it above.';
     return 'Sites with no version chosen cannot start until PHP is installed: there is no system PHP.';
 }
+
+/** Does the Toolchain page ask the host as it opens: never scanned, a scan that is old, or a tool that was not there. */
+export const looksOnOpen = (tc: ToolchainSection | null | undefined, now: number): boolean =>
+    shouldCheckUpdates(tc?.checkedAt ?? null, now) || (tc?.tools ?? []).some((t) => t.installed === null);

@@ -160,15 +160,17 @@ export interface DiagnoseInput {
     readonly threadId: string | null;
     readonly lastUsedAt: string | null;
     readonly session: { state: 'starting'; sinceMs: number } | { state: 'running' } | { state: 'crashed'; exitCode: number | null } | null;
+    /** It runs. */
     readonly providerInstalled: boolean;
-    /** Why its CLI cannot run, as the health check found it (Tynn #1229): one that is there is not called not installed. */
-    readonly providerProblem?: string | null;
+    /** It is there and does not run: why, in words. Absent with `providerInstalled` false = it is not there. */
+    readonly providerProblem?: string | null | undefined;
     readonly signedIn: boolean;
     readonly provider?: string;
 }
 
 export type Repair =
     | { action: 'install-provider' }
+    | { action: 'repair-provider' }
     | { action: 'sign-in' }
     | { action: 'restart-graceful' }
     | { action: 'restart-fresh'; reason: string };
@@ -185,7 +187,8 @@ const RESUMABLE = /^[A-Za-z0-9._:-]{1,200}$/;
 
 export function diagnoseAgent(input: DiagnoseInput): Diagnosis {
     const provider = input.provider ?? 'claude';
-    if (!input.providerInstalled) return { state: 'broken', fault: true, cause: input.providerProblem ?? `${provider} is not installed`, repair: { action: 'install-provider' } };
+    if (!input.providerInstalled && input.providerProblem) return { state: 'broken', fault: true, cause: input.providerProblem, repair: { action: 'repair-provider' } };
+    if (!input.providerInstalled) return { state: 'broken', fault: true, cause: `${provider} is not installed`, repair: { action: 'install-provider' } };
     if (!input.signedIn) return { state: 'signed-out', fault: true, cause: `${provider} is not signed in`, repair: { action: 'sign-in' } };
     const s = input.session;
     if (s === null) {

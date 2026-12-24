@@ -205,6 +205,20 @@ describe('invoke', () => {
         expect(capabilityOf('agents.attachment' as never)).toBe('read');
     });
 
+    it('agents.olderMessages (Tynn #1252): a page of messages from before the ledger, from the host; its arguments narrowed', async () => {
+        const f = fakes();
+        const asked: unknown[] = [];
+        const olderMessages = async (agentId: string, ask: unknown) => { asked.push([agentId, ask]); return { ok: true as const, rows: [], before: 12 }; };
+        const api = buildHostApi({ ...f.deps, agentOps: { ...f.deps.agentOps, olderMessages } } as typeof f.deps);
+        expect(await api.invoke('agents.olderMessages' as never, ['agent_a', { before: 900, from: 3, scanBytes: 1e12 }])).toEqual({ ok: true, rows: [], before: 12 });
+        expect(await api.invoke('agents.olderMessages' as never, ['agent_a', { before: null }])).toMatchObject({ ok: true });
+        expect(asked).toEqual([['agent_a', { before: 900, from: 3 }], ['agent_a', { before: null }]]);
+        for (const bad of [[7, { before: 1 }], ['agent_a'], ['agent_a', 900], ['agent_a', {}], ['agent_a', { before: '' }], ['agent_a', { before: {} }], ['agent_a', { before: -1 }], ['agent_a', { before: 9, from: 'x' }]]) {
+            expect(await api.invoke('agents.olderMessages' as never, bad as never), JSON.stringify(bad)).toMatchObject({ ok: false });
+        }
+        expect(asked).toHaveLength(2);
+    });
+
     it('host-only methods throw with where to do them — the RemoteHost refuses them earlier; this is the backstop', async () => {
         const api = buildHostApi(fakes().deps);
         await expect(api.invoke('features.setBrowserBounds', [{}])).rejects.toThrow(/host/);

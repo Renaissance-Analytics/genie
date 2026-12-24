@@ -1,15 +1,15 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
-import { START_FIXES, type StartFailure, type StartFix } from '../../core/claude-start-failure.js';
+import { startFixOf, type StartFailure, type StartFix } from '../../core/claude-start-failure.js';
 
 export type StartFixAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 /**
- * CLAUDE CODE DID NOT START (Tynn #1218), in the chat and the Agent view alike: Genie's sentence, Claude Code's own last
+ * CLAUDE CODE (or Codex, when it is not installed) DID NOT START (Tynn #1218), in the chat and the Agent view alike: Genie's sentence, Claude Code's own last
  * lines as a quote, how it ended, and the one button that fixes it. `onFix` absent = this window may not: no button.
  */
-export function StartFailureCard({ failure, onFix }: { readonly failure: StartFailure; readonly onFix?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined }) {
-    const { fix, label, busy } = START_FIXES[failure.cause];
+export function StartFailureCard({ failure, onFix, instead }: { readonly failure: StartFailure; /** What to do, said where the button would be: it cannot be done from here (Tynn #1220). */ readonly instead?: string | undefined; readonly onFix?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined }) {
+    const { fix, label, busy } = startFixOf(failure);
     const [running, setRunning] = useState(false);
     const [refused, setRefused] = useState<string | null>(null);
     const here = useRef(true);
@@ -35,6 +35,7 @@ export function StartFailureCard({ failure, onFix }: { readonly failure: StartFa
             ) : null}
             {failure.ended ? <span data-start-ended="" className="font-mono text-[11px] text-[var(--fg-3)]">{failure.ended}</span> : null}
             {onFix ? <Button type="button" size="xs" color="blue" data-action="start-fix" data-start-fix={fix} disabled={running} onClick={press}>{running ? busy : label}</Button> : null}
+            {instead ? <p data-start-instead="" className="text-[13px]">{instead}</p> : null}
             {refused !== null ? <span data-start-refused="" className="text-[var(--danger)]">{refused}</span> : null}
         </div>
     );

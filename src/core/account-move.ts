@@ -1,0 +1,89 @@
+/**
+ * A SWITCH OF ACCOUNTS MOVES EVERY AGENT (Tynn #1248): WHEN one goes, and the words for where it is.
+ *
+ * A move ends the agent's process and starts it again on the new account, on the same conversation. It goes at the end of the tool
+ * call the agent is in, and {@link MOVE_BOUND_MS} after the switch at the latest; then a call that is still running is ended, and
+ * named to the new run. What does not hold it: the rest of its turn, its background agents, its shells and its scheduled jobs
+ * (core/cut-work.ts hands those over).
+ */
+
+/** How long after the switch a call that is still running may hold the move. */
+export const MOVE_BOUND_MS = 30_000;
+/** How much longer a file edit may: it is not cut half written, and one that takes a minute more is not writing. */
+export const MOVE_EDIT_MS = 60_000;
+/** Between a call's end and the move, so the provider has written the call's result to its conversation. */
+export const MOVE_SETTLE_MS = 250;
+/** Between two agents' moves on this machine: they do not all start at once. */
+export const MOVE_GAP_MS = 1_500;
+
+/**
+ * `now`, or what it waits for: `step` (its call, or the first sign of a turn just opened), `edit`, `start` (it is still coming up),
+ * `cooling` (Claude may still open a turn for what it took mid-turn); and, with no time limit: `answer` (the person's, to an
+ * approval), `message` (nothing runs, and its failure is on screen) and `account` (a sign-in or an update has the new account's folder).
+ */
+export type MoveWhen = 'now' | 'step' | 'edit' | 'start' | 'cooling' | 'answer' | 'message' | 'account';
+
+export interface MoveState {
+    /** Its process is up and takes prompts. */
+    readonly usable: boolean;
+    readonly approval: boolean;
+    readonly accountBusy: boolean;
+    /** Held on the old account's limit with nothing working. */
+    readonly limitIdle: boolean;
+    readonly editing: boolean;
+    readonly starting: boolean;
+    readonly inTurn: boolean;
+    /** A call of the turn is running. */
+    readonly inCall: boolean;
+    /** The provider has begun the turn: its prompt is in the conversation. */
+    readonly begun: boolean;
+    readonly cooling: boolean;
+    /** Its last turn failed, and nothing of it runs or waits. */
+    readonly failedIdle: boolean;
+    /** {@link MOVE_BOUND_MS} is over; `last`: {@link MOVE_EDIT_MS} too. */
+    readonly due: boolean;
+    readonly last: boolean;
+}
+
+export function moveWhen(s: MoveState): MoveWhen {
+    if (!s.usable) return 'message';
+    // The process that asked is the one the answer goes to: it is never ended with a question open.
+    if (s.approval) return 'answer';
+    if (s.accountBusy) return 'account';
+    if (s.editing && !s.last) return 'edit';
+    if (s.limitIdle || s.due) return s.failedIdle ? 'message' : 'now';
+    if (s.starting) return 'start';
+    if (s.inTurn) return s.inCall || !s.begun ? 'step' : 'now';
+    if (s.cooling) return 'cooling';
+    return s.failedIdle ? 'message' : 'now';
+}
+
+/** What it waits for with no time limit: the header says so. */
+export type MoveAfter = 'answer' | 'message' | 'account';
+export const moveAfter = (when: MoveWhen): MoveAfter | undefined => (when === 'answer' || when === 'message' || when === 'account' ? when : undefined);
+
+const AFTER: Record<MoveAfter, string> = { answer: ' after you answer', message: ' with your next message', account: ' once it is ready' };
+
+/** The account line of an agent that is not staying: the header's and the Dashboard's words, and what they mean, on hover. */
+export function accountLine(a: { readonly label: string; readonly movesTo?: string | undefined; readonly after?: MoveAfter | undefined; readonly restarting?: boolean | undefined }): { words: string; title: string; warn: boolean } {
+    if (a.restarting) return { words: `Restarting on ${a.label}`, title: `Its process starts again on ${a.label}, and it carries on by itself`, warn: true };
+    if (a.movesTo === undefined) return { words: `On ${a.label}`, title: `Running on ${a.label}`, warn: false };
+    const why = a.after === 'answer' ? 'It moves once you have answered what it asks and that step is over'
+        : a.after === 'message' ? 'It is not working. Your next message goes to the new account'
+        : a.after === 'account' ? `A sign-in or an update is using ${a.movesTo}; it moves when that is over`
+        : 'It moves when the step it is in is over, after 30 seconds at the latest, and carries on by itself. Many agents move one after another';
+    return { words: `Switching to ${a.movesTo}${a.after ? AFTER[a.after] : ''}`, title: `Running on ${a.label}. ${why}.`, warn: true };
+}
+
+/** The panel's line for the agents not yet on the active account. */
+export function switchingWords(count: number, to: string, after?: MoveAfter): string {
+    const agents = `${count} ${count === 1 ? 'agent' : 'agents'}`;
+    if (after === 'answer') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} after you answer`;
+    if (after === 'message') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} with your next message`;
+    if (after === 'account') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} once it is ready`;
+    return `${agents} switching to ${to}`;
+}
+
+/** The steps, as the agent's chat says them. */
+export const restartingWords = (to: string, fresh: boolean): string => `Restarting on ${to}${fresh ? ' with a new chat' : ''}.`;
+export const runningWords = (to: string): string => `Running on ${to} now.`;

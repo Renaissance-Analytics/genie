@@ -9,7 +9,6 @@ import { ownCopies } from '../core/provider-own-copies.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { occupiedBy, providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
 import { platformArgv, type Platform } from '../core/toolchain.js';
-import { processEnv, refreshPersistedPath } from './toolchain-ops.js';
 
 /**
  * A PROVIDER CLI'S HEALTH, MEASURED (Tynn #698) — the main-side half: find the file the agent would run, read its first
@@ -39,8 +38,6 @@ export interface ProviderHealthPorts {
     readonly now: () => number;
     /** The names in a folder, none when it is not there: the copies other apps keep (Tynn #1229). Absent = not looked for. */
     readonly names?: (dir: string) => readonly string[];
-    /** Read the PATH this machine has NOW into `env` (Windows: an install changes only the next process's). Absent = `env` is it. */
-    readonly refreshPath?: () => Promise<void>;
     readonly run: (binary: string, args: readonly string[], options?: { readonly timeoutMs?: number; readonly env?: Readonly<Record<string, string>>; readonly input?: string; readonly endInputOnOutput?: string }) => Promise<{ readonly exitCode: number; readonly stdout: string; readonly streams?: { readonly stdout: string; readonly stderr: string } }>;
 }
 
@@ -99,7 +96,7 @@ export function locateProviderProgram(provider: string, ports: ProviderHealthPor
     // THE SAME RESOLUTION AN AGENT'S START USES (session-host.ts providerBinary), so what is measured is what runs.
     const program = resolveProviderProgram(provider, ports);
     const first = providerOnPath(provider, ports);
-    if (program.kind === 'found' && program.using !== 'path') {
+    if (program.kind === 'found' && (program.using !== 'path' || ports.platform !== 'win32')) {
         return { ...file(ports.platform === 'win32' ? program.path : ports.realpath(program.path), ports, program.path), using: program.using };
     }
     if (ports.platform === 'win32') {
@@ -135,14 +132,7 @@ export function argvFor(provider: string, program: ProgramFile, args: readonly s
 
 /** Provider command failures are measurements; a mismatched account is refused before running. */
 export async function checkProviderHealth(provider: string, ports: ProviderHealthPorts, account?: ProviderAccountHome): Promise<ProviderHealth> {
-    let program = locateProviderProgram(provider, ports);
-    // "NOT INSTALLED" IS SAID AFTER A SECOND LOOK (Tynn #1229). This process's PATH is a copy from when it started, or from what
-    // started it (a launcher open for days), and while Claude Code's own updater swaps its program there is none in its place
-    // for a moment. What the second look finds, a start finds too: `env` is the one it reads.
-    if (program === null && ports.refreshPath) {
-        await ports.refreshPath();
-        program = locateProviderProgram(provider, ports);
-    }
+    const program = locateProviderProgram(provider, ports);
     const measured = await measure(provider, ports, program, account);
     const occupied = occupiedBy(provider, ports);
     const health = occupied === null ? measured : { ...measured, occupied };
@@ -188,18 +178,19 @@ export class ProviderHealthBook {
         return this.#latest.get(provider)?.installed ?? true;
     }
 
+    /** Why a CLI that is there does not run, in words; `null` when it runs, is not there, or was not measured. */
+    problem(provider: string): string | null {
+        const health = this.#latest.get(provider);
+        return !health || health.installed || health.fault === 'missing' ? null : health.words;
+    }
+
     signedIn(provider: string): boolean {
         return this.#latest.get(provider)?.signedIn !== false;
     }
 
-    /**
-     * Why an agent on it cannot run, in words; `null` when it can. Asked when somebody asks (Diagnose, a switch), so a reading
-     * that says it cannot is taken again first: it may have been installed since, by Genie or not (Tynn #1229).
-     */
-    async problem(provider: string): Promise<string | null> {
+    /** Asked before somebody is told it cannot run (Diagnose, a switch): a reading that says so is taken again (Tynn #1229). */
+    async again(provider: string): Promise<void> {
         if (!this.installed(provider)) await this.refresh(provider);
-        const now = this.latest(provider);
-        return now === null || now.installed ? null : now.words;
     }
 
     /** Measure one provider now (one check at a time per provider). */
@@ -267,8 +258,6 @@ export function realProviderHealthPorts(run: ProviderHealthPorts['run'], env: Re
         linkTarget: (path) => { try { return readlinkSync(path); } catch { return null; } },
         chosen: (provider) => readProviderChoice(providerChoiceFile(), provider),
         names: (dir) => { try { return readdirSync(dir); } catch { return []; } },
-        // Into Genie's own environment, which every start reads: only when that is the one asked about.
-        ...(env === process.env ? { refreshPath: () => refreshPersistedPath({ platform: process.platform as Platform, run, env: processEnv }) } : {}),
         now: Date.now, run,
     };
 }

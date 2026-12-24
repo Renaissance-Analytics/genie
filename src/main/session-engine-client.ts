@@ -3,6 +3,7 @@ import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { StartWhy } from '../core/start-why.js';
 import type { AttachmentReply } from '../core/thread-store.js';
+import type { OlderReply } from '../core/older-chat.js';
 import type { readTynnPage } from './tynn-page-client.js';
 import { WorkstationReplica } from './workstation-replica.js';
 import { hostname } from 'node:os';
@@ -954,6 +955,11 @@ export class SessionEngineClient {
     /** One image a thread kept, read by the host from its own store (`SessionHost.attachment`, Tynn #642). */
     attachment(agentId: AgentId, attachmentId: string): Promise<AttachmentReply> {
         return this.#value<AttachmentReply>('engine.attachment', [agentId, attachmentId], { ok: false, reason: 'Genie’s agents are not running yet' });
+    }
+
+    /** A page of messages from before the ledger, read by the host from its own store (`SessionHost.olderMessages`, Tynn #1252). */
+    olderMessages(agentId: AgentId, ask: unknown): Promise<OlderReply> {
+        return this.#value<OlderReply>('engine.olderMessages', [agentId, ask], { ok: false, reason: 'Genie’s agents are not running yet' });
     }
 
     async settled(): Promise<void> {

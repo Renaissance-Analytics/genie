@@ -136,7 +136,7 @@ describe('what a person sees', () => {
     });
 
     it('its own window: the same bar, the way back, no tabs, and the door’s notice', () => {
-        const tab = { id: 't', url: 'https://moic.gen/x', title: 'Moic', loading: false, canGoBack: true, canGoForward: false, error: null };
+        const tab = { id: 't', machine: 'local', url: 'https://moic.gen/x', title: 'Moic', loading: false, canGoBack: true, canGoForward: false, error: null };
         const html = renderToStaticMarkup(<SingleSiteWindow snapshot={{ notice: 'Genie sites can’t load', tabs: [tab], active: 't', presetId: 'fit', presets: [], sites: [] }} onBack={noop} onForward={noop} onReload={noop} onPop={noop} />);
         expect(html).toContain('data-site-bar="window"');
         expect(html).toContain('moic.gen');

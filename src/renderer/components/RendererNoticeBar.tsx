@@ -3,6 +3,7 @@ import { Button } from '@particle-academy/react-fancy';
 import { clockAmPm, fullDateTime } from '../../core/clock-words.js';
 import { rendererNoticeWords, type RendererNotice } from '../../core/renderer-notice.js';
 import { CrashReport, type CrashReportPort, type SafeModeAnswer } from './SafeModeBanner.js';
+import { Acts, KeptAway } from '../only-look.js';
 
 export interface RendererNoticeBarProps {
     notice: RendererNotice | null | undefined;
@@ -35,12 +36,12 @@ export function RendererNoticeBar({ notice, clock = clockAmPm, onDismiss, crashR
         <div role="status" data-renderer-notice={notice.reason} className="flex shrink-0 flex-col gap-1.5 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-2 text-[12px] text-[var(--fg-2)]">
             <div className="flex items-center gap-3">
                 <span className="text-[var(--warning)]" title={fullDateTime(notice.at)}>{rendererNoticeWords(notice, clock)}</span>
-                <Button type="button" size="xs" variant="ghost" data-action="renderer-notice-dismiss" disabled={dismiss?.phase === 'busy'} onClick={run}>
+                <Acts><Button type="button" size="xs" variant="ghost" data-action="renderer-notice-dismiss" disabled={dismiss?.phase === 'busy'} onClick={run}>
                     {dismiss?.phase === 'busy' ? 'Dismissing…' : dismiss?.phase === 'failed' ? 'Retry' : 'Dismiss'}
-                </Button>
+                </Button></Acts>
                 {dismiss?.phase === 'failed' ? <span data-renderer-outcome="dismiss" className="text-[var(--danger,#d33)]">Not dismissed: {dismiss.reason}</span> : null}
             </div>
-            {crashReport ? <CrashReport port={crashReport} /> : null}
+            {crashReport ? <KeptAway><CrashReport port={crashReport} /></KeptAway> : null}
         </div>
     );
 }

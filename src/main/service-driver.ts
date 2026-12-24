@@ -1,5 +1,5 @@
-import { containerPlan, SERVICE_CATALOG, type Credentials, type CustomEngineSpec, type EngineAdmin, type ServiceScope } from '../core/services.js';
-import { randomUUID } from 'node:crypto';
+import { containerNameOf, containerPlan, imageFor, SERVICE_CATALOG, type Credentials, type CustomEngineSpec, type EngineAdmin, type ServiceScope } from '../core/services.js';
+import { createHash, randomUUID } from 'node:crypto';
 import { maskUpdateFailure, parseUpdateContainer, recreateServiceArgs, updateFingerprint } from '../core/service-update.js';
 
 export type ServiceImageUpdate = { kind: 'needs-consent'; image: string; note: string } | { kind: 'updated'; image: string; restarted: boolean };
@@ -59,6 +59,7 @@ const DOCKER_QUERIES: ReadonlySet<string> = new Set(['version', 'image', 'contai
 
 /** The exit code a runner answers when the `docker` binary is not on this machine (the shell's own "command not found"). */
 export const DOCKER_NOT_INSTALLED_EXIT = 127;
+export const DOCKER_NOT_INSTALLED = 'Docker is not installed on this machine; service engines need it';
 
 /** Genie 1's DEFAULT_LOG_TAIL (argv.ts): how many lines a log read gives when none is asked for. */
 export const DEFAULT_LOG_TAIL = 500;
@@ -160,6 +161,25 @@ export type ContainerState = { state: 'running'; since: string } | { state: 'exi
 /** Docker's own answer that a container (or object) does not exist. */
 const NO_SUCH = /\bNo such (container|object)\b/i;
 type Availability = { ok: true; version: string } | { ok: false; reason: string };
+
+/** On the shared Mailpit Genie makes: which Genie made it (Tynn #1242). */
+const MAIL_LABEL = 'ai.genie.mail';
+/** This Genie, by the directory its inbox book is in: two Genies on one machine never take each other's container. */
+const mailOwner = (smtpAuthDir: string): string => createHash('sha256').update(smtpAuthDir).digest('hex').slice(0, 16);
+
+interface InspectedMail {
+    readonly Id?: string;
+    readonly State?: { readonly Status?: string };
+    readonly Config?: { readonly Image?: string; readonly Env?: readonly string[] | null; readonly Labels?: Readonly<Record<string, string>> | null };
+    readonly HostConfig?: { readonly PortBindings?: Readonly<Record<string, readonly { readonly HostPort?: string }[] | null>> | null };
+}
+
+/** `made`: what it was made with, `null` when Docker does not show all of it. */
+export interface LeftoverMail {
+    readonly id: string;
+    readonly ran: boolean;
+    readonly made: { readonly port: number; readonly surfaces: Readonly<Record<string, number>>; readonly credentials: Credentials } | null;
+}
 
 export class ServiceDriver {
     readonly #run: DockerRunner;
@@ -289,20 +309,22 @@ export class ServiceDriver {
     async #askAvailable(): Promise<Availability> {
         try {
             const r = await this.#run(['version', '--format', '{{.Server.Version}}']);
-            if (r.exitCode === DOCKER_NOT_INSTALLED_EXIT) return { ok: false, reason: 'Docker is not installed on this machine; service engines need it' };
+            if (r.exitCode === DOCKER_NOT_INSTALLED_EXIT) return { ok: false, reason: DOCKER_NOT_INSTALLED };
             if (r.exitCode !== 0 || /cannot connect/i.test(r.stdout)) {
                 return { ok: false, reason: 'Docker is installed but its daemon is not running; start Docker Desktop (or dockerd) and try again' };
             }
             return { ok: true, version: r.stdout.trim() };
         } catch {
-            return { ok: false, reason: 'Docker is not installed on this machine; service engines need it' };
+            return { ok: false, reason: DOCKER_NOT_INSTALLED };
         }
     }
 
-    async ensureImage(image: string, options: { consent: boolean }): Promise<{ kind: 'present' | 'pulled' | 'needs-consent'; image: string; note?: string }> {
+    /** `onPull`: it is not here and is being downloaded now. */
+    async ensureImage(image: string, options: { consent: boolean; onPull?: () => void }): Promise<{ kind: 'present' | 'pulled' | 'needs-consent'; image: string; note?: string }> {
         const have = await this.#run(['image', 'inspect', image]);
         if (have.exitCode === 0) return { kind: 'present', image };
         if (!options.consent) return { kind: 'needs-consent', image, note: `${image} is not on this machine; pulling it downloads the image from ${registryOf(image)}.` };
+        options.onPull?.();
         const pulled = await this.#run(['pull', image]);
         if (pulled.exitCode !== 0) throw new Error(pulled.stdout.trim() || `docker pull ${image} failed`);
         return { kind: 'pulled', image };
@@ -387,6 +409,28 @@ export class ServiceDriver {
         return { kind: 'updated', image, restarted: running };
     }
 
+    /**
+     * GENIE'S SHARED MAILPIT, MADE AND NEVER RECORDED (Tynn #1242): a set-up cut off between `create` and the registry's
+     * record left it. Ours only when its name, its image AND this Genie's label all say so; anything else answers `null`, and
+     * `create` refuses it by name without touching it. Reads only.
+     */
+    async leftoverMail(input: { major: string; smtpAuthDir: string }): Promise<LeftoverMail | null> {
+        const def = SERVICE_CATALOG.find((e) => e.engine === 'mailpit')!;
+        const found = await this.#run(['container', 'inspect', containerNameOf({ scope: { kind: 'shared' }, engine: 'mailpit', version: input.major })]);
+        if (found.exitCode !== 0) return null;
+        let c: InspectedMail | undefined;
+        try { c = (JSON.parse(found.stdout) as InspectedMail[])[0]; } catch { return null; }
+        if (!c?.Id || c.Config?.Image !== imageFor(def, input.major) || c.Config.Labels?.[MAIL_LABEL] !== mailOwner(input.smtpAuthDir)) return null;
+        const port = (inner: number): number | null => { const n = Number(c.HostConfig?.PortBindings?.[`${inner}/tcp`]?.[0]?.HostPort); return Number.isInteger(n) && n > 0 ? n : null; };
+        const smtp = port(def.internalPort);
+        const surfaces: Record<string, number> = {};
+        for (const s of def.surfaces ?? []) { const n = port(s.internalPort); if (n !== null) surfaces[s.name] = n; }
+        const login = /^MP_SEND_API_AUTH=([^:]+):(.+)$/.exec(c.Config.Env?.find((e) => e.startsWith('MP_SEND_API_AUTH=')) ?? '');
+        const whole = smtp !== null && Object.keys(surfaces).length === (def.surfaces ?? []).length && login !== null;
+        // Docker's own `created`: it never ran, so it never held a mail.
+        return { id: c.Id, ran: c.State?.Status !== 'created', made: whole ? { port: smtp, surfaces, credentials: { user: login[1]!, password: login[2]! } } : null };
+    }
+
     /** `configFile`: the host file an engine that reads its tenants from one (Sockudo) is given, read-only. */
     async create(input: { engine: string; major: string; scope: ServiceScope; publishedPort: number; credentials?: Credentials; admin?: EngineAdmin; surfacePorts?: Readonly<Record<string, number>>; custom?: CustomEngineSpec; configFile?: string; variant?: string; smtpAuthDir?: string }): Promise<{ ok: true; name: string; existed?: true } | { ok: false; reason: string }> {
         const plan = containerPlan(input);
@@ -410,6 +454,8 @@ export class ServiceDriver {
         // `--mount`, not `-v`: a Windows source path's drive colon would split a `-v` spec.
         for (const m of plan.mounts ?? []) args.push('--mount', `type=bind,source=${m.source},target=${m.target},readonly`);
         args.push('--restart', 'unless-stopped');
+        // Whose it is, for `leftoverMail` below.
+        if (input.smtpAuthDir) args.push('--label', `${MAIL_LABEL}=${mailOwner(input.smtpAuthDir)}`);
         // `--entrypoint` takes one word and must precede the image; what it runs follows the image (SeaweedFS's `-c …`).
         if (plan.entrypoint) args.push('--entrypoint', plan.entrypoint);
         for (const [k, v] of Object.entries(plan.env)) args.push('-e', `${k}=${v}`);

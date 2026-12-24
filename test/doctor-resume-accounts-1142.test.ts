@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
@@ -12,11 +12,9 @@ import type { DriverFor } from '../src/main/session-host.js';
 import { Store } from '../src/main/store.js';
 
 /**
- * DOCTOR MODE RESUMES ON THE ACCOUNT THAT HOLDS THE CONVERSATION (Tynn #1142, issue #829). #2278 (Tynn #1131) made a start
- * that would resume a Claude conversation ask the account's history first, and run on the account that has it. Doctor mode
- * built its SessionHost with no accounts at all, so a resume there ran on the provider's default home whatever the person
- * had chosen, and never looked in another account. Now doctor's host gets the SAME lookup normal Genie's does (one helper,
- * sessionAccountsOf), read from Genie's account book (or doctor's copy of it, beside a running Genie).
+ * DOCTOR MODE GOES ON WITH AN AGENT'S CHAT AS NORMAL GENIE DOES (Tynn #1142, issue #829; #1244): on the active account of Genie's
+ * account book (or of doctor's copy of it, beside a running Genie), whichever account the chat was made on. The chat is made
+ * reachable from that account's folder first, with the real folders and the real look for it.
  *
  * Fixtures name no person.
  */
@@ -36,24 +34,30 @@ beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), 'genie-1142-doctor-'));
     ws = join(home, 'projects', 'orbit');
     await mkdir(ws, { recursive: true });
+    // The machine's own chats: a fixture home, never this machine's.
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(home, '.claude'));
+    vi.stubEnv('CODEX_HOME', join(home, '.codex'));
 });
 afterEach(async () => {
     for (const r of runs) await r.stop();
     runs = [];
+    vi.unstubAllEnvs();
     await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
 /** Genie's account book: the legacy defaults, and two Claude accounts of their own; A is active. */
 async function writeBook(): Promise<{ A: AccountRecord; B: AccountRecord }> {
-    const A = own('a', join(home, 'accounts', 'claude', 'a'));
-    const B = own('b', join(home, 'accounts', 'claude', 'b'));
+    const A = own('a', join(home, 'accounts', 'claude', `account_${'a'.repeat(32)}`));
+    const B = own('b', join(home, 'accounts', 'claude', `account_${'b'.repeat(32)}`));
     const legacy = (provider: 'claude' | 'codex') => ({ id: `account_legacy_${provider}`, provider, label: 'Account 1', labelEdited: false, home: join(home, `.${provider}`), legacy: true, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-20T00:00:00Z' });
+    for (const a of [A, B]) await mkdir(a.configDir!, { recursive: true });
+    await mkdir(join(home, '.claude', 'projects'), { recursive: true });
     await mkdir(runtimeDir(home), { recursive: true });
     await writeFile(join(runtimeDir(home), 'accounts.json'), JSON.stringify({ version: 1, accounts: [legacy('claude'), legacy('codex'), A, B], active: { claude: A.id } }));
     return { A, B };
 }
 
-function doctor(running: { running: true; pid: number; agents: readonly string[] | null } | { running: false }, holds: Record<string, 'present' | 'absent'>) {
+function doctor(running: { running: true; pid: number; agents: readonly string[] | null } | { running: false }) {
     const started: Array<{ name: string; account: string | null; resume: string | null }> = [];
     const driverFor: DriverFor = (record, _cwd, resume, extras) => ((options: { events: DriverEvents }) => {
         void options;
@@ -64,7 +68,6 @@ function doctor(running: { running: true; pid: number; agents: readonly string[]
         genieHome: home, besideHome: join(home, 'doctor-beside'), genieRunning: () => running,
         prepareOsaHome: async () => { await mkdir(join(home, 'osa'), { recursive: true }); },
         driverFor, processTree: tree,
-        threadInAccount: (_thread, configDir) => holds[configDir ?? ''] ?? 'absent',
     });
     runs.push(run);
     const start = async (agent: string) => {
@@ -76,38 +79,40 @@ function doctor(running: { running: true; pid: number; agents: readonly string[]
     return { start, started };
 }
 
-describe('doctor mode resumes a conversation on the account that has it', () => {
-    it('the active account lacks it and another has it: the agent runs on THAT account, on its conversation (Genie closed)', async () => {
-        const { A, B } = await writeBook();
-        const kai = { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws_orbit', provider: 'claude', name: 'kai' }), threadId: THREAD };
+/** The chat's file, in a `projects` folder that `configDir` has of its own (a CLI that ran there while its link was missing). */
+async function chatIn(configDir: string): Promise<void> {
+    await mkdir(join(configDir, 'projects', '-orbit'), { recursive: true });
+    await writeFile(join(configDir, 'projects', '-orbit', `${THREAD}.jsonl`), 'the chat');
+}
+const reached = (account: AccountRecord) => readFile(join(account.configDir!, 'projects', '-orbit', `${THREAD}.jsonl`), 'utf8');
+
+describe('doctor mode goes on with a chat on the active account, whichever it was made on', () => {
+    async function kai(): Promise<void> {
+        const record = { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws_orbit', provider: 'claude', name: 'kai' }), threadId: THREAD };
         const store = new Store(home);
         await store.writeWorkspaces([{ id: 'ws_orbit', path: ws }]);
-        await store.writeAgents([kai]);
-        const d = doctor({ running: false }, { [A.configDir!]: 'absent', [B.configDir!]: 'present' });
+        await store.writeAgents([record]);
+    }
+    it.each([
+        ['Genie closed', { running: false }],
+        ['beside a running Genie (on doctor’s copy of the account book)', { running: true, pid: 4242, agents: [] }],
+    ] as const)('left in another account\'s folder: it runs on the ACTIVE account, on its own chat (%s)', async (_when, running) => {
+        const { A, B } = await writeBook();
+        await kai();
+        await chatIn(B.configDir!);
+        const d = doctor(running);
         const r = await d.start('kai');
         expect(r.isError, r.text).toBe(false);
-        expect(d.started).toEqual([{ name: 'kai', account: B.id, resume: THREAD }]);
+        expect(d.started).toEqual([{ name: 'kai', account: A.id, resume: THREAD }]);
+        expect(await reached(A)).toBe('the chat');
+        expect(await reached(B)).toBe('the chat');
     });
 
-    it('beside a running Genie (on doctor’s copy of the account book): the same', async () => {
-        const { A, B } = await writeBook();
-        const kai = { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws_orbit', provider: 'claude', name: 'kai' }), threadId: THREAD };
-        const store = new Store(home);
-        await store.writeWorkspaces([{ id: 'ws_orbit', path: ws }]);
-        await store.writeAgents([kai]);
-        const d = doctor({ running: true, pid: 4242, agents: [] }, { [A.configDir!]: 'absent', [B.configDir!]: 'present' });
-        const r = await d.start('kai');
-        expect(r.isError, r.text).toBe(false);
-        expect(d.started).toEqual([{ name: 'kai', account: B.id, resume: THREAD }]);
-    });
-
-    it('CONTROL: the active account has it: it runs there', async () => {
-        const { A, B } = await writeBook();
-        const kai = { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws_orbit', provider: 'claude', name: 'kai' }), threadId: THREAD };
-        const store = new Store(home);
-        await store.writeWorkspaces([{ id: 'ws_orbit', path: ws }]);
-        await store.writeAgents([kai]);
-        const d = doctor({ running: false }, { [A.configDir!]: 'present', [B.configDir!]: 'present' });
+    it('CONTROL: among the machine\'s chats: it runs there too', async () => {
+        const { A } = await writeBook();
+        await kai();
+        await chatIn(join(home, '.claude'));
+        const d = doctor({ running: false });
         expect((await d.start('kai')).isError).toBe(false);
         expect(d.started).toEqual([{ name: 'kai', account: A.id, resume: THREAD }]);
     });

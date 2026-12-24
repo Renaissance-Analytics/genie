@@ -2,6 +2,7 @@ import { Button, Icon, Modal } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { Flash } from './Flash.js';
 import { importedAgentsOffer, type ImportedAgent } from '../../core/agent-adoption.js';
+import { LookOff } from '../only-look.js';
 import { ProviderLogo } from './ProviderLogo.js';
 
 /**
@@ -32,7 +33,7 @@ function unregisteredAgentList({ agents, busy, verb, onAct }: { agents: readonly
                         {a.refusal ? <span data-adopt-refusal="" className="text-xs text-[var(--danger)]">{a.refusal}</span> : null}
                     </div>
                     {a.refusal === null ? (
-                        <Button type="button" size="xs" data-action={verb.action} data-agent={a.name} loading={busy === a.name} disabled={busy !== null} onClick={() => onAct(a.name)}>{busy === a.name ? verb.busyLabel : verb.label}</Button>
+                        <LookOff><Button type="button" size="xs" data-action={verb.action} data-agent={a.name} loading={busy === a.name} disabled={busy !== null} onClick={() => onAct(a.name)}>{busy === a.name ? verb.busyLabel : verb.label}</Button></LookOff>
                     ) : null}
                 </li>
             ))}

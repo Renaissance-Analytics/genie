@@ -11,7 +11,6 @@
  * name and words a person can act on. `main/provider-health.ts` measures; this file judges.
  */
 
-import { notInstalledWords } from './provider-own-copies.js';
 import type { ProviderCopy } from './provider-copies.js';
 
 export type ProviderFault =
@@ -74,6 +73,8 @@ export interface ProviderHealth {
     readonly ok: boolean;
     /** The CLI runs; or it is there and has not answered yet (`no-answer`), which is no reason to call it missing. */
     readonly installed: boolean;
+    /** `missing` only: the apps found here that keep a copy of their own (Tynn #1229). Absent = none was found. */
+    readonly ownCopies?: readonly string[];
     /** What its status call said; `null` when it could not say. */
     readonly signedIn: boolean | null;
     readonly version: string | null;
@@ -132,10 +133,10 @@ export function judgeProviderHealth(input: ProviderHealthInput): ProviderHealth 
     const done = (fault: ProviderFault | null, words: string | null, extra: { version?: string | null; signedIn?: boolean | null } = {}): ProviderHealth => {
         const installed = fault === null || !CANNOT_RUN.has(fault);
         const signedIn = extra.signedIn ?? null;
-        return { provider: input.provider, ok: installed && signedIn !== false, installed, signedIn, version: extra.version ?? null, program: input.program?.path ?? null, fault, words, checkedAt: input.checkedAt };
+        return { provider: input.provider, ok: installed && signedIn !== false, installed, signedIn, version: extra.version ?? null, program: input.program?.path ?? null, fault, words, checkedAt: input.checkedAt, ...(fault === 'missing' && input.ownCopies?.length ? { ownCopies: input.ownCopies } : {}) };
     };
     const program = input.program;
-    if (program === null) return done('missing', notInstalledWords(name, input.ownCopies));
+    if (program === null) return done('missing', `${name} is not installed: Genie found no \`${input.provider}\` program on this machine`);
     if (!program.exists) return done('shim-target-missing', `${name} is broken: ${program.via ?? 'its launcher'} points at ${program.path}, which is not there`);
     const kind = program.head === null ? ({ kind: 'unknown' } as const) : programKind(program.head);
     if (kind.kind === 'placeholder') {

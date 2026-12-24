@@ -57,10 +57,3 @@ export function ownCopies(provider: string, ports: OwnCopyPorts): OwnCopy[] {
     }
     return found;
 }
-
-/** Not installed, in one sentence: with the apps that have a copy of their own, when there are any. */
-export function notInstalledWords(name: string, apps: readonly string[] = []): string {
-    if (apps.length === 0) return `${name} is not installed on this machine`;
-    const who = apps.length === 1 ? apps[0] : `${apps.slice(0, -1).join(', ')} and ${apps.at(-1)}`;
-    return `${name} is not installed: ${who} ${apps.length === 1 ? 'keeps its own copy' : 'keep their own copies'}, and Genie needs ${name} itself`;
-}

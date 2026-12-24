@@ -459,7 +459,7 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
             return { ...base, icon: 'history', tone: 'muted', kind: 'run', main: row.event.resumed ? 'Run started · the agent resumed its conversation (it remembers all of it, including anything from before Genie recorded it)' : 'Run started · a new conversation', lane: null };
 
         case 'earlier':
-            return { ...base, icon: 'history', tone: 'muted', kind: 'earlier', main: `${row.event.count.toLocaleString('en-US')} earlier recorded rows are not shown`, lane: null };
+            return { ...base, icon: 'history', tone: 'muted', kind: 'earlier', main: row.event.count === 0 ? 'The earlier recorded rows could not be read' : `${row.event.count.toLocaleString('en-US')} earlier recorded rows are not shown`, lane: null };
 
         case 'turn': {
             // The board's divider: `Turn 14 · started by you · 14:07:12` (the time is the row's own).

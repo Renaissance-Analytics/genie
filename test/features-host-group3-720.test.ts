@@ -68,6 +68,10 @@ describe('host feature group three with no window (Tynn #720)', () => {
         for (const kind of ['integrations.githubSignIn', 'integrations.githubCancelSignIn', 'integrations.githubRefresh', 'integrations.githubSignOut'] as const) await act({ kind });
         expect(f.accountCalls).toEqual([['github.start'], ['github.cancel'], ['github.refresh'], ['github.out']]);
     });
+    it('Try again for Genie’s own MCP reaches the host that runs it (Tynn #1230)', async () => {
+        await act({ kind: 'integrations.mcpRetry' });
+        expect(f.accountCalls).toEqual([['mcp.retry']]);
+    });
     it('keyring Fix and Cancel use the owned operation ports', async () => {
         await act({ kind: 'keyring.fix' }); await act({ kind: 'keyring.cancel' });
         expect(f.keyring).toMatchObject({ pressed: 1, cancelled: 1 });

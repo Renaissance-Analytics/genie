@@ -11,13 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * The file system's refusal is made here (rmdir of the folder itself fails as a busy folder does); nothing else is faked.
  */
 const stuck = vi.hoisted(() => ({ path: null as string | null }));
-vi.mock('node:fs', async (original) => {
-    const real = await original<typeof import('node:fs')>();
-    const rmdirSync = ((path: string, ...rest: unknown[]) => {
+vi.mock('node:fs/promises', async (original) => {
+    const real = await original<typeof import('node:fs/promises')>();
+    const rmdir: typeof real.rmdir = async (path, ...rest) => {
         if (stuck.path !== null && String(path) === stuck.path) throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), { code: 'EBUSY' });
-        return (real.rmdirSync as (...a: unknown[]) => void)(path, ...rest);
-    }) as typeof real.rmdirSync;
-    return { ...real, default: { ...real, rmdirSync }, rmdirSync };
+        return real.rmdir(path, ...rest);
+    };
+    return { ...real, default: { ...real, rmdir }, rmdir };
 });
 
 const { removeAccountDir } = await import('../src/main/claude-account-dirs.js');
@@ -35,25 +35,25 @@ describe('removeAccountDir: partial or not', () => {
     });
     afterEach(() => { stuck.path = null; rmSync(dir, { recursive: true, force: true }); });
 
-    it('a folder that could not be removed completely is `partial`, and the same call finishes it once it can', () => {
+    it('a folder that could not be removed completely is `partial`, and the same call finishes it once it can', async () => {
         stuck.path = account();
-        const first = removeAccountDir(account(), accountsRoot());
+        const first = await removeAccountDir(account(), accountsRoot());
         expect(first).toMatchObject({ ok: false, partial: true });
         expect(first.ok === false && first.reason).toMatch(/could not be removed completely: EBUSY/);
         // Part of it went (its file), the folder is still there.
         expect(existsSync(join(account(), 'settings.json'))).toBe(false);
         expect(existsSync(account())).toBe(true);
         stuck.path = null;
-        expect(removeAccountDir(account(), accountsRoot())).toEqual({ ok: true });
+        expect(await removeAccountDir(account(), accountsRoot())).toEqual({ ok: true });
         expect(existsSync(account())).toBe(false);
     });
 
-    it('CONTROL: a folder Genie will not remove at all is not `partial`', () => {
+    it('CONTROL: a folder Genie will not remove at all is not `partial`', async () => {
         mkdirSync(join(account(), 'projects'));
-        const own = removeAccountDir(account(), accountsRoot());
+        const own = await removeAccountDir(account(), accountsRoot());
         expect(own.ok).toBe(false);
         expect(own.ok === false && own.partial).toBeUndefined();
-        const notGenies = removeAccountDir(join(dir, 'elsewhere'), accountsRoot());
+        const notGenies = await removeAccountDir(join(dir, 'elsewhere'), accountsRoot());
         expect(notGenies.ok === false && notGenies.partial).toBeUndefined();
     });
 });

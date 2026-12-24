@@ -92,6 +92,8 @@ import { ActivityFeeds } from './activity-feeds.js';
 import { PauseAlerts } from '../core/account-pause.js';
 import { featureWindow } from './feature-window.js';
 import { QuestionWindow } from './question-window.js';
+import { QuestionDraftStore } from './question-draft-store.js';
+import { readQuestionDraft } from '../core/kept-question-draft.js';
 import { RemoteQuestions } from './remote-questions.js';
 import { electronQuestionWindow } from './question-window-electron.js';
 import { readV1Settings } from './v1-settings.js';
@@ -1077,10 +1079,6 @@ let browserLinked = false;
 /** What a browser needs, said whenever it changes and whenever the link comes back. Set once the services are composed. */
 let publishBrowserFacts: () => void = () => {};
 
-/**
- * Where "latest" comes from, per tool (toolchain-prober.ts `latestIndex`): every command it runs goes through the same
- * platform routing as the probe and the update, so on Windows `npm outdated -g` reaches npm.cmd through cmd.exe.
- */
 /** Genie 2's own toolchain data: the CA bundle and its ini, the remembered PATH order (toolchain-ops.ts). */
 const toolchainDataDir = (): string => join(genieRoot(), 'genie2-toolchain');
 /** T4: where Genie's managed PHP versions live, and how a site's pin finds one (read at each start — no cache). */
@@ -1955,7 +1953,25 @@ async function boot(): Promise<void> {
     ipcMain.on('genie:remote-question-acted', (event, id: unknown, outcome: unknown) => {
         if (typeof id === 'string') remoteQuestions.settle(event.sender.id, id, outcome);
     });
+    // WHAT IS WRITTEN IN A QUESTION AND NOT SENT, on this device (Tynn #1250): the question window's, and the Dashboard's by the
+    // host it drives. Written a moment after the typing pauses, and whatever is left when this process ends, however it ends.
+    const questionDrafts = QuestionDraftStore.open(app.getPath('userData'));
+    process.on('exit', () => questionDrafts.flush());
+    app.on('will-quit', () => questionDrafts.flush());
+    ipcMain.handle('genie:question-answers', () => questionDrafts.under('dashboard:'));
+    ipcMain.on('genie:question-answer', (_event, host: unknown, id: unknown, raw: unknown) => {
+        if (typeof host !== 'string' || typeof id !== 'string') return;
+        const draft = raw === null ? null : readQuestionDraft(id, raw);
+        if (raw === null || draft) questionDrafts.save(`dashboard:${host}`, id, draft);
+    });
+    let hostDeckKnown = false;
     questionWindow = new QuestionWindow({
+        kept: {
+            all: () => questionDrafts.of('window'),
+            save: (name, draft) => questionDrafts.save('window', name, draft),
+            nameOf: (id) => remoteQuestions.keyOf(id),
+            known: () => hostDeckKnown,
+        },
         // genie-host's Deck (deck.watch, Tynn #941 2f-2): the same questions every window's Pending Questions shows, judged
         // stale there; and the connected machine's (Tynn #726).
         items: () => [...hostDeckNow, ...remoteQuestions.items()],
@@ -1980,6 +1996,7 @@ async function boot(): Promise<void> {
     // The host's Deck as it changes: the question window, and the tray's count (Tynn #941, 2f-2).
     ownProtocol.watchDeck((items) => {
         hostDeckNow = items;
+        hostDeckKnown = true;
         questionWindow?.changed();
     });
     // Do Not Disturb turned OFF, by hand or on its schedule, opens what waited (Tynn #721).

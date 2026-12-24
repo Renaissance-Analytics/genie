@@ -64,8 +64,8 @@ export interface DataRootRule {
     readonly agentsWork?: readonly string[];
 }
 
-/** The thread store's lock on a thread (prism-harness: `<log>.json.lock`), and the file it takes one through (`.lock.candidate-<hex>`). */
-const LOCKS = '\\.lock(?:\\.candidate-[0-9a-f]+)?$';
+/** The thread store's lock on a thread (prism-harness: `<log>.json.lock`), the folder it takes one through (`.lock.candidate-<hex>`), and one Genie moved aside, its owner gone (`.lock.gone-<hex>`). */
+const LOCKS = '\\.lock(?:\\.(?:candidate|gone)-[0-9a-f]+)?$';
 /** A write on its way to its name: `x.tmp`, `x.<pid>.tmp`, `x.<pid>.<n>.tmp`, `x.<uuid>.tmp`. */
 const TEMPS = '\\.tmp$';
 
@@ -110,6 +110,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/device-hosts.json', false, 'the machines this one is paired with; the tokens are in the keychain'),
     state('keychain-migration.json', false, 'which secrets an older Genie’s files were moved from'),
     state('runtime/remote-devices.json', false, 'the devices paired with this machine, by the hash of their token'),
+    state('runtime/guest-mail-off.json', false, 'the people whose agents\u2019 mail is turned off here, by a hash of who their share link says they are'),
     state('runtime/app-inbox.json', false, 'the app inbox’s script keys, by their hash'),
     state('runtime/mail-inboxes.json', false, 'the mail inboxes, with the hash of each password'),
     state('runtime/services.json', false, 'the service engines and each workspace’s databases, with their passwords'),
@@ -145,6 +146,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/launcher.json', 'the launcher’s pid, endpoint, build and schema'),
     machine('runtime/launcher.token', 'the token a client or the host says to the launcher'),
     machine('runtime/host-update.json', 'the host’s update as the launcher last saw it, while it is under way or has failed (Tynn #1129)'),
+    machine('runtime/update-asked.json', 'what a person asked to update, for the launcher that takes over from the one they asked; removed before it is done (Tynn #1234)'),
     machine('runtime/logon.json', 'the person’s two logon settings as the client last said them to the launcher (Tynn #1058 L5)'),
     machine('runtime/host-stopping.json', 'the host’s stop, said as it goes, for the launcher waiting on it (Tynn #1079); removed once the host has gone'),
     machine('runtime/startup-updates.json', 'what the host is updating as it starts, for a window waiting for it (Tynn #1067); removed once it is done'),
@@ -171,7 +173,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
 
     // --- MACHINE: installed, downloaded or generated; made again when it is missing -----------------------------------
     machine('host/', 'the host’s own copy of its runtime and its code, made from the install', { live: true }),
-    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'cli-update-failures.json'] }),
+    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'cli-update-failures.json', 'patch-failures.json', 'patch-marks.json'] }),
     machine('runtime/caddy-bin/', 'the front door’s program, copied from the install'),
     machine('runtime/caddy/', 'the front door’s configuration and its own storage'),
     machine('runtime/prism-supervisor/', 'an older supervisor build'),
@@ -180,6 +182,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/php-trust/', 'the CA bundle PHP is given', { names: ['genie-ca-bundle.pem', 'zzz-genie-trust.ini'] }),
     machine('runtime/hosts.next', 'the hosts file about to be installed'),
     machine('runtime/mailpit-auth/', 'the mail engine’s password file, written from the inboxes'),
+    machine('runtime/claude-launch/', 'the settings Genie starts Claude Code with in a Take Over terminal'),
     machine('runtime/untrusted-agent/', 'the instructions generated for an agent in a workspace not yet trusted'),
     machine('runtime/local-staging/', 'uploads on their way to a workspace'),
     machine('runtime/.updater/', 'the updater’s own Chromium folder'),

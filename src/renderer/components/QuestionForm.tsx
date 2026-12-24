@@ -2,10 +2,13 @@ import { Button, ContentRenderer } from '@particle-academy/react-fancy';
 import { OptionVisual, QuestionGallery } from './QuestionVisuals.js';
 import { genieClipboardWriter } from '../clipboard.js';
 import { CONTAINED_PROSE } from '../prose-contain.js';
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { toggleChoice, unansweredCount } from '../../core/deck-resolve.js';
-import type { QuestionDraft } from '../../core/question-drafts.js';
+import { carryDraft, draftMessage, draftWritten, questionChanged, questionRead, writeDraft, type QuestionDraft } from '../../core/question-drafts.js';
+import { isRemoteQuestionId } from '../../core/remote-question-id.js';
+import type { CopyState } from './ChatProse.js';
+import { copyText, copyWords } from './CopyText.js';
 import { imageTypeOf } from '../../core/prompt-content.js';
 import { QUESTION_IMAGE_COUNT_REFUSAL, QUESTION_IMAGE_LIMITS, questionImageRefusal, type QuestionImageDraft } from '../../core/question-images.js';
 
@@ -36,6 +39,15 @@ import { QUESTION_IMAGE_COUNT_REFUSAL, QUESTION_IMAGE_LIMITS, questionImageRefus
  * `initial` starts it and `onDraft` hears every change, so a surface that shows several questions (the question window's
  * queue) keeps each one's draft by question id and hands it back when the person returns to it — nothing typed is lost
  * to another agent's question arriving, or to looking at another question (the owner, 2026-10-15).
+ *
+ * ## Its agent never changes it under the person (Tynn #1250)
+ *
+ * The owner, 2026-12-23: "I was just typing in the FTQ and the agent updated the question and I lost everything I was
+ * typing." Once anything is picked or written, the version being answered stays in front of the person when its agent
+ * updates it; the form says so, and one press goes to the new version with what was written. An answer to the version in
+ * front of them is sent as that (`read`). A question no longer asked keeps the form, with its words to copy or to send to
+ * the agent as a message, until the person closes it. Keyed by the question alone, never by its revision: a new wording is
+ * drawn in the same fields, so the cursor stays where it is.
  */
 // The draft is the question's, not the form's (core/question-drafts.ts): the question window keeps one per question id.
 export type { QuestionDraft };
@@ -44,15 +56,22 @@ export interface QuestionFormProps {
     readonly item: DeckItem;
     /** The item being sent: its submit is disabled meanwhile. */
     readonly answering: string | null;
-    /** `images` only when the person added some (Tynn #1105): each pasted or dropped image, its bytes and its question. */
-    readonly onSubmit: (selections: string[][], notes: string[], images?: QuestionImageDraft[]) => void;
+    /**
+     * `images` only when the person added some (Tynn #1105): each pasted or dropped image, its bytes and its question.
+     * `read` only when they answered an older version than the question is at now (Tynn #1250): the version they read.
+     */
+    readonly onSubmit: (selections: string[][], notes: string[], images?: QuestionImageDraft[], read?: DeckItem) => void;
     /** "Later" in the question window (the question stays in the Deck). Absent = no such button (the Deck's form is always open). */
     readonly onCancel?: (() => void) | undefined;
     readonly cancelLabel?: string;
     /** The key that does what the cancel button does (the FTQ window's Esc is Later); named in its title. */
     readonly cancelKey?: string | undefined;
     /** Dismiss without an answer, with the notes written so far (one per question); absent = not offered here. */
-    readonly onDismiss?: ((notes: string[]) => void) | undefined;
+    readonly onDismiss?: ((notes: string[], read?: DeckItem) => void) | undefined;
+    /** A question no longer asked (Tynn #1250): send what was written to its agent as a message. Absent = only to copy. */
+    readonly onTell?: ((text: string) => void) | undefined;
+    /** A question no longer asked: the person closes it, and what was written with it. */
+    readonly onLetGo?: (() => void) | undefined;
     /** Why main refused the last answer — said beside the buttons. */
     readonly refusal?: string | null;
     /** A starting draft (tests render a filled-in form with it). */
@@ -73,20 +92,62 @@ export interface QuestionFormProps {
     readonly submitLabel?: string;
 }
 
-export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, onDraft, wide = false, fill = false, submitLabel = 'Answer' }: QuestionFormProps) {
-    const questions = item.answer.kind === 'form' ? (item.answer.questions ?? null) : null;
+const NO_DRAFT: QuestionDraft = { selections: [], notes: [] };
+const startFrom = (initial: QuestionDraft | undefined, item: DeckItem): QuestionDraft => (!initial ? NO_DRAFT : initial.item || (initial.revision ?? 0) === (item.revision ?? 0) ? initial : carryDraft(initial, item));
+/** A line above the questions about the question itself; the first one stays in view while the form scrolls. */
+const NOTICE = 'm-0 rounded-md border border-[var(--border-2)] bg-[var(--bg-2)] px-3 py-2 text-[12px] text-[var(--fg-2)]';
+
+export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, onDraft, onTell, onLetGo, wide = false, fill = false, submitLabel = 'Answer' }: QuestionFormProps) {
+    // What the person has written, with the version of the question they wrote it on (core/question-drafts.ts). A draft kept
+    // for another version, without that version, has only its places to go by.
+    const [draft, setDraft] = useState<QuestionDraft>(() => startFrom(initial, item));
+    const written = useRef(draft);
+    // A draft that comes back from the device after the form is drawn is taken up, unless the person has begun (Tynn #1250).
+    const begun = useRef(false);
+    const started = useRef(initial);
+    useEffect(() => {
+        if (!initial || begun.current || started.current === initial) return;
+        started.current = initial;
+        written.current = startFrom(initial, item);
+        setDraft(written.current);
+    }, [initial, item]);
+    const read = questionRead(item, draft);
+    const changed = questionChanged(item, draft);
+    const questions = read.answer.kind === 'form' ? (read.answer.questions ?? null) : null;
     const count = questions?.length ?? 0;
-    const [selections, setSelections] = useState<string[][]>(() => Array.from({ length: count }, (_, i) => [...(initial?.selections[i] ?? [])]));
-    const [notes, setNotes] = useState<string[]>(() => Array.from({ length: count }, (_, i) => initial?.notes[i] ?? ''));
-    // IMAGES IN THE NOTES (Tynn #1105): pasted (Ctrl/Cmd+V) or dropped onto a question's note, shown as thumbnails until
-    // sent. Checked here by their BYTES (core/question-images.ts) so a refusal is said at once; the host checks again.
-    const [images, setImages] = useState<Array<QuestionImageDraft & { readonly key: number; readonly url: string }>>([]);
+    const selections: string[][] = Array.from({ length: count }, (_, i) => [...(draft.selections[i] ?? [])]);
+    const notes: string[] = Array.from({ length: count }, (_, i) => draft.notes[i] ?? '');
+    const images = draft.images ?? [];
     const [imageRefusal, setImageRefusal] = useState<{ question: number; reason: string } | null>(null);
-    const held = useRef<typeof images>([]);
-    const nextKey = useRef(0);
-    held.current = images;
-    useEffect(() => () => { for (const image of held.current) URL.revokeObjectURL?.(image.url); }, []);
+    const [copied, setCopied] = useState<CopyState>('idle');
+    // The words of a question no longer asked are on their way: the form says so on that button, and is not the answer's again.
+    const [telling, setTelling] = useState(false);
+    // Each image's thumbnail address, by its bytes; given back when it is removed and when the form goes.
+    const urls = useRef(new Map<Uint8Array, string>());
+    useEffect(() => { const held = urls.current; return () => { for (const url of held.values()) URL.revokeObjectURL?.(url); held.clear(); }; }, []);
+    // THE CURSOR STAYS IN THE NOTE when the page around it is redrawn: a row that moves in the list takes its field out of the
+    // document for a moment, and with it the focus. Only when nothing else took the focus.
+    const formRef = useRef<HTMLFormElement | null>(null);
+    const active = typeof document === 'undefined' ? null : document.activeElement;
+    const typingIn = active !== null && active instanceof HTMLTextAreaElement && formRef.current?.contains(active) ? { field: active, start: active.selectionStart, end: active.selectionEnd } : null;
+    useLayoutEffect(() => {
+        if (!typingIn || !typingIn.field.isConnected || (document.activeElement !== null && document.activeElement !== document.body)) return;
+        typingIn.field.focus({ preventScroll: true });
+        typingIn.field.setSelectionRange(typingIn.start, typingIn.end);
+    });
     if (!questions) return null;
+
+    const keep = (next: QuestionDraft) => {
+        begun.current = true;
+        written.current = next;
+        setDraft(next);
+        onDraft?.(next);
+    };
+    /** One change to what is written, on the version it was made on. */
+    const change = (part: Partial<Pick<QuestionDraft, 'selections' | 'notes' | 'images'>>, on: DeckItem = read) => {
+        const now = written.current;
+        keep(writeDraft(now, item, on, { selections: part.selections ?? now.selections, notes: part.notes ?? now.notes, images: part.images ?? now.images ?? [] }));
+    };
 
     /** Files from a paste or a drop: the clipboard's or the drag's files, or its file items. */
     const filesOf = (data: DataTransfer | null | undefined): File[] => {
@@ -96,26 +157,31 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     };
     /** Each file in turn: refused in words (the count, its size, not an image by its bytes), or kept with a thumbnail. */
     const addImages = async (question: number, files: readonly File[]) => {
+        const on = read; // the version they were pasted on, whatever arrives while they are read
         for (const file of files) {
             const name = file.name || 'The pasted image';
-            if (held.current.length >= QUESTION_IMAGE_LIMITS.count) { setImageRefusal({ question, reason: QUESTION_IMAGE_COUNT_REFUSAL }); return; }
+            if ((written.current.images?.length ?? 0) >= QUESTION_IMAGE_LIMITS.count) { setImageRefusal({ question, reason: QUESTION_IMAGE_COUNT_REFUSAL }); return; }
             // Over the cap is refused before it is read: a large file is never loaded into the window.
             if (file.size > QUESTION_IMAGE_LIMITS.maxBytes) { setImageRefusal({ question, reason: `${name} is larger than 5 MB; send a smaller image.` }); continue; }
             const bytes = new Uint8Array(await file.arrayBuffer());
             const refusal = questionImageRefusal(bytes, name);
             if (refusal) { setImageRefusal({ question, reason: refusal }); continue; }
-            const url = URL.createObjectURL(new Blob([bytes], { type: imageTypeOf(bytes) ?? 'application/octet-stream' }));
-            const image = { key: nextKey.current++, question, name, bytes, url };
-            held.current = [...held.current, image];
-            setImages(held.current);
+            change({ images: [...(written.current.images ?? []), { question, name, bytes }] }, questionRead(on, written.current));
             setImageRefusal(null);
         }
     };
-    const removeImage = (key: number) => {
-        const gone = held.current.find((x) => x.key === key);
-        if (gone) URL.revokeObjectURL?.(gone.url);
-        held.current = held.current.filter((x) => x.key !== key);
-        setImages(held.current);
+    const thumbnail = (image: QuestionImageDraft): string => {
+        const known = urls.current.get(image.bytes);
+        if (known !== undefined) return known;
+        const url = URL.createObjectURL(new Blob([image.bytes as Uint8Array<ArrayBuffer>], { type: imageTypeOf(image.bytes) ?? 'application/octet-stream' }));
+        urls.current.set(image.bytes, url);
+        return url;
+    };
+    const removeImage = (image: QuestionImageDraft) => {
+        const url = urls.current.get(image.bytes);
+        if (url !== undefined) URL.revokeObjectURL?.(url);
+        urls.current.delete(image.bytes);
+        change({ images: (written.current.images ?? []).filter((x) => x.bytes !== image.bytes) });
         setImageRefusal(null);
     };
     const onPaste = (question: number, e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -136,17 +202,15 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
 
     const remaining = unansweredCount(count, selections, notes);
     const sending = answering === item.id;
-    // Computed from this render's values (one change per event), so the draft handed to `onDraft` is exactly what is shown.
+    const who = item.agentName ?? 'The agent';
+    // No longer asked, and not because this very form is sending its answer now.
+    const leftOver = item.stale === 'no-longer-asked' && (!sending || telling);
     // Genie 1's toggle (core/deck-resolve.ts `toggleChoice`): a picked option clicked again clears.
     const pick = (i: number, label: string, multi: boolean) => {
-        const next = selections.map((s, j) => (j !== i ? s : toggleChoice(s, label, multi)));
-        setSelections(next);
-        onDraft?.({ selections: next, notes });
+        change({ selections: selections.map((s, j) => (j !== i ? s : toggleChoice(s, label, multi))), notes });
     };
     const write = (i: number, text: string) => {
-        const next = notes.map((n, j) => (j === i ? text : n));
-        setNotes(next);
-        onDraft?.({ selections, notes: next });
+        change({ selections, notes: notes.map((n, j) => (j === i ? text : n)) });
     };
     // Arrows move between a question's cards, wrapping; Home and End go to the first and the last (Tynn #646).
     const moveFocus = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -162,13 +226,34 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     };
     const submit = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        if (remaining > 0 || sending) return;
+        if (remaining > 0 || sending || leftOver) return;
         const sent = images.map(({ question, name, bytes }) => ({ question, name, bytes }));
-        if (sent.length > 0) onSubmit(selections.map((s) => [...s]), [...notes], sent);
+        // AN ANSWER TO AN OLDER VERSION IS SENT AS THAT (Tynn #1250), so its agent knows which wording was answered.
+        if (changed) onSubmit(selections.map((s) => [...s]), [...notes], sent.length > 0 ? sent : undefined, read);
+        else if (sent.length > 0) onSubmit(selections.map((s) => [...s]), [...notes], sent);
         else onSubmit(selections.map((s) => [...s]), [...notes]);
     };
     return (
-        <form data-deck-form={item.id} onSubmit={submit} className={`flex min-w-0 ${fill ? 'w-full' : wide ? 'max-w-[160ch]' : 'max-w-[72ch]'} flex-col gap-4 font-sans text-[13px]`}>
+        <form ref={formRef} data-deck-form={item.id} data-question-version={read.revision ?? 0} onSubmit={submit} className={`flex min-w-0 ${fill ? 'w-full' : wide ? 'max-w-[160ch]' : 'max-w-[72ch]'} flex-col gap-4 font-sans text-[13px]`}>
+            {leftOver ? (
+                <p role="status" data-question-left="" className={`${NOTICE} sticky top-0 z-[5]`}>{isRemoteQuestionId(item.id) ? 'This question is no longer asked, or its machine is not connected.' : 'This question is no longer asked: it was answered, dismissed or withdrawn.'} {draftWritten(draft) ? 'What you wrote is still here.' : 'It stays until you close it.'}</p>
+            ) : null}
+            {!leftOver && changed ? (
+                <div role="status" data-question-changed="" className={`${NOTICE} sticky top-0 z-[5] flex flex-wrap items-center gap-x-3 gap-y-1`}>
+                    <span className="min-w-0 flex-1"><span className="font-semibold">{`${who} changed this question.`}</span> You are answering the version you began.</span>
+                    <Button size="xs" type="button" icon="arrow-right" data-action="question-show-new" disabled={sending} title="What you wrote goes with you" onClick={() => keep(carryDraft(written.current, item))} className="shrink-0 rounded-lg border border-[var(--primary)] px-3 py-1 text-[12px] font-medium text-[var(--fg-1)]">Show the new version</Button>
+                </div>
+            ) : null}
+            {draft.gone && draft.gone.length > 0 ? (
+                <p role="status" data-question-picks-gone={draft.gone.length} className={NOTICE}>{`No longer offered, so no longer picked: ${draft.gone.map((g) => `“${g.label}” (${g.header})`).join(', ')}.`}</p>
+            ) : null}
+            {draft.left && draft.left.length > 0 ? (
+                <div data-question-parts-left={draft.left.length} className={`${NOTICE} flex flex-col gap-1`}>
+                    {draft.left.map((l, i) => (
+                        <p key={i} className="m-0 select-text whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="font-semibold">{`“${l.header}” is no longer asked.`}</span>{` You wrote: ${[l.picks.join(', '), l.note].filter((x) => x !== '').join(' · ')}`}</p>
+                    ))}
+                </div>
+            ) : null}
             {questions.map((q, i) => (
                 <fieldset key={i} data-deck-question={i} className="flex min-w-0 flex-col gap-2">
                     {showHeaders ? (
@@ -242,9 +327,9 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                         {images.some((x) => x.question === i) ? (
                             <div data-question-note-images={i} className="flex flex-wrap gap-2">
                                 {images.filter((x) => x.question === i).map((x, k) => (
-                                    <figure key={x.key} data-question-note-image={k} className="relative m-0 size-20 overflow-hidden rounded-md border border-[var(--border-1)] bg-[var(--bg-1)]">
-                                        <img src={x.url} alt={x.name} title={x.name} className="size-full object-cover" />
-                                        <Button size="xs" type="button" data-action="question-note-image-remove" aria-label={`Remove ${x.name}`} title={`Remove ${x.name}`} onClick={() => removeImage(x.key)} className="absolute right-0.5 top-0.5 rounded-full border border-[var(--border-1)] bg-[var(--bg-0)] px-1.5 py-0 text-[11px] leading-5 text-[var(--fg-1)] hover:bg-[var(--bg-2)]">✕</Button>
+                                    <figure key={thumbnail(x)} data-question-note-image={k} className="relative m-0 size-20 overflow-hidden rounded-md border border-[var(--border-1)] bg-[var(--bg-1)]">
+                                        <img src={thumbnail(x)} alt={x.name} title={x.name} className="size-full object-cover" />
+                                        <Button size="xs" type="button" data-action="question-note-image-remove" aria-label={`Remove ${x.name}`} title={`Remove ${x.name}`} onClick={() => removeImage(x)} className="absolute right-0.5 top-0.5 rounded-full border border-[var(--border-1)] bg-[var(--bg-0)] px-1.5 py-0 text-[11px] leading-5 text-[var(--fg-1)] hover:bg-[var(--bg-2)]">✕</Button>
                                     </figure>
                                 ))}
                             </div>
@@ -254,18 +339,24 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                     </div>
                 </fieldset>
             ))}
-            <div className="flex flex-wrap items-center gap-2">
+            {leftOver ? (
+                <div data-question-left-actions="" className="flex flex-wrap items-center gap-2">
+                    {onTell ? <Button size="xs" type="button" icon="message-square" data-action="question-tell" loading={sending} disabled={sending || !draftWritten(draft)} onClick={() => { setTelling(true); onTell(draftMessage(item, written.current)); }} title={`${who} gets what you wrote as a message${images.length > 0 ? '; the images stay here' : ''}`} className="rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)] disabled:opacity-60">{`Send to ${who}`}</Button> : null}
+                    <Button size="xs" type="button" icon="copy" data-action="question-copy" disabled={!draftWritten(draft)} onClick={() => { void copyText(draftMessage(item, written.current)).then((ok) => { setCopied(ok ? 'copied' : 'failed'); setTimeout(() => setCopied('idle'), 2_000); }); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{copyWords(copied, 'Copy')}</Button>
+                    {onLetGo ? <Button size="xs" type="button" icon="x" data-action="question-let-go" disabled={sending} onClick={onLetGo} title="Close this question and what you wrote in it" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Close</Button> : null}
+                </div>
+            ) : <div className="flex flex-wrap items-center gap-2">
                 <Button size="xs" type="submit" data-action="deck-submit" loading={sending} disabled={sending || remaining > 0} className="rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-60">{submitLabel}</Button>
                 {onCancel ? <Button size="xs" type="button" data-action="question-cancel" onClick={onCancel} {...(cancelKey ? { title: `${cancelLabel} (${cancelKey})`, 'aria-keyshortcuts': cancelKey === 'Esc' ? 'Escape' : cancelKey } : {})} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{cancelLabel}</Button> : null}
                 {onDismiss ? (
-                    <Button size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={sending} onClick={() => onDismiss([...notes])} title="Put this question aside without an answer; the agent is told, with any note you wrote" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-60">Dismiss</Button>
+                    <Button size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={sending} onClick={() => (changed ? onDismiss([...notes], read) : onDismiss([...notes]))} title="Put this question aside without an answer; the agent is told, with any note you wrote" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-60">Dismiss</Button>
                 ) : null}
                 {remaining > 0 ? (
                     <span data-question-remaining={remaining} className="text-[11px] text-[var(--fg-3)]">
                         {`${remaining} of ${count} still ${remaining === 1 ? 'needs' : 'need'} an option or a note`}
                     </span>
                 ) : null}
-            </div>
+            </div>}
             {refusal ? <p role="alert" data-question-refusal="" className="rounded-md border border-[var(--danger)] px-2 py-1 text-[12px] text-[var(--danger)]">{refusal}</p> : null}
         </form>
     );

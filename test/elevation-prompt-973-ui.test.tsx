@@ -80,7 +80,7 @@ describe('the wire: the asked connection, and only it', () => {
         const heardOther: ElevationPromptEvent[] = [];
         mine.c.bridge.elevation!.onPrompt((e) => heardMine.push(e));
         other.c.bridge.elevation!.onPrompt((e) => heardOther.push(e));
-        const asked = broker.ask({ connectionId: mine.id!, isOwner: true, readonly: false }, { title: 'Install git', items: ['git'], commands: ['apt-get install -y git'], attempt: 1, retry: null });
+        const asked = broker.ask({ connectionId: mine.id!, isOwner: true, workspaceId: null, readonly: false }, { title: 'Install git', items: ['git'], commands: ['apt-get install -y git'], attempt: 1, retry: null });
         await new Promise((r) => setTimeout(r, 10));
         expect(heardMine).toEqual([expect.objectContaining({ kind: 'ask', id: 'p1', title: 'Install git', items: ['git'] })]);
         expect(heardOther).toEqual([]); // ONE connection is asked
@@ -95,7 +95,7 @@ describe('the wire: the asked connection, and only it', () => {
     it('a window that never said it can show the prompt is refused with a reason, and hears nothing', async () => {
         const old = await localClient('an older window', false);
         expect(host.canPrompt(old.id!)).toBe(false);
-        expect(await broker.ask({ connectionId: old.id!, isOwner: true, readonly: false }, { title: 'Install git', items: ['git'], commands: [], attempt: 1, retry: null })).toEqual({ refused: NOT_CAPABLE });
+        expect(await broker.ask({ connectionId: old.id!, isOwner: true, workspaceId: null, readonly: false }, { title: 'Install git', items: ['git'], commands: [], attempt: 1, retry: null })).toEqual({ refused: NOT_CAPABLE });
         // CONTROL: a capable one is capable, so the false above is the hello's doing.
         const capable = await localClient('a new window', true);
         expect(host.canPrompt(capable.id!)).toBe(true);

@@ -19,6 +19,8 @@ export interface CouncilsState {
     readonly said: string | null;
     /** Why the last action was not taken. */
     readonly refused: string | null;
+    /** Which action that was, by its name. */
+    readonly refusedBy: string | null;
     act(action: CouncilAction): Promise<CouncilAnswer>;
     again(): void;
     /** Older finished proposals of the council that is open: they are being read, and to ask for them. */
@@ -38,7 +40,7 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
     const [failed, setFailed] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     // Said on the page it is about: another page does not carry it along.
-    const [refused, setRefused] = useState<{ readonly page: string; readonly reason: string } | null>(null);
+    const [refused, setRefused] = useState<{ readonly page: string; readonly reason: string; readonly by: string } | null>(null);
     // How far back this council is read, until another one is opened.
     const [more, setMore] = useState<MoreFinished | null>(null);
     const finished = more !== null && more.council === council ? more.finished : null;
@@ -77,13 +79,13 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
         let answer: CouncilAnswer;
         try { answer = await bridge.act(action); } catch (error) { answer = { ok: false, reason: words(error) }; }
         // A council that was made though part of it failed is where that is said.
-        if (!answer.ok) setRefused({ page: answer.council === undefined ? page : councilRoute(answer.council), reason: answer.reason });
+        if (!answer.ok) setRefused({ page: answer.council === undefined ? page : councilRoute(answer.council), reason: answer.reason, by: actionKey(action) });
         else if (answer.said !== undefined) setSaid({ page, text: answer.said });
         await reader.current();
         setBusy(null);
         return answer;
     }, [bridge, page]);
-    return { view, proposal: read !== null && read.key === key ? read.proposal : undefined, failed, busy, said: said?.page === page ? said.text : null, refused: refused?.page === page ? refused.reason : null, act, again: () => { void reader.current(); },
+    return { view, proposal: read !== null && read.key === key ? read.proposal : undefined, failed, busy, said: said?.page === page ? said.text : null, refused: refused?.page === page ? refused.reason : null, refusedBy: refused?.page === page ? refused.by : null, act, again: () => { void reader.current(); },
         reading: finished !== null && finished !== shownBack && failed === null, older: () => { if (council !== null) setMore({ council, finished: (finished ?? FINISHED) + FINISHED }); },
         forget: () => setRefused(null) };
 }

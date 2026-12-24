@@ -21,6 +21,7 @@ import { stepLabel } from '../../core/flow-reach.js';
 import { SCHEDULE_PRESETS, nextRunWords } from '../../core/flow-schedule.js';
 import type { FlowRecord, FlowRun } from '../../main/flow-store.js';
 import type { FeatureAction, FeatureData } from '../features.js';
+import { LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 
 /**
  * THE FLOW EDITOR, IN A WINDOW OF ITS OWN (genie#1204 item 1). Genie 1's editor (renderer/pages/flow-editor.tsx and
@@ -66,6 +67,8 @@ export interface FlowEditorWindowProps {
 
 export function FlowEditorWindow({ flowId, workspaceId, run: openRun = null, hibernated = false, data, workspaces, act, Editor = FlowEditor as unknown as AnyComponent, Viewer = RunCanvas as unknown as AnyComponent, now = Date.now(), onSaved }: FlowEditorWindowProps) {
     const flows = data.flows?.flows ?? null;
+    // Put on View while this window is open (Tynn #1265): the canvas stays as it is, and nothing is saved, run or stopped.
+    const looking = useOnlyLook() !== null;
     // GENIE'S TOOLS AS STEPS (genie#1204): their kinds arrive in the snapshot and are registered BEFORE any graph is read
     // or the canvas mounts — a canvas that mounted first would draw them as bare boxes (Genie 1's lesson,
     // FlowEditorPanel.tsx:43-54). Idempotent, so every render may call it.
@@ -181,7 +184,8 @@ export function FlowEditorWindow({ flowId, workspaceId, run: openRun = null, hib
                         ))}
                     </select>
                 ) : null}
-                <Flash note={savedFlash}><Button size="xs" type="button" disabled={busy || run !== null} onClick={() => void save()} className="rounded-lg bg-[var(--primary)] px-3 py-1 text-sm text-white disabled:opacity-50">Save</Button></Flash>
+                <OnlyLookLine />
+                <LookOff><Flash note={savedFlash}><Button size="xs" type="button" disabled={busy || run !== null} onClick={() => void save()} className="rounded-lg bg-[var(--primary)] px-3 py-1 text-sm text-white disabled:opacity-50">Save</Button></Flash></LookOff>
             </div>
             {note ? <p data-flow-note className="shrink-0 border-b border-[var(--border-1)] px-4 py-1 text-xs text-[var(--fg-2)]">{note}</p> : null}
             {problems.length > 0 && run === null ? (
@@ -200,9 +204,9 @@ export function FlowEditorWindow({ flowId, workspaceId, run: openRun = null, hib
                         flow={flow}
                         run={run}
                         Viewer={Viewer}
-                        onRerun={flowId !== null ? () => { void act({ kind: 'flows.runNow', flowId }).catch((error: unknown) => setNote(error instanceof Error ? error.message : String(error))); } : undefined}
+                        onRerun={flowId !== null && !looking ? () => { void act({ kind: 'flows.runNow', flowId }).catch((error: unknown) => setNote(error instanceof Error ? error.message : String(error))); } : undefined}
                         // Stop (Tynn #833): the run going now ends; recorded "stopped by you".
-                        onStop={flowId !== null ? () => { void act({ kind: 'flows.stop', flowId }).catch((error: unknown) => setNote(error instanceof Error ? error.message : String(error))); } : undefined}
+                        onStop={flowId !== null && !looking ? () => { void act({ kind: 'flows.stop', flowId }).catch((error: unknown) => setNote(error instanceof Error ? error.message : String(error))); } : undefined}
                         onPrevious={viewing !== null && viewing > 0 ? () => setViewing(viewing - 1) : undefined}
                         onNext={viewing !== null && viewing < runs.length - 1 ? () => setViewing(viewing + 1) : undefined}
                     />
@@ -217,7 +221,7 @@ export function FlowEditorWindow({ flowId, workspaceId, run: openRun = null, hib
                         showPanel={panes.showPanel}
                         style={{ height: '100%', gridTemplateColumns: panes.columns }}
                         actions={[
-                            ...(flowId !== null ? [{ id: 'genie-run-now', label: 'Run now', title: 'Run the SAVED flow once now, in Genie', placement: 'start' as const, disabled: () => busy, onSelect: () => { void act({ kind: 'flows.runNow', flowId }).catch((error: unknown) => setNote(error instanceof Error ? error.message : String(error))); } }] : []),
+                            ...(flowId !== null && !looking ? [{ id: 'genie-run-now', label: 'Run now', title: 'Run the SAVED flow once now, in Genie', placement: 'start' as const, disabled: () => busy, onSelect: () => { void act({ kind: 'flows.runNow', flowId }).catch((error: unknown) => setNote(error instanceof Error ? error.message : String(error))); } }] : []),
                             ...panes.toggles.map((pane) => ({ id: `genie-pane-${pane}`, label: flowPaneLabel(pane), placement: 'start' as const, onSelect: () => setOpened((c) => (c === pane ? null : pane)) })),
                         ]}
                         slots={{

@@ -29,6 +29,7 @@ export const WINDOW_CAPABILITIES = [
     'site-panel', // the site panels, webviews in the window by design (one login per site)
     'feature-effect', // what a feature does to this window: its browser pane
     'gapp-window', // a GApp's own BrowserWindow; asked by the host through windowOps
+    'unsent-answer', // what the person has written in a question and not sent, kept on this device (Tynn #1250)
     'host-wait', // the windows shown while genie-host does not answer or there is none (the wait, the host directory): they cannot be on the protocol
 ] as const;
 export type WindowCapability = (typeof WINDOW_CAPABILITIES)[number];
@@ -63,6 +64,7 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['browser-window:forward', 'browser-process'],
     ['browser-window:reload', 'browser-process'],
     ['browser-window:preset', 'browser-process'],
+    ['browser-window:choose-machine', 'browser-process'],
     ['browser-window:sites-menu', 'browser-process'],
     ['browser-window:bounds', 'browser-process'],
     ['browser-window:overlay-colors', 'browser-process'],
@@ -89,6 +91,8 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     // The connected machine's questions into THIS machine's question window, and how an answer went (Tynn #726).
     ['genie:remote-questions', 'window:pop-out'],
     ['genie:remote-question-acted', 'window:pop-out'],
+    ['genie:question-answers', 'window:unsent-answer'],
+    ['genie:question-answer', 'window:unsent-answer'],
     // A pasted share link (Tynn #896, 2b-4): genie-host decides what it is (tynnNetwork.classifyLink); the window opens it,
     // in the person's browser or a workstation's window.
     ['genie:connect-link', 'window:os-shell'],
@@ -114,6 +118,7 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['question:later', 'window:pop-out'],
     ['question:select', 'window:pop-out'],
     ['question:draft', 'window:pop-out'],
+    ['question:done', 'window:pop-out'],
     // ANOTHER MACHINE'S question in this window (Tynn #726): answered, dismissed or its visuals read through the window that
     // drives that machine, which holds THAT host's protocol connection (main/remote-questions.ts), never this host.
     ['question:remote', 'window:pop-out'],
