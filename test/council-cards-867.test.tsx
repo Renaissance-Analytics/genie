@@ -110,21 +110,23 @@ describe('what is open on the page', () => {
 
 /** One page, its item, its card, and what the page has of it. */
 const PAGES = [
-    { page: 'the councils page', route: PAGE, item: START, at: 0, on: '[data-council-decide]' },
-    { page: 'the compliance page', route: FILES_PAGE, item: FILES, at: 1, on: '[data-compliance-waiting]' },
+    { page: 'the councils page', route: PAGE, item: START, at: 0, on: '[data-council-decide]', unread: 'card' },
+    { page: 'the compliance page', route: FILES_PAGE, item: FILES, at: 1, on: '[data-compliance-waiting]', unread: 'page' },
 ] as const;
-describe.each(PAGES)('$page has an item only while it draws it', ({ route, item, at, on }) => {
+describe.each(PAGES)('$page has an item only while it draws it', ({ route, item, at, on, unread }) => {
     const one = [item];
     /** Where the item is: on the page, on a card, on both or on neither. */
-    const where = () => [host.querySelector(on) ? 'page' : null, over()[at].length ? 'card' : null].filter(Boolean).join('+') || 'nowhere';
+    const where = () => [host.querySelector(on) ? 'page' : null, over()[at].length ? (over()[at].join() === item.id ? 'card' : 'another card') : null].filter(Boolean).join('+') || 'nowhere';
 
+    // `unread`: a council's proposal is drawn once it is read. What compliance files wait for is the host's own item, drawn above
+    // every tab of the page (Tynn #520): it needs no read, so it is there before one and when one fails.
     it('READING: its card stays until the page draws it, and is gone from then on', async () => {
         let read = (): void => {};
         answers.hold = new Promise((ok) => { read = ok; });
         await open('genie://dashboard', one);
         expect(where()).toBe('card');
         await open(route, one);
-        expect(where()).toBe('card');
+        expect(where()).toBe(unread);
         await act(async () => { read(); });
         expect(where()).toBe('page');
         // It is read again, and nothing moves meanwhile.
@@ -139,13 +141,14 @@ describe.each(PAGES)('$page has an item only while it draws it', ({ route, item,
     it('A READ THAT FAILS keeps the card, and brings it back when the page had drawn it', async () => {
         answers.broken = true; answers.compliance = 'failed';
         await open(route, one);
-        expect(over()[at]).toEqual([item.id]);
+        expect(where()).toBe(unread);
+        if (unread === 'page') expect(host.querySelector('[data-compliance-failed]')).not.toBeNull();
         answers.broken = false; answers.compliance = 'ready';
         await news();
         expect(where()).toBe('page');
         answers.broken = true; answers.compliance = 'failed';
         await news();
-        expect(over()[at]).toEqual([item.id]);
+        expect(where()).toBe(unread);
     });
 
     it('AN ITEM THAT COMES while the page is open is on the page, and it sounds once however it moves', async () => {
@@ -156,7 +159,7 @@ describe.each(PAGES)('$page has an item only while it draws it', ({ route, item,
         expect(where()).toBe('page');
         answers.broken = true; answers.compliance = 'failed';
         await news();
-        expect(over()[at]).toEqual([item.id]);
+        expect(where()).toBe(unread);
         answers.broken = false; answers.compliance = 'ready';
         await news();
         await open('genie://dashboard', one);
