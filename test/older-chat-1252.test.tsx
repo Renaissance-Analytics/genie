@@ -53,7 +53,7 @@ function fakeLog(rows: readonly TimedEvent[], size = 100) {
         asks.push(a);
         if (state.hold) await new Promise<void>((go) => held.push(go));
         if (state.fail !== null) return { ok: false, reason: state.fail };
-        const all = rows.filter((r) => place(r) < (a.before ?? Infinity) && place(r) >= (a.from ?? 0));
+        const all = rows.filter((r) => place(r) < Number(a.before ?? Infinity) && place(r) >= (a.from ?? 0));
         const some = all.slice(-size);
         return { ok: true, rows: some, before: some.length < all.length ? place(some[0]!) : a.from ?? null };
     };
@@ -297,6 +297,7 @@ describe('the chat', () => {
         expect(top()!.textContent).toContain('Earlier messages could not be loaded: the disk said no');
         const again = box.querySelector<HTMLButtonElement>('[data-chat-earlier-retry]')!;
         expect(again.hasAttribute('data-react-fancy-button')).toBe(true);
+        expect([...again.classList]).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
         log.state.fail = null;
         act(() => again.click());
         await flush();

@@ -213,7 +213,7 @@ describe('invoke', () => {
         expect(await api.invoke('agents.olderMessages' as never, ['agent_a', { before: 900, from: 3, scanBytes: 1e12 }])).toEqual({ ok: true, rows: [], before: 12 });
         expect(await api.invoke('agents.olderMessages' as never, ['agent_a', { before: null }])).toMatchObject({ ok: true });
         expect(asked).toEqual([['agent_a', { before: 900, from: 3 }], ['agent_a', { before: null }]]);
-        for (const bad of [[7, { before: 1 }], ['agent_a'], ['agent_a', 900], ['agent_a', {}], ['agent_a', { before: '9' }], ['agent_a', { before: -1 }], ['agent_a', { before: 9, from: 'x' }]]) {
+        for (const bad of [[7, { before: 1 }], ['agent_a'], ['agent_a', 900], ['agent_a', {}], ['agent_a', { before: '' }], ['agent_a', { before: {} }], ['agent_a', { before: -1 }], ['agent_a', { before: 9, from: 'x' }]]) {
             expect(await api.invoke('agents.olderMessages' as never, bad as never), JSON.stringify(bad)).toMatchObject({ ok: false });
         }
         expect(asked).toHaveLength(2);

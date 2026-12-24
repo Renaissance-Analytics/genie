@@ -59,7 +59,7 @@ import { workspaceDashboard } from '../../core/workspace-dashboard.js';
 import type { DeckItem } from '../../core/deck.js';
 import { lockedRepos, repoChip } from '../../core/repo-status.js';
 import { BAR_ACTION } from './TopBar.js';
-import { WorkspaceDashboard } from './WorkspaceDashboard.js';
+import { WorkspaceDashboard, type WorkspaceDashboardProps } from './WorkspaceDashboard.js';
 import { AgentRosterView, type AgentRosterViewProps } from './ImportedAgents.js';
 import { WorkspaceColorPicker } from './WorkspaceColorPicker.js';
 import { AppInboxCard, type AppInboxCardProps } from './AppInboxCard.js';
@@ -264,6 +264,8 @@ export interface WorkspaceProps {
     deckItems?: readonly DeckItem[] | undefined;
     /** Open a Deck item (a question or approval waiting on you). */
     onOpenDeckItem?: ((itemId: string) => void) | undefined;
+    /** The questions its page draws itself (Tynn #1264): a window of one workspace, with Control. */
+    questions?: WorkspaceDashboardProps['questions'];
     /** What applies here (Tynn #518), where no sidebar has its row. */
     onOpenCompliance?: (() => void) | undefined;
     onOpenAgent?: ((agentId: string) => void) | undefined;
@@ -286,7 +288,7 @@ function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
@@ -945,7 +947,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
             {/* HOME — the workspace dashboard. */}
             {onScreen === 'home' ? (
                 <div data-workspace-body="home" className="flex min-h-0 flex-1">
-                    <ErrorBoundary surface="Workspace dashboard" resetKeys={[workspace.id]}><WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={(id) => onOpenDeckItem?.(id)} onAddAgent={() => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} /></ErrorBoundary>
+                    <ErrorBoundary surface="Workspace dashboard" resetKeys={[workspace.id]}><WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={() => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} /></ErrorBoundary>
                 </div>
             ) : null}
             {/* THE ARTBOARD — ITS OWN TAB, BESIDE FILES (Tynn #739): what agents made, every version and verdict kept; a link opens it on one item. */}
@@ -1007,7 +1009,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
                                 );
                             }
                             if (p.kind === 'files') return files ? <FilesPanelContainer workspace={workspace} files={files} pinned={false} onPin={onPinFiles} onClose={() => {}} onPause={onPauseAgent} onResume={onResumeAgent} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">This window has no file host.</p>;
-                            if (p.kind === 'widget') return <WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={(id) => onOpenDeckItem?.(id)} onAddAgent={() => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} />;
+                            if (p.kind === 'widget') return <WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={() => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} />;
                             if (p.kind === 'artboard') {
                                 const board = pluginPanels.find((pp) => pp.pluginId.includes('artboard'));
                                 return board ? <PluginPane panel={board} workspace={workspace} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">The ArtBoard plugin is not enabled in this workspace.</p>;

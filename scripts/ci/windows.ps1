@@ -56,7 +56,7 @@ $Rows = @(
     'deps', 'electron-binary',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'toolchain-remove', 'toolchain-offers', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
@@ -425,6 +425,7 @@ function Row-dashboard-table { Need-Build; Need-TestMachine; Run 'dashboard-tabl
 # Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go; one in use says why it stayed.
 function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-remove-cdp' { node scripts/toolchain-remove-cdp.mjs } }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
+function Row-toolchain-cli-found { Need-Build; Need-TestMachine; Run 'toolchain-cli-found-cdp' { node scripts/toolchain-cli-found-cdp.mjs } }
 function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs } }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door: the pinned Caddy fetched first (build\runtime), placed by the script (Tynn #1068).
@@ -764,6 +765,7 @@ function Ceiling([string]$name) {
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
         'toolchain-remove' { return 1500 }
+        'toolchain-cli-found' { return 900 }
         'toolchain-offers' { return 720 }
         'dashboard-notices' { return 600 }
         'chat-long-lines' { return 480 }

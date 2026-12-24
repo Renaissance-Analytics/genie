@@ -25,7 +25,7 @@ import { mailSignals, type MailSignal } from '../core/mail-signals.js';
 import { addExchange, firstTold, liveExchanges, nextExchangeEnd, type OutsideExchange } from '../core/outside-comms.js';
 import { arrive, NO_PULSES, pulse, pulsingIds, type Pulses } from '../core/view-requests.js';
 import { CHAT_LIVE_LINES } from '../core/chat-window.js';
-import { useOlderChat } from './older-chat.js';
+import { useOlderChat, usePhoneOlder } from './older-chat.js';
 import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
@@ -963,6 +963,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
     const { detail, problem: detailProblem } = useAgentDetail(bridge, agentId);
+    // The messages from before the rows a phone is sent, a small page at a time (Tynn #1254).
+    const older = usePhoneOlder(bridge ?? null, detail);
     // A tool row's whole output, from the host, as the desktop Stream asks for it — one function per agent, so rows keep theirs.
     const toolOutput = useMemo(() => (bridge && agentId !== null ? (toolCallId: string) => bridge.agents.toolOutput(agentId, toolCallId) : undefined), [bridge, agentId]);
     // A sent image's thumbnail, from the host (Tynn #642), as the desktop reads it: one function per agent.
@@ -1039,6 +1041,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onTell={tellAgent}
                 loadToolOutput={toolOutput}
                 loadAttachment={attachment}
+                older={older}
                 readProblem={detailProblem}
                 sending={sending}
                 reconnecting={reconnecting}
@@ -1327,7 +1330,7 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => { if (resolvedBridge) setCustomSoundLoader((key) => resolvedBridge.features.soundData(key)); }, [resolvedBridge]);
     const keptDrafts = useChatDrafts(resolvedBridge);
     // An alert's toast (genie#1211), until what it is about no longer waits (use-alerts.ts).
-    const { alertToasts, setAlertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems);
+    const { alertToasts, setAlertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, hostSnapshot.agents);
     /*
      * EVERY SOUND HAS A SIGHT (Tynn #1057), KEPT BY GENIE-HOST (Tynn #1139): what sounded is the host's activity log
      * (main/activity-log-host.ts) — the same rows and the same seen state in every window, across a restart of either.

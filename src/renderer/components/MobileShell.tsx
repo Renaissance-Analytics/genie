@@ -27,7 +27,9 @@ import { timeLeftWords } from '../../core/pair-confirm.js';
 import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
-import { ChatMessages, ComposerSendError } from './ChatFlyout.js';
+import { ChatEarlier, ChatMessages, ComposerSendError } from './ChatFlyout.js';
+import { messagesInView, movedBy, type Place } from '../reader-place.js';
+import type { PhoneOlder } from '../older-chat.js';
 import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
@@ -396,6 +398,8 @@ export interface MobileAgentProps {
     loadToolOutput?: ((toolCallId: string) => Promise<ToolOutputReply>) | undefined;
     /** Read one image a sent message kept, from the host (Tynn #642): the chat panel's pills, as on the desktop. */
     loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
+    /** The messages from before the rows the phone is sent (Tynn #1254). Absent = those rows are all the chat has. */
+    older?: PhoneOlder | undefined;
     /** Why the chat could not be read, with its Retry (Tynn #1260). */
     readProblem?: AgentReadProblem | undefined;
 }
@@ -460,7 +464,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, hostName, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, hostName, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -478,20 +482,26 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
     const chatScroll = useRef<HTMLElement | null>(null);
     const following = useRef(true);
+    const place = useRef<Place>([]);
     const agentRows = agents?.rows ?? null;
     // Keyed on what the thread reads of the agents (ids, names, fidelity), not on the snapshot's array, which is new
     // whenever any agent's status changes (genie#1340) — as the desktop chat keys it.
     const agentsKey = chatAgentsKey(agentRows ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const thread = useMemo(() => (detail ? chatThreadFrom(detail, detail.agent.id, agentRows ?? [], Date.now) : null), [detail, agentsKey]);
+    const thread = useMemo(() => (detail ? chatThreadFrom(detail, detail.agent.id, agentRows ?? [], Date.now, undefined, null, older?.pages) : null), [detail, agentsKey, older?.pages]);
     // A plan's limit reading in the ledger: its costs read as API prices, in the plan (Tynn #747).
     const detailOnPlan = useMemo(() => (detail ? headroomOf(detail.rows) !== null : false), [detail]);
     const followKey = chatFollowKey(thread?.agentId ?? null, thread?.messages ?? []);
     // Following the end of the chat, as the desktop's does: new words come into view unless you scrolled up to read.
     useLayoutEffect(() => {
         const el = chatScroll.current;
-        if (el && following.current) el.scrollTop = el.scrollHeight;
-    }, [followKey, panel]);
+        if (!el) return;
+        if (following.current) { el.scrollTop = el.scrollHeight; return; }
+        // OLDER MESSAGES ABOVE (Tynn #1254): the one being read stays where it is, as on the desktop (reader-place.ts).
+        const moved = movedBy(el, place.current);
+        if (Math.abs(moved) >= 1) el.scrollTop += moved;
+        place.current = messagesInView(el);
+    }, [followKey, panel, thread?.messages[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
     if (!detail) {
         return (
             <div data-mobile-agent-view="loading" className={SCREEN} aria-busy>
@@ -601,7 +611,13 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ref={(el) => { chatScroll.current = el; }}
                     data-mobile-panel="chat"
                     data-mobile-scroll
-                    onScroll={(e) => { const el = e.currentTarget; following.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight); }}
+                    onScroll={(e) => {
+                        const el = e.currentTarget;
+                        following.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight);
+                        place.current = following.current ? [] : messagesInView(el);
+                        // At the top (or pulled past it, where a phone bounces): the page before comes in.
+                        if (!following.current && el.scrollTop <= 0) older?.showEarlier();
+                    }}
                     // A BLOCK scroller, as the desktop chat's (Tynn #862; the owner, 2026-11-18: "the chat can't be scrolled
                     // on mobile"). It was a flex column: its one child, the log, shrank to the scroller's height (its
                     // `min-h-full` floor) and `justify-end` pushed whatever did not fit out through the TOP, where no scroll
@@ -613,10 +629,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                         // Its history is still on its way (Tynn #659 `rowsPending`): loading, never "Nothing yet.", which
                         // says the agent has no conversation.
                         <p data-mobile-chat-loading="" aria-busy className="py-4 text-center text-[13px] text-[var(--fg-3)]">Loading the chat…</p>
-                    ) : messages.length === 0 ? (
+                    ) : messages.length === 0 && thread.earlierProblem === undefined ? (
                         <p className="py-4 text-center text-[13px] text-[var(--fg-3)]">Nothing yet.</p>
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
+                            <ChatEarlier thread={thread} undrawn={0} behind={thread.earlier} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
                             <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} />
                         </div>
                     )}

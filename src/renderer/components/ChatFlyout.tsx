@@ -29,6 +29,7 @@ import { toolIcon } from '../../core/stream-view.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
 import { useNow } from '../use-now.js';
+import { messagesInView, movedBy, type Place } from '../reader-place.js';
 import type { Attachment } from '../../core/prompt-content.js';
 import type { ChatScope } from '../../core/chat-scope.js';
 import { errorWords, submitFromComposer, type ChatSendOutcome } from '../../core/chat-send.js';
@@ -98,6 +99,8 @@ export interface ChatThread {
     /** Older messages (Tynn #1252): a page on its way, why the last one did not come, and that the first message is here. */
     earlierLoading?: boolean | undefined;
     earlierProblem?: string | undefined;
+    /** It did not because that machine's Genie is too old (Tynn #1254): no Try again. */
+    earlierTooOld?: boolean | undefined;
     beginning?: boolean | undefined;
     /** The message still arriving (`core/chat-view.ts` arrivingMessageId): drawn progressively. Absent = all finished. */
     arriving?: string | null | undefined;
@@ -616,7 +619,7 @@ function ChatFlyoutBody({
      * message and not a height: new rows at the end at the same moment do not move it either. Two spares, for a message that
      * an older page changes (a thought joined to the one before it).
      */
-    const placeRef = useRef<readonly { readonly id: string; readonly top: number }[]>([]);
+    const placeRef = useRef<Place>([]);
     const keepPlace = (el: HTMLElement): void => { placeRef.current = followRef.current ? [] : messagesInView(el); };
     const showEarlier = () => {
         // The page asked for is still coming, or failed and waits for Try again: nothing wider to draw yet.
@@ -959,24 +962,7 @@ function ChatFlyoutBody({
                     </div>
                 ) : null}
                 {/* EARLIER HISTORY (core/chat-window.ts): how many messages are behind the window, and the page that brings them in. */}
-                {windowStart === 0 && thread?.earlierProblem !== undefined ? (
-                    <div data-chat-earlier="problem" role="alert" className="flex items-center gap-2 self-center font-mono text-[11px] text-[var(--danger)]">
-                        <Icon name="circle-alert" size="xs" />
-                        <span>Earlier messages could not be loaded: {thread.earlierProblem}</span>
-                        {onRetryEarlier ? <Button size="xs" type="button" data-chat-earlier-retry="" onClick={onRetryEarlier}>Try again</Button> : null}
-                    </div>
-                ) : windowStart === 0 && thread?.earlierLoading === true && thread.loaded !== false ? (
-                    <div data-chat-earlier="loading" role="status" className="flex items-center gap-1.5 self-center rounded-full border border-[var(--border-1)] px-3 py-0.5 font-mono text-[11px] text-[var(--fg-3)]">
-                        <Icon name="loader" size="xs" className="animate-spin" />
-                        Loading earlier messages
-                    </div>
-                ) : windowStart === 0 && thread?.beginning === true ? (
-                    <div data-chat-beginning="" className="self-center px-3 py-0.5 font-mono text-[11px] text-[var(--fg-4)]">Start of the conversation</div>
-                ) : behind && thread?.loaded !== false ? (
-                    <Button size="xs" type="button" data-chat-earlier={windowStart > 0 ? windowStart : 'more'} onClick={showEarlier} className="self-center rounded-full border border-[var(--border-1)] px-3 py-0.5 font-mono text-[11px] text-[var(--fg-3)] hover:bg-[var(--bg-1)]">
-                        {windowStart > 0 ? `${windowStart.toLocaleString('en-US')} earlier ${windowStart === 1 ? 'message' : 'messages'} · show more` : 'Earlier messages · show more'}
-                    </Button>
-                ) : null}
+                <ChatEarlier thread={thread} undrawn={windowStart} behind={behind} onShow={showEarlier} onRetry={onRetryEarlier} />
                 <ChatMessages
                     messages={shown}
                     thread={thread}
@@ -1248,29 +1234,48 @@ export interface ChatMessagesProps {
     readonly loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
 }
 
-/** The first three messages in view, each with its distance below the scroller's top. */
-function messagesInView(el: HTMLElement): { id: string; top: number }[] {
-    const top = el.getBoundingClientRect().top;
-    const out: { id: string; top: number }[] = [];
-    for (const m of el.querySelectorAll<HTMLElement>('[data-chat-message]')) {
-        const box = m.getBoundingClientRect();
-        if (box.bottom <= top) continue;
-        out.push({ id: m.dataset['chatMessage'] ?? '', top: box.top - top });
-        if (out.length === 3) break;
-    }
-    return out;
+export interface ChatEarlierProps {
+    readonly thread: Pick<ChatThread, 'loaded' | 'earlierProblem' | 'earlierTooOld' | 'earlierLoading' | 'beginning'> | null;
+    /** Messages held but not drawn (the desktop's window); 0 = everything held is drawn. */
+    readonly undrawn: number;
+    /** More messages come before those drawn. */
+    readonly behind: boolean;
+    readonly onShow: () => void;
+    readonly onRetry?: (() => void) | undefined;
+    /** Its buttons are for a thumb. */
+    readonly touch?: boolean | undefined;
 }
 
-/** How far the first of these messages still there is from where it was; 0 when none is. */
-function movedBy(el: HTMLElement, place: readonly { readonly id: string; readonly top: number }[]): number {
-    if (place.length === 0) return 0;
-    const now = new Map<string, HTMLElement>();
-    for (const m of el.querySelectorAll<HTMLElement>('[data-chat-message]')) now.set(m.dataset['chatMessage'] ?? '', m);
-    for (const { id, top } of place) {
-        const m = now.get(id);
-        if (m) return m.getBoundingClientRect().top - el.getBoundingClientRect().top - top;
-    }
-    return 0;
+/** ABOVE THE FIRST MESSAGE, on the desktop and the phone: show more, loading, why it did not come, or the beginning. */
+export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = false }: ChatEarlierProps) {
+    const size = touch ? 'min-h-11 text-[13px]' : 'text-[11px]';
+    if (undrawn === 0 && thread?.earlierProblem !== undefined) return thread.earlierTooOld ? (
+        <div data-chat-earlier="too-old" role="status" className={`flex items-center gap-2 self-center font-mono text-[var(--fg-3)] ${size}`}>
+            <Icon name="circle-alert" size="xs" />
+            <span>{thread.earlierProblem}</span>
+        </div>
+    ) : (
+        <div data-chat-earlier="problem" role="alert" className={`flex items-center gap-2 self-center font-mono text-[var(--danger)] ${size}`}>
+            <Icon name="circle-alert" size="xs" />
+            <span data-chat-earlier-reason="" className="min-w-0">Earlier messages could not be loaded: {thread.earlierProblem}</span>
+            {/* One line, always: the chat breaks long words anywhere and its rows inherit that, so a button that may shrink breaks inside a word. The reason wraps. */}
+            {onRetry ? <Button size="xs" type="button" data-chat-earlier-retry="" onClick={onRetry} className={`shrink-0 whitespace-nowrap ${touch ? 'min-h-11 min-w-11' : ''}`}>Try again</Button> : null}
+        </div>
+    );
+    if (thread?.loaded === false) return null;
+    if (undrawn === 0 && thread?.earlierLoading === true) return (
+        <div data-chat-earlier="loading" role="status" className={`flex items-center gap-1.5 self-center rounded-full border border-[var(--border-1)] px-3 py-0.5 font-mono text-[var(--fg-3)] ${size}`}>
+            <Icon name="loader" size="xs" className="animate-spin" />
+            Loading earlier messages
+        </div>
+    );
+    if (undrawn === 0 && thread?.beginning === true) return <div data-chat-beginning="" className="self-center px-3 py-0.5 font-mono text-[11px] text-[var(--fg-4)]">Start of the conversation</div>;
+    if (!behind) return null;
+    return (
+        <Button size="xs" type="button" data-chat-earlier={undrawn > 0 ? undrawn : 'more'} onClick={onShow} className={`self-center rounded-full border border-[var(--border-1)] px-3 py-0.5 font-mono text-[var(--fg-3)] hover:bg-[var(--bg-1)] ${size}`}>
+            {undrawn > 0 ? `${undrawn.toLocaleString('en-US')} earlier ${undrawn === 1 ? 'message' : 'messages'} · show more` : 'Earlier messages · show more'}
+        </Button>
+    );
 }
 
 /**

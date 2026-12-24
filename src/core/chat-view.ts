@@ -192,6 +192,8 @@ export interface ChatThreadView {
     earlierLoading?: boolean;
     /** Why the last page of older messages did not come. */
     earlierProblem?: string;
+    /** It did not because that machine's Genie is too old: no Try again (Tynn #1254). */
+    earlierTooOld?: boolean;
     /** Paged back to the first message: nothing is before these. */
     beginning?: boolean;
     /** The message still arriving ({@link arrivingMessageId}), drawn progressively; `null` = every message is finished. */
@@ -209,6 +211,8 @@ export interface ChatDetail {
     rows: readonly TimedEvent[];
     /** The agent's AgentInbox mail (both directions); absent or `null` = not read, which adds no rows. */
     comms?: readonly MailLike[] | null | undefined;
+    /** How many of the ledger's rows are before `rows`, where the host sent a window on it and says so (Tynn #1260, a phone). */
+    rowsBefore?: number | undefined;
     /** `rows` are not yet its conversation (Tynn #659, `AgentDetail.rowsPending`): the thread is not loaded, and shows no mail alone. */
     rowsPending?: boolean | undefined;
 }
@@ -475,11 +479,11 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
     let start = conversation && lines !== undefined ? chatTailStart(conversation.rows, lines) : 0;
     // The pages are this agent's once they have been asked about; until then a ledger that was cut has more before it.
     const pages = conversation && older?.agentId === conversation.agent.id ? older : null;
-    const more = pages ? pages.more : older !== undefined && conversation !== null && ledgerCut(conversation.rows) !== null;
+    const more = pages ? pages.more : older !== undefined && conversation !== null && ledgerCut(conversation.rows, older.tail, conversation.rowsBefore) !== null;
     let read = conversation;
     if (conversation && start === 0 && pages && pages.rows.length > 0) {
         // In front of the ledger, whose own first row only says rows were left out.
-        read = { ...conversation, rows: [...pages.rows, ...conversation.rows.slice(ledgerCut(conversation.rows) === null ? 0 : 1)] };
+        read = { ...conversation, rows: [...pages.rows, ...conversation.rows.slice(conversation.rows[0]?.event.kind === 'earlier' ? 1 : 0)] };
         start = lines !== undefined ? chatTailStart(read.rows, lines) : 0;
     }
     const messages = read ? tailMessages(read, rows, start, more) : [];
@@ -496,6 +500,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         earlier: start > 0 || more,
         ...(pages?.loading ? { earlierLoading: true } : {}),
         ...(pages?.problem != null ? { earlierProblem: pages.problem } : {}),
+        ...(pages?.tooOld ? { earlierTooOld: true } : {}),
         ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
         arriving: conversation ? arrivingMessageId(conversation, messages) : null,
         ...(detail?.session?.activeOut ? { activeOut: detail.session.activeOut } : {}),

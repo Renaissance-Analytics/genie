@@ -41,7 +41,7 @@ SETUP="$OUT/setup"
 ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
-    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices approval-cards councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
+    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices approval-cards councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
     trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit genie-mail launcher-unit
     package package-fuse
@@ -552,6 +552,7 @@ row_toolchain-remove() { need_build && need_display && on_display timeout 1080 n
 # Tynn #1237: a new PHP patch takes the older one's place while its sites are asked ten times a second; one that does not serve goes again.
 row_toolchain-patch() { need_build && need_display && npx tsx scripts/fetch-caddy.ts && on_display timeout 2400 node scripts/toolchain-patch-cdp.mjs; }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
+row_toolchain-cli-found() { need_build && need_display && on_display timeout 600 node scripts/toolchain-cli-found-cdp.mjs; }
 row_toolchain-offers() { need_build && need_display && on_display timeout 480 node scripts/toolchain-offers-cdp.mjs; }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door, so the pinned Caddy is fetched first (build/runtime/); the script puts it
@@ -911,6 +912,7 @@ ceiling() {
         dashboard-table) echo 720 ;;
         toolchain-remove) echo 1200 ;;
         toolchain-patch) echo 2700 ;;
+        toolchain-cli-found) echo 720 ;;
         toolchain-offers) echo 600 ;;
         dashboard-notices) echo 600 ;;
         connect-roles|compliance-write|council-notices|approval-cards) echo 540 ;;
@@ -1141,7 +1143,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-offers toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices approval-cards councils-page compliance-page genie-mail host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices approval-cards councils-page compliance-page genie-mail host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

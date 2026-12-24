@@ -112,6 +112,8 @@ export interface AgentOpsPorts {
     /** Systems this agent is registered with beyond Genie (Tynn, …) — listed in the delete plan, kept unless opted in. */
     linkedSystems(record: AgentRecord): string[];
     providerInstalled(provider: string): boolean;
+    /** Why a provider that is there does not run, or `null` (the health book). Absent = not measured here. */
+    providerProblem?(provider: string): string | null;
     signedIn(provider: string): boolean;
     /** A setting read at start changed: when it takes effect (`SettingApplier.requested`). Absent = the next start, said so. */
     applyOnStart?(id: AgentRecord['id']): ApplyWhen;
@@ -300,6 +302,8 @@ export async function switchDriver(ports: AgentOpsPorts, agentId: string, to: st
     if (!decision.ok || decision.noop) return decision;
     // Refused BEFORE anything is stopped: a provider that cannot run here would leave the agent on nothing.
     const name = providerLogin(to)?.name ?? to;
+    const problem = ports.providerInstalled(to) ? null : ports.providerProblem?.(to) ?? null;
+    if (problem !== null) return { ok: false, reason: `${problem}. So ${record.name} cannot switch to it: repair ${name} in Settings, Toolchain, then switch again.` };
     if (!ports.providerInstalled(to)) return { ok: false, reason: `${name} is not installed on this machine, so ${record.name} cannot switch to it. Install it, then switch again.` };
     if (!ports.signedIn(to)) return { ok: false, reason: `${name} is not signed in on this machine, so ${record.name} cannot switch to it. Log in to ${name}, then switch again.` };
     /*
@@ -633,6 +637,7 @@ export async function diagnose(ports: AgentOpsPorts, agentId: string): Promise<{
             lastUsedAt: record.lastUsedAt,
             session,
             providerInstalled: ports.providerInstalled(record.provider),
+            providerProblem: ports.providerProblem?.(record.provider),
             signedIn: ports.signedIn(record.provider),
             provider: record.provider,
         }),

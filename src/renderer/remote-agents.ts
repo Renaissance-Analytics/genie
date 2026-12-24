@@ -128,7 +128,7 @@ export class RemoteAgents {
      */
     async older(agentId: string, ask: OlderAsk): Promise<OlderReply> {
         const a = this.#agents.get(agentId);
-        const live = ask.before === null || ask.before > LIVE / 2;
+        const live = ask.before === null || (typeof ask.before === 'number' && ask.before > LIVE / 2);
         if (!live || !a || (a.earlier ?? 0) === 0 || RECORDED.test(a.rows[0]?.id ?? '')) return this.#ports.older(agentId, live && ask.before !== null ? { ...ask, before: null } : ask);
         const r = await this.#widen(agentId, a);
         if (!r.ok) return r;

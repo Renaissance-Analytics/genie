@@ -15,7 +15,7 @@ import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, ty
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
 import { joinParts, partsRef } from '../core/answer-parts.js';
-import type { OlderReply } from '../core/older-chat.js';
+import type { OlderAsk, OlderReply } from '../core/older-chat.js';
 import { RemoteAgents, TOO_LARGE_FROM_THERE } from './remote-agents.js';
 import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
@@ -178,6 +178,9 @@ export interface RemoteOptions {
     readonly elevationPrompt?: true;
 }
 
+/** How a call an older host does not know is refused here (Tynn #894). */
+const OLDER_GENIE = ' runs an older Genie that cannot do this yet; update it';
+
 /**
  * WHAT THE PHONE HOLDS OF EACH AGENT IT HAS WATCHED (genie#1346): its ledger window, outliving any one connection — a
  * socket that dropped (the phone slept, it changed networks) is replaced by a new one that asks the host only for what
@@ -297,7 +300,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                         const waiter = pending.get(id);
                         pending.delete(id);
                         pendingMethods.delete(id);
-                        waiter?.({ ok: false, reason: `${state.host ?? 'the host'} runs an older Genie that cannot do this yet; update it`, code: 'unsupported' });
+                        waiter?.({ ok: false, reason: `${state.host ?? 'the host'}${OLDER_GENIE}`, code: 'unsupported' });
                     }
                     return;
                 }
@@ -493,7 +496,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         const receiver = windows.receiver(agentId);
         if (push.detail === null) { receiver.reset(); return null; }
         const rows = receiver.apply(push.seq, push.rows);
-        return rows === undefined ? undefined : ({ ...push.detail, rows } as AgentDetail);
+        const rowsBefore = receiver.earlier();
+        return rows === undefined ? undefined : ({ ...push.detail, rows, ...(rowsBefore === undefined ? {} : { rowsBefore }) } as AgentDetail);
     };
     /** Open (or re-open) this connection's window on an agent, resuming from what the phone already holds. */
     const watch = async (agentId: string): Promise<AgentDetail | null> => {
@@ -509,14 +513,17 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         return applyPush(agentId, fresh.value as PhonePush) ?? null;
     };
     const watchers = new Map<string, number>();
+    const older = async (agentId: string, ask: OlderAsk): Promise<OlderReply> => {
+        const r = await call('agents.olderMessages', agentId, ask);
+        if (r.ok) return r.value as OlderReply;
+        // A Genie from before it could be asked (Tynn #1254): said as that, in either form an older host answers in.
+        if (refusalSkew(r.reason) === null && !r.reason.endsWith(OLDER_GENIE)) return { ok: false, reason: r.reason };
+        return { ok: false, tooOld: true, reason: `${state.host ?? 'That machine'} runs an older Genie, which cannot send earlier messages. Update Genie there to see them.` };
+    };
     // A desktop window driving another machine (Tynn #1260): each agent in pieces that fit a frame, from an older host too.
     const remoteAgents = phone || local ? null : new RemoteAgents({
         call: (method, ...args) => call(method, ...args),
-        older: async (agentId, ask) => {
-            const r = await call('agents.olderMessages', agentId, ask);
-            if (r.ok) return r.value as OlderReply;
-            return { ok: false, reason: supports(state.protocol, CAP_AGENT_WINDOW) ? r.reason : 'the Genie on that machine is too old to be asked for them; update it there' };
-        },
+        older: (agentId, ask) => older(agentId, ask),
         on,
         patches: () => supports(state.protocol, CAP_AGENT_WINDOW),
     });
@@ -819,7 +826,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // Inline when it fits a frame; this machine's own window takes a larger image as a blob (below, Tynn #642).
             attachment: (agentId, attachmentId) => answer('agents.attachment', agentId, attachmentId),
             // Inline always: a page is bounded well under every frame (core/older-chat.ts OLDER_PAGE_BYTES).
-            olderMessages: (agentId, ask) => (remoteAgents ? remoteAgents.older(agentId, ask) : answer('agents.olderMessages', agentId, ask)),
+            olderMessages: (agentId, ask) => (remoteAgents ? remoteAgents.older(agentId, ask) : older(agentId, ask)),
             // What this window's composer holds (Tynn #730), and what another window on an agent is typing.
             typing: (agentId, text, source) => answer('agents.typing', agentId, text, source),
             onTyping: (listener) => on(local ? LOCAL_EVENTS.typing : TYPING_EVENT, (p) => { const event = readTypingEvent(p); if (event) listener(event); }),

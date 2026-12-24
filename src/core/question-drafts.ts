@@ -16,7 +16,7 @@
  *   in the FTQ and the agent updated the question and I lost everything I was typing"). A draft carries the question as it
  *   was read (`item`); that version stays in front of them until they ask for the new one, and their notes go with them.
  * - **A question that leaves keeps its draft.** Withdrawn, or answered or dismissed elsewhere, it stays, saying so, until
- *   the person closes it.
+ *   the person closes it; also when they empty it, because somebody who clears a note is about to write in it.
  *
  * PURE: no React, no Electron. The question window (renderer/question-main.tsx) is a thin shell over it.
  */
@@ -33,6 +33,8 @@ export interface QuestionDraft {
     readonly revision?: number;
     /** THE QUESTION AS THE PERSON READ IT when they wrote this (Tynn #1250): it stays in front of them, whatever its agent does. */
     readonly item?: DeckItem;
+    /** Written in after the question was no longer asked: it stays in front of them until they close it, emptied or not. */
+    readonly held?: true;
     /**
      * Images pasted or dropped into the notes. Handed to main only when they change, never with every key: a draft that
      * says nothing of images leaves main's as they are.
@@ -78,7 +80,7 @@ export function mergeDrafts(local: QuestionDrafts, fromMain: QuestionDrafts, que
         const draft = local[id] ?? fromMain[id];
         if (draft) merged[id] = draft;
     }
-    for (const [id, draft] of Object.entries(local)) if (draft.item && draftWritten(draft)) merged[id] ??= draft;
+    for (const [id, draft] of Object.entries(local)) if (draft.item && draftHeld(draft)) merged[id] ??= draft;
     return merged;
 }
 
@@ -102,6 +104,11 @@ export function draftWritten(draft: QuestionDraft | null | undefined): boolean {
     return draft.selections.some((s) => s.length > 0) || draft.notes.some((n) => n.length > 0) || (draft.images?.length ?? 0) > 0 || (draft.left?.length ?? 0) > 0;
 }
 
+/** Whether a question that is no longer asked stays in front of the person: they wrote in it, before or since. */
+export function draftHeld(draft: QuestionDraft | null | undefined): boolean {
+    return draft?.held === true || draftWritten(draft);
+}
+
 /** Its agent changed the question since the person began this draft: they are reading the version they began on. */
 export function questionChanged(item: DeckItem, draft: QuestionDraft | null | undefined): boolean {
     return draft?.item !== undefined && versionOf(draft.item) !== versionOf(item);
@@ -116,7 +123,7 @@ export function questionRead(item: DeckItem, draft: QuestionDraft | null | undef
 /**
  * What the person has now, written on `read` (the version in front of them) while the question is at `latest`. Emptied
  * again, a draft on the current version is no draft, so the next update shows at once; one on an older version stays
- * held, because somebody who clears a note is about to write in it.
+ * held, because somebody who clears a note is about to write in it. So does one whose question is no longer asked.
  */
 export function writeDraft(before: QuestionDraft | null | undefined, latest: DeckItem, read: DeckItem, now: Pick<QuestionDraft, 'selections' | 'notes' | 'images'>): QuestionDraft {
     const draft: QuestionDraft = {
@@ -124,8 +131,9 @@ export function writeDraft(before: QuestionDraft | null | undefined, latest: Dec
         ...(now.images && now.images.length > 0 ? { images: now.images } : {}),
         ...(before?.gone ? { gone: before.gone } : {}),
         ...(before?.left ? { left: before.left } : {}),
+        ...(latest.stale === 'no-longer-asked' ? { held: true as const } : {}),
     };
-    if (draftWritten(draft) || versionOf(latest) !== versionOf(read)) return draft;
+    if (draftHeld(draft) || versionOf(latest) !== versionOf(read)) return draft;
     return { selections: now.selections, notes: now.notes, revision: versionOf(read) };
 }
 
@@ -187,10 +195,10 @@ export function noLongerAsked(item: DeckItem): DeckItem {
     return { ...item, blocking: false, stale: 'no-longer-asked' };
 }
 
-/** The questions no longer asked (not among `asked`) that hold something the person wrote, oldest first. */
+/** The questions no longer asked (not among `asked`) that the person wrote in, oldest first. */
 export function leftQuestions(drafts: QuestionDrafts, asked: ReadonlySet<string>): DeckItem[] {
     return Object.entries(drafts)
-        .filter(([id, draft]) => !asked.has(id) && draft.item !== undefined && draftWritten(draft))
+        .filter(([id, draft]) => !asked.has(id) && draft.item !== undefined && draftHeld(draft))
         .map(([, draft]) => noLongerAsked(draft.item!))
         .sort((a, b) => a.at - b.at);
 }
