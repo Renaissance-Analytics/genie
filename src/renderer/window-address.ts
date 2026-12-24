@@ -60,10 +60,11 @@ export function useAddressQualifier(address: string, shownAddress: string, ctx: 
     // The workstation this window read until now: connecting in place, its page goes with it to the host (beta.61, step four).
     const readBefore = useRef<string | null>(null);
     useEffect(() => {
-        const current = currentAddress(address);
-        const next = rewrittenAddress(current, ctx, readBefore.current);
-        if (ctx) readBefore.current = ctx.workstation;
-        if (next !== null && next !== current) window.location.replace(`#${next}`);
+        replaceAddress((at) => {
+            const next = rewrittenAddress(at, ctx, readBefore.current);
+            if (ctx) readBefore.current = ctx.workstation;
+            return next;
+        }, address);
     }, [address, shownAddress, ctx !== null, ctx?.workstation]);
 }
 
@@ -76,13 +77,43 @@ export function useAddressQualifier(address: string, shownAddress: string, ctx: 
 export function useAddressInScope(address: string, inScope: (route: string) => string, ctx: AddressContext | null): void {
     const asked = routeFor(address, ctx), route = inScope(asked);
     useEffect(() => {
-        const at = routeFor(currentAddress(address), ctx), kept = inScope(at);
-        if (kept !== at) window.location.replace(`#${ctx ? addressOf(kept, ctx) : kept}`);
+        replaceAddress((now) => {
+            const at = routeFor(now, ctx), kept = inScope(at);
+            return kept === at ? null : ctx ? addressOf(kept, ctx) : kept;
+        }, address);
     }, [route, asked]);
 }
 
+/**
+ * LEAVING A REMOTE HOST (the two-VM proof, 2026-10-20): the address named that machine; once this window's own snapshot names this
+ * one, the same page comes back here — Disconnect on the host's Remote access lands on this machine's Remote access (the host it left
+ * is listed there), not the Dashboard. Not in a window BOUND to a host: it waits for its host.
+ */
+export function useAddressBack(address: string, remote: { readonly connected: boolean; readonly host: string | null; readonly bound: boolean }, here: string | null): void {
+    const leftHost = useRef<string | null>(null);
+    useEffect(() => {
+        if (remote.connected && remote.host) { leftHost.current = remote.host; return; }
+        const from = leftHost.current;
+        if (remote.bound || from === null || !here || here.toLowerCase() === from.toLowerCase()) return;
+        leftHost.current = null;
+        replaceAddress((at) => rehomeAddress(at, from, here), address);
+    }, [remote.connected, remote.host, remote.bound, here, address]);
+}
+
 /** The address the window is at: its hash as it is now (as useRoute reads it), or `rendered` where there is no window. */
-function currentAddress(rendered: string): string {
+export function currentAddress(rendered: string): string {
     if (typeof window === 'undefined') return rendered;
     return window.location.hash.slice(1) || rendered;
+}
+
+/**
+ * THE ONE WAY GENIE PUTS ANOTHER PAGE IN PLACE OF THE WINDOW'S (Tynn #1267). `judge` is handed the address the window is AT and answers
+ * with the one it becomes, or `null`: leave it. A window hears of a new address a task late, so what it last drew says nothing about a
+ * page asked for since. `test/address-judged-1267` refuses a replace written anywhere else. Answers whether it replaced it.
+ */
+export function replaceAddress(judge: (at: string) => string | null, rendered: string): boolean {
+    const at = currentAddress(rendered), next = judge(at);
+    if (next === null || next === at) return false;
+    window.location.replace(`#${next}`);
+    return true;
 }

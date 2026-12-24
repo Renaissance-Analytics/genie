@@ -1,7 +1,7 @@
 import { createPublicKey, randomBytes, verify } from 'node:crypto';
 import type { ServerConnection, ServerTransport } from '../core/remote-protocol.js';
 import { acceptMember, E2E_HOST_WORDS, E2E_REST_TEXT_MAX_BYTES, RelayE2eError, type FrameCipher, type HostExchange } from './relay-e2e.js';
-import { principalOf, type GrantCheck, type HostGrant } from './relay-grant.js';
+import { guestOf, principalOf, type GrantCheck, type HostGrant } from './relay-grant.js';
 import { hostSiteStreams, type HostSites } from './relay-site.js';
 import { decodeFrame, encodeFrame, jwkThumbprint, OPEN, popSignedInput, textOf, type Frame, type PopJwk, type RelaySocket, type RelaySocketFactory, type TicketHostHello } from './relay-wire.js';
 import { fitRemoteFrame } from '../core/remote-frame.js';
@@ -90,6 +90,8 @@ interface Session {
     readonly sites: ReturnType<typeof hostSiteStreams>;
     /** The session's seal (relay-e2e.ts): every rest and site frame goes through it, both ways. */
     readonly cipher: FrameCipher;
+    /** Its grant being asked about now. */
+    checking: Promise<string | null> | null;
 }
 
 export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
@@ -192,11 +194,13 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             reject(sid, who.reason);
             return;
         }
-        const session: Session = { connection: null, grant, token, messages: new Set(), closes: new Set(), sites: sitesOf(sid, () => session), cipher };
+        const session: Session = { connection: null, grant, token, messages: new Set(), closes: new Set(), sites: sitesOf(sid, () => session), cipher, checking: null };
         sessions.set(sid, session);
         const connection: ServerConnection = {
             remoteAddress: `relay:${grant.name ?? grant.sub}`,
-            preAuth: who.principal,
+            // Which person a guest is, for who their agents' mail is from (Tynn #1268): Tynn's account, as a hash.
+            preAuth: { ...who.principal, ...(who.principal.isOwner ? {} : { guest: guestOf(grant.sub) }) },
+            recheck: () => recheck(sid, session),
             maxFrameBytes: E2E_REST_TEXT_MAX_BYTES,
             // The relay's size cap (Tynn #579): a frame over it is a refusal or not sent, never a disconnect.
             send: (text) => {
@@ -542,16 +546,28 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         silenceTimer.unref?.();
     };
 
-    const revalidate = async () => {
-        for (const [sid, session] of [...sessions]) {
+    /** Ask about a session's grant now: one that no longer holds ends the session. Calls meanwhile share the one question. */
+    const recheck = (sid: string, session: Session): Promise<string | null> => {
+        session.checking ??= (async () => {
             let check: GrantCheck;
             try {
                 check = await deps.validateGrant(session.token);
             } catch {
                 check = { ok: false, reason: 'revalidation error' };
             }
+            if (state !== 'open' || sessions.get(sid) !== session) return 'this connection has ended';
+            if (check.ok) return null;
+            const reason = check.reason || 'grant revoked';
+            reject(sid, reason);
+            return reason;
+        })().finally(() => { session.checking = null; });
+        return session.checking;
+    };
+
+    const revalidate = async () => {
+        for (const [sid, session] of [...sessions]) {
+            await recheck(sid, session);
             if (state !== 'open') return;
-            if (!check.ok && sessions.get(sid) === session) reject(sid, check.reason || 'grant revoked');
         }
     };
 

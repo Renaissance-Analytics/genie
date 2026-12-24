@@ -292,6 +292,12 @@ export function providerUnderHost(read, pid, host) {
 const CODEX_APP_SERVER = / app-server --listen stdio:\/\/$/;
 /** The spawn hosts genie-host names in its own log as they come up. */
 export function spawnHostPids(log) { return new Set([...String(log).matchAll(/spawn host ready pid=(\d+) /g)].map((m) => Number(m[1]))); }
+/**
+ * Every host that booted, by the line each writes in lifecycle.log before it reads or starts anything (src/main/genie-host.ts),
+ * so also one that never served and has no host.json (Tynn #1272). From `at` on, where the log ended before; the whole log
+ * when it was begun anew.
+ */
+export function hostBootPids(log, at = 0) { return new Set([...(log.length >= at ? log.slice(at) : log).matchAll(/^\S+ host boot pid=(\d+) build=/gm)].map((m) => Number(m[1]))); }
 /** The hosts of `host` itself: it, and the spawn hosts its log names from `at` on (where the log ended before it started; the whole log when it was begun anew). */
 export function hostsSince(host, log, at) { return new Set([host, ...spawnHostPids(log.length >= at ? log.slice(at) : log)]); }
 /**
@@ -299,7 +305,7 @@ export function hostsSince(host, log, at) { return new Set([host, ...spawnHostPi
  * `processesNamed` gives them, split into `providers` and `identityReads`. Every host start reads who is signed in to
  * Codex (src/main/account-identity.ts): the configured Codex — the stub — run as the App Server by the host ITSELF, asked
  * `account/read`, gone in well under a second; once its spawn hosts are up, one of them runs it for the host
- * (`spawnHostPids`, given in `hostPids` too). An agent's provider is never a host's direct child: prism-acp starts it
+ * (`spawnHostPids`, given in `hostPids` too, as is a host that never served: `hostBootPids`). An agent's provider is never a host's direct child: prism-acp starts it
  * under its supervisor. So a read is a process whose parent is one of `hostPids` AND whose command line is the App
  * Server's; anything else — a second supervised start included, or one seen without its command line — is a provider.
  *

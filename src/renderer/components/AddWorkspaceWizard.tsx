@@ -5,6 +5,7 @@ import { defaultRemoteChoice, remoteChoiceProblem, type Published, type RemoteCh
 import type { GithubView } from '../../core/github.js';
 import { OwnerPicker, PublishedView, RemoteChoiceView, type GithubAsk } from './AgiRemoteChoice.js';
 import { TynnProjectLink, type TynnLinkApi } from './TynnProjectLink.js';
+import { LookOff, OnlyLookLine } from '../only-look.js';
 import {
     buildPlan,
     choosePrimary,
@@ -467,12 +468,13 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
             <Modal.Header><span className="flex items-center gap-2"><Icon name="layers" size="sm" />{read.staged ? 'Set up this repository' : 'Set up this folder'}</span></Modal.Header>
             <Modal.Body>
                 <div className="flex flex-col gap-3">
-                    {body}
+                    <LookOff>{body}</LookOff>
+                    <OnlyLookLine />
                     {error ? <p data-add-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
                     <div className="flex items-center justify-end gap-2">
                         <Button size="xs" type="button" data-action="cancel-add" disabled={busy} onClick={close} className={button}>Cancel</Button>
                         <span className="flex-1" />
-                        {footer}
+                        <LookOff>{footer}</LookOff>
                     </div>
                 </div>
             </Modal.Body>

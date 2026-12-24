@@ -1,6 +1,7 @@
 import { Button, Icon, Select } from '@particle-academy/react-fancy';
 import { defaultRemoteChoice, githubOwnerOptions, remotePlanText, type Published, type PublishStep, type RemoteChoice } from '../../core/agi-remote.js';
 import type { GithubView } from '../../core/github.js';
+import { LookOff } from '../only-look.js';
 
 /**
  * WHERE THE NEW WORKSPACE IS KEPT (Add workspace parity items 10 + 11) — on New and on the wizard's Workspace step.
@@ -162,8 +163,8 @@ export function PublishedView({ name, path, published, onOpen, onGithub }: Publi
                 ))}
             </ul>
             <div className="flex items-center justify-end gap-2">
-                {notInstalled ? <Button size="xs" type="button" data-action="github-install" onClick={() => onGithub('install')} className={button}>Install Genie on {notInstalled.account}…</Button> : null}
-                {needsApproval ? <Button size="xs" type="button" data-action="github-approve" onClick={() => onGithub({ approve: needsApproval.installationId })} className={button}>Approve on GitHub…</Button> : null}
+                {notInstalled ? <LookOff><Button size="xs" type="button" data-action="github-install" onClick={() => onGithub('install')} className={button}>Install Genie on {notInstalled.account}…</Button></LookOff> : null}
+                {needsApproval ? <LookOff><Button size="xs" type="button" data-action="github-approve" onClick={() => onGithub({ approve: needsApproval.installationId })} className={button}>Approve on GitHub…</Button></LookOff> : null}
                 <Button size="xs" labelClassName="contents" type="button" data-action="open-workspace" onClick={onOpen} className="flex items-center gap-1.5 rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)]"><Icon name="check" size="xs" />Open workspace</Button>
             </div>
         </div>

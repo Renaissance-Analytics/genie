@@ -13,6 +13,7 @@
  *   const remote = await g.connect();                 the viewer's window of the host, let in at the host's own screen; or
  *   const remote = await g.dial(); await g.allow();   the same in two steps: nothing answers for the person at the host
  *   g.state.grant = {...}; g.state.seconds = 5;       what the next grant says, and how long it lasts
+ *   await g.host.restart();                          its app and genie-host end and start again, on what they kept
  *   g.revoke();                                       the grant is no longer active, and none is given
  *   tynn: (method, path, body) => [status, answer] or null   what else the stand-in Tynn answers
  *   await g.end();                                    true when everything it started is gone
@@ -23,7 +24,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { createRequire } from 'node:module';
@@ -64,8 +65,14 @@ if (process.argv[2] === '--side') {
     const side = JSON.parse(readFileSync(process.argv[3], 'utf8'));
     const { AsyncEntry } = require('@napi-rs/keyring');
     await new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(side.pairing);
-    const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=gnome-libsecret']), `--genie-browser-debug-port=${side.port + 100}`, `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
-    process.exit(await new Promise((r) => { app.on('exit', (code) => r(code ?? 1)); }));
+    // Started again (`restart()`) on the same session bus and keyring: when everything it ran is gone, which removes the file.
+    const again = `${process.argv[3]}.again`;
+    for (;;) {
+        const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=gnome-libsecret']), `--genie-browser-debug-port=${side.port + 100}`, `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
+        const code = await new Promise((r) => { app.on('exit', (c) => r(c ?? 1)); });
+        if (!existsSync(again)) process.exit(code);
+        while (existsSync(again)) await sleep(200);
+    }
 }
 
 export class Page {
@@ -199,7 +206,7 @@ if (process.env.STAND_IN_CA && typeof tls.getCACertificates === 'function') {
 
 /**
  * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
- * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `agents`: rows for its agents.json (id, name, and more).
+ * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs. `agents`: rows for its agents.json (id, name, and more).
  */
 export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
@@ -293,7 +300,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
         writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: person.id, scopes: SCOPES }), { mode: 0o600 });
         const dirs = { home, genieHome, runtime, temp, workspace };
         given.seed?.(dirs);
-        const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
+        const stub = given.codex ?? join(ROOT, 'scripts', 'stub-codex.mjs');
         chmodSync(stub, 0o755);
         const env = {
             ...process.env, HOME: home, GENIE_HOME: genieHome, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
@@ -315,6 +322,9 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
                 me.child = WIN
                     ? spawn(process.execPath, [SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], windowsHide: true })
                     : spawn('dbus-run-session', ['--', 'bash', join(ROOT, 'scripts', 'with-test-keyring.sh'), process.execPath, SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], detached: true });
+                return me.attach();
+            },
+            async attach() {
                 const target = await until(async () => mainWindow(await targets()), 120_000, 500);
                 if (!target) throw new Error(`${name}: the window never appeared on its debugger port`);
                 me.page = await Page.connect(target.webSocketDebuggerUrl);
@@ -328,6 +338,22 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
             },
             targets,
             log: () => { try { return readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8'); } catch { return ''; } },
+            /** On Windows the keychain is the machine's, so an end and a start keep it; here it lives as long as the session. */
+            async restart() {
+                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); return me.start(); }
+                me.page?.close();
+                let hostPid = null;
+                try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+                writeFileSync(`${spec}.again`, '');
+                const ours = () => processes().filter((p) => p.pid !== process.pid && !p.args.includes('--side') && (p.args.includes(dir) || p.pid === hostPid)).map((p) => p.pid);
+                for (const signal of ['SIGTERM', 'SIGKILL', 'SIGKILL']) {
+                    for (const pid of ours()) { try { process.kill(pid, signal); } catch { /* gone */ } }
+                    await until(() => ours().length === 0, 5_000);
+                }
+                if (ours().length > 0) throw new Error(`${name}: something of it did not end`);
+                rmSync(`${spec}.again`);
+                return me.attach();
+            },
             async end() {
                 me.page?.close();
                 let hostPid = null;

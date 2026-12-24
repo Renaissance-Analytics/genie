@@ -1,4 +1,5 @@
 import { FrameJoiner, framePieces } from '../core/device-frames.js';
+import type { VisitMail } from '../core/guest-mail.js';
 import { isGenHost } from './relay-site.js';
 import { DEVICE_FRAME_LIMIT_BYTES, type DeviceLinkEvent, type DeviceLinkOpened, type RelayOpened } from './device-link-service.js';
 
@@ -14,6 +15,7 @@ import { DEVICE_FRAME_LIMIT_BYTES, type DeviceLinkEvent, type DeviceLinkOpened, 
  * - A frame crosses the window's door in pieces, both ways (core/device-frames.ts): joined here before the socket hears
  *   it, and cut here before the window does.
  * - `browserSites`: the sites of the machine the caller's channel reaches, for the browser's picker (Tynn #1078).
+ * - `agentMail`: which of this computer's agents may write to those of the machine the channel visits (Tynn #1268).
  * - The relay browser: THIS machine's Genie browser on the caller's own relay channel's workstation, opened by genie-host
  *   with that workstation's door; the door moving reaches the browser from here, never through a window.
  */
@@ -25,6 +27,7 @@ export interface DeviceLinkProtocolPorts {
         close(owner: string, channel: string): void;
         dropOwner(owner: string): void;
         browserSites(owner: string, channel: string, hosts: unknown, notice: unknown): void;
+        agentMail(owner: string, channel: string, change?: unknown): Promise<VisitMail | null>;
         browserVia(owner: string, channel: string): Promise<{ ok: true; key: string; port: number; ca: string | null } | { ok: false; reason: string }>;
     };
     /** Genie's browser process's `open` (browser-service.ts): [address, activation, remote, anchor]. */
@@ -99,6 +102,8 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                     ports.link.browserSites(owner, String(args[0] ?? ''), args[1], (args[2] as { notice?: unknown } | null | undefined)?.notice);
                     return true;
                 }
+                case 'agentMail':
+                    return ports.link.agentMail(owner, String(args[0] ?? ''), args[1]);
                 case 'openBrowser': {
                     const channel = String(args[0] ?? '');
                     const via = await ports.link.browserVia(owner, channel);

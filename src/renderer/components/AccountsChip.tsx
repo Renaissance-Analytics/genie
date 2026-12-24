@@ -18,6 +18,7 @@ import type { AccountsAction, AccountsActResult } from '../../core/account-setti
 import type { ClaudeAccountLive, ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import type { DesignAuthView } from '../../core/design-auth.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
+import { Acts } from '../only-look.js';
 import { UsageFailureNote } from './UsageFailureNote.js';
 
 /**
@@ -182,14 +183,14 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                             {offer.targets.length > 0
                                 ? <p className="text-[var(--fg-3)]">Room: {offer.targets.map(targetWords).join(', ')}</p>
                                 : <p className="text-[var(--fg-3)]">No other signed-in {name} account has room.</p>}
-                            <div className="mt-1.5 flex gap-1.5">
+                            <Acts><div className="mt-1.5 flex gap-1.5">
                                 {offer.targets.length > 0 ? <Button type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" onClick={switchToOffer}>Switch</Button> : null}
                                 <Button type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" onClick={() => onDismissOffer?.(offer.id)}>Not now</Button>
-                            </div>
+                            </div></Acts>
                         </Callout>
                     ) : null}
                     {refused ? (
-                        <AccountFailure reason={refused.reason} onRetry={refused.retry ? () => { void onAccountsAct?.(refused.retry!); } : undefined} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} />
+                        <AccountFailure reason={refused.reason} onRetry={refused.retry && onAccountsAct ? () => { void onAccountsAct?.(refused.retry!); } : undefined} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} />
                     ) : null}
                     {onAccountsAct ? (signInFailures ?? []).filter(mine).map((f) => (
                         <AccountFailure key={f.accountId} reason={f.reason} onRetry={() => { void onAccountsAct(f.retry); }} onDismiss={() => { void onAccountsAct({ kind: 'cancel-sign-in', id: f.accountId }); }} mark={{ 'data-sign-in-failed': f.accountId }} />
@@ -233,11 +234,11 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                     </div>
                     {/* ADD ACCOUNT (Tynn #1181), always here, even with one known account: one button; its form asks the name and, for
                         Claude, who pays. */}
-                    <div data-accounts-add="" className="flex shrink-0 flex-col gap-1 border-t border-[var(--border-1)] p-2">
+                    <Acts><div data-accounts-add="" className="flex shrink-0 flex-col gap-1 border-t border-[var(--border-1)] p-2">
                         {onAccountsAct
                             ? <Button type="button" size="xs" variant="ghost" icon="plus" data-action="account-add" className={FOOTER_ROW} onClick={() => setAdding(true)}>Add account</Button>
                             : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className={FOOTER_ROW} onClick={() => switchTo()}>Use another account</Button>}
-                    </div>
+                    </div></Acts>
                 </div>
                 </div>
             </Popover.Content>
@@ -319,9 +320,9 @@ function OtherAccount({ account, rank, now, action, signingIn, onCheck }: { acco
             {account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
             {signingIn
                 ? <span data-account-signing-in="" className="self-end text-[11px] text-[var(--fg-3)]">Signing in…</span>
-                : action.kind === 'switch'
+                : <Acts>{action.kind === 'switch'
                 ? <Button type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} className="self-end" onClick={action.run}>Switch</Button>
-                : <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} className="self-end" onClick={action.run}>{signInWords(account)}</Button>}
+                : <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} className="self-end" onClick={action.run}>{signInWords(account)}</Button>}</Acts>}
         </section>
     );
 }

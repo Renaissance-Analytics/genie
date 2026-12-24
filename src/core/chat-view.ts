@@ -16,6 +16,8 @@ import { promptDeliveries } from './prompt-delivery.js';
 import { messageLines } from './chat-window.js';
 import { ledgerCut, type OlderPages } from './older-chat.js';
 import { UNNAMED_AGENT } from './inbox.js';
+import { readPeer } from './cross-station.js';
+import { outsideSender } from './outside-comms.js';
 import { continuesReply } from './whole-replies.js';
 
 /**
@@ -575,13 +577,18 @@ export function mailSubject(text: string): string {
  * it is not (the session sees it only when the agent calls `receive`), so the person's FTQ answer never reached the chat
  * at all (the owner, beta.33: "I did not see the msg post from answering the FTQ appear").
  */
-export function chatCommsOf(messages: readonly (MailLike & { readonly app?: { readonly label: string } })[], nameOf: (id: string) => string | null = () => null): MailLike[] {
+export function chatCommsOf(messages: readonly (MailLike & { readonly app?: { readonly label: string }; readonly origin?: { readonly stationName: string } | undefined; readonly outbound?: { readonly stationName?: string } | undefined })[], nameOf: (id: string) => string | null = () => null): MailLike[] {
     // BOTH ENDS NAMED WHERE THE REGISTRY IS (Tynn #621): the chat's own rows are one workspace's agents, and a sender outside
     // them (Genie's own agent, an agent of another workspace, an app) was shown as its raw id.
-    const named = (id: string, app?: { readonly label: string }): string | null => (id === 'human' ? null : app?.label ?? nameOf(id));
+    // An agent on another machine, the owner's or another person's (Tynn #1268), is its address with that machine's name.
+    const away = (id: string, stationName: string | undefined): string | null => {
+        const station = readPeer(id)?.station;
+        return station === undefined ? null : outsideSender({ from: id, origin: { station, stationName: stationName ?? station } });
+    };
+    const named = (id: string, stationName?: string, app?: { readonly label: string }): string | null => (id === 'human' ? null : app?.label ?? nameOf(id) ?? away(id, stationName));
     return messages.map((m) => {
-        const fromName = named(m.from, m.app);
-        const toName = named(m.to);
+        const fromName = named(m.from, m.origin?.stationName, m.app);
+        const toName = named(m.to, m.outbound?.stationName);
         return { id: m.id, from: m.from, to: m.to, text: m.text, sentAt: m.sentAt, readAt: m.readAt,
             ...(fromName !== null ? { fromName } : {}), ...(toName !== null ? { toName } : {}),
             ...(m.deliveryRefusal ? { deliveryRefusal: m.deliveryRefusal } : {}),
