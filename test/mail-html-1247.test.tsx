@@ -38,7 +38,7 @@ describe('1. what is drawn', () => {
     });
 
     it.each([
-        ['a script', '<script>steal()</script>'], ['a script in an SVG', '<svg><script>steal()</script></svg>'], ['a handler', '<p onclick="steal()" ONMOUSEOVER="steal()">x</p>'], ['a picture’s handler', '<img src="x" onerror="steal()">'],
+        ['a script', '<script>steal()</script>'], ['an SVG', '<svg><a href="javascript:steal()"><text>steal()</text></a></svg>'], ['a handler', '<p onclick="steal()" ONMOUSEOVER="steal()">x</p>'], ['a picture’s handler', '<img src="x" onerror="steal()">'],
         ['a javascript link', '<a href="javascript:steal()">x</a>'], ['one hidden by entities', '<a href="java&#115;cript&colon;steal()">x</a>'], ['one split by a tab', '<a href="java\tscript:steal()">x</a>'],
         ['a frame', '<iframe srcdoc="<script>steal()</script>"></iframe>'], ['a plugin', '<object data="steal()"></object><embed src="steal()">'], ['a refresh', '<meta http-equiv="refresh" content="0;url=https://steal()/">'],
         ['a base', '<base href="https://steal()/">'], ['a style sheet', '<link rel="stylesheet" href="https://steal()/x.css">'], ['a form', '<form action="https://steal()/"><input name="steal()"><button formaction="https://steal()/">Go</button></form>'],
@@ -49,6 +49,14 @@ describe('1. what is drawn', () => {
         expect(page.querySelector('script, iframe, object, embed, form, input, button, base, link, template, svg, video, [srcdoc]')).toBeNull();
         expect(page.body.textContent).toContain('before');
         expect(page.body.textContent).toContain('after');
+    });
+
+    it('leaves out a script in an SVG', () => {
+        // happy-dom's parser loses everything after such a script by itself (measured), so the words after it are held in Chromium: scripts/mail-html-cdp.mjs, 2b.
+        const { doc, page } = drawn('<p>before</p><svg><script>steal()</script></svg>');
+        expect(doc).not.toContain('steal()');
+        expect(page.querySelector('svg, script')).toBeNull();
+        expect(page.body.textContent).toBe('before');
     });
 
     it('a mail cannot close its style sheet early, nor an attribute, to write markup of its own', () => {
