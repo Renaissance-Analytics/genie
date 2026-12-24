@@ -1,4 +1,4 @@
-import { Badge, Button, Callout, Card, Icon, Select, Skeleton } from '@particle-academy/react-fancy';
+import { Badge, Button, Callout, Card, Icon, Skeleton } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_UNTRACK_OPTION, COMPLIANCE_WRITE_OPTION } from '../../core/compliance/consent.js';
 import { helpFor, PROFILE_PATH, type AnsweredBy, type YesNo } from '../../core/compliance/profile.js';
@@ -6,13 +6,12 @@ import type { AnsweredQuestion, ObligationStanding, RuledOut } from '../../core/
 import type { DeckItem } from '../../core/deck.js';
 import type { Obligation, ObligationNature } from '../../core/compliance/types.js';
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
-import { workspaceLabel } from '../../core/workspace-label.js';
 import type { WaitingAnswered } from '../deck-answer.js';
 import { useOnPage } from '../on-page.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
 /**
- * THE COMPLIANCE PAGE (Tynn #518): what applies in one workspace, what does not and why, and what is still open, answered
+ * A WORKSPACE'S COMPLIANCE TAB (Tynn #518, #1290): what applies in that workspace, what does not and why, and what is still open, answered
  * right there. A client of the host on every machine (use-compliance.ts): it reads no file and decides nothing.
  *
  * IT NEVER JUDGES. "Applies" is not "met", so nothing here is green or ticked, there is no score and no percentage, and no
@@ -38,13 +37,6 @@ export interface ComplianceBodyProps {
     readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => Promise<WaitingAnswered>) | undefined;
 }
 
-export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'workspaceId'> {
-    readonly workspaceId: string | null;
-    /** `null` = not read yet. */
-    readonly workspaces: readonly { readonly id: string; readonly path: string; readonly name?: string | undefined }[] | null;
-    readonly onPickWorkspace?: ((workspaceId: string) => void) | undefined;
-}
-
 const NATURE: Readonly<Record<ObligationNature, string>> = { law: 'Law', contract: 'By contract', attestation: 'Report', certification: 'Certificate', voluntary: 'By choice' };
 const BY_GUEST = 'Answered by a guest';
 const WHO: Readonly<Record<AnsweredBy, string>> = { person: 'a person', guest: BY_GUEST, agent: 'an agent' };
@@ -64,23 +56,15 @@ interface Offer {
     readonly you: 'person' | 'guest' | undefined;
 }
 
-export function ComplianceSurface({ workspaceId, workspaces, onPickWorkspace, ...body }: ComplianceSurfaceProps) {
+/** The tab: what it is, and the page. It is the workspace's own, so there is nothing to pick. */
+export function ComplianceTab(props: ComplianceBodyProps) {
     return (
-        <div data-surface="compliance" className="flex h-full min-h-0 flex-col">
-            <div data-view-header="" className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--border-1)] py-2 pl-7 pr-5">
+        <div className="flex flex-col gap-4 px-7 py-5">
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                 <h1 className="text-lg font-semibold tracking-tight">Compliance</h1>
                 <p className="text-[13px] text-[var(--fg-3)]">What applies, what's open. Genie never certifies anything.</p>
-                {workspaceId === null || workspaces === null ? null : (
-                    <span className="ml-auto">
-                        {workspaces.length > 1 && onPickWorkspace
-                            ? <Select size="sm" aria-label="Workspace" list={workspaces.map((w) => ({ value: w.id, label: workspaceLabel(workspaces, w.id) }))} value={workspaceId} onValueChange={onPickWorkspace} />
-                            : <span className="text-[13px] text-[var(--fg-2)]">{workspaceLabel(workspaces, workspaceId)}</span>}
-                    </span>
-                )}
             </div>
-            <div className="min-h-0 flex-1 overflow-auto px-7 py-5">
-                {workspaces === null ? <Reading /> : workspaceId === null ? <p className="text-sm text-[var(--fg-3)]">Add a workspace first.</p> : <ComplianceBody workspaceId={workspaceId} {...body} />}
-            </div>
+            <ComplianceBody {...props} />
         </div>
     );
 }
@@ -90,7 +74,7 @@ export function ComplianceBody(props: ComplianceBodyProps) {
     return <Workspace key={props.workspaceId} {...props} />;
 }
 
-const Reading = () => <div data-skeleton="" className="flex max-w-3xl flex-col gap-2">{[70, 60, 50].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div>;
+export const Reading = () => <div data-skeleton="" className="flex max-w-3xl flex-col gap-2">{[70, 60, 50].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div>;
 
 function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask, waiting = null, onAnswerWaiting }: ComplianceBodyProps) {
     const host = useCompliance(bridge, workspaceId);

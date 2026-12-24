@@ -17,7 +17,7 @@ import { control } from './helpers/control-markup.js';
 describe('the strip', () => {
     it('ArtBoard follows Files, always, exactly once (COUNTED)', () => {
         const kinds = tabStrip({ tabs: [] }).map((t) => t.kind);
-        expect(kinds).toEqual(['dashboard', 'files', 'artboard', 'add', 'settings']);
+        expect(kinds).toEqual(['dashboard', 'files', 'artboard', 'compliance', 'add', 'settings']);
         expect(kinds.filter((k) => k === 'artboard')).toHaveLength(1);
         expect(tabStrip({ tabs: [] }, [{ id: 'a1', name: 'atlas' }], { github: true, tynn: true }).map((t) => t.kind).slice(0, 4)).toEqual(['dashboard', 'files', 'artboard', 'agent']);
     });

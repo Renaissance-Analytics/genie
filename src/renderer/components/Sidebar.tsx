@@ -479,7 +479,6 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 {has('genie') ? <NavRow route="genie://agent/genie" current={route} icon="sparkles" label="genie" onNavigate={onNavigate} compact cue={genieCue} /> : null}
                 {has('councils') ? <NavRow route="genie://councils" current={route} icon="vote" label="Councils" within onNavigate={onNavigate} compact /> : null}
                 {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} compact /> : null}
-                {has('compliance') ? <NavRow route="genie://compliance" current={route} icon="scale" label="Compliance" onNavigate={onNavigate} compact /> : null}
                 {has('browser') ? (onOpenBrowser ? <BrowserDoor onOpen={onOpenBrowser} compact /> : <NavRow route="genie://browser" current={route} icon="globe" label="Browser" onNavigate={onNavigate} compact />) : null}
                 {has('settings') ? (
                     <NavRow route="genie://settings" current={route} icon="settings" label="Settings" onNavigate={onNavigate} compact {...(settingsAlert ? { dot: 'amber' as const, dotLabel: settingsAlert.label, dotTooltip: true } : {})} />
@@ -600,7 +599,6 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
 
             {/* Each named as its surface names itself: Sites / Processes / Services live in Hosting. */}
             {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} /> : null}
-            {has('compliance') ? <NavRow route="genie://compliance" current={route} icon="scale" label="Compliance" onNavigate={onNavigate} /> : null}
             {has('browser') ? (onOpenBrowser ? <BrowserDoor onOpen={onOpenBrowser} /> : <NavRow route="genie://browser" current={route} icon="globe" label="Browser" onNavigate={onNavigate} />) : null}
 
             {/* Settings, as a labelled row: the palette is an accelerator, never the only route to a surface. */}
