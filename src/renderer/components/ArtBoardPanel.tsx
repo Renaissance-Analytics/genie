@@ -275,7 +275,7 @@ export function ArtBoardView({ posts, error, onReview, onPin, onClear, onDelete,
                 </div>
                 {onClear ? <div className="ml-auto"><ClearMenu posts={posts} disabled={busy !== null} onClear={onClear} /></div> : null}
             </div>
-            {error ? <p data-artboard-error="" role="alert" className="mb-2 text-xs text-[var(--warning)]">{error}</p> : null}
+            {error ? <p data-artboard-error="" role="alert" className="mb-2 break-words text-xs text-[var(--warning)]">{error}</p> : null}
             {posts.length === 0 && error ? (
                 onRetry ? <div><Button size="xs" data-action="artboard-retry" loading={busy === RETRY} disabled={busy !== null} onClick={onRetry}>{busy === RETRY ? 'Reading…' : 'Try again'}</Button></div> : null
             ) : posts.length === 0 ? (
