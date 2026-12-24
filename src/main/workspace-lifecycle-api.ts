@@ -16,6 +16,7 @@ import type { HostApiDeps } from './host-api.js';
 import type { Registry } from './registry.js';
 import { addRepoTo, commitsSinceIn, listReposOf, relocateRepoIn, removeRepoFrom, removeRepoLockOf, type RepoOpsPorts } from './repo-ops-host.js';
 import type { TynnAccount } from './tynn-account.js';
+import { widerSharedSettings } from './tynn-shared-settings.js';
 import { nodeWorkspaceFs } from './workspace-fs.js';
 import { addWorkspace, addWorkspaceFromGit, addWorkspaceFromTynn, createTynnProject, createWorkspace, hibernateWorkspace, listTynnOwners, listTynnProjects, previewAddFromGit, previewAddFromTynn, previewAddWorkspace, removeWorkspace, wakeWorkspace, type WorkspaceOpsPorts } from './workspace-ops-host.js';
 import { repoOpsPorts } from './workspace-reads-api.js';
@@ -118,6 +119,10 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
     const envelopePorts: EnvelopePorts = { ...nodeEnvelopePorts({ stagingBase: w.stagingDirectory }), github: signedInGithub };
     // The `.agents/*` a workspace brought and has not registered, and adopting one. The sacred grant is the linked Tynn
     // project's `sacred_agent_name`; signed out or unlinked grants nothing.
+    const tynnProjectOf = async (workspaceId: string): Promise<string | null> => {
+        const folder = w.registry()?.workspace(workspaceId)?.path;
+        return tynnProjectIdOf(folder ? await readFile(join(folder, 'project.json'), 'utf8').catch(() => null) : null);
+    };
     const adoptionPorts: AgentAdoptionPorts = {
         workspace: (id) => w.registry()?.workspace(id) ?? null,
         agentsOf: (id) => w.registry()?.agentsOf(id) ?? [],
@@ -131,12 +136,13 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
         chosenDefaultAgentOf: (workspaceId) => w.registry()?.chosenDefaultAgentOf(workspaceId) ?? null,
         setDefaultAgent: async (workspaceId, agentId) => { await registry().setDefaultAgent(workspaceId, agentId); },
         sacredName: async (workspaceId) => {
-            const folder = w.registry()?.workspace(workspaceId)?.path;
-            const manifest = folder ? await readFile(join(folder, 'project.json'), 'utf8').catch(() => null) : null;
-            const projectId = tynnProjectIdOf(manifest);
+            const projectId = await tynnProjectOf(workspaceId);
             const tynn = w.tynn();
             return projectId === null || !tynn ? null : sacredNameOf(await tynn.projects(), projectId);
         },
+        // The mount step's shared settings (Tynn #1274): what Tynn holds, and what the person took of it.
+        sharedSettings: async (workspaceId) => widerSharedSettings({ projectId: await tynnProjectOf(workspaceId), tynn: w.tynn() }),
+        applyShared: async (id, wider) => { await registry().applyMountedSettings(id as AgentId, wider); },
     };
     return { workspaceOps, envelopePorts, adoptionPorts, repoOps: repoOpsPorts((id) => w.registry()?.workspace(id) ?? null) };
 }
@@ -178,7 +184,7 @@ export function workspaceLifecycleApi(
         tynnOwnerOptions: () => listTynnOwners(workspaceOps),
         createTynnProject: (raw) => { const input = parseTynnProjectInput(raw); return input ? createTynnProject(workspaceOps, input) : Promise.resolve({ ok: false, reason: 'give the project a name' }); },
         importedAgents: (id) => readImportedAgents(adoptionPorts, id),
-        adoptAgent: (id, name) => adoptAgent(adoptionPorts, id, name),
+        adoptAgent: (id, name, accepted) => adoptAgent(adoptionPorts, id, name, accepted),
         previewAddFromTynn: (projectId, parent) => previewAddFromTynn(workspaceOps, parent, projectId),
         locateRepo: (id, slug, path) => relocateRepoIn(repoOps, id, slug, path),
         // "Locate folder" (host split P7): only the record's path changes; the missing look runs again at once.

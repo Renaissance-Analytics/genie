@@ -12,9 +12,10 @@
  * .py, .sh), node-pty's TypeScript sources and its tests. Antivirus reads every one of them in the install directory,
  * the scripts and other platforms' binaries are what it looks at hardest, and none of them is ever loaded.
  */
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
+import { leftOut } from './program-parts.mjs';
 
 const UNPACKED = 'resources/app.asar.unpacked/node_modules/';
 const NODE_PTY = `${UNPACKED}node-pty/`;
@@ -93,6 +94,11 @@ export function required({ platform = 'win32', arch = 'x64' } = {}) {
     ];
 }
 
+/** The package.json of each production module in the archive's listing. */
+export function moduleManifests(listing) {
+    return listing.map((f) => String(f).replaceAll(String.fromCharCode(92), '/').replace(/^[/]/, '')).filter((f) => /^node_modules[/](?:.*[/]node_modules[/])?(?:@[^/]+[/])?[^/]+[/]package[.]json$/.test(f));
+}
+
 function walk(dir) {
     const out = [];
     for (const n of readdirSync(dir)) {
@@ -116,7 +122,16 @@ if (isMain) {
     const asarPath = join(root, 'resources', 'app.asar');
     if (existsSync(asarPath)) {
         const asar = createRequire(import.meta.url)('@electron/asar');
-        extra.push(...asarTopProblems(asar.listPackage(asarPath, { isPack: false })));
+        const listing = asar.listPackage(asarPath, { isPack: false });
+        extra.push(...asarTopProblems(listing));
+        // The licences of what is in it (Tynn #1224): the modules, Caddy's Go modules and the launcher's Rust, each in the notices.
+        const at = (f) => (have.has(f) ? readFileSync(join(root, f)) : undefined);
+        const modules = moduleManifests(listing).map((f) => JSON.parse(asar.extractFile(asarPath, join(...f.split('/'))).toString('utf8'))).filter((p) => p.name && p.version).map((p) => `${p.name} ${p.version}`);
+        const checks = [
+            ['resources/THIRD-PARTY-NOTICES', { modules, caddy: at('resources/runtime/caddy.exe') }],
+            ['resources/bin/THIRD-PARTY-NOTICES', { launcher: at('resources/bin/genie-launch.exe') }],
+        ];
+        for (const [file, held] of checks) if (have.has(file)) missing.push(...leftOut({ notices: at(file).toString('utf8'), ...held }).map((p) => `${p} in ${file}`));
     }
     console.log(`### packed-tree-check: ${files.length} files; ${extra.length} the app never uses; ${missing.length} it needs and lacks`);
     for (const { file, why } of extra) console.log(`### NOT USED  ${file}  (${why})`);

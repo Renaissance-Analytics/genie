@@ -1,6 +1,5 @@
 import { HostButton } from './HostButton.js';
 import { accountLine } from '../../core/account-move.js';
-import { activityRows } from '../../core/stream-view.js';
 import { formatRoute } from '../../core/route.js';
 import type { OutputStream } from '../../core/terminal-output-stream.js';
 import { outputViewObserver } from '../terminal-output-view.js';
@@ -9,12 +8,13 @@ import { countRender } from '../render-count.js';
 import { stableView } from '../stable-view.js';
 import { providerLogin } from '../../core/provider-login.js';
 import { headroomLine, headroomTitle, headroomOf } from '../../core/headroom.js';
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
 import type { ToolOutputReply } from '../../core/tool-row-bound.js';
 import { activityBars, outputHistogram, outputTotalLabel, activityLedger, lastOutputLabel, type TakeOverProbe } from '../../core/observed.js';
 import { contextNote, diffHeader, headerActions, personaView, planSteps, processEnded, railMode, railSummary, tabNote } from '../../core/agent-view.js';
 import { agentIndex, type IndexLive } from '../../core/agent-index.js';
+import { agentColumns } from '../../core/agent-columns.js';
 import { readIndexCollapsed, turnNumbers, writeIndexCollapsed } from '../../core/index-column.js';
 import type { McpRow } from '../../core/agent-mcp.js';
 import { McpServerSwitches, SkillsAndCommands } from './AgentSkills.js';
@@ -59,12 +59,14 @@ import { Inspector } from './Inspector.js';
 import { Lanes } from './Lanes.js';
 import { ChipsRow } from './ChipsRow.js';
 import { AgentPulse } from './AgentPulse.js';
-import { chipRow } from '../../core/session-timeline.js';
+import { activityChips } from '../../core/session-timeline.js';
 import { nextEditAfter, rowsInRange, type TimeRange } from '../../core/lanes.js';
 import { findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
 import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
 import type { RepoCommit } from '../../core/commits.js';
 import { agentViewAction, approvalChoice, inspectorOnEnter, isTypingTarget, stepRow, toggleThoughts } from '../../core/keys.js';
+import { useStreamPrep } from '../use-stream-prep.js';
+import { useCallsNow } from '../use-calls-now.js';
 import { Stream } from './Stream.js';
 import type { StreamMarkup } from './StreamRow.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
@@ -451,7 +453,8 @@ function AgentViewBody({
     // THE INDEX COLUMN, collapsible to the turn numbers (core/index-column.ts); the choice outlives the view.
     const indexStore = indexStorage === undefined ? (typeof localStorage === 'undefined' ? null : localStorage) : indexStorage;
     const [indexCollapsed, setIndexCollapsed] = useState(() => readIndexCollapsed(indexStore));
-    const toggleIndex = () => setIndexCollapsed((was) => { writeIndexCollapsed(indexStore, !was); return !was; });
+    // In a view too narrow for the whole column (core/agent-columns.ts), Expand opens it over the work; that is not saved.
+    const [indexOver, setIndexOver] = useState(false);
     const clock = now ?? (() => Date.now());
     // CHANGES (§4.2): the files THIS agent changed this session, from the file host's groups; re-read on every change
     // the host reports. `null` = absent — the tab says so in a sentence.
@@ -562,7 +565,8 @@ function AgentViewBody({
     // THE RAIL COLLAPSE (§4.2): the root's width, measured; below 1100 px the column is a strip with a door to a popover.
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [measured, setMeasured] = useState<number | null>(null);
-    useEffect(() => {
+    // Before the first paint, so the columns are never drawn wide and then moved.
+    useLayoutEffect(() => {
         const el = rootRef.current;
         if (!el || typeof ResizeObserver === 'undefined') return;
         const report = () => setMeasured(el.getBoundingClientRect().width);
@@ -571,10 +575,12 @@ function AgentViewBody({
         ro.observe(el);
         return () => ro.disconnect();
     }, []);
-    const railModeNow = railMode(widthProp !== undefined ? widthProp : measured);
+    const viewWidth = widthProp !== undefined ? widthProp : measured;
+    const railModeNow = railMode(viewWidth);
     const [railOpen, setRailOpen] = useState(false);
     const railText = railSummary(session, note?.tone ?? null);
     const showColumn = railModeNow === 'full' || railOpen;
+    const planShown = agent.fidelity !== 'observed' && planOpen === true;
     // THE PROCESS-ENDED BLOCK (the board's error state): only when the session failed; the engine's own words.
     const ended = processEnded(session, rows, log);
     // THE TERMINAL BLOCK (the board's blind state): an observed agent's column carries its Take Over window's facts.
@@ -590,26 +596,37 @@ function AgentViewBody({
 
     // THE INDEX COLUMN (the board): Turns / Files touched, counted from the rows; absent without turn markers.
     const shells = useMemo(() => agentShells(rows), [rows]);
-    const index = active === 'stream' ? agentIndex(rows, session, workspace?.path ?? null, selectedId) : null;
+    // THE LEDGER FOLDED ONCE, from its raw rows (Tynn #1296): the Stream, the cards, the lanes, the find, the index and the
+    // Inspector all read these rows, one per call. Keyed on `prepared`: its `rows` grow in place.
+    const prepared = useStreamPrep(rows);
+    const calls = useCallsNow(session, agent.fidelity);
+    const activity = prepared.rows;
+    const index = active === 'stream' ? agentIndex(activity, session, workspace?.path ?? null, selectedId) : null;
+    // WHO GIVES WAY IN A NARROW VIEW (Tynn #1223): the turns column to its numbers first, then the plan down to its floor.
+    const columns = agentColumns({ view: viewWidth, turns: index !== null, plan: planShown, strip: railModeNow === 'strip' && !railOpen && railText ? 32 : 0 });
+    const turnsNarrow = columns.turns === 'numbers';
+    const indexNumbers = turnsNarrow ? !indexOver : indexCollapsed;
+    const toggleIndex = () => {
+        if (turnsNarrow) setIndexOver((was) => !was);
+        else setIndexCollapsed((was) => { writeIndexCollapsed(indexStore, !was); return !was; });
+    };
+    const overTheWork = (nav: ReactNode): ReactNode => (turnsNarrow ? <div data-index-over="" className="relative flex min-h-0 w-[52px] shrink-0">{nav}</div> : nav);
     // THE CHIPS ROW (the board); the Lanes drawer behind `L`.
-    // The activity the Stream shows (replies live in the chat): the find and the lanes read the same rows.
-    // The same array while the rows are unchanged, so the Stream's own derivations (keyed on it) are not run again.
-    const activity = useMemo(() => activityRows(rows), [rows]);
     // NEXT EDIT — `E`: a search ("find me the next one") that opens the edit it lands on, the
     // cursor following. `false` when there is none.
     const nextEdit = (): boolean => {
-        const next = nextEditAfter(rowsInRange(rows, range), selectedId);
+        const next = nextEditAfter(rowsInRange(activity, range), selectedId);
         if (!next) return false;
         setCursorId(next);
         onSelect(next);
         return true;
     };
-    const chips = useMemo(() => chipRow(rows, lanes), [rows, lanes]);
+    const chips = useMemo(() => activityChips(prepared.rows, lanes), [prepared, lanes]);
     // The find's match count: content rows that say the query (structure rows are not matches); null without a query.
     const findMatches = findQuery.trim() === '' ? null : findRows(rowsInRange(activity, range), findQuery).filter((r) => r.event.kind !== 'turn' && r.event.kind !== 'divider').length;
     const drawerOpen = lanesOpenProp ?? ownLanesOpen;
     // THE `turns` LAYOUT (the board): the Stream folded into cards; the chips row goes, the index stays.
-    const shownRows = findRows(rowsInRange(activity, range), findQuery);
+    const shownRows = layout === 'turns' ? findRows(rowsInRange(activity, range), findQuery) : [];
     const cards = active === 'stream' && layout === 'turns' ? turnCards(shownRows, session, workspace?.path ?? null) : null;
 
     /**
@@ -656,7 +673,7 @@ function AgentViewBody({
                 case 'toggle-inspector': {
                     // Enter opens the Inspector on the cursor row (an edit with arguments), closes it on the row already
                     // open, and does nothing on a row that cannot be inspected — an empty cell is not a control.
-                    const inspectable = (id: string): boolean => { const row = rows.find((r) => r.id === id); return row ? ledgerRow(row).inspectable : false; };
+                    const inspectable = (id: string): boolean => { const row = activity.find((r) => r.id === id); return row ? ledgerRow(row).inspectable : false; };
                     const decision = inspectorOnEnter(cursorId, selectedId, inspectable);
                     if (decision === null) return;
                     e.preventDefault();
@@ -715,9 +732,9 @@ function AgentViewBody({
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [rows, range, lanes, selectedId, cursorId, onSelect, onNavigate, onLanes, approval, placement, onAnswerApproval, onTakeOver, agent.id, findQuery]);
+    }, [prepared, range, lanes, selectedId, cursorId, onSelect, onNavigate, onLanes, approval, placement, onAnswerApproval, onTakeOver, agent.id, findQuery]);
 
-    const selectedRow = selectedId === null ? null : rows.find((r) => r.id === selectedId);
+    const selectedRow = selectedId === null ? null : activity.find((r) => r.id === selectedId);
     const inspector =
         selectedRow && selectedRow.event.kind === 'tool' ? inspectorFor(selectedRow.event) : null;
     // REVERT THIS EDIT (the board's footer door): the call's own before-text goes back through the file panel's write,
@@ -1069,7 +1086,7 @@ function AgentViewBody({
 
             {/* A container: the Active plan column yields when the view itself is narrow (Tynn #1062). */}
             <div className="@container flex min-h-0 flex-1">
-                {index && indexCollapsed ? (
+                {index && indexNumbers ? (
                     <nav data-index-column="collapsed" className="flex min-h-0 w-[52px] shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-[var(--border-1)] px-1 py-3">
                         <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-index-toggle="expand" aria-label="Expand the turns column" title="Expand" onClick={toggleIndex} className="mb-1.5 rounded-md p-1 text-[var(--fg-4)] hover:bg-[var(--bg-1)] hover:text-[var(--fg-2)]">
                             <Icon name="chevron-right" size="xs" />
@@ -1084,8 +1101,8 @@ function AgentViewBody({
                             );
                         })}
                     </nav>
-                ) : index ? (
-                    <nav data-index-column="" className="flex min-h-0 w-[216px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-[var(--border-1)] px-2 py-3">
+                ) : index ? overTheWork(
+                    <nav data-index-column="" className={`flex min-h-0 w-[216px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-[var(--border-1)] px-2 py-3 ${turnsNarrow ? 'absolute inset-y-0 left-0 z-20 bg-[var(--surface)] shadow-xl' : ''}`}>
                         {index.map((section, i) => (
                             <div key={section.title} className="mb-3.5 flex shrink-0 flex-col gap-0.5">
                                 <h2 className="flex items-center px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">
@@ -1105,7 +1122,7 @@ function AgentViewBody({
                                             data-index-item={item.id}
                                             {...(item.live ? { 'data-live': item.live } : {})}
                                             data-nav={door}
-                                            onClick={() => onNavigate(door)}
+                                            onClick={() => { setIndexOver(false); onNavigate(door); }}
                                             className={`justify-start flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left ${item.selected ? 'bg-[var(--bg-2)]' : 'hover:bg-[var(--bg-1)]'}`}
                                         >
                                             <span className="flex w-full items-center gap-1.5 text-[12px] text-[var(--fg-1)]">
@@ -1129,10 +1146,13 @@ function AgentViewBody({
 
                             <div className="min-h-0 flex-1">
                                 {cards ? (
-                                    <TurnCards cards={cards} rows={shownRows} agentName={agent.name} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
+                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
                                 ) : (
                                 <Stream
-                                    rows={shownRows}
+                                    rows={rows}
+                                    prepared={prepared}
+                                    calls={calls}
+                                    range={range}
                                     findQuery={findQuery}
                                     lanes={lanes}
                                     at={at}
@@ -1735,9 +1755,9 @@ function AgentViewBody({
                  */}
                 {/* Tynn #1062: at the owner's 1050 px window with the chat open the view had 322 px, and this column took
                     260 of them, leaving the agent's own settings about 60. Below 520 px of the view's width it yields. */}
-                {agent.fidelity !== 'observed' && planOpen ? (
+                {planShown ? (
                     <div data-plan-fold="" className="hidden min-h-0 @min-[520px]:flex">
-                        <PlanColumn name={agent.name} plan={plan} steps={steps} storage={planStorage} onCollapse={onPlanCollapse} onDiscuss={onDiscussStep} />
+                        <PlanColumn name={agent.name} plan={plan} steps={steps} storage={planStorage} onCollapse={onPlanCollapse} onDiscuss={onDiscussStep} room={columns.planRoom} />
                     </div>
                 ) : null}
             </div>

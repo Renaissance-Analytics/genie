@@ -2705,7 +2705,7 @@ function UpdatesBlock({ state, onCheck }: UpdateCheckProps) {
 export interface RemoteConnectProps {
     /** `null` until a connection has been attempted. */
     readonly state: RemoteState | null;
-    /** Host URLs this device already holds a token for — no PIN needed. */
+    /** The hosts this device already holds a token for (no PIN needed), as entered. Shown as they are: an address without its ws:// is another one (Tynn #1273). */
     readonly remembered: readonly string[];
     readonly onConnect: (input: { host: string; pin: string; label: string }) => void;
     readonly onDisconnect: () => void;
@@ -2816,12 +2816,12 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
                 onConnect({ host: String(data.get('host') ?? ''), pin: String(data.get('pin') ?? ''), label: String(data.get('label') ?? '') });
             }}
         >
-            <label className="flex flex-col gap-1 text-sm">
+            <label className="flex w-[26rem] max-w-full flex-col gap-1 text-sm">
                 <span className="font-medium">Host</span>
-                <Input name="host" list="remote-hosts" placeholder="studio.your-tailnet.ts.net:7421" defaultValue={remembered[0]?.replace(/^wss?:\/\//, '').replace(/\/genie$/, '') ?? ''} />
+                <Input name="host" list="remote-hosts" placeholder="studio.your-tailnet.ts.net:7421" defaultValue={remembered[0] ?? ''} />
                 {remembered.length > 0 ? (
                     <datalist id="remote-hosts">
-                        {remembered.map((h) => <option key={h} value={h.replace(/^wss?:\/\//, '').replace(/\/genie$/, '')} />)}
+                        {remembered.map((h) => <option key={h} value={h} />)}
                     </datalist>
                 ) : null}
             </label>

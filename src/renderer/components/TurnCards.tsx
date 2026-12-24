@@ -1,6 +1,7 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { ledgerRow, type TimedEvent } from '../../core/stream-view.js';
+import { lastTurnAt, openCallState, type CallsNow } from '../../core/call-state.js';
 import type { TurnCard } from '../../core/turn-cards.js';
 import { StreamRow } from './StreamRow.js';
 
@@ -21,6 +22,12 @@ function clock(at: number | null): string | null {
 export interface TurnCardsProps {
     cards: readonly TurnCard[];
     rows: readonly TimedEvent[];
+    /** How long each call took, by toolCallId. */
+    durations: ReadonlyMap<string, number>;
+    /** What the session says of calls without an end (core/call-state.ts); absent = the ledger's word: running. */
+    calls?: CallsNow | undefined;
+    /** The whole stream's newest turn is read from here, not from the rows a filter left. */
+    activity: readonly TimedEvent[];
     agentName: string;
     /** The agent's account is on a subscription plan: costs read as API prices (Tynn #747). */
     onPlan?: boolean | undefined;
@@ -28,9 +35,10 @@ export interface TurnCardsProps {
     onSelect: (id: string) => void;
 }
 
-export function TurnCards({ cards, rows, agentName, onPlan = false, selectedId, onSelect }: TurnCardsProps) {
+export function TurnCards({ cards, rows, durations, calls, activity, agentName, onPlan = false, selectedId, onSelect }: TurnCardsProps) {
     const [toggled, setToggled] = useState<ReadonlySet<number>>(new Set());
     const byId = new Map(rows.map((r) => [r.id, r] as const));
+    const turnAt = calls ? lastTurnAt(activity) : null;
     const isOpen = (c: TurnCard) => (toggled.has(c.n) ? !c.open : c.open);
     const toggle = (n: number) => setToggled((prev) => { const next = new Set(prev); if (next.has(n)) next.delete(n); else next.add(n); return next; });
 
@@ -58,7 +66,7 @@ export function TurnCards({ cards, rows, agentName, onPlan = false, selectedId, 
                                 {card.rowIds.map((id) => {
                                     const row = byId.get(id);
                                     if (!row) return null;
-                                    return <StreamRow key={id} row={ledgerRow(row, { agentName, onPlan })} selected={id === selectedId} onSelect={onSelect} />;
+                                    return <StreamRow key={id} row={ledgerRow(row, { agentName, onPlan, durationMs: row.event.kind === 'tool' ? durations.get(row.event.toolCallId) : undefined, open: calls ? openCallState(row, calls, turnAt) : undefined })} selected={id === selectedId} onSelect={onSelect} />;
                                 })}
                             </div>
                         ) : null}
