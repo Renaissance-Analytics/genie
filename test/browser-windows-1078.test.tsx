@@ -479,6 +479,42 @@ describe('leaving a machine closes its pages', () => {
         expect(t.views.map((v) => v.destroyed)).toEqual([false, true]);
     });
 
+    it('connected to it again while the question is up: nothing is asked any more, the page and its text stay, and leaving it again asks again', async () => {
+        const { t, left, page, n, question } = await asking();
+        t.set.machines([ATTIC]);
+        // CONTROL: gone, as it is after a disconnect, the question stands.
+        expect(question()).not.toBeNull();
+        t.set.machines([STUDIO, ATTIC]);
+        expect(question()).toBeNull();
+        await left;
+        t.at(n).activate(page.id);
+        expect([page.destroyed, page.visible, page.loads.length]).toEqual([false, true, 1]);
+        t.set.machines([ATTIC]);
+        void t.set.machineLeft(STUDIO.key, false);
+        await settled();
+        expect(question()).toMatchObject({ name: 'studio', pages: ['Payroll'] });
+        expect(t.questions).toHaveLength(2);
+    });
+
+    it('connected again before its pages said whether text is typed: nothing is asked, and the page with text stays', async () => {
+        const t = three();
+        let say: (typed: boolean) => void = () => {};
+        t.views[0]!.typed = new Promise((done) => { say = done; });
+        const left = t.set.machineLeft(STUDIO.key, false);
+        t.set.machines([ATTIC]);
+        t.set.machines([STUDIO, ATTIC]);
+        say(true);
+        await left;
+        expect(t.questions).toEqual([]);
+        expect(t.views[0]!.destroyed).toBe(false);
+    });
+
+    it('forgotten while a window is still connected to it, and another machine’s news comes: it did not come back, so the question stands', async () => {
+        const { t, question } = await asking();
+        t.set.machines([STUDIO, { ...ATTIC, hosts: [] }]);
+        expect(question()).not.toBeNull();
+    });
+
     it('the person closes the window it is in: that is not a yes, so the other window’s page stays', async () => {
         const t = three();
         t.views[0]!.typed = Promise.resolve(true);
