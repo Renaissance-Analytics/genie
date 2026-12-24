@@ -12,6 +12,7 @@ import { EMPTY_FEATURES, type FeatureData, type HostedSite } from '../src/render
 import { connectRemote } from '../src/renderer/remote-bridge.js';
 import { openSiteHere, sharedSiteRow, siteGuestOf } from '../src/renderer/shared-sites-view.js';
 import { SiteActions } from '../src/renderer/site-actions.js';
+import { markupRoot, nodeText } from './helpers/markup-text.js';
 
 /*
  * THE SITES WINDOW OF SOMEBODY ON A SHARE LINK (Tynn #1261): Open, which opens the site in this machine's Genie browser, and
@@ -31,7 +32,7 @@ const STATES: readonly HostedSite[] = [
     site({ id: 'none', host: 'none.gen', state: 'unservable', serve: null, problem: 'Genie cannot serve it' }),
 ];
 const offered = (s: HostedSite, guest?: SiteGuest) => { const a = siteActions(s, { editing: false, guest }); return [...a.primary, ...a.menu].map((x) => x.id); };
-const buttons = (html: string) => [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => /aria-label="([^"]*)"/.exec(m[1]!)?.[1] ?? m[2]!.replace(/<[^>]*>/g, '').trim());
+const buttons = (html: string) => [...markupRoot(html).querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? nodeText(b).trim());
 
 describe('what a row offers a guest', () => {
     it('Open for a site that runs, and nothing else for any site in any state', () => {
