@@ -308,7 +308,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const onSavedPath = <T>(look: () => Promise<T>, missing: (found: T) => boolean): Promise<T> => (deps.savedPath ? deps.savedPath.check(look, missing) : look());
     // One that failed is not run again at every start, and its row says so (Tynn #1155).
     const cliFailures = new CliUpdateFailures(join(toolchainDataDir(), 'cli-update-failures.json'));
-    const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await providerHealth.refreshAll()), cliFailures));
+    // Only the CLIs among these rows are asked: a check goes tool by tool, and one that does not answer takes a minute (Tynn #1229).
+    const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await providerHealth.refreshAll(statuses.flatMap((s) => AGENT_CLI_PROVIDER[s.tool] ?? []))), cliFailures));
     return {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
             repairCli: (provider, progress) => runCliRepair(provider, cliPorts(progress)),
