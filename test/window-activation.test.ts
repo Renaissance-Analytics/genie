@@ -1,6 +1,5 @@
-import { EventEmitter } from 'node:events';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ActivationLedger, FIRST_SHOW_FOCUS_MS, FirstShowTrace, bringUp, traceFirstShow, onceShowable, showWhenReady, whenFocused, windowLabelOf, type ActivatableWindow, type FirstShowWindow } from '../src/core/window-activation.js';
+import { describe, expect, it } from 'vitest';
+import { ActivationLedger, FIRST_SHOW_FOCUS_MS, FirstShowTrace, bringUp, traceFirstShow, onceShowable, keyboardToPage, showWhenReady, windowLabelOf, type ActivatableWindow, type FirstShowWindow } from '../src/core/window-activation.js';
 
 /**
  * GENIE NEVER TAKES THE KEYBOARD ON ITS OWN (genie#1235; the owner, 2026-10-26: "the most annoying thing ever").
@@ -152,63 +151,14 @@ describe('onceShowable — when a NEW window is shown (genie#1370)', () => {
     });
 });
 
-/**
- * A QUESTION COMES AFTER ITS WINDOW (Tynn #1078). A Wayland desktop gives the keyboard some 30 ms after it is asked for.
- * Measured on Hyprland: a question opened right after `bringUp` got the keyboard, and then its own window took it back
- * and covered the question.
- */
-describe('whenFocused — wait until a window brought up is in front', () => {
-    class Window extends EventEmitter {
-        focused = false;
-        destroyed = false;
-        isFocused(): boolean { return this.focused; }
-        isDestroyed(): boolean { return this.destroyed; }
-    }
-    const waiting = (w: Window) => {
-        const said = { over: false };
-        void whenFocused(w, 1_000).then(() => { said.over = true; });
-        return said;
-    };
-    beforeEach(() => { vi.useFakeTimers(); });
-    afterEach(() => { vi.useRealTimers(); });
-
-    it('the desktop has not given it the keyboard yet: it waits for that, and leaves nothing behind', async () => {
-        const w = new Window(), said = waiting(w);
-        await vi.advanceTimersByTimeAsync(500);
-        expect(said.over).toBe(false);
-        w.emit('focus');
-        await vi.advanceTimersByTimeAsync(0);
-        expect(said.over).toBe(true);
-        expect([w.listenerCount('focus'), w.listenerCount('closed'), vi.getTimerCount()]).toEqual([0, 0, 0]);
-    });
-
-    it('it has the keyboard already: no wait', async () => {
-        const w = new Window();
-        w.focused = true;
-        const said = waiting(w);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(said.over).toBe(true);
-    });
-
-    it('a desktop that never gives it: the wait ends by itself, so the question is still asked', async () => {
-        const w = new Window(), said = waiting(w);
-        await vi.advanceTimersByTimeAsync(999);
-        expect(said.over).toBe(false);
-        await vi.advanceTimersByTimeAsync(1);
-        expect(said.over).toBe(true);
-        expect([w.listenerCount('focus'), w.listenerCount('closed')]).toEqual([0, 0]);
-    });
-
-    it('closed meanwhile, or gone before: the wait ends at once', async () => {
-        const w = new Window(), said = waiting(w);
-        w.emit('closed');
-        await vi.advanceTimersByTimeAsync(0);
-        expect(said.over).toBe(true);
-        const gone = new Window();
-        gone.destroyed = true;
-        const after = waiting(gone);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(after.over).toBe(true);
+describe('keyboardToPage — a window’s own page, not a site in it, has the keyboard (Tynn #1078)', () => {
+    it('its page is given the keyboard; the window itself is not raised; a destroyed one is left alone', () => {
+        const calls: string[] = [];
+        const w = { isDestroyed: () => false, focus: () => { calls.push('window'); }, webContents: { focus: () => { calls.push('page'); } } };
+        keyboardToPage(w);
+        expect(calls).toEqual(['page']);
+        keyboardToPage({ ...w, isDestroyed: () => true });
+        expect(calls).toEqual(['page']);
     });
 });
 

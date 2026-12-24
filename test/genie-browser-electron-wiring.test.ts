@@ -37,8 +37,14 @@ describe('the window’s session', () => {
 });
 
 describe('the question about unsaved text (Tynn #1078)', () => {
-    it('is asked once its window is in front, and a window closed meanwhile closes no page', () => {
-        expect(win).toMatch(/askToClose: async \(name, pages\) => \{\s*await whenFocused\(window, QUESTION_WAIT_MS\);\s*if \(window\.isDestroyed\(\)\) return false;/);
+    it('is drawn by the window itself: no box of the desktop, which can come up behind it', () => {
+        expect(count(win, /\bdialog\b/g)).toBe(0);
+        expect(win).toMatch(/takeKeyboard: \(\) => keyboardToPage\(window\)/);
+    });
+
+    it('the person’s answer comes from that window’s own page, by the question’s number', () => {
+        expect(preload).toMatch(/answer: \(id: number, close: boolean\) => ipcRenderer\.invoke\('browser-window:answer', id, close\)/);
+        expect(win).toMatch(/ipcMain\.handle\('browser-window:answer', \(event, id: unknown, close: unknown\) => brain\(event\)\?\.answer\(Number\(id\), close === true\)\)/);
     });
 });
 

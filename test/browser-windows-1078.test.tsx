@@ -28,7 +28,7 @@ const ATTIC: BrowserMachine = { key: 'direct:00112233aabbccdd', name: 'attic', h
 
 const settled = () => new Promise((r) => setTimeout(r, 0));
 
-interface FakeView { readonly id: string; readonly window: string; readonly machine: string; readonly loads: string[]; readonly events: TabViewEvents; destroyed: boolean; typed: Promise<boolean> }
+interface FakeView { readonly id: string; readonly window: string; readonly machine: string; readonly loads: string[]; readonly events: TabViewEvents; destroyed: boolean; visible: boolean; typed: Promise<boolean> }
 
 function browser(connected: readonly BrowserMachine[] = [STUDIO, ATTIC]) {
     const views: FakeView[] = [];
@@ -36,6 +36,9 @@ function browser(connected: readonly BrowserMachine[] = [STUDIO, ATTIC]) {
     const raised: Array<{ key: string; activation: Activation }> = [];
     const pushed = new Map<string, BrowserSnapshot>();
     const ended: string[] = [];
+    /** The windows whose own page was given the keyboard. */
+    const keyboard: string[] = [];
+    const heard = new Set<string>();
     const questions: Array<{ name: string; pages: readonly string[] }> = [];
     const person = { answer: async (): Promise<boolean> => { throw new Error('nothing was to be asked'); } };
     const set: GenieBrowserSet = new GenieBrowserSet({
@@ -45,14 +48,21 @@ function browser(connected: readonly BrowserMachine[] = [STUDIO, ATTIC]) {
             made.push({ key, ...how });
             return {
                 createView: (id, events, _url, machine) => {
-                    const v: FakeView = { id, window: key, machine, loads: [], events, destroyed: false, typed: Promise.resolve(false) };
+                    const v: FakeView = { id, window: key, machine, loads: [], events, destroyed: false, visible: false, typed: Promise.resolve(false) };
                     views.push(v);
-                    return { load: (u) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible() {}, typedText: () => v.typed, destroy() { v.destroyed = true; } };
+                    return { load: (u) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible: (visible) => { v.visible = visible; }, typedText: () => v.typed, destroy() { v.destroyed = true; } };
                 },
                 openExternal: () => {},
-                push: (snapshot) => { pushed.set(key, snapshot); },
+                push: (snapshot) => {
+                    pushed.set(key, snapshot);
+                    const q = snapshot.question;
+                    if (!q || heard.has(`${key} ${q.id}`)) return;
+                    heard.add(`${key} ${q.id}`);
+                    questions.push({ name: q.name, pages: q.pages });
+                    void person.answer().then((close) => { set.browser(key)?.answer(q.id, close); });
+                },
                 bringUp: (activation) => { raised.push({ key, activation }); },
-                askToClose: (name, pages) => { questions.push({ name, pages }); return person.answer(); },
+                takeKeyboard: () => { keyboard.push(key); },
                 close: () => { set.closed(key); },
             };
         },
@@ -61,7 +71,7 @@ function browser(connected: readonly BrowserMachine[] = [STUDIO, ATTIC]) {
     const key = (n: number): string => made[n]!.key;
     const at = (n: number) => set.browser(key(n))!;
     const now = (n: number) => { const s = at(n).snapshot(); return { machine: s.machine, active: s.active, tabs: s.tabs.map((t) => `${t.machine} ${t.url}`) }; };
-    return Object.assign(person, { set, views, made, raised, pushed, ended, questions, key, at, now });
+    return Object.assign(person, { set, views, made, raised, pushed, ended, keyboard, questions, key, at, now });
 }
 
 describe('two windows, two machines', () => {
@@ -399,9 +409,86 @@ describe('leaving a machine closes its pages', () => {
         expect(t.questions).toHaveLength(1);
         void t.set.machineLeft(STUDIO.key, true);
         expect(open(t)).toEqual(OTHERS);
+        // Nothing is left to ask about.
+        expect(t.at(0).snapshot().question).toBeNull();
         reply(false);
         await asked;
         expect(open(t)).toEqual(OTHERS);
+    });
+
+    /** The question is up in the first window, about Payroll there; the answers are given by hand. */
+    const asking = async () => {
+        const t = three();
+        t.views[0]!.typed = Promise.resolve(true);
+        t.answer = () => new Promise(() => {});
+        const left = t.set.machineLeft(STUDIO.key, false);
+        await settled();
+        const n = t.made.findIndex((m) => m.key === t.views[0]!.window);
+        return { t, left, n, page: t.views[0]!, question: () => t.at(n).snapshot().question ?? null };
+    };
+
+    it('drawn by its window: the pages over it are hidden, not closed or loaded again, and its own page has the keyboard', async () => {
+        const { t, left, n, page, question } = await asking();
+        expect(question()).toEqual({ id: expect.any(Number), name: 'studio', pages: ['Payroll'] });
+        expect(t.views.filter((v) => v.window === t.key(n) && v.visible)).toEqual([]);
+        expect(t.keyboard).toEqual([t.key(n)]);
+        const loads = page.loads.length;
+        t.at(n).answer(question()!.id, false);
+        await left;
+        expect(question()).toBeNull();
+        expect([page.visible, page.destroyed, page.loads.length]).toEqual([true, false, loads]);
+    });
+
+    it('nothing uncovers a page while it is up: a resize, another tab in front, an agent’s site', async () => {
+        const { t, n, page } = await asking();
+        t.at(n).setPageBounds({ x: 0, y: 100, width: 700, height: 400 });
+        t.at(n).showSite('docs.gen', 'user-gesture', THIS_COMPUTER);
+        t.at(n).showSite('tracker.gen', 'background', THIS_COMPUTER);
+        t.at(n).activate(page.id);
+        expect(t.views.filter((v) => v.window === t.key(n) && v.visible)).toEqual([]);
+    });
+
+    it('an answer to a question that is over changes nothing', async () => {
+        const { t, left, n, page, question } = await asking();
+        const { id } = question()!;
+        t.at(n).answer(id + 1, true);
+        expect(question()).not.toBeNull();
+        t.at(n).answer(id, false);
+        t.at(n).answer(id, true);
+        await left;
+        expect(page.destroyed).toBe(false);
+    });
+
+    it('two machines left at once, both with text in one window: one question after the other', async () => {
+        const t = browser();
+        t.set.open('https://payroll.gen/', 'user-gesture', STUDIO);
+        t.at(0).choose(ATTIC.key);
+        t.at(0).showSite('https://tracker.gen/', 'user-gesture', ATTIC.key);
+        for (const v of t.views) v.typed = Promise.resolve(true);
+        t.answer = () => new Promise(() => {});
+        const left = [t.set.machineLeft(STUDIO.key, false), t.set.machineLeft(ATTIC.key, false)];
+        await settled();
+        const first = t.at(0).snapshot().question!;
+        expect(first.name).toBe('studio');
+        t.at(0).answer(first.id, false);
+        const second = t.at(0).snapshot().question!;
+        expect(second.name).toBe('attic');
+        expect(t.views.some((v) => v.visible)).toBe(false);
+        t.at(0).answer(second.id, true);
+        await Promise.all(left);
+        expect(t.views.map((v) => v.destroyed)).toEqual([false, true]);
+    });
+
+    it('the person closes the window it is in: that is not a yes, so the other window’s page stays', async () => {
+        const t = three();
+        t.views[0]!.typed = Promise.resolve(true);
+        t.views[2]!.typed = Promise.resolve(true);
+        t.answer = () => new Promise(() => {});
+        const left = t.set.machineLeft(STUDIO.key, false);
+        await settled();
+        t.set.closed(t.key(1));
+        await left;
+        expect([t.views[0]!.destroyed, t.views[2]!.destroyed]).toEqual([false, true]);
     });
 
     it('the question’s words: one page, several, and many', () => {
