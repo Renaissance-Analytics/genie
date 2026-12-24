@@ -4,7 +4,8 @@
  * keychain, a stand-in `claude` that writes down what it was started with, and a stand-in Tynn over real TLS that can be slow.
  *
  *   1. Tynn is slow: the click shows at once that it works (the button and the strip), the second click opens nothing twice, and
- *      after the wait the window opens without the agent's Tynn and says so in one line.
+ *      after the wait the window opens without the agent's Tynn and says so in one line. Pressed once more while that window is
+ *      open, no second window opens.
  *   2. Tynn answers: the window opens with the agent's own key, nothing is said, the key is in no command line and not in the
  *      workspace, and closing the window leaves none of its files.
  *   3. No private folder can be written: it does not open, says which folder and why, and stays until read. Once the folder can
@@ -103,8 +104,10 @@ function answer(req, res) {
     req.on('data', (chunk) => { text += chunk; });
     req.on('end', () => {
         const reply = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-        if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         const path = (req.url ?? '').split('?')[0];
+        // Which API dates it serves, asked with no key (PM GC-1). Unanswered, Genie takes this for an older Tynn and asks it nothing.
+        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         if (path === '/api/v1/me') return reply(200, USER);
         const agents = path === `/api/v1/projects/${PROJECT}/agents`;
         if (!agents && path !== '/api/v1/projects/agent-token') return reply(404, { message: 'Not Found' });
@@ -277,6 +280,9 @@ try {
     await tui.shot('3-the-window-without-tynn');
     check('1h. one window, for both clicks', (await takeOverTargets()).length === 1);
     check('1i. the strip is gone once it is open', (await now()).notice === null);
+    await cdp.click('[data-action="take-over"]');
+    await sleep(3000);
+    check('1k. pressed again while its window is open: still that one window, and one Claude Code', (await takeOverTargets()).length === 1 && started().length === 1, { windows: (await takeOverTargets()).length, runs: started().length });
     tui.close();
     await fetch(`http://127.0.0.1:${PORT}/json/close/${without.id}`);
     check('1j. closed, none of its files is left', await until(15_000, () => leftovers().length === 0), leftovers());
@@ -293,7 +299,10 @@ try {
     const key = minted ?? 'no key';
     const processes = spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).stdout ?? '';
     check('2b. the key is in no command line and not in the program’s environment', processes.length > 0 && !processes.includes(key) && withKey !== null && !withKey.args.join(' ').includes(key) && !withKey.env.includes(key));
-    check('2c. the workspace’s own file is as it was', readFileSync(join(workspace, '.mcp.json'), 'utf8') === OWN);
+    // The workspace is trusted, so Genie's own `genie` entry stands beside the person's; theirs is theirs, and nothing else is there.
+    const file = readFileSync(join(workspace, '.mcp.json'), 'utf8');
+    const { mcpServers, ...rest } = JSON.parse(file);
+    check('2c. the person’s own entry is as it was, with only Genie’s own beside it, and no key', JSON.stringify(mcpServers.tynn) === JSON.stringify(JSON.parse(OWN).mcpServers.tynn) && Object.keys(mcpServers).every((name) => ['tynn', 'genie'].includes(name)) && Object.keys(rest).length === 0 && !file.includes(key), { servers: Object.keys(mcpServers), besides: Object.keys(rest) });
     const keyed = await until(15_000, async () => (await takeOverTargets())[0] ?? null);
     if (!keyed) throw new Error('no Take Over window with the key');
     const tui2 = await Cdp.connect(keyed.webSocketDebuggerUrl);
