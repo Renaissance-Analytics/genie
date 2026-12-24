@@ -39,6 +39,7 @@ interface Body { readonly id?: number | string; readonly method?: string; readon
 
 const asked: Array<{ readonly path: string; readonly key: string; readonly method: string }> = [];
 let prompts = 0, callTool = false;
+const offered = new Set<string>();
 const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => { raw += String(chunk); });
@@ -60,6 +61,7 @@ const server = createServer((req, res) => {
         if (req.method !== 'POST' || !/\/v1\/messages(\?|$)/.test(url)) { json(200, url.includes('count_tokens') ? { input_tokens: 1 } : { data: [] }); return; }
         const main = (body.tools?.length ?? 0) > 0;
         if (main) prompts += 1;
+        for (const t of body.tools ?? []) if (t.name !== undefined && /^mcp__|^ToolSearch$/.test(t.name)) offered.add(t.name);
         const tool = main && callTool ? body.tools?.find((t) => t.name === 'mcp__tynn__probe_tool') : undefined;
         if (tool) callTool = false;
         const base = { id: `msg_${randomUUID()}`, type: 'message', role: 'assistant', model: body.model ?? 'm', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
@@ -117,14 +119,14 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     if (!launch.ok) { say(`ROW ${label}\n    NOT OPENED: ${launch.reason}`); wrong.push(label); return; }
     const words = parseCommandLine(launch.command), at = words.args.indexOf('--mcp-config'), mcpFile = at < 0 ? null : words.args[at + 1]!;
     say(`    STARTS ${[words.command, ...words.args].join(' | ')}`);
-    asked.length = 0; prompts = 0; callTool = false;
+    asked.length = 0; prompts = 0; callTool = false; offered.clear();
     let text = '', exited = false, id = '';
     const offData = terminals.onData((t, data) => { if (id === '' || t === id) text += data; });
     const offExit = terminals.onExit((t) => { if (t === id) exited = true; });
     id = terminals.open({
         workspaceId: 'probe', cwd: ws, personal: true, limited: false, cols: 140, rows: 45,
         command: launch.command,
-        env: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: 'probe-not-a-key', CLAUDE_CONFIG_DIR: home, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' },
+        env: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: 'probe-not-a-key', CLAUDE_CONFIG_DIR: home, ENABLE_TOOL_SEARCH: 'false', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' },
     } as Parameters<TerminalHost['open']>[0]).id;
     const until = async (done: () => boolean, ms: number): Promise<boolean> => { for (const end = Date.now() + ms; Date.now() < end && !exited;) { if (done()) return true; await sleep(100); } return done(); };
     await sleep(12_000);
@@ -134,7 +136,7 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     // The key's file goes while the CLI runs; a tool is asked for after that.
     if (mcpFile !== null) rmSync(mcpFile, { force: true });
     asked.push({ path: '(the file is gone)', key: '', method: '' });
-    if (how !== 'denied') { callTool = true; await sleep(2000); terminals.write(id, 'Use the probe tool.'); await sleep(500); terminals.write(id, '\r'); await until(() => asked.some((a) => a.method === 'tools/call'), 45_000); }
+    if (how !== 'denied') { callTool = true; await sleep(2000); terminals.write(id, 'Use the probe tool.'); await sleep(500); const before = prompts; terminals.write(id, '\r'); await until(() => asked.some((a) => a.method === 'tools/call'), 45_000); say(`    THE SECOND PROMPT: ${prompts - before} request(s) with tools; offered ${[...offered].join(', ') || 'none'}`); }
     await sleep(2000); terminals.write(id, '/mcp'); await sleep(1500); terminals.write(id, '\r'); await sleep(3000);
     const beforeMcp = text.length; terminals.write(id, '\r'); await sleep(3000);
     const shown = plain(text), mcpScreen = plain(text.slice(beforeMcp)).replace(/\s+/g, ' ');
@@ -160,7 +162,7 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     say(`    /mcp SHOWS ${mcpScreen.slice(0, 500) || 'nothing'}`);
     if (!answered) say(`    SCREEN ${shown.replace(/\s+/g, ' ').slice(-1200)}`);
     const own = used.some((u) => u === '/own/tynn[AGENT-KEY]'), shared = used.some((u) => u.includes('SHARED-KEY'));
-    if (!answered || own !== want.own || shared !== want.shared || leaks.length > 0 || left.length > 0 || (how !== 'neither' && !seesOwnLine) || (how === 'handed' && !late.includes('/own/tynn[AGENT-KEY]'))) wrong.push(label);
+    if (!answered || own !== want.own || shared !== want.shared || leaks.length > 0 || left.length > 0 || (how !== 'neither' && !seesOwnLine) || (how === 'handed' && !late.includes('/own/tynn[AGENT-KEY]')) || (how === 'neither' && !late.includes('/ws/tynn[SHARED-KEY]'))) wrong.push(label);
 }
 
 await row('CONTROL: Take Over as it was, with neither', 'neither', { own: false, shared: true });
