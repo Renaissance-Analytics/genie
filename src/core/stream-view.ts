@@ -4,6 +4,7 @@ import { DIFF_TOO_LARGE, editLabel } from './file-edits.js';
 import type { StreamEvent, ToolKind } from './stream-event.js';
 import type { CommandRunRef } from './command-run.js';
 import { costWords } from './cost-words.js';
+import type { OpenCallState } from './call-state.js';
 
 /**
  * HOW THE STREAM IS READ — the ledger's presentation decisions, with no React in sight.
@@ -153,6 +154,8 @@ export interface RowContext {
      * plan, so a cost figure is what the tokens would cost at API prices, not a charge (Tynn #747).
      */
     onPlan?: boolean | undefined;
+    /** For a call without an end: where it stands (core/call-state.ts). Absent = as the ledger says, running. */
+    open?: OpenCallState | undefined;
 }
 
 /**
@@ -263,7 +266,7 @@ function toolRow(
     const nativeLabel = isEdit && event.edits !== undefined ? editLabel(event.edits) : null;
     const label = nativeLabel ?? (isEdit ? argument : null) ?? event.title ?? event.name ?? '(tool call)';
     const main = serviceCommand !== null
-        ? `${event.status === 'completed' ? 'Ran' : event.status === 'failed' ? 'Failed' : event.status === null ? 'Command' : 'Running'} ${serviceCommand} via services`
+        ? `${event.status === 'completed' ? 'Ran' : event.status === 'failed' ? 'Failed' : event.status === null || (context.open !== undefined && context.open !== 'running') ? 'Command' : 'Running'} ${serviceCommand} via services`
         : isEdit ? label : [event.name, titleIsName ? argument : event.title].filter(Boolean).join('  ') || label;
 
     // `rawInput === null` means the agent did not send this call's arguments — never `{}`. An
@@ -293,7 +296,7 @@ function toolRow(
         expandable: answer !== undefined,
         ...(answer !== undefined ? { toolOutput: answer } : {}),
         meta: metaFor(event, context, isEdit),
-        metaTone: event.status === 'failed' ? 'bad' : event.status === 'in_progress' || event.status === 'pending' ? 'warn' : 'default',
+        metaTone: event.status === 'failed' ? 'bad' : (event.status === 'in_progress' || event.status === 'pending') && context.open !== 'no-answer' ? 'warn' : 'default',
         // The board's kind column: the tool's name. A nameless tool gets no kind.
         kind: event.name,
         who: null,
@@ -312,6 +315,12 @@ function metaFor(
     context: RowContext,
     isEdit: boolean,
 ): string | null {
+    if (event.status === 'pending' || event.status === 'in_progress') {
+        // The same two words for every call; an edit is `applied` only once the provider said so (Tynn #1296).
+        if (context.open === 'no-answer') return 'no answer';
+        if (context.open === 'approval') return 'waiting for approval';
+        if (isEdit) return 'applying';
+    }
     if (isEdit) {
         if (event.status === null) return null;
         if (event.status === 'failed') return 'failed';
@@ -765,19 +774,19 @@ function editCountsOf(rawInput: unknown): ReturnType<typeof editLineCounts> {
  * THE STREAM'S ROWS ACROSS PUSHES (genie#1340): a row the push did not change is the SAME object it was, so a memoised
  * row does not draw again. The host keeps a ledger row's object while it is unchanged and replaces it when it changes
  * (core/agent-push-wire.ts), and StreamPrep keeps its rows the same way; so a row is mapped again only when its object or
- * what its context says (duration, diff, agent name, summarised turns, whether the account is on a plan) changed. An edit's diff, when not given, is
+ * what its context says (duration, diff, agent name, summarised turns, whether the account is on a plan, where an open call stands) changed. An edit's diff, when not given, is
  * counted from its own input once per edit.
  */
 export class LedgerRowCache {
-    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; summarisedTurns: number | undefined; onPlan: boolean | undefined; out: LedgerRow }>();
+    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; summarisedTurns: number | undefined; onPlan: boolean | undefined; open: OpenCallState | undefined; out: LedgerRow }>();
 
     row(row: TimedEvent, context: RowContext = {}): LedgerRow {
         const e = row.event;
         const diff = context.diff ?? (e.kind === 'tool' && e.toolKind === 'edit' ? editCountsFor(e) ?? undefined : undefined);
         const kept = this.#kept.get(row);
-        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.summarisedTurns === context.summarisedTurns && kept.onPlan === context.onPlan && sameDiff(kept.diff, diff)) return kept.out;
+        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.summarisedTurns === context.summarisedTurns && kept.onPlan === context.onPlan && kept.open === context.open && sameDiff(kept.diff, diff)) return kept.out;
         const out = ledgerRow(row, diff === undefined ? context : { ...context, diff });
-        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, summarisedTurns: context.summarisedTurns, onPlan: context.onPlan, out });
+        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, summarisedTurns: context.summarisedTurns, onPlan: context.onPlan, open: context.open, out });
         return out;
     }
 }

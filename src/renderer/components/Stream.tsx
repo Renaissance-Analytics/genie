@@ -2,6 +2,7 @@ import { Button, Icon, VirtualList } from '@particle-academy/react-fancy';
 import { countRender } from '../render-count.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rowsInRange, type TimeRange } from '../../core/lanes.js';
+import { lastTurnAt, openCallState, type CallsNow } from '../../core/call-state.js';
 import { STREAM_LIVE_ROWS, type PreparedStream } from '../../core/stream-prep.js';
 import {
     LedgerRowCache,
@@ -72,6 +73,8 @@ export interface StreamProps {
      * thought is finished, and a bar pulsing on it would claim an agent is thinking that is not.
      */
     live?: boolean | undefined;
+    /** What the session says of calls without an end (core/call-state.ts); keep it stable. Absent = the ledger's word: running. */
+    calls?: CallsNow | undefined;
     /** The parked divider's words (`turn parked · waiting on you 0:42`) while an approval waits; `null` otherwise. */
     parked?: string | null | undefined;
     /** The stream cursor (`j`/`k`): the row it is on, or null. A focus, not the selection. */
@@ -98,7 +101,7 @@ export function initialFollowTail(at: string | null): boolean {
     return at === null;
 }
 
-export function Stream({ rows, prepared: given, range = null, lanes, at, selectedId, onSelect, diffs, agentName, onPlan = false, persona = null, onChat, onEditPersona, findQuery = '', live = false, parked = null, cursorId = null, markup, loadToolOutput, silentCall = null }: StreamProps) {
+export function Stream({ rows, prepared: given, range = null, lanes, at, selectedId, onSelect, diffs, agentName, onPlan = false, persona = null, onChat, onEditPersona, findQuery = '', live = false, calls, parked = null, cursorId = null, markup, loadToolOutput, silentCall = null }: StreamProps) {
     countRender('Stream');
     const [following, setFollowing] = useState(() => initialFollowTail(at));
     const [unseen, setUnseen] = useState(0);
@@ -143,6 +146,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
         const start = at !== null ? 0 : following ? liveStart : Math.min(parkedStart.current ??= liveStart, liveStart);
         const visible = start === 0 ? all : all.slice(start);
 
+        const turnAt = calls ? lastTurnAt(withTokens) : null;
         const mapped = visible.map((row) => {
             const context =
                 row.event.kind === 'tool'
@@ -152,6 +156,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
                           // edit). Never estimated.
                           diff: diffs?.get(row.id),
                           agentName,
+                          open: calls ? openCallState(row, calls, turnAt) : undefined,
                       }
                     : row.event.kind === 'divider'
                       ? { summarisedTurns: summarised.get(row.id), agentName }
@@ -161,7 +166,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
             return rowCache.current!.row(row, context);
         });
         return { rows: mapped, behind: start, toolRows: visible };
-    }, [stream, range, findQuery, lanes, diffs, agentName, onPlan, at, following, extra]);
+    }, [stream, range, findQuery, lanes, diffs, agentName, onPlan, calls, at, following, extra]);
     const prepared = view.rows;
     // THE SILENT CALL'S OWN ENTRY (Tynn #950): the shown row that is that call (its updates are folded into one row).
     const silentId = silentCall?.call.toolCallId ?? null;

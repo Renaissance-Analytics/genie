@@ -64,6 +64,7 @@ import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
 import type { RepoCommit } from '../../core/commits.js';
 import { agentViewAction, approvalChoice, inspectorOnEnter, isTypingTarget, stepRow, toggleThoughts } from '../../core/keys.js';
 import { useStreamPrep } from '../use-stream-prep.js';
+import { useCallsNow } from '../use-calls-now.js';
 import { Stream } from './Stream.js';
 import type { StreamMarkup } from './StreamRow.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
@@ -592,6 +593,7 @@ function AgentViewBody({
     // THE LEDGER FOLDED ONCE, from its raw rows (Tynn #1296): the Stream, the cards, the lanes, the find, the index and the
     // Inspector all read these rows, one per call. Keyed on `prepared`: its `rows` grow in place.
     const prepared = useStreamPrep(rows);
+    const calls = useCallsNow(session, agent.fidelity);
     const activity = prepared.rows;
     const index = active === 'stream' ? agentIndex(activity, session, workspace?.path ?? null, selectedId) : null;
     // THE CHIPS ROW (the board); the Lanes drawer behind `L`.
@@ -1129,11 +1131,12 @@ function AgentViewBody({
 
                             <div className="min-h-0 flex-1">
                                 {cards ? (
-                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} agentName={agent.name} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
+                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
                                 ) : (
                                 <Stream
                                     rows={rows}
                                     prepared={prepared}
+                                    calls={calls}
                                     range={range}
                                     findQuery={findQuery}
                                     lanes={lanes}
