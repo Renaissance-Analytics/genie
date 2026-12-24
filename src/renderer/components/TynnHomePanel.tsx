@@ -239,7 +239,7 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
 }
 
 /** A text field shown as text, and edited in place by a person who may manage the project. */
-function Editable({ field, title, value, canEdit, busy, onSave }: { field: 'vision' | 'ai_guidance'; title: string; value: string; canEdit: boolean; busy: boolean; onSave: TynnHomePanelProps['onSave'] }) {
+export function Editable({ field, title, value, canEdit, busy, onSave }: { field: 'vision' | 'ai_guidance'; title: string; value: string; canEdit: boolean; busy: boolean; onSave: TynnHomePanelProps['onSave'] }) {
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(value);
     useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);

@@ -837,7 +837,7 @@ export function ProcessLogView({ process: p, log }: { process: NonNullable<Featu
 }
 
 /** "Add process": a button that opens the labelled form in a modal. The only hook in the Processes tab, kept out of the panel. */
-function AddProcessButton({ workspaces, onAction }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction'] }) {
+export function AddProcessButton({ workspaces, onAction }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction'] }) {
     const [open, setOpen] = useState(false);
     return (
         <>
