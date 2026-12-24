@@ -6,6 +6,10 @@ import type { AuthRequest } from '../core/remote-protocol.js';
  * one key, never on a host. `remoteUrl` turns what a person types into the host's socket URL.
  */
 
+/*
+ * ONLY AN ADDRESS THAT ITSELF BEGINS WITH ws:// IS DIALLED PLAIN (Tynn #1273). One with no scheme means wss://, whatever is
+ * remembered of that machine, and a secure connection that fails is refused, never tried again without it.
+ */
 export function remoteUrl(input: string): { ok: true; url: string } | { ok: false; reason: string } {
     const text = input.trim();
     if (text.length === 0) return { ok: false, reason: 'name the host — its name or address, with the port Genie shows under Remote access' };
@@ -97,20 +101,27 @@ export interface KnownHost {
 /**
  * THE KNOWN HOSTS (Tynn #819): every host this device holds a token for or has connected to, newest first, with its name
  * and when it was last connected. A host remembered before names were kept is listed by its address, never dropped.
+ * `entered`: the address as the person entered it, for the form to show again (Tynn #1273). Cut short, it lost its ws:// and led to
+ * wss://. Kept only while it leads to that same address: anything else is not shown for it.
  * Forget removes the host AND its token — the next connection needs the PIN again. On a desktop the host holds the tokens, so `held` answers; a phone reads its own storage.
  */
 export function knownHosts(storage: TokenStorage, held?: { hosts(): string[]; forget(url: string): void }) {
     const tokens = held ?? rememberedTokens(storage);
-    const read = (): Record<string, { name: string | null; at: number | null }> => {
+    type Kept = { name: string | null; at: number | null; entered?: string };
+    const read = (): Record<string, Kept> => {
         try {
             const raw = storage.getItem(HOSTS_KEY);
             const parsed: unknown = raw ? JSON.parse(raw) : {};
-            return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, { name: string | null; at: number | null }>) : {};
+            return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, Kept>) : {};
         } catch {
             return {};
         }
     };
-    const write = (all: Record<string, { name: string | null; at: number | null }>) => {
+    const leadsTo = (entered: unknown, url: string): entered is string => {
+        const to = typeof entered === 'string' ? remoteUrl(entered) : null;
+        return to?.ok === true && to.url === url;
+    };
+    const write = (all: Record<string, Kept>) => {
         if (Object.keys(all).length === 0) storage.removeItem(HOSTS_KEY);
         else storage.setItem(HOSTS_KEY, JSON.stringify(all));
     };
@@ -122,7 +133,17 @@ export function knownHosts(storage: TokenStorage, held?: { hosts(): string[]; fo
                 .map((url): KnownHost => ({ url, name: meta[url]?.name ?? null, lastConnectedAt: meta[url]?.at ?? null, paired: tokens.hosts().includes(url) }))
                 .sort((a, b) => (b.lastConnectedAt ?? -1) - (a.lastConnectedAt ?? -1));
         },
-        noteConnected: (url: string, name: string | null, at: number): void => write({ ...read(), [url]: { name, at } }),
+        /** The address as the person entered it; whole, scheme and path, when that is not known. */
+        entered: (url: string): string => {
+            const kept = read()[url]?.entered;
+            return leadsTo(kept, url) ? kept : url;
+        },
+        /** `entered`: from the form only. A connection made again by itself keeps what was entered. */
+        noteConnected: (url: string, name: string | null, at: number, entered?: string): void => {
+            const all = read();
+            const as = entered?.trim() ?? all[url]?.entered;
+            write({ ...all, [url]: { name, at, ...(leadsTo(as, url) ? { entered: as } : {}) } });
+        },
         forget: (url: string): void => {
             const all = read();
             delete all[url];

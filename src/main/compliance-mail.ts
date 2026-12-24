@@ -40,7 +40,7 @@ function promisesOf(raw: unknown): Map<string, Promised> {
     }));
 }
 
-const RUN_UNSAID = 'How it ended cannot be passed on here. A person can read it on the Compliance page.';
+const RUN_UNSAID = 'How it ended cannot be passed on here. A person can read it in the workspace’s Compliance tab.';
 const endedText = (what: string, end: HeldEnd): string => {
     if (end === 'saved') return `Genie: saved now, after it waited for a person: ${what}.`;
     if (end === 'dropped') return `Genie: not saved: ${what}. It waited for a person, who chose not to save it. Do not send it again unless they ask for it.`;

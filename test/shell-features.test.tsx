@@ -67,12 +67,14 @@ describe('every feature surface is servable and draws its own body', () => {
     // REWRITTEN for beta.33 item 20 (the owner: "Tool chain is a Settings thing, it should not be its own page in the menu"):
     // the Toolchain is not a surface of its own any more; Settings → Toolchain draws it (test/toolchain-in-settings.test.tsx).
     it('SERVABLE names them all — a surface missing here is §0.4: built and unreachable', () => {
-        for (const s of ['knowledge', 'flows', 'hosting', 'compliance', 'settings', 'browser']) expect(SERVABLE).toContain(s);
+        for (const s of ['knowledge', 'flows', 'hosting', 'settings', 'browser']) expect(SERVABLE).toContain(s);
         expect(SERVABLE).not.toContain('toolchain');
+        // Compliance is a tab of every workspace (Tynn #1290; test/compliance-tab-1290.test.tsx).
+        expect(SERVABLE).not.toContain('compliance');
     });
 
     it('each route renders exactly its surface and not the Dashboard underneath', () => {
-        for (const s of ['knowledge', 'flows', 'hosting', 'compliance', 'settings', 'browser']) {
+        for (const s of ['knowledge', 'flows', 'hosting', 'settings', 'browser']) {
             const html = render(`genie://${s}`);
             expect(html, s).toContain(`data-surface="${s}"`);
             expect(html, s).not.toContain('data-surface="dashboard"');

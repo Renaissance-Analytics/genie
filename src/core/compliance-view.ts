@@ -1,11 +1,12 @@
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { PROFILE_PATH, type YesNo } from './compliance/profile.js';
 import type { DeckItem } from './deck.js';
+import { complianceTab, formatRoute, parseRoute } from './route.js';
 import type { ComplianceScope, ObligationStanding, RuledOut, ScopedRecord } from './compliance/scope.js';
 import type { IsoDate } from './compliance/types.js';
 
 /**
- * WHAT THE COMPLIANCE PAGE DRAWS (Tynn #518), pure: the host's scope arranged for a person. The page is a client: it reads no
+ * WHAT A WORKSPACE'S COMPLIANCE TAB DRAWS (Tynn #518, #1290), pure: the host's scope arranged for a person. The page is a client: it reads no
  * file and decides nothing about what applies. `core/compliance/scope.ts` does that, on the host.
  */
 
@@ -95,8 +96,15 @@ export function nextQuestion(questions: readonly AskedQuestion[], skipped: Reado
     return questions.find((q) => !skipped.has(q.id)) ?? questions[0] ?? null;
 }
 
-/** The workspace the page shows: the one its address names, else the one last visited, else the first. A hibernated one is in no list. */
-export function complianceWorkspace(asked: string | null, last: string | null, workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[]): string | null {
+/**
+ * A LINK TO COMPLIANCE THAT NAMES NO WORKSPACE (the command, an old link; Tynn #1290) is the tab of the workspace the person is in or was
+ * in last, else of the first; a hibernated one is in no list. With no workspace it is the Dashboard, which offers to add one.
+ * Any other page is left as it is, and so is this one while the workspaces are not read (`null`).
+ */
+export function complianceLink(route: string, last: string | null, workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | null): string {
+    const asked = parseRoute(route);
+    if (asked.surface !== 'compliance' || workspaces === null) return route;
     const awake = workspaces.filter((w) => w.asleep !== true);
-    return [asked, last].find((id) => awake.some((w) => w.id === id)) ?? awake[0]?.id ?? null;
+    const to = awake.find((w) => w.id === last) ?? awake[0];
+    return formatRoute(to ? complianceTab(to.id, asked) : { ...asked, surface: 'dashboard' });
 }

@@ -139,6 +139,6 @@ describe('a Browser with no window’s launch, when the launcher starts it', () 
 
     it('genie-host says its BrowserService may start the Browser without a window’s launch while the launcher is reachable', () => {
         const src = readFileSync(join('src', 'main', 'genie-host.ts'), 'utf8');
-        expect(src).toContain('startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (workstationId) => deviceLinkService.doorTo(workstationId) });');
+        expect(src).toContain('startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (key) => deviceLinkService.doorTo(key) });');
     });
 });

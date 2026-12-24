@@ -5,12 +5,13 @@
 // build — a binary that does not match its published sum is not the binary we meant to ship. Zero
 // dependencies: node's fetch, crypto, and the platform's tar / PowerShell Expand-Archive.
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync, existsSync, chmodSync, renameSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, renameSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 import { retry } from '../src/core/retry.js';
 import { CADDY_VERSION, caddyDownload } from '../src/main/caddy-runtime.js';
+import { caddyProblems, readCaddyModules } from './program-parts.mjs';
 import { hasCaddyLicence, keepCaddyLicence } from './caddy-licence.js';
 
 const platform = process.platform as 'win32' | 'darwin' | 'linux';
@@ -20,9 +21,18 @@ const outDir = join(process.cwd(), 'build', 'runtime');
 const outBin = join(outDir, d.binaryInArchive);
 mkdirSync(outDir, { recursive: true });
 
+/** The third-party notices list this Caddy's Go modules, or it is not packed (Tynn #1224). */
+function holdModules(): void {
+    const problems = caddyProblems(readFileSync(outBin), readCaddyModules(process.cwd()));
+    if (problems.length === 0) return;
+    for (const p of problems) console.error(`### THIRD PARTY ${p}`);
+    console.error("the third-party notices are not this Caddy's: npm run write:caddy-modules");
+    process.exit(1);
+}
+
 if (existsSync(outBin) && hasCaddyLicence(outDir)) {
     const v = execFileSync(outBin, ['version'], { encoding: 'utf8' });
-    if (v.includes(`v${CADDY_VERSION}`)) { console.log(`caddy ${CADDY_VERSION} already in build/runtime`); process.exit(0); }
+    if (v.includes(`v${CADDY_VERSION}`)) { holdModules(); console.log(`caddy ${CADDY_VERSION} already in build/runtime`); process.exit(0); }
 }
 
 console.log(`fetching ${d.url}`);
@@ -64,4 +74,5 @@ rmSync(archive);
 rmSync(unpacked, { recursive: true, force: true });
 const v = execFileSync(outBin, ['version'], { encoding: 'utf8' });
 if (!v.includes(`v${CADDY_VERSION}`)) { console.error(`extracted caddy reports ${v.trim()}, not v${CADDY_VERSION}`); process.exit(1); }
+holdModules();
 console.log(`caddy ${v.trim()} → ${outBin} (${bytes.length} bytes, sha512 verified)`);

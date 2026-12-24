@@ -21,6 +21,7 @@
  * ON WINDOWS it runs in the signed-in person's session. One Windows user has one Credential Manager, so each side's entries carry
  * its own home's name there (`ownNamesInCredentialManager`, written into THIS machine's node_modules), and the stand-in Tynn's
  * certificate is given to the processes of this run by a file they load first. Neither touches what a site's certificate is judged by.
+ * STAND_IN_TAILSCALE, when a row sets it, is the program those processes run where Genie looks for tailscale.exe.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -200,6 +201,17 @@ const STAND_IN_ROOT = `const tls = require('node:tls'), { readFileSync } = requi
 if (process.env.STAND_IN_CA && typeof tls.getCACertificates === 'function') {
     const real = tls.getCACertificates;
     tls.getCACertificates = (kind) => (kind === 'system' ? [...real(kind), readFileSync(process.env.STAND_IN_CA, 'utf8')] : real(kind));
+    syncBuiltinESMExports();
+}
+// A row's stand-in for the tailscale program, in the one place Genie looks for it (tailscale-cli.ts), where only an administrator writes.
+if (process.env.STAND_IN_TAILSCALE) {
+    const fs = require('node:fs'), child = require('node:child_process'), { promisify } = require('node:util');
+    const place = (p) => String(p).split(String.fromCharCode(92)).join('/').toLowerCase() === 'c:/program files/tailscale/tailscale.exe';
+    const instead = (p) => (place(p) ? process.env.STAND_IN_TAILSCALE : p);
+    const { existsSync } = fs, { execFile, spawn } = child;
+    fs.existsSync = (p) => existsSync(instead(p));
+    child.spawn = (file, ...rest) => spawn(instead(file), ...rest);
+    child.execFile = Object.assign((file, ...rest) => execFile(instead(file), ...rest), { [promisify.custom]: (file, ...rest) => execFile[promisify.custom](instead(file), ...rest) });
     syncBuiltinESMExports();
 }
 `;

@@ -143,7 +143,8 @@ describe('what Genie is called', () => {
     });
 
     it('no text calls it open source: the only one that says the words is LICENSE, to say it is not', () => {
-        const said = linesWith(OPEN_SOURCE).filter((l) => !l.file.startsWith('test/'));
+        // The texts of Caddy's modules are other people's licences, kept word for word (Tynn #1224): they say nothing of Genie.
+        const said = linesWith(OPEN_SOURCE).filter((l) => !l.file.startsWith('test/') && l.file !== 'scripts/caddy-modules.json');
         expect(said.map((l) => `${l.file}: ${l.text}`)).toEqual([
             'LICENSE: This makes Genie\'s source available to everyone. It is not an "open source"',
             'LICENSE: licence as the Open Source Initiative defines one, because it does not let',
@@ -210,11 +211,12 @@ describe('a changed licence is released', () => {
 
     it('a changed list of third-party parts releases the tracks that carry it', () => {
         const app = 'build/third-party/THIRD-PARTY-NOTICES';
-        for (const [path, body] of Object.entries({ 'dist/main/host.js': '', 'dist/main/main.js': '', 'package.json': '{}', 'package-lock.json': '{}', 'build/tray-icon.png': 'png', LICENSE: 'one', NOTICE: 'one', [app]: 'one', 'scripts/third-party-notices.mjs': 'one', 'scripts/third-party-licences.json': 'one' })) put(path, body);
+        for (const [path, body] of Object.entries({ 'dist/main/host.js': '', 'dist/main/main.js': '', 'package.json': '{}', 'package-lock.json': '{}', 'build/tray-icon.png': 'png', LICENSE: 'one', NOTICE: 'one', [app]: 'one', 'scripts/third-party-notices.mjs': 'one', 'scripts/program-parts.mjs': 'one', 'scripts/third-party-licences.json': 'one' })) put(path, body);
         const changed = (path: string) => { const before = fingerprints(); put(path, 'two'); const after = fingerprints(); return Object.keys(before).filter((t) => after[t] !== before[t]).sort(); };
         expect(changed(app)).toEqual(['client', 'host']);
-        // The launcher's own list is made from its Cargo.lock by this script, and needs cargo: these two stand for it.
+        // The launcher's own list is made from its Cargo.lock and its Rust by these, and needs cargo: they stand for it.
         expect(changed('scripts/third-party-notices.mjs')).toEqual(['launcher']);
+        expect(changed('scripts/program-parts.mjs')).toEqual(['launcher']);
         expect(changed('scripts/third-party-licences.json')).toEqual(['launcher']);
     }, 60_000);
 });

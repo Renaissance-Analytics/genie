@@ -18,6 +18,7 @@ import type { Attachment } from '../core/prompt-content.js';
 import type { AgentRow, Fidelity } from '../core/dashboard-view.js';
 import type { TynnContent, TynnOwner, TynnProject } from '../core/tynn.js';
 import type { ImportedAgent } from '../core/agent-adoption.js';
+import type { WiderSettings } from '../core/shared-agent-settings.js';
 import type { Diagnosis, FolderKind, PlanStep } from '../core/workspace-model.js';
 import type { DeckItem, SignalState } from '../core/deck.js';
 import type { RailWorkspace, Surface } from '../core/rail-view.js';
@@ -309,7 +310,7 @@ export interface GenieBridge {
      */
     onWorkspacePulse?(onPulse: (pulse: WorkspacePulse) => void): () => void;
     /** What an agent just did (Tynn #766 C), for its sound. Absent on a remote bridge for now: the host's own window plays it. */
-    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; retry?: unknown; about?: unknown; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string }) => void): () => void;
+    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; retry?: unknown; about?: unknown; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string; person?: boolean }) => void): () => void;
     /** Each provider's rate limit for the Dashboard header, buffered in main; the current ones at once, then each change. */
     onHeadroom?(onHeadroom: (limits: Readonly<Record<string, Headroom>>) => void): () => void;
 
@@ -431,8 +432,8 @@ export interface GenieBridge {
         createTynnProject?(input: { name: string; slug: string; owner: { kind: TynnOwner['kind']; id: string } | null }): Promise<{ ok: true; project: TynnProject } | { ok: false; reason: string }>;
         /** "It came with agents" (Add workspace parity item 6): the `.agents/*` this workspace has not registered. Optional: an older host has none. */
         importedAgents?(workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[] } | { ok: false; reason: string }>;
-        /** Adopt one: registered from its AGENT.md, which is read and never rewritten. */
-        adoptAgent?(workspaceId: string, name: string): Promise<{ ok: true; id: string; name: string } | { ok: false; reason: string }>;
+        /** Adopt one: registered from its AGENT.md, which is read and never rewritten. `accepted`: the shared settings taken with it (Tynn #1274); `note`: what was not. */
+        adoptAgent?(workspaceId: string, name: string, accepted?: WiderSettings): Promise<{ ok: true; id: string; name: string; note?: string } | { ok: false; reason: string }>;
         /** The CHOSEN project: the parent picked on the host, then the plan before anything is written. */
         previewAddFromTynn(projectId: string, parent: string): Promise<{ ok: true; source: 'tynn'; project: TynnProject; host: string; parent: string; path: string; kind: FolderKind; content?: TynnContent; steps: PlanStep[] } | { ok: false; reason: string; workspaceId?: string }>;
         confirmAddFromTynn(parent: string, projectId: string): Promise<{ ok: true; id: string; kind: FolderKind; stamped: { from: string | null; backup: string } | null } | { ok: false; reason: string }>;
@@ -761,7 +762,7 @@ export const NO_FEATURES: GenieBridge['features'] = {
     soundData: async () => null,
 };
 
-export const SERVABLE: readonly Surface[] = ['dashboard', 'mail', 'agent', 'workspace', 'takeover', 'files', 'flow', 'knowledge', 'flows', 'councils', 'hosting', 'compliance', 'settings', 'browser'];
+export const SERVABLE: readonly Surface[] = ['dashboard', 'mail', 'agent', 'workspace', 'takeover', 'files', 'flow', 'knowledge', 'flows', 'councils', 'hosting', 'settings', 'browser'];
 
 /**
  * The terminal bridge when there is NO bridge — a render test, or `App` before `window.genie`

@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { YesNo } from '../core/compliance/profile.js';
 import type { ComplianceBridge, RecordReply } from '../core/compliance-view.js';
 import type { ComplianceScope } from '../core/compliance/scope.js';
+import { useShown } from './kept-tabs.js';
 
 /**
  * ONE WORKSPACE'S COMPLIANCE, FROM ITS HOST (Tynn #518). The page keeps no answer of its own: it asks the host, and after a
  * save it asks again, so what it shows is what the host has. It also asks when the window comes back into view: an agent or a
- * pull may have changed the answers meanwhile.
+ * pull may have changed the answers meanwhile. Kept while the person is elsewhere (kept-tabs.tsx) it asks nothing, and asks again when
+ * they are back.
  */
 export interface Answering {
     readonly question: { readonly id: string; readonly ask: string };
@@ -50,6 +52,8 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
     /** What is on screen now. An answer to an older question (another workspace, an earlier read) is dropped. */
     const turn = useRef(0);
     const busy = useRef(false);
+    const shown = useShown();
+    const inSight = useRef(shown);
 
     const read = useCallback(async (): Promise<void> => {
         const mine = ++turn.current;
@@ -64,10 +68,15 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         setSaving(null);
         busy.current = false;
         void read();
-        const again = () => { if (!busy.current) void read(); };
+        const again = () => { if (inSight.current && !busy.current) void read(); };
         window.addEventListener('focus', again);
         return () => { turn.current += 1; window.removeEventListener('focus', again); };
     }, [read]);
+    useEffect(() => {
+        const back = shown && !inSight.current;
+        inSight.current = shown;
+        if (back && !busy.current) void read();
+    }, [shown, read]);
 
     const answer = useCallback((what: Answering): void => {
         if (!bridge || busy.current) return;

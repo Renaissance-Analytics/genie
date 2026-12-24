@@ -1,4 +1,4 @@
-import { activityRows, repeatsCompaction, resolveThinkTokens, resolveToolDurations, resolveTurnCosts, type TimedEvent } from './stream-view.js';
+import { activityRows, joinToolFrame, repeatsCompaction, resolveThinkTokens, resolveToolDurations, resolveTurnCosts, type TimedEvent } from './stream-view.js';
 import type { StreamEvent } from './stream-event.js';
 
 /**
@@ -11,6 +11,10 @@ import type { StreamEvent } from './stream-event.js';
  * ledger — the reference. `StreamPrep` is the same result as a FOLD: it keeps what those passes carry from row to row,
  * reads only the rows a push adds, and undoes the newest row when the wire replaces it. Proven equal at every step of
  * generated pushes (test/stream-prep.test.ts).
+ *
+ * IT READS THE RAW LEDGER, AND NOTHING ELSE. The wire only appends rows or replaces the newest; a folded or filtered list
+ * changes in its middle, which this cannot see: a call's end then never reached its row (Tynn #1296). Fold once, here, and
+ * filter what comes out. A caller that breaks this is caught where it shows, at the calls still open (`#brokenAt`).
  */
 
 /** How many activity rows the Stream holds while Following Live, and how many each page of history adds. */
@@ -55,7 +59,12 @@ interface Undo {
     turnsSoFar: number;
     summarisedAdded: string | null;
     lastActivity: StreamEvent | undefined;
+    open: readonly OpenCall[];
 }
+
+/** How many of the newest open calls are looked at again per push. */
+const WATCHED = 16;
+type OpenCall = { readonly id: string; readonly index: number; readonly row: TimedEvent };
 
 export class StreamPrep {
     #out: TimedEvent[] = [];
@@ -82,11 +91,23 @@ export class StreamPrep {
     #last: TimedEvent | undefined;
     #undo: Undo | null = null;
 
+    /** The newest calls not ended yet: where each one's first frame stands in the ledger, and the row read there. */
+    #open: readonly OpenCall[] = [];
+    readonly #onBroken: (why: string) => void;
+    #said = false;
+
+    constructor(onBroken: (why: string) => void = (why) => { console.error(`[genie] ${why}`); }) { this.#onBroken = onBroken; }
+
     /** The prepared stream for `ledger`, reading only what changed since the last call. */
     update(ledger: readonly TimedEvent[]): PreparedStream {
         const n = ledger.length;
         const sameBase = this.#length > 0 && n >= this.#length && ledger[0] === this.#first;
-        if (!sameBase) {
+        const broken = sameBase ? this.#brokenAt(ledger) : null;
+        if (broken !== null && !this.#said) {
+            this.#said = true;
+            this.#onBroken(`StreamPrep was given a list whose row ${broken} of ${n} changed. It reads the raw ledger, which only grows or replaces its newest row; it read the whole list again.`);
+        }
+        if (!sameBase || broken !== null) {
             this.#reset();
             this.#process(ledger, 0);
         } else if (ledger[this.#length - 1] !== this.#last) {
@@ -106,7 +127,14 @@ export class StreamPrep {
         return { rows: this.#out, durations: this.#durations, summarised: this.#summarised };
     }
 
+    /** A row before the newest that is not the row read there: only the open calls' are looked at, a handful a push. */
+    #brokenAt(ledger: readonly TimedEvent[]): number | null {
+        for (const { index, row } of this.#open) if (index < this.#length - 1 && ledger[index] !== row) return index;
+        return null;
+    }
+
     #reset(): void {
+        this.#open = [];
         this.#out = [];
         this.#join = new Map();
         this.#lastThink = -1;
@@ -128,7 +156,7 @@ export class StreamPrep {
     #process(ledger: readonly TimedEvent[], from: number): void {
         for (let j = from; j < ledger.length; j += 1) {
             const row = ledger[j]!;
-            this.#undo = this.#fold(row);
+            this.#undo = this.#fold(row, j);
             if (j === 0) this.#first = row;
             this.#last = row;
         }
@@ -136,11 +164,11 @@ export class StreamPrep {
     }
 
     /** One ledger row through every pass; returns how to undo it. */
-    #fold(row: TimedEvent): Undo {
+    #fold(row: TimedEvent, index: number): Undo {
         const undo: Undo = {
             outLength: this.#out.length, replaced: [], joinAdded: null, lastThink: this.#lastThink,
             usageSeen: this.#usageSeen, lastUsed: this.#lastUsed, pending: this.#pending.slice(), previous: { ...this.#previous },
-            started: [], durations: [], turnsSoFar: this.#turnsSoFar, summarisedAdded: null, lastActivity: this.#lastActivity,
+            started: [], durations: [], turnsSoFar: this.#turnsSoFar, summarisedAdded: null, lastActivity: this.#lastActivity, open: this.#open,
         };
         const replace = (i: number, next: TimedEvent) => { undo.replaced.push([i, this.#out[i]!]); this.#out[i] = next; };
         const e = row.event;
@@ -149,6 +177,8 @@ export class StreamPrep {
         if (e.kind === 'tool') {
             const id = e.toolCallId;
             const terminal = e.status === 'completed' || e.status === 'failed';
+            if (terminal) { if (this.#open.some((c) => c.id === id)) this.#open = this.#open.filter((c) => c.id !== id); }
+            else if (id !== '' && !this.#join.has(id)) this.#open = [...this.#open.slice(1 - WATCHED), { id, index, row }];
             if (!terminal) {
                 if (!this.#started.has(id) && row.at !== null) { undo.started.push([id, undefined]); this.#started.set(id, row.at); }
             } else if (row.at !== null) {
@@ -176,15 +206,14 @@ export class StreamPrep {
             const at = this.#join.get(e.toolCallId);
             if (at !== undefined) {
                 const prev = this.#out[at]!;
-                const p = prev.event as typeof e;
-                replace(at, { ...prev, event: { ...p, name: p.name ?? e.name, title: p.title ?? e.title, toolKind: p.toolKind ?? e.toolKind, rawInput: p.rawInput ?? e.rawInput, status: e.status } });
+                replace(at, { ...prev, event: joinToolFrame(prev.event as typeof e, e) });
                 return undo;
             }
             this.#join.set(e.toolCallId, this.#out.length);
             undo.joinAdded = e.toolCallId;
         }
 
-        const index = this.#out.length;
+        const outAt = this.#out.length;
         if (e.kind === 'usage') {
             // resolveThinkTokens: the rise in `used` since the last report, shared by the thoughts between.
             if (this.#usageSeen && this.#pending.length > 0) {
@@ -214,8 +243,8 @@ export class StreamPrep {
 
         this.#out.push({ ...row });
         if (e.kind === 'think') {
-            this.#pending.push(index);
-            this.#lastThink = index;
+            this.#pending.push(outAt);
+            this.#lastThink = outAt;
         } else if (e.kind === 'turn') this.#turnsSoFar = Math.max(this.#turnsSoFar, e.n);
         else if (e.kind === 'divider') {
             undo.summarisedAdded = row.id;
@@ -238,6 +267,7 @@ export class StreamPrep {
         this.#turnsSoFar = u.turnsSoFar;
         if (u.summarisedAdded !== null) this.#summarised.delete(u.summarisedAdded);
         this.#lastActivity = u.lastActivity;
+        this.#open = u.open;
         this.#undo = null;
     }
 }
