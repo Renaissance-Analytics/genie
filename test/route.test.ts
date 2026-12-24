@@ -113,7 +113,6 @@ describe('the feature surfaces — every v1 feature has a place in the URL', () 
             ['genie://knowledge', { surface: 'knowledge' }],
             ['genie://flows', { surface: 'flows' }],
             ['genie://hosting', { surface: 'hosting' }],
-            ['genie://compliance', { surface: 'compliance', workspaceId: null }],
             // The Toolchain is Settings → Toolchain (beta.33 item 20); the old genie://toolchain landing is test/toolchain-in-settings.
             ['genie://settings/toolchain', { surface: 'settings', section: 'toolchain' }],
             ['genie://settings', { surface: 'settings', section: null }],

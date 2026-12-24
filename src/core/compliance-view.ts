@@ -100,3 +100,8 @@ export function complianceWorkspace(asked: string | null, last: string | null, w
     const awake = workspaces.filter((w) => w.asleep !== true);
     return [asked, last].find((id) => awake.some((w) => w.id === id)) ?? awake[0]?.id ?? null;
 }
+
+/** A link to Compliance that names no workspace, as the page it opens (Tynn #1290). */
+export function complianceDoor(route: string, _last: string | null, _workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | null): string {
+    return route;
+}

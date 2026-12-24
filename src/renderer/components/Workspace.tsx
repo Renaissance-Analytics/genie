@@ -13,7 +13,7 @@ import type { TynnTabHost } from '../../core/tynn-pages.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { IssueWatchPanelView } from '../../core/issue-watch.js';
-import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
 import { SitePanel } from './SitePanel.js';
@@ -267,6 +267,8 @@ export interface WorkspaceProps {
     onOpenDeckItem?: ((itemId: string) => void) | undefined;
     /** The questions its page draws itself (Tynn #1264): a window of one workspace, with Control. */
     questions?: WorkspaceDashboardProps['questions'];
+    /** The Compliance tab's page (Tynn #1290). */
+    compliance?: ReactNode | undefined;
     /** What applies here (Tynn #518), where no sidebar has its row. */
     onOpenCompliance?: (() => void) | undefined;
     onOpenAgent?: ((agentId: string) => void) | undefined;

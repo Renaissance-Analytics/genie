@@ -28,6 +28,6 @@ describe('the compliance-page row', () => {
 
     it('it opens the page, answers a question, compares the count, and takes a picture of each', () => {
         const script = read('scripts/compliance-page-cdp.mjs');
-        for (const part of ['[data-nav="genie://compliance"]', '[data-compliance-next] [data-answer="yes"]', 'All questions', "shot('1-", "shot('2-", "shot('3-", 'process.exit(failures.length === 0 ? 0 : 1)']) expect(script).toContain(part);
+        for (const part of ['[data-workspace-tab="compliance"]', '[data-compliance-next] [data-answer="yes"]', 'All questions', "shot('1-", "shot('2-", "shot('3-", 'process.exit(failures.length === 0 ? 0 : 1)']) expect(script).toContain(part);
     });
 });

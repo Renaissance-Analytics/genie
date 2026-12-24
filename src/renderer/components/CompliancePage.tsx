@@ -85,6 +85,11 @@ export function ComplianceSurface({ workspaceId, workspaces, onPickWorkspace, ..
     );
 }
 
+/** What a workspace's Compliance tab draws (Tynn #1290). */
+export function ComplianceTab(props: ComplianceBodyProps) {
+    return <ComplianceBody {...props} />;
+}
+
 /** One workspace's, whole: another one starts from nothing, so no answer is ever drawn under the wrong name. */
 export function ComplianceBody(props: ComplianceBodyProps) {
     return <Workspace key={props.workspaceId} {...props} />;
