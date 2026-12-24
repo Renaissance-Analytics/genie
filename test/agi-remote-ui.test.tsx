@@ -92,7 +92,7 @@ describe('GitHub: the owner picker and the private toggle', () => {
         const notInstalled = signedIn([install('acme-org', true, 2)]);
         const { ui, html, asked } = view({ kind: 'github', owner: 'ada', private: true }, notInstalled);
         expect(html).toMatch(/isn(?:'|&#x27;)t installed on[^<]*<strong>ada<\/strong>/);
-        for (const b of findAll(ui, (p) => p['data-action'] === 'github-install')) (b.onClick as () => void)();
+        for (const b of findAll(ui, (p) => p['data-action'] === 'github-install')) (b.run as () => void)();
         expect(asked).toEqual(['install']);
         const installed = view({ kind: 'github', owner: 'acme-org', private: true }, notInstalled);
         expect(installed.html).not.toMatch(/isn(?:'|&#x27;)t installed on/);
@@ -101,7 +101,7 @@ describe('GitHub: the owner picker and the private toggle', () => {
 
     it('"Install Genie on another account/org…" and "Check again" are always there while GitHub is chosen', () => {
         const { ui, asked } = view({ kind: 'github', owner: 'ada', private: true }, gh);
-        for (const b of findAll(ui, (p) => p['data-action'] === 'github-install-other' || p['data-action'] === 'github-refresh')) (b.onClick as () => void)();
+        for (const b of findAll(ui, (p) => p['data-action'] === 'github-install-other' || p['data-action'] === 'github-refresh')) (b.run as () => void)();
         expect(asked.sort()).toEqual(['install', 'refresh']);
     });
 });
@@ -114,7 +114,7 @@ describe('an account the App may not create repositories in (Administration not 
         const html = renderToStaticMarkup(ui);
         expect(html).toContain('Administration (Read and write)');
         expect(html).not.toMatch(/isn(?:'|&#x27;)t installed on/);
-        for (const b of findAll(ui, (p) => p['data-action'] === 'github-approve')) (b.onClick as () => void)();
+        for (const b of findAll(ui, (p) => p['data-action'] === 'github-approve')) (b.run as () => void)();
         expect(asked).toEqual([{ approve: 2 }]);
 
         const granted = RemoteChoiceView({ choice: { kind: 'github', owner: 'civic', private: true }, github, folder: 'acme.agi', onChoice: () => {}, onGithub: () => {} });
@@ -127,7 +127,7 @@ describe('an account the App may not create repositories in (Administration not 
         const published: Published = { remote: null, repo: null, pushed: false, tynn: 'not-linked', problems: [{ step: 'github', message: 'Genie needs Administration (Read and write) on acme-org to create repositories there.', approve: { installationId: 22 } }] };
         const ui = PublishedView({ name: 'Acme', path: '/w/acme.agi', published, onOpen: () => {}, onGithub: (a) => asked.push(a) });
         expect(findAll(ui, (p) => p['data-action'] === 'github-install')).toHaveLength(0);
-        for (const b of findAll(ui, (p) => p['data-action'] === 'github-approve')) (b.onClick as () => void)();
+        for (const b of findAll(ui, (p) => p['data-action'] === 'github-approve')) (b.run as () => void)();
         expect(asked).toEqual([{ approve: 22 }]);
     });
 });
@@ -150,7 +150,7 @@ describe('the partial-success screen', () => {
         const asked: GithubAsk[] = [];
         let opened = 0;
         const ui = PublishedView({ name: 'Acme', path: '/w/acme.agi', published: published([{ step: 'github', message: 'The Genie AOS app is not installed on acme-org', account: 'acme-org' }]), onOpen: () => { opened++; }, onGithub: (a) => asked.push(a) });
-        for (const b of findAll(ui, (p) => p['data-action'] === 'github-install' || p['data-action'] === 'open-workspace')) (b.onClick as () => void)();
+        for (const b of findAll(ui, (p) => p['data-action'] === 'github-install' || p['data-action'] === 'open-workspace')) ((b['data-action'] === 'open-workspace' ? b.onClick : b.run) as () => void)();
         expect(asked).toEqual(['install']);
         expect(opened).toBe(1);
     });

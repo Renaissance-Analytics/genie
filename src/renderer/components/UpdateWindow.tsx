@@ -1,3 +1,5 @@
+import { updateAction } from '../../core/host-actions.js';
+import { HostButton } from './HostButton.js';
 import { Button, ContentRenderer, Modal } from '@particle-academy/react-fancy';
 import { genieClipboardWriter } from '../clipboard.js';
 import type { SignalAction } from '../../core/deck.js';
@@ -12,7 +14,7 @@ import type { UpdateChip } from '../../core/update-chip.js';
  */
 export interface UpdateWindowProps {
     update: UpdateChip;
-    onAction: (action: SignalAction) => void;
+    onAction: (action: SignalAction) => unknown;
     onClose: () => void;
 }
 
@@ -56,14 +58,14 @@ export function UpdateWindow({ update, onAction, onClose }: UpdateWindowProps) {
                         Close
                     </Button>
                     {update.action ? (
-                        <Button size="xs"
+                        <HostButton action={updateAction(update.action)} size="xs"
                             type="button"
                             data-action={update.action}
-                            onClick={() => onAction(update.action!)}
+                            run={() => onAction(update.action!)}
                             className="rounded-md bg-[var(--primary)] px-3 py-1 text-[13px] font-medium text-white hover:opacity-90"
                         >
                             {update.action === 'update-check' ? 'Retry' : update.action === 'launcher-updates' ? 'Open Updates' : update.action === 'update-install' ? `Restart to install Genie ${update.version}` : `Download Genie ${update.version}`}
-                        </Button>
+                        </HostButton>
                     ) : (
                         <span className="text-[13px] text-[var(--fg-3)]">{update.label}</span>
                     )}
