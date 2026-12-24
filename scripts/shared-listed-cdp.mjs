@@ -91,35 +91,31 @@ async function visit(g) {
     await p.size(1440, 900);
     return { p, id: target.id };
 }
-/**
- * Windows PowerShell: the topmost Genie window goes behind every other window, and aside. Both: a page is told that it is seen
- * when a window has moved, not when only the order has changed.
- */
-const TOP_TO_BACK = `
+/** Windows PowerShell: the topmost Genie window is minimised, as a press on its own minimise button does it. */
+const MINIMISE_TOP = `
 Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int z, uint f);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
 [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
 '@
 $h = [IntPtr]::Zero
 do { $h = [W.U]::FindWindowEx([IntPtr]::Zero, $h, 'Chrome_WidgetWin_1', [NullString]::Value) }
 while ($h -ne [IntPtr]::Zero -and (-not [W.U]::IsWindowVisible($h) -or [W.U]::IsIconic($h) -or [W.U]::GetWindowTextLength($h) -eq 0))
-if ($h -eq [IntPtr]::Zero) { 'no window' } else { "window $h to the back: " + [W.U]::SetWindowPos($h, [IntPtr]1, 260, 180, 0, 0, 0x11) }
+if ($h -eq [IntPtr]::Zero) { 'no window' } else { $null = [W.U]::ShowWindow($h, 6); "window $h minimised: " + [W.U]::IsIconic($h) }
 `;
 /**
  * Windows gives a page that another window covers wholly no presses at all (scripts/remembered-address-cdp.mjs). A small screen is
- * filled by each window, so the ones over `mine` go behind it, and `mine` must say it is seen before anything is pressed there.
+ * filled by each window, so the one that lies on `mine` is minimised, and `mine` must say it is seen before anything is pressed.
  */
 async function uncover(mine) {
     if (process.platform !== 'win32') return;
     const visible = () => mine.evaluate('document.visibilityState === "visible"');
-    for (let n = 0; n < 4 && !(await visible()); n += 1) {
-        const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(TOP_TO_BACK, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
-        say(`  over the main window: ${(r.stdout || r.stderr || String(r.error)).trim().slice(0, 300)}`);
-        await until(visible, 4_000);
-    }
+    if (await visible()) return;
+    const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(MINIMISE_TOP, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    say(`  over the main window: ${(r.stdout || r.stderr || String(r.error)).trim().slice(0, 300)}`);
+    await until(visible, 15_000);
     if (!(await visible())) throw new Error('the main window is covered, so nothing pressed there would count');
 }
 const SHOWN = () => ({
@@ -186,6 +182,8 @@ try {
     const same = await visits(g);
     check(same.length === 1 && same[0].id === there.id, '4b-open-uses-the-window-that-is-open', `${same.length} window(s)`);
     check((await connected(g, there.p)) !== null, '4c-it-is-still-connected');
+    const front = await until(async () => (await there.p.evaluate('document.visibilityState')) === 'visible', 10_000);
+    check(front === true, '4d-that-window-can-be-seen-again', process.platform === 'win32' ? 'it was minimised' : 'it stood beside the main one');
     say(`  the window has the focus: ${await there.p.evaluate('document.hasFocus()')}; seen: ${await there.p.evaluate('document.visibilityState')}`);
 
     // 5. NOT AMONG THE MACHINES THIS DEVICE REMEMBERS.
