@@ -19,4 +19,12 @@ export type ClaudeConfigRepair =
     | { readonly ok: false; readonly reason: string };
 
 /** The plan in words, with the button that agrees to it. */
-export const repairAsk = (_plan: ClaudeConfigPlan, _when?: (ms: number) => string): { readonly words: string; readonly yes: string } => ({ words: '', yes: '' });
+export function repairAsk(plan: ClaudeConfigPlan, when: (ms: number) => string = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })): { readonly words: string; readonly yes: string } {
+    return plan.copiedAt === null
+        ? { words: `There is no copy to put back, so Claude Code will start with default settings and may ask you to sign in again. Genie keeps the damaged file as ${plan.kept}.`, yes: 'Start with default settings' }
+        : { words: `Genie will put back Claude Code’s own copy from ${when(plan.copiedAt)}. The damaged file is kept beside it as ${plan.kept}.`, yes: 'Put the copy back' };
+}
+
+/** What was done, once it is; `null` = nothing had to be. */
+export const repairedWords = (put: 'copy' | 'defaults' | null): string =>
+    put === 'copy' ? 'The copy was put back.' : put === 'defaults' ? 'Claude Code has its default settings again.' : 'The file can be read again.';

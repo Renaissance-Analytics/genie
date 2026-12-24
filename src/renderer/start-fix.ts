@@ -1,5 +1,6 @@
 import { startFixOf, type StartFailure, type StartFix } from '../core/claude-start-failure.js';
-import type { ClaudeConfigRepair } from '../core/claude-config-repair.js';
+import { repairAsk, repairedWords, type ClaudeConfigRepair } from '../core/claude-config-repair.js';
+import { needsFullControl } from '../core/full-control.js';
 import type { StartFixAnswer } from './components/StartFailureCard.js';
 import { toolchainRefusalOf, type FeatureAction, type FeatureData } from './features.js';
 
@@ -30,12 +31,16 @@ export const signInThere = (host: string): string => `Sign in again in Genie on 
 /** What this window may do on the host: everything, what is of the one workspace it was given, or only look. */
 export type WindowMay = 'all' | 'workspace' | 'look';
 
+/** What is of the machine itself and not of one workspace: its programs, its sign-ins, Claude Code's settings file (Tynn #1226). */
+const ofTheHost = (fix: StartFix): boolean => fix !== 'retry' && fix !== 'new-conversation';
+
 /** Who can press it, said INSTEAD of a button the host would refuse; `undefined` = there is nothing to say. */
-export const insteadOfButton = (_failure: StartFailure, _host: string, _may: WindowMay): string | undefined => undefined;
+export const insteadOfButton = (failure: StartFailure, host: string, may: WindowMay): string | undefined =>
+    may !== 'all' && ofTheHost(startFixOf(failure).fix) ? `${needsFullControl(host)}.` : undefined;
 
 /** A phone's: with full control too, a sign-in is finished on the machine itself (Tynn #1220). */
 export const insteadOnPhone = (failure: StartFailure, host: string, may: WindowMay): string | undefined =>
-    may !== 'look' && startFixOf(failure).fix === 'sign-in' ? signInThere(host) : undefined;
+    insteadOfButton(failure, host, may) ?? (may === 'all' && startFixOf(failure).fix === 'sign-in' ? signInThere(host) : undefined);
 
 /** What a PHONE does for the same buttons (Tynn #1220). `bridge` is its connection to the host, `host` that machine's name. */
 export function phoneStartFixes(bridge: PhoneBridge, host: string): StartFixActions {
@@ -55,6 +60,19 @@ export async function fixStart(agentId: string, fix: StartFix, actions: StartFix
     const told = (r: Answer): StartFixAnswer => (r.ok ? { ok: true } : { ok: false, reason: r.reason });
     if (fix === 'sign-in') return told(await actions.signIn(agentId));
     if (fix === 'new-conversation') return told(await actions.fresh(agentId));
+    if (fix === 'repair') {
+        // The file is the person's: what would be done is said first, and only the yes to that does it.
+        const step = async (agreed: string | null): Promise<StartFixAnswer> => {
+            const answer = await actions.repair(agentId, agreed);
+            if (!answer.ok) return { ok: false, reason: answer.reason };
+            if (!answer.done) return { ok: false, ask: { ...repairAsk(answer.plan), go: () => step(answer.plan.agreed) } };
+            const put = repairedWords(answer.put);
+            const started = await actions.restart(agentId);
+            // The file is right either way: a start that is refused after it says both.
+            return started.ok ? { ok: true, done: `${put} The agent is starting.` } : { ok: false, reason: `${put} ${started.reason}` };
+        };
+        return step(null);
+    }
     // An install is what the Toolchain page's Install does; the press is the go-ahead.
     const tools: FeatureAction | null = fix === 'update' ? { kind: 'toolchain.update', tool: 'claude-code' }
         : fix === 'install-claude-code' ? { kind: 'toolchain.install', tool: 'claude-code', consent: true }
