@@ -62,7 +62,7 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
             }
             if (n.type === 'FunctionDeclaration' && isN(n.id)) note(String(n.id.name), n);
             if (n.type === 'VariableDeclarator' && isN(n.id) && isN(n.init)) {
-                const init = n.init as N, fn = isFn(init) ? init : init.type === 'CallExpression' ? (init.arguments as N[]).find(isFn) : undefined;
+                const init = n.init as N, called = init.type === 'CallExpression', fn = called ? (init.arguments as N[]).find(isFn) : isFn(init) ? init : undefined;
                 if (fn && n.id.type === 'Identifier') note(String(n.id.name), fn);
                 const inner = init.type === 'CallExpression' ? (init.arguments as N[])[0] : undefined;
                 if (!fn && n.id.type === 'Identifier' && inner?.type === 'Identifier') leads.set(`${file}#${String(n.id.name)}`, `${file}#${String(inner.name)}`);

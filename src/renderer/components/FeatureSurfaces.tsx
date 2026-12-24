@@ -105,7 +105,7 @@ interface SurfaceProps {
      * (SiteList, genie#1393); a surface or a test may pass a handler that answers nothing, so it is read through
      * `Promise.resolve` by renderer/site-actions.ts, where a plain return counts as done.
      */
-    readonly onAction: (action: FeatureAction) => void | Promise<ActOutcome>;
+    readonly onAction: ((action: FeatureAction) => void) | ((action: FeatureAction) => Promise<ActOutcome>);
     readonly onNavigate: (route: string) => void;
 }
 
@@ -2457,7 +2457,7 @@ function AlertSounds({ values, onAction }: { values: Readonly<Record<string, boo
  */
 function RateLimitAlerts({ raw, onAction }: { raw: boolean | string | undefined; onAction: SurfaceProps['onAction'] }) {
     const alerts = parseLimitAlerts(raw);
-    const save = (next: readonly RateLimitAlert[]): void => onAction({ kind: 'settings.set', key: LIMIT_ALERTS_SETTING, value: serializeLimitAlerts(next) });
+    const save = (next: readonly RateLimitAlert[]): void => { void onAction({ kind: 'settings.set', key: LIMIT_ALERTS_SETTING, value: serializeLimitAlerts(next) }); };
     // A new alert starts at 90% on any window with the Default chime; the person edits it in place.
     const add = (): void => save(upsertLimitAlert(alerts, { id: newLimitAlertId(Date.now(), Math.random()), thresholdPct: 90, window: 'any', sound: 'synth' }));
     const canPreview = (v: string): boolean => v !== 'off' && v !== 'custom';
@@ -2529,7 +2529,7 @@ function GenieHotkeys({ values, onAction }: { values: Readonly<Record<string, bo
     useEffect(() => { setPlatform(detectPlatform(browserPlatformHints()) === 'apple' ? 'darwin' : 'generic'); }, []);
     const bindings = bindingsFrom(values);
     const prompts = parsePromptLibrary(typeof values?.['saved_prompts'] === 'string' ? values['saved_prompts'] : undefined);
-    const set = (name: BindingName, value: string): void => onAction({ kind: 'settings.set', key: BINDING_SETTING[name], value });
+    const set = (name: BindingName, value: string): void => { void onAction({ kind: 'settings.set', key: BINDING_SETTING[name], value }); };
     // One way to set a key on this page (Tynn issue #697): pressed into the capture control, refused in words there.
     const capture = (name: BindingName) => (accelerator: string): string | null => {
         const problem = bindingProblem(accelerator, name, bindings, prompts, platform);
@@ -2600,7 +2600,7 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
     useEffect(() => { setPlatform(detectPlatform(browserPlatformHints()) === 'apple' ? 'darwin' : 'generic'); }, []);
     const [refused, setRefused] = useState<{ id: string; reason: string } | null>(null);
     const [draft, setDraft] = useState<{ label: string; text: string } | null>(null);
-    const save = (next: readonly SavedPrompt[]): void => onAction({ kind: 'settings.set', key: 'saved_prompts', value: serializePromptLibrary(next) });
+    const save = (next: readonly SavedPrompt[]): void => { void onAction({ kind: 'settings.set', key: 'saved_prompts', value: serializePromptLibrary(next) }); };
     const record = (prompt: SavedPrompt, e: React.KeyboardEvent<HTMLInputElement>): void => {
         if (e.key === 'Tab') return;
         e.preventDefault();
