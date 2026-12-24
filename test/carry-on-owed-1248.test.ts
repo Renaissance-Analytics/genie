@@ -41,7 +41,17 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { owedReadMs?: number } = {}) {
+    /** The limit on a read of the chat, which is over when the test says so and not before, however slow the machine is. */
+    function limit() {
+        const waiting = new Set<() => void>(), asked: number[] = [];
+        return {
+            asked,
+            readLater: (ms: number, fire: () => void) => { asked.push(ms); waiting.add(fire); return () => { waiting.delete(fire); }; },
+            over: () => { for (const fire of [...waiting]) fire(); },
+        };
+    }
+
+    function world(options: Pick<ReturnType<typeof limit>, 'readLater'> | Record<string, never> = {}) {
         const state = { active: A, failOn: [] as string[], refuse: false, silent: false, answer: () => {} };
         const runs: Run[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
@@ -236,13 +246,14 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             { what: 'a flow keeps a message for later', ask: (w: World, id: AgentId): Promise<unknown> => w.host.keepFlowPrompt(id, 'the flow asks', 'nightly') },
         ];
         it.each(LINE)('$what, and the chat never answers: a Restart still tells the agent to carry on', async ({ ask }) => {
-            const w = world({ owedReadMs: 300 }), id = await w.working();
+            const { readLater, over } = limit();
+            const w = world({ readLater }), id = await w.working();
             let asked = 0;
             vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(async function* () { asked += 1; await new Promise<never>(() => undefined); yield []; });
             const before = ask(w, id).then(() => 'answered', () => 'refused');
             await vi.waitFor(() => { expect(asked).toBeGreaterThan(0); }, { timeout: 10_000 });
             void w.restart(id, RESUME_AFTER_USER_RESTART);
-            await vi.waitFor(() => { expect(w.of(id)).toHaveLength(2); expect(count(w.last(id).prompts.join('\n'), RESUME_AFTER_USER_RESTART)).toBe(1); }, { timeout: 15_000 });
+            await vi.waitFor(() => { over(); expect(w.of(id)).toHaveLength(2); expect(count(w.last(id).prompts.join('\n'), RESUME_AFTER_USER_RESTART)).toBe(1); }, { timeout: 15_000 });
             expect(await before).toBe('refused');
         });
 
@@ -262,7 +273,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
 
     describe('while they are being handed over', () => {
         /** The second run, on Account 2, there and not told yet: its chat is being read for it until `letGo` (its turns are known, so nothing else reads it). */
-        const reading = async (options: { owedReadMs?: number } = {}) => {
+        const reading = async (options: Parameters<typeof world>[0] = {}) => {
             const w = world(options), id = await w.working();
             let letGo!: () => void, waiting = false;
             const held = new Promise<void>((resolve) => { letGo = resolve; });
@@ -309,12 +320,16 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         });
 
         it('a chat that never answers holds neither a Restart nor the words for ever', async () => {
-            const { w, id } = await reading({ owedReadMs: 500 });
-            const asked = performance.now();
-            await w.restart(id);
-            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 5_000 });
-            // It did wait for the chat: this is the wait's end, not a chat that was never asked.
-            expect(performance.now() - asked).toBeGreaterThan(200);
+            const { readLater, over, asked } = limit();
+            const { w, id } = await reading({ readLater });
+            const restarted = w.restart(id);
+            await vi.waitFor(() => { expect(w.of(id)).toHaveLength(3); }, { timeout: 10_000 });
+            // The read never ends, so until its limit is over nobody has the words.
+            expect(count(w.told(id), 'carry on from where you left off')).toBe(0);
+            expect(asked).toContain(30_000);
+            over();
+            await restarted;
+            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 10_000 });
             await outcome(w, id, B);
         });
 
