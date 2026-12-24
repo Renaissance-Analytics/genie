@@ -196,6 +196,7 @@ try {
     await there.p.evaluate('setTimeout(() => window.close(), 50); true');
     check((await until(async () => (await visits(g)).length === 0, 20_000)) === true, '6-CONTROL-its-window-is-closed');
     there.p.close();
+    check((await until(async () => (await mine.evaluate('document.visibilityState')) === 'visible', 15_000)) === true, '6a-CONTROL-the-main-window-is-seen');
     const minted = g.state.minted;
     await closeMenu(mine);
     const still = await openMenu(mine, (s) => s.canOpen);
