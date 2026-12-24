@@ -988,6 +988,7 @@ async function main(): Promise<void> {
             configured: providerBinary,
             lookup: realProgramPorts(process.env),
             tynn: (agent) => agentKeys.takeOver(agent),
+            genie: () => mcp?.endpoint()?.url ?? null,
             codexFiles: (agent) => codexConfigFiles(hostRegistry.workspace(agent.workspaceId)?.path ?? '', accounts.activeFor('codex').configDir ?? legacyProviderHomes().codex),
             places: takeOverPlaces,
             restrict: (folder) => restrictPrivateDirectories([folder]),

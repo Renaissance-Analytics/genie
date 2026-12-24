@@ -4,6 +4,7 @@ import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
 import { unsafeBatchArgument } from '../core/program-lookup.js';
 import { terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import { claudeMcpConfig } from '../core/take-over-env.js';
 import type { NoTynn } from '../core/take-over-tynn.js';
 import type { TakeOverKey } from './agent-tynn-prep.js';
 import { CLAUDE_LAUNCH_SETTINGS } from './claude-launch-settings.js';
@@ -21,6 +22,9 @@ import { pidAlive } from './engine-launch.js';
  * CODEX takes no server from a file of Genie's, only from its own files and `-c`, so it is told the address there and the NAME of
  * the variable that holds the key, as its sessions are (prism-acp); it is started with that variable. Beside a `tynn` in its files that
  * is not Genie's, Genie's goes by the name its session has it under, and that entry is off (codex-server-names.ts).
+ *
+ * BOTH GET GENIE'S OWN SERVER THE SAME WAY, not from the workspace's files: a `genie` there may be the person's own, broken or for
+ * somewhere else, and is left as it is. Its token is named by the variable every Take Over has (core/take-over-env.ts), never written.
  */
 export type TakeOverLaunch = { readonly ok: true; readonly command: string; /** What Codex reads the key from. */ readonly env?: Readonly<Record<string, string>> | undefined; /** Why it has no Tynn, which its window says. */ readonly noTynn?: NoTynn | undefined; ended(): void } | { readonly ok: false; readonly reason: string };
 
@@ -30,6 +34,8 @@ export interface TakeOverLaunchPorts {
     readonly lookup: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>;
     /** The agent's own Tynn server with its key, or why it has none (`null`: its workspace is not linked to Tynn). */
     readonly tynn: (record: AgentRecord) => Promise<TakeOverKey>;
+    /** Where Genie's own server listens now, or `null`. */
+    readonly genie?: () => string | null;
     /** The config files Codex reads in this agent's workspace. */
     readonly codexFiles?: (record: AgentRecord) => readonly string[];
     /** Folders to make this Take Over's private one in, the first that will do. */
@@ -56,7 +62,7 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
 
     let key: TakeOverKey = { server: null, why: 'failed' };
     try { key = await ports.tynn(record); } catch (error) { ports.log?.(`take over: no Tynn key for ${record.name}: ${reasonOf(error)}`); }
-    if (record.provider === 'codex') return codexLaunch(started.join(' '), key, ports.codexFiles?.(record) ?? []);
+    if (record.provider === 'codex') return codexLaunch(started.join(' '), key, ports.genie?.() ?? null, ports.codexFiles?.(record) ?? []);
     const problems: string[] = [];
     for (const place of ports.places) {
         // Windows runs a batch file through cmd, which reads some characters of a path as part of a command: no quoting stops it.
@@ -72,9 +78,14 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
 /** The variable a Codex Take Over has its agent's key in. */
 export const CODEX_TYNN_KEY = 'GENIE_TYNN_KEY';
 
-function codexLaunch(command: string, key: TakeOverKey, files: readonly string[]): TakeOverLaunch {
-    const given = codexGiven(key.server === null ? [] : [key.server], files), server = given.servers[0];
-    const set = [...(given.off.includes('tynn') ? ['mcp_servers.tynn.enabled=false'] : [])];
+function codexLaunch(command: string, key: TakeOverKey, genie: string | null, files: readonly string[]): TakeOverLaunch {
+    const own: McpServer[] = genie === null ? [] : [{ type: 'http', name: 'genie', url: genie, headers: [] }];
+    const given = codexGiven([...own, ...(key.server === null ? [] : [key.server])], files);
+    const named = (name: string): McpServer | undefined => given.servers.find((s) => (given.ours.get(s.name) ?? s.name) === name);
+    const server = named('tynn'), genies = named('genie');
+    // The person's own `genie` goes off only for Genie's to stand in its place.
+    const set = given.off.filter((name) => name === 'tynn' || genies !== undefined).map((name) => `mcp_servers.${name}.enabled=false`);
+    if (genies !== undefined && genie !== null) set.push(`mcp_servers.${genies.name}.url=${genie}`, `mcp_servers.${genies.name}.bearer_token_env_var=GENIE_MCP_TOKEN`);
     const bearer = server !== undefined && 'url' in server ? server.headers.find((h) => h.name === 'Authorization')?.value.replace(/^Bearer /, '') : undefined;
     if (server !== undefined && 'url' in server && bearer !== undefined) set.push(`mcp_servers.${server.name}.url=${server.url}`, `mcp_servers.${server.name}.bearer_token_env_var=${CODEX_TYNN_KEY}`);
     return { ok: true, command: [command, ...set.flatMap((value) => ['-c', value])].join(' '), ...(bearer === undefined ? {} : { env: { [CODEX_TYNN_KEY]: bearer } }), ...(key.why === null ? {} : { noTynn: key.why }), ended: () => {} };
@@ -95,8 +106,10 @@ async function privateFiles(place: string, tynn: McpServer | null, ports: TakeOv
         const write = (name: string, value: object): string => { const file = join(folder, name); writeFileSync(file, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); return file; };
         const server = tynn !== null && 'url' in tynn ? { type: tynn.type, url: tynn.url, headers: Object.fromEntries(tynn.headers.map((h) => [h.name, h.value])) } : null;
         const args = ['--settings', write('settings.json', { ...CLAUDE_LAUNCH_SETTINGS, ...(server === null ? { deniedMcpServers: [{ serverName: 'tynn' }] } : {}) })];
+        const genie = ports.genie?.() ?? null;
+        const servers = { ...(genie === null ? {} : claudeMcpConfig({ mcpUrl: genie }).mcpServers), ...(server === null ? {} : { tynn: server }) };
         // Last: it takes every word after it.
-        if (server !== null) args.push('--mcp-config', write('mcp.json', { mcpServers: { tynn: server } }));
+        if (Object.keys(servers).length > 0) args.push('--mcp-config', write('mcp.json', { mcpServers: servers }));
         return { args, remove };
     } catch (error) { remove(); throw error; }
 }
