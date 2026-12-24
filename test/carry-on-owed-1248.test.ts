@@ -42,7 +42,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
     });
 
     function world(options: { owedReadMs?: number } = {}) {
-        const state = { active: A, failOn: [] as string[], refuse: false, silent: false };
+        const state = { active: A, failOn: [] as string[], refuse: false, silent: false, answer: () => {} };
         const runs: Run[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
         const tree: ProcessTree = {
@@ -64,7 +64,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
                 cancel: () => Promise.resolve(),
                 kill: () => { running = false; processes = processes.filter((p) => p.pid !== pid); },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
-                ...(silent ? { modelState: () => new Promise<never>(() => undefined) } : {}),
+                ...(silent ? { modelState: () => new Promise<never>((_, no) => { state.answer = () => { no(new Error('it ended')); }; }) } : {}),
             };
             return driver;
         };
@@ -72,7 +72,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         hosts.push(host);
         const records = new Map<AgentId, AgentRecord>();
         const start = (name = 'atlas'): AgentId => {
-            const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name }), threadId: THREAD, permissions: 'ask' };
+            const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name }), threadId: THREAD, permissions: 'ask', lastTurn: 1 };
             records.set(record.id, record);
             expect(host.start(record, dir)).toEqual({ ok: true });
             return record.id;
@@ -231,7 +231,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
     });
 
     describe('while they are being handed over', () => {
-        /** The second run, on Account 2, there and not told yet: its chat is being read until `letGo`. */
+        /** The second run, on Account 2, there and not told yet: its chat is being read for it until `letGo` (its turns are known, so nothing else reads it). */
         const reading = async (options: { owedReadMs?: number } = {}) => {
             const w = world(options), id = await w.working();
             let letGo!: () => void, waiting = false;
@@ -280,8 +280,11 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
 
         it('a chat that never answers holds neither a Restart nor the words for ever', async () => {
             const { w, id } = await reading({ owedReadMs: 500 });
+            const asked = performance.now();
             await w.restart(id);
             await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 5_000 });
+            // It did wait for the chat: this is the wait's end, not a chat that was never asked.
+            expect(performance.now() - asked).toBeGreaterThan(200);
             await outcome(w, id, B);
         });
 
@@ -293,6 +296,8 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             w.state.silent = false;
             await w.restart(id);
             expect(w.host.probe(id)?.running).toBe(true);
+            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 10_000 });
+            w.state.answer();
             await outcome(w, id, B);
             expect(w.notices(id)).not.toMatch(/not told to carry on|could not read/);
         });
