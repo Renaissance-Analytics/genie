@@ -49,8 +49,8 @@ describe('S10: the accounts a window is shown (pure)', () => {
     it('the plan is the identity\'s, else the reading\'s, else null (shown unknown): never a guess', () => {
         const view = accountsView(KNOWN, [reading(B, [live('5h', 50, NOW + HOUR)], 'claude', 'pro')], { claude: A });
         const claude = view.find((p) => p.provider === 'claude')!;
-        expect(claude.accounts.find((a) => a.id === A)!.plan).toBe('max');
-        expect(claude.accounts.find((a) => a.id === B)!.plan).toBe('pro');
+        expect(claude.accounts.find((a) => a.id === A)!.plan).toBe('Max or Ultra');
+        expect(claude.accounts.find((a) => a.id === B)!.plan).toBe('Pro');
         const bare = accountsView(KNOWN, [], { claude: A }).find((p) => p.provider === 'claude')!;
         expect(bare.accounts.find((a) => a.id === B)!.plan).toBeNull();
     });
@@ -99,7 +99,7 @@ describe('S10: the chip and its popover', () => {
         const sections = popover()!.querySelectorAll('[data-account]');
         expect([...sections].map((s) => s.getAttribute('data-account'))).toEqual([A, B]);
         expect(sections[0]!.textContent).toContain('Work Max');
-        expect(sections[0]!.querySelector('[data-account-plan]')!.textContent).toBe('max');
+        expect(sections[0]!.querySelector('[data-account-plan]')!.textContent).toBe('Max or Ultra');
         // Tynn #988: an unknown plan draws no chip (it used to read "unknown" on every Claude account).
         expect(sections[1]!.querySelector('[data-account-plan]')).toBeNull();
         expect(sections[0]!.querySelectorAll('[data-account-window]')).toHaveLength(2);

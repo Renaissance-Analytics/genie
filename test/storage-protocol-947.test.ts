@@ -9,8 +9,8 @@ import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
 
 /**
- * CLEAN UP'S ACTIONS GO OVER THE ONE PROTOCOL, AND ONLY THE OWNER'S ARE TAKEN (Tynn #947). Move to .trash and Empty trash
- * change the host's disk, so a remote client's are refused unless it is the host's owner: the action is the feature
+ * CLEAN UP'S ACTIONS GO OVER THE ONE PROTOCOL, AND ONLY WITH FULL CONTROL OF THE HOST (Tynn #947, #1264). Move to .trash and Empty trash
+ * change the host's disk, so a remote client's are refused unless it is the host's owner or a guest of the whole workstation with Control: the action is the feature
  * protocol's `features.act` (core/remote-protocol.ts), never a window-only path, and RemoteHost refuses it, in words and
  * before the host API is asked, for anyone else.
  */
@@ -51,12 +51,15 @@ function client(t: ClientTransport) {
 
 const OWNER: PreAuth = { label: 'studio', isOwner: true, workspaceId: null, readonly: false };
 const GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: false };
-const DEVICE: PreAuth = { label: 'pat-laptop', isOwner: false, workspaceId: null, readonly: false };
+const FULL: PreAuth = { label: 'pat-laptop', isOwner: false, workspaceId: null, readonly: false };
+const READS: PreAuth = { ...FULL, label: 'rory', readonly: true };
+const VIEWS: PreAuth = { ...FULL, label: 'vera' };
 
 describe('Clean up over the protocol (Tynn #947)', () => {
     let dir: string;
     let devices: DeviceStore;
     let api: ReturnType<typeof fakeApi>;
+    let host: RemoteHost;
     let connect: (pre: PreAuth) => ReturnType<typeof client>;
 
     beforeEach(async () => {
@@ -65,7 +68,7 @@ describe('Clean up over the protocol (Tynn #947)', () => {
         devices = await DeviceStore.open(dir, { now: () => 1_000_000, random: () => `tok${n++}` });
         api = fakeApi();
         const connections: Array<(c: ReturnType<typeof inMemoryPair>['server']) => void> = [];
-        new RemoteHost({
+        host = new RemoteHost({
             api: api.api, hostName: 'alphar', baton: new Baton(), pins: new PairingPins({ now: () => 1_000_000 }), devices, confirm: allowEveryPairing,
             transport: { onConnection: (cb) => { connections.push(cb); return () => {}; } }, now: () => 1_000_000,
         });
@@ -85,18 +88,20 @@ describe('Clean up over the protocol (Tynn #947)', () => {
         return c;
     }
 
-    it('CONTROL: the owner’s Move, Clean up, Empty and Restore reach the host as features.act, unchanged', async () => {
-        const owner = await driving(OWNER);
+    it.each([['CONTROL: the owner', OWNER], ['a guest with full control', FULL]] as const)('%s: Move, Clean up, Empty and Restore reach the host as features.act, unchanged', async (_who, pre) => {
+        const owner = await driving(pre);
         for (const a of ACTIONS) expect(await owner.call('features.act', a)).toMatchObject({ kind: 'result', ok: true });
         expect(api.acted).toEqual(ACTIONS);
     });
 
-    for (const [who, pre] of [['a guest of one workspace', GUEST], ['a device that is not the owner', DEVICE]] as const) {
+    for (const [who, pre, words] of [['a guest of one workspace', GUEST, /full control of the whole workstation/], ['a guest that only reads', READS, /read-only access to alphar/], ['a guest on View', VIEWS, /^alphar set vera to view only$/]] as const) {
         it(`${who}: each is refused in words, and the host API is never asked`, async () => {
             const c = await driving(pre);
+            if (pre === VIEWS) host.setMode(pre.label, 'view');
             for (const a of ACTIONS) {
                 const r = await c.call('features.act', a);
-                expect(r).toMatchObject({ kind: 'result', ok: false, reason: expect.stringMatching(/alphar itself/) });
+                expect(r).toMatchObject({ kind: 'result', ok: false, reason: expect.stringMatching(words) });
+                expect((r as { reason: string }).reason).not.toContain('features.act');
             }
             expect(api.acted).toEqual([]);
         });

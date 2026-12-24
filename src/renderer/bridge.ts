@@ -38,7 +38,7 @@ export interface LocalOwnerBridge {
     appInbox: AppInboxBridge;
     /** Since 2f-2 (Tynn #941) the whole device link is the window's session's: a channel to another machine is genie-host's. */
     deviceLink: DeviceLinkBridge;
-    tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser'>;
+    tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser' | 'browserSites' | 'agentMail'>;
 }
 import type { LiveSession } from '../core/roster.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
@@ -57,6 +57,7 @@ import type { Published, RemoteChoice } from '../core/agi-remote.js';
 import type { RepoListing } from '../core/github.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
+import type { OlderAsk, OlderReply } from '../core/older-chat.js';
 import type { SourceRead } from '../main/envelope-wizard-host.js';
 import type { CloneOffer } from '../core/clone-offers.js';
 import type { SaveChoices, SavePreviewReply, SaveReply } from '../core/workspace-save.js';
@@ -138,6 +139,8 @@ export interface AgentDetail {
      * the rows it last showed for this agent, or draws loading — never its mail rows alone. Absent = whole (an older host).
      */
     rowsPending?: boolean | undefined;
+    /** How many of the ledger's rows are before `rows`: a phone is sent a window on it (Tynn #1260). Absent = not said. */
+    rowsBefore?: number | undefined;
     /** The agent's recent AgentInbox mail with other agents (its chat shows each as a system row); absent = not read. */
     comms?: readonly MailLike[] | null | undefined;
     turns: number;
@@ -220,6 +223,8 @@ export interface GenieBridge {
         /** This Take Over window's ticket, read once; `null` when there is none (or it was read already). */
         takeOverTicket?(): Promise<string | null>;
     };
+    /** What the person has written in a question on the Dashboard and not sent, kept on this device (Tynn #1250; main/question-draft-store.ts). */
+    questionAnswers?: import('./kept-answers.js').AnswersPort;
     /**
      * THE CONNECTED MACHINE'S QUESTIONS IN THIS MACHINE'S QUESTION WINDOW (Tynn #726; main/remote-questions.ts). `report`:
      * this window drives `host`, whose Deck is `items` (an empty list takes it back). `onAct`: answer or Dismiss one through
@@ -253,6 +258,8 @@ export interface GenieBridge {
     };
     /** The Genie browser window (beta.35 item 36): this machine's Genie sites. Host-only: absent on a remote bridge. */
     /** `hosts`: the `.gen` names of the workstation a remote window is driving (main decides which browser by the window). */
+    /** The sites a share link gives its guest (Tynn #1261); absent on this machine's own windows. */
+    sharedSites?: import('./shared-sites-view.js').SharedSitesBridge;
     browserWindow?: { open(address?: string, hosts?: readonly string[]): Promise<{ ok: true } | { ok: false; error: string }> };
     /** One folder of the HOST this window drives (Tynn #835) — what every file and folder picker reads. */
     host?: { listDir(path: string): Promise<import('../main/host-fs.js').HostListing>; /** The folder picker's New folder: `name` made inside `parent` on the host. */ mkdir?(parent: string, name: string): Promise<import('../main/host-fs.js').HostMade>; /** The host's home folder: a picker's last-resort start — the REMOTE's on a remote host (Tynn #527). */ home?(): Promise<string> };
@@ -285,12 +292,14 @@ export interface GenieBridge {
     /** The current snapshot. Resolves once; changes arrive through `subscribe`. */
     snapshot(): Promise<GenieSnapshot>;
     /** Called whenever the main process's view of the world changes. Returns an unsubscribe. */
-    subscribe(onChange: (snapshot: GenieSnapshot) => void): () => void;
+    /** `onProblem`: why the agents and workspaces shown are not kept up any more, and `null` once they are again (Tynn #1260: another machine's). */
+    subscribe(onChange: (snapshot: GenieSnapshot) => void, onProblem?: (reason: string | null) => void): () => void;
 
     /** One agent's detail, or `null` for an id that is not registered. */
     agentDetail(agentId: string): Promise<AgentDetail | null>;
     /** Changes to one agent. Separate from `subscribe` so a ledger is not broadcast. */
-    subscribeAgent(agentId: string, onChange: (detail: AgentDetail | null) => void): () => void;
+    /** `onProblem`: why what is shown is not kept up any more, and `null` once it is again (Tynn #1260: another machine's). */
+    subscribeAgent(agentId: string, onChange: (detail: AgentDetail | null) => void, onProblem?: (reason: string | null) => void): () => void;
 
     /** The host asking the window to go somewhere (the tray's Settings…). Absent on a remote bridge: a remote window is not this host's tray. */
     onNavigate?(onRoute: (route: string) => void): () => void;
@@ -519,6 +528,8 @@ export interface GenieBridge {
          * asks — never with the thread. Named by the message row's `attachmentRefs`.
          */
         attachment(agentId: string, attachmentId: string): Promise<AttachmentReply>;
+        /** A page of the agent's messages from before its ledger (Tynn #1252), when the chat scrolls back to them. Optional: an older host has none. */
+        olderMessages?(agentId: string, ask: OlderAsk): Promise<OlderReply>;
         /** What this window's composer on an agent holds now (Tynn #730): relayed to the other windows on it. Optional: an older host has none. */
         typing?(agentId: string, text: string, source: string): Promise<unknown>;
         /** What another window on an agent is typing (Tynn #730, core/typing-mirror.ts). */
@@ -750,7 +761,7 @@ export const NO_FEATURES: GenieBridge['features'] = {
     soundData: async () => null,
 };
 
-export const SERVABLE: readonly Surface[] = ['dashboard', 'agent', 'workspace', 'takeover', 'files', 'flow', 'knowledge', 'flows', 'councils', 'hosting', 'compliance', 'settings', 'browser'];
+export const SERVABLE: readonly Surface[] = ['dashboard', 'mail', 'agent', 'workspace', 'takeover', 'files', 'flow', 'knowledge', 'flows', 'councils', 'hosting', 'compliance', 'settings', 'browser'];
 
 /**
  * The terminal bridge when there is NO bridge — a render test, or `App` before `window.genie`
@@ -873,12 +884,21 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     return bridge;
 }
 
+/** What a native probe reads of a window's connection to another machine: who the host says it is, and its calls. */
+export interface ProbedRemote { readonly bridge: GenieBridge; state(): { readonly connected: boolean; readonly isOwner: boolean; readonly workspaceId: string | null } }
+/** Gives that connection to a main-enabled native probe, and to nothing else; `null` takes it back. */
+export function probeRemote(client: ProbedRemote | null): void {
+    if (typeof window !== 'undefined' && window.genieTestMode === true) window.genieTestRemote = client ?? undefined;
+}
+
 declare global {
     interface Window {
         /** Immutable preload value supplied by main's GENIE_PAGE_PROBE flag. */
         readonly genieTestMode?: boolean;
         /** The app's same local bridge, exposed only for a main-enabled native probe. */
         genieTest?: GenieBridge;
+        /** The same for a window of ANOTHER machine: its connection to that host. `genieTest` there is still this machine's own Genie. */
+        genieTestRemote?: ProbedRemote | undefined;
         /**
          * Present only in the real app. It is optional on purpose: a renderer that assumes a
          * bridge cannot be rendered in a test, and the surfaces are then only ever checked by

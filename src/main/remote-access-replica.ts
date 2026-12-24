@@ -29,6 +29,8 @@ export interface RemoteAccessView {
     unlock(): unknown;
     /** Watch only, or full control, for one connected person (Tynn #732). */
     setMode(label: string, mode: DriveMode): unknown;
+    /** Take or refuse mail from the agents of the person behind that connection (Tynn #1268). */
+    setAgentMail(connectionId: string, on: boolean): unknown;
     onChange(listener: () => void): () => void;
 }
 
@@ -78,6 +80,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     lock(): Promise<unknown> { return this.#call('lock', []); }
     unlock(): Promise<unknown> { return this.#call('unlock', []); }
     setMode(label: string, mode: DriveMode): Promise<unknown> { return this.#call('setMode', [label, mode]); }
+    setAgentMail(connectionId: string, on: boolean): Promise<unknown> { return this.#call('setAgentMail', [connectionId, on]); }
     /** The listener follows `remote_access` (genie-host applies it); Restart from Settings. */
     apply(): Promise<void> { return this.#call('apply', []).then(() => undefined); }
     restart(): Promise<void> { return this.#call('restart', []).then(() => undefined); }

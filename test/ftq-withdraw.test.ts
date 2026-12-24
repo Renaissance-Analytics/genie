@@ -20,8 +20,8 @@ import { QuestionWindow, type QuestionView } from '../src/main/question-window.j
  *
  * - cancel: the question leaves the Deck and the question window (which shows the next), the person is not asked any
  *   more, and NOTHING is mailed — the agent that withdrew it knows.
- * - update: the content (and priority) is replaced in place: same id, same place in the queue, a new revision so a
- *   half-filled form for the old content is dropped; the window showing it shows the new content.
+ * - update: the content (and priority) is replaced in place: same id, same place in the queue, a new revision;
+ *   the window showing it shows the new content, unless the person had begun to answer (question-draft-kept-1250.test.tsx).
  * - only the asking agent, in its own workspace: another agent, or the same agent from another workspace, is refused
  *   and nothing changes.
  */
@@ -157,7 +157,7 @@ describe('update', () => {
         expect(mailCount()).toBe(0);
     });
 
-    it('the window showing it re-shows the NEW content, still the same question, and its form is keyed anew', async () => {
+    it('the window showing it re-shows the NEW content, still the same question, at a new revision', async () => {
         const first = await call({ terminalId: 't-atlas', questions: engine });
         await call({ terminalId: 't-kai', questions: where });
         const shown: QuestionView[] = [];
@@ -173,7 +173,7 @@ describe('update', () => {
         const last = shown.at(-1)!;
         expect(last.item.id).toBe(first.json.questionId);
         expect(last.item.answer.kind === 'form' ? last.item.answer.questions?.[0]?.question : null).toBe('Which engine, now that prod is on 17?');
-        // The form's key is `${id}:${revision}` (QuestionApp, Deck): a new revision is a new form — the old draft is dropped.
+        // The revision is how the form knows its agent changed it, and keeps what the person wrote (Tynn #1250).
         expect(last.item.revision).toBe(1);
         expect(shown[0]!.item.revision).toBeUndefined();
     });

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ConnectProgress } from '../../core/connect-machine.js';
 import type { ShareLink } from '../../main/tynn-share-links.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
+import { LookOff, OnlyLookLine } from '../only-look.js';
 
 /**
  * SHARE THIS WORKSPACE THROUGH TYNN (Tynn #839; Genie 1's ShareWorkspaceModal, v1 inventory rows 111-116). Control or
@@ -36,7 +37,7 @@ export interface ShareWorkspaceModalProps {
 function linkWords(l: ShareLink): string {
     const reach = l.whole ? 'the whole workstation' : 'this workspace';
     const until = l.expiresAt ? ` until ${new Date(l.expiresAt).toLocaleDateString()}` : '';
-    return `${l.capability === 'readonly' ? 'Read-only' : 'Control'} · ${reach}${until}`;
+    return `${l.capability === 'readonly' ? 'Read-only' : l.whole ? 'Full control' : 'Control'} · ${reach}${until}`;
 }
 
 /** The dialog: Fancy's Modal around the form. */
@@ -45,7 +46,8 @@ export function ShareWorkspaceModal(props: ShareWorkspaceModalProps) {
         <Modal open onClose={props.onClose} size="lg">
             <Modal.Header>Share {props.workspaceName} through Tynn</Modal.Header>
             <Modal.Body>
-                <ShareWorkspaceForm {...props} />
+                <OnlyLookLine className="mb-3" />
+                <LookOff><ShareWorkspaceForm {...props} /></LookOff>
             </Modal.Body>
         </Modal>
     );
@@ -95,6 +97,9 @@ export function ShareWorkspaceForm({ workspaceName, workstation = false, links, 
                         )}
                         <Button size="xs" type="button" data-action="mint-share-link" disabled={busy} onClick={() => { linkCopy.reset(); onMint({ capability, expiresInDays: days, whole }); }} className={button}>Create link</Button>
                     </div>
+                    {whole && capability === 'control' ? (
+                        <p data-share-full-control="" className="text-xs text-[var(--fg-2)]">Control of the whole workstation is full control of this computer: every workspace and agent, its settings, files, terminals and accounts. Give it only to someone you would let sit at it.</p>
+                    ) : null}
                     {minted?.url ? (
                         <div data-share-minted="" className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] px-3 py-2">
                             <code className="min-w-0 flex-1 truncate font-mono text-xs">{minted.url}</code>

@@ -11,11 +11,11 @@
  */
 
 import { findBatchFile, type LookupPorts } from './program-lookup.js';
-import { phpAdvisoryText } from './php-advisories.js';
+import { phpAdvisoryText, phpGetsNoFixes } from './php-advisories.js';
 import type { ElevatedStep } from './elevation.js';
 import { dockerServiceSteps, type DockerAccount, type DockerDaemon } from './docker-engine.js';
 import type { ProviderCopy } from './provider-copies.js';
-import { onInstalledLine } from './toolchain-update.js';
+import { isLineBound, onInstalledLine } from './toolchain-update.js';
 
 export type Platform = 'win32' | 'darwin' | 'linux';
 export type PackageManager = 'winget' | 'brew' | 'apt' | 'dnf' | 'pacman';
@@ -30,7 +30,7 @@ export interface HostTool {
      * `VENDOR_INSTALLERS`) ignores the OS package manager.
      */
     readonly ownUpdater?: { readonly manager: 'rustup' | 'npm' | 'vendor' | 'composer'; readonly command: string };
-    /** The npm package an agent CLI is published as: what `npm outdated -g` names, and what a repair removes when that copy is broken. */
+    /** The npm package an agent CLI is published as: whose newest version the registry names, and what a repair removes when that copy is broken. */
     readonly npmPackage?: string;
 }
 
@@ -146,6 +146,11 @@ export interface ToolProbe {
      * another line (core/toolchain-update.ts updateChoices). Absent for every other tool.
      */
     readonly choices?: { readonly patch: string | null; readonly upgrade: string | null };
+    /**
+     * What `latest` is compared with, when its source says what is installed itself (a package manager's own row), and the product
+     * it counts when that is not the tool's own number: Docker Desktop 4.x, whose engine answers 29.x (Tynn #1241).
+     */
+    readonly measured?: { readonly installed: string; readonly product?: string };
 }
 
 export type Tone = 'security-update' | 'update-available' | 'up-to-date' | 'unknown' | 'not-installed' | 'broken';
@@ -158,6 +163,8 @@ export interface ToolStatus {
     readonly source: string | null;
     /** Why the installed version is unsafe (`security-update` only): the CVEs and the version to move to. */
     readonly advisory?: string;
+    /** With `advisory`: this line gets no fixes, so nothing may say there is one (Tynn #1237). */
+    readonly noFixes?: true;
     /**
      * genie#1306 — a language Genie installs itself: the PATCH in the installed line (8.4.24 → 8.4.27; a security
      * notice's fix), the row's primary action. Absent when there is none.
@@ -165,8 +172,14 @@ export interface ToolStatus {
     readonly patch?: string;
     /** …and a NEWER LINE (8.5.12), a separate, secondary choice. Absent when there is none. */
     readonly upgrade?: string;
+    /** `genie`: only a version Genie's own installer has is an update here ({@link updateTarget}), never merely what a vendor's list names. */
+    readonly installer?: 'genie';
+    /** What an update moves, when it is not the version the tool answers: Docker Desktop, and which one is here (Tynn #1241). */
+    readonly product?: { readonly name: string; readonly installed: string };
     /** `broken` only (Tynn #698): what the health check found, in words. */
     readonly problem?: string;
+    /** `broken` only: the health check found no such program. Absent = it is there and does not run. The one source for which of the two is said. */
+    readonly missing?: true;
     /** An agent CLI that runs and says it is signed out (Tynn #698): "Not signed in" and Log in, never Broken. */
     readonly signedOut?: boolean;
     /** An agent CLI with several copies on this machine (Tynn #1155): which one Genie runs, and the others. */
@@ -188,7 +201,7 @@ const PROVIDER_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code',
  * its version print said (an npm placeholder answers nothing; another copy on PATH answered 2.1.316). Signed out is a login
  * matter, not the tool's state: that row keeps its tone and is marked `signedOut` ("Not signed in", Log in).
  */
-export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly version?: string | null; readonly copy?: ProviderCopy } | null>): T[] {
+export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly fault?: string | null; readonly version?: string | null; readonly copy?: ProviderCopy } | null>): T[] {
     return statuses.map((plain) => {
         const found = health.find((h) => h !== null && PROVIDER_TOOL[h.provider] === plain.tool) ?? null;
         if (found === null) return plain;
@@ -201,7 +214,7 @@ export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[],
             const row: T = measured === null || measured === status.installed ? status : { ...status, installed: measured, tone: status.latest === null ? 'unknown' : compareVersions(status.latest, measured) > 0 ? 'update-available' : 'up-to-date' };
             return found.signedIn === false ? { ...row, signedOut: true } : row;
         }
-        return { ...status, tone: 'broken', ...(found.words ? { problem: found.words } : {}) };
+        return { ...status, tone: 'broken', ...(found.fault === 'missing' ? { missing: true as const, installed: null } : {}), ...(found.words ? { problem: found.words } : {}) };
     });
 }
 
@@ -216,7 +229,12 @@ function advisoryFor(tool: string, installed: string): string | null {
  * three days of PHP2Shell, which is the wording of a nicety, not of a hole (the owner, 2026-10-22).
  */
 export function toolStatus(p: ToolProbe): ToolStatus {
-    const choices = p.installed === null ? {} : { ...(p.choices?.patch ? { patch: p.choices.patch } : {}), ...(p.choices?.upgrade ? { upgrade: p.choices.upgrade } : {}) };
+    const measured = p.installed === null ? undefined : p.measured;
+    const choices = p.installed === null ? {} : {
+        ...(p.choices?.patch ? { patch: p.choices.patch } : {}), ...(p.choices?.upgrade ? { upgrade: p.choices.upgrade } : {}),
+        ...(p.choices ? { installer: 'genie' as const } : {}),
+        ...(measured?.product ? { product: { name: measured.product, installed: measured.installed } } : {}),
+    };
     // Tynn #1130: a tool whose lines are separate products (PHP, Node, Python) is only ever compared within its installed
     // line. A source that names another line (php.net's newest 8.6.0 for an 8.4, brew's python 3.14 for a 3.13) says
     // nothing about this line, so it is no "latest" here; that line is offered apart, as `upgrade`.
@@ -224,14 +242,30 @@ export function toolStatus(p: ToolProbe): ToolStatus {
     const latest = otherLine ? null : p.latest;
     const source = otherLine ? null : p.source;
     const advisory = p.installed === null ? null : advisoryFor(p.tool, p.installed);
-    if (advisory !== null) return { tool: p.tool, installed: p.installed, latest, tone: 'security-update', source, advisory, ...choices };
+    if (advisory !== null) return { tool: p.tool, installed: p.installed, latest, tone: 'security-update', source, advisory, ...(p.tool === 'php' && p.installed !== null && phpGetsNoFixes(p.installed) ? { noFixes: true as const } : {}), ...choices };
     let tone: Tone;
     if (p.installed === null) tone = 'not-installed';
     // The patch Genie can install in this line is an update whatever the index said.
     else if (p.choices?.patch) tone = 'update-available';
     else if (latest === null) tone = 'unknown';
-    else tone = compareVersions(latest, p.installed) > 0 ? 'update-available' : 'up-to-date';
+    else tone = compareVersions(latest, measured?.installed ?? p.installed) > 0 ? 'update-available' : 'up-to-date';
     return { tool: p.tool, installed: p.installed, latest, tone, source, ...choices };
+}
+
+/**
+ * THE VERSION AN UPDATE GOES TO, or `null`: there is none, and no Update is shown anywhere (Tynn #1241: Composer, npm, Cargo, Git
+ * and Docker each had a blue "Update" with no newer version known). The Toolchain's cards, its problems and the launcher's Updates
+ * window all ask here.
+ *
+ * A language Genie installs itself goes to a version Genie has: the patch on its line, or for one whose lines are one product (Go)
+ * the newer line. Anything else goes to the newest its source names. Always newer than what is here, and on its line.
+ */
+export function updateTarget(t: ToolStatus): string | null {
+    if (t.installed === null || t.tone === 'broken') return null;
+    const behind = t.tone === 'update-available' || t.tone === 'security-update';
+    const to = t.patch ?? (isLineBound(t.tool) ? undefined : t.upgrade) ?? (t.installer === 'genie' || !behind ? null : t.latest);
+    if (to === null || !onInstalledLine(t.tool, t.installed, to)) return null;
+    return compareVersions(to, t.product?.installed ?? t.installed) > 0 ? to : null;
 }
 
 /**
@@ -529,10 +563,10 @@ export function groupTools<T extends { readonly tool: string }>(tools: readonly 
  * What a row's badge says. `unknown` says nothing: it was Genie not knowing the newest version, never the tool's state,
  * and a badge reading "unknown" made a working tool look broken (the owner's screenshot, 2026-10-18).
  */
-export function toneLabel(tone: Tone): string | null {
+export function toneLabel(tone: Tone, noFixes = false): string | null {
     switch (tone) {
         case 'security-update':
-            return 'Security update required';
+            return noFixes ? 'Gets no security fixes' : 'Security update required';
         case 'update-available':
             return 'Update available';
         case 'up-to-date':

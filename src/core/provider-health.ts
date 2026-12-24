@@ -127,7 +127,7 @@ export function judgeProviderHealth(input: ProviderHealthInput): ProviderHealth 
         return { provider: input.provider, ok: installed && signedIn !== false, installed, signedIn, version: extra.version ?? null, program: input.program?.path ?? null, fault, words, checkedAt: input.checkedAt };
     };
     const program = input.program;
-    if (program === null) return done('missing', `${name} is not installed: there is no \`${input.provider}\` program on this machine's PATH`);
+    if (program === null) return done('missing', `${name} is not installed: Genie found no \`${input.provider}\` program on this machine`);
     if (!program.exists) return done('shim-target-missing', `${name} is broken: ${program.via ?? 'its launcher'} points at ${program.path}, which is not there`);
     const kind = program.head === null ? ({ kind: 'unknown' } as const) : programKind(program.head);
     if (kind.kind === 'placeholder') {

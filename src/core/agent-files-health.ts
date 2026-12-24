@@ -10,6 +10,18 @@
  */
 export type SyncSource = 'start' | 'you';
 
+/** The two parts Genie writes into a workspace: its instructions, and its harness configs. */
+export type FilesPart = 'docs' | 'config';
+
+/** Why Genie writes nothing into a workspace (Tynn #1231). */
+export type FilesHold = 'untrusted' | 'unread' | 'no-hosting' | 'asleep';
+export const FILES_HOLD_WORDS: Readonly<Record<FilesHold, string>> = {
+    untrusted: 'Genie writes nothing here because this workspace is not trusted; it writes these files as soon as you trust it, at the top of this page.',
+    unread: 'Genie wrote nothing here because it could not read whether this workspace is trusted; it tries again by itself.',
+    'no-hosting': 'Genie wrote nothing here because its hosting did not start, so it cannot tell whether this workspace is trusted; it tries again by itself.',
+    asleep: 'Genie writes nothing here while it is hibernated.',
+};
+
 export interface AgentFilesReport {
     readonly workspacePath: string;
     /** When the latest of the docs run and the config sync happened. */
@@ -19,6 +31,8 @@ export interface AgentFilesReport {
     /** Workspace-relative paths the last run wrote or removed. */
     readonly changed: readonly string[];
     readonly failed: ReadonlyArray<{ step: string; error: string }>;
+    /** Genie writes nothing here now, and why; the time and the source are those of the last try. Absent = it may write. */
+    readonly held?: FilesHold;
 }
 
 export interface AgentFilesStep {
@@ -29,6 +43,12 @@ export interface AgentFilesStep {
 export class AgentFilesHealth {
     readonly #runs = new Map<string, { at: number; source: SyncSource; changed: string[]; failed: Array<{ step: string; error: string }> }>();
     readonly #config = new Map<string, { at: number; source: SyncSource; failed: Array<{ step: string; error: string }> }>();
+
+    /** Per workspace, per part of the sync (its instructions, its harness configs): why it was not written. */
+    readonly #holds = new Map<string, Map<FilesPart, { why: FilesHold; at: number; source: SyncSource }>>();
+
+    /** `onChange`: a record was made. */
+    constructor(private readonly onChange: () => void = () => {}) {}
 
     async run(workspacePath: string, steps: readonly AgentFilesStep[], now = Date.now(), source: SyncSource = 'start'): Promise<AgentFilesReport> {
         const changed: string[] = [];
@@ -43,18 +63,45 @@ export class AgentFilesHealth {
             try { await s.run(touched); } catch (error) { failed.push({ step: s.step, error: (error as Error).message }); }
         }
         this.#runs.set(workspacePath, { at: now, source, changed, failed });
+        this.onChange();
         return this.#report(workspacePath)!;
     }
 
     config(workspacePath: string, results: ReadonlyArray<{ label: string; ok: boolean; error?: string }>, now = Date.now(), source: SyncSource = 'start'): void {
         this.#config.set(workspacePath, { at: now, source, failed: results.filter((r) => !r.ok).map((r) => ({ step: r.label, error: r.error ?? 'failed' })) });
+        this.onChange();
+    }
+
+    /** One part was not written, and why; `null` = it may be written now. */
+    hold(workspacePath: string, part: FilesPart, why: FilesHold | null, now = Date.now(), source: SyncSource = 'start'): void {
+        const parts = this.#holds.get(workspacePath) ?? new Map<FilesPart, { why: FilesHold; at: number; source: SyncSource }>();
+        if (why === null) {
+            if (!parts.delete(part)) return;
+            if (parts.size === 0) this.#holds.delete(workspacePath);
+        } else {
+            parts.set(part, { why, at: now, source });
+            this.#holds.set(workspacePath, parts);
+        }
+        this.onChange();
+    }
+
+    /** Why Genie writes nothing here now, from its last try; `null` = nothing is held. */
+    holds(workspacePath: string): FilesHold | null { return this.#lastHold(workspacePath)?.why ?? null; }
+
+    /** The parts held now, from each one's last try. */
+    heldParts(workspacePath: string): FilesPart[] { return [...(this.#holds.get(workspacePath)?.keys() ?? [])]; }
+
+    #lastHold(workspacePath: string): { why: FilesHold; at: number; source: SyncSource } | null {
+        return [...(this.#holds.get(workspacePath)?.values() ?? [])].reduce<{ why: FilesHold; at: number; source: SyncSource } | null>((last, h) => (last === null || h.at >= last.at ? h : last), null);
     }
 
     list(): AgentFilesReport[] {
-        return [...new Set([...this.#runs.keys(), ...this.#config.keys()])].map((w) => this.#report(w)!);
+        return [...new Set([...this.#runs.keys(), ...this.#config.keys(), ...this.#holds.keys()])].map((w) => this.#report(w)!);
     }
 
     #report(workspacePath: string): AgentFilesReport | null {
+        const held = this.#lastHold(workspacePath);
+        if (held) return { workspacePath, at: held.at, source: held.source, changed: [], failed: [], held: held.why };
         const run = this.#runs.get(workspacePath);
         const config = this.#config.get(workspacePath);
         if (!run && !config) return null;
@@ -72,9 +119,15 @@ export function agentFilesLine(r: AgentFilesReport): string {
     return r.changed.length > 3 ? `upgraded: ${shown} (+${r.changed.length - 3} more)` : `upgraded: ${shown}`;
 }
 
-/** When, and who: `at Genie start · 11:54`, `by you · 12:55` (local time). */
-export function agentFilesWhen(r: AgentFilesReport): string {
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const STEP_FILES: Readonly<Record<string, string>> = { gitignore: '.gitignore', dirty: '.ai/_dirty', protocol: '.agents/_genie', routers: 'AGENTS.md, CLAUDE.md and RULES.md', skills: 'Genie’s skills' };
+/** What a step writes, as the page names it; a harness config is already named by its label. */
+export const agentFilesStepName = (step: string): string => STEP_FILES[step] ?? step;
+
+/** When, and who: `at Genie start · 11:54`, `by you · 12:55` (local time); with the day when it was not `now`'s. */
+export function agentFilesWhen(r: AgentFilesReport, now = r.at): string {
     const d = new Date(r.at);
     const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    return r.source === 'you' ? `by you · ${hhmm}` : `at Genie start · ${hhmm}`;
+    const day = d.toDateString() === new Date(now).toDateString() ? '' : `, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+    return `${r.source === 'you' ? 'by you' : 'at Genie start'} · ${hhmm}${day}`;
 }

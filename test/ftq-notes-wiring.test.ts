@@ -58,8 +58,10 @@ describe('another machine’s question: its IPC carries one note per question', 
         // Main's handler, given what the preload sent: the notes reach the controller, in order; a non-string is no note.
         await ipc.handlers.get('question:remote')!({}, { kind: 'answer', id: 'remote:1:q', selections: [['A'], []], notes: ['', 'neither — use C'] });
         await ipc.handlers.get('question:remote')!({}, { kind: 'answer', id: 'remote:1:q', selections: [['A']], notes: [42] });
-        // ...and the images pasted into the notes (Tynn #1105), none here.
-        expect(answered).toEqual([[[['A'], []], ['', 'neither — use C'], 'remote:1:q', []], [[['A']], [''], 'remote:1:q', []]]);
+        // An answer to an older version of the question says which (Tynn #1250).
+        await ipc.handlers.get('question:remote')!({}, { kind: 'answer', id: 'remote:1:q', selections: [['A']], notes: ['as it was'], revision: 2 });
+        // ...and the images pasted into the notes (Tynn #1105), none here; then the version, when it was named.
+        expect(answered).toEqual([[[['A'], []], ['', 'neither — use C'], 'remote:1:q', [], undefined], [[['A']], [''], 'remote:1:q', [], undefined], [[['A']], ['as it was'], 'remote:1:q', [], 2]]);
     });
 });
 
@@ -74,7 +76,7 @@ describe('main and the renderers pass notes, never drop them', () => {
         expect(main).not.toContain('engine.featureQuestion');
         expect(strip('../src/main/session-engine-server.ts')).not.toContain('engine.featureQuestion');
         // The page's answer: the Deck's own action, with the notes and no overall note (question-bridge.ts).
-        expect(strip('../src/renderer/question-bridge.ts')).toMatch(/kind: 'deck\.answerForm', item: deckItemRef\(item\), selections, notes, note: ''/);
+        expect(strip('../src/renderer/question-bridge.ts')).toMatch(/kind: 'deck\.answerForm', item: deckItemRef\(\{ \.\.\.item, \.\.\.older \}\), selections, notes, note: ''/);
     });
     it('App.tsx: the Deck’s form, and the phone’s (Tynn #652), become deck.answerForm WITH the notes — one call, in renderer/deck-answer.ts', () => {
         const app = strip('../src/renderer/App.tsx');
@@ -86,8 +88,8 @@ describe('main and the renderers pass notes, never drop them', () => {
     it('question-main.tsx: the window’s page sends the notes over the bridge — for the question they were written in', () => {
         const page = strip('../src/renderer/question-main.tsx');
         // The window holds a queue (ftq-queue.test.tsx): an answer names its question, so any of them can be answered.
-        // ...with the images pasted into its notes (Tynn #1105).
-        expect(page.match(/bridge\.answer\(selections,\s*notes,\s*id,\s*images\)/g) ?? []).toHaveLength(1);
+        // ...with the images pasted into its notes (Tynn #1105), and the version answered when it is an older one (Tynn #1250).
+        expect(page.match(/bridge\.answer\(selections,\s*notes,\s*id,\s*images,\s*revision\)/g) ?? []).toHaveLength(1);
     });
 });
 

@@ -1,0 +1,77 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AgentRow } from '../src/core/dashboard-view.js';
+import type { SignalState } from '../src/core/deck.js';
+import { Dashboard, type DashboardWaiting } from '../src/renderer/components/Dashboard.js';
+import { registerAppIcons } from '../src/renderer/icons.js';
+import { pressOn } from './helpers/typing.js';
+
+/*
+ * NOTHING ON THE DASHBOARD MOVES THE ROWS UNDER THE POINTER (Tynn #1266, left over from #1250): "1 message between agents, not
+ * read yet" was a bar of its own over the table. It came and went by itself, and every row went 43 px down and up with it, so
+ * a press could land on something else. It stands in the tabs' row now, which is there anyway and has one height.
+ *
+ * happy-dom lays nothing out: here is what the page is MADE of. The positions themselves are measured in the real app, by the
+ * `dashboard-table` row (scripts/dashboard-table-cdp.mjs, its .10 checks).
+ */
+registerAppIcons();
+const QUIET: SignalState = { flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false };
+const ROWS = [{ id: 'a1', name: 'atlas', provider: 'claude', workspaceId: 'orbitapi', fidelity: 'declared', state: 'waiting', duration: '1m', ask: null, reason: null, fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: 0, commsAgeSeconds: null, contextUsed: null, contextSize: null } as unknown as AgentRow];
+const waiting = (signals: Partial<SignalState>): DashboardWaiting => ({ items: [], signals: { ...QUIET, ...signals }, answering: null, onAnswer: () => {}, onOpenItem: () => {} });
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+let host: HTMLDivElement;
+let root: Root;
+let went: string[];
+beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; went = []; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+const draw = (signals: Partial<SignalState>): void => act(() => root.render(<Dashboard rows={ROWS} workspaces={[{ id: 'orbitapi', path: '/w/orbit-api', name: 'orbit-api' }]} onOpenAgent={() => {}} onAddAgent={() => {}} onNavigate={(r) => went.push(r)} waiting={waiting(signals)} />));
+const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
+/** What the page is stacked from, top to bottom: each block with the classes that size it. */
+const blocks = () => [...$('[data-surface="dashboard"]')!.children].map((el) => el.className);
+const mail = () => $('[data-signal="mail"]');
+
+describe('the "not read yet" line keeps its room', () => {
+    it('coming and going, it puts no block over the table and takes none away', () => {
+        draw({});
+        const before = blocks();
+        expect(before.length).toBeGreaterThan(2);
+        draw({ uncollectedMail: 1 });
+        expect(mail()).not.toBeNull();
+        expect(blocks()).toEqual(before);
+        draw({ uncollectedMail: 3, flowsRunning: 2, githubBlocked: true, osAgentWorking: true });
+        expect(document.querySelectorAll('[data-signal]')).toHaveLength(4);
+        expect(blocks()).toEqual(before);
+        draw({});
+        expect(mail()).toBeNull();
+        expect(blocks()).toEqual(before);
+    });
+
+    it('it is in the tabs’ row, which has one height, and is not one of the tabs', () => {
+        draw({ uncollectedMail: 1 });
+        const row = mail()!.closest('[data-dashboard-top]')!;
+        expect(row).not.toBeNull();
+        expect(row.querySelector('[data-dashboard-tab="agents"]')).not.toBeNull();
+        expect(row.className.split(' ')).toEqual(expect.arrayContaining(['h-[38px]', 'shrink-0']));
+        expect(row.className).not.toContain('flex-wrap');
+        expect($('[data-signal-strip]')!.className).not.toContain('flex-wrap');
+        expect(mail()!.closest('[role="tablist"]')).toBeNull();
+    });
+
+    it('it says the whole line, also where a narrow Dashboard shows only its count, and still opens the messages', () => {
+        draw({ uncollectedMail: 3 });
+        const words = '3 messages between agents, not read yet';
+        expect([mail()!.title, mail()!.getAttribute('aria-label')]).toEqual([words, words]);
+        expect(mail()!.querySelector('[data-signal-words]')?.textContent).toBe(words);
+        expect(mail()!.querySelector('[data-signal-count]')?.textContent).toBe('3');
+        pressOn(mail());
+        expect(went).toEqual(['genie://dashboard?inbox=']);
+    });
+
+    it('CONTROL: with nothing true there is no strip at all', () => {
+        draw({});
+        expect($('[data-signal-strip]')).toBeNull();
+    });
+});

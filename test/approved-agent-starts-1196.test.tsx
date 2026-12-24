@@ -77,7 +77,7 @@ function machine() {
         });
         const ports = { deckItems: () => approvals.items(), approvals: { resolve: () => true }, tynnApprovals: approvals, deliverToAgent: async () => true } as unknown as DeckAnswerPorts;
         const press = (optionId: string, item = approvals.items()[0]!) => answerDeck({ kind: 'deck.answer', item: { id: item.id }, optionId, note: '' } as DeckAnswerAction, ports);
-        return { press, tick: () => approvals.tick(), items: () => approvals.items(), options: () => approvals.items().map((i) => (i.answer.kind === 'inline' ? i.answer.options.map((o) => o.label) : [])) };
+        return { press, onChange: (l: () => void) => approvals.onChange(l), tick: () => approvals.tick(), items: () => approvals.items(), options: () => approvals.items().map((i) => (i.answer.kind === 'inline' ? i.answer.options.map((o) => o.label) : [])) };
     };
     return Object.assign(s, { create, start, kept, run });
 }
@@ -135,6 +135,18 @@ describe('an Approve whose answer was lost still ends with its agent started', (
         expect(m.start).toHaveBeenCalledTimes(2);
         expect(m.agents.filter((a) => a.name === 'reviewer')).toHaveLength(1);
         expect(m.kept()).toEqual([]);
+    });
+
+    it('THE ITEM IS GONE WHEN TYNN HAS THE ANSWER, and is said to be, while its agent is still starting (Tynn #1255)', async () => {
+        const m = machine();
+        const g = m.run();
+        await g.tick();
+        const heard: number[] = [];
+        g.onChange(() => heard.push(g.items().length));
+        m.start.mockImplementationOnce(() => new Promise<StartAnswer>(() => {}));
+        void g.press('approve');
+        await vi.waitFor(() => expect(m.start).toHaveBeenCalledOnce());
+        expect(heard).toEqual([0]);
     });
 
     it('it is on disk before it is sent; and what cannot be written is not sent', async () => {

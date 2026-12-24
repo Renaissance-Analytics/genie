@@ -56,8 +56,8 @@ $Rows = @(
     'deps', 'electron-binary',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
@@ -77,7 +77,9 @@ $Rows = @(
 # gate would be as green as php.net is reachable. php-live-shots (Tynn #1066): PHP 8.4.27 on disk, Genie's own pass
 # installs php.net's newest 8.4 security patch by itself, the Toolchain's PHP panel photographed before and after.
 # php-card-shots: a fresh machine installs PHP from the card, then every other supported line from the panel.
-$OptInRows = @('php-live-shots', 'php-card-shots')
+# toolchain-patch (Tynn #1237): a new PHP patch takes the older one's place while its sites are asked ten times a second.
+# mail-html (Tynn #1247): Mailpit's own Windows build is downloaded, and a picture comes from the public internet.
+$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'mail-html')
 
 if ($List) { $Rows | ForEach-Object { Write-Output $_ }; exit 0 }
 
@@ -421,12 +423,18 @@ function Row-artboard { Need-Build; Need-TestMachine; Run 'artboard-cdp' { node 
 function Row-ui-lag { Need-Build; Need-TestMachine; Run 'ui-lag-cdp' { node scripts/ui-lag-cdp.mjs --budget } }
 function Row-plan-popover { Need-Build; Need-TestMachine; Run 'plan-popover-cdp' { node scripts/plan-popover-cdp.mjs } }
 function Row-dashboard-table { Need-Build; Need-TestMachine; Run 'dashboard-table-cdp' { node scripts/dashboard-table-cdp.mjs } }
+# Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go; one in use says why it stayed.
+function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-remove-cdp' { node scripts/toolchain-remove-cdp.mjs } }
+# Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
+function Row-toolchain-cli-found { Need-Build; Need-TestMachine; Run 'toolchain-cli-found-cdp' { node scripts/toolchain-cli-found-cdp.mjs } }
+function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs } }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door: the pinned Caddy fetched first (build\runtime), placed by the script (Tynn #1068).
 function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'dashboard-notices-cdp' { node scripts/dashboard-notices-cdp.mjs } }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }
+function Row-toolchain-patch { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'toolchain-patch-cdp' { node scripts/toolchain-patch-cdp.mjs } }
 function Row-php-card-shots { Need-Build; Need-TestMachine; Run 'php-card-shots-cdp' { node scripts/php-live-shots-cdp.mjs --card } }
 function Row-ftq-survives-restart { Need-Build; Need-TestMachine; Run 'ftq-survives-restart-cdp' { node scripts/ftq-survives-restart-cdp.mjs } }
 function Row-trust-step { Need-Build; Need-TestMachine; Run 'trust-step-cdp' { node scripts/trust-step-cdp.mjs } }
@@ -441,6 +449,20 @@ function Row-site-open-in-your-browser {
     foreach ($k in $own.Keys) { $before[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $own[$k], 'Process') }
     try { Run 'site-open-in-your-browser-cdp' { node scripts/site-open-in-your-browser-cdp.mjs } } finally { foreach ($k in $own.Keys) { [Environment]::SetEnvironmentVariable($k, $before[$k], 'Process') } }
 }
+# A MAIL WITH HTML OPENS AS IT LOOKS (Tynn #1247). No Docker on this machine: Mailpit's own Windows build of the version Genie
+# runs (test/mailpit-measure/mailpit-image.ts), held to the sha256 GitHub gives for it; the script says what that leaves unproven.
+function Row-mail-html {
+    Need-Build; Need-TestMachine
+    $dir = Join-Path $Setup 'mailpit'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $zip = Join-Path $dir 'mailpit.zip'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/axllent/mailpit/releases/download/v1.30.7/mailpit-windows-amd64.zip' -OutFile $zip -ErrorAction Stop
+    $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+    if ($hash -ne 'e4815d2c961a4ad024f4d942d0d286fd7b7da49c49fc7f01c565ff296bd3fdce') { throw "mailpit-windows-amd64.zip is not the one that was pinned (sha256 $hash)" }
+    Expand-Archive -Path $zip -DestinationPath $dir -Force -ErrorAction Stop
+    $env:MAIL_HTML_MAILPIT = Join-Path $dir 'mailpit.exe'
+    try { Run 'mail-html-cdp' { node scripts/mail-html-cdp.mjs } } finally { Remove-Item Env:MAIL_HTML_MAILPIT }
+}
 function Row-accounts-popover { Need-Build; Need-TestMachine; Run 'accounts-popover-cdp' { node scripts/accounts-popover-cdp.mjs } }
 function Row-claude-accounts { Need-Build; Need-TestMachine; Run 'claude-accounts-cdp' { node scripts/claude-accounts-cdp.mjs } }
 # Tynn #1190: more than one Codex account: add, switch there and back with an agent's conversation, Take Over, remove.
@@ -454,6 +476,8 @@ function Row-question-maximize { Need-Build; Need-TestMachine; Run 'question-max
 function Row-question-window-fills { Need-Build; Need-TestMachine; Run 'question-window-fills-cdp' { node scripts/question-window-fills-cdp.mjs } }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 function Row-question-note-images { Need-Build; Need-TestMachine; Run 'question-note-images-cdp' { node scripts/question-note-images-cdp.mjs } }
+# Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
+function Row-question-draft-kept { Need-Build; Need-TestMachine; Run 'question-draft-kept-cdp' { node scripts/question-draft-kept-cdp.mjs } }
 # Esc unsends a message still in the send buffer, files and all, in the real chat with a real key press (Tynn #1029).
 function Row-esc-unsend { Need-Build; Need-TestMachine; Run 'esc-unsend-cdp' { node scripts/esc-unsend-cdp.mjs } }
 function Row-usage-on-switch { Need-Build; Need-TestMachine; Run 'usage-on-switch-cdp' { node scripts/usage-on-switch-cdp.mjs } }
@@ -609,6 +633,8 @@ function Row-launcher-self-update {
         Remove-Item Env:GENIE_TRACK_BUILD, Env:GENIE_MANIFEST_PUBLIC_KEYS -ErrorAction SilentlyContinue
     }
     Invoke-LauncherUpdatesRow 'launcher-self-update' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'launcher-self-update'); LAUNCHER_ROW_KEY_DIR = $Setup; LAUNCHER_ROW_NEW_LAUNCHER = (Join-Path $Repo 'native\launcher\target-l6\release\genie.exe'); CDP_PORT = '9418'; LAUNCHER_ROW_DEADLINE_MS = '1500000' }
+    # Update all, one click, with 14 agents: the launcher first, and the new one does the rest (Tynn #1234).
+    Invoke-LauncherUpdatesRow 'launcher-first' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'launcher-first'); LAUNCHER_ROW_KEY_DIR = $Setup; LAUNCHER_ROW_NEW_LAUNCHER = (Join-Path $Repo 'native\launcher\target-l6\release\genie.exe'); CDP_PORT = '9418'; LAUNCHER_ROW_DEADLINE_MS = '1500000' }
 }
 # THE PACKAGES PER TRACK (Tynn #1058 L3): the client (electron-builder's unpacked app named genie-client, no host bundle),
 # the browser (browser.json, its own track, run on that client build: no second copy of the app), the host (P6-1's copy laid out at build time) and the launcher,
@@ -618,7 +644,8 @@ function Row-launcher-self-update {
 function Row-package-tracks {
     Need-Build; Need-Rust
     Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }
-    $build = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd') + '-1'
+    # A number no published build of the same day reaches (see row_package-tracks in linux.sh).
+    $build = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd') + '-900'
     $pub = (node scripts/ci/throwaway-manifest-key.mjs $Setup | Select-Object -Last 1).Trim()
     if ($LASTEXITCODE -ne 0 -or -not $pub) { throw 'the throwaway key could not be made' }
     Write-Output "--- track build $build; the launcher trusts the run's throwaway key $pub"
@@ -750,11 +777,15 @@ function Ceiling([string]$name) {
         { $_ -in 'spawn-host', 'app-stopped' } { return 120 }
         { $_ -in 'no-pty', 'smoke', 'layout', 'local-door-break', 'local-door', 'gapp-open', 'trust-step' } { return 360 }
         'accounts-popover' { return 540 }
-        { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'question-note-images', 'site-open-in-your-browser' } { return 480 }
+        { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
-        'dashboard-notices' { return 600 }
+        'toolchain-remove' { return 1500 }
+        'toolchain-cli-found' { return 900 }
+        'toolchain-offers' { return 720 }
+        { $_ -in 'dashboard-notices', 'mail-html' } { return 600 }
         'chat-long-lines' { return 480 }
         'php-live-shots' { return 1200 }
+        'toolchain-patch' { return 1800 }
         'php-card-shots' { return 3000 }
         'claude-accounts' { return 300 }
         'codex-accounts' { return 540 }

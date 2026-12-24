@@ -1,5 +1,6 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
+import { Acts, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import {
     CATEGORY_LABEL, CLEANUP_GROUPS, STORAGE_CATEGORIES, WORKTREE_STATE_LABEL, approvalFor, cleanupGroup, formatBytes, itemKind, originLabel, suggestedCleanup, uniqueItems,
     type StorageCategory, type StorageView,
@@ -27,12 +28,14 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
     const busy = progress !== null;
     const failures = view?.failures ?? [];
     // Never measured here yet: ask once, when the tab opens.
+    // One that may only look reads what was measured, and asks for nothing (Tynn #1265).
+    const looking = useOnlyLook() !== null;
     const asked = useRef(false);
     useEffect(() => {
-        if (asked.current || view?.report || view?.measuring) return;
+        if (looking || asked.current || view?.report || view?.measuring) return;
         asked.current = true;
         onAction({ kind: 'storage.measure', workspaceId });
-    }, [view, onAction, workspaceId]);
+    }, [view, onAction, workspaceId, looking]);
 
     const report = view?.report ?? null;
     // The one-click clean-up preselects only what is safe (core/workspace-storage.ts suggestedCleanup); the host checks again.
@@ -50,8 +53,9 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                 <h2 className="text-sm font-semibold">Storage</h2>
                 {view?.measuring ? <span className="text-xs text-[var(--fg-3)]">Measuring…</span> : null}
                 {report ? <span className="text-xs text-[var(--fg-3)]">{`Measured ${new Date(report.measuredAt).toLocaleString()}${report.truncated ? ' (some folders were too large to finish: at least these sizes)' : ''}`}</span> : null}
-                <Button size="xs" type="button" icon="refresh-cw" data-action="storage-measure" className={`${button} justify-start`} disabled={view?.measuring === true} onClick={() => onAction({ kind: 'storage.measure', workspaceId })}>Measure again</Button>
+                <Acts><Button size="xs" type="button" icon="refresh-cw" data-action="storage-measure" className={`${button} justify-start`} disabled={view?.measuring === true} onClick={() => onAction({ kind: 'storage.measure', workspaceId })}>Measure again</Button></Acts>
             </div>
+            <OnlyLookLine />
             {/* What the host is doing and what it did, kept in view above a list that can be hundreds of rows (Tynn #947). */}
             {view?.error || refusal || progress || view?.outcome || failures.length > 0 ? (
                 <div data-storage-status="" aria-live="polite" className="sticky top-0 z-10 flex flex-col gap-1.5 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
@@ -72,7 +76,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                     ) : null}
                 </div>
             ) : null}
-            {!report ? (view?.measuring || !view ? <p className="text-sm text-[var(--fg-3)]">Measuring this workspace…</p> : null) : (
+            {!report ? (looking && !view?.measuring ? <p data-storage-unmeasured="" className="text-sm text-[var(--fg-3)]">Not measured yet.</p> : view?.measuring || !view ? <p className="text-sm text-[var(--fg-3)]">Measuring this workspace…</p> : null) : (
                 <>
                     <div className="flex flex-wrap gap-2">
                         {STORAGE_CATEGORIES.map((c) => (
@@ -88,9 +92,9 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                         </div>
                     </div>
                     {suggested.length > 0 && !cleaning ? (
-                        <div><Button size="xs" type="button" icon="sparkles" data-action="storage-cleanup" disabled={busy} className={`${button} justify-start`} onClick={() => setCleaning(true)}>{`Clean up merged worktrees and old test results (${suggested.length}, ${formatBytes(suggestedBytes)})`}</Button></div>
+                        <div><Acts><Button size="xs" type="button" icon="sparkles" data-action="storage-cleanup" disabled={busy} className={`${button} justify-start`} onClick={() => setCleaning(true)}>{`Clean up merged worktrees and old test results (${suggested.length}, ${formatBytes(suggestedBytes)})`}</Button></Acts></div>
                     ) : null}
-                    {cleaning && suggested.length > 0 ? (
+                    {cleaning && !looking && suggested.length > 0 ? (
                         <div data-storage-confirm-cleanup="" role="alertdialog" aria-label="Clean up" className="flex flex-col gap-2 rounded-lg border border-[var(--border-1)] p-3 text-sm">
                             <p className="font-medium">{`Move ${suggested.length} ${suggested.length === 1 ? 'item' : 'items'} (${formatBytes(suggestedBytes)}) to .trash? Nothing is deleted until you empty the trash.`}</p>
                             {groups.map((g) => (
@@ -119,7 +123,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                                         <span data-storage-kind="" className="text-xs text-[var(--fg-2)]">{itemKind(i)}</span>
                                         <span className="font-mono text-xs text-[var(--fg-3)]">{`${formatBytes(i.bytes)}${i.truncated ? '+' : ''}`}</span>
                                         {i.state ? <span data-worktree-state={i.state} className="text-xs text-[var(--fg-2)]">{WORKTREE_STATE_LABEL[i.state]}{i.external ? ' · outside this workspace' : ''}</span> : null}
-                                        {i.reclaimable ? (
+                                        {i.reclaimable ? looking ? null : (
                                             <Button size="xs" type="button" icon="archive" data-action="storage-trash" disabled={busy} data-item={i.id} className={`${button} justify-start`} onClick={() => onAction({ kind: 'storage.trash', workspaceId, itemId: i.id })}>Move to .trash</Button>
                                         ) : i.refusal ? <span className="text-xs text-[var(--warning)]">{i.refusal}</span> : null}
                                     </div>
@@ -134,15 +138,15 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                             <div key={t.id} data-trash-entry={t.id} className="flex flex-wrap items-center gap-3 text-sm">
                                 <span className="min-w-0 truncate font-mono text-xs">{originLabel(t.origin)}</span>
                                 <span className="font-mono text-xs text-[var(--fg-3)]">{formatBytes(t.bytes)}</span>
-                                {t.origin.kind !== 'unknown' ? (
+                                {t.origin.kind !== 'unknown' && !looking ? (
                                     <Button size="xs" type="button" icon="rotate-ccw" data-action="storage-restore" disabled={busy} data-item={t.id} className={`${button} justify-start`} onClick={() => onAction({ kind: 'storage.restore', workspaceId, trashId: t.id })}>Restore</Button>
                                 ) : null}
                             </div>
                         ))}
-                        {report.trash.length > 0 && !confirming ? (
+                        {report.trash.length > 0 && !confirming && !looking ? (
                             <div><Button size="xs" type="button" icon="trash-2" data-action="storage-empty-trash" disabled={busy} className={`${button} justify-start`} onClick={() => setConfirming(true)}>Empty trash</Button></div>
                         ) : null}
-                        {confirming && report.trash.length > 0 ? (
+                        {confirming && !looking && report.trash.length > 0 ? (
                             <div data-storage-confirm-empty="" role="alertdialog" aria-label="Empty trash" className="flex flex-col gap-2 rounded-lg border border-[var(--danger)] p-3 text-sm">
                                 <p className="font-medium">{`Delete ${report.trash.length} ${report.trash.length === 1 ? 'item' : 'items'} (${formatBytes(report.totals.trash)}) from .trash for good? This cannot be undone.`}</p>
                                 <ul className="list-disc pl-5 font-mono text-xs">

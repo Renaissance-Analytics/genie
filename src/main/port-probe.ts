@@ -72,6 +72,18 @@ export async function siteAnswers(port: number, options: { behindCaddy: boolean;
     }
 }
 
+/**
+ * Whether the php-cgi on 127.0.0.1:<port> answers FastCGI (Tynn #1237): FCGI_GET_VALUES, a question about the server itself, so no
+ * script of the site runs. php-cgi serves one connection at a time: one that is busy answers once it is free.
+ */
+export function phpWorkerAnswers(port: number): Promise<boolean> {
+    const name = 'FCGI_MPXS_CONNS';
+    // version 1, type 9 (GET_VALUES), request 0, 17 bytes of content (a name of 15 with an empty value), 7 of padding.
+    const send = Uint8Array.from([1, 9, 0, 0, 0, name.length + 2, 7, 0, name.length, 0, ...[...name].map((c) => c.charCodeAt(0)), 0, 0, 0, 0, 0, 0, 0]);
+    // Type 10: GET_VALUES_RESULT.
+    return loopbackAnswers(port, { send, expect: (reply) => reply[0] === 1 && reply[1] === 10 });
+}
+
 /** Whether 127.0.0.1:<port> can be bound right now: bind exclusively, close at once. Any error = not free. */
 export function loopbackPortFree(port: number): Promise<boolean> {
     return new Promise((resolve) => {

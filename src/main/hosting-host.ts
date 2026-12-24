@@ -25,7 +25,7 @@ import type { SiteManager } from './site-manager.js';
  */
 
 /** The site manager as a window uses it. */
-export type SitesApi = Pick<SiteManager, 'list' | 'get' | 'spec' | 'phpCgiFor' | 'restart' | 'serviceEnvChanged' | 'onChange'>;
+export type SitesApi = Pick<SiteManager, 'list' | 'get' | 'spec' | 'phpCgiFor' | 'restart' | 'movePhp' | 'serviceEnvChanged' | 'onChange'>;
 /** The engine registry as a window uses it. */
 export type EnginesApi = Pick<ServiceRegistry, 'list' | 'envFor' | 'choices' | 'add' | 'setActive' | 'use' | 'detach' | 'releaseSlice' | 'createDatabaseRefusal' | 'createDatabase' | 'logs' | 'onChange' | 'onStarted'>;
 /** The workspaces' declared sites as a window uses them. */

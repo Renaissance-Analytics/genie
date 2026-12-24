@@ -37,7 +37,7 @@ export function ProviderStartRefusal({ reason, onChoose }: { reason: string | nu
     if (!reason) return null;
     const provider = onChoose ? providerOfProgramProblem(reason) : null;
     return (
-        <div data-start-refusal="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px] text-[var(--danger)]">
+        <div data-start-refusal="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px] text-[var(--danger)]">
             <span>{reason}</span>
             {provider !== null && onChoose ? <ProviderProgramChoice provider={provider} reason={reason} onChoose={() => onChoose(provider)} /> : null}
         </div>

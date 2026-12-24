@@ -65,7 +65,7 @@ describe('what a page may request (isAllowedBrowserRequest)', () => {
 
 describe('the welcome page in the tab model', () => {
     it('welcome: no tab in front, every tab kept; a tab can be brought back', () => {
-        const tab = (id: string) => ({ id, url: `https://${id}.gen/`, title: null, loading: false, canGoBack: false, canGoForward: false, error: null });
+        const tab = (id: string) => ({ id, machine: 'local', url: `https://${id}.gen/`, title: null, loading: false, canGoBack: false, canGoForward: false, error: null });
         const state: BrowserState = { tabs: [tab('shop'), tab('docs')], active: 'docs' };
         const welcome = browserReduce(state, { kind: 'welcome' });
         expect(welcome).toEqual({ tabs: state.tabs, active: null });
@@ -79,7 +79,7 @@ interface FakeView extends TabViewPort {
     readonly events: TabViewEvents;
 }
 
-function harness(options: { loopback?: boolean } = {}) {
+function harness(options: { elsewhere?: true } = {}) {
     const views: FakeView[] = [];
     const snapshots: BrowserSnapshot[] = [];
     const opened: string[] = [];
@@ -94,8 +94,8 @@ function harness(options: { loopback?: boolean } = {}) {
         },
         push: (s) => snapshots.push(s),
         openExternal: (url) => opened.push(url),
-        ...options,
     });
+    if (options.elsewhere) { browser.seeMachine({ key: 'relay:ws_studio', name: 'studio', hosts: [], notice: null }); browser.choose('relay:ws_studio'); }
     browser.setPageBounds({ x: 0, y: 80, width: 1200, height: 700 });
     return { browser, views, opened, last: () => browser.snapshot() };
 }
@@ -138,8 +138,8 @@ describe('the browser window’s brain', () => {
         expect(opened).toEqual([]);
     });
 
-    it('CONTROL (another workstation’s window): localhost is refused in words, and nothing opens anywhere', () => {
-        const { browser, views, opened } = harness({ loopback: false });
+    it('CONTROL (another workstation chosen): localhost is refused in words, and nothing opens anywhere', () => {
+        const { browser, views, opened } = harness({ elsewhere: true });
         const r = browser.open('localhost:5173');
         expect(r.ok).toBe(false);
         expect(views).toHaveLength(0);
@@ -188,10 +188,10 @@ describe('the window’s Electron wiring (source)', () => {
 });
 
 const presets = [{ id: 'fit', label: 'Fit' }];
-const tab = (id: string) => ({ id, url: `https://${id}.gen/`, title: null, loading: false, canGoBack: false, canGoForward: false, error: null });
+const tab = (id: string) => ({ id, machine: 'local', url: `https://${id}.gen/`, title: null, loading: false, canGoBack: false, canGoForward: false, error: null });
 const snap = (over: Partial<BrowserSnapshot> = {}): BrowserSnapshot => ({ notice: null, tabs: [], active: null, presetId: 'fit', presets, sites: ['shop.gen', 'docs.gen'], siteLabels: { 'shop.gen': 'Shop', 'docs.gen': 'Docs' }, ...over });
 const noop = () => {};
-const render = (s: BrowserSnapshot) => renderToStaticMarkup(<GenieBrowserChrome onSitesMenu={async () => null} snapshot={s} refusal={null} onNavigate={noop} onOpen={noop} onActivate={noop} onClose={noop} onNewTab={noop} onBack={noop} onForward={noop} onReload={noop} onPreset={noop} />);
+const render = (s: BrowserSnapshot) => renderToStaticMarkup(<GenieBrowserChrome onSitesMenu={async () => null} snapshot={s} refusal={null} onNavigate={noop} onOpen={noop} onActivate={noop} onClose={noop} onNewTab={noop} onBack={noop} onForward={noop} onReload={noop} onPreset={noop} onMachine={noop} />);
 
 describe('the chrome', () => {
     it('welcome: each site a button by its workspace’s name, and the rule in a few words', () => {

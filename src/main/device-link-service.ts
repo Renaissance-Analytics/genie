@@ -1,8 +1,11 @@
 import type { DeviceTokens } from './device-tokens.js';
+import type { VisitMail } from '../core/guest-mail.js';
+import { machineName, machineSites, type BrowserMachine } from '../core/browser-machines.js';
 import { relayWorkstationOf } from '../core/remote-window.js';
+import type { GuestMailVisitor } from './guest-mail-visitor.js';
 import type { PopKeypair, RelayMemberResult, RelayMemberTransport } from './relay-member.js';
 import type { PopJwk } from './relay-wire.js';
-import type { RemoteBrowsers, RemoteVia } from './remote-browsers.js';
+import type { RemoteBrowsers } from './remote-browsers.js';
 import type { mintConnectGrant } from './tynn-network.js';
 
 /**
@@ -34,7 +37,9 @@ export type DeviceLinkEvent =
     /** A relay connection's progress: Tynn gave the way in, the relay to the machine is next (Tynn #552). */
     | { readonly type: 'step'; readonly workstationId: string; readonly step: 'relay' }
     /** The browser's door to a relay channel's workstation moved, or learned that host's CA (Tynn #552). */
-    | { readonly type: 'via'; readonly channel: string; readonly port: number; readonly ca: string | null };
+    | { readonly type: 'via'; readonly channel: string; readonly workstationId: string; readonly port: number; readonly ca: string | null }
+    /** The workstation of a relay channel did not open a site, and why (Tynn #1261). */
+    | { readonly type: 'siteRefused'; readonly channel: string; readonly workstationId: string; readonly host: string; readonly reason: string };
 
 /** Tynn's answer to a connect grant (tynn-network.ts `mintConnectGrant`). */
 export type ConnectGrant = Awaited<ReturnType<typeof mintConnectGrant>>;
@@ -73,6 +78,10 @@ export interface DeviceLinkServiceOptions {
     readonly relay?: RelayMemberPorts;
     /** The browser's doors to those workstations' `.gen` sites (remote-browsers.ts). */
     readonly browsers?: RemoteBrowsers;
+    /** This Genie's own agent mail beside a window's calls, on a visited machine's connection (Tynn #1268; guest-mail-visitor.ts). */
+    readonly mail?: Pick<GuestMailVisitor, 'joined' | 'left' | 'heard' | 'state'>;
+    /** `machines()` may answer something else now (Tynn #1078). */
+    readonly onMachines?: () => void;
 }
 
 interface RelayChannel {
@@ -80,7 +89,10 @@ interface RelayChannel {
     readonly owner: string;
     readonly workstationId: string;
     readonly transport: RelayMemberTransport;
-    via: RemoteVia | null;
+    /** That machine's own name, once it let this connection in. */
+    machine: string | null;
+    /** Its sites, as the window on this channel said them (Tynn #1078). */
+    sites: Pick<BrowserMachine, 'hosts' | 'notice'> | null;
     closed: boolean;
 }
 
@@ -134,12 +146,21 @@ export class DeviceLinkService {
 
     constructor(options: DeviceLinkServiceOptions) {
         this.#options = options;
+        this.#hearRefusals(options.browsers);
         // The door learned a host's CA (or moved): each window browsing through it is told, so its browser trusts that CA.
         options.browsers?.onChange((workstationId) => {
             for (const r of this.#relays.values()) {
-                if (r.workstationId !== workstationId || r.via === null || r.closed) continue;
-                this.#options.send(r.owner, { type: 'via', channel: r.id, port: r.via.port(), ca: r.via.ca() });
+                const via = options.browsers?.via(workstationId);
+                if (!via || r.workstationId !== workstationId || r.closed) continue;
+                this.#options.send(r.owner, { type: 'via', channel: r.id, workstationId, ...via });
             }
+        });
+    }
+
+    #hearRefusals(browsers: RemoteBrowsers | undefined): void {
+        // Why a site did not open (Tynn #1261): said on each channel that browses that workstation.
+        browsers?.onRefused((workstationId, host, reason) => {
+            for (const r of this.#relays.values()) if (r.workstationId === workstationId && !r.closed) this.#options.send(r.owner, { type: 'siteRefused', channel: r.id, workstationId, host, reason });
         });
     }
 
@@ -171,15 +192,30 @@ export class DeviceLinkService {
         }
         const id = `relay_${++this.#nextRelay}`;
         this.#options.log(`relay open ${workstationId}: open (${id})`);
-        const channel: RelayChannel = { id, owner, workstationId, transport: opened.transport, via: null, closed: false };
+        const channel: RelayChannel = { id, owner, workstationId, transport: opened.transport, machine: null, sites: null, closed: false };
         this.#relays.set(id, channel);
-        opened.transport.onMessage((text) => { if (!channel.closed) this.#options.send(owner, { type: 'frame', channel: id, text }); });
+        opened.transport.onMessage((text) => {
+            if (this.#options.mail?.heard(id, text)) return;
+            const welcome = channel.machine === null ? frameOf(text) : null;
+            // The browser's sites go over a connection the host has let in (Tynn #1261).
+            if (welcome?.kind === 'welcome') {
+                channel.machine = machineName(welcome.host);
+                this.#options.browsers?.letIn(opened.transport);
+                this.#options.mail?.joined({ id, workstationId, send: (frame) => { if (!channel.closed) opened.transport.send(frame); } }, welcome);
+                this.#options.onMachines?.();
+            }
+            if (!channel.closed) this.#options.send(owner, { type: 'frame', channel: id, text });
+        });
         opened.transport.onClose(() => {
             if (channel.closed) return;
             channel.closed = true;
             this.#relays.delete(id);
+            this.#options.mail?.left(id);
+            this.#options.onMachines?.();
             this.#options.send(owner, { type: 'closed', channel: id, reason: opened.transport.closedBecause() });
         });
+        // A page of its sites still open in the browser loads again on this connection (Tynn #1261).
+        void this.#options.browsers?.joined(workstationId, opened.transport).catch((error: unknown) => this.#options.log(`relay ${workstationId}: no door for its browser: ${error instanceof Error ? error.message : String(error)}`));
         return { ok: true, channel: id };
     }
 
@@ -189,13 +225,46 @@ export class DeviceLinkService {
         return false;
     }
 
+    /** The workstations that let a window here in, each once, with its sites as the last window to say them said (Tynn #1078). */
+    machines(): BrowserMachine[] {
+        const by = new Map<string, BrowserMachine & { said: boolean }>();
+        for (const r of this.#relays.values()) {
+            if (r.closed || r.machine === null || (r.sites === null && by.get(r.workstationId)?.said)) continue;
+            by.set(r.workstationId, { key: `relay:${r.workstationId}`, name: r.machine, hosts: r.sites?.hosts ?? [], notice: r.sites?.notice ?? null, said: r.sites !== null });
+        }
+        return [...by.values()].map(({ said: _said, ...m }) => m);
+    }
+
+    /** The sites of a channel's workstation, for the browser's picker: the word of the window that owns the channel. */
+    browserSites(owner: string, id: string, hosts: unknown, notice: unknown): void {
+        const r = this.#relays.get(id);
+        if (!r || r.owner !== owner || r.closed) return;
+        r.sites = machineSites(hosts, notice);
+        this.#options.onMachines?.();
+    }
+
+    /** Agent mail with the machine a channel visits (Tynn #1268), for the window that owns the channel; null = none there. */
+    agentMail(owner: string, id: string, change?: unknown): Promise<VisitMail | null> {
+        const r = this.#relays.get(id);
+        if (!r || r.owner !== owner || r.closed || !this.#options.mail) return Promise.resolve(null);
+        return this.#options.mail.state(id, change);
+    }
+
+    /** The browser's door to a workstation that let a window here in (Tynn #1078); null = none is connected to it. */
+    async doorTo(workstationId: string): Promise<{ port: number; ca: string | null } | null> {
+        const r = [...this.#relays.values()].filter((c) => c.workstationId === workstationId && !c.closed && c.machine !== null).at(-1);
+        if (!r || !this.#options.browsers) return null;
+        const via = await this.#options.browsers.connect(workstationId, r.transport);
+        return { port: via.port(), ca: via.ca() };
+    }
+
     /** The browser's door to a relay channel's workstation: its port and that host's CA, as now (Tynn #552). */
     async browserVia(owner: string, id: string): Promise<{ ok: true; workstationId: string; port: number; ca: string | null } | { ok: false; reason: string }> {
         const r = this.#relays.get(id);
         if (!r || r.owner !== owner || r.closed) return { ok: false, reason: 'This window is not connected to its workstation right now. Reconnect, then open the browser again.' };
         if (!this.#options.browsers) return { ok: false, reason: 'this Genie opens no browser doors' };
-        r.via = await this.#options.browsers.connect(r.workstationId, r.transport);
-        return { ok: true, workstationId: r.workstationId, port: r.via.port(), ca: r.via.ca() };
+        const via = await this.#options.browsers.connect(r.workstationId, r.transport);
+        return { ok: true, workstationId: r.workstationId, port: via.port(), ca: via.ca() };
     }
 
     open(owner: string, url: string): Promise<DeviceLinkOpened> {
@@ -245,7 +314,17 @@ export class DeviceLinkService {
 
     send(owner: string, id: string, text: string): void {
         const relay = this.#relays.get(id);
-        if (relay) { if (relay.owner === owner && !relay.closed) relay.transport.send(text); return; }
+        if (relay) {
+            if (relay.owner !== owner || relay.closed) return;
+            // Agent mail is this host's to send, never a window's (Tynn #1268). Read only when a frame may be one.
+            const call = /"(?:guestmail|xstation)\./.test(text) ? frameOf(text) : null;
+            if (call?.kind === 'call' && typeof call.method === 'string' && /^(?:guestmail|xstation)\./.test(call.method)) {
+                this.#options.send(owner, { type: 'frame', channel: id, text: JSON.stringify({ kind: 'result', id: call.id, ok: false, reason: 'agent mail is sent by Genie, never by a window' }) });
+                return;
+            }
+            relay.transport.send(text);
+            return;
+        }
         const channel = this.#channels.get(id);
         if (!channel || channel.owner !== owner || channel.closed) return;
         if (channel.hello === 'sent') { channel.socket.send(text); return; }

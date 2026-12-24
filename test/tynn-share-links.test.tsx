@@ -102,6 +102,17 @@ describe('the Share dialog (its form; Fancy’s Modal portals, so it is not rend
         expect(html).toContain('data-action="mint-share-link"');
     });
 
+    it('the whole workstation with Control says it is full control of the computer; one workspace does not', () => {
+        expect(renderToStaticMarkup(<ShareWorkspaceForm {...base} workstation />)).toMatch(/data-share-full-control=""[^>]*>[^<]*full control of this computer/);
+        expect(renderToStaticMarkup(<ShareWorkspaceForm {...base} />)).not.toContain('full control');
+        const link = { id: 'inv_4', url: null, whole: true, workspaceIds: [], expiresAt: null, claimed: false } as const;
+        const row = (over: object) => renderToStaticMarkup(<ShareWorkspaceForm {...base} links={[{ ...link, capability: 'control', ...over }]} />);
+        expect(row({})).toContain('Full control · the whole workstation');
+        expect(row({ capability: 'readonly' })).toContain('Read-only · the whole workstation');
+        expect(row({ whole: false, workspaceIds: ['w'] })).toContain('Control · this workspace');
+        expect(row({ whole: false, workspaceIds: ['w'] })).not.toContain('Full control');
+    });
+
     it('a link just made: its URL, once, with Copy', () => {
         const html = renderToStaticMarkup(<ShareWorkspaceForm {...base} minted={{ id: 'inv_1', url: 'https://tynn.example.com/i/abc', capability: 'control', whole: false, workspaceIds: ['w_tynn'], expiresAt: null, claimed: false }} />);
         expect(html).toContain('https://tynn.example.com/i/abc');

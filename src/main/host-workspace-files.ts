@@ -9,13 +9,23 @@
  *    its work is planned, so every workspace's protocol is written again (only a changed file is);
  *  - SIGNING IN TO TYNN LATER: each workspace linked to a Tynn project has its config synced again, so one with no token
  *    yet gets it now (one that already carries a token is not minted again).
+ *  - GENIE'S MCP SERVES (Tynn #1230): the config names its endpoint, so when the server comes up after this began, every
+ *    workspace's config is written then. It used to stay failed until Genie was restarted.
+ *  - GENIE MAY WRITE AFTER ALL (Tynn #1231): a workspace nothing was written into, because it was not trusted or its trust
+ *    could not be read, is written the moment that ends (agent-files-trust.ts). It used to wait for the next start too.
  * A failure is said, by workspace, and never stops the others.
  */
+import type { FilesPart } from '../core/agent-files-health.js';
+
 export interface WorkspaceFilesSyncPorts {
     workspaces(): readonly { id: string; path: string }[];
     onWorkspacesChanged(listener: () => void): () => void;
     tynnSignedIn(): boolean;
     onTynnChanged(listener: () => void): () => void;
+    /** Genie's MCP server serves now, and did not when this began. */
+    onMcpServing(listener: () => void): () => void;
+    /** Genie may write now the parts it did not write into a workspace: trusted, or its trust read at last. */
+    onMayWrite(listener: (workspaceId: string, parts: readonly FilesPart[]) => void): () => void;
     tynnProject(workspaceId: string): string | null;
     syncAgentDocs(path: string): Promise<unknown>;
     syncConfig(path: string): Promise<readonly { ok: boolean; label: string; error?: string | null }[]>;
@@ -49,5 +59,13 @@ export function syncWorkspaceFiles(ports: WorkspaceFilesSyncPorts): () => void {
         if (!ports.tynnSignedIn()) return;
         for (const w of ports.workspaces()) if (ports.tynnProject(w.id) !== null) config(w);
     });
-    return () => { offRegistry(); offTynn(); };
+    const offMcp = ports.onMcpServing(() => { for (const w of ports.workspaces()) config(w); });
+    const offMay = ports.onMayWrite((id, parts) => {
+        for (const w of ports.workspaces()) {
+            if (w.id !== id) continue;
+            if (parts.includes('docs')) docs(w);
+            if (parts.includes('config')) config(w);
+        }
+    });
+    return () => { offRegistry(); offTynn(); offMcp(); offMay(); };
 }
