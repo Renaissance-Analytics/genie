@@ -97,7 +97,7 @@ try {
     check(size > RELAY_FRAME_TEXT, '0-CONTROL-what-the-host-tells-is-more-than-a-frame', `${Math.round(size / 1024)} KB`);
     const remote = await g.connect();
     await closeWhatsNew((e) => remote.evaluate(e));
-    check((await until(() => remote.evaluate(() => /atlas/.test(document.body.textContent)), 60_000)) === true, '0b-the-host-lets-them-in');
+    check((await until(() => remote.evaluate(() => /sample/.test(document.body.textContent)), 60_000)) === true, '0b-the-host-lets-them-in');
     const pane = async (ready, ms = 45_000) => await until(async () => { const p = await remote.evaluate(PANE); return ready(p) ? p : null; }, ms) ?? await remote.evaluate(PANE);
 
     // 1. THE THREAD.
