@@ -12,7 +12,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -90,8 +90,8 @@ const wrong: string[] = [];
 let n = 0;
 /** What the workspace's file holds: nothing, a `tynn`, a `genie` for another address, or the block Genie writes there itself. */
 type Entry = 'none' | 'tynn' | 'a program tynn' | 'genie' | 'Genie’s block';
-async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: Entry, want: readonly string[]): Promise<void> {
-    const dir = join(root, `row-${++n}`), ws = join(dir, 'ws'), home = join(dir, 'cli home');
+async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: Entry, want: readonly string[], homeOf = 0): Promise<void> {
+    const dir = join(root, `row-${++n}`), ws = join(dir, 'ws'), home = join(homeOf === 0 ? dir : join(root, `row-${homeOf}`), 'cli home');
     for (const folder of [join(ws, '.codex'), home]) mkdirSync(folder, { recursive: true });
     execFileSync('git', ['init', '-q'], { cwd: ws, stdio: 'ignore' });
     const file = entry === 'tynn' ? `[mcp_servers.tynn]\nurl = "${base}/ws/tynn"\nhttp_headers = { Authorization = "Bearer ${SHARED}" }\n`
@@ -124,17 +124,22 @@ async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: Entr
     const leaks = [...(text.includes(OWN) || scrollback.includes(OWN) ? ['the terminal’s text'] : []), ...(lines.includes(OWN) || lines.includes(TOKEN) ? ['a command line'] : []), ...holding(ws, OWN).map((f) => `the workspace: ${f}`), ...holding(home, OWN).map((f) => `the CLI’s folder: ${f}`), ...holding(home, TOKEN).map((f) => `the CLI’s folder, Genie’s token: ${f}`)];
     // The gauge: this start's own address is in a command line that was read, so a key in one would be seen.
     const sees = how !== 'key' || lines.includes(`${base}/own/tynn`);
+    // Codex shares one background server between the starts in a folder, and it has the variables of whichever start came first (its own
+    // README). A Take Over of Genie's must have its own: this agent's key, and nothing left running when it ends.
+    const shares = existsSync(join(home, 'app-server-daemon', 'daemon.pid')) ? homeOf === 0 : false;
     const names = new Set((seen ?? '').split(/[^A-Za-z_]+/)), given = ['GENIE_TYNN_KEY', 'GENIE_MCP_TOKEN'].filter((name) => names.has(name));
     const own = names.has('PROBE_SHOWN') && !names.has('PROBE_HIDDEN');
     const kept = entry === 'none' || readFileSync(join(ws, '.codex', 'config.toml'), 'utf8') === file;
-    say(`ROW ${label}\n    STARTS ${launch.command}\n    ANSWERED=${answered ? 'yes' : 'NO'} | asked ${used.join(', ') || 'none'} | the key is in ${leaks.join('; ') || 'nothing looked at'} | command lines read ${sees ? 'yes' : 'NO'} | the file ${kept ? 'as it was' : 'CHANGED'}\n    A COMMAND IT RAN was given ${given.join(', ') || 'none of Genie’s keys'} | the person’s own setting for variables ${own ? 'counts' : 'DOES NOT COUNT'}`);
+    say(`ROW ${label}\n    STARTS ${launch.command}\n    ANSWERED=${answered ? 'yes' : 'NO'} | asked ${used.join(', ') || 'none'} | the key is in ${leaks.join('; ') || 'nothing looked at'} | command lines read ${sees ? 'yes' : 'NO'} | the file ${kept ? 'as it was' : 'CHANGED'}\n    A COMMAND IT RAN was given ${given.join(', ') || 'none of Genie’s keys'} | the person’s own setting for variables ${own ? 'counts' : 'DOES NOT COUNT'} | started a shared server ${shares ? 'YES' : 'no'}`);
     if (!answered) say(`    SCREEN ${text.replace(/[^\x20-\x7e]+/g, ' ').slice(-1500)}`);
     // The gauge: a start that was told nothing shows that this looking finds what is there.
     const keeps = how !== 'nothing' ? given.length === 0 && leaks.length === 0 : given.includes('GENIE_MCP_TOKEN') && (process.platform === 'win32' || leaks.length > 0);
+    if (how !== 'nothing' && shares) wrong.push(`${label}: a shared server`);
     if (!answered || JSON.stringify(used) !== JSON.stringify(want) || !keeps || !own || !sees || !kept) wrong.push(label);
 }
 
 await row('CONTROL: Take Over as it was, beside an entry in the workspace', 'nothing', 'tynn', ['/ws/tynn[SHARED-KEY]']);
+await row('the agent’s own key, where a Codex of the person’s own already runs its shared server', 'key', 'none', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]'], 1);
 await row('the agent’s own key, no entry in its files', 'key', 'none', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]']);
 await row('the agent’s own key, beside an entry in the workspace', 'key', 'tynn', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]']);
 await row('the agent’s own key, beside an entry that is a program', 'key', 'a program tynn', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]']);
@@ -143,6 +148,7 @@ await row('no key, no entry', 'no key', 'none', ['/genie/mcp[GENIE-TOKEN]']);
 await row('CONTROL: Take Over as it was, beside a genie for another address', 'nothing', 'genie', ['/ws/genie[no-key]']);
 await row('beside a genie for another address: that one off, Genie’s asked', 'key', 'genie', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]']);
 await row('beside the block Genie writes there itself', 'key', 'Genie’s block', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]']);
+if (!existsSync(join(root, 'row-1', 'cli home', 'app-server-daemon', 'daemon.pid'))) { say('NOT MEASURED: no shared server ran, so nothing is shown about one'); wrong.push('the shared server'); }
 say(wrong.length === 0 ? 'ALL AS EXPECTED' : `NOT AS EXPECTED: ${wrong.join('; ')}`);
 say('MEASURED TO THE END');
 server.closeAllConnections(); server.close();

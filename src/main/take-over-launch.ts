@@ -80,7 +80,8 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
 export const CODEX_TYNN_KEY = 'GENIE_TYNN_KEY';
 /**
  * These variables are for Codex itself, as they are in its sessions (prism-acp): what it runs is not given them. Each is named on its
- * own, so the person's own list of variables stays as it is.
+ * own, so the person's own list of variables stays as it is. Any `-c` beyond a feature also gives this start a Codex server of its own (measured
+ * with 0.180.0), not the one Codex shares between starts, which has the variables of whichever came first.
  */
 export const codexKeepsTo = (...variables: readonly string[]): string[] =>
     variables.length === 0 ? [] : ['features.shell_snapshot=false', ...variables.map((name) => `shell_environment_policy.set.${name}=`)];
