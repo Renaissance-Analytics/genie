@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import type { SyncFlags, SyncFs } from './config-sync-targets.js';
 import type { AgentRecord } from '../core/identity.js';
+import type { WiderSettings } from '../core/shared-agent-settings.js';
 import { tynnAgentIdentities, type AgentCredentialPorts, type TynnAgentSettings } from './tynn-agent-identities.js';
 
 /** The scoped desktop account is a main-process API port; it never enters a provider's environment. */
@@ -22,7 +23,9 @@ export type TynnAgentToken =
         /** A stored key handed back without Tynn's word on it (signed out, or Tynn unreachable): checked once Tynn answers. */
         readonly unverified?: true;
         /** MOUNTED (Tynn #1016): this agent was bound to Tynn's shared agent of its name just now; these are the settings Tynn holds. */
-        readonly adopted?: TynnAgentSettings }
+        readonly adopted?: TynnAgentSettings;
+        /** ...and the ones that would let it do more here than it may: not applied (Tynn #1274). */
+        readonly kept?: WiderSettings }
     | { readonly status: 'failed'; readonly reason: string; readonly code?: 'offline' | 'inactive' | 'conflict' | 'pending' | 'storage' | 'refused' };
 export type TynnFailure = NonNullable<Extract<TynnAgentToken, { status: 'failed' }>['code']>;
 const TYNN_NOTES: Record<TynnFailure, string> = {

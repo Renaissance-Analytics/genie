@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PARTS_MAX_BYTES } from '../src/core/answer-parts.js';
 import { remoteOffer, type ProtocolOffer } from '../src/core/protocol-version.js';
+import { FRAME_TOO_LARGE } from '../src/core/remote-frame.js';
 import { E2E_REST_TEXT_MAX_BYTES } from '../src/main/relay-e2e.js';
 import type { RemoteOptions } from '../src/renderer/remote-bridge.js';
 import { genies, GUEST_OF_TYNN, OWNER, settle, type Genies } from './support/relay-genies.js';
@@ -9,7 +10,8 @@ import { genies, GUEST_OF_TYNN, OWNER, settle, type Genies } from './support/rel
  * WHAT A MAIL ACTION WAS ANSWERED REACHES ANOTHER MACHINE, HOWEVER LARGE (Tynn #1247). An action's reply over a frame came back
  * as "read the snapshot again" (Tynn #861). But a mail that was asked for is in that reply alone, never in the snapshot, so the
  * window had nothing. Between two Genies that read answers in parts (Tynn #1260) that reply now arrives whole. Any other action's
- * is as it was (deck-answer-ids-only-861.test.ts). Who may ask, what a guest is not told, and what an older Genie on either side gets are as they were.
+ * is as it was (deck-answer-ids-only-861.test.ts). Who may ask and what a guest is not told
+ * are as they were. Where it cannot be sent (an older Genie on one side, more than parts hold) the window is told in words (Tynn #1271).
  */
 const PIN = 'invented-pin-4821', DEVICE = 'invented-device';
 const LARGE = 'word '.repeat(200_000);
@@ -68,28 +70,28 @@ describe('a host and a window of this release', () => {
         expect(g.reads).toEqual(['features.act']);
     });
 
-    it('one that is too large even in parts is a revision, and the window reads the snapshot', async () => {
+    it('one that is too large even in parts is refused in words, never answered with nothing (Tynn #1271)', async () => {
         await host('x'.repeat(PARTS_MAX_BYTES));
-        expect((await ask(OWNER)).mail).toBeUndefined();
+        await expect(ask(OWNER)).rejects.toThrow(FRAME_TOO_LARGE);
         expect(inParts()).toBe(false);
-        expect(g.reads).toEqual(['features.act', 'features.snapshot']);
+        expect(g.reads).toEqual(['features.act']);
     });
 });
 
 describe('an older Genie on one side', () => {
-    it('an old host with a new window: the window reads the snapshot, as before', async () => {
+    it('a host that sends no parts: the window is told in words (Tynn #1271)', async () => {
         await host(LARGE, without(remoteOffer('host')));
-        expect((await ask(OWNER)).mail).toBeUndefined();
+        await expect(ask(OWNER)).rejects.toThrow(FRAME_TOO_LARGE);
         expect(inParts()).toBe(false);
-        expect(g.reads).toEqual(['features.act', 'features.snapshot']);
+        expect(g.reads).toEqual(['features.act']);
     });
 
-    it('a new host with an old window: it is told to read the snapshot, and is sent no parts it cannot read', async () => {
+    it('a new host with an old window: it is told in words, and is sent no parts it cannot read (Tynn #1271)', async () => {
         await host(LARGE);
-        expect((await ask(OWNER, { protocol: without(remoteOffer('client')) })).mail).toBeUndefined();
+        await expect(ask(OWNER, { protocol: without(remoteOffer('client')) })).rejects.toThrow(FRAME_TOO_LARGE);
         expect(inParts()).toBe(false);
-        expect(wire()).toContain('"revision"');
-        expect(g.reads).toEqual(['features.act', 'features.snapshot']);
+        expect(wire()).not.toContain('word word');
+        expect(g.reads).toEqual(['features.act']);
     });
 });
 

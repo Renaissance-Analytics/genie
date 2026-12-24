@@ -1,15 +1,19 @@
 import { isGenHost } from './browser-origins.js';
 
 /**
- * THE MACHINES THE GENIE BROWSER SHOWS SITES OF (Tynn #1078): this computer, and every Tynn workstation a window here is
- * connected to. genie-host says which are connected (device-link-service.ts `machines`); the browser's picker lists them.
+ * THE MACHINES THE GENIE BROWSER SHOWS SITES OF (Tynn #1078): this computer, and every other machine a window here is
+ * connected to, through Tynn or by its address and a PIN. genie-host says which are connected (device-link-service.ts `machines`); the browser's picker lists them.
  * Pure.
  */
 
-/** This computer's own key; another machine's is `relay:<workstation id>`. */
+/**
+ * This computer's own key. Another machine's is `relay:<workstation id>` through Tynn, or `direct:<16 hex digits>` by its
+ * address, which the key does not spell: a page's id and a log line carry it.
+ */
 export const THIS_COMPUTER = 'local';
+export const isOtherMachine = (key: unknown): key is string => typeof key === 'string' && /^(?:relay|direct):./.test(key);
 
-/** A connected workstation. */
+/** A connected machine. */
 export interface BrowserMachine {
     readonly key: string;
     /** As its own welcome says it, which is what the header shows. */
@@ -28,6 +32,8 @@ export interface BrowserMachineRow {
 }
 
 const NAME_MAX = 60;
+/** The most of a name the picker shows: its state stands after it, and is never what is cut. */
+const SHOWN_MAX = 28;
 const NOTICE_MAX = 400;
 const HOSTS_MAX = 500;
 
@@ -45,12 +51,15 @@ export function machineSites(hosts: unknown, notice: unknown): { readonly hosts:
     };
 }
 
+const shortName = (name: string): string => { const all = [...name]; return all.length <= SHOWN_MAX ? name : `${all.slice(0, SHOWN_MAX - 1).join('')}…`; };
+const numbered = (name: string, n: number): string => { const all = [...name], end = ` (${n})`; return `${all.length + end.length <= SHOWN_MAX ? name : `${all.slice(0, SHOWN_MAX - end.length - 1).join('')}…`}${end}`; };
+
 /** The picker's rows, this computer first. Two machines of one name are told apart by a number. */
 export function machineRows(others: Iterable<{ readonly key: string; readonly name: string; readonly connected: boolean }>): BrowserMachineRow[] {
     const rows: BrowserMachineRow[] = [{ key: THIS_COMPUTER, name: 'This computer', connected: true }];
     for (const { key, name, connected } of others) {
-        let shown = name;
-        for (let n = 2; rows.some((r) => r.name.toLowerCase() === shown.toLowerCase()); n += 1) shown = `${name} (${n})`;
+        let shown = shortName(name);
+        for (let n = 2; rows.some((r) => r.name.toLowerCase() === shown.toLowerCase()); n += 1) shown = numbered(name, n);
         rows.push({ key, name: shown, connected });
     }
     return rows;

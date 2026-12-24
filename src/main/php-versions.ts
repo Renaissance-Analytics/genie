@@ -103,6 +103,8 @@ export interface PhpVersionsPorts {
     readonly cpus?: number;
     /** The CA bundle the new version's php.ini names (genie#1334). Absent = none is named. */
     readonly ca?: PhpCaPort;
+    /** The version is gone: its cache files go too (main/php-cache.ts, Tynn #1245). Absent = it has none. */
+    readonly dropCache?: (version: string) => void;
     /**
      * Windows (Tynn #1066): this machine's VCRUNTIME140 version, or `null` unread. A line whose build needs a newer one
      * (8.6, vs18: 14.50) is offered after every line that runs here, so the card's Install is one that works.
@@ -229,14 +231,15 @@ export function refreshManagedIni(pin: string | undefined, ports: PhpCgiPorts): 
     if (!PHP_PIN.test(pin)) return;
     const found = pickPinned(managedPhp(ports), pin);
     if (!found) return;
-    ports.fs.writeText(join(found.dir, 'php.ini'), managedIniText(found.dir, ports.platform, ports, ports.ca?.current() ?? null));
     if (ports.platform === 'win32') ports.fs.mkdirp(phpCacheDir(found.dir));
+    ports.fs.writeText(join(found.dir, 'php.ini'), managedIniText(found.dir, ports.platform, ports, ports.ca?.current() ?? null));
 }
 
 /**
  * AT BOOT (genie#1334): every managed version's ini brought current — the one `current/php` points at included, which an
  * unpinned site, a queue worker and a terminal's `php` all read and which no site start rewrites. Written only where the
- * text differs, so a restart with nothing to change writes nothing. Returns the inis written.
+ * text differs, so a restart with nothing to change writes nothing. Returns the inis written. On Windows the cache folder
+ * an ini names is there first (Tynn #1245): a `php` in a terminal reads the ini too, and no site start makes it for one.
  */
 export function refreshAllManagedInis(ports: Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs' | 'ca'>): string[] {
     const bundle = ports.ca?.current() ?? null;
@@ -244,8 +247,9 @@ export function refreshAllManagedInis(ports: Pick<PhpVersionsPorts, 'platform' |
     for (const m of managedPhp(ports)) {
         const ini = join(m.dir, 'php.ini');
         const text = managedIniText(m.dir, ports.platform, ports, bundle);
-        if (ports.fs.readText?.(ini) === text) continue;
         try {
+            if (ports.platform === 'win32') ports.fs.mkdirp(phpCacheDir(m.dir));
+            if (ports.fs.readText?.(ini) === text) continue;
             ports.fs.writeText(ini, text);
             written.push(ini);
         } catch {
@@ -398,6 +402,7 @@ async function putInPlace(a: { version: string; file: string; dir: string; zip: 
         for (const p of [staging, zipPath, dir]) {
             try { if (ports.fs.exists(p)) ports.fs.removeTree(p); } catch { /* the reason below is what matters */ }
         }
+        ports.dropCache?.(version);
     };
     const fail = (reason: string): PhpInstallOutcome => { clean(); return { kind: 'not-installed', reason: `${reason}. Nothing was installed` }; };
     try {
@@ -418,13 +423,13 @@ async function putInPlace(a: { version: string; file: string; dir: string; zip: 
         ports.fs.removeTree(zipPath);
         ports.fs.rename(staging, dir);
         const ini = join(dir, 'php.ini');
+        // The opcache file cache's directory must exist before php-cgi starts (core/php-versions.ts phpIniContents).
+        ports.fs.mkdirp(phpCacheDir(dir));
         // The CA bundle BEFORE the ini, so the ini names a file that is already there (Genie 1
         // toolchain-version-install.ts; genie#1334). None = neither directive is written.
         say(`PHP ${version}: giving it this machine's trusted root certificates`);
         const bundle = ports.ca ? await ports.ca.ensure() : null;
         ports.fs.writeText(ini, managedIniText(dir, 'win32', ports, bundle));
-        // The opcache file cache's directory must exist before php-cgi starts (core/php-versions.ts phpIniContents).
-        ports.fs.mkdirp(phpCacheDir(dir));
 
         say(`PHP ${version}: checking that it runs`);
         let banner: ReturnType<typeof parsePhpBanner> = null;
@@ -532,7 +537,7 @@ async function buildPhpOnLinux(version: string, ports: PhpVersionsPorts): Promis
 }
 
 /** REMOVE a managed version — refused, naming them, while any site is pinned to it; refused for anything Genie did not install. */
-export function removePhpVersion(version: string, pins: readonly SitePin[], ports: Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs'>): PhpRemoveOutcome {
+export function removePhpVersion(version: string, pins: readonly SitePin[], ports: Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs' | 'dropCache'>): PhpRemoveOutcome {
     const managed = managedPhp(ports);
     const target = managed.find((m) => m.version === version);
     if (!target) return { kind: 'refused', reason: `PHP ${version} is not a version Genie manages here; Genie removes only what it installed` };
@@ -544,6 +549,7 @@ export function removePhpVersion(version: string, pins: readonly SitePin[], port
         return { kind: 'refused', reason: `PHP ${version} could not be removed: ${error instanceof Error ? error.message : String(error)}` };
     }
     if (ports.fs.exists(join(target.dir, phpCgiName(ports.platform)))) return { kind: 'refused', reason: `PHP ${version} is still there after the delete (a running php-cgi holds it); stop what uses it and try again` };
+    ports.dropCache?.(version);
     return { kind: 'removed', version };
 }
 

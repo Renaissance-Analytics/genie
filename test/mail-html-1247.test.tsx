@@ -68,6 +68,15 @@ describe('1. what is drawn', () => {
         expect(joined.page.querySelector('#out')).toBeNull();
     });
 
+    it('old comment marks in a style sheet go, whichever way they are nested, and its first rule stays', () => {
+        for (const css of ['<!-- .code { color: red } -->', '<!<!---- .code { color: red } -->', '<!-- .code { color: red } --!>']) {
+            const sheet = drawn(`<style>${css}</style><p class="code">x</p>`).doc.split('<style>').at(-1)!.split('</style>')[0]!;
+            expect(sheet).toContain('.code { color: red }');
+            expect(sheet).not.toContain('<');
+        }
+        expect(drawn('<style><!-- .code { color: red } --></style>').doc).toContain('<style> .code { color: red } </style>');
+    });
+
     it('a style sheet loads nothing: no import, no address; a picture that is in it stays', () => {
         const { doc } = drawn(`<style>@import url("https://css.example.test/x.css"); @IMPORT 'https://css.example.test/y.css'; b { background: URL( "${REMOTE}" ) } i { background: url(${PIC}) }</style><p style="background:url('${REMOTE}');color:red">x</p>`);
         expect(doc).not.toContain('example.test');
