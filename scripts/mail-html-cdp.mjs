@@ -99,7 +99,7 @@ const HOSTILE = `<html><head><title>Receipt</title>
 <style>@import url("${HERE}/import.css"); .card{background:#fff url(${HERE}/css.png);border-radius:12px;padding:24px;max-width:520px;margin:0 auto;border:1px solid #ddd} .code{font-size:32px;letter-spacing:6px;color:#0a7;font-weight:bold}</style></head>
 <body bgcolor="#f3f4f6" onload="new Image().src='${HERE}/onload'" background="${HERE}/body.png" style="margin:0">
 <a href="${LINK}" style="display:block;height:48px;line-height:48px;text-align:center;background:#0a7;color:#fff;text-decoration:none;font-size:16px">Confirm your address</a>
-<div style="padding:20px"><div class="card"><img src="cid:logo@shop" width="64" height="64" alt="The shop"><h1 style="font-size:20px">Thank you for your order</h1>
+<svg><script>new Image().src='${HERE}/svgscript'</script></svg><div style="padding:20px"><div class="card"><img src="cid:logo@shop" width="64" height="64" alt="The shop"><h1 style="font-size:20px">Thank you for your order</h1>
 <p>Your code is</p><p class="code">4821</p>
 <p><img src="${PUBLIC}" alt="From the internet" width="96" height="96"> <img src="https://127.0.0.1:${COUNTER}/private.png" alt="From this machine" width="96" height="96"></p>
 <img src="${HERE}/pixel.png" width="1" height="1" onerror="new Image().src='${HERE}/onerror'"><img src="nothing" onerror="new Image().src='${HERE}/onerror2'">
@@ -165,6 +165,7 @@ try {
             id: open.getAttribute('data-mail-open'), words: open.textContent.replace(/\s+/g, ' ').trim(), sandbox: frame?.getAttribute('sandbox') ?? null,
             box: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null,
             pictures: doc ? [...doc.querySelectorAll('img')].map((i) => [i.alt, Boolean(i.getAttribute('src'))]) : null,
+            drawn: doc?.body.textContent.replace(/\s+/g, ' ').trim() ?? null,
             bar: bar?.getAttribute('data-mail-pictures') ?? null, barWords: bar?.textContent ?? null,
         };
     });
@@ -188,6 +189,7 @@ try {
     await sleep(3000); await shot('1-as-it-looks');
     check('1', opened.sandbox === 'allow-popups' && opened.box?.height >= 256, 'it is drawn in a frame that runs no script', { sandbox: opened.sandbox, box: opened.box });
     check('2', JSON.stringify(opened.pictures?.slice(0, 3)) === JSON.stringify([['The shop', true], ['From the internet', false], ['From this machine', false]]) && opened.bar === 'off', 'the picture in the mail is drawn, the remote ones are off, and that is said', { pictures: opened.pictures, bar: opened.barWords });
+    check('2b', /Confirm your address/.test(opened.drawn) && /Thank you for your order.*Your code is.*4821/.test(opened.drawn) && !/Image|SCRIPT RAN/.test(opened.drawn), 'all its words are drawn, those after a script in an SVG too, and no script is among them', opened.drawn);
     check('3', reached.length === 1, 'nothing the mail names was reached by opening it', reached.slice(1));
     check('4', (await page.evaluate('document.title')) === title && (await went()).length === 0, 'its script did not run in this page, and nothing went to the browser by itself', { went: await went() });
 
