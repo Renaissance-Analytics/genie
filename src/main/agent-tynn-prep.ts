@@ -1,9 +1,11 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
+import { agentConfigsOf } from '../core/agent-config.js';
 import type { AgentRecord } from '../core/identity.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
+import type { SyncBinding } from './agent-sync-queue.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
@@ -190,14 +192,27 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     /** Is an agent running without what Tynn answering would give it: no key for want of Tynn, or a key nobody has checked? */
     const waiting = (): boolean => unverified.size > 0 || [...without.values()].includes('offline');
 
-    /** A later setting change of this agent, sent to its Tynn agent (Tynn #1001). Nothing for an agent with no Tynn-linked workspace. */
-    const push = async (agent: AgentRecord): Promise<'sent' | 'unbound' | 'failed' | 'unlinked'> => {
+    /** Agents being prepared: one that mounts a shared agent has its key a moment before it has that agent's settings. */
+    const preparing = new Map<string, number>();
+    const prepareOne = async (agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
+        preparing.set(agent.id, (preparing.get(agent.id) ?? 0) + 1);
+        try { return await prepare(agent, signal); }
+        finally { const left = preparing.get(agent.id)! - 1; if (left > 0) preparing.set(agent.id, left); else preparing.delete(agent.id); }
+    };
+    const linkedText = async (agent: AgentRecord): Promise<string | null> => {
         const workspace = options.workspaces()?.find((w) => w.id === agent.workspaceId);
-        if (agent.workspaceId === OS_WORKSPACE || !workspace || workspace.asleep) return 'unlinked';
-        let text: string | null;
-        try { text = await projectText(workspace.path); } catch { return 'failed'; }
-        if (tynnProjectIdOf(text) === null) return 'unlinked';
-        return tokens.push({ workspacePath: workspace.path, agent, tynn: options.tynn() ?? null, fs: { read: async () => text, write: async () => { throw new Error('Private agent credentials never enter a workspace'); } } });
+        return agent.workspaceId === OS_WORKSPACE || !workspace || workspace.asleep ? null : projectText(workspace.path);
+    };
+    /** What this agent's settings are sent to (Tynn #1005): its Tynn agent in the project its workspace is linked to, for each person. null = not now. */
+    const bindings = async (agent: AgentRecord): Promise<readonly SyncBinding[] | null> => {
+        if (preparing.has(agent.id)) return null;
+        const projectId = tynnProjectIdOf(await linkedText(agent));
+        return projectId === null ? [] : (await tokens.bindings(agent.id)).filter((b) => b.projectId === projectId);
+    };
+    /** What the agent is for, as its workspace's project.json says it. */
+    const purposeOf = async (agent: AgentRecord): Promise<string | null> => {
+        const text = await linkedText(agent);
+        return text === null ? null : agentConfigsOf(JSON.parse(text))[agent.name]?.purpose ?? null;
     };
 
     /**
@@ -221,5 +236,5 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
     const keyState = (agentId: string): TynnKeyState | null => keys.get(agentId) ?? null;
 
-    return { prepare, note, recovery, waiting, push, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
+    return { prepare: prepareOne, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
 }

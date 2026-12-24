@@ -1,6 +1,7 @@
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
+import type { SyncBinding } from './agent-sync-queue.js';
 import { agentTynnPrep, type AgentTynnPrepOptions } from './agent-tynn-prep.js';
 import type { AgentSecrets } from './tynn-agent-identities.js';
 
@@ -36,8 +37,10 @@ export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSig
     waiting(): boolean;
     /** The keys the keychain lost: their ids on record, and forgetting them so each agent's next start mints one (P7.3). */
     readonly lostKeys: { ids(): Promise<string[]>; forget(): Promise<number> };
-    /** A later setting change of this agent, sent to its Tynn agent (Tynn #1001). */
-    push(agent: AgentRecord): Promise<'sent' | 'unbound' | 'failed' | 'unlinked'>;
+    /** The Tynn agents its settings are sent to, one for each person; null = not now (Tynn #1005). */
+    bindings(agent: AgentRecord): Promise<readonly SyncBinding[] | null>;
+    /** What it is for, as its workspace says it. */
+    purposeOf(agent: AgentRecord): Promise<string | null>;
     /** What is the matter with this agent's Tynn key here; null = nothing known to be (Tynn #1289). */
     keyState(agentId: string): TynnKeyState | null;
     /** The person's click on its page: one new key for them on this machine. `revokeUnused`: the button that says it revokes the unused one first. */
@@ -62,5 +65,5 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         options.onPrepared?.();
         return { servers, note: prep.note(agent.id) };
     };
-    return Object.assign(read, { recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push, keyState: prep.keyState, renew: prep.renew });
+    return Object.assign(read, { recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
 }

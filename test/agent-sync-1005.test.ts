@@ -31,9 +31,11 @@ function genie(t: ReturnType<typeof agentTynn>, roster: AgentRecord[], d = disk(
     const log: string[] = [];
     let ids = 0;
     const bound = { on: true, person: 'user-7' };
+    const asleep = new Set<string>();
     const make = () => agentSyncQueue({
         file: d.file,
-        agents: () => roster,
+        agents: () => roster.filter((a) => !asleep.has(a.id)),
+        registered: (id) => roster.some((a) => a.id === id),
         bindings: async (a) => (bound.on ? [{ userId: bound.person, projectId: t.project, remoteId: `remote-${a.name}` }] : []),
         purposeOf: async (a) => purposes[a.name] ?? null,
         tynn: () => t.tynn as never,
@@ -43,7 +45,7 @@ function genie(t: ReturnType<typeof agentTynn>, roster: AgentRecord[], d = disk(
         log: (line) => log.push(line),
     });
     const g = {
-        roster, disk: d, timers, applied, log, bound, sync: make(),
+        roster, disk: d, timers, applied, log, bound, asleep, sync: make(),
         set(name: string, over: Partial<AgentRecord>) { const i = roster.findIndex((a) => a.name === name); roster[i] = { ...roster[i]!, ...over }; return g.sync.look('write'); },
         async restart() { g.sync = make(); timers.length = 0; await g.sync.look('start'); },
         async signIn() { t.state.signedIn = true; await g.sync.look('signed-in'); },
@@ -598,6 +600,17 @@ describe('when it does not go', () => {
         await g.sync.look('start'); await g.set('atlas', { model: 'opus' });
         expect(g.view()).toBeNull();
         expect(t.calls).toHaveLength(0);
+    });
+
+    it('an agent asleep in a hibernated workspace keeps its waiting change, and it goes when the workspace is open again', async () => {
+        const { t, g, remote } = await start();
+        t.state.signedIn = false; await g.set('atlas', { model: 'opus' });
+        g.asleep.add(g.roster[0]!.id);
+        await g.sync.look('write'); await g.restart();
+        g.asleep.clear();
+        await g.signIn();
+        expect(remote.config?.model).toBe('opus');
+        expect(t.revisionsOf(remote.id)).toBe(1);
     });
 
     it('an agent taken off this machine is forgotten here', async () => {

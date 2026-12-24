@@ -1,5 +1,6 @@
 import type { OlderReply } from '../core/older-chat.js';
 import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
+import type { SyncAnswer } from '../core/agent-sync-state.js';
 import type { LocalFramePort } from '../core/local-frame.js';
 import { bindTerminalViews, watchTerminal } from './local-terminal-client.js';
 import type { GenieBridge, LocalOwnerBridge } from './bridge.js';
@@ -398,6 +399,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             setPermissions: (id, permissions) => requestAgent((agents) => agents.setPermissions(id, permissions)),
             setModel: (id, model) => requestAgent((agents) => agents.setModel(id, model)),
             renewTynnKey: (id, revokeUnused) => requestAgent<RenewTynnKeyAnswer>((agents) => agents.renewTynnKey?.(id, revokeUnused) ?? Promise.resolve({ ok: false as const, reason: 'this host makes no Tynn keys' })),
+            settleTynnSync: (id, choice, key, seen) => requestAgent<SyncAnswer>((agents) => agents.settleTynnSync?.(id, choice, key, seen) ?? Promise.resolve({ ok: false as const, reason: 'this host sends no agent settings to Tynn' })),
             models: (id, refresh) => requestAgent((agents) => agents.models!(id, refresh)),
             diagnose: (id) => requestAgent((agents) => agents.diagnose(id)),
             toolOutput: (id, toolCallId) => requestAgent((agents) => agents.toolOutput(id, toolCallId)),

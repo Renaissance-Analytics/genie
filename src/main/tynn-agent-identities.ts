@@ -31,7 +31,7 @@ export interface AgentCredentialPorts {
 }
 /** The settings Tynn holds for an agent, as Genie keeps them: what a mounting machine applies (Tynn #1016). */
 export type TynnAgentSettings = SharedAgentSettings;
-/** An agent's settings as Tynn's config holds them (Tynn AgentConfig: a closed set of keys). Sent on register and on change. */
+/** An agent's settings as Tynn's config holds them (Tynn AgentConfig: a closed set of keys). Sent on register; a later change goes through agent-sync-queue.ts. */
 export function tynnConfigOf(agent: AgentRecord): Record<string, unknown> {
     return {
         provider: agent.provider, ...(agent.model ? { model: agent.model } : {}),
@@ -98,8 +98,6 @@ export function remoteAgentsOf(answer: unknown, projectId: string): RemoteAgent[
     const agents = list.agents.map(remoteAgent);
     return agents.some((a) => a === null) ? null : agents as RemoteAgent[];
 }
-/** Tynn's name of each setting this machine can keep its own of (`AgentRecord.sharedKept`). */
-const TYNN_KEY = { autoApprove: 'auto_approve', permissions: 'permissions', accessScope: 'access_scope' } as const;
 
 /** Main-process vault and identity provisioner. No project file supplies or receives an agent credential. */
 export function tynnAgentIdentities(ports: AgentCredentialPorts) {
@@ -317,38 +315,16 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
     }
 
     /**
-     * A LATER SETTING CHANGE, SENT (Tynn #1001): this agent's settings to the Tynn agent this vault binds it to (the one it
-     * registered, or the shared one it mounted). Only when signed in as the binding's person and the binding is ready;
-     * `unbound` = nothing to send to (its first start registers it with its settings). A setting this machine keeps its own
-     * of (Tynn #1274) is sent as Tynn holds it now: Tynn takes the settings as a whole, and that one is not this machine's to change.
+     * THE TYNN AGENTS THIS MACHINE'S VAULT BINDS AN AGENT TO, one for each person who has a key for it here (Tynn #1005): what its
+     * settings are sent to. Not one whose key was asked for and never came: who it is for is not settled yet.
      */
-    async function push(input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null }): Promise<'sent' | 'unbound' | 'failed'> {
-        const tynn = input.tynn;
-        const userId = tynn?.status().signedIn ? tynn.userId?.() : null;
-        if (!tynn || !userId) return 'failed';
-        let known: Stored | undefined;
-        try { known = (await load())[JSON.stringify([userId, input.projectId, input.agent.id])]; } catch { return 'failed'; }
-        if (!known || !object(known) || known.state !== 'ready' || typeof known.remoteAgentId !== 'string' || known.genieId !== input.agent.id) return 'unbound';
-        const path = `/api/v1/projects/${encodeURIComponent(input.projectId)}/agents`;
-        try {
-            const config = tynnConfigOf(input.agent);
-            if (input.agent.sharedKept?.length) {
-                const list = await tynn.request(path, { method: 'GET' });
-                const remote = list.ok ? remoteAgentsOf(await list.json(), input.projectId)?.find((a) => a.id === known.remoteAgentId) : undefined;
-                if (!remote) return 'failed';
-                const held = object(remote.config) ?? {};
-                for (const name of input.agent.sharedKept) {
-                    const key = TYNN_KEY[name];
-                    if (held[key] === undefined || held[key] === null) delete config[key]; else config[key] = held[key];
-                }
-            }
-            const response = await tynn.request(`${path}/${encodeURIComponent(known.remoteAgentId)}`, { method: 'PATCH', body: { config } });
-            return response.ok ? 'sent' : 'failed';
-        } catch { return 'failed'; }
+    async function bindings(genieId: string): Promise<{ userId: string; projectId: string; remoteId: string }[]> {
+        return Object.values(await load()).filter((r) => object(r) && r.genieId === genieId && r.state === 'ready' && typeof r.remoteAgentId === 'string')
+            .map((r) => ({ userId: r.userId, projectId: r.projectId, remoteId: r.remoteAgentId }));
     }
 
     return {
-        push,
+        bindings,
         /** The keys an older Genie sealed with safeStorage, for the one-time move (keychain-migration.ts). Only a window can open them. */
         async legacyKeys(cipher: { decrypt(bytes: Buffer): string }): Promise<MigrationSource[]> {
             const records = await load();

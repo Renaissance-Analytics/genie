@@ -1,9 +1,12 @@
 import { realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { agentConfigWrite } from '../core/agent-config.js';
 import { CARRY_OVER_BYTES, CARRY_OVER_ROWS } from '../core/carry-over.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
+import { nodeAgentConfigFs } from './agent-config-host.js';
+import type { SyncAnswer } from '../core/agent-sync-state.js';
 import { sessionHostPort, type AgentOpsHostEngine } from './agent-ops-host-port.js';
-import { deleteAgent, diagnose, listModels, previewDelete, renewTynnKey, repairClaudeConfigFor, restartAgent, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
+import { deleteAgent, diagnose, listModels, previewDelete, renewTynnKey, repairClaudeConfigFor, restartAgent, settleTynnSync, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
 import type { AgentEngine } from './agent-engine.js';
 import type { Finished } from './attention-store.js';
 import type { HostApiDeps } from './host-api.js';
@@ -37,6 +40,10 @@ export interface AgentOpsWiring {
     readonly applyOnStart?: AgentOpsPorts['applyOnStart'];
     /** A new Tynn key for this agent, for this machine's person (Tynn #1289). Absent = none is made here. */
     readonly renewTynnKey?: AgentOpsPorts['renewTynnKey'];
+    /** Whose value of a setting it is, this machine's or Tynn's (Tynn #1005). */
+    readonly tynnSync?: AgentOpsPorts['tynnSync'];
+    /** One writer of a workspace's agent config (workspace-config.ts configWriter). */
+    readonly withConfig?: <T>(path: string, run: () => Promise<T>) => Promise<T>;
     readonly repairClaudeConfig?: AgentOpsPorts['repairClaudeConfig'];
     readonly chatNotice?: AgentOpsPorts['chatNotice'];
     /** The host's lifecycle log: a changed setting is one line of it (Tynn #1053). Absent = nothing is logged. */
@@ -99,6 +106,24 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         ...(wiring.repairClaudeConfig ? { repairClaudeConfig: wiring.repairClaudeConfig } : {}),
         ...(wiring.log ? { log: wiring.log } : {}),
         ...(wiring.renewTynnKey ? { renewTynnKey: wiring.renewTynnKey } : {}),
+        ...(wiring.tynnSync ? { tynnSync: wiring.tynnSync } : {}),
+        setPurpose: async (record, purpose) => {
+            const workspace = workspaceOf(record);
+            if (!workspace) return { ok: false, reason: 'This agent’s workspace is not open here.' };
+            const fs = nodeAgentConfigFs(), path = join(workspace, 'project.json');
+            const write = async (): Promise<SyncAnswer> => {
+                const text = await fs.readText(path);
+                // The entry as it stands, also one that says no purpose yet: its provider and model stay.
+                const now = text === null ? undefined : (JSON.parse(text) as { agents?: Record<string, object> } | null)?.agents?.[record.name];
+                const next = agentConfigWrite(text, { [record.name]: { ...now, purpose } });
+                if (!next.ok) return next;
+                if (next.backup) await fs.writeTextAtomic(join(workspace, next.backup.name), next.backup.text);
+                if (next.changed) await fs.writeTextAtomic(path, next.text);
+                return { ok: true };
+            };
+            try { return await (wiring.withConfig ? wiring.withConfig(workspace, write) : write()); }
+            catch { return { ok: false, reason: 'project.json could not be changed.' }; }
+        },
         startRefusal: wiring.startRefusal,
     };
 }
@@ -125,6 +150,7 @@ export function agentOpsApi(ops: AgentOpsPorts, touch: () => void, engine: () =>
         setPermissions: (id, permissions) => setPermissions(ops, id, permissions).finally(touch),
         setModel: (id, model) => setModel(ops, id, model).finally(touch),
         renewTynnKey: (id, revokeUnused) => renewTynnKey(ops, id, revokeUnused).finally(touch),
+        settleTynnSync: (id, choice, key, seen) => settleTynnSync(ops, id, choice, key, seen).finally(touch),
         models: (id, refresh) => listModels(ops, id, refresh),
         diagnose: (id) => diagnose(ops, id),
         // A tool row's whole output, read by the agent host from its own store (Tynn story #386).

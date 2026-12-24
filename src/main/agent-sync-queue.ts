@@ -1,30 +1,358 @@
-import type { AgentSyncView, SyncAnswer, SyncChoice, SyncedHere, SyncKey } from '../core/agent-sync-state.js';
+import type { AgentSyncState, AgentSyncView, SyncAnswer, SyncChoice, SyncedHere, SyncKey, SyncRefused } from '../core/agent-sync-state.js';
+import {
+    KNOWN_KEYS, changeBody, chosen, heldValues, keptOf, keysNamed, labelOf, linesOf, narrowed, observed, pendingKeys, privateKind, reconciled, sameValue, toPutHere, valuesOf,
+    type Standing, type Values,
+} from '../core/agent-sync.js';
 import type { AgentRecord } from '../core/identity.js';
+import { remoteAgentsOf } from './tynn-agent-identities.js';
 import type { TynnSessionPort } from './tynn-agent-token.js';
 
-export interface SyncFile { read(): Promise<string | null>; write(text: string): Promise<void>; setAside(): Promise<void> }
+/**
+ * AN AGENT'S SETTINGS FOLLOW IT TO TYNN (Tynn #1005; the owner, 2026-11-21: "agents created and updated in genie need to
+ * auto sync with tynn"). Whatever door changed an agent, the registry is written, and this looks at the agents after each
+ * write. What differs from what was agreed with Tynn is a change, so one made while signed out, or a moment before Genie
+ * ended, is still one at the next start. The list is on disk, and is written before anything is sent.
+ *
+ * - ONCE. A change is numbered by the revision it started from and named by an id. Until its answer arrives it is repeated
+ *   as it was, and Tynn counts it once.
+ * - NOBODY ELSE'S IS UNDONE. Only changed settings go. One that somebody else changed too stays as Tynn has it, and the
+ *   person chooses on the agent's page (core/agent-sync.ts `reconciled`).
+ * - A TYNN FROM BEFORE REVISIONS says no `revision` with its agents. That is read anew each time: it gets the seven settings
+ *   it knows, unnumbered, and the others stay on the list until it says one.
+ * - NOT ALL AT ONCE. One request at a time, a few changes in a go, and the first request with no answer ends the go.
+ */
+export interface SyncFile {
+    /** null = there is none yet. Anything else that keeps it from being read throws. */
+    read(): Promise<string | null>;
+    write(text: string): Promise<void>;
+    setAside(): Promise<void>;
+}
 export interface SyncBinding { readonly userId: string; readonly projectId: string; readonly remoteId: string }
+/** `write`: the registry changed. `bound`: an agent was prepared, and may have its Tynn agent now. */
 export type SyncReason = 'start' | 'signed-in' | 'bound' | 'write' | 'retry';
 export interface AgentSyncPorts {
     readonly file: SyncFile;
+    /** The agents of the open workspaces. */
     agents(): readonly AgentRecord[];
-    bindings(agent: AgentRecord): Promise<readonly SyncBinding[]>;
+    /** Has this machine that agent at all, asleep in a hibernated workspace too? null: it cannot tell. */
+    registered(agentId: string): boolean | null;
+    /** The Tynn agents this machine's vault binds an agent to, one for each person. None: it was never started, or its workspace is not linked. null: not now. */
+    bindings(agent: AgentRecord): Promise<readonly SyncBinding[] | null>;
     purposeOf(agent: AgentRecord): Promise<string | null>;
     tynn(): TynnSessionPort | null;
+    /** Put a narrower access on this machine's record. */
     applyNarrower(agentId: string, settings: SyncedHere): Promise<void>;
     schedule(ms: number, run: () => void): () => void;
     newId(): string;
     log?(line: string): void;
+    /** How an agent stands changed: its page is told. */
     onView?(agentId: string): void;
 }
 
-/** Not built yet (Tynn #1005): the tests come first. */
-export function agentSyncQueue(_ports: AgentSyncPorts) {
+/** After no answer; the last one repeats while something waits. */
+const RETRY_MS: readonly number[] = [30_000, 120_000, 600_000, 1_800_000];
+/** Tynn takes 60 changes a minute from one person, and theirs are not the only ones. */
+const CHANGES_A_GO = 10;
+const NEXT_GO_MS = 15_000;
+/** A change refused because the agent moved on is made again from what Tynn has now, this often in one go. */
+const TRIES = 5;
+
+type Remote = NonNullable<ReturnType<typeof remoteAgentsOf>>[number] & { readonly revision?: unknown; readonly purpose?: unknown };
+interface Sending { readonly body: Record<string, unknown>; readonly values: Values }
+interface Entry extends Standing { readonly userId: string; readonly projectId: string; readonly agentId: string; readonly remoteId: string; /** Sent, and its answer not here yet. */ readonly sending?: Sending | undefined }
+/** What was learned since Genie started. */
+interface Note { outcome?: Extract<AgentSyncState, 'waiting' | 'not-allowed' | 'archived' | 'gone'> | undefined; numbered?: boolean; readonly refused: Map<SyncKey, { readonly value: unknown; readonly why: string }> }
+type Reply = { readonly status: number; readonly body: unknown };
+/** Tynn gave no answer, or none that says yes or no: later. */
+class Later extends Error {}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const refusal = (status: number): boolean => status >= 400 && status < 500 && ![401, 408, 419, 426, 429].includes(status);
+const said = (error: unknown): string => { const e = error as NodeJS.ErrnoException | null; return typeof e?.code === 'string' ? e.code : error instanceof Error ? error.name : 'unknown'; };
+
+function parsed(text: string): Record<string, Entry> {
+    const list: unknown = JSON.parse(text);
+    if (!isRecord(list) || list.version !== 1 || !isRecord(list.agents)) throw new Error('not this list');
+    for (const e of Object.values(list.agents)) {
+        if (!isRecord(e) || ![e.userId, e.projectId, e.agentId, e.remoteId].every((v) => typeof v === 'string') || !isRecord(e.here) || !isRecord(e.seen) || (e.tynn !== null && !isRecord(e.tynn)) || !isRecord(e.clash) || !Array.isArray(e.kept)) throw new Error('not this list');
+    }
+    return list.agents as unknown as Record<string, Entry>;
+}
+
+export function agentSyncQueue(ports: AgentSyncPorts) {
+    let entries: Record<string, Entry> | null = null;
+    let written: string | null = null;
+    const notes = new Map<string, Note>();
+    const bound = new Map<string, readonly SyncBinding[]>();
+    const looked = new Map<string, string>();
+    const shown = new Map<string, string>();
+    let timer: (() => void) | null = null;
+    let failures = 0;
+    let running: Promise<unknown> = Promise.resolve();
+    const inTurn = <T>(run: () => Promise<T>): Promise<T> => { const work = running.then(run, run); running = work.catch(() => {}); return work; };
+
+    const log = (line: string) => ports.log?.(`tynn agent settings ${line}`);
+    const note = (key: string): Note => { let n = notes.get(key); if (!n) { n = { refused: new Map() }; notes.set(key, n); } return n; };
+    const signedIn = (): string | null => { const tynn = ports.tynn(); return tynn?.status().signedIn ? tynn.userId?.() ?? null : null; };
+    /** Whose changes are made now: signed in, or the saved account. null: nobody's in particular. */
+    const person = (): string | null => signedIn() ?? ports.tynn()?.savedUserId?.() ?? null;
+
+    const load = async (): Promise<boolean> => {
+        if (entries !== null) return true;
+        try {
+            const text = await ports.file.read();
+            entries = text === null ? {} : parsed(text);
+            written = text;
+            return true;
+        } catch (error) { log(`list unreadable code=${said(error)}`); return false; }
+    };
+    const save = async (): Promise<void> => {
+        const text = JSON.stringify({ version: 1, agents: entries });
+        if (text === written) return;
+        try { await ports.file.write(text); written = text; }
+        catch (error) { log(`list not written code=${said(error)}`); throw new Later(); }
+    };
+
+    /** The changes of an entry that can go now. */
+    const sendable = (key: string, e: Entry): SyncKey[] => {
+        const n = note(key);
+        return pendingKeys(e).filter((k) => {
+            const refused = n.refused.get(k);
+            if (refused && !sameValue(refused.value, e.seen[k])) n.refused.delete(k);
+            return !n.refused.has(k) && privateKind(e.seen[k]) === null && (n.numbered !== false || KNOWN_KEYS.includes(k));
+        });
+    };
+
+    /** Look at the agents: who has a Tynn agent, and what changed since the last look. The keys of the entries that did. */
+    const observe = async (reason: SyncReason): Promise<Set<string>> => {
+        const list = entries!, who = person(), changed = new Set<string>(), here = new Set<string>();
+        for (const agent of ports.agents()) {
+            here.add(agent.id);
+            const sign = JSON.stringify([valuesOf(agent, null), agent.sharedKept ?? []]);
+            if ((reason === 'write' || reason === 'retry') && looked.get(agent.id) === sign) continue;
+            let bindings: readonly SyncBinding[] | null, now: Values;
+            try { bindings = await ports.bindings(agent); if (bindings === null) continue; now = bindings.length > 0 ? valuesOf(agent, await ports.purposeOf(agent)) : {}; }
+            catch (error) { log(`agent=${agent.id} not looked at code=${said(error)}`); continue; }
+            looked.set(agent.id, sign); bound.set(agent.id, bindings);
+            for (const b of bindings) {
+                const key = JSON.stringify([b.userId, b.projectId, agent.id]);
+                const was = list[key], kept = keptOf(agent);
+                if (was?.remoteId !== b.remoteId) { list[key] = { ...b, agentId: agent.id, here: now, seen: now, tynn: null, clash: {}, kept }; notes.delete(key); changed.add(key); continue; }
+                const next = { ...was, ...observed(was, now, kept, who === null || who === b.userId) };
+                if (JSON.stringify(next.seen) !== JSON.stringify(was.seen) || JSON.stringify(next.kept) !== JSON.stringify(was.kept)) changed.add(key);
+                list[key] = next;
+            }
+        }
+        for (const [key, e] of Object.entries(list)) if (!here.has(e.agentId) && ports.registered(e.agentId) === false) { delete list[key]; notes.delete(key); }
+        for (const id of [...looked.keys()]) if (!here.has(id)) { looked.delete(id); bound.delete(id); shown.delete(id); }
+        return changed;
+    };
+
+    const ask = async (user: string, path: string, method: 'GET' | 'PATCH', body?: unknown): Promise<Reply> => {
+        const tynn = ports.tynn();
+        if (!tynn || signedIn() !== user) throw new Later();
+        try {
+            const answer = await tynn.request(path, { method, ...(body === undefined ? {} : { body }) });
+            // A 404 is "signed out" as well as "not yours": the account has asked which by now.
+            if (signedIn() !== user) throw new Later();
+            if (!answer.ok && !refusal(answer.status)) throw new Later();
+            return { status: answer.status, body: await answer.json().catch((error: unknown) => { if (answer.ok) throw error; return null; }) };
+        } catch { throw new Later(); }
+    };
+    const pathOf = (projectId: string): string => `/api/v1/projects/${encodeURIComponent(projectId)}/agents`;
+    /** Tynn's agents of a project; null = this person may not change them. */
+    const list = async (user: string, projectId: string): Promise<Remote[] | null> => {
+        const answer = await ask(user, pathOf(projectId), 'GET');
+        if (answer.status >= 400) return null;
+        const agents = remoteAgentsOf(answer.body, projectId);
+        if (agents === null) throw new Later();
+        return agents as Remote[];
+    };
+    const oneOf = (body: unknown, e: Entry): Remote => {
+        const found = remoteAgentsOf({ project_id: e.projectId, agents: [isRecord(body) ? body.agent : null] }, e.projectId)?.[0];
+        if (!found || found.id !== e.remoteId) throw new Later();
+        return found as Remote;
+    };
+
+    /** Bring one entry to where Tynn has it all, or to why not. False: this go has made its share of changes. */
+    const settle = async (key: string, found: Remote | undefined, user: string, go: { made: number }): Promise<boolean> => {
+        const all = entries!, n = note(key);
+        const set = (more: Partial<Entry>) => { all[key] = { ...all[key]!, ...more }; };
+        let remote = found, asked = false;
+        for (let tries = 0; tries < TRIES * 2; tries++) {
+            const e = all[key]!;
+            if (!remote) { n.outcome = 'gone'; set({ sending: undefined }); return true; }
+            n.numbered = typeof remote.revision === 'number';
+            // Known again by its values: an older Tynn counts no change by its name.
+            if (e.sending && !n.numbered) { set({ sending: undefined }); continue; }
+            let sending = e.sending;
+            if (!sending) {
+                if (remote.status === 'archived') { n.outcome = 'archived'; return true; }
+                const agent = ports.agents().find((a) => a.id === e.agentId);
+                if (!agent) return true;
+                const { next, narrower } = reconciled(e, heldValues(remote), agent);
+                set(next);
+                if (narrower) {
+                    try { await ports.applyNarrower(e.agentId, narrower); set(narrowed(all[key]!)); log(`agent=${e.agentId} narrower applied ${Object.keys(narrower).join(',')}`); }
+                    catch (error) { log(`agent=${e.agentId} narrower not applied code=${said(error)}`); set({ clash: Object.fromEntries(Object.entries(next.clash).map(([k, c]) => [k, c?.applied ? {} : c])) }); }
+                }
+                const keys = sendable(key, all[key]!);
+                n.outcome = undefined;
+                if (keys.length === 0) return true;
+                if (go.made >= CHANGES_A_GO) return false;
+                const now = all[key]!;
+                sending = {
+                    body: { ...changeBody(now, keys, remote), ...(n.numbered ? { expected_revision: remote.revision, change_id: ports.newId() } : {}) },
+                    values: Object.fromEntries(keys.map((k) => [k, now.seen[k] ?? null])),
+                };
+                if (n.numbered) set({ sending });
+            }
+            // On disk before it is sent: a lost answer, or an end of Genie here, repeats this very change.
+            await save();
+            go.made += 1;
+            const answer = await ask(user, `${pathOf(e.projectId)}/${encodeURIComponent(e.remoteId)}`, 'PATCH', sending.body);
+            const keys = Object.keys(sending.values) as SyncKey[];
+            if (answer.status < 400) {
+                remote = oneOf(answer.body, e);
+                set({ sending: undefined, here: { ...all[key]!.here, ...sending.values } });
+                log(`agent=${e.agentId} sent ${keys.join(',')}`);
+                continue;
+            }
+            if (answer.status === 409) { remote = oneOf(answer.body, e); set({ sending: undefined }); continue; }
+            if (answer.status === 404 || answer.status === 403) {
+                const agents: Remote[] | null = asked ? null : await list(user, e.projectId);
+                asked = true;
+                if (agents === null) { n.outcome = 'not-allowed'; return true; }
+                remote = agents.find((a) => a.id === e.remoteId);
+                continue;
+            }
+            const errors = isRecord(answer.body) && isRecord(answer.body.errors) ? Object.keys(answer.body.errors) : [];
+            const named = keysNamed(errors).filter((k) => keys.includes(k));
+            for (const k of named.length > 0 ? named : keys) n.refused.set(k, { value: sending.values[k], why: 'Tynn does not take it' });
+            set({ sending: undefined });
+            log(`agent=${e.agentId} refused ${answer.status} ${(named.length > 0 ? named : keys).join(',')}`);
+        }
+        return false;
+    };
+
+    const wait = (ms: number): void => { timer?.(); timer = ports.schedule(ms, () => { timer = null; void look('retry'); }); };
+    const noWait = (): void => { timer?.(); timer = null; };
+
+    /** Ask Tynn about what is due, one agent after another. `only`: just these. */
+    const contact = async (reason: SyncReason, changed: ReadonlySet<string>, only: ReadonlySet<string> | null): Promise<void> => {
+        const user = signedIn();
+        if (user === null) { noWait(); failures = 0; return; }
+        const all = reason === 'start' || reason === 'signed-in';
+        const due = Object.entries(entries!).filter(([key, e]) => {
+            if (e.userId !== user || (only !== null && !only.has(key))) return false;
+            const n = note(key);
+            if (all) { n.refused.clear(); delete n.numbered; return true; }
+            // Said once, it is not asked again by what else happens here: only for a new change, or when the agent starts.
+            if (n.outcome !== undefined && n.outcome !== 'waiting' && !changed.has(key) && reason !== 'bound') return false;
+            return e.sending !== undefined || e.tynn === null || sendable(key, e).length > 0;
+        }).map(([key]) => key);
+        if (due.length === 0) return;
+        const go = { made: 0 };
+        let more = false;
+        try {
+            for (const projectId of new Set(due.map((key) => entries![key]!.projectId))) {
+                const keys = due.filter((key) => entries![key]!.projectId === projectId);
+                const agents = await list(user, projectId);
+                for (const key of keys) {
+                    if (agents === null) { note(key).outcome = 'not-allowed'; continue; }
+                    if (!await settle(key, agents.find((a) => a.id === entries![key]!.remoteId), user, go)) more = true;
+                }
+            }
+            await save();
+            failures = 0;
+            if (more) wait(NEXT_GO_MS); else if (only === null) noWait();
+        } catch (error) {
+            if (!(error instanceof Later)) { log(`stopped code=${said(error)}`); }
+            for (const key of due) { const n = note(key); if (n.outcome === undefined) n.outcome = 'waiting'; }
+            if (signedIn() === null) { noWait(); failures = 0; return; }
+            wait(RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]!);
+            failures += 1;
+        }
+    };
+
+    const pass = async (why: SyncReason, force: ReadonlySet<string> = new Set()): Promise<void> => {
+        const fresh = entries === null;
+        if (!await load()) {
+            for (const agent of ports.agents()) if (!bound.has(agent.id)) bound.set(agent.id, await ports.bindings(agent).catch(() => null) ?? []);
+            tell();
+            return;
+        }
+        const reason = fresh ? 'start' : why;
+        const changed = new Set([...await observe(reason), ...force]);
+        try { await save(); } catch { wait(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]!); tell(); return; }
+        tell();
+        // While a wait runs, what else is written here does not hurry it: only a new change goes at once, and alone.
+        if (!(reason === 'write' && timer !== null && changed.size === 0)) await contact(reason, changed, reason === 'write' && timer !== null ? changed : null);
+        tell();
+    };
+
+    const refusedOf = (key: string, e: Entry): SyncRefused[] => pendingKeys(e).flatMap((k): SyncRefused[] => {
+        const kind = privateKind(e.seen[k]), refused = note(key).refused.get(k);
+        const why = kind ?? (refused && sameValue(refused.value, e.seen[k]) ? refused.why : null);
+        return why === null ? [] : [{ key: k, label: labelOf(k), why }];
+    });
+    const mine = (agentId: string): [string, Entry] | null => {
+        const who = person();
+        return Object.entries(entries ?? {}).find(([, e]) => e.agentId === agentId && (who === null || e.userId === who)) ?? null;
+    };
+    const view = (agentId: string): AgentSyncView | null => {
+        if (entries === null) return (bound.get(agentId)?.length ?? 0) > 0 ? { state: 'unreadable' } : null;
+        const found = mine(agentId);
+        if (!found) return Object.values(entries).some((e) => e.agentId === agentId && pendingKeys(e).length > 0) ? { state: 'other-account' } : null;
+        const [key, e] = found, { outcome } = note(key);
+        if (outcome === 'gone' || outcome === 'archived') return { state: outcome };
+        const pending = pendingKeys(e).length > 0;
+        if (outcome === 'not-allowed') return pending ? { state: 'not-allowed' } : null;
+        const lines = linesOf(e), refused = refusedOf(key, e);
+        const more = { ...(lines.length > 0 ? { lines } : {}), ...(refused.length > 0 ? { refused } : {}) };
+        if (lines.length > 0) return { state: 'clash', ...more };
+        if (refused.length > 0) return { state: 'refused', ...more };
+        if (pending || e.sending !== undefined) return { state: 'waiting' };
+        return e.tynn === null ? null : { state: 'synced' };
+    };
+    const tell = (): void => {
+        for (const { id } of ports.agents()) {
+            const now = JSON.stringify(view(id));
+            if ((shown.get(id) ?? 'null') === now) continue;
+            shown.set(id, now);
+            ports.onView?.(id);
+        }
+    };
+
+    const look = (reason: SyncReason): Promise<void> => inTurn(() => pass(reason));
+
     return {
-        async look(_reason: SyncReason): Promise<void> {},
-        async settled(): Promise<void> {},
-        view(_agentId: string): AgentSyncView | null { return null; },
-        async resolve(_agent: AgentRecord, _key: SyncKey, _choice: SyncChoice, _seen: string, _apply: (settings: SyncedHere) => Promise<SyncAnswer>): Promise<SyncAnswer> { return { ok: false, reason: 'not built' }; },
-        async startAnew(): Promise<SyncAnswer> { return { ok: false, reason: 'not built' }; },
+        look,
+        /** When what was begun has ended. */
+        settled: async (): Promise<void> => { await running; },
+        view,
+        /**
+         * THE PERSON'S CHOICE on a line of the agent's page. `seen`: Tynn's value as the line showed it, the one they agree to.
+         * `apply` puts settings on this machine's record, by the same doors as the agent's settings page.
+         */
+        resolve: (agent: AgentRecord, key: SyncKey, choice: SyncChoice, seen: string, apply: (settings: SyncedHere) => Promise<SyncAnswer>): Promise<SyncAnswer> => inTurn(async () => {
+            const found = entries === null ? null : mine(agent.id);
+            const line = found ? linesOf(found[1]).find((l) => l.key === key) : undefined;
+            if (!found || !line) return { ok: false, reason: 'This is settled already.' };
+            if (line.tynn !== seen) return { ok: false, reason: 'It was changed in Tynn again. Look at the new value first.' };
+            const [id, e] = found, put = toPutHere(e, key, choice);
+            if (put !== null) { const done = await apply(put); if (!done.ok) return done; }
+            entries![id] = { ...e, ...chosen(e, key, choice) };
+            await pass('write', choice === 'mine' ? new Set([id]) : new Set());
+            return { ok: true };
+        }),
+        /** The list cannot be read: put it aside and begin again. What differs is then shown, never guessed. */
+        startAnew: (): Promise<SyncAnswer> => inTurn(async () => {
+            if (await load()) { await pass('write'); return { ok: false, reason: 'Genie can read its list again.' }; }
+            try { await ports.file.setAside(); } catch (error) { log(`list not put aside code=${said(error)}`); return { ok: false, reason: 'The old list could not be put aside. Try again.' }; }
+            await pass('start');
+            return entries === null ? { ok: false, reason: 'The new list could not be read.' } : { ok: true };
+        }),
     };
 }
+export type AgentSyncQueue = ReturnType<typeof agentSyncQueue>;
