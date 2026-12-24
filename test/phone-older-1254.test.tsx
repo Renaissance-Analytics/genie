@@ -172,6 +172,16 @@ describe('the phone’s chat of a busy agent', () => {
         expect(shown()).toHaveLength(81);
     });
 
+    it('its Try again is one line and never narrower than its words: the reason beside it is what wraps', async () => {
+        const log = fakeLog(span(1, 1000));
+        log.state.refuse = { ok: false, reason: 'the history could not be read (EIO: i/o error, read)' };
+        await open(bridgeOf(log.ask), detail(busy));
+        // The chat breaks a long word anywhere, and its rows inherit that: a button that may shrink breaks inside "again".
+        const again = box.querySelector<HTMLButtonElement>('[data-chat-earlier-retry]')!;
+        expect([...again.classList]).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
+        expect([...box.querySelector<HTMLElement>('[data-chat-earlier-reason]')!.classList]).toContain('min-w-0');
+    });
+
     it('a machine too old to be asked: said plainly, with nothing to press', async () => {
         const log = fakeLog([]);
         log.state.refuse = { ok: false, tooOld: true, reason: 'alphar runs an older Genie, which cannot send earlier messages. Update Genie there to see them.' };

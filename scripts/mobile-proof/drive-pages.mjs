@@ -83,6 +83,15 @@ async function swipeBack(cdp, vp) {
     await sleep(500);
 }
 const shot = async (page, name) => { await page.screenshot({ path: join(OUT, `${name}.png`) }); console.log(`SCREENSHOT ${name}`); };
+/** How the failed page's row is laid out: the lines its button's words take, and whether all of it is inside the screen. */
+const failedRow = (page) => page.evaluate(() => {
+    const row = document.querySelector('[data-chat-earlier="problem"]'), button = row.querySelector('[data-chat-earlier-retry]');
+    const words = document.createRange();
+    words.selectNodeContents(button);
+    const lines = new Set([...words.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+    const b = button.getBoundingClientRect(), r = row.getBoundingClientRect();
+    return { screen: window.innerWidth, lines, button: [Math.round(b.width), Math.round(b.height)], fits: button.scrollWidth <= button.clientWidth && b.left >= 0 && b.right <= window.innerWidth && r.left >= 0 && r.right <= window.innerWidth };
+});
 const open = async (page) => { await page.goto('about:blank'); await page.goto(`${PAGE}#agent=${ATLAS}`); await page.waitForSelector(`[data-mobile-agent-view="${ATLAS}"]`, { timeout: 60_000 }); };
 
 async function drive(g) {
@@ -138,7 +147,14 @@ async function drive(g) {
         await page.waitForSelector('[data-chat-earlier="problem"]', { timeout: 60_000 });
         s = await state(page);
         check('a page that failed gives its reason', s.text.includes('could not be loaded: the history could not be read (EIO') && !s.text.includes('Nothing yet'));
-        await shot(page, '4-a-page-failed');
+        for (const width of [390, 320]) {
+            await page.setViewportSize({ width, height: vp.height });
+            await sleep(400);
+            const row = await failedRow(page);
+            check(`its Try again is one line on a screen ${width} px wide`, row.screen === width && row.lines === 1 && row.fits, JSON.stringify(row));
+            await shot(page, `4-a-page-failed-${width}`);
+        }
+        await page.setViewportSize(vp);
         link.mode = null;
         await page.tap('[data-chat-earlier-retry]');
         await page.waitForSelector('[data-chat-message]', { timeout: 30_000 });

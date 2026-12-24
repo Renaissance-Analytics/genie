@@ -297,6 +297,7 @@ describe('the chat', () => {
         expect(top()!.textContent).toContain('Earlier messages could not be loaded: the disk said no');
         const again = box.querySelector<HTMLButtonElement>('[data-chat-earlier-retry]')!;
         expect(again.hasAttribute('data-react-fancy-button')).toBe(true);
+        expect([...again.classList]).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
         log.state.fail = null;
         act(() => again.click());
         await flush();
