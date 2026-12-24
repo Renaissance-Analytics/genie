@@ -122,7 +122,9 @@ export function knownHosts(storage: TokenStorage, held?: { hosts(): string[]; fo
                 .map((url): KnownHost => ({ url, name: meta[url]?.name ?? null, lastConnectedAt: meta[url]?.at ?? null, paired: tokens.hosts().includes(url) }))
                 .sort((a, b) => (b.lastConnectedAt ?? -1) - (a.lastConnectedAt ?? -1));
         },
-        noteConnected: (url: string, name: string | null, at: number): void => write({ ...read(), [url]: { name, at } }),
+        /** How the person entered it, for the form. */
+        entered: (url: string): string => url,
+        noteConnected: (url: string, name: string | null, at: number, _entered?: string): void => write({ ...read(), [url]: { name, at } }),
         forget: (url: string): void => {
             const all = read();
             delete all[url];
