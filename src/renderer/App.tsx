@@ -31,8 +31,8 @@ import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute,
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
 import { parseTabs } from '../core/workspace-tabs.js';
-import { addressOf, rehomeAddress, type AddressContext } from '../core/address.js';
-import { routeFor, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
+import { addressOf, type AddressContext } from '../core/address.js';
+import { currentAddress, replaceAddress, routeFor, useAddressBack, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
 import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
@@ -184,7 +184,7 @@ function useRoute(): [string, (route: string) => void] {
         const onHash = () => setRoute(window.location.hash.slice(1) || DEFAULT_ROUTE);
         window.addEventListener('hashchange', onHash);
         // Seed the address on first load so the bar and the view agree from the first paint.
-        if (!window.location.hash) window.location.replace(`#${DEFAULT_ROUTE}`);
+        replaceAddress((at) => at || DEFAULT_ROUTE, '');
         return () => window.removeEventListener('hashchange', onHash);
     }, []);
 
@@ -361,9 +361,9 @@ export function useAgentDetail(
                     // Every detail LANDS through the cache (Tynn #659): one whose rows are still pending shows this agent's kept rows.
                     if (id !== null) off = bridge.subscribeAgent(id, (next) => { if (!live) return; const shown = detailCache.land(agentId, next); pushed(() => setState((s) => ({ detail: shown, resolved: true, ...(s.problem ? { problem: s.problem } : {}) }))); }, (reason) => { if (live) said(reason); });
                     // Reached by name (the rail's `genie` row): settle on the id, so the live channel and every
-                    // link key correctly. `replace`, so Back still leaves the agent rather than bouncing here.
-                    const canonical = detail && settle ? canonicalAgentRoute(window.location.hash.slice(1) || '', detail.agent.id) : null;
-                    if (canonical) { window.location.replace(`#${canonical}`); return; }
+                    // link key correctly. `replace`, so Back still leaves the agent rather than bouncing here. Only the address
+                    // that asked for this agent: another one may have been asked for while it was read (Tynn #1267).
+                    if (detail && settle && replaceAddress((at) => canonicalAgentRoute(at, agentId, detail.agent.id), '')) return;
                     setState({ detail: detailCache.land(agentId, detail), resolved: true });
                     refused.delete(refusedHere);
                     for (const other of [...refused]) if (other.agentId === agentId || other.agentId === detail?.agent.id) { refused.delete(other); other.again(); }
@@ -1314,33 +1314,31 @@ function DesktopApp({ bridge }: AppProps) {
     const pulsesRef = useRef(pulses);
     pulsesRef.current = pulses;
     useEffect(() => resolvedBridge?.onWorkspacePulse?.((p) => setPulses((s) => pulse(s, p))), [resolvedBridge]);
-    const arriveAt = (at: string): void => {
-        const arrived = arrive(pulsesRef.current, at);
-        if (arrived.pulses === pulsesRef.current) return;
-        pulsesRef.current = arrived.pulses;
-        setPulses(arrived.pulses);
+    /** The page the window is at now, which it may not have drawn yet (Tynn #1267). */
+    const routeAt = (at: string): string => routeInScope(routeFor(at, addressContext), windowScope, snapshot.agents);
+    // The arrival is at the page the window is at: one asked for since this one was drawn is where the person is, and what waits here
+    // waits on.
+    const arriveNow = (): void => {
         // Replaced, not pushed: the person's own navigation is the history entry; this only fills in what waited there.
-        if (arrived.show !== null) window.location.replace(`#${addressContext ? addressOf(arrived.show, addressContext) : arrived.show}`);
+        replaceAddress((at) => {
+            const arrived = arrive(pulsesRef.current, routeAt(at));
+            if (arrived.pulses === pulsesRef.current) return null;
+            pulsesRef.current = arrived.pulses;
+            setPulses(arrived.pulses);
+            return arrived.show === null ? null : addressContext ? addressOf(arrived.show, addressContext) : arrived.show;
+        }, address);
     };
-    useEffect(() => { arriveAt(route); }, [route]);
+    useEffect(() => { arriveNow(); }, [route]);
     // Clicking the row of the workspace already on screen moves no hash, and is an arrival all the same.
-    const navigate = (next: string): void => { if (next === route) { arriveAt(next); return; } writeAddress(addressContext ? addressOf(next, addressContext) : next); };
+    const navigate = (next: string): void => {
+        if (next !== routeAt(currentAddress(address))) writeAddress(addressContext ? addressOf(next, addressContext) : next);
+        if (next === route) arriveNow();
+    };
     // An OLD address (genie://workspace/<id>?chat=…, a link, a host navigation) is rewritten in place to the new form.
     const shownAddress = addressContext ? addressOf(route, addressContext) : address;
     useAddressQualifier(address, shownAddress, addressContext);
-    // LEAVING A REMOTE HOST (the two-VM proof, 2026-10-20): the address named that machine; once this window's own snapshot
-    // names this one, the same page comes back here — Disconnect on the host's Remote access lands on this machine's Remote
-    // access (the host it left is listed there), not the Dashboard. Not in a window BOUND to a host: it waits for its host.
-    const leftHost = useRef<string | null>(null);
-    useEffect(() => {
-        if (remote.state?.connected && remote.state.host) { leftHost.current = remote.state.host; return; }
-        const from = leftHost.current;
-        const here = snapshot.workstation?.name;
-        if (remote.bound || from === null || !here || here.toLowerCase() === from.toLowerCase()) return;
-        leftHost.current = null;
-        const next = rehomeAddress(address, from, here);
-        if (next !== address) window.location.replace(`#${next}`);
-    }, [remote.state?.connected, remote.state?.host, remote.bound, snapshot.workstation?.name, address]);
+    // Leaving a remote host: the same page, on this machine.
+    useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
     const [features, setFeatures] = useFeatures(resolvedBridge);
     // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
     const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
@@ -2361,7 +2359,7 @@ function DesktopApp({ bridge }: AppProps) {
     if (currentFlow) lastFlowOwner.current = { id: currentFlow.id, workspaceId: currentFlow.workspaceId };
     const flowWorkspaceId = parsed.surface === 'flow' ? parsed.workspaceId ?? (lastFlowOwner.current?.id === parsed.flowId ? lastFlowOwner.current.workspaceId : null) : null;
     useEffect(() => {
-        if (!SERVABLE.includes(surface)) window.location.replace(`#${DEFAULT_ROUTE}`);
+        if (!SERVABLE.includes(surface)) replaceAddress((at) => (SERVABLE.includes(parseRoute(routeAt(at)).surface) ? null : DEFAULT_ROUTE), address);
     }, [surface]);
 
     // A TAKE OVER WINDOW renders the terminal and nothing else: no rail, no bar, no Deck. The
@@ -2399,7 +2397,7 @@ function DesktopApp({ bridge }: AppProps) {
                 data={features}
                 workspaces={snapshot.workspaces ?? []}
                 act={(action) => (resolvedBridge ? resolvedBridge.features.act(action) : Promise.reject(new Error('This runs inside Genie.')))}
-                onSaved={(id) => window.location.replace(`#genie://flow/${encodeURIComponent(id)}`)}
+                onSaved={(id) => replaceAddress((at) => (parseRoute(routeAt(at)).surface === 'flow' ? `genie://flow/${encodeURIComponent(id)}` : null), address)}
             /></OnlyLookProvider>
         );
     }
