@@ -1,5 +1,6 @@
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
+import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
 import { agentTynnPrep, type AgentTynnPrepOptions } from './agent-tynn-prep.js';
 import type { AgentSecrets } from './tynn-agent-identities.js';
 
@@ -23,6 +24,8 @@ export interface HostAgentKeysOptions {
     readonly isLocalAgent?: AgentTynnPrepOptions['isLocalAgent'];
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
+    /** What is the matter with an agent's key here changed (Tynn #1289). */
+    readonly onKeyState?: AgentTynnPrepOptions['onKeyState'];
 }
 export interface HostAgentKeysResult {
     readonly servers: readonly McpServer[];
@@ -35,6 +38,10 @@ export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSig
     readonly lostKeys: { ids(): Promise<string[]>; forget(): Promise<number> };
     /** A later setting change of this agent, sent to its Tynn agent (Tynn #1001). */
     push(agent: AgentRecord): Promise<'sent' | 'unbound' | 'failed' | 'unlinked'>;
+    /** What is the matter with this agent's Tynn key here; null = nothing known to be (Tynn #1289). */
+    keyState(agentId: string): TynnKeyState | null;
+    /** The person's click on its page: one new key for them on this machine. `revokeUnused`: the button that says it revokes the unused one first. */
+    renew(agent: AgentRecord, revokeUnused?: boolean): Promise<RenewTynnKeyAnswer>;
 };
 
 export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
@@ -48,11 +55,12 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.settled ? { settled: options.settled } : {}),
         ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
+        ...(options.onKeyState ? { onKeyState: options.onKeyState } : {}),
     });
     const read = async (agent: AgentRecord, _cwd: string, signal: AbortSignal = new AbortController().signal): Promise<HostAgentKeysResult> => {
         const servers = await prep.prepare(agent, signal);
         options.onPrepared?.();
         return { servers, note: prep.note(agent.id) };
     };
-    return Object.assign(read, { recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push });
+    return Object.assign(read, { recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push, keyState: prep.keyState, renew: prep.renew });
 }
