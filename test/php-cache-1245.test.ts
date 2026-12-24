@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { phpCacheDir, phpIniContents } from '../src/core/php-versions.js';
 import { PHP_CACHE_LIMITS, PhpCacheKeeper, keepPhpCache, type PhpCachePorts } from '../src/main/php-cache.js';
 import { refreshAllManagedInis, refreshManagedIni, removePhpVersion, type PhpVersionsFs } from '../src/main/php-versions.js';
+import { TreeTrash } from '../src/main/tree-trash.js';
 
 /**
  * PHP'S OWN CACHE FILES DO NOT GROW WITHOUT LIMIT (Tynn #1245). PHP writes one file for every script it runs and never
@@ -192,6 +193,21 @@ describe('the host is not held by it', () => {
         open[1]!();
         await done;
         expect(most).toBe(1);
+    });
+
+    it('what a crash left is deleted once, one folder at a time, though the start of Genie looks for such folders too (Tynn #1240)', async () => {
+        for (const n of ['.removing-0123abcd', '.removing-4567cdef']) phpWrites(join(toolchain, 'php-cache', n), 5);
+        const gone: string[] = [];
+        let now = 0; let most = 0;
+        const trash = new TreeTrash({ remove: async (path) => { gone.push(path); now += 1; most = Math.max(most, now); await new Promise((r) => { setTimeout(r, 5); }); rmSync(path, { recursive: true }); now -= 1; } });
+        const { k } = keeper({ remove: (path) => trash.finish(path) });
+        await Promise.all([trash.sweep(toolchain), k.pass()]);
+        await k.idle(); await trash.idle();
+        expect(gone).toHaveLength(2);
+        expect(new Set(gone).size).toBe(2);
+        expect(most).toBe(1);
+        expect(aside()).toEqual([]);
+        expect(readFileSync('src/main/hosting-inputs.ts', 'utf8')).toContain('remove: (path) => toolchainTrash.finish(path)');
     });
 
     it('two passes at once are one', async () => {
