@@ -224,10 +224,12 @@ import { staticServer } from './static-page.js';
 import { hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
 import { accountsOwnAnswers, type AccountsPort } from './accounts-protocol.js';
 import { ActivityLogStore, ActivityRecorder, activityLogOwnAnswers, activityLogPortOf } from './activity-log-host.js';
+import { ComplianceAsking } from './compliance-asking.js';
 import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
+import { ComplianceRuns } from './compliance-runs.js';
 import { codexServersOf, reviewDriverFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
@@ -1610,9 +1612,15 @@ async function main(): Promise<void> {
     // Its one door to a repo (Tynn #511) asks GitHub on the sign-in there is; what git would commit waits on the Deck, for a person.
     const complianceHeld = new ComplianceHeld({ file: join(home, 'compliance-choices.json'), workspaceName: (id) => { const w = hostRegistry.workspace(id); return w && w.asleep !== true ? workspaceNameFor(w.path) : null; } });
     // An agent whose write waited gets one mail by how it ended (Tynn #512), the way the person's answer to its question does.
-    const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: async (agentId, text) => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); }, log: say });
+    const complianceTell = async (agentId: string, text: string): Promise<void> => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); };
+    const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: complianceTell, log: say });
     const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
-    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins() });
+    const complianceRuns = new ComplianceRuns({ file: join(home, 'compliance-runs.json'), log: say });
+    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins(), runs: complianceRuns,
+        // A review a person starts goes to the workspace's agent: its default, else its first.
+        agentFor: (workspaceId) => { const id = hostRegistry.defaultAgentOf(workspaceId); const agent = id === null ? undefined : hostRegistry.find(id); return agent ? { id: agent.id, name: agent.name } : null; } });
+    // What the repo does not answer about what applies is asked of the person, as the running agent's question (Tynn #515).
+    const complianceAsking = new ComplianceAsking({ compliance, folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, attention: own.attention, tell: complianceTell, file: join(home, 'compliance-questions.json'), log: say });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
         hostName: hostname(),
@@ -1645,6 +1653,8 @@ async function main(): Promise<void> {
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
+            // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
+            complianceRuns,
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
             takeOverEnded: (terminalId) => { takeOverService.ended(terminalId); logins?.cancel(terminalId); hostScratchTerminals.windowClosed(terminalId); },
             // Every remote method and event, window or not (host-alone-api.ts; Tynn #898: none is sent to a window).
@@ -2026,6 +2036,7 @@ async function main(): Promise<void> {
         link: deviceLinkService,
         openBrowser: (args) => browserService.call('open', args, 'genie-host'),
         remoteRefused: (key, host, reason) => { void browserService.call('remoteRefused', [key, host, reason], 'genie-host').catch((error: unknown) => { say(`browser: why ${key} did not open a site could not be passed on: ${error instanceof Error ? error.message : String(error)}`); }); },
+        remoteLeft: (key, removed) => { void browserService.call('remoteLeft', [key, removed], 'genie-host').catch((error: unknown) => { say(`browser: the logins of ${key} could not be ended: ${error instanceof Error ? error.message : String(error)}`); }); },
         remoteVia: (key, port, ca) => { void browserService.call('remoteVia', [key, port, ca], 'genie-host').catch((error: unknown) => { say(`browser: the door to ${key} could not be updated: ${error instanceof Error ? error.message : String(error)}`); }); },
     });
     // THIS HOST'S KEPT PROCESSES AND FLOWS, AND GENIE 1'S DATA WITH THEM, ONCE, AT ITS OWN BOOT (Tynn #1044). They opened
@@ -3430,7 +3441,7 @@ async function main(): Promise<void> {
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
                 // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
-                builtins: { report: (workspaceId, given, agentId) => compliance.writeReport(workspaceId, given, agentId), mail: complianceMail, review: reviews, trust: hostUnarmedTrust },
+                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), answers: complianceAsking, mail: complianceMail, runs: complianceRuns, review: reviews, trust: hostUnarmedTrust },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];
@@ -3593,6 +3604,7 @@ async function main(): Promise<void> {
     wireHostMailWake({ inbox: own.inbox, host, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
     // After the wake is wired, so that an agent of an earlier run is told what went with it (Tynn #512).
     void complianceMail.tellLost();
+    void complianceAsking.resume();
     // After the wake, which hears only mail sent once it is wired. A member's proof and whose councils these are both follow the sign-in and the registry, so each is looked at again too.
     clocks.push(startCouncilNotices(councilNotices, (listener) => { workspacesListeners.add(listener); void tynnOpening.then((account) => { account.onChange(listener); listener(); }, () => {}); const off = councils.onChange(listener); return () => { workspacesListeners.delete(listener); off(); }; }));
     bootStep('sessions', stepAt);

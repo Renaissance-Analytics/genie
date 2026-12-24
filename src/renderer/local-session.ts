@@ -296,6 +296,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
                 hosts: () => ownerRead(b => b.deviceLink.hosts()),
                 forget: (url) => ownerRead(b => b.deviceLink.forget(url)),
                 adopt: (url, token) => ownerRead(b => b.deviceLink.adopt(url, token)),
+                leave: (url) => { void ownerRead(async b => { b.deviceLink.leave?.(url); }).catch(() => {}); },
             },
             tynnNetwork: {
                 // A channel to another machine (Tynn #941, 2f-2), on this session; its frames, closes and steps are heard here.
@@ -354,6 +355,12 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             scope: (id) => requestBridge((bridge) => bridge.compliance!.scope(id)),
             record: (id, what) => requestBridge((bridge) => bridge.compliance!.record(id, what)),
             answer: (id, given) => requestBridge((bridge) => bridge.compliance!.answer(id, given)),
+            reviews: (id) => requestBridge((bridge) => bridge.compliance!.reviews(id)),
+            report: (id, report) => requestBridge((bridge) => bridge.compliance!.report(id, report)),
+            guides: (id) => requestBridge((bridge) => bridge.compliance!.guides(id)),
+            run: (id, flow) => requestBridge((bridge) => bridge.compliance!.run(id, flow)),
+            stop: (id, run) => requestBridge((bridge) => bridge.compliance!.stop(id, run)),
+            onRuns: (listener) => subscribe((bridge) => bridge.compliance!.onRuns(listener)),
         },
         onHeadroom: (listener) => subscribe((bridge) => bridge.onHeadroom!(listener)),
         accountRetry: (id) => requestBridge((bridge) => bridge.accountRetry!(id)),

@@ -1,12 +1,13 @@
+import { readReply, WHICH_APPLY_PROMPT } from './compliance/which-apply.js';
+
 /**
- * THE FLOWS GENIE BRINGS ITSELF (Tynn #513), pure: read-only reviews, each ending in one report.
+ * THE FLOWS GENIE BRINGS ITSELF (Tynn #513), pure: read-only reviews, each ending in one report, or in answers about the
+ * workspace (Tynn #515).
  *
  * THIS SOURCE IS THE EXCEPTION TO ARMING, AND ALL OF IT. A flow in the store runs only once a person armed it. One of
  * these runs when an agent asks, because it can do nothing but ask a session that only reads, and hand in a report. It is
  * looked up by its id in the list below, which is compiled into Genie: the store is never asked, and nothing in a stored
  * flow (its id, its name, a field) makes it one of these.
- *
- * None ships yet. The first is "Which obligations apply" (Tynn #515), on what #514 settled: the session a run is done in.
  */
 export interface BuiltinFlow {
     readonly id: `builtin:${string}`;
@@ -15,14 +16,28 @@ export interface BuiltinFlow {
     readonly says: string;
     /** A flow document: a Manual trigger and steps out of BUILTIN_STEPS. A prompt goes to RUN_AGENT. */
     readonly document: unknown;
-    /** The report, out of what each step handed on, by the step's id. The report's own door checks it. */
+    /** What the run hands in: a report, or what it found about the deciding questions (main/compliance-asking.ts). */
+    readonly hands_in: 'report' | 'answers';
+    /** That, out of what each step handed on, by the step's id. The door it goes to checks it. */
     readonly report: (outputs: Readonly<Record<string, unknown>>) => unknown;
 }
 
-export const BUILTIN_FLOWS: readonly BuiltinFlow[] = [];
-
 /** Whom every prompt of one names: the run's own session, in place of the agent that asked. */
 export const RUN_AGENT = 'the-agent-that-runs-it';
+
+const at = { x: 0, y: 0 };
+
+export const BUILTIN_FLOWS: readonly BuiltinFlow[] = [
+    {
+        id: 'builtin:which-obligations-apply', title: 'Which obligations apply', hands_in: 'answers',
+        says: 'Which laws, contracts and standards concern this workspace. Genie looks in the repo and asks you the rest.',
+        document: { version: 1, graph: {
+            nodes: [{ id: 'start', kind: 'manual_trigger', position: at }, { id: 'look', kind: 'genie/agent_prompt', position: at, config: { agent: RUN_AGENT, prompt: WHICH_APPLY_PROMPT, waitForReply: true } }],
+            edges: [{ id: 'then', source: 'start', target: 'look' }],
+        } },
+        report: (outputs) => readReply((outputs.look as { reply: string }).reply),
+    },
+];
 
 /** What one may be made of: none of these runs a program, calls a tool, moves a file or writes knowledge. */
 export const BUILTIN_STEPS: ReadonlySet<string> = new Set([

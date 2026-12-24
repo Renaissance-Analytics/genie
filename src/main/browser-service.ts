@@ -82,13 +82,15 @@ export type BrowserEvent =
     /** Whether a window holds the front door. With none, `.gen` pages cannot load until P5 moves the door to the host. */
     | { readonly kind: 'door'; readonly up: boolean }
     /** `url` null: the browser with its first site. */
-    | { readonly kind: 'open'; readonly url: string | null; readonly activation: BrowserActivation; readonly remote?: BrowserRemote; readonly anchor?: BrowserAnchor }
+    | { readonly kind: 'open'; readonly url: string | null; readonly activation: BrowserActivation; readonly remote?: BrowserRemote; readonly anchor?: BrowserAnchor; /** In a new window, whatever is open (Tynn #1078). */ readonly newWindow?: true }
     /** Another workstation's door moved, or learned that host's CA: its window's session reads it live. */
     | { readonly kind: 'remoteVia'; readonly key: string; readonly port: number; readonly ca: string | null }
     /** The workstations connected now, for the picker (Tynn #1078). */
     | { readonly kind: 'machines'; readonly machines: readonly BrowserMachine[] }
     /** Another workstation did not open a site, and why (Tynn #1261). */
     | { readonly kind: 'remoteRefused'; readonly key: string; readonly host: string; readonly reason: string }
+    /** The person left another machine, or this device was `removed` there (Tynn #1078). */
+    | { readonly kind: 'remoteLeft'; readonly key: string; readonly removed: boolean }
     | { readonly kind: 'pages'; readonly pages: readonly BrowserPage[] }
     /** A panel's site, alone in its own window (the owner: "a single site ux"). */
     | { readonly kind: 'openSingle'; readonly panelKey: string; readonly url: string }
@@ -222,7 +224,7 @@ export class BrowserService {
                 const remote = args[2] === undefined || args[2] === null ? undefined : browserRemote(args[2]);
                 // The Genie window that asked: where the browser window opens (Tynn #739).
                 const anchor = browserAnchor(args[3]);
-                const event = { kind: 'open' as const, url: args[0] ?? null, activation: args[1] === 'user-gesture' ? 'user-gesture' as const : 'background' as const, ...(remote ? { remote } : {}), ...(anchor ? { anchor } : {}) };
+                const event = { kind: 'open' as const, url: args[0] ?? null, activation: args[1] === 'user-gesture' ? 'user-gesture' as const : 'background' as const, ...(remote ? { remote } : {}), ...(anchor ? { anchor } : {}), ...(args[4] === true ? { newWindow: true as const } : {}) };
                 if (this.#browser === null) {
                     this.#held.push(event);
                     if (this.#held.length > HELD_LIMIT) this.#held.shift();
@@ -251,6 +253,12 @@ export class BrowserService {
                 if (!isOtherMachine(key) || host === null || typeof reason !== 'string') throw new Error('that is not a site another workstation refused');
                 // With no browser linked there is no tab to say it in.
                 if (this.#browser !== null) this.#emit({ kind: 'remoteRefused', key, host, reason });
+                return null;
+            }
+            case 'remoteLeft': {
+                if (!isOtherMachine(args[0]) || typeof args[1] !== 'boolean') throw new Error('that is not another workstation to leave');
+                // With no browser linked nothing holds a login of it: they are in the browser's memory.
+                if (this.#browser !== null) this.#emit({ kind: 'remoteLeft', key: args[0], removed: args[1] });
                 return null;
             }
             case 'register': {
