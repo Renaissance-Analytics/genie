@@ -1,4 +1,5 @@
 import type { OlderReply } from '../core/older-chat.js';
+import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
 import type { LocalFramePort } from '../core/local-frame.js';
 import { bindTerminalViews, watchTerminal } from './local-terminal-client.js';
 import type { GenieBridge, LocalOwnerBridge } from './bridge.js';
@@ -358,7 +359,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             reviews: (id) => requestBridge((bridge) => bridge.compliance!.reviews(id)),
             report: (id, report) => requestBridge((bridge) => bridge.compliance!.report(id, report)),
             guides: (id) => requestBridge((bridge) => bridge.compliance!.guides(id)),
-            run: (id, flow) => requestBridge((bridge) => bridge.compliance!.run(id, flow)),
+            run: (id, flow, given) => requestBridge((bridge) => (given === undefined ? bridge.compliance!.run(id, flow) : bridge.compliance!.run(id, flow, given))),
             stop: (id, run) => requestBridge((bridge) => bridge.compliance!.stop(id, run)),
             onRuns: (listener) => subscribe((bridge) => bridge.compliance!.onRuns(listener)),
         },
@@ -379,6 +380,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         dismissSwitchOffer: async (id) => (await requestBridge((bridge) => bridge.dismissSwitchOffer!(id))) === true,
         agents: {
             restart: (id, kind) => requestAgent((agents) => agents.restart(id, kind)),
+            repairClaudeConfig: (id, agreed) => requestAgent((agents) => agents.repairClaudeConfig(id, agreed)),
             previewDelete: (id, outcome, also) => requestAgent((agents) => agents.previewDelete(id, outcome, also)),
             delete: (id, outcome, also, handoff) => requestAgent((agents) => agents.delete(id, outcome, also, handoff)),
             switchDriver: (id, to) => requestAgent((agents) => agents.switchDriver(id, to)),
@@ -395,6 +397,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             setIssueWatch: (id, setting) => requestAgent((agents) => agents.setIssueWatch(id, setting)),
             setPermissions: (id, permissions) => requestAgent((agents) => agents.setPermissions(id, permissions)),
             setModel: (id, model) => requestAgent((agents) => agents.setModel(id, model)),
+            renewTynnKey: (id, revokeUnused) => requestAgent<RenewTynnKeyAnswer>((agents) => agents.renewTynnKey?.(id, revokeUnused) ?? Promise.resolve({ ok: false as const, reason: 'this host makes no Tynn keys' })),
             models: (id, refresh) => requestAgent((agents) => agents.models!(id, refresh)),
             diagnose: (id) => requestAgent((agents) => agents.diagnose(id)),
             toolOutput: (id, toolCallId) => requestAgent((agents) => agents.toolOutput(id, toolCallId)),

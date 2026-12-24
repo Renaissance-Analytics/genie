@@ -206,7 +206,8 @@ describe('native paths retired and P5/window boundaries pinned', () => {
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
         expect(app).not.toContain('window.genie?.appInbox'); expect(app).not.toContain('window.genie?.deviceLink');
         const nativeNetwork = app.split('\n').filter(line => line.includes('window.genie?.tynnNetwork'));
-        expect(nativeNetwork).toHaveLength(1); expect(nativeNetwork[0]).toContain('openLink=');
+        // The link's own two: open it, and hear that its window is there (Tynn #1305).
+        expect(nativeNetwork).toHaveLength(2); expect(nativeNetwork[0]).toContain('openLink='); expect(nativeNetwork[1]).toContain('onWindowOpened=');
         expect(app).toContain('function ownWindowBridge()'); expect(app).toContain('pageBridge(window.genie)');
         expect(app).toContain('ownWindowBridge()?.appInbox'); expect(app).toContain('ownWindowBridge()?.tynnNetwork?.shares');
         const desktop = app.slice(app.indexOf('function useRemote('), app.indexOf('function useMobileRemote('));

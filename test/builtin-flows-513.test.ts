@@ -456,7 +456,7 @@ describe('what one may be', () => {
 
     it('every one that ships is held to this, and the tool says so where there are none', async () => {
         const real = await vi.importActual<typeof import('../src/core/builtin-flows.js')>('../src/core/builtin-flows.js');
-        expect(real.BUILTIN_FLOWS.map((f) => [f.id, builtinFlowProblem(f)])).toEqual([['builtin:which-obligations-apply', null], ['builtin:repo-gap-review', null]]);
+        expect(real.BUILTIN_FLOWS.map((f) => [f.id, builtinFlowProblem(f)])).toEqual([['builtin:which-obligations-apply', null], ['builtin:repo-gap-review', null], ['builtin:evidence-plan', null], ['builtin:customer-questionnaire', null]]);
         const host = new ComplianceHost({ folderOf: () => join(dir, 'shop'), today: () => TODAY, flows: () => ({ list: () => [], start: async () => ({ ok: false, reason: 'no' }), stop: () => ({ ok: false, reason: 'no' }) }) });
         const opening = new ComplianceHost({ folderOf: () => join(dir, 'shop'), today: () => TODAY });
         const say = async (compliance: ComplianceHost) => JSON.parse((await complianceTools({ resolveCaller: () => ({ agentId: 'x' as AgentId, agentName: 'x', workspaceId: 'shop', workspacePath: dir }), compliance })[0]!.handler({ action: 'flows' } as never, { server: 'genie', tool: 'compliance', headers: { 'genie-session': 'x' } })).text) as Answer;

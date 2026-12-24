@@ -3,6 +3,7 @@ import type { VisualContentField } from '../core/question-visual-parts.js';
 import type { NativeTerminalPort } from './local-terminal-native.js';
 import { startWhyOf, type StartWhy } from '../core/start-why.js';
 import { isLocalTerminalMethod, decodeTerminalNativeArguments } from '../core/local-terminals.js';
+import type { ClaudeConfigRepair } from '../core/claude-config-repair.js';
 import type { Headroom } from '../core/headroom.js';
 import { isAcpProvider } from '../core/engine.js';
 import { homedir } from 'node:os';
@@ -40,6 +41,7 @@ import { isLocalArtboardMethod } from '../core/local-artboard.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { olderAsk, type OlderAsk, type OlderReply } from '../core/older-chat.js';
+import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
 import { invokeLocalArtboard, type LocalArtboardPort } from './local-artboard-api.js';
 import { isMarketplaceMethod, type MarketplaceApi } from '../core/marketplace.js';
 import { isGappMethod, type GAppsApi } from '../core/gapps.js';
@@ -303,6 +305,8 @@ export interface HostApiDeps {
          * reason the log records (Tynn #1085); absent = the person's own Restart (`restart`, or `fresh`).
          */
         restart(agentId: string, kind: 'graceful' | 'fresh', why?: StartWhy): Promise<{ ok: true; kind: 'graceful' | 'fresh'; discarded?: string | null } | StartRefused>;
+        /** Claude Code's damaged .claude.json (Tynn #1226): the plan, or, with that plan's `agreed`, the repair. */
+        repairClaudeConfig(agentId: string, agreed: string | null): Promise<ClaudeConfigRepair>;
         previewDelete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
         /** `handoff`: ask a running agent for a handoff first (bounded wait); see agent-ops-host `deleteAgent`. */
         delete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], handoff: boolean): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
@@ -324,6 +328,8 @@ export interface HostApiDeps {
         setIssueWatch(agentId: string, setting: unknown): Promise<unknown>;
         setPermissions(agentId: string, permissions: AgentPermissions): Promise<unknown>;
         setModel(agentId: string, model: string | null): Promise<unknown>;
+        /** A new Tynn key for an agent whose key here no longer works (Tynn #1289): the person's click; `revokeUnused`: on the button that says it revokes the unused one first. Absent = this host makes none. */
+        renewTynnKey?(agentId: string, revokeUnused: boolean): Promise<RenewTynnKeyAnswer>;
         /** The provider's models for the agent's picker; `refresh` asks the provider again. */
         models(agentId: string, refresh: boolean): Promise<unknown>;
         diagnose(agentId: string): Promise<{ ok: true; diagnosis: Diagnosis } | { ok: false; reason: string }>;
@@ -564,6 +570,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 if (typeof args[0] !== 'string' || (args[1] !== 'graceful' && args[1] !== 'fresh')) return { ok: false, reason: 'a restart names an agent and a kind: graceful or fresh' };
                 // A reason only when the caller gave one: the person's own Restart passes two arguments, as it always did.
                 return args[2] === undefined ? deps.agentOps.restart(args[0], args[1]) : deps.agentOps.restart(args[0], args[1], startWhyOf(args[2]));
+            case 'agents.repairClaudeConfig':
+                if (typeof args[0] !== 'string' || (args[1] !== null && typeof args[1] !== 'string')) return { ok: false, reason: 'a repair names an agent, and what was agreed to' };
+                return deps.agentOps.repairClaudeConfig(args[0], args[1]);
             case 'agents.previewDelete':
                 if (typeof args[0] !== 'string' || (args[1] !== 'unmount' && args[1] !== 'delete')) return { ok: false, reason: 'a delete names an agent and an outcome: unmount or delete' };
                 return deps.agentOps.previewDelete(args[0], args[1], Array.isArray(args[2]) ? args[2].map(String) : []);
@@ -613,6 +622,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 if (typeof args[0] !== 'string' || (args[1] !== null && typeof args[1] !== 'string')) return { ok: false, reason: 'a model is a name, or null for the provider default' };
                 // Only explicit null clears it. The operation keeps its existing empty-name refusal.
                 return deps.agentOps.setModel(args[0], args[1]);
+            case 'agents.renewTynnKey':
+                if (typeof args[0] !== 'string') return { ok: false, reason: 'unknown agent' };
+                return deps.agentOps.renewTynnKey ? deps.agentOps.renewTynnKey(args[0], args[1] === true) : { ok: false, reason: 'this host makes no Tynn keys' };
             case 'agents.models':
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'unknown agent' };
                 // Only an explicit `true` asks the provider again: a refresh starts its CLI.

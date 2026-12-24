@@ -7,7 +7,7 @@ import { providerLogin } from '../core/provider-login.js';
 import type { CopyUsed } from '../core/provider-copies.js';
 import { ownCopies } from '../core/provider-own-copies.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
-import { occupiedBy, providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
+import { npmShimTarget, occupiedBy, providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
 import { platformArgv, type Platform } from '../core/toolchain.js';
 
 /**
@@ -47,22 +47,6 @@ export interface ProviderHealthPorts {
  */
 const VERSION_TIMEOUT_MS = 60_000;
 const STATUS_TIMEOUT_MS = 30_000;
-/** npm's batch shim names its target relative to itself, in both of its shapes (with a `%_prog%` interpreter, or none). */
-const SHIM_TARGET = /"%dp0%\\([^"%\r\n]+)"/;
-/**
- * The file an npm shim runs, read the way cmd runs it. The shim's `IF EXIST "%dp0%\node.exe" (SET "_prog=%dp0%\node.exe")
- * ELSE (SET "_prog=node")` is a PROBE for an optional interpreter, not the target: without that node.exe beside it cmd
- * runs `node` from PATH (Tynn #712). So conditionals and assignments are skipped, and the target is the first
- * `"%dp0%\..."` on a line that runs something.
- */
-export function npmShimTarget(shimText: string): string | undefined {
-    for (const line of shimText.split(/\r?\n/)) {
-        if (/^\s*(?:IF\s|SET\s|\))/i.test(line)) continue;
-        const target = SHIM_TARGET.exec(line)?.[1];
-        if (target) return target;
-    }
-    return undefined;
-}
 const RUNS_DIRECTLY =/\.(exe|com)$/i;
 const CLAUDE_NPM_PROGRAM = /[\\/]node_modules[\\/]@anthropic-ai[\\/]claude-code[\\/]bin[\\/]claude(\.exe)?$/i;
 

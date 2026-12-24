@@ -446,6 +446,42 @@ describe('what waits', () => {
         expect(JSON.parse(await readFile(at(PROFILE), 'utf8')).answers['Q-CARD-DATA'].answer).toBe('yes');
     });
 
+    it('given again waits once: the last one of the same person to the same question, and room is made for it', async () => {
+        // No git here: a hundred writes would ask it hundreds of times.
+        await mkdir(at('.git'));
+        const held = new ComplianceHeld({ file: null, workspaceName: () => 'Shop' });
+        const files = new ComplianceFiles({ held, gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) });
+        const host = new ComplianceHost({ folderOf: () => folder, files, today: () => '2026-12-23' });
+        const g = { held, host, write: () => host.writeReport('shop', review()), press: (option: string) => files.answer(held.items()[0]!.id, option) };
+        const waiting = () => held.asked(held.items()[0]!.id)!.waiting.length;
+        await g.write();
+        for (let i = 0; i < 60; i++) expect(await g.host.answer('shop', { 'Q-CARD-DATA': i % 2 ? 'yes' : 'no' }, 'person')).toMatchObject({ ok: false, held: 'public' });
+        expect(waiting()).toBe(2);
+        const [card] = g.held.items();
+        // Another question, and somebody else's answer to the same one, are not it.
+        await g.host.answer('shop', { 'Q-SOC2-ASKED': 'no' }, 'person');
+        await g.host.answer('shop', { 'Q-CARD-DATA': 'no' }, 'guest');
+        await g.host.answer('shop', { 'Q-CARD-DATA': 'no' }, 'agent', 'agent-a');
+        expect(waiting()).toBe(5);
+        expect(g.held.items()[0]!.id).toBe(card!.id);
+        for (let i = 0; i < 45; i++) await g.write();
+        expect(waiting()).toBe(50);
+        expect(await g.write()).toMatchObject({ ok: false, full: true });
+        expect(await g.host.answer('shop', { 'Q-SOC2-ASKED': 'yes' }, 'person')).toMatchObject({ held: 'public' });
+        expect(waiting()).toBe(50);
+        // The guest and the agent answered after the person, and may not change that.
+        await expect(g.press('write')).rejects.toThrow('A person answered');
+        const saved = JSON.parse(await readFile(at(PROFILE), 'utf8')).answers;
+        expect([saved['Q-CARD-DATA'], saved['Q-SOC2-ASKED']]).toEqual([expect.objectContaining({ answer: 'yes', by: 'person' }), expect.objectContaining({ answer: 'yes', by: 'person' })]);
+    });
+
+    it('its card says that it is lost if Genie stops before the answer', async () => {
+        repo(HUB);
+        const g = run({ 'example/shop': false });
+        await g.write();
+        expect(g.held.items()[0]!.why).toMatch(/lost if Genie stops before you answer/);
+    });
+
     it('that cannot be written any more is said to the person', async () => {
         repo(HUB);
         const g = run({ 'example/shop': false });

@@ -70,7 +70,7 @@ for (const stem of stems) {
     // What others made (Tynn #1202): the list this build made, whole, and in it what this package is known to hold.
     const list = packed(others);
     const made = track === 'browser' ? BROWSER_NOTICES : readFileSync(track === 'launcher' ? LAUNCHER_NOTICES : APP_NOTICES, 'utf8');
-    const known = track === 'launcher' ? ['ed25519-dalek', 'wry', 'ureq'] : track === 'browser' ? [] : ['react-dom', 'tailwindcss', 'node-pty', 'electron-updater', 'lazy-val', '@napi-rs/keyring-win32-x64-msvc', '@napi-rs/keyring-linux-x64-gnu'];
+    const known = track === 'launcher' ? ['ed25519-dalek', 'wry', 'ureq'] : track === 'browser' ? [] : ['react-dom', 'tailwindcss', '@particle-academy/fancy-pty', 'electron-updater', 'lazy-val', '@napi-rs/keyring-win32-x64-msvc', '@napi-rs/keyring-linux-x64-gnu'];
     say(list.length > 0 && list === made && known.every((k) => list.includes(`\n${k} `)), `${stem}: carries the third-party notices this build made (${others}, ${Math.round(Buffer.byteLength(list) / 1024)} KB, sha256 ${sha(Buffer.from(list)).slice(0, 16)})`);
     // Held to what is in the package itself (Tynn #1224): every packed module by its package.json, Caddy's Go modules and the
     // launcher's Rust by what the programs say they were made from.
