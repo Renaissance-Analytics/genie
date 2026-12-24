@@ -135,7 +135,7 @@ describe('Take Over asks for the agent’s own key, and changes nothing its sess
     it('it is the key its session has, whatever tynn entry the workspace holds', async () => {
         const t = keys(); await linked(); await put(CLAUDE, json(managed));
         const agent = agentOf('claude'), session = await t.start(agent);
-        expect(await t.keys.takeOver(agent)).toEqual(session.servers[0]);
+        expect(await t.keys.takeOver(agent)).toEqual({ server: session.servers[0], why: null });
         expect(t.state.minted).toBe(1);
         expect(await read(CLAUDE)).toBe(json(managed));
     });
@@ -143,7 +143,7 @@ describe('Take Over asks for the agent’s own key, and changes nothing its sess
     it('none to be had: none is given, and no sign-in restarts an agent for a Take Over alone', async () => {
         const t = keys({ signedIn: false }); await linked();
         const agent = agentOf('claude');
-        expect(await t.keys.takeOver(agent)).toBeNull();
+        expect(await t.keys.takeOver(agent)).toEqual({ server: null, why: 'refused' });
         t.tynn.signedIn = true;
         expect(await t.keys.recovery()).toEqual([]);
     });
@@ -152,12 +152,14 @@ describe('Take Over asks for the agent’s own key, and changes nothing its sess
         const t = keys({ signedIn: false }); await linked();
         const agent = agentOf('claude'); await t.start(agent);
         t.tynn.signedIn = true;
-        expect(await t.keys.takeOver(agent)).not.toBeNull();
+        expect((await t.keys.takeOver(agent)).server).not.toBeNull();
         expect(await t.keys.recovery()).toEqual([agent.id]);
     });
 
-    it('a workspace not linked to Tynn has none', async () => {
-        expect(await keys().keys.takeOver(agentOf('claude'))).toBeNull();
+    it('a workspace not linked to Tynn has none, and nothing to say; one whose link cannot be read says so', async () => {
+        expect(await keys().keys.takeOver(agentOf('claude'))).toEqual({ server: null, why: null });
+        await put('project.json', '{not json');
+        expect(await keys().keys.takeOver(agentOf('claude'))).toEqual({ server: null, why: 'workspace' });
     });
 });
 

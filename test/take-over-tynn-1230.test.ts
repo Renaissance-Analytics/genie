@@ -31,7 +31,7 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 20, re
 const agent = (provider: 'claude' | 'codex' = 'claude'): AgentRecord => agentRecord({ id: mintAgentId(), workspaceId: 'fixture', provider, name: 'fixture' });
 const files = (map: Readonly<Record<string, string>>): Pick<TakeOverLaunchPorts['lookup'], 'isFile' | 'readText'> => ({ isFile: (path) => path in map, readText: (path) => map[path] ?? '' });
 const LINUX: TakeOverLaunchPorts['lookup'] = { platform: 'linux', env: { PATH: '/usr/bin' }, ...files({ '/usr/bin/claude': '' }) };
-const ports = (over: Partial<TakeOverLaunchPorts> = {}): TakeOverLaunchPorts => ({ configured: () => undefined, lookup: LINUX, tynn: async () => TYNN, places: [join(dir, 'genie')], restrict: async () => {}, ...over });
+const ports = (over: Partial<TakeOverLaunchPorts> = {}): TakeOverLaunchPorts => ({ configured: () => undefined, lookup: LINUX, tynn: async () => ({ server: TYNN, why: null }), places: [join(dir, 'genie')], restrict: async () => {}, ...over });
 
 async function launched(over: Partial<TakeOverLaunchPorts> = {}, record = agent()) {
     const got = await takeOverLaunch(record, ports(over));
@@ -64,8 +64,9 @@ describe('the agent’s own key', () => {
         expect(readdirSync(join(dir, 'genie'))).toEqual([]);
     });
 
-    it.each([['has none', async () => null], ['could not be read', async () => { throw new Error('refused'); }]])('%s: the name tynn is denied, so no other entry is used in its place', async (_name, tynn) => {
+    it.each([['is not linked to Tynn', async () => ({ server: null, why: null }), undefined], ['has none now', async () => ({ server: null, why: 'offline' as const }), 'offline'], ['could not be read', async () => { throw new Error('refused'); }, 'failed']])('%s: the name tynn is denied, so no other entry is used in its place, and why goes with it', async (_name, tynn, why) => {
         const t = await launched({ tynn });
+        expect(t.got.noTynn).toBe(why);
         expect(t.mcpFile).toBeNull();
         expect(t.settings).toEqual({ attribution: { commit: '', pr: '' }, deniedMcpServers: [{ serverName: 'tynn' }] });
     });
@@ -119,6 +120,15 @@ describe('a folder name does not cost a person Take Over', () => {
         expect(everything(dir)).toEqual([]);
     });
 
+    it('a click after the cause is gone opens it', async () => {
+        writeFileSync(join(dir, 'in-the-way'), '');
+        const places = [join(dir, 'in-the-way', 'genie')];
+        expect(await takeOverLaunch(agent(), ports({ places }))).toMatchObject({ ok: false, reason: expect.stringContaining(places[0]!) });
+        rmSync(join(dir, 'in-the-way'));
+        const again = await launched({ places });
+        expect(again.mcpFile).toContain(places[0]!);
+    });
+
     it('no folder will do: refused in plain words that name the folder, and nothing is left', async () => {
         const got = await takeOverLaunch(agent(), ports({ lookup: windows({ [`${NPM}\\claude.cmd`]: '@call something %*\r\n' }), places: [PLACE()] }));
         expect(got.ok).toBe(false);
@@ -162,6 +172,12 @@ describe('one click, one Take Over, and its files go when it does', () => {
         });
         return { state, host, service, record, exit: (id: string) => exit(id, 0) };
     }
+
+    it('without the agent’s Tynn: every click on it is told why, the one that finds it open too', async () => {
+        const r = rig({ launchFor: async () => ({ ok: true, command: 'claude', noTynn: 'offline', ended: () => {} }) });
+        expect(await r.service.start(r.record.id)).toMatchObject({ ok: true, started: true, noTynn: 'offline' });
+        expect(await r.service.start(r.record.id)).toMatchObject({ ok: true, started: false, noTynn: 'offline' });
+    });
 
     it('two clicks at once open one TUI, and the second is told it did not start it', async () => {
         const r = rig();
