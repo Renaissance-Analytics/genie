@@ -34,7 +34,7 @@ afterEach(() => { hook.fail.clear(); vi.restoreAllMocks(); rmSync(ws, { recursiv
 const fails = (code: string, syscall = 'open') => Object.assign(new Error(code), { code, syscall });
 const reason = async (run: Promise<unknown>): Promise<string> => run.then(() => 'it was done', (error: Error) => error.message);
 
-const USED = 'because another program is using it', FULL = 'because the disk is full', FIXED = 'because the disk can only be read';
+const USED = 'because another program is using it', FULL = 'because the disk is full', FIXED = 'because the disk is read-only';
 describe('the words', () => {
     it.each([
         ['EBUSY', 'open', USED, USED],

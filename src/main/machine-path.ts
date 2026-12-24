@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyShellBlock, hasShellBlock, removeShellBlock, shellFilesToEdit, windowsPathHas, windowsPathWith, windowsPathWithout } from '../core/machine-path.js';
-import { readPersonsFileSync } from './persons-file.js';
+import { couldNotBe, LeftAlone, readPersonsFileSync } from './persons-file.js';
 import type { CommandRunner } from './toolchain-prober.js';
 
 /**
@@ -110,7 +110,7 @@ export async function applyMachinePath(consent: boolean, ports: MachinePathPorts
             ports.fs.writeText(f, next);
             back = ports.fs.readText(f);
         } catch (error) {
-            return { kind: 'not-applied', reason: `${f} could not be written (${error instanceof Error ? error.message : String(error)})` };
+            return { kind: 'not-applied', reason: error instanceof LeftAlone ? error.message : `${f} ${couldNotBe('written', f, error)}` };
         }
         if (back !== next) return { kind: 'not-applied', reason: `${f} was written, but it does not read back as Genie wrote it` };
     }

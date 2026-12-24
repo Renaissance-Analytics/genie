@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash, createPrivateKey, createPublicKey, X509Certificate, type KeyObject } from 'node:crypto';
 import { join } from 'node:path';
+import { couldNotBe } from './persons-file.js';
 import {
     BACKDATE_MS,
     CA_VALIDITY_MS,
@@ -54,9 +55,8 @@ const readText = (path: string): string | null => {
 /** A file of Genie's own authority; null: there is none. One that cannot be read now is thrown: the person trusted it, and a new one would have to be trusted again (Tynn #1308). */
 const readOwn = (dir: string, name: string): string | null => {
     try { return readFileSync(join(dir, name), 'utf8'); } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'ENOENT') return null;
-        throw new Error(`${name} could not be read (${code ?? 'an error'}), and Genie did not make a new one in its place`);
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw new Error(`${name} ${couldNotBe('read', join(dir, name), error)}, and Genie did not make a new one in its place`);
     }
 };
 
