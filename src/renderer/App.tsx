@@ -30,8 +30,8 @@ import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute,
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
 import { parseTabs } from '../core/workspace-tabs.js';
-import { addressOf, rehomeAddress, type AddressContext } from '../core/address.js';
-import { routeFor, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
+import { addressOf, type AddressContext } from '../core/address.js';
+import { routeFor, useAddressBack, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
 import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
@@ -1309,16 +1309,7 @@ function DesktopApp({ bridge }: AppProps) {
     // LEAVING A REMOTE HOST (the two-VM proof, 2026-10-20): the address named that machine; once this window's own snapshot
     // names this one, the same page comes back here — Disconnect on the host's Remote access lands on this machine's Remote
     // access (the host it left is listed there), not the Dashboard. Not in a window BOUND to a host: it waits for its host.
-    const leftHost = useRef<string | null>(null);
-    useEffect(() => {
-        if (remote.state?.connected && remote.state.host) { leftHost.current = remote.state.host; return; }
-        const from = leftHost.current;
-        const here = snapshot.workstation?.name;
-        if (remote.bound || from === null || !here || here.toLowerCase() === from.toLowerCase()) return;
-        leftHost.current = null;
-        const next = rehomeAddress(address, from, here);
-        if (next !== address) window.location.replace(`#${next}`);
-    }, [remote.state?.connected, remote.state?.host, remote.bound, snapshot.workstation?.name, address]);
+    useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
     const [features, setFeatures] = useFeatures(resolvedBridge);
     // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
     const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);

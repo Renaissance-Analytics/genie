@@ -81,6 +81,19 @@ export function useAddressInScope(address: string, inScope: (route: string) => s
     }, [route, asked]);
 }
 
+/** Leaving a remote host: the address named that machine; once the window's own snapshot names this one, the same page comes back here. */
+export function useAddressBack(address: string, remote: { readonly connected: boolean; readonly host: string | null; readonly bound: boolean }, here: string | null): void {
+    const leftHost = useRef<string | null>(null);
+    useEffect(() => {
+        if (remote.connected && remote.host) { leftHost.current = remote.host; return; }
+        const from = leftHost.current;
+        if (remote.bound || from === null || !here || here.toLowerCase() === from.toLowerCase()) return;
+        leftHost.current = null;
+        const next = rehomeAddress(address, from, here);
+        if (next !== address) window.location.replace(`#${next}`);
+    }, [remote.connected, remote.host, remote.bound, here, address]);
+}
+
 /** The address the window is at: its hash as it is now (as useRoute reads it), or `rendered` where there is no window. */
 function currentAddress(rendered: string): string {
     if (typeof window === 'undefined') return rendered;
