@@ -292,7 +292,7 @@ describe('an old Genie skill that goes', () => {
             hook.fail.set(at(`${OLD}/SKILL.md`), code);
             await docs();
             expect(text(`${OLD}/SKILL.md`)).toBe('with a note of mine\n');
-            expect(failed().skills).toBe(couldNot('SKILL.md', code));
+            expect(failed().skills).toBe(couldNot('SKILL.md', code).replace(' Genie left it as it is.', ''));
         });
     }
 
