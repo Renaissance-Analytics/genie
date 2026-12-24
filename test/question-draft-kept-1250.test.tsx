@@ -329,6 +329,23 @@ for (const [where, Surface] of [['the Deck', Deck], ['the phone', Phone]] as con
             expect(document.querySelector('[data-question-note]')).toBeNull();
         });
 
+        it('emptied, it no longer says that what was written is still here; written in again, it does (Tynn #1266)', () => {
+            const says = () => document.querySelector('[data-question-left]')?.textContent ?? '';
+            draw(<Surface items={[q('q_1', V0)]} />);
+            const field = beginTyping();
+            draw(<Surface items={[]} />);
+            expect(says()).toMatch(/no longer asked.*What you wrote is still here\.$/);
+            clearField(field);
+            expect(says()).toMatch(/no longer asked.*It stays until you close it\.$/);
+            expect(says()).not.toContain('What you wrote');
+            typeKeys(field, 'n');
+            expect(says()).toMatch(/What you wrote is still here\.$/);
+            // A pick is something of theirs too, with the note empty.
+            clearField(field);
+            pressOn(option('SQLite'));
+            expect(says()).toMatch(/What you wrote is still here\.$/);
+        });
+
         it('withdrawn, then the only pick taken back: it stays until the person closes it', () => {
             draw(<Surface items={[q('q_1', V0)]} />);
             pressOn(option('SQLite'));
