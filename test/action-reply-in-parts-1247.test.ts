@@ -23,11 +23,14 @@ beforeEach(() => { acted = []; vi.useFakeTimers({ toFake: ['setTimeout', 'clearT
 afterEach(() => { (g as Genies | undefined)?.end(); vi.useRealTimers(); });
 const host = async (text: string, protocol?: ProtocolOffer) => { g = await genies({ agents: [], act: (action) => { acted.push(action); return reply(text); }, ...(protocol ? { protocol } : {}) }); };
 type Answer = { mail?: { message?: { text: string } }; remote?: { pin: unknown; devices: unknown[]; pairRequests: unknown[] } };
-async function ask(grant: Record<string, unknown>, options?: RemoteOptions): Promise<Answer> {
-    const client = await g.connect(grant, options);
+const READ = { kind: 'mail.read', id: 'm2' } as const;
+/** From a window that drives, as an action takes; what is counted after that is the action's alone. */
+async function ask(grant: Record<string, unknown>, options: RemoteOptions = {}, action: unknown = READ): Promise<Answer> {
+    const client = await g.connect(grant, { drive: true, ...options });
+    await settle();
     g.received.length = 0;
     g.reads.length = 0;
-    const asking = client.bridge.features!.act({ kind: 'mail.read', id: 'm2' });
+    const asking = client.bridge.features!.act(action as never);
     asking.catch(() => {});
     await settle(600);
     return await asking as unknown as Answer;
@@ -98,10 +101,18 @@ describe('a guest', () => {
         expect(JSON.stringify(answer)).not.toMatch(new RegExp(`${PIN}|${DEVICE}`));
     });
 
-    it('of one workspace: refused, or told only that it was done; never the reply', async () => {
-        await host(LARGE);
-        await ask(GUEST_OF_TYNN).catch(() => null);
+    it('of one workspace: may read no mail, and its answer to a question is told as done, never with the reply', async () => {
+        g = await genies({ agents: [{ id: 'agent_a', name: 'atlas', workspaceId: 'tynn', rows: [] }], act: (action) => { acted.push(action); return reply(LARGE); } });
+        const item = { id: 'q_1', source: 'agent-question', agentId: 'agent_a' };
+        const before = g.snapshot;
+        g.snapshot = () => ({ ...(before() as object), deckItems: [item] });
+        await expect(ask(GUEST_OF_TYNN)).rejects.toThrow(/full control/);
+        expect(acted).toEqual([]);
+        const answer = await ask(GUEST_OF_TYNN, {}, { kind: 'deck.answer', item, optionId: 'yes' });
+        expect(acted).toHaveLength(1);
+        expect(answer.mail?.message).toBeUndefined();
         expect(inParts()).toBe(false);
+        expect(wire()).toContain('"revision"');
         expect(wire()).not.toContain('word word');
     });
 });
