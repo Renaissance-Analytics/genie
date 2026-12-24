@@ -101,13 +101,18 @@ describe('a guest', () => {
         expect(JSON.stringify(answer)).not.toMatch(new RegExp(`${PIN}|${DEVICE}`));
     });
 
-    it('of one workspace: may read no mail, and its answer to a question is told as done, never with the reply', async () => {
+    it('of one workspace: may read no mail; the host is not asked', async () => {
+        await host(LARGE);
+        await expect(ask(GUEST_OF_TYNN)).rejects.toThrow(/full control/);
+        expect(acted).toEqual([]);
+        expect(wire()).not.toContain('word word');
+    });
+
+    it('of one workspace: its answer to a question is told as done, never with the reply', async () => {
         g = await genies({ agents: [{ id: 'agent_a', name: 'atlas', workspaceId: 'tynn', rows: [] }], act: (action) => { acted.push(action); return reply(LARGE); } });
         const item = { id: 'q_1', source: 'agent-question', agentId: 'agent_a' };
         const before = g.snapshot;
         g.snapshot = () => ({ ...(before() as object), deckItems: [item] });
-        await expect(ask(GUEST_OF_TYNN)).rejects.toThrow(/full control/);
-        expect(acted).toEqual([]);
         const answer = await ask(GUEST_OF_TYNN, {}, { kind: 'deck.answer', item, optionId: 'yes' });
         expect(acted).toHaveLength(1);
         expect(answer.mail?.message).toBeUndefined();
