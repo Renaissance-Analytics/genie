@@ -44,8 +44,9 @@ describe('the shell draws it (comments stripped)', () => {
         const src = readFileSync(new URL('../src/renderer/Shell.tsx', import.meta.url), 'utf8').split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, '')).join('\n');
         expect(src).toMatch(/installScreen\(updateState, installAsked\)/);
         expect(src).toMatch(/<InstallScreen\b/);
-        const clicks = src.match(/action === 'update-install'\) [^;\n]*;/g) ?? [];
-        expect(clicks.length).toBeGreaterThanOrEqual(2);
-        for (const c of clicks) expect(c).toMatch(/askInstall\(\)/);
+        // Every way to install goes through askInstall: the update's own buttons, and the two notices' (Tynn #1285).
+        expect(src).toMatch(/action === 'update-install' \? askInstall\(\)/);
+        expect(src.match(/install: askInstall,/g) ?? []).toHaveLength(2);
+        expect(src.match(/updates\.install\(/g) ?? []).toHaveLength(1);
     });
 });

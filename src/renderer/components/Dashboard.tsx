@@ -1,3 +1,5 @@
+import { updateAction } from '../../core/host-actions.js';
+import { HostButton } from './HostButton.js';
 import { trayOf } from '../../core/row-tray.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
 import { ageLabel, revealOf, type Reveal } from '../../core/reveal.js';
@@ -305,7 +307,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     workspaceColor?: string | undefined;
     workspaceFault?: WorkspaceFault | null | undefined;
     workspacePulsed?: boolean | undefined;
-    onLocateRepo?: ((workspaceId: string, repo: string) => void) | undefined;
+    onLocateRepo?: ((workspaceId: string, repo: string) => unknown) | undefined;
     onLocateFolder?: ((workspaceId: string) => void) | undefined;
     onOpenWorkspace?: ((workspaceId: string) => void) | undefined;    /** What the agent just did with Genie (genie#1209), shown beside its name for a moment. */
     emoji?: string | undefined;
@@ -379,7 +381,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 {workspaceFault && looking ? <span data-workspace-fault-seen="" role="img" aria-label={workspaceFault.text} title={workspaceFault.text} className="shrink-0 text-[var(--warning)]"><Icon name="triangle-alert" size="xs" /></span>
                     : workspaceFault?.kind === 'folder'
                     ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateFolder?.(row.workspaceId); }} />
-                    : workspaceFault ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateRepo?.(row.workspaceId, workspaceFault.repo); }} /> : null}
+                    : workspaceFault ? <HostButton action="repo.locate" of={`${row.workspaceId}/${workspaceFault.repo}`} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" run={() => onLocateRepo?.(row.workspaceId, workspaceFault.repo)} /> : null}
             </div> : null}
             <div data-column="status" className="flex min-w-0 items-center gap-1.5">
                 <span className={`shrink-0 font-medium ${STATUS_TONE[status.tone]}`}>{status.word}</span>
@@ -535,7 +537,7 @@ export interface DashboardProps {
     /** Workspace-level faults by workspace id (a missing repo), from the registry each workspace lists; absent = none seen. */
     faults?: Readonly<Record<string, WorkspaceFault | null | undefined>> | undefined;
     /** The fault's fix: the workspace's registry, where the path is edited. */
-    onLocateRepo?: ((workspaceId: string, repo: string) => void) | undefined;
+    onLocateRepo?: ((workspaceId: string, repo: string) => unknown) | undefined;
     /** The fix for a workspace whose own folder is not there (host split P7): the host's picker, then its registry is told. */
     onLocateFolder?: ((workspaceId: string) => void) | undefined;
     /** A broken row's fix button (`core/dashboard-view.ts` `fixRoute`); absent = the button opens the agent. */
@@ -617,7 +619,7 @@ export interface DashboardWaiting {
     onDismissStale?: ((ids: string[]) => void) | undefined;
     onTrustWorkspace?: ((workspaceId: string) => Promise<unknown>) | undefined;
     /** The signal strip's update door (download, then install). */
-    onSignalAction?: ((action: SignalAction) => void) | undefined;
+    onSignalAction?: ((action: SignalAction) => unknown) | undefined;
     /** The action in flight on one of Genie's own items: that button shows progress, its row takes no second press. */
     busy?: { itemId: string; optionId: string } | null | undefined;
     /** The approvals a toast carries (core/approval-toasts.ts): the toast answers them, their rows show a marker. */
@@ -946,8 +948,13 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             {/* Silent unless something is true, and every signal a door (the Deck's, kept). Where the words do not fit, the icon and the count. */}
             {tab === 'agents' && strip.length > 0 ? (
                 <div data-signal-strip="" className="ml-auto flex min-w-0 items-center gap-2 self-center overflow-x-auto p-0.5 [scrollbar-width:none]">
-                    {strip.map((signal) => (
-                        <Button size="xs" key={signal.kind} type="button" icon={SIGNAL_ICON[signal.kind]} data-signal={signal.kind} data-nav={signal.route} data-action={signal.action} title={signal.label} aria-label={signal.label} onClick={() => (signal.action ? waiting?.onSignalAction?.(signal.action) : go(signal.route))} className={`${HEADER_BUTTON} shrink-0 whitespace-nowrap`}>
+                    {strip.map((signal) => signal.action ? (
+                        <HostButton action={updateAction(signal.action)} size="xs" key={signal.kind} type="button" icon={SIGNAL_ICON[signal.kind]} data-signal={signal.kind} data-nav={signal.route} data-action={signal.action} title={signal.label} aria-label={signal.label} run={() => waiting?.onSignalAction?.(signal.action!)} className={`${HEADER_BUTTON} shrink-0 whitespace-nowrap`}>
+                            <span data-signal-words="" className="hidden @3xl:inline">{signal.label}</span>
+                            {signal.count !== undefined ? <span data-signal-count="" className="tabular-nums @3xl:hidden">{signal.count}</span> : null}
+                        </HostButton>
+                    ) : (
+                        <Button size="xs" key={signal.kind} type="button" icon={SIGNAL_ICON[signal.kind]} data-signal={signal.kind} data-nav={signal.route} data-action={signal.action} title={signal.label} aria-label={signal.label} onClick={() => go(signal.route)} className={`${HEADER_BUTTON} shrink-0 whitespace-nowrap`}>
                             <span data-signal-words="" className="hidden @3xl:inline">{signal.label}</span>
                             {signal.count !== undefined ? <span data-signal-count="" className="tabular-nums @3xl:hidden">{signal.count}</span> : null}
                         </Button>
@@ -1001,7 +1008,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     {faults?.[workspace.id]?.kind === 'folder' ? <Button type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" onClick={() => onLocateFolder?.(workspace.id)}>Locate folder</Button> : null}
                 </span>}
                 {faults?.[workspace.id]?.kind === 'folder' ? null
-                    : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Acts><Button type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" onClick={() => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo)}>Locate repo</Button></Acts></> : null}
+                    : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Acts><HostButton action="repo.locate" of={`${workspace.id}/${faults[workspace.id]!.repo}`} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" run={() => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo)}>Locate repo</HostButton></Acts></> : null}
             </div>)}
             <MailSignalLayer signals={mailSignals ?? []} />
             {arcs.paths ? <FlightPaths arcs={arcs.paths.arcs} size={arcs.paths.size} pointer={arcs.paths.pointer} reducedMotion={arcs.paths.reducedMotion} /> : null}
@@ -1021,7 +1028,7 @@ export interface RateLimitPillsProps {
     /** Every known account and the standing offers (Tynn #483): a provider with accounts draws its account chip instead. */
     accounts?: AccountsSnapshot | undefined;
     onSwitchAccount?: ((provider: string, choose?: string) => void) | undefined;
-    onDismissSwitchOffer?: ((id: string) => void) | undefined;
+    onDismissSwitchOffer?: ((id: string) => unknown) | undefined;
     onDesignSignIn?: (() => void) | undefined;
     /** Tynn #1182: open Settings → Providers. */
     onOpenSettings?: (() => void) | undefined;

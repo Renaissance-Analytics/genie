@@ -10,7 +10,7 @@ import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot } from '../src/renderer/br
 import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
 import { TurnStop } from '../src/renderer/components/TurnStop.js';
 import { Shell } from '../src/renderer/Shell.js';
-import { Button } from '@particle-academy/react-fancy';
+import { HostButton } from '../src/renderer/components/HostButton.js';
 
 /**
  * ONE STOP, AND IT STOPS THE TURN (the owner, 2026-10-15: "I hit the stop button at the bottom that appears under the
@@ -99,13 +99,13 @@ describe('the chat’s Stop', () => {
 
     it('the button says what it does and pressing it asks ONCE — it carries no other action', () => {
         let stops = 0;
-        const button = elements(TurnStop({ onStop: () => { stops += 1; }, agentName: 'lark' })).filter((e) => e.type === Button);
+        const button = elements(TurnStop({ of: 'a_lark', onStop: () => { stops += 1; }, agentName: 'lark' })).filter((e) => e.type === HostButton);
         expect(button).toHaveLength(1);
         expect(button[0]!.props['data-action']).toBe('stop-turn');
         expect(button[0]!.props['title']).toBe('Stop this turn — lark keeps running');
-        (button[0]!.props['onClick'] as () => void)();
+        (button[0]!.props['run'] as () => void)();
         expect(stops).toBe(1);
-        expect(renderToStaticMarkup(<TurnStop onStop={() => {}} />)).toContain('Stop this turn');
+        expect(renderToStaticMarkup(<TurnStop of="a_lark" onStop={() => {}} />)).toContain('Stop this turn');
     });
 
     it('turnStopOffered: a running, unbroken, working turn on a driver that can cancel — and nothing else', () => {

@@ -1,3 +1,4 @@
+import { HostButton } from './HostButton.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { createContext, useContext, useEffect, useRef } from 'react';
 import type { TynnTooOld } from '../../core/tynn-too-old.js';
@@ -48,12 +49,11 @@ export function TynnTooOldNotice({ tooOld, updates, compact = false }: { tooOld:
     const { recheck, hostOlder } = useContext(TynnTooOldContext);
     // The host's update is the launcher's to apply: one button to its Updates window, whatever the updater last said.
     const button = hostOlder ? { ...updateGenieButton(null), label: 'Open Updates', action: 'launcher' as const, icon: 'download' } : updateGenieButton(updates?.state ?? null);
-    const act = (): void => {
+    const act = (): unknown => {
         if (!updates || !button.action) return;
-        if (button.action === 'check') updates.check();
-        else if (button.action === 'download') updates.download();
-        else if (button.action === 'install') updates.install();
-        else updates.openLauncher?.();
+        if (button.action === 'check') return updates.check();
+        if (button.action === 'download') return updates.download();
+        return button.action === 'install' ? updates.install() : updates.openLauncher?.();
     };
     return (
         <section
@@ -75,16 +75,17 @@ export function TynnTooOldNotice({ tooOld, updates, compact = false }: { tooOld:
             {tooOld.minGenie ? <p data-tynn-too-old-min="" className="text-[12px] text-[var(--fg-2)]">Tynn needs Genie {tooOld.minGenie} or newer.</p> : null}
             {updates ? (
                 <div className={`flex flex-col gap-2 ${compact ? 'items-start' : 'w-full items-center'}`}>
-                    <Button
+                    <HostButton
+                        action={button.action === 'launcher' ? 'update.open-launcher' : button.action === 'download' || button.phase === 'downloading' ? 'update.download' : button.action === 'install' || button.phase === 'installing' ? 'update.install' : 'update.check'}
                         type="button"
                         size="sm"
                         icon={button.icon}
                         data-tynn-update=""
                         data-update-phase={button.phase}
-                        loading={button.busy}
-                        disabled={button.busy || button.action === null}
-                        onClick={act}
-                    >{button.label}</Button>
+                        underWay={button.busy}
+                        disabled={button.action === null}
+                        run={act}
+                    >{button.label}</HostButton>
                     {button.percent !== null ? (
                         <div data-tynn-update-progress="" role="progressbar" aria-valuenow={button.percent} aria-valuemin={0} aria-valuemax={100} className="h-1 w-48 overflow-hidden rounded bg-[var(--bg-2)]">
                             <div className="h-full rounded bg-[var(--accent)]" style={{ width: `${button.percent}%` }} />
@@ -94,7 +95,7 @@ export function TynnTooOldNotice({ tooOld, updates, compact = false }: { tooOld:
                 </div>
             ) : <p className="text-[11px] text-[var(--fg-3)]">Update Genie from the update button in Genie's header.</p>}
             {/* Tynn rolled back, or never switched: asking again ends the state at once (Genie also asks by itself). */}
-            {recheck ? <Button type="button" size="sm" variant="ghost" icon="refresh-cw" data-tynn-recheck="" onClick={() => recheck()}>Ask Tynn again</Button> : null}
+            {recheck ? <HostButton action="tynn.recheck" type="button" size="sm" variant="ghost" icon="refresh-cw" data-tynn-recheck="" run={recheck}>Ask Tynn again</HostButton> : null}
         </section>
     );
 }
