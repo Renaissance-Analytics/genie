@@ -84,12 +84,14 @@ try {
     await until('the page connection', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60_000);
     hostRecord = json(join(runtime, 'host.json'));
     await page.send('Page.enable');
+    // Wide enough for the Stream beside the chat: at a test machine's 1024 px what a row says is out of view.
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1680, height: 900, deviceScaleFactor: 1, mobile: false });
 
     await closeWhatsNew((expression) => page.evaluate(expression));
 
     const BOX = `[data-chat="pinned"][data-chat-subject="${atlas.id}"] [data-chat-composer] [data-react-fancy-prompt-input]`;
     const FIELD = `${BOX} textarea, ${BOX} [contenteditable="true"]`, SEND = `${BOX} [data-react-fancy-prompt-input-send]`;
-    const shot = async (name) => { await sleep(500); const s = await page.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64')); console.log(`SHOT ${name}.png`); };
+    const shot = async (name) => { await sleep(500); const rows = await calls(); check(`${name}-on-screen`, rows.length > 0 && rows.every((c) => c.seen), 'what every call says is on the picture', rows.map((c) => c.seen)); const s = await page.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64')); console.log(`SHOT ${name}.png`); };
     /** A real press in the middle of what the selector finds, once it can be pressed there. */
     const press = async (selector) => {
         const at = await until(selector, () => page.evaluate((sel) => {
@@ -103,7 +105,10 @@ try {
     /** The Stream's call rows as a person reads them: the tool, what the row says of it, its note. */
     const calls = () => page.evaluate(() => [...document.querySelectorAll('[data-surface="agent"] [data-stream-row]')].flatMap((row) => {
         const kind = row.querySelector('[data-kind]')?.getAttribute('data-kind') ?? '';
-        return ['Bash', 'mcp__notes__search', 'Edit'].includes(kind) ? [{ kind, says: row.querySelector('[data-meta]')?.textContent ?? null, note: row.querySelector('[data-note]')?.textContent ?? null }] : [];
+        const meta = row.querySelector('[data-meta]'), r = meta?.getBoundingClientRect();
+        // Seen, not only there: both ends of the word are what is drawn at their place.
+        const seen = Boolean(r) && [r.left + 1, r.right - 1].every((x) => meta.contains(document.elementFromPoint(x, r.top + r.height / 2)));
+        return ['Bash', 'mcp__notes__search', 'Edit'].includes(kind) ? [{ kind, says: meta?.textContent ?? null, seen, note: row.querySelector('[data-note]')?.textContent ?? null }] : [];
     }));
     const says = async () => (await calls()).map((c) => c.says);
     const reads = async (want) => { const now = await says(); return now.length === want.length && now.every((s, i) => want[i].test(s ?? '')); };
