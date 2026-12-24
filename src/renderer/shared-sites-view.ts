@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { hasFullControl } from '../core/full-control.js';
+import { onlyLook } from '../core/only-look.js';
 import type { SharedSite, SharedSitesAnswer } from '../core/shared-sites.js';
 import type { SiteGuest } from './components/hosting-rows.js';
 import type { ActOutcome, FeatureAction, HostedSite } from './features.js';
@@ -12,7 +13,7 @@ import type { ActOutcome, FeatureAction, HostedSite } from './features.js';
 /** What this window's person may do with the sites it shows; undefined = everything: this machine's own window, or full control of the other (core/full-control.ts). */
 export function siteGuestOf(state: { connected: boolean; isOwner: boolean; workspaceId: string | null; readonly?: boolean; viewOnly?: boolean; locked?: boolean } | null | undefined): SiteGuest | undefined {
     if (!state || !state.connected) return undefined;
-    return state.readonly === true || state.viewOnly === true || (state.locked === true && !state.isOwner) ? 'look' : hasFullControl(state) ? undefined : 'open';
+    return onlyLook(state) !== null ? 'look' : hasFullControl(state) ? undefined : 'open';
 }
 
 /** A shared site as the Sites window draws one. */

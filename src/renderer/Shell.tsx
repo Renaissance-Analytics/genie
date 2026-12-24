@@ -103,6 +103,8 @@ import type { Attachment } from '../core/prompt-content.js';
 import type { ChatSendOutcome } from '../core/chat-send.js';
 import type { GAppListing, GAppsApi } from '../core/gapps.js';
 import { dndHeader, dndToggleAction } from '../core/dnd-header.js';
+import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
+import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
 
 
 /**
@@ -266,13 +268,13 @@ export interface ShellProps {
     onOpenAgent: (agentId: string) => void;
     /** The Dashboard's row click: that agent's chat, docked beside the Dashboard, which stays (genie#1209). */
     onChatAgent?: ((agentId: string) => void) | undefined;
-    onAddAgent: (workspaceId: string) => void;
+    onAddAgent: ((workspaceId: string) => void) | undefined;
     /** Open Save to repo for a workspace (Tynn #756). Absent = this host cannot save, so no button. */
     onSaveToRepo?: ((workspaceId: string) => void) | undefined;
     /** What the routed workspace's repo brings (Tynn #756): its count, and the click that opens them. */
     cloneOffers?: { workspaceId: string; count: number; onOpen: () => void } | undefined;
     /** The first-run invitation. Without it that button is a control that does nothing. */
-    onAddWorkspace: () => void;
+    onAddWorkspace: (() => void) | undefined;
     onWakeWorkspace?: ((workspaceId: string) => void) | undefined;
     /** The rail's Browser row opens the Genie browser window (beta.35 item 36); absent = the browser surface, as before. */
     onOpenBrowser?: (() => void) | undefined;
@@ -436,6 +438,8 @@ export type ShellRemote = {
     host: string; driver: string | null; driving: boolean; locked: boolean;
     /** The person at the host set this window to watch only (Tynn #732). */
     viewOnly?: boolean;
+    /** The link itself only reads; and whether this window is the host's owner's: a lock stops everybody else (Tynn #1265). */
+    readonly?: boolean; isOwner?: boolean;
     lostTo?: string | null; onTakeControl?: () => void;
     refusal?: string | null; needsBaton?: boolean; onDismissRefusal?: () => void;
     /** The host badge's Disconnect (Tynn #640). */
@@ -452,10 +456,46 @@ const PANEL_NAME: Record<DockPanel, string> = { chat: 'chat', files: 'file panel
 /** What a read-only workspace share's chat says where the composer would be (Tynn #690). */
 const READ_ONLY_CHAT = { kind: 'blocked' as const, reason: 'You have read-only access to this workspace: you can follow its agents, not message them.' };
 
+/** Why Compliance takes no answer here, before its own words. */
+export const COMPLIANCE_LOOKS: Readonly<Record<OnlyLook, string>> = { link: 'This link only reads.', view: 'This window only watches.', locked: 'This machine is locked.' };
+
 /** No Deck items yet: one array, so the toasts see the same list on every render until the snapshot brings one. */
 const NO_DECK_ITEMS: readonly DeckItem[] = [];
 
-export function Shell({
+/**
+ * WHAT A WINDOW THAT MAY ONLY LOOK IS NOT GIVEN (Tynn #1265; core/only-look.ts): every handler below changes something on the
+ * machine it shows, and without it its control is not drawn. The host refuses each of them all the same. A handler added to
+ * ShellProps goes here or on the test's list of those that only read or stay on this machine (only-look-1265.test.tsx).
+ */
+export const SHELL_WRITES = [
+    'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onDesignSignIn', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
+    'onAnswerDeckForm', 'onRestartAndSend', 'onResolveQueued', 'onAddAgent', 'onSaveToRepo', 'cloneOffers', 'onAddWorkspace', 'onWakeWorkspace', 'onAnswerCompliance',
+    'onPauseAgent', 'onResumeAgent', 'onTynnRecheck', 'onTakeOver', 'onOpenScratchTerminal', 'onChooseProviderProgram', 'onRestartAgent',
+    'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onAccountRetry', 'onDesignLogin', 'onSaveChat', 'onMoveNow',
+    'onSendAllKept', 'onSwitchToAccount', 'onStartAgent', 'onSafeModeStartAgent', 'onShareWorkstation', 'onAddWorkspaceFromGit', 'onAddWorkspaceFromTynn',
+] as const satisfies readonly (keyof ShellProps)[];
+
+/** What a window that may only look draws of the machine it shows. */
+function lookingProps(props: ShellProps, why: string): ShellProps {
+    const writes: readonly string[] = SHELL_WRITES;
+    const kept = Object.fromEntries(Object.entries(props).filter(([name]) => !writes.includes(name))) as unknown as ShellProps;
+    return { ...kept, onAddAgent: undefined, onAddWorkspace: undefined, onSend: () => Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: why }) };
+}
+
+/** The shell, and whether this window may act on what it shows: the same one either way, so nothing typed is lost when that changes. */
+export function Shell(props: ShellProps) {
+    const link = props.windowScope?.kind === 'workspace' && props.windowScope.readonly;
+    const look = onlyLook(link ? { ...props.remote, readonly: true } : props.remote);
+    const why = look === null ? null : onlyLookWords(look, props.remote?.host ?? null);
+    return (
+        <OnlyLookProvider reason={why}>
+            <ShellBody {...(why === null ? props : lookingProps(props, why))} look={look} />
+        </OnlyLookProvider>
+    );
+}
+
+function ShellBody({
+    look,
     route: askedRoute,
     windowScope = WORKSTATION_SCOPE,
     address,
@@ -526,7 +566,7 @@ export function Shell({
     dockNotice = null,
     onDismissDockNotice,
     onFilesDirtyChange,
-    updates = NO_UPDATES,
+    updates: givenUpdates = NO_UPDATES,
     onTynnRecheck,
     windowChrome,
     clientBuild = null,
@@ -594,7 +634,7 @@ export function Shell({
     onCancelAddGit,
     onConfirmAdd,
     onCancelAdd,
-}: ShellProps) {
+}: ShellProps & { look: OnlyLook | null }) {
     const hiddenWorkspaces = new Set([...(snapshot.hibernatedWorkspaces ?? []).map((w) => w.id), ...(snapshot.workspaces ?? []).filter((w) => w.asleep).map((w) => w.id)]);
     const agentDetail = suppliedAgentDetail?.agent.workspaceId && hiddenWorkspaces.has(suppliedAgentDetail.agent.workspaceId) ? null : suppliedAgentDetail;
     // Without the window's pick (a test, a remote window) a Dashboard row opens the agent's page, as before.
@@ -604,7 +644,9 @@ export function Shell({
     // A workspace window shows its workspace's page or one of its agents' and nothing else (Tynn #690): any other route —
     // App redirects it — draws that page here meanwhile, never a surface of the workstation's.
     const scoped = windowScope.kind === 'workspace' ? windowScope : null;
-    const readOnly = scoped?.readonly === true;
+    // It may only look (Tynn #1265): `lookingProps` has left out most of what writes; what is left is decided below.
+    const readOnly = look !== null;
+    const lookWords = useOnlyLook();
     /*
      * GENIE'S NOTICES AS TOASTS (Tynn #1068): Genie's own items, and anything with no agent row on the Dashboard to sit on, in
      * the same column. The board's agents: the roster's, less the hibernated or sleeping workspaces' (the Dashboard draws none
@@ -615,8 +657,8 @@ export function Shell({
         [snapshot.agents, snapshot.osAgent, snapshot.workspaces, snapshot.hibernatedWorkspaces]);
     const noticeFocus = useRef<HTMLDivElement | null>(null);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
-    // Read-only (a share) or view only (the host's person chose it, Tynn #732): nothing offers Take control.
-    const remoteShown = remote && (readOnly || remote.viewOnly === true) ? { ...remote, onTakeControl: undefined } : remote;
+    // It may only look: nothing offers Take control, or the host's update.
+    const remoteShown = remote && readOnly ? { ...remote, onTakeControl: undefined, update: undefined, updatePrompt: null } : remote;
     // A read-only share's terminals send nothing that acts (Tynn #691), wherever one is drawn. One object per bridge.
     const shownTerminals = useMemo(() => (readOnly ? readOnlyTerminals(terminals) : terminals), [readOnly, terminals]);
     const parsed = parseRoute(route);
@@ -641,12 +683,15 @@ export function Shell({
     const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
     const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
-        if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
+        if (!readOnly && item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
     });
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
-    const updateState = useUpdateState(updates);
+    // It may only look (Tynn #1265): what the updater says is read, in Settings; its update is offered nowhere and none of its verbs is held.
+    const updates = useMemo(() => (readOnly ? { ...NO_UPDATES, state: givenUpdates.state, subscribe: givenUpdates.subscribe } : givenUpdates), [readOnly, givenUpdates]);
+    const updaterSays = useUpdateState(updates);
+    const updateState = readOnly ? null : updaterSays;
     // RESTART TO INSTALL (genie#1201): the click shows the restart screen at once, before main has answered; main's
     // `installing` progress fills it in. A refused or failed install brings the window back.
     // A DECK ACTION IS NEVER A SILENT NO-OP (Tynn #600): a refused dismiss is said on its item, "Dismiss all" under the header.
@@ -674,7 +719,7 @@ export function Shell({
     }, [deckRefusal, deckFormRefusal, deckItemsNow]);
     // A WINDOW OF ONE WORKSPACE HAS NO DASHBOARD (Tynn #1264): with Control its page draws that workspace's agents' questions, to
     // be answered there. The agent decides whose one is, never its label; one that left while being written in has only that. A locked machine takes no answer: named only, as on View.
-    const pageQuestions = scoped && !readOnly && remote?.viewOnly !== true && remote?.locked !== true
+    const pageQuestions = scoped && !readOnly && remote?.locked !== true
         ? withoutGone(withLeft ?? NO_DECK_ITEMS, deckGone).filter((item) => {
             if (item.source !== 'agent-question' || item.agentId === null) return false;
             const agent = snapshot.agents.find((a) => a.id === item.agentId);
@@ -804,7 +849,8 @@ export function Shell({
     const chatTurnStop = chatThread !== null && onCancelTurn !== undefined && turnStopOffered(chatSession);
     // Which workspace the chat talks to, against the one on screen (core/chat-scope.ts; the owner's beta.26 report): another
     // workspace's agent is NAMED in the composer, and a workspace with no agent to message has no composer at all.
-    const scope = chatScope({ ...parsed, chat: chatThread?.agentId ?? parsed.chat }, snapshot.agents, snapshot.workspaces);
+    // One that may only look has nothing to type into: the reason in the composer's place, which keeps what was typed.
+    const scope = readOnly ? (scoped?.readonly ? READ_ONLY_CHAT : { kind: 'blocked' as const, reason: `${lookWords ?? ''} You can follow the agents, not message them.`.trim() }) : chatScope({ ...parsed, chat: chatThread?.agentId ?? parsed.chat }, snapshot.agents, snapshot.workspaces);
     // The chat agent's workspace — where a file it names lives. Genie's own chat has none (`__genie__`).
     const chatWorkspaceId = ((): string | null => {
         const ws = snapshot.agents.find((a) => a.id === chatThread?.agentId)?.workspaceId ?? null;
@@ -863,7 +909,7 @@ export function Shell({
                 update={scoped ? null : updateNotice}
                 version={scoped ? null : features.version ?? null}
                 // "Genie" and the build number open What's New (Tynn #1075): the window Help → What's new opens, over the page.
-                onOpenWhatsNew={scoped ? undefined : () => { void onFeature({ kind: 'whatsNew.show' }); }}
+                onOpenWhatsNew={scoped || readOnly ? undefined : () => { void onFeature({ kind: 'whatsNew.show' }); }}
                 onOpenUpdate={() => {
                     // Under the launcher (L6) the pill is its offer: its own Updates window opens, never Genie's download.
                     if (updateNotice?.action === 'launcher-updates') { void updates.openLauncher?.(); return; }
@@ -873,15 +919,15 @@ export function Shell({
                 outside={outsideExchanges && outsideExchanges.length > 0 ? { exchanges: outsideExchanges, onOpen: featureAsk && !scoped ? () => openInbox('') : undefined } : undefined}
                 inbox={featureAsk && !scoped ? { unread: features.inbox ? features.inbox.unread.length : null, open: inboxOpen, onToggle: () => openInbox(inboxOpen ? null : '') } : undefined}
                 workspace={onScreen ? { name: onScreen.name ?? folderName(onScreen.path), color: onScreen.color ?? null } : null}
-                flows={flowsLive.length > 0 || flowsEnded.length > 0 ? { live: flowsLive, ended: flowsEnded, now: Date.now(), workspaceId: scoped ? scoped.workspaceId : null, onOpen: (flowId) => { void onFeature({ kind: 'flows.openEditor', flowId }); }, onStop: (flowId) => { void onFeature({ kind: 'flows.stop', flowId }); } } : undefined}
+                flows={flowsLive.length > 0 || flowsEnded.length > 0 ? { live: flowsLive, ended: flowsEnded, now: Date.now(), workspaceId: scoped ? scoped.workspaceId : null, ...(readOnly ? {} : { onOpen: (flowId: string) => { void onFeature({ kind: 'flows.openEditor', flowId }); }, onStop: (flowId: string) => { void onFeature({ kind: 'flows.stop', flowId }); } }) } : undefined}
                 // CONNECT TO ANOTHER MACHINE among the same icons (genie#1278 C1; Genie 1's Hosts button): not in a window that
                 // already shows another machine (Genie 1 hid it in a host window). Every machine has it, whatever its role (Tynn #423).
                 connect={remote || scoped || !remoteConnect ? undefined : { workstations: remoteConnect.tynnWorkstations ?? null, onOpenWorkstation: remoteConnect.onOpenWorkstation, onOpenLink: remoteConnect.onOpenLink, onRefresh: remoteConnect.onRefresh, refresh: remoteConnect.refresh, onOpenOther: onOpenConnectOther }}
                 // THE GAPP STORE (GApps D5, Tynn #468): the GApps icon opens it, over the host's book (V7) in a local window.
-                gapps={scoped ? undefined : gappStore}
+                gapps={scoped || readOnly ? undefined : gappStore}
                 // DO NOT DISTURB (Tynn #655): Settings → General's own setting, read from this window's host snapshot and
                 // written through its feature channel — so a window on another machine shows and sets that machine's.
-                dnd={dndView && !scoped ? { view: dndView, onToggle: () => onFeature(dndToggleAction(dndView.on)) } : undefined}
+                dnd={dndView && !scoped && !readOnly ? { view: dndView, onToggle: () => onFeature(dndToggleAction(dndView.on)) } : undefined}
                 // THE ACCOUNT PILLS (Tynn #949): in the title bar, beside the workstation name, so they are on every view.
                 accountPills={scoped ? undefined : { limits: rateLimits ?? {}, accounts, onSwitchAccount, onDismissSwitchOffer, onDesignSignIn, onAccountsAct, onOpenSettings: () => onNavigate('genie://settings/providers'), now }}
             />
@@ -990,7 +1036,8 @@ export function Shell({
                     currentWorkspaceId={routeWorkspace(route, snapshot.agents)}
                     // Where an agent acted and the person has not been since (genie#1265).
                     pulsing={pulsingWorkspaces}
-                    available={railSurfacesFor(servable)}
+                    // The mail is read through the host's own action, which a window that may only look is refused (Tynn #1265).
+                    available={readOnly ? railSurfacesFor(servable).filter((s) => s !== 'mail') : railSurfacesFor(servable)}
                     onNavigate={onNavigate}
                     // Add a workspace from the rail, any time (Tynn #283): the same flow as the Dashboard's.
                     onAddWorkspace={onAddWorkspace}
@@ -1054,7 +1101,7 @@ export function Shell({
                             onAddWorkspace={onAddWorkspace}
                             onAddWorkspaceFromGit={onAddWorkspaceFromGit}
                             onAddWorkspaceFromTynn={onAddWorkspaceFromTynn}
-                            onAddAgent={() => { const w = snapshot.workspaces?.[0]; if (w) onAddAgent(w.id); }}
+                            onAddAgent={() => { const w = snapshot.workspaces?.[0]; if (w) onAddAgent?.(w.id); }}
                             onNavigate={onNavigate}
                         />
                     ) : null}
@@ -1100,9 +1147,9 @@ export function Shell({
                             scopeWorkspaceId={scoped?.workspaceId}
                             faults={workspaceFaults}
                             // The fix: the host's picker and the manifest write; without a bridge for it, the registry's page.
-                            onLocateRepo={onLocateRepo ?? ((id) => onNavigate(`genie://workspace/${id}`))}
+                            onLocateRepo={readOnly ? undefined : onLocateRepo ?? ((id) => onNavigate(`genie://workspace/${id}`))}
                             onLocateFolder={onLocateFolder}
-                            onFix={(fix) => {
+                            onFix={readOnly ? undefined : (fix) => {
                                 // The board's fix buttons act (`fixRoute`): two verbs Genie performs, else the agent's page.
                                 if (fix.kind === 'restart') onRestartAgent?.(fix.agentId);
                                 else if (fix.kind === 'takeover') onTakeOver?.(fix.agentId);
@@ -1142,6 +1189,7 @@ export function Shell({
                     ) : null}
 
                     {/* THE INBOX IS GENIE MAIL (Tynn #1135), and a page (Tynn #1258): what the hosted Mailpit caught, read through the host. */}
+                    {canServe && parsed.surface === 'mail' && readOnly ? <div data-surface="mail" className="flex h-full items-center justify-center"><OnlyLookLine /></div> : null}
                     {canServe && parsed.surface === 'mail' && featureAsk ? (
                         <ErrorBoundary surface="Inbox" resetKeys={[parsed.message]}>
                             <GenieMailPage
@@ -1150,6 +1198,7 @@ export function Shell({
                                 onOpen={(id) => onNavigate(mailRoute(id))}
                                 list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
                                 read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
+                                pictures={(id, urls) => featureAsk({ kind: 'mail.pictures', id, urls }).then((d) => { if (d.mail?.pictures?.id !== id) throw new Error('Genie Mail did not answer with its pictures'); return d.mail.pictures.pictures; })}
                                 setup={features.mail?.setup ?? null}
                                 onSetup={(setup) => pressMailSetup(setup, featureAsk, onNavigate)}
                             />
@@ -1158,23 +1207,23 @@ export function Shell({
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface guest={siteGuest} tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
-                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={askForCouncil} waiting={councilWaiting} onAnswerWaiting={(item, optionId) => onAnswerDeckItem(item, optionId)} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId) => onAnswerDeckItem(item, optionId)} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'compliance' ? (
                         <ErrorBoundary surface="Compliance" resetKeys={[parsed.workspaceId]}>
                             <ComplianceSurface
                                 bridge={compliance}
                                 workspaces={awake}
                                 workspaceId={complianceId}
-                                ask={complianceAgent ? { name: complianceAgent.name, run: (text) => askAgent(complianceAgent.id, text, 'Mend the compliance profile') } : undefined}
+                                ask={complianceAgent && !readOnly ? { name: complianceAgent.name, run: (text) => askAgent(complianceAgent.id, text, 'Mend the compliance profile') } : undefined}
                                 onOpenFile={complianceId === null ? undefined : (path) => onNavigate(openFileRoute(complianceId, path))}
                                 waiting={complianceWaiting}
                                 onAnswerWaiting={onAnswerCompliance}
-                                readOnly={readOnly ? 'This link only reads.' : remote?.viewOnly === true ? 'This window only watches.' : null}
+                                readOnly={look === null ? null : COMPLIANCE_LOOKS[look]}
                                 onPickWorkspace={(workspaceId) => onNavigate(formatRoute({ ...parsed, workspaceId }))}
                             />
                         </ErrorBoundary>
                     ) : null}
-                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updateState, onCheck: () => { void updates.check(); } }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => { void updates.check(); } }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
 
@@ -1192,7 +1241,7 @@ export function Shell({
                                         designed={parseTabs(typeof workspaceOps?.settings?.values?.['workspace_tabs'] === 'string' ? (workspaceOps.settings.values['workspace_tabs'] as string) : '{"tabs":[]}')}
                                         agents={agentTabsOf(snapshot.agents, agentWorkspace.id)}
                                         current={{ kind: 'agent', id: parsed.agentId }}
-                                        onShare={scoped ? undefined : workspaceOps?.onShare}
+                                        onShare={scoped || readOnly ? undefined : workspaceOps?.onShare}
                                         color={agentWorkspace.color ?? null}
                                         canDesign={!readOnly && Boolean(workspaceOps?.settings && workspaceOps.settings.values !== null)}
                                         hasSettings={Boolean(workspaceOps?.settings || workspaceOps?.governs || workspaceOps?.repos)}
@@ -1220,7 +1269,7 @@ export function Shell({
                                 chatRefs={chatRefs}
                                 planOpen={planOpen}
                                 onPlanCollapse={() => setPlanColumn(false)}
-                                onDiscussStep={(step) => discussStep(agentDetail.agent.id, step)}
+                                onDiscussStep={readOnly ? undefined : (step) => discussStep(agentDetail.agent.id, step)}
                                 agent={agentDetail.agent}
                                 session={agentDetail.session}
                                 startRefusal={agentDetail.refusal}
@@ -1256,8 +1305,9 @@ export function Shell({
                                 answeringApproval={answeringFor(answeringApproval, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
                                 approvalRefusal={refusalFor(approvalRefusal, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
                                 onAnswerApproval={readOnly ? undefined : (optionId, note) => onAnswerApproval(agentDetail.agent.id, optionId, note, agentDetail.session?.pendingApproval ?? null)}
-                                onTrustWorkspace={scoped ? undefined : trustFromCard(agentDetail.agent.workspaceId ?? null)}
-                                ops={agentDetail.agent.fidelity === 'declared' && !readOnly ? agentOps : undefined}
+                                onTrustWorkspace={scoped || readOnly ? undefined : trustFromCard(agentDetail.agent.workspaceId ?? null)}
+                                // Its settings are read, and drawn off, by one that may only look (Tynn #1265).
+                                ops={agentDetail.agent.fidelity === 'declared' ? agentOps : undefined}
                                 files={files}
                                 workspace={workspaceFor(snapshot.agents.find((a) => a.id === agentDetail.agent.id)?.workspaceId ?? '') ?? undefined}
                                 takeOver={agentDetail.takeOver ?? null}
@@ -1292,9 +1342,9 @@ export function Shell({
                         <Workspace
                             key={parsed.workspaceId}
                             trustStep={features.trust?.find((row) => row.workspaceId === parsed.workspaceId) ?? null}
-                            onTrust={scoped ? undefined : () => Promise.resolve(onFeature({ kind: 'workspace.trust', workspaceId: parsed.workspaceId, workspacePath: workspaceFor(parsed.workspaceId)!.path }))}
+                            onTrust={scoped || readOnly ? undefined : () => Promise.resolve(onFeature({ kind: 'workspace.trust', workspaceId: parsed.workspaceId, workspacePath: workspaceFor(parsed.workspaceId)!.path }))}
                             // Offered once the trust steps are known (so a workspace not read yet is not offered an Untrust).
-                            onUntrust={features.trust && !scoped ? () => Promise.resolve(onFeature({ kind: 'workspace.untrust', workspaceId: parsed.workspaceId })) : undefined}
+                            onUntrust={features.trust && !scoped && !readOnly ? () => Promise.resolve(onFeature({ kind: 'workspace.untrust', workspaceId: parsed.workspaceId })) : undefined}
                             // Settings → Hosting opens the same modals as the row's indicators.
                             onOpenRuntime={(kind) => setRuntimeModal({ kind, workspaceId: parsed.workspaceId })}
                             sitesOnly={scoped !== null}
@@ -1316,9 +1366,9 @@ export function Shell({
                             tynnBoard={tynnBoard}
                             tynnUpdates={tynnUpdates}
                             tynnIssues={tynnIssues}
-                            onRefreshIssueWatch={() => onFeature({ kind: 'issueWatch.refresh', workspaceId: parsed.workspaceId })}
+                            onRefreshIssueWatch={readOnly ? undefined : () => onFeature({ kind: 'issueWatch.refresh', workspaceId: parsed.workspaceId })}
                             {...(features.storage ? { storage: features.storage[parsed.workspaceId] ?? null, onStorageAction: onFeature } : {})}
-                            onSetIssueWatchRepo={(owner, repo, change) => onFeature({ kind: 'issueWatch.setRepo', workspaceId: parsed.workspaceId, owner, repo, ...change })}
+                            onSetIssueWatchRepo={readOnly ? undefined : (owner, repo, change) => onFeature({ kind: 'issueWatch.setRepo', workspaceId: parsed.workspaceId, owner, repo, ...change })}
                             rows={snapshot.agents}
                             // The workspace dashboard's "waiting on you" (q_09d1f4a0): a row opens its item on the Dashboard, on its agent's row.
                             deckItems={snapshot.deckItems ?? NO_DECK_ITEMS}
@@ -1332,7 +1382,7 @@ export function Shell({
                             onOpenDeckItem={scoped ? undefined : (id) => onNavigate(`genie://dashboard?item=${encodeURIComponent(id)}`)}
                             onOpenAgent={onOpenAgent}
                             agentTabs={agentTabsOf(snapshot.agents, parsed.workspaceId)}
-                            onAddAgent={readOnly ? undefined : () => onAddAgent(parsed.workspaceId)}
+                            onAddAgent={readOnly ? undefined : () => onAddAgent?.(parsed.workspaceId)}
                             {...(readOnly || !onSaveToRepo ? {} : { onSaveToRepo: () => onSaveToRepo(parsed.workspaceId) })}
                             {...(readOnly || !cloneOffers || cloneOffers.workspaceId !== parsed.workspaceId ? {} : { offers: { count: cloneOffers.count, onOpen: cloneOffers.onOpen } })}
                             // Another tab leaves the Files tab (beta.35 #41) — unless the files are popped out into their own window.
@@ -1352,7 +1402,7 @@ export function Shell({
                             onResumeAgent={readOnly ? undefined : onResumeAgent}
                             pluginPanels={features.plugins?.panels ?? []}
                             pluginEntries={features.plugins?.entries ?? []}
-                            ops={readOnly ? undefined : scoped && workspaceOps ? { ...workspaceOps, onShare: undefined } : workspaceOps}
+                            ops={(scoped || readOnly) && workspaceOps ? { ...workspaceOps, onShare: undefined } : workspaceOps}
                         />
                         </ErrorBoundary>
                     ) : null}
@@ -1489,9 +1539,8 @@ export function Shell({
                         answeringApproval={chatThread ? answeringFor(answeringApproval, chatThread.agentId, chatApproval) : null}
                         approvalRefusal={chatThread ? refusalFor(approvalRefusal, chatThread.agentId, chatApproval) : null}
                         onAnswerApproval={(optionId, note) => { if (chatThread) onAnswerApproval(chatThread.agentId, optionId, note, chatApproval); }}
-                        onTrustWorkspace={scoped ? undefined : trustFromCard(chatWorkspaceId)}
-                        // A read-only share has nothing to type into: its reason in the composer's place (Tynn #690).
-                        scope={readOnly ? READ_ONLY_CHAT : scope}
+                        onTrustWorkspace={scoped || readOnly ? undefined : trustFromCard(chatWorkspaceId)}
+                        scope={scope}
                         // The chat the message was TYPED in (genie#1261): each chat keeps its own composer.
                         onSend={(text, attachments, agentId) => (scope.kind !== 'blocked' ? onSend(agentId || chatThread?.agentId || '', text, attachments) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: scope.reason }))}
                         // A file the chat names opens in ITS agent's workspace, the tree revealed (core/chat-file-links.ts).

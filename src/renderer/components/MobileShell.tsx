@@ -34,6 +34,7 @@ import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
+import { KeptAway, LookOff, OnlyLookLine } from '../only-look.js';
 import { signInThere } from '../start-fix.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
@@ -172,6 +173,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
             {locked ? (
                 <p data-locked className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--warning)]">{host} is locked: every change from here is refused until it is unlocked there. Reading still works.</p>
             ) : null}
+            {locked ? null : <OnlyLookLine className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />}
             {refusal ? (
                 <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{refusal}</p>
             ) : null}
@@ -245,11 +247,11 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
             )}
             {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>{readsOnPage(item) ? 'Read it' : 'Open'}</Button> : null}
             {questions ? (
-                <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
+                <KeptAway><div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
                     {/* The Deck's rules (Tynn #1250): an update never takes the form, a question that left keeps what was written. */}
                     <QuestionForm key={item.id} item={item} answering={answering} onSubmit={(selections, notes, images, older) => (images ? onAnswerForm?.(older ?? item, selections, notes, images) : onAnswerForm?.(older ?? item, selections, notes))} showHeaders={questions.length > 1}
                         {...(draft ? { initial: draft } : {})} onDraft={(d) => keepAnswer(item.id, d)} onLetGo={() => letAnswerGo(item.id)} onTell={onTell && item.agentId !== null ? (text) => onTell(item, text) : undefined} />
-                </div>
+                </div></KeptAway>
             ) : item.answer.kind === 'form' ? (
                 <p data-mobile-elsewhere={host} className="mt-2 flex items-center gap-1.5 text-xs text-[var(--fg-3)]">
                     <Icon name="list-checks" size="xs" />
@@ -599,7 +601,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             {held ? (
                 <div data-mobile-limit className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-4 py-2 text-xs">
                     <span className="text-[var(--warning)]" {...(limitTitle(detail.session?.limit) ? { title: limitTitle(detail.session?.limit)! } : {})}>Paused · {held}</span>
-                    <Button size="xs" type="button" data-action="resume-limit" onClick={onResumeLimit} className={`${TOUCH} ml-auto rounded-lg border border-[var(--border-1)] px-2.5 font-medium`}>Resume now</Button>
+                    {readOnly ? null : <Button size="xs" type="button" data-action="resume-limit" onClick={onResumeLimit} className={`${TOUCH} ml-auto rounded-lg border border-[var(--border-1)] px-2.5 font-medium`}>Resume now</Button>}
                 </div>
             ) : null}
             {panel === 'agents' ? (
@@ -672,8 +674,9 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             ) : null}
             {panel !== 'agents' && (running || unsent || startHere) ? (
                 <footer className="shrink-0 border-t border-[var(--border-1)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                    <OnlyLookLine className="mb-2" />
                     {running || unsent ? (
-                        <form data-mobile-composer onSubmit={submit} className="flex flex-col gap-2">
+                        <LookOff><form data-mobile-composer onSubmit={submit} className="flex flex-col gap-2">
                             {heldSend ? <ComposerSendError chat={detail.agent.id} name={detail.agent.name} error={heldSend.reason} held started={heldSend.started} startRefusal={detail.refusalHeld === true ? null : detail.refusal} /> : null}
                             {sendRefusal ? <p data-send-refusal className="text-xs text-[var(--danger)]">{sendRefusal}</p> : null}
                             <PendingAttachments files={pending} onRemove={(i) => setPending((p) => p.filter((_, j) => j !== i))} />
@@ -703,7 +706,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                                 <span className="flex-1" />
                                 <Button size="xs" type="submit" data-action="send-prompt" disabled={sending} className={`${PRIMARY} min-h-11`}>{sending ? 'Sending…' : 'Send'}</Button>
                             </div>
-                        </form>
+                        </form></LookOff>
                     ) : null}
                     {!startHere ? null : <Button size="xs" type="button" data-action="start-agent" onClick={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</Button>}
                 </footer>
@@ -737,7 +740,8 @@ export interface MobileFilesProps {
     onOpen: (entry: TreeNode) => void;
     onUp: () => void;
     onBack: () => void;
-    onUpload: (files: File[]) => void;
+    /** Absent: this phone may only look. */
+    onUpload?: ((files: File[]) => void) | undefined;
     /** What is being sent right now, in words (`Sending photo.jpg — 40%`); `false` = nothing. */
     uploading: string | false;
     /** The last upload's outcome in words. */
@@ -749,7 +753,7 @@ export interface MobileFilesProps {
 export function MobileFiles({ workspaceName, path, entries, onOpen, onUp, onBack, onUpload, uploading, outcome, error = null }: MobileFilesProps) {
     const pick = (e: ChangeEvent<HTMLInputElement>) => {
         const files = e.currentTarget.files ? [...e.currentTarget.files] : [];
-        if (files.length > 0) onUpload(files);
+        if (files.length > 0) onUpload?.(files);
         e.currentTarget.value = '';
     };
     return (
@@ -764,6 +768,7 @@ export function MobileFiles({ workspaceName, path, entries, onOpen, onUp, onBack
                     <Button size="xs" labelClassName="contents" type="button" data-action="up" onClick={onUp} className={`${BUTTON} flex items-center gap-1.5`}><Icon name="corner-left-up" size="xs" />Up</Button>
                 ) : null}
                 <span className="flex-1" />
+                {onUpload ? <>
                 <label className={`${BUTTON} flex cursor-pointer items-center gap-1.5`}>
                     <Icon name="upload" size="xs" />Upload
                     <input type="file" multiple data-action="upload" className="hidden" onChange={pick} disabled={uploading !== false} />
@@ -772,6 +777,7 @@ export function MobileFiles({ workspaceName, path, entries, onOpen, onUp, onBack
                     <Icon name="camera" size="xs" />Take photo
                     <input type="file" accept="image/*" capture="environment" data-action="upload-photo" className="hidden" onChange={pick} disabled={uploading !== false} />
                 </label>
+                </> : <OnlyLookLine />}
             </div>
             {uploading !== false ? <p data-uploading role="status" className="shrink-0 px-4 py-2 text-xs text-[var(--fg-2)]">{uploading}</p> : null}
             {outcome ? <p data-upload-outcome className="shrink-0 px-4 py-2 text-xs text-[var(--fg-3)]">{outcome}</p> : null}
