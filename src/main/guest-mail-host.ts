@@ -163,7 +163,8 @@ export class GuestMailHost {
 
         const message = await this.#p.inbox.send({ from: caller.id, to: to as Participant, text, outbound: { station: link.guest, stationName: link.person, person: true } });
         // The write took a moment: what changed meanwhile counts.
-        const late = this.#live.get(link.id) !== live ? never : link.refusal();
+        const since = link.refusal();
+        const late = this.#live.get(link.id) !== live ? never : since === null ? null : `${since}. Nothing was sent.`;
         if (late !== null) {
             await this.#p.inbox.settleOutbound(message.id, { state: 'refused', reason: late });
             return no(late);

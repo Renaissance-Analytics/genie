@@ -68,11 +68,11 @@ if (process.argv[2] === '--side') {
     // Started again (`restart()`) on the same session bus and keyring: when everything it ran is gone, which removes the file.
     const again = `${process.argv[3]}.again`;
     for (;;) {
-    const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=gnome-libsecret']), `--genie-browser-debug-port=${side.port + 100}`, `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
+        const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=gnome-libsecret']), `--genie-browser-debug-port=${side.port + 100}`, `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
         const code = await new Promise((r) => { app.on('exit', (c) => r(c ?? 1)); });
         if (!existsSync(again)) process.exit(code);
         while (existsSync(again)) await sleep(200);
-        }
+    }
 }
 
 export class Page {

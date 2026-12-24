@@ -404,7 +404,7 @@ describe('an agent here answers', () => {
         v.t.close();
         await until(() => host.remote.connections().length === 0, 'gone');
         const before = inbox.all().length;
-        expect(await mail.send(atlas, to, 'late')).toMatchObject({ ok: false });
+        expect(await mail.send(atlas, to, 'late')).toEqual({ ok: false, reason: 'scout@lab is another person’s agent: you can answer it only while they are connected and after it wrote to you. Nothing was sent.' });
         const back = await visitor(ONE);
         expect(await mail.send(atlas, to, 'late')).toMatchObject({ ok: false });
         expect(inbox.all(), 'not kept either').toHaveLength(before);
@@ -431,6 +431,17 @@ describe('an agent here answers', () => {
         revoked = true;
         expect(await mail.send(atlas, to, 'x')).toMatchObject({ ok: false });
         expect(v.pushed().filter((p) => p.kind === 'mail')).toHaveLength(1);
+    });
+
+    it('turned off while the answer is being kept: it does not go', async () => {
+        const v = await visitor(ONE);
+        await v.write('atlas@garden');
+        const id = host.remote.connections()[0]!.id;
+        const real = inbox.send.bind(inbox);
+        inbox.send = async (input) => { const m = await real(input); await host.remote.setAgentMail(id, false); return m; };
+        expect(await mail.send(atlas, from(), 'x')).toEqual({ ok: false, reason: 'agent mail is turned off for you on studio. Nothing was sent.' });
+        expect(inbox.all().at(-1)!.outbound).toMatchObject({ state: 'refused' });
+        expect(v.pushed()).toEqual([]);
     });
 
     it('their connection drops while it waits: refused at once', async () => {
@@ -489,6 +500,16 @@ describe('the mail between the owner’s own workstations leaves it alone', () =
         cross.stop();
         expect(dialled).toEqual([]);
         await waiting;
+    });
+
+    it('nor for one read after they left', async () => {
+        const v = await visitor(ONE);
+        await v.write('atlas@garden');
+        v.t.close();
+        await until(() => host.remote.connections().length === 0, 'gone');
+        await inbox.receive({ participant: atlas.id as Participant });
+        expect(inbox.receiptsOwed(stored()[0]!.origin!.station), 'CONTROL: read, and not told').toHaveLength(1);
+        expect(inbox.stationsOwedReceipts()).toEqual([]);
     });
 
     it('an answer a restart left on its way is said not delivered, once Genie starts again', async () => {
