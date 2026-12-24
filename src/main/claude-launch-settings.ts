@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renameOverSync } from '../core/atomic-rename.js';
+import { unsafeBatchArgument } from '../core/program-lookup.js';
 
 /**
  * WHAT GENIE SETS WHEN IT STARTS CLAUDE CODE ITSELF (Tynn #1253): no co-author line and no "Generated with" line. Empty texts
@@ -34,9 +35,12 @@ function current(file: string): string | null {
 }
 
 /**
- * The command with them. A path with a character a batch file reads as part of a command is left out: the terminal would
- * refuse the whole start (core/program-lookup.ts `unsafeBatchArgument`), and the protocol says the same in words.
+ * The command with them. When it starts a batch file (or a bare name, which may be one), a path with a character Windows reads as
+ * part of a command is left out: the terminal would refuse the whole start (core/program-lookup.ts `unsafeBatchArgument`), and the
+ * protocol says the same in words. A program named by its whole path is given any path (Tynn #1303).
  */
 export function withClaudeLaunchSettings(command: string, file: string | null): string {
-    return file === null || /[&|<>^%"!\r\n]/.test(file) ? command : `${command} --settings "${file}"`;
+    if (file === null || /["\r\n]/.test(file)) return command;
+    const word = /^\s*(?:"([^"]*)"|(\S+))/.exec(command), program = word?.[1] ?? word?.[2] ?? '', maybeBatch = !/[\\/]/.test(program) || /\.(cmd|bat)$/i.test(program);
+    return maybeBatch && unsafeBatchArgument('.cmd', [file]) !== null ? command : `${command} --settings "${file}"`;
 }

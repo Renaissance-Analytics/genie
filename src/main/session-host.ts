@@ -319,7 +319,7 @@ export function providerBinary(
     return program.kind === 'found' ? program.path : undefined;
 }
 
-function realProgramPorts(env: Record<string, string | undefined>): ProviderProgramPorts {
+export function realProgramPorts(env: Record<string, string | undefined>): ProviderProgramPorts {
     return {
         platform: process.platform, env,
         isFile: (path) => { try { return statSync(path).isFile(); } catch { return false; } },

@@ -24,7 +24,7 @@ import type { TerminalSpec } from '../core/workspace-move.js';
  *
  * ## The port is the seam
  *
- * The real engine is `fancy-term-host` — in-kit, with `node-pty` as its declared peer — and
+ * The real engine is `fancy-term-host` — in-kit, on `fancy-pty` — and
  * `fancy-term-port.ts` adapts it to {@link PtyPort}. Nothing in this file knows what a pty is.
  * That keeps the no-agent rule provable without spawning anything, and keeps the engine
  * replaceable: snapshot replay, retained ptys, the detached host and the OSC-7 cwd hook are
@@ -106,6 +106,11 @@ export interface PtyPort {
      * shell the engine resolved when it says one (the default shell's real name; `open` could only echo the request).
      */
     onPid?(listener: (id: string, pid: number, shell?: string) => void): () => void;
+    /**
+     * Subscribe to a pty that was NOT STARTED, with why, for a port whose `open` answered before it was tried (the spawn host).
+     * Said just before its exit. A port that tries it inside `open` throws the reason there instead (Tynn #1303).
+     */
+    onRefused?(listener: (id: string, reason: string) => void): () => void;
 }
 
 export interface TerminalOptions {
@@ -172,6 +177,7 @@ const TAIL_MAX = 262_144; // 256 KiB
 const FINISHED_KEPT = 50;
 /** How long `openReady` waits for a pty made elsewhere to say its pid before answering what it has. */
 const OPEN_READY_WAIT_MS = 15_000;
+interface StartSaid { readonly pid?: number; readonly shell?: string | undefined; readonly refused?: string }
 
 export class TerminalHost {
     readonly #pty: PtyPort;
@@ -313,32 +319,57 @@ export class TerminalHost {
     /**
      * `open`, answered once the terminal's pid and shell are known (the host split, P2.1). Under genie-host the pty is made
      * in another process, so `open` answers before it exists (pid 0, the shell only as asked). Whoever ASKS for a terminal
-     * — the person's tab, an agent's `manageTerminals create` — gets the real ones. A pty that ends first answers pid 0,
-     * and one whose pid never comes answers what it has after OPEN_READY_WAIT_MS: never a hang.
+     * — the person's tab, an agent's `manageTerminals create` — gets the real ones, or the reason it was not started, thrown
+     * (Tynn #1303). A pty that ends first answers pid 0, and one whose pid never comes answers what it has after
+     * OPEN_READY_WAIT_MS: never a hang.
      */
     async openReady(options: TerminalOptions): Promise<PtyOpened> {
-        const known = new Map<string, { pid: number; shell?: string | undefined }>();
-        const ended = new Set<string>();
-        let wake: (() => void) | null = null;
-        const offPid = this.#pty.onPid?.((id, pid, shell) => { known.set(id, { pid, shell }); wake?.(); }) ?? (() => {});
-        const offExit = this.#pty.onExit((id) => { ended.add(id); wake?.(); });
+        const starts = this.#watchStarts();
         try {
             const opened = this.open(options);
             if (opened.pid > 0 || !this.#pty.onPid) return opened;
-            const deadline = Date.now() + OPEN_READY_WAIT_MS;
-            while (!known.has(opened.id) && !ended.has(opened.id) && Date.now() < deadline) {
-                await new Promise<void>((resolve) => {
-                    const timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
-                    wake = () => { clearTimeout(timer); resolve(); };
-                });
-                wake = null;
-            }
-            const said = known.get(opened.id);
-            return said ? { ...opened, pid: said.pid, shell: said.shell || opened.shell } : opened;
+            const said = await starts.of(opened.id);
+            if (said.refused !== undefined) throw new Error(said.refused);
+            return said.pid === undefined ? opened : { ...opened, pid: said.pid, shell: said.shell || opened.shell };
         } finally {
-            offPid();
-            offExit();
+            starts.off();
         }
+    }
+
+    /**
+     * Why the terminal just opened was not started, or `null` once it was (Tynn #1303). For a caller of `open` that has something
+     * to do with the id first; asked in the same turn as `open`.
+     */
+    async startRefusal(id: string): Promise<string | null> {
+        if (!this.#pty.onPid || (this.#terminals.find((t) => t.id === id) ?? this.#disposable.get(id))?.pid !== 0) return null;
+        const starts = this.#watchStarts();
+        try { return (await starts.of(id)).refused ?? null; } finally { starts.off(); }
+    }
+
+    /** What the port says of ptys being started: the first of a pid, a refusal, or an end. */
+    #watchStarts(): { of(id: string): Promise<StartSaid>; off(): void } {
+        const said = new Map<string, StartSaid>();
+        let wake: (() => void) | null = null;
+        const say = (id: string, what: StartSaid): void => { if (!said.has(id)) { said.set(id, what); wake?.(); } };
+        const offs = [
+            this.#pty.onPid?.((id, pid, shell) => say(id, { pid, shell })),
+            this.#pty.onRefused?.((id, refused) => say(id, { refused })),
+            this.#pty.onExit((id) => say(id, {})),
+        ];
+        return {
+            of: async (id) => {
+                const deadline = Date.now() + OPEN_READY_WAIT_MS;
+                while (!said.has(id) && Date.now() < deadline) {
+                    await new Promise<void>((resolve) => {
+                        const timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+                        wake = () => { clearTimeout(timer); resolve(); };
+                    });
+                    wake = null;
+                }
+                return said.get(id) ?? {};
+            },
+            off: () => { for (const off of offs) off?.(); },
+        };
     }
 
     /**

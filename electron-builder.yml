@@ -19,33 +19,24 @@ directories:
 files:
   - dist/**
   - package.json
-  # node-pty is NOT listed here on purpose. electron-builder packs node_modules from its own
+  # No module is listed here on purpose. electron-builder packs node_modules from its own
   # dependency walk (`dependencies` + `optionalDependencies`, never peers, never `files`
-  # globs — app-builder-lib's nodeModulesCollector), so when node-pty was fancy-term-host's
-  # PEER every installer shipped without it, and the afterPack hook said so on both platforms:
-  # "node-pty not found under appOutDir". fancy-term-host 0.9.0 declares it as an
-  # optionalDependency, which the collector follows. The hook below is what proves that.
+  # globs — app-builder-lib's nodeModulesCollector). The terminal engine, fancy-pty, comes with
+  # fancy-term-host that way; the hook below is what proves it is there.
 
 asar: true
 
-# No native rebuild. The only native module is node-pty, and node-pty 1.x is Node-API
-# (`node-addon-api`): it ships `prebuilds/<platform>-<arch>/pty.node` and loads THAT at runtime —
-# ABI-independent, so the same binary serves Node 22 and Electron 44. electron-builder's default
-# `@electron/rebuild` pass does not know this and runs node-gyp from source anyway, which needs
-# Python + MSVC: present on GitHub's runners (so CI never noticed), absent on a clean machine
-# (the Windows test VM failed with "Could not find any Python installation to use"). The
-# prebuilt binary is what the dev tree's terminal smoke already runs on; packaging it unchanged
-# is the honest build. The afterPack hook and the installed-app terminal smoke measure it.
+# No native rebuild. The one native module, @napi-rs/keyring, is Node-API: it ships its binaries and
+# loads them as they are, whichever Node or Electron runs it. electron-builder's default
+# `@electron/rebuild` pass runs node-gyp from source anyway, which needs Python + MSVC and fails on a
+# clean machine. Terminals need no native module: fancy-pty is a helper program (Tynn #1303).
 npmRebuild: false
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
-# TERMINALS IN THE INSTALLED APP — node-pty is native, and the asar cannot hold it.
+# TERMINALS IN THE INSTALLED APP — each is one helper program, and the asar cannot hold a program.
 #
-# `fancy-term-host/docs/packaging.md`: a standard packaged Electron build spawns NO terminal at
-# all until three per-OS breakages are patched. node-pty's `.node` binaries and its helpers
-# (`conpty.dll` + `OpenConsole.exe` on Windows, `spawn-helper` on macOS/Linux) must live outside
-# the archive, and each OS needs a fix the package ships as an `afterPack` hook. Both halves
-# are required: the unpack alone leaves Windows without the `conpty/` subdir node-pty loads.
+# `fancy-term-host/docs/packaging.md`: fancy-pty's helper must live outside the archive
+# (`asarUnpack` below) and be executable, which the package's `afterPack` hook checks and sets.
 #
 # `scripts/after-pack.cjs` turns the hook's `skipped`/`failed` result into a build failure,
 # because an installer that silently cannot open a terminal is the exact green build this
@@ -81,10 +72,9 @@ extraResources:
     to: THIRD-PARTY-NOTICES
 
 asarUnpack:
-  - "**/node_modules/node-pty/**"
-  # fancy-pty (fancy-term-host >= 0.10): one helper EXECUTABLE per pty, resolved in place under the
-  # package — it must live on disk, outside the asar, under the install dir (§7.2 scans there).
-  # Fancy: this one line is the whole packaging requirement for the fancy-pty engine.
+  # fancy-pty: one helper EXECUTABLE per pty, resolved in place under the package — it must live on
+  # disk, outside the asar, under the install dir (§7.2 scans there). Fancy asks for the whole package
+  # to be unpacked only for its detached host, which Genie does not run.
   - "**/node_modules/@particle-academy/fancy-pty/bin/**"
   # @napi-rs/keyring (P3.4): a .node binary in a per-platform package. It must live on disk, outside the asar.
   - "**/node_modules/@napi-rs/keyring*/**"
@@ -150,17 +140,15 @@ win:
   # WHAT IS SIGNED: what ships UNSIGNED, never a file another publisher already signed (signtool's sign
   # REPLACES an existing signature; electron-builder 26.15.3 never looks for one). Measured
   # (test/fixtures/win-packed-signatures.json, test/win-sign-plan.test.ts): every .exe is signed by
-  # default except OpenConsole.exe (Microsoft's, in node-pty's conpty folders), and of the DLLs only
-  # the ones that ship unsigned are named here. conpty.dll and d3dcompiler_47.dll (Microsoft's) are not
-  # signed again. Entries match by `endsWith`, so a name is a whole file name. A new packed DLL is
+  # default, and of the DLLs only the ones that ship unsigned are named here. d3dcompiler_47.dll
+  # (Microsoft's) is not signed again. Entries match by `endsWith`, so a name is a whole file name. A new packed DLL is
   # unsigned until it is added here; CI's it packages (windows) and the release verifier say so.
-  # `.node`: a Node-API addon is a DLL (node-pty's three, @napi-rs/keyring's one), and all of them ship unsigned.
-  signExts: ['!OpenConsole.exe', 'dxcompiler.dll', 'electron_wer.dll', 'ffmpeg.dll', 'vk_swiftshader.dll', 'vulkan-1.dll', 'winpty.dll', '.node']
-  # WHAT IS NOT SHIPPED (Tynn #437; scripts/packed-tree-check.mjs, run by CI's it packages): node-pty and fancy-pty
-  # carry every platform's binaries and their own build inputs. beta.60 put 150 of those files in the install
-  # directory (macOS, Linux and Arm binaries; winpty's sources and .bat/.ps1/.py scripts; node-pty's sources and
-  # tests), none ever loaded on Windows x64, and the .node files among them unsigned. The Windows build is x64 only:
-  # an Arm build drops win32-arm64 here and the check names its prebuilds as missing.
+  # `.node`: a Node-API addon is a DLL (@napi-rs/keyring's one), and it ships unsigned.
+  signExts: ['dxcompiler.dll', 'electron_wer.dll', 'ffmpeg.dll', 'vk_swiftshader.dll', 'vulkan-1.dll', '.node']
+  # WHAT IS NOT SHIPPED (Tynn #437; scripts/packed-tree-check.mjs, run by CI's it packages): fancy-pty carries every
+  # platform's helper and its own source. beta.60 put 150 such files in the install directory, most of them node-pty's,
+  # none ever loaded on Windows x64. The Windows build is x64 only: an Arm build drops win32-arm64 here and the check
+  # names its helper as missing.
   # THE TOP-LEVEL PATTERNS COME FIRST. electron-builder 26.15.3 takes a platform's own `files` IN PLACE OF the top-level
   # list for the app's files, so with exclusions alone this list meant `**/*`: v2.0.0-beta.66's app.asar held src/, test/,
   # scripts/, docs/, contracts/, packages/, native/ and the build configs beside dist (measured on the published installer,
@@ -169,9 +157,6 @@ win:
   files:
     - dist/**
     - package.json
-    - '!**/node_modules/node-pty/{deps,src,scripts,third_party}/**'
-    - '!**/node_modules/node-pty/prebuilds/{darwin-*,linux-*,win32-arm64}/**'
-    - '!**/node_modules/node-pty/lib/**/*.test.{js,js.map}'
     - '!**/node_modules/@particle-academy/fancy-pty/bin/{darwin-*,linux-*,win32-arm64}/**'
     - '!**/node_modules/@particle-academy/fancy-pty/native/**'
   azureSignOptions:
