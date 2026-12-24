@@ -69,11 +69,15 @@ export function useAddressQualifier(address: string, shownAddress: string, ctx: 
 
 /**
  * A WORKSPACE WINDOW KEEPS TO ITS WORKSPACE (Tynn #690): an address outside it is replaced by the workspace's page.
+ *
+ * It judges the address the window is AT, not the one it last rendered, as useAddressQualifier does: a page of the
+ * workspace asked for as the window was let in was replaced by the workspace's first page (Tynn #1261).
  */
 export function useAddressInScope(address: string, inScope: (route: string) => string, ctx: AddressContext | null): void {
     const asked = routeFor(address, ctx), route = inScope(asked);
     useEffect(() => {
-        if (route !== asked) window.location.replace(`#${ctx ? addressOf(route, ctx) : route}`);
+        const at = routeFor(currentAddress(address), ctx), kept = inScope(at);
+        if (kept !== at) window.location.replace(`#${ctx ? addressOf(kept, ctx) : kept}`);
     }, [route, asked]);
 }
 
