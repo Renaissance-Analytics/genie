@@ -107,7 +107,7 @@ export const REMOTE_METHODS = [
     'agents.setPermissions',
     'agents.setModel',
     'agents.models',
-    // A new Tynn key for an agent whose key on this host no longer works (Tynn #1289): a write, the host owner's only.
+    // A new Tynn key for an agent whose key on this host no longer works (Tynn #1289): a write, for whoever has full control of the host.
     'agents.renewTynnKey',
     'agents.diagnose',
     // A tool row's whole output, read when a person opens the row (Tynn story #386).
