@@ -243,7 +243,7 @@ async function shot(name) {
 /** What the list at the top and the card say of one CLI. */
 const says = (key) => cdp.evaluate((k) => {
     const inList = document.querySelector(`[data-problem="${k}"]`), card = document.querySelector(`[data-tool-card="${k}"]`);
-    return { list: inList?.textContent ?? null, listButton: inList?.querySelector('button')?.textContent.trim() ?? null, card: card?.textContent ?? null, cardButton: card?.querySelector('[data-card-primary] button')?.textContent.trim() ?? null };
+    return { list: inList?.textContent ?? null, listButton: inList?.querySelector('button')?.textContent.trim() ?? null, card: card?.textContent ?? null, cardButton: card?.querySelector('[data-card-primary] button, button[data-card-primary]')?.textContent.trim() ?? null };
 }, key);
 
 /** The agent's page: what it says of its state, and whether its session runs. */
