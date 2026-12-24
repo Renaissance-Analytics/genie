@@ -1,0 +1,176 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { barFolds, workNarrow } from '../src/core/agent-columns.js';
+import type { LiveSession } from '../src/core/roster.js';
+import type { StreamEvent } from '../src/core/stream-event.js';
+import type { LedgerRow, TimedEvent } from '../src/core/stream-view.js';
+import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
+import { ChipsRow } from '../src/renderer/components/ChipsRow.js';
+import { splitSeconds, StreamRow } from '../src/renderer/components/StreamRow.js';
+import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
+
+/**
+ * AT 1280 PX THE AGENT VIEW'S ROWS CAN BE READ AND ITS BAR IS NOT CROWDED (Tynn #1297). The view has 552 px there, its work
+ * 268, and at 1440 the work has 400. What is drawn in a narrow work column is a container query, so these read the classes
+ * that say it; the real pixels, the 25 letters among them, are measured in the real app (scripts/agent-narrow-cdp.mjs).
+ */
+const NARROW = '@max-[380px]/work:';
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+const q = (selector: string) => host.querySelector(selector) as HTMLElement | null;
+const classes = (selector: string) => (q(selector)?.getAttribute('class') ?? '').split(/\s+/);
+
+describe('where it starts', () => {
+    it('the work is narrow at 1280 and at 1024, never with the 400 px it has at 1440', () => {
+        expect([workNarrow(268), workNarrow(379)]).toEqual([true, true]);
+        expect([workNarrow(380), workNarrow(400), workNarrow(716)]).toEqual([false, false, false]);
+    });
+
+    it('the bar folds at 1280 and at 1024, never at 1440 or before it is measured', () => {
+        expect([barFolds(552), barFolds(352)]).toEqual([true, true]);
+        expect([barFolds(712), barFolds(1192), barFolds(0), barFolds(null)]).toEqual([false, false, false, false]);
+    });
+});
+
+describe('a stream row in a narrow column', () => {
+    const at = new Date(2026, 0, 5, 14, 7, 12).getTime();
+    const row = (over: Partial<LedgerRow> = {}): LedgerRow => ({
+        id: 'r1', at, icon: 'wrench', tone: 'muted', main: 'Bash  npm run build', mono: true, italic: false, clamp: true, expandable: false,
+        meta: 'ok · 2.3s', metaTone: 'default', kind: 'Bash', who: null, plus: null, minus: null, tinted: false, inspectable: false, note: null, lane: 'tools', ...over,
+    } as LedgerRow);
+    const draw = (r: LedgerRow, over: { live?: boolean; expanded?: boolean } = {}) => act(() => root.render(<StreamRow row={r} selected={false} onSelect={() => {}} {...over} />));
+
+    it('the time is hours and minutes, the seconds are the part that goes, the whole is said on hover', () => {
+        draw(row());
+        const whole = q('[data-time]')!;
+        expect(whole.textContent).toMatch(/14.07.12/);
+        expect(whole.getAttribute('title')).toBe(whole.textContent);
+        expect(q('[data-seconds]')!.textContent).toMatch(/^\D12$/);
+        expect(classes('[data-seconds]')).toContain(`${NARROW}hidden`);
+    });
+
+    it('the seconds are found in every way a clock is written', () => {
+        expect(splitSeconds('14:07:12')).toEqual(['14:07', ':12']);
+        expect(splitSeconds('14.07.12')).toEqual(['14.07', '.12']);
+        expect(splitSeconds('14 h 07 min 12 s')).toEqual(['14 h 07', ' min 12 s']);
+        expect(splitSeconds('12')).toEqual(['12', '']);
+    });
+
+    it('the kind column goes: the icon and the words say it', () => {
+        draw(row());
+        expect(classes('[data-kind="Bash"]')).toContain(`${NARROW}hidden`);
+    });
+
+    it('what happened may take two lines; a thought still arriving stays on one', () => {
+        draw(row());
+        for (const c of ['line-clamp-2', 'whitespace-normal']) expect(classes('[data-main]')).toContain(`${NARROW}${c}`);
+        draw(row({ kind: 'think' }), { live: true });
+        expect(classes('[data-main]')).toContain('truncate');
+        expect(classes('[data-main]')).not.toContain(`${NARROW}line-clamp-2`);
+    });
+
+    it('an opened thought is never cut to two lines', () => {
+        draw(row({ main: 'I will', full: 'I will look at the notes, then the tests, then the rest.', expandable: true, kind: 'think' }), { expanded: true });
+        expect(q('[data-thought-full]')).not.toBeNull();
+        expect(classes('[data-main]')).not.toContain(`${NARROW}line-clamp-2`);
+    });
+
+    it('how it ended stands under what happened, in its column: the edit’s lines, the note and the result together', () => {
+        draw(row({ plus: 3, minus: 1, note: '(arguments not reported)' }));
+        const end = q('[data-row-end]')!;
+        for (const part of ['[data-plus]', '[data-minus]', '[data-note]', '[data-meta]']) expect(end.querySelector(part)).not.toBeNull();
+        expect(classes('[data-row-end]')).toEqual(expect.arrayContaining(['contents', `${NARROW}flex`, `${NARROW}col-start-3`]));
+        expect(classes('[data-stream-row]')).toContain(`${NARROW}grid`);
+    });
+
+    it('a row with nothing to say at its end has no empty line under it', () => {
+        draw(row({ meta: null }));
+        expect(q('[data-row-end]')).toBeNull();
+    });
+});
+
+it('the filters are all in view in a narrow column, under the find box', () => {
+    act(() => root.render(<ChipsRow chips={[{ id: 'all', label: 'All', n: 4, on: true }, { id: 'tools', label: 'Tools', n: 3, on: false }]} selected={null} onChange={() => {}} />));
+    expect(classes('[data-chips]')).toEqual(expect.arrayContaining([`${NARROW}h-auto`, `${NARROW}flex-wrap`]));
+    expect(classes('[data-chip-lane]')).toEqual(expect.arrayContaining([`${NARROW}flex-wrap`, `${NARROW}basis-full`]));
+    expect(classes('[data-find-box]')).toEqual(expect.arrayContaining([`${NARROW}order-first`, `${NARROW}w-full`]));
+});
+
+describe('the bar', () => {
+    const agent = { id: 'a1', name: 'sable', provider: 'claude', fidelity: 'declared' as const, cwd: '/w/docs', instructions: null };
+    const ops = { mode: 'manual', accessScope: 'self', budgetUsd: null, deletePreview: null, diagnosis: null, lastOutcome: null, onRestart: () => {} } as unknown as AgentOpsProps;
+    const session = (account: object) => ({ running: true, turnState: 'working', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null, account: { id: 'account_1', label: 'Account 1', ...account } }) as unknown as LiveSession;
+    const rows: TimedEvent[] = [{ id: 'a1:0', event: { kind: 'turn', n: 1, by: 'you' } as StreamEvent, at: 1_000 }];
+    const draw = (width: number, over: { account?: object; ops?: boolean } = {}) => act(() => root.render(
+        <AgentView agent={agent} session={session(over.account ?? {})} rows={rows} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} onTakeOver={() => {}} now={() => 2_000}
+            {...(over.ops === false ? {} : { ops })} width={width}
+            bar={(trailing) => <WorkspaceTabs designed={{ tabs: [] }} agents={[{ id: 'a1', name: 'sable', state: 'working' }]} current={{ kind: 'agent', id: 'a1' }} canDesign hasSettings onView={() => {}} onAdd={() => {}} onOpenAgent={() => {}} trailing={trailing} />} />,
+    ));
+    const openMenu = () => act(() => { q('[data-action="agent-more"]')!.click(); });
+    const line = () => document.querySelector('[data-menu-account]')?.textContent ?? null;
+
+    it('at 1280 the account’s words are at the top of the ⋯ menu, and in the bar for a screen reader only', () => {
+        draw(552);
+        expect(classes('[data-agent-runs-on]')).toContain('sr-only');
+        openMenu();
+        expect(line()).toBe('On Account 1');
+    });
+
+    it('at 1440 they are in the bar as before, and not in the menu', () => {
+        draw(712);
+        expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
+        openMenu();
+        expect(line()).toBeNull();
+    });
+
+    it('an account that asks for the person’s attention stays in the bar at every width', () => {
+        draw(552, { account: { stays: { id: 'account_2', label: 'Account 2', why: 'it is signed out' } } });
+        expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
+        expect(q('[data-agent-runs-on]')!.textContent).toContain('Stays on Account 1');
+    });
+
+    it('with no ⋯ menu the words stay in the bar: nothing is lost', () => {
+        draw(552, { ops: false });
+        expect(q('[data-action="agent-more"]')).toBeNull();
+        expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
+    });
+
+    it('its other controls are there at 1280 as they are at 1440', () => {
+        const controls = () => [...host.querySelectorAll('[data-top-bar] [data-action], [data-top-bar] [data-tab]')].map((el) => el.getAttribute('data-action') ?? el.getAttribute('data-tab'));
+        draw(712);
+        const wide = controls();
+        draw(552);
+        expect(wide).toContain('take-over');
+        expect(controls()).toEqual(wide);
+    });
+
+    it('in a narrow bar the tabs keep room for the agent’s name, and draw no scrollbar over it', () => {
+        draw(552);
+        expect(classes('[data-bar-tabs]')).toEqual(expect.arrayContaining(['@max-[640px]:min-w-[min(11rem,100%)]', '@max-[640px]:[scrollbar-width:none]!', '@max-[640px]:[&_*]:[scrollbar-width:none]!']));
+        expect(q('[data-tab-name]')!.textContent).toBe('sable');
+        expect(classes('[data-tab-name]')).toContain('@max-[640px]:max-w-40');
+    });
+});
+
+describe('the selected tab', () => {
+    const real = globalThis.ResizeObserver, scroll = Element.prototype.scrollIntoView;
+    let sized: Array<() => void>, shown: number;
+    beforeEach(() => {
+        sized = []; shown = 0;
+        Element.prototype.scrollIntoView = () => { shown += 1; };
+        globalThis.ResizeObserver = class { constructor(cb: () => void) { sized.push(cb); } observe() {} unobserve() {} disconnect() { sized = []; } } as unknown as typeof ResizeObserver;
+    });
+    afterEach(() => { globalThis.ResizeObserver = real; Element.prototype.scrollIntoView = scroll; });
+
+    it('is brought into view again when the strip changes its width, not when it is only drawn again', () => {
+        const draw = () => act(() => root.render(<WorkspaceTabs designed={{ tabs: [] }} agents={[{ id: 'a1', name: 'sable', state: 'idle' }]} current={{ kind: 'agent', id: 'a1' }} canDesign hasSettings onView={() => {}} onAdd={() => {}} onOpenAgent={() => {}} />));
+        draw(); draw();
+        expect(shown).toBe(1);
+        act(() => sized.forEach((cb) => cb()));
+        expect(shown).toBe(2);
+    });
+});

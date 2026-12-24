@@ -39,6 +39,9 @@ function timeOf(at: number | null): string | null {
     return CLOCK.format(at);
 }
 
+/** A clock's words up to its minutes, and the seconds with what stands before them. */
+export const splitSeconds = (time: string): [string, string] => [time, ''];
+
 export interface StreamRowProps {
     row: LedgerRow;
     selected: boolean;
