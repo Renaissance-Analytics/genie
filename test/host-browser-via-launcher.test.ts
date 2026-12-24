@@ -43,7 +43,7 @@ describe('genie-host is wired to it', () => {
     it('its BrowserService starts the browser through hostBrowserStart, on the launcher\'s wire in its own runtime folder', () => {
         const src = readFileSync(join('src', 'main', 'genie-host.ts'), 'utf8');
         expect(src).toMatch(/const startBrowserNow = hostBrowserStart\(/);
-        expect(src).toContain('startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (workstationId) => deviceLinkService.doorTo(workstationId) });');
+        expect(src).toContain('startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (key) => deviceLinkService.doorTo(key) });');
         expect(src).toMatch(/launcherWire\(/);
     });
 });

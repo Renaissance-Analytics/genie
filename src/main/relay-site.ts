@@ -1,5 +1,6 @@
 import { createServer, connect, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
+import type { ServerConnection } from '../core/remote-protocol.js';
 
 /**
  * ANOTHER WORKSTATION'S `.gen` SITES OVER THE TYNN RELAY (browser rebuild step 4) — a byte pipe on the relay's `site`
@@ -10,6 +11,8 @@ import type { Duplex } from 'node:stream';
  * Unlike Genie 1 (which decrypted on the client with a throwaway CA and re-sent HTTP), the client never sees inside:
  * the TLS runs from the browser to the HOST's own front door, with the host's own certificate, so the relay and the
  * client's main process carry ciphertext only.
+ *
+ * A connection by address and PIN carries the same streams in a wrapper of its own (direct-sites.ts, Tynn #1078).
  *
  * The frames, all on `site` and keyed by `reqId` (Genie 2's own payloads; both ends are Genie 2):
  *   member → host  open  {host}               open a stream to one of the host's `.gen` names
@@ -185,6 +188,162 @@ export function dialFrontDoor(port: number, host: string, timeoutMs = 10_000): P
 
 /** What opening a site stream over the relay came to: a stream to pipe a socket into, or the host's refusal. */
 export type SiteOpen = { ok: true; pipe(socket: Duplex): void; /** The host's CA, PEM, when it has one. */ ca?: string } | { ok: false; reason: string };
+
+/** This host's `.gen` sites, and who may open which: one answer for every kind of connection. */
+export interface HostSites {
+    dial(host: string): Promise<SiteDial>;
+    ca?(): string | null;
+    /** Why THIS connection may not open that name now, or null (Tynn #1261): RemoteHost's answer (`siteRefusal`). */
+    refusal(connection: ServerConnection, host: string): string | null;
+    /** The answer may have changed: every open stream is judged again. */
+    onAccess?(listener: () => void): () => void;
+}
+
+/** What one stream may hold before it is piped: the far end sends nothing before `open`. */
+const MAX_EARLY_FRAMES = 64;
+
+/** The HOST's site streams of ONE connection. `connection`: it, once it is one; null = nothing opens. */
+export function hostSiteStreams(input: { sites(): HostSites | undefined; connection(): ServerConnection | null; say(reqId: string, frame: SiteFrame): void }): {
+    receive(reqId: string, frame: SiteFrame): void;
+    /** Who may open what changed: a stream that is refused now ends, in words. */
+    judge(): void;
+    /** The connection went: every stream ends, without a word. */
+    end(): void;
+} {
+    const streams = new Map<string, { readonly host: string; readonly pipe: SitePipe }>();
+    let ended = false;
+    const refusalOf = (host: string): string | null => {
+        const sites = input.sites();
+        if (!sites) return 'this Genie does not serve its sites over the relay';
+        const connection = input.connection();
+        return connection === null ? 'this connection is not open here' : sites.refusal(connection, host);
+    };
+    return {
+        receive(reqId, frame) {
+            const say = (f: SiteFrame) => { input.say(reqId, f); };
+            if (frame.kind !== 'open') {
+                streams.get(reqId)?.pipe.receive(frame);
+                return;
+            }
+            if (ended || streams.has(reqId)) return;
+            const sites = input.sites();
+            const host = (frame.payload as { host?: unknown } | undefined)?.host;
+            const refusal = isGenHost(host) ? refusalOf(host) : 'a site stream names one .gen site';
+            if (refusal !== null || !sites || !isGenHost(host)) {
+                say({ kind: 'error', reason: refusal ?? 'refused' });
+                return;
+            }
+            // Until the front door answers, what the far end sends for this stream waits (it sends nothing before `open`).
+            const early: SiteFrame[] = [];
+            let cancelled = false;
+            const opening: SitePipe = {
+                receive: (f) => { if (early.length < MAX_EARLY_FRAMES) early.push(f); },
+                destroy: () => { cancelled = true; },
+            };
+            streams.set(reqId, { host, pipe: opening });
+            void sites.dial(host).then((dialed) => {
+                if (cancelled || ended || streams.get(reqId)?.pipe !== opening) {
+                    if (dialed.ok) dialed.socket.destroy();
+                    return;
+                }
+                if (!dialed.ok) {
+                    streams.delete(reqId);
+                    say({ kind: 'error', reason: dialed.reason });
+                    return;
+                }
+                // Judged again: what was allowed when it was asked for may not be now that the front door has answered.
+                const changed = refusalOf(host);
+                if (changed !== null) {
+                    dialed.socket.destroy();
+                    streams.delete(reqId);
+                    say({ kind: 'error', reason: changed });
+                    return;
+                }
+                const ca = sites.ca?.() ?? null;
+                say({ kind: 'data', payload: { t: 'open', ...(ca !== null ? { ca } : {}) } });
+                const pipe = pipeSiteStream(dialed.socket, say, () => { if (streams.get(reqId)?.pipe === pipe) streams.delete(reqId); });
+                streams.set(reqId, { host, pipe });
+                for (const f of early) pipe.receive(f);
+            });
+        },
+        judge() {
+            for (const [reqId, { host, pipe }] of [...streams]) {
+                const reason = refusalOf(host);
+                if (reason === null) continue;
+                streams.delete(reqId);
+                input.say(reqId, { kind: 'error', reason });
+                pipe.destroy();
+            }
+        },
+        end() {
+            ended = true;
+            for (const { pipe } of [...streams.values()]) pipe.destroy();
+            streams.clear();
+        },
+    };
+}
+
+/** How long the host has to open a site: its front door's own 10 s, and the way there and back. */
+const SITE_OPEN_TIMEOUT_MS = 15_000;
+
+/** THIS computer's site streams on ONE connection to a host. */
+export function memberSiteStreams(say: (reqId: string, frame: SiteFrame) => void): {
+    open(host: string): Promise<SiteOpen>;
+    receive(reqId: string, frame: SiteFrame): void;
+    /** The connection went: an open that waits is answered with why, and every stream ends. */
+    end(reason: string): void;
+} {
+    interface Stream { settle: ((opened: SiteOpen) => void) | null; pipe: SitePipe | null; early: SiteFrame[] }
+    const streams = new Map<string, Stream>();
+    let next = 0;
+    return {
+        open: (host) => new Promise<SiteOpen>((resolve) => {
+            const reqId = `site_${++next}`;
+            const stream: Stream = { settle: null, pipe: null, early: [] };
+            const timer = setTimeout(() => {
+                if (!stream.settle) return;
+                say(reqId, { kind: 'close' });
+                streams.delete(reqId);
+                stream.settle({ ok: false, reason: 'the host did not open the site' });
+            }, SITE_OPEN_TIMEOUT_MS);
+            stream.settle = (opened) => { clearTimeout(timer); stream.settle = null; resolve(opened); };
+            streams.set(reqId, stream);
+            say(reqId, { kind: 'open', payload: { host } });
+        }),
+        receive(reqId, frame) {
+            const stream = streams.get(reqId);
+            if (!stream) return;
+            if (stream.settle) {
+                const p = frame.payload as { t?: unknown; ca?: unknown } | undefined;
+                if (frame.kind === 'data' && p?.t === 'open') {
+                    stream.settle({
+                        ok: true,
+                        ...(typeof p.ca === 'string' ? { ca: p.ca } : {}),
+                        pipe: (socket) => {
+                            if (streams.get(reqId) !== stream) { socket.destroy(); return; }
+                            const pipe = pipeSiteStream(socket, (f) => { say(reqId, f); }, () => { if (streams.get(reqId) === stream) streams.delete(reqId); });
+                            stream.pipe = pipe;
+                            for (const f of stream.early.splice(0)) pipe.receive(f);
+                        },
+                    });
+                    return;
+                }
+                streams.delete(reqId);
+                stream.settle({ ok: false, reason: frame.kind === 'error' ? (frame.reason ?? 'the host refused the site') : 'the host closed the site stream' });
+                return;
+            }
+            if (stream.pipe) stream.pipe.receive(frame);
+            else if (stream.early.length < MAX_EARLY_FRAMES) stream.early.push(frame);
+        },
+        end(reason) {
+            for (const stream of [...streams.values()]) {
+                stream.settle?.({ ok: false, reason });
+                stream.pipe?.destroy();
+            }
+            streams.clear();
+        },
+    };
+}
 
 /**
  * The CLIENT's side: a loopback door the browser's PAC points at. It takes `CONNECT <name>:443` for the names it was

@@ -200,7 +200,8 @@ describe('the Electron half, from source', () => {
 
     it('a relay window’s browser is genie-host’s to open, on the channel the CALLER owns (Tynn #941, 2f-2)', () => {
         const service = readFileSync('src/main/device-link-service.ts', 'utf8');
-        expect(service).toMatch(/if \(!r \|\| r\.owner !== owner \|\| r\.closed\) return \{ ok: false/);
+        expect(service).toMatch(/return c && c\.owner === owner && !c\.closed \? c : null;/);
+        expect(service).toMatch(/async browserVia\([^\n]*\n\s*const r = this\.#browsedBy\(owner, id\);\n\s*if \(!r\) return \{ ok: false/);
         expect(readFileSync('src/main/device-link-protocol.ts', 'utf8')).toMatch(/\{ key: via\.key, title, port: via\.port, ca: via\.ca, hosts/);
     });
 
