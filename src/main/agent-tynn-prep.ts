@@ -49,6 +49,8 @@ export interface AgentTynnPrepOptions {
      * `kept`: those that would let it do more here than it may, which are not applied (Tynn #1274). Awaited BEFORE its servers are handed back, so its first session already runs under them.
      */
     readonly onAdopted?: (agent: AgentRecord, settings: TynnAgentSettings, kept: WiderSettings) => Promise<void>;
+    /** What is the matter with an agent's key here changed: its page is told (Tynn #1289). */
+    readonly onKeyState?: (agentId: string) => void;
 }
 
 const projectText = async (workspacePath: string): Promise<string | null> => {
@@ -72,7 +74,12 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     const without = new Map<string, TynnFailure>();
     /** What is the matter with an agent's own key here, as Tynn last said it (Tynn #1289): for its page and its chat. */
     const keys = new Map<string, TynnKeyState>();
-    const heard = (id: string, result: TynnAgentToken): void => { if (result.status === 'failed' && result.key) keys.set(id, result.key); else keys.delete(id); };
+    const keep = (id: string, state: TynnKeyState | null): void => {
+        if ((keys.get(id) ?? null) === state) return;
+        if (state) keys.set(id, state); else keys.delete(id);
+        options.onKeyState?.(id);
+    };
+    const heard = (id: string, result: TynnAgentToken): void => keep(id, result.status === 'failed' ? result.key ?? null : null);
     /** The agents their provider's own file keeps Tynn's tools from, and what their chat says of it. */
     const heldByFile = new Map<string, string>();
     /** What each of them needs to ask again. */
@@ -141,12 +148,12 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         checkStop();
         heldByFile.delete(agent.id);
         const projectId = tynnProjectIdOf(text);
-        if (projectId === null) { keys.delete(agent.id); return []; }
+        if (projectId === null) { keep(agent.id, null); return []; }
         const file = MERGED_FROM[agent.provider];
         const state = file === undefined ? 'clear' : files[file];
         if (file !== undefined && state !== 'clear') {
             // Nothing of an earlier start waits for a sign-in: none can change this.
-            without.delete(agent.id); prepared.delete(agent.id); restart.delete(agent.id); unverified.delete(agent.id); keys.delete(agent.id);
+            without.delete(agent.id); prepared.delete(agent.id); restart.delete(agent.id); unverified.delete(agent.id); keep(agent.id, null);
             heldByFile.set(agent.id, tynnHeldByFileNote(file, state));
             return [];
         }
@@ -206,10 +213,10 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         await options.ready?.();
         const result = await ask({ agent, path: workspace.path, text }, options.tynn() ?? null, true);
         if (result.status === 'unlinked') return { ok: false, reason: 'This workspace is not linked to Tynn.' };
-        if (result.status === 'failed') { if (result.key) keys.set(agent.id, result.key); return { ok: false, reason: result.reason }; }
+        if (result.status === 'failed') { if (result.key) keep(agent.id, result.key); return { ok: false, reason: result.reason }; }
         const made = result.status === 'minted';
         if (made || without.has(agent.id)) restart.add(agent.id);
-        without.delete(agent.id); prepared.delete(agent.id); unverified.delete(agent.id); keys.delete(agent.id);
+        without.delete(agent.id); prepared.delete(agent.id); unverified.delete(agent.id); keep(agent.id, null);
         return { ok: true, made };
     };
     const keyState = (agentId: string): TynnKeyState | null => keys.get(agentId) ?? null;

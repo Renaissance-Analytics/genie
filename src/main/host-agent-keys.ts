@@ -24,6 +24,8 @@ export interface HostAgentKeysOptions {
     readonly isLocalAgent?: AgentTynnPrepOptions['isLocalAgent'];
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
+    /** What is the matter with an agent's key here changed (Tynn #1289). */
+    readonly onKeyState?: AgentTynnPrepOptions['onKeyState'];
 }
 export interface HostAgentKeysResult {
     readonly servers: readonly McpServer[];
@@ -53,6 +55,7 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.settled ? { settled: options.settled } : {}),
         ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
+        ...(options.onKeyState ? { onKeyState: options.onKeyState } : {}),
     });
     const read = async (agent: AgentRecord, _cwd: string, signal: AbortSignal = new AbortController().signal): Promise<HostAgentKeysResult> => {
         const servers = await prep.prepare(agent, signal);
