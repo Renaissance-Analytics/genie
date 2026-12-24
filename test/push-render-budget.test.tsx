@@ -22,6 +22,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { TimedEvent } from '../src/core/stream-view.js';
+import type { LiveSession } from '../src/core/roster.js';
 import { ChatDraftKeeper } from '../src/core/chat-draft-keeper.js';
 import { Shell } from '../src/renderer/Shell.js';
 import { EMPTY_SNAPSHOT, NO_FILES, type AgentDetail, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
@@ -147,6 +148,27 @@ describe('a push costs what it changed (the real Shell, rendered)', () => {
         // POSITIVE CONTROL: the view did draw for its own agent's push.
         expect(n('AgentView')).toBeGreaterThan(0);
         expect({ StreamRow: n('StreamRow'), ChatReply: n('ChatReply') }).toEqual({ StreamRow: 1, ChatReply: 1 });
+    });
+
+    it('a call that ends above later rows redraws its own row, says so, and no other row (Tynn #1296)', async () => {
+        const session = { running: true, turnState: 'working', startedAt: at0, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null } as unknown as LiveSession;
+        const base = { ...detail(40), session };
+        // The list draws only the rows in view: the topmost of those, which later rows stand under.
+        await act(async () => root.render(draw(estate('idle'), base)));
+        const drawn = [...host.querySelectorAll('[data-stream-row]')].map((el) => el.getAttribute('data-stream-row'));
+        expect(drawn.length).toBeGreaterThan(1);
+        const id = drawn[0]!, row = base.rows.find((r) => r.id === id)!;
+        if (row.event.kind !== 'tool') throw new Error('the row is no call');
+        const running: TimedEvent[] = base.rows.map((r) => (r === row ? { ...r, event: { ...row.event, status: 'in_progress' } as TimedEvent['event'] } : r));
+        // Opened anew: a finished call never runs again on the wire, so this is no push to the view above.
+        await act(async () => root.render(null));
+        await act(async () => root.render(draw(estate('idle'), { ...base, rows: running })));
+        const said = () => host.querySelector(`[data-stream-row="${id}"] [data-meta]`)?.textContent;
+        expect(said()).toBe('running');
+        reset();
+        const end: TimedEvent = { id: `${id}-end`, at: row.at! + 50_000, event: { kind: 'tool', toolCallId: row.event.toolCallId, name: null, title: null, status: 'completed', toolKind: null, rawInput: null } };
+        await act(async () => root.render(draw(estate('idle'), { ...base, rows: [...running, end] })));
+        expect({ said: said(), StreamRow: n('StreamRow') }).toEqual({ said: 'ok · 50s', StreamRow: 1 });
     });
 
     it('a keystroke in the composer re-renders no thread row, no Stream row and not the Agent view', async () => {

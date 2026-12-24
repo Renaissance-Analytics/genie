@@ -136,6 +136,7 @@ export interface HostAlonePorts {
     readonly models: AgentOpsWiring['models'];
     readonly providerInstalled: AgentOpsWiring['providerInstalled'];
     readonly providerProblem?: AgentOpsWiring['providerProblem'];
+    readonly providerAgain?: AgentOpsWiring['providerAgain'];
     /** What the provider's status call last said (Tynn #698). Absent = not measured here, so nothing is claimed. */
     readonly signedIn?: AgentOpsWiring['signedIn'];
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
@@ -270,6 +271,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         finished: () => ports.attention.finished(),
         providerInstalled: ports.providerInstalled,
         ...(ports.providerProblem ? { providerProblem: ports.providerProblem } : {}),
+        ...(ports.providerAgain ? { providerAgain: ports.providerAgain } : {}),
         signedIn: ports.signedIn ?? (() => true),
         applyOnStart: (id) => settingApplier.requested(id),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),

@@ -295,6 +295,17 @@ describe('the channel: whose it is, and how it ends', () => {
         expect(r.sockets).toEqual([]);
     });
 
+    it('a secure machine that does not answer is dialled once, over wss://, and never again without it (Tynn #1273)', async () => {
+        for (const how of ['fails', 'ends', 'silent'] as const) {
+            const r = rig(keychain(), { dialTimeoutMs: 5 });
+            const pending = r.service.open(OWNER, URL_A);
+            if (how !== 'silent') r.sockets[0]!.socket[how]();
+            expect((await pending).ok, how).toBe(false);
+            await new Promise((done) => setTimeout(done, 30));
+            expect(r.sockets.map((s) => s.url), how).toEqual([URL_A]);
+        }
+    });
+
     it('a socket that fails before it opens says which machine, and leaves no channel', async () => {
         const r = rig();
         const pending = r.service.open(OWNER, URL_A);
