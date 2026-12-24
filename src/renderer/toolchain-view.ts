@@ -91,7 +91,7 @@ export function patchFor(lang: LangKey, version: string, view: View): string | n
 }
 
 const stateOfTool = (t: ToolStatus): CardState =>
-    t.tone === 'broken' || t.tone === 'security-update' || t.signedOut === true || t.daemon !== undefined ? 'problem'
+    t.tone === 'broken' || t.unanswered === true || t.tone === 'security-update' || t.signedOut === true || t.daemon !== undefined ? 'problem'
     : t.tone === 'not-installed' ? 'missing'
     : updateTarget(t) !== null ? 'update'
     : t.tone === 'up-to-date' ? 'ok'
@@ -247,6 +247,12 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const security = (what: string, noFixes: true | undefined): Pick<ToolchainProblem, 'title' | 'securityFix'> =>
     (noFixes ? { title: `${what} gets no security fixes` } : { title: `${what} has a security fix`, securityFix: true });
 
+/** Why Claude works in other apps though Claude Code is not installed (Tynn #1229): each keeps a copy for itself. */
+function ownCopiesWords(name: string, apps: readonly string[]): string {
+    const who = apps.length === 1 ? apps[0] : `${apps.slice(0, -1).join(', ')} and ${apps.at(-1)}`;
+    return `${who} ${apps.length === 1 ? 'keeps its own copy' : 'keep their own copies'}; Genie needs ${name} itself.`;
+}
+
 /**
  * AN AGENT CLI THAT CANNOT START, said once for the list, the card and the panel: not there, or there and not running. The health
  * check's own finding says which (`missing`), never the words it came with. `null`: it is not that.
@@ -258,13 +264,13 @@ export function cliFix(t: ToolStatus, plan: InstallPreview | undefined): { reado
     if (t.missing !== true) return { title: `${name} can't run`, word: 'Installed, does not run', why: t.problem ?? null, label: 'Repair', action: repair };
     return {
         title: `${name} isn't installed`, word: 'Not installed', label: 'Install',
-        why: `Genie found no \`${t.tool === 'claude-code' ? 'claude' : t.tool}\` program on this machine. Install adds a copy for Genie; one you already have stays as it is.`,
+        why: `Genie found no \`${t.tool === 'claude-code' ? 'claude' : t.tool}\` program on this machine. ${t.ownCopies?.length ? ownCopiesWords(name, t.ownCopies) : 'Install adds a copy for Genie; one you already have stays as it is.'}`,
         action: plan && 'label' in plan ? { kind: 'toolchain.install', tool: t.tool, consent: true } : repair,
     };
 }
 
-/** What stands where a version would: "Not installed", or that it is there and does not run. */
-export const noVersionWord = (card: ToolCard): string => (card.tool ? cliFix(card.tool, undefined)?.word : undefined) ?? 'Not installed';
+/** What stands where a version would: "Not installed", or that it is there and does not run, or did not answer. */
+export const noVersionWord = (card: ToolCard): string => (card.tool?.unanswered ? 'Version not known' : card.tool ? cliFix(card.tool, undefined)?.word : undefined) ?? 'Not installed';
 
 /**
  * WHAT NEEDS THE PERSON, each with its one fix, most urgent first: a security fix (a tool's, or an installed version's),
@@ -302,6 +308,7 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
     }
     for (const c of cards.values()) {
         if (!c.tool) continue;
+        if (c.tool.unanswered) out.push({ key: c.key, card: c.key, title: `${c.title} did not answer`, why: c.tool.problem ?? null, label: 'Check again', action: { kind: 'toolchain.check' } });
         const fix = cliFix(c.tool, tc.installs?.[c.tool.tool]);
         if (fix) out.push({ key: c.key, card: c.key, title: fix.title, why: fix.why, label: fix.label, action: fix.action });
     }

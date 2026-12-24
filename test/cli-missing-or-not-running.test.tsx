@@ -13,18 +13,19 @@ import { markupText } from './helpers/markup-text.js';
 /**
  * NOT INSTALLED, OR INSTALLED AND NOT RUNNING (a customer's Claude Code "keeps showing as not installed"; the pictures of
  * 2026-12-23: the list at the top said Install and the card Repair). The health check knows which: its fault is the one
- * source, and the list, the card, the tool's panel and the Agent view all say the same. All four mixes of the two CLIs.
+ * source, and the list, the card, the tool's panel and the Agent view all say the same. All mixes of the two CLIs.
+ * One that is there and DID NOT ANSWER IN TIME is a third thing (Tynn #1229): nothing says it does not run, so it is asked again.
  */
 
 type Tc = NonNullable<FeatureData['toolchain']>;
-type Is = 'missing' | 'not running';
+type Is = 'missing' | 'not running' | 'silent';
 const NAME = { claude: 'Claude Code', codex: 'Codex' } as const;
 const TOOL = { claude: 'claude-code', codex: 'codex' } as const;
 type Cli = keyof typeof NAME;
 
 const health = (provider: Cli, is: Is): ProviderHealth => {
     const program: ProgramFile | null = is === 'missing' ? null : { path: `/opt/bin/${provider}`, exists: true, head: null };
-    return judgeProviderHealth({ provider, arch: 'x64', program, version: is === 'missing' ? null : { exitCode: null, output: '', error: 'ETIMEDOUT' }, status: null, checkedAt: 1 });
+    return judgeProviderHealth({ provider, arch: 'x64', program, version: is === 'missing' ? null : is === 'silent' ? { exitCode: null, output: '', error: 'ETIMEDOUT' } : { exitCode: 1, output: '' }, status: null, checkedAt: 1 });
 };
 /** What the plain version call left: nothing answered, whichever it is. */
 const plain = (provider: Cli): ToolStatus => ({ tool: TOOL[provider], installed: null, latest: null, tone: 'not-installed', source: null });
@@ -40,6 +41,8 @@ const card = (html: string, provider: Cli) => {
 const MIXES: readonly { readonly claude: Is; readonly codex: Is }[] = [
     { claude: 'missing', codex: 'missing' }, { claude: 'missing', codex: 'not running' },
     { claude: 'not running', codex: 'missing' }, { claude: 'not running', codex: 'not running' },
+    { claude: 'silent', codex: 'missing' }, { claude: 'missing', codex: 'silent' }, { claude: 'silent', codex: 'silent' },
+    { claude: 'silent', codex: 'not running' }, { claude: 'not running', codex: 'silent' },
 ];
 
 describe('the list at the top and the card say the same', () => {
@@ -51,6 +54,10 @@ describe('the list at the top and the card say the same', () => {
                 expect([problem.title, problem.label]).toEqual([`${NAME[provider]} isn't installed`, 'Install']);
                 expect(said).toMatch(/ Not installed .* Install( |$)/);
                 expect(said).not.toMatch(/Repair|does not run/);
+            } else if (mix[provider] === 'silent') {
+                expect([problem.title, problem.label]).toEqual([`${NAME[provider]} did not answer`, 'Check again']);
+                expect(said).toMatch(/ Version not known .* Check again( |$)/);
+                expect(said).not.toMatch(/Not installed|does not run|Repair|Install( |$)/);
             } else {
                 expect([problem.title, problem.label]).toEqual([`${NAME[provider]} can't run`, 'Repair']);
                 expect(said).toMatch(/ Installed, does not run .* Repair( |$)/);
@@ -71,6 +78,7 @@ describe('the list at the top and the card say the same', () => {
         const origin = (html: string) => text(/data-panel-origin="none"[^>]*>([^]*?)<\/div>/.exec(html)?.[1] ?? '').trim();
         expect(origin(draw(page('missing', 'missing'), 'claude-code'))).toBe('Not installed');
         expect(origin(draw(page('not running', 'missing'), 'claude-code'))).toBe('Installed, does not run');
+        expect(origin(draw(page('silent', 'missing'), 'claude-code'))).toBe('Version not known');
     });
 
     it('found nowhere, it says what to do, with no file to edit', () => {
@@ -97,6 +105,12 @@ describe('the Agent view says the same', () => {
         expect(book.problem('claude')).toMatch(/installed but does not run/);
         expect(book.problem('codex')).toBeNull();
         expect([book.installed('claude'), book.installed('codex')]).toEqual([false, false]);
+    });
+
+    it('one that did not answer in time is installed, and is no reason to refuse an agent', async () => {
+        const book = new ProviderHealthBook(async (provider) => health(provider as Cli, 'silent'));
+        await book.refreshAll(['claude']);
+        expect([book.installed('claude'), book.problem('claude')]).toEqual([true, null]);
     });
 
     it('genie-host hands the book’s answer to the agents’ operations', () => {

@@ -83,6 +83,12 @@ export class TreeTrash {
         return found;
     }
 
+    /** Delete a folder somebody else set aside (main/php-cache.ts), in this same line and only once. Settles when it has gone, or has been said not to have. */
+    finish(aside: string): Promise<void> {
+        this.#later(aside);
+        return this.#tail;
+    }
+
     /** Settles once everything taken so far has gone, or has been said not to have. */
     idle(): Promise<void> { return this.#tail; }
 
