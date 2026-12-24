@@ -214,7 +214,7 @@ export interface RemoteSection {
     readonly devices: readonly Device[];
     /** "Pair this device?" waiting for Allow on this screen (q_8c07b142); always empty for a remote window. */
     readonly pairRequests?: readonly PairRequest[] | undefined;
-    readonly connections: readonly { id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean }[];
+    readonly connections: readonly { id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean; /** Absent = its link carries no agent mail (Tynn #1268). */ agentMail?: boolean }[];
     /** The `remote_access` switch (Tynn #820): off = nothing listens, whatever Tailscale says. */
     readonly enabled: boolean;
     /** Windows: the firewall rule can be added here (Genie 1's allowFirewall). */
@@ -682,6 +682,8 @@ export type FeatureAction =
     | { kind: 'remote.lock' }
     /** Watch only, or full control, for one connected person (Tynn #732): from this machine's own window only. */
     | { kind: 'remote.setMode'; label: string; mode: DriveMode }
+    /** Take or refuse mail from the agents of the person behind that connection (Tynn #1268): from this machine's own window only. */
+    | { kind: 'remote.setAgentMail'; id: string; on: boolean }
     | { kind: 'remote.unlock' }
     /** Stop and start the listener (Genie 1's restart). */
     | { kind: 'remote.restart' }
