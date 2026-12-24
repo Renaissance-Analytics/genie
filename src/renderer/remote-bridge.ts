@@ -669,7 +669,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             report: (id, report) => answer<ReportReply>('compliance.report', id, report),
             guides: (id) => answer<GuidesReply>('compliance.guides', id),
             run: (id, flow) => answer<RunReply>('compliance.run', id, flow),
-            stop: (id, flow) => answer<RunReply>('compliance.stop', id, flow),
+            stop: (id, run) => answer<RunReply>('compliance.stop', id, run),
             onRuns: (listener) => on(local ? LOCAL_EVENTS.compliance : COMPLIANCE_EVENT, (p) => { listener((p as ComplianceEvent).workspaceId); }),
         },
         ...(local ? {

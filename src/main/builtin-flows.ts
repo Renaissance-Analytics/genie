@@ -1,6 +1,7 @@
 import { BUILTIN_FLOWS, BUILTIN_STEPS, isBuiltinFlowId, RUN_AGENT, type BuiltinFlow } from '../core/builtin-flows.js';
 import type { AnsweredBy } from '../core/compliance/profile.js';
 import { reviewOf, type RunEnd } from '../core/compliance/runs.js';
+import type { RunReply } from '../core/compliance-view.js';
 import { canonicalKind, type NodeOutcome } from '../core/flow-canvas.js';
 import { flowNodes } from '../core/flow-form.js';
 import type { ComplianceAsking } from './compliance-asking.js';
@@ -23,7 +24,8 @@ import type { UnarmedVerdict } from './workspace-verdict.js';
  * over, remove) applies to it. It lives in memory: when Genie stops under it, it is over. That it was, and how each run ended,
  * is in compliance-runs.ts; an agent that started one is told by the promise its mail is (compliance-mail.ts).
  *
- * ONLY A PERSON STOPS ONE. Its session is ended at once and nothing is written.
+ * ONLY A PERSON STOPS ONE. Its session is ended at once and nothing is written. Stop names the run and not the Flow: a page
+ * that is behind shows a run that is over, and a newer one of the same Flow is not its to end (Tynn #1201).
  */
 export interface RunFor {
     readonly id: string;
@@ -156,11 +158,16 @@ export class BuiltinFlows {
     }
 
     /** THE PERSON'S STOP (compliance-host.ts, for a person's client only). */
-    stop(workspaceId: string, id: string): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
-        const going = this.#running.get(keyOf(workspaceId, id));
-        if (!going) return { ok: false, reason: 'It is not running any more. Nothing was stopped.' };
-        if (going.saving) return { ok: false, reason: 'It has just ended, and what it found is being saved. Nothing was stopped.' };
-        if (going.run !== null) this.#deps.runs.progress(going.run, { stopping: true });
+    stop(workspaceId: string, run: string): RunReply {
+        const here = BUILTIN_FLOWS.flatMap((f) => this.#running.get(keyOf(workspaceId, f.id)) ?? []);
+        const going = here.find((g) => g.run === run);
+        if (!going) {
+            return { ok: false, over: true, reason: here.length === 0 ? 'It is not running any more. Nothing was stopped.'
+                : 'That run had already ended. Nothing was stopped: the one that runs now is another, and it goes on.' };
+        }
+        if (going.saving) return { ok: false, over: true, reason: 'It has just ended, and what it found is being saved. Nothing was stopped.' };
+        // Pressed again while it ends, it is the same stop.
+        this.#deps.runs.progress(run, { stopping: true });
         going.abort.abort();
         return { ok: true };
     }

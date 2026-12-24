@@ -76,10 +76,10 @@ function Review({ review, reviews, agent, canStop, touch, onReport }: { review: 
     const { busy, refused } = reviews;
     const size = touch ? 'md' : 'sm';
     const pressed = busy?.flow === id ? busy.what : null;
-    // Said of the run it was pressed in; another one that runs by now has nothing to do with it.
-    const no = refused?.flow === id && (running === null || running.started === refused.during) ? refused : null;
-    // Too late to stop is no failure: how the run ended is right above.
-    const tooLate = no?.what === 'stop' && running === null;
+    // Said as things stood when the host answered; once a run ended or began since, it has nothing to do with it.
+    const no = refused?.flow === id && (running?.id ?? null) === refused.during ? refused : null;
+    // Too late to stop is no failure: how the run ended is right above, or a newer one goes on (Tynn #1201).
+    const tooLate = no?.what === 'stop' && (no.over || running === null);
     const ended = running === null && last !== null && last.end.kind !== 'report' ? last.end : null;
     return (
         <Card data-review={id} aria-busy={pressed !== null}>
@@ -90,7 +90,8 @@ function Review({ review, reviews, agent, canStop, touch, onReport }: { review: 
                         <p className="text-[13px] text-[var(--fg-2)]">{review.says}</p>
                     </div>
                     {running !== null ? (canStop ? (
-                        <Button size={size} type="button" icon="square" data-action="stop-review" disabled={busy !== null || running.stopping} loading={pressed === 'stop' || running.stopping} aria-busy={pressed === 'stop' || running.stopping} onClick={() => reviews.stop(id)} className={thumb(touch)}>{running.stopping ? 'Stopping' : 'Stop'}</Button>
+                        // A button for each run: a press begun on the one before does not end on the newer.
+                        <Button key={running.id} size={size} type="button" icon="square" data-action="stop-review" disabled={busy !== null || running.stopping} loading={pressed === 'stop' || running.stopping} aria-busy={pressed === 'stop' || running.stopping} onClick={() => reviews.stop(id, running.id)} className={thumb(touch)}>{running.stopping ? 'Stopping' : 'Stop'}</Button>
                     ) : null) : agent !== null ? (
                         <Button size={size} type="button" icon={last === null ? 'play' : 'refresh-cw'} data-action="run-review" title={`${agent} looks at the repo, and Genie saves what it found. Nothing else is changed.`} disabled={busy !== null} loading={pressed === 'run'} aria-busy={pressed === 'run'}
                             onClick={() => reviews.run(id)} className={thumb(touch)}>{last === null ? 'Run' : last.end.kind === 'no_report' ? 'Retry' : 'Run again'}</Button>

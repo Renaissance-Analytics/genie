@@ -191,7 +191,7 @@ describe('a review, from Run to its report', () => {
         const deaf: ComplianceBridge = { ...bridgeOf(g), onRuns: () => () => {} };
         await runs(g, { bridge: deaf });
         await press(g);
-        expect(await deaf.stop('shop', GAP)).toEqual({ ok: true });
+        expect(await deaf.stop('shop', (await g.runs.of('shop'))[0]!.id)).toEqual({ ok: true });
         await vi.waitFor(async () => { expect((await g.runs.of('shop'))[0]!.end?.kind).toBe('stopped'); });
         await click(`${card()} [data-action="stop-review"]`);
         await until('it says so', () => at(`${card()} [data-review-refused]`) !== null);

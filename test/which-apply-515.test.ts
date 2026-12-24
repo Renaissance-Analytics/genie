@@ -390,7 +390,7 @@ describe('in the history of the reviews (Tynn #520)', () => {
         const g = await host();
         await g.compliance.runAsPerson('shop', FLOW, 'person');
         await until('the prompt', () => g.prompts.length === 1);
-        expect(await g.compliance.stop('shop', FLOW)).toEqual({ ok: true });
+        expect(await g.compliance.stop('shop', (await last(g)).running!.id)).toEqual({ ok: true });
         await until('its end', async () => (await last(g)).last !== null);
         expect((await last(g)).last!.end).toEqual({ kind: 'stopped' });
         expect([await saved(), g.attention.pending(), g.mails]).toEqual([{}, [], []]);
