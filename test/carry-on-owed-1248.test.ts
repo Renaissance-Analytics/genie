@@ -1,0 +1,211 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AccountRecord } from '../src/core/accounts.js';
+import { RESUME_AFTER_USER_RESTART } from '../src/core/agent-ops.js';
+import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
+import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
+import type { DriverEvents, SessionDriver } from '../src/core/session.js';
+import { ThreadStore } from '../src/core/thread-store.js';
+import { SessionHost, type DriverFor } from '../src/main/session-host.js';
+
+/**
+ * THE WORDS THAT MAKE AN AGENT CARRY ON ARE OWED UNTIL IT HAS THEM (Tynn #1248). A move that worked, a move that failed and a Restart end a
+ * turn, start the agent again and tell it to go on. Those words went through one read of the agent's record: when that read failed they
+ * were dropped, nothing said so, and the agent sat idle until somebody wrote to it.
+ */
+
+const THREAD = '8c2b9a52-3c8e-4f7a-9d61-1e0f2a3b4c5d';
+const acct = (n: string): AccountRecord => ({
+    id: `account_${n.repeat(32)}`, provider: 'claude', label: `Account ${n}`, labelEdited: true, home: '/home/.claude', legacy: false,
+    identity: { name: null, email: null, plan: null }, createdAt: '2026-11-21T00:00:00Z', configDir: `/genie/accounts/claude/${n}`, method: 'subscription',
+});
+const A = acct('1'), B = acct('2');
+const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+const textOf = (content: unknown): string => (Array.isArray(content)
+    ? content.map((b) => (typeof b === 'object' && b !== null && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('')
+    : String(content));
+const busy = () => Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });
+const count = (text: string, words: string) => text.split(words).length - 1;
+
+interface Run { agent: string; account: string | undefined; prompts: string[]; events: DriverEvents }
+
+describe('the words to carry on', { timeout: 60_000 }, () => {
+    let dir: string;
+    const hosts: SessionHost[] = [];
+    beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-owed-')); });
+    afterEach(async () => {
+        vi.restoreAllMocks();
+        for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); }
+        await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    });
+
+    function world() {
+        const state = { active: A, failOn: [] as string[], refuse: false };
+        const runs: Run[] = [];
+        let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
+        const tree: ProcessTree = {
+            snapshot: () => [...processes],
+            killTree: (targets) => { const ids = new Set(targets.map((p) => p.pid)); processes = processes.filter((p) => !ids.has(p.pid)); return { killed: targets.length, refused: false }; },
+        };
+        const driverFor: DriverFor = (agent, _cwd, _resume, extras) => ({ events }) => {
+            const pid = process.pid + 6_000_000 + runs.length + 1;
+            let running = false;
+            const run: Run = { agent: agent.id, account: extras?.account?.label, prompts: [], events };
+            runs.push(run);
+            const driver: SessionDriver = {
+                start: () => {
+                    if (run.account !== undefined && state.failOn.includes(run.account)) throw new Error('its command was not found');
+                    running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' });
+                },
+                prompt: (content) => { if (state.refuse) throw new Error('the CLI took nothing'); run.prompts.push(textOf(content)); },
+                cancel: () => Promise.resolve(),
+                kill: () => { running = false; processes = processes.filter((p) => p.pid !== pid); },
+                get running() { return running; }, get cliSessionId() { return THREAD; },
+            };
+            return driver;
+        };
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => state.active, threadInAccount: () => 'present' });
+        hosts.push(host);
+        const records = new Map<AgentId, AgentRecord>();
+        const start = (name = 'atlas'): AgentId => {
+            const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name }), threadId: THREAD, permissions: 'ask' };
+            records.set(record.id, record);
+            expect(host.start(record, dir)).toEqual({ ok: true });
+            return record.id;
+        };
+        const switchTo = (to: AccountRecord) => { state.active = to; host.accountChanged('claude'); host.accountSwitched('claude', { account: to, headroom: null }); };
+        const restart = async (id: AgentId, words?: string) => {
+            host.stop(id, { graceful: false });
+            await host.ended(id);
+            const started = host.start(records.get(id)!, dir);
+            expect(started).toEqual({ ok: true });
+            await host.deliverOwed(id, words === undefined ? undefined : { text: words, by: 'genie' });
+        };
+        const of = (id: AgentId) => runs.filter((r) => r.agent === id);
+        const last = (id: AgentId) => of(id).at(-1)!;
+        const told = (id: AgentId) => of(id).flatMap((r) => r.prompts).join('\n');
+        const notices = (id: AgentId) => host.ledgerFor(id).flatMap((r) => (r.event.kind === 'notice' ? [r.event.message] : [])).join('\n');
+        /** An agent in the middle of a turn, whose words are written before anything else happens. */
+        const working = async (): Promise<AgentId> => {
+            const id = start();
+            host.prompt(id, 'work', 'you');
+            last(id).events.onUpdate?.(says('Looking'));
+            await host.settled();
+            return id;
+        };
+        return { state, host, runs, start, switchTo, restart, of, last, told, notices, working };
+    }
+    type World = ReturnType<typeof world>;
+
+    /** The three that end a turn and tell the agent to go on, and how many runs there are once the agent is there again. */
+    const WAYS = [
+        { way: 'a move that failed', words: 'carry on from where you left off', runs: 3, go: async (w: World, _id: AgentId) => { w.state.failOn = [B.label]; w.switchTo(B); } },
+        { way: 'a move that worked', words: 'carry on from where you left off', runs: 2, go: async (w: World, _id: AgentId) => { w.switchTo(B); } },
+        { way: 'a Restart', words: RESUME_AFTER_USER_RESTART, runs: 2, go: async (w: World, id: AgentId) => { await w.restart(id, RESUME_AFTER_USER_RESTART).catch(() => undefined); } },
+    ];
+    const noRead = () => vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(() => { throw busy(); });
+
+    describe.each(WAYS)('after $way', ({ words, runs, go }) => {
+        it('reach the agent when its chat cannot be read, once', async () => {
+            const w = world(), id = await w.working();
+            noRead();
+            await go(w, id);
+            await vi.waitFor(() => { expect(w.of(id)).toHaveLength(runs); expect(w.last(id).prompts.join('\n')).toContain(words); }, { timeout: 20_000 });
+            expect(count(w.told(id), words)).toBe(1);
+            // What waited in the chat could not be read: the person is told, with what to press.
+            await vi.waitFor(() => { expect(w.notices(id)).toMatch(/could not read this chat.*Press Restart/); }, { timeout: 5_000 });
+        });
+
+        it('stay owed when the agent does not take them: the chat and the agent say so, and a Restart hands them over, once', async () => {
+            const w = world(), id = await w.working();
+            w.state.refuse = true;
+            await go(w, id);
+            await vi.waitFor(() => { expect(w.host.refusals.get(id)).toMatch(/not told to carry on: the CLI took nothing\. Press Restart/); }, { timeout: 20_000 });
+            expect(w.notices(id)).toMatch(/not told to carry on: the CLI took nothing\. Press Restart/);
+            w.state.refuse = false;
+            await w.restart(id);
+            await vi.waitFor(() => { expect(w.last(id).prompts.join('\n')).toContain(words); }, { timeout: 10_000 });
+            expect(w.host.refusals.has(id)).toBe(false);
+            await w.host.settled();
+            await w.restart(id);
+            await w.host.deliverOwed(id);
+            expect(count(w.told(id), words)).toBe(1);
+        });
+
+        it('that got through are never sent again, also when what came after them failed', async () => {
+            const w = world(), id = await w.working();
+            let failed = 0;
+            w.host.subscribe((agent) => { if (failed === 0 && agent === id && w.last(id).prompts.join('\n').includes(words)) { failed += 1; throw new Error('a window went away'); } });
+            await go(w, id);
+            await vi.waitFor(() => { expect(failed).toBe(1); }, { timeout: 20_000 });
+            await w.host.moved();
+            await w.host.settled();
+            await w.restart(id);
+            await w.host.deliverOwed(id);
+            expect(count(w.told(id), words)).toBe(1);
+        });
+
+        it('do not wait for another agent, whose chat is not being written', async () => {
+            const w = world(), id = await w.working(), other = w.start('birch');
+            let letGo!: () => void;
+            const held = new Promise<void>((resolve) => { letGo = resolve; });
+            const real = ThreadStore.prototype.appendLog;
+            const otherLog = (key: string) => key.includes(other);
+            vi.spyOn(ThreadStore.prototype, 'appendLog').mockImplementation(async function (this: ThreadStore, key, entries) { if (otherLog(key)) await held; return real.call(this, key, entries); });
+            // One that Genie is writing to, and one whose messages wait to be handed over behind that write.
+            w.last(other).events.onUpdate?.(says('Slow'));
+            w.host.prompt(other, 'more', 'you');
+            const theirs = w.host.deliverOwed(other);
+            try {
+                await go(w, id);
+                await vi.waitFor(() => { expect(w.of(id)).toHaveLength(runs); expect(w.last(id).prompts.join('\n')).toContain(words); }, { timeout: 10_000 });
+            } finally { letGo(); }
+            await theirs;
+        });
+    });
+
+    it('a message that waited goes first, once the chat can be read again', async () => {
+        const w = world(), id = await w.working();
+        await w.host.recordOwed(id, 'and the tests too', 'you');
+        let refused = 0;
+        const real = ThreadStore.prototype.activeLinesFromEnd;
+        vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(function (this: ThreadStore, key) { if (refused < 2) { refused += 1; throw busy(); } return real.call(this, key); });
+        w.switchTo(B);
+        await vi.waitFor(() => { expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off'); }, { timeout: 20_000 });
+        expect(refused).toBe(2);
+        const told = w.last(id).prompts.join('\n');
+        expect(told.indexOf('and the tests too')).toBeGreaterThanOrEqual(0);
+        expect(told.indexOf('and the tests too')).toBeLessThan(told.indexOf('carry on from where you left off'));
+    });
+
+    it('a move that could not go back either: the words wait for the Restart', async () => {
+        const w = world(), id = await w.working();
+        w.state.failOn = [A.label, B.label];
+        w.switchTo(B);
+        await vi.waitFor(() => { expect(w.of(id)).toHaveLength(3); }, { timeout: 20_000 });
+        await w.host.moved();
+        w.state.failOn = [];
+        await w.restart(id);
+        expect(count(w.told(id), 'carry on from where you left off')).toBe(1);
+        expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off');
+    });
+
+    it('switched again before they were handed over: the run that is there then gets them, once', async () => {
+        const w = world(), id = await w.working();
+        let letGo!: () => void;
+        const held = new Promise<void>((resolve) => { letGo = resolve; });
+        const real = ThreadStore.prototype.activeLinesFromEnd;
+        let waiting = false;
+        vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(async function* (this: ThreadStore, key) { if (w.of(id).length === 2) { waiting = true; await held; } yield* real.call(this, key); });
+        w.switchTo(B);
+        await vi.waitFor(() => { expect(w.of(id)).toHaveLength(2); expect(waiting).toBe(true); }, { timeout: 20_000 });
+        w.switchTo(A);
+        await vi.waitFor(() => { expect(w.of(id)).toHaveLength(3); }, { timeout: 20_000 });
+        letGo();
+        await vi.waitFor(() => { expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off'); }, { timeout: 10_000 });
+        await w.host.moved();
+        expect(count(w.told(id), 'carry on from where you left off')).toBe(1);
+    });
+});
