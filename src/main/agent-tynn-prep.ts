@@ -5,6 +5,7 @@ import type { AgentRecord } from '../core/identity.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
+import type { WiderSettings } from '../core/shared-agent-settings.js';
 import type { AgentSecrets, TynnAgentSettings } from './tynn-agent-identities.js';
 import { tynnAgentTokens, tynnUnavailableNote, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
 import { nodeTynnConfigFs, reconcileLegacyTynnConfig, tynnHeldByFileNote, type AgentMcpFile } from './tynn-config-cleanup.js';
@@ -44,9 +45,9 @@ export interface AgentTynnPrepOptions {
     readonly isLocalAgent?: (id: string) => boolean;
     /**
      * MOUNTED (Tynn #1016): the agent was bound to Tynn's shared agent of its name; these are the settings Tynn holds for it.
-     * Awaited BEFORE its servers are handed back, so its first session already runs under them.
+     * `kept`: those that would let it do more here than it may, which are not applied (Tynn #1274). Awaited BEFORE its servers are handed back, so its first session already runs under them.
      */
-    readonly onAdopted?: (agent: AgentRecord, settings: TynnAgentSettings) => Promise<void>;
+    readonly onAdopted?: (agent: AgentRecord, settings: TynnAgentSettings, kept: WiderSettings) => Promise<void>;
 }
 
 const projectText = async (workspacePath: string): Promise<string | null> => {
@@ -166,7 +167,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         const current = options.workspaces()?.find((w) => w.id === agent.workspaceId);
         if (!current || current.asleep || current.path !== here.path || tynnProjectIdOf(await projectText(here.path)) !== projectId) throw new McpPreparationError('workspace');
         checkStop();
-        if (result.adopted && options.onAdopted) { await options.onAdopted(agent, result.adopted); checkStop(); }
+        if (result.adopted && options.onAdopted) { await options.onAdopted(agent, result.adopted, result.kept ?? {}); checkStop(); }
         without.delete(agent.id);
         prepared.delete(agent.id);
         if (result.unverified) unverified.set(agent.id, { agent, path: here.path, text });

@@ -1138,14 +1138,14 @@ async function main(): Promise<void> {
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
         isLocalAgent: (id) => hostRegistry.listAgents().some((a) => a.id === id),
         // ...and a mounted one takes the settings Tynn holds for it, written before its first session gets its servers.
-        onAdopted: async (agent, settings) => {
+        onAdopted: async (agent, settings, kept) => {
             const registry = phoneRegistryNow;
             if (!registry) return;
             // A tool setting is Claude's alone (agent-ops-host setPermissions); one write for all of it.
             const { permissions, ...rest } = settings;
-            await registry.applyMountedSettings(agent.id, { ...rest, ...(permissions && agent.provider === 'claude' ? { permissions } : {}) });
+            await registry.applyMountedSettings(agent.id, { ...rest, ...(permissions && agent.provider === 'claude' ? { permissions } : {}) }, kept);
             registry.touch();
-            lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'}`);
+            lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'} kept=${Object.keys(kept).join(',') || 'none'}`);
         },
     });
     // THE HOST BRINGS TYNN TOOLS BACK, with no window (host-tynn-recovery.ts). Built once the session host exists.
