@@ -69,7 +69,8 @@ export interface WorkspaceDashboardProps {
     onOpenDeckItem?: ((itemId: string) => void) | undefined;
     /** The questions this page draws itself, to be answered here (Tynn #1264), and which they are: no lane names them again. */
     questions?: { readonly ids: ReadonlySet<string>; readonly rows: ReactNode } | undefined;
-    onAddAgent: () => void;
+    /** Absent = it offers none (Tynn #1265). */
+    onAddAgent: (() => void) | undefined;
     /** Open Save to repo for this workspace (Tynn #756). Absent = the host cannot save, so no button. */
     onSaveToRepo?: (() => void) | undefined;
     /** What the repo brings that this machine lacks (Tynn #756): the count, and the click that opens them. Absent or 0 = no badge. */
@@ -185,7 +186,7 @@ export function WorkspaceDashboard({ name, workspaceId, view: whole, questions, 
                 {/* WHAT THE REPO BRINGS (Tynn #756): a teammate's flows, processes or tabs, offered and never applied by themselves. */}
                 {offers && offers.count > 0 ? <Button type="button" size="xs" data-action="clone-offers" data-clone-offers={workspaceId} onClick={offers.onOpen}>{offers.count === 1 ? '1 change in the repo' : `${offers.count} changes in the repo`}</Button> : null}
                 {onSaveToRepo ? <Button type="button" size="xs" data-action="save-to-repo" data-save-to-repo={workspaceId} onClick={onSaveToRepo}>Save to repo</Button> : null}
-                <Button type="button" size="xs" icon="plus" data-action="add-agent" data-add-agent={workspaceId} onClick={onAddAgent}>Add agent</Button>
+                {onAddAgent ? <Button type="button" size="xs" icon="plus" data-action="add-agent" data-add-agent={workspaceId} onClick={onAddAgent}>Add agent</Button> : null}
             </div>
             {/* WHAT SOUNDED HERE, AND TO THE WHOLE MACHINE (Tynn #1057): newest first, what is not seen yet standing out. */}
             <SoundActivity scope={{ workspaceId }} />

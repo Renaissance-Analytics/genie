@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import type { CouncilCard, MemberFace } from '../../core/council-page.js';
 import { whole } from '../../core/council-settings.js';
 import { actionKey, type CouncilsState } from '../use-councils.js';
+import { LookOff } from '../only-look.js';
 import { Name, ON, PANEL } from './council-parts.js';
 
 /**
@@ -47,6 +48,7 @@ function MemberRow({ member: m, council: c, state }: { member: MemberFace; counc
     return (
         <li data-council-member={m.id} title={m.suspended ? `Suspended: ${m.suspended}` : undefined} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1 text-sm">
             <span title={m.name} className={`min-w-32 flex-1 ${m.suspended === null ? '' : 'opacity-50'}`}><Name face={m} /></span>
+            <LookOff>
             {/* The word only on who is it: with it on all of them a row took two lines at 1280. */}
             {may ? (
                 <Button type="button" size="xs" icon="star" data-council-steward={m.id} aria-pressed={m.steward} aria-label={`Steward: ${m.name}`} title={m.steward ? 'It is the steward: it is told of everything. Press to end that' : 'Make it the steward, who is told of everything'} className={m.steward ? ON : ''} loading={state.busy === actionKey({ kind: 'set-steward', council: c.id, member: m.steward ? null : m.id })} disabled={busy}
@@ -63,6 +65,7 @@ function MemberRow({ member: m, council: c, state }: { member: MemberFace; counc
                     </span>
                 </form>
             ) : <span className="whitespace-nowrap text-xs text-[var(--fg-3)]">Vote weight <b className="font-semibold text-[var(--fg-1)]">{m.weight}</b></span>}
+            </LookOff>
             {weight === null ? <span className="basis-full text-right text-xs text-[var(--danger)]">A whole number from 0 to 1,000,000</span> : null}
             {refused !== null ? <span data-council-weight-refused="" role="alert" className="basis-full text-right text-xs text-[var(--danger)] [overflow-wrap:anywhere]">{`Not saved: ${refused}`}</span> : null}
         </li>

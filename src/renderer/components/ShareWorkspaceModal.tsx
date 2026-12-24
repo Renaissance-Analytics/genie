@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ConnectProgress } from '../../core/connect-machine.js';
 import type { ShareLink } from '../../main/tynn-share-links.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
+import { LookOff, OnlyLookLine } from '../only-look.js';
 
 /**
  * SHARE THIS WORKSPACE THROUGH TYNN (Tynn #839; Genie 1's ShareWorkspaceModal, v1 inventory rows 111-116). Control or
@@ -45,7 +46,8 @@ export function ShareWorkspaceModal(props: ShareWorkspaceModalProps) {
         <Modal open onClose={props.onClose} size="lg">
             <Modal.Header>Share {props.workspaceName} through Tynn</Modal.Header>
             <Modal.Body>
-                <ShareWorkspaceForm {...props} />
+                <OnlyLookLine className="mb-3" />
+                <LookOff><ShareWorkspaceForm {...props} /></LookOff>
             </Modal.Body>
         </Modal>
     );

@@ -92,6 +92,8 @@ import { withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { shareDoor } from './share-door.js';
+import { onlyLook, onlyLookWords } from '../core/only-look.js';
+import { OnlyLookProvider, useOnlyLook } from './only-look.js';
 import { HostPathPicker, HostPathPickerContext, type PickHostPath } from './components/HostPathPicker.js';
 import { AddWorkspaceModal } from './components/AddWorkspaceModal.js';
 import { AddWorkspaceWizard, type SourceReadView } from './components/AddWorkspaceWizard.js';
@@ -985,6 +987,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     if (!bridge) return <MobileConnecting host={window.location.hostname} />;
     const reconnecting = remote.phase === 'reconnecting';
     const host = remote.state?.host ?? window.location.host;
+    // What a phone that may only look says on every page (Tynn #1265).
+    const look = onlyLook(remote.state);
+    const lookWords = look === null ? null : onlyLookWords(look, host);
     const answer = (item: DeckItem, optionId: string, answerNote?: string): void => {
         setNote(null);
         const route = deckAnswerRoute(item, optionId, answerNote ?? '');
@@ -1031,6 +1036,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // Back is the browser's back.
     if (agentId !== null) {
         return (
+            <OnlyLookProvider reason={lookWords}>
             <MobileAgent
                 key={agentId}
                 detail={detail}
@@ -1073,30 +1079,32 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onStart={() => { void bridge.agents.restart(agentId, 'graceful'); }}
                 onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
                 hostName={host}
-                readOnly={remote.state?.readonly === true || remote.state?.viewOnly === true}
+                readOnly={look !== null}
                 onResumeLimit={() => { void bridge!.resumeLimit(agentId); }}
             />
+            </OnlyLookProvider>
         );
     }
     if (view.kind === 'councils') {
-        return <MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onAsk={(id) => { councilAsk.ask(id); go({ kind: 'agent', agentId: id }); }} onLeave={() => go({ kind: 'home', workspaceId: null })} />;
+        return <OnlyLookProvider reason={lookWords}><MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onAsk={(id) => { councilAsk.ask(id); go({ kind: 'agent', agentId: id }); }} onLeave={() => go({ kind: 'home', workspaceId: null })} /></OnlyLookProvider>;
     }
     if (view.kind === 'compliance') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
-        const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : null;
+        const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : look === 'locked' ? 'This machine is locked.' : null;
         return (
-            <MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
+            <OnlyLookProvider reason={lookWords}><MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
                 <ComplianceBody bridge={bridge.compliance} workspaceId={view.workspaceId} readOnly={only} touch onOpenFile={(path) => go({ kind: 'files', workspaceId: view.workspaceId, path, file: true })}
                     waiting={waitingHere(snapshot.deckItems, view.workspaceId)}
                     onAnswerWaiting={remote.state && hasFullControl(remote.state) ? (item, optionId) => answerWaiting(bridge.features, item, optionId) : undefined} />
-            </MobileCompliance>
+            </MobileCompliance></OnlyLookProvider>
         );
     }
     if (view.kind === 'files') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
-        return <MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} />;
+        return <OnlyLookProvider reason={lookWords}><MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} /></OnlyLookProvider>;
     }
     return (
+        <OnlyLookProvider reason={lookWords}>
         <MobileShell
             host={host}
             locked={remote.state?.locked ?? false}
@@ -1121,6 +1129,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onOpen: agentList.onOpen,
             }}
         />
+        </OnlyLookProvider>
     );
 }
 
@@ -1132,6 +1141,7 @@ function MobileFilesScreen({ bridge, workspaceId, workspaceName, path, file, go 
     const [uploading, setUploading] = useState<string | false>(false);
     const [outcome, setOutcome] = useState<string | null>(null);
     const [reload, setReload] = useState(0);
+    const looking = useOnlyLook() !== null;
     const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 
     useEffect(() => {
@@ -1186,7 +1196,7 @@ function MobileFilesScreen({ bridge, workspaceId, workspaceName, path, file, go 
             onOpen={(entry) => go(entry.type === 'folder' ? { kind: 'files', workspaceId, path: entry.id } : { kind: 'files', workspaceId, path: entry.id, file: true })}
             uploading={uploading}
             outcome={outcome}
-            onUpload={(files) => {
+            onUpload={looking ? undefined : (files) => {
                 const upload = bridge.files.upload;
                 if (!upload) { setOutcome('This host does not take uploads.'); return; }
                 setOutcome(null);
@@ -1212,6 +1222,9 @@ function DesktopApp({ bridge }: AppProps) {
     // works in internal routes. Derived on every render, so an address resolves as soon as the snapshot can name it.
     const [address, writeAddress] = useRoute();
     const remote = useRemote();
+    // This window may only look at the machine it shows (Tynn #1265): the pages take it from Shell, what is over them from here.
+    const look = onlyLook(remote.state);
+    const lookWords = look === null ? null : onlyLookWords(look, remote.state?.host ?? null);
     useEffect(() => { probeRemote(remote.client); }, [remote.client]);
     // A REMOTE WINDOW ASKED TO RECONNECT (genie#1278, M0 finding 2): its connection dropped and the person pressed Open, so
     // main asks it to connect again — with a grant minted now, under the account signed in now — instead of only focusing.
@@ -2316,14 +2329,14 @@ function DesktopApp({ bridge }: AppProps) {
             if (action === 'ftq-nudge') {
                 e.preventDefault();
                 e.stopPropagation();
-                sendToAgentInFront(FTQ_NUDGE_TEXT);
+                if (look === null) sendToAgentInFront(FTQ_NUDGE_TEXT);
                 return;
             }
             const prompt = promptForPress(savedPrompts, press, promptPlatform);
             if (!prompt) return;
             e.preventDefault();
             e.stopPropagation();
-            sendSavedPrompt(prompt);
+            if (look === null) sendSavedPrompt(prompt);
         };
         window.addEventListener('keydown', onKey, true);
         return () => window.removeEventListener('keydown', onKey, true);
@@ -2369,7 +2382,7 @@ function DesktopApp({ bridge }: AppProps) {
     // THE FLOW EDITOR IN ITS OWN WINDOW (genie#1204, Genie 1's genie#505): fancy-flow's canvas and nothing else.
     if (parsed.surface === 'flow') {
         return (
-            <FlowEditorWindow
+            <OnlyLookProvider reason={lookWords}><FlowEditorWindow
                 flowId={parsed.flowId}
                 workspaceId={parsed.workspaceId}
                 run={parsed.run ?? null}
@@ -2378,7 +2391,7 @@ function DesktopApp({ bridge }: AppProps) {
                 workspaces={snapshot.workspaces ?? []}
                 act={(action) => (resolvedBridge ? resolvedBridge.features.act(action) : Promise.reject(new Error('This runs inside Genie.')))}
                 onSaved={(id) => window.location.replace(`#genie://flow/${encodeURIComponent(id)}`)}
-            />
+            /></OnlyLookProvider>
         );
     }
     // THE FILE PANEL IN ITS OWN WINDOW (§4.3): the panel and nothing else; closing the window docks it back.
@@ -2386,7 +2399,7 @@ function DesktopApp({ bridge }: AppProps) {
         const ws = snapshot.workspaces?.find((w) => w.id === parsed.workspaceId && !w.asleep) ?? null;
         return (
             <PluginEditorsContext.Provider value={pluginEditors}>
-            <FilesWindow
+            <OnlyLookProvider reason={lookWords}><FilesWindow
                 workspace={ws}
                 hibernated={hiddenWorkspaceIds.has(parsed.workspaceId)}
                 loading={snapshot.workspaces === null}
@@ -2394,7 +2407,7 @@ function DesktopApp({ bridge }: AppProps) {
                 onBringBack={() => window.close()}
                 onPause={(agent: string, path: string, why?: 'conflict') => tellAgent(agent, why === 'conflict' ? conflictMessage(path) : pauseMessage(path))}
                 onResume={(agent, path) => tellAgent(agent, resumeMessage(path))}
-            />
+            /></OnlyLookProvider>
             </PluginEditorsContext.Provider>
         );
     }
@@ -2409,12 +2422,12 @@ function DesktopApp({ bridge }: AppProps) {
         { id: 'go-hosting', label: 'Open Hosting', run: () => navigate('genie://hosting') },
         { id: 'go-compliance', label: 'Open Compliance', run: () => navigate('genie://compliance') },
         { id: 'go-settings', label: 'Open Settings', run: () => navigate('genie://settings') },
-        { id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() },
+        ...(look === null ? [{ id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() }] : []),
         // genie#1278 C1: paste a share link, or find my workstations — for the role Tynn gave this machine (the same in either Tynn role).
         ...connectPaletteActions(features.remote?.tynnWorkstation?.role ?? null).map((a) => ({ id: a.id, label: a.label, run: () => setConnectDialog(a.id === OPEN_SHARE_LINK_ACTION.id ? 'link' : 'workstations') })),
     ];
     const paletteItems: CommandItem[] = [
-        ...promptPaletteItems(savedPrompts, promptPlatform),
+        ...(look === null ? promptPaletteItems(savedPrompts, promptPlatform) : []),
         ...paletteActions.map((a) => ({ id: a.id, category: 'action' as const, label: a.label })),
         ...(snapshot.workspaces ?? []).map((w) => ({ id: w.id, category: 'workspace' as const, label: w.name ?? w.id, hint: w.path })),
         ...snapshot.agents.map((a) => {
@@ -2478,6 +2491,7 @@ function DesktopApp({ bridge }: AppProps) {
         onSeeAll: () => activityLog.see({ all: true }),
     };
     return (
+        <OnlyLookProvider reason={lookWords}>
         <HostPathPickerContext.Provider value={pickHostPath}>
         <PluginEditorsContext.Provider value={pluginEditors}>
         <PanelHostContext.Provider value={panelHost}>
@@ -2521,7 +2535,7 @@ function DesktopApp({ bridge }: AppProps) {
             onShareWorkstation={shares ? () => { setShare({ workspaceId: null, name: remote.state?.host ?? snapshot.workstation?.name ?? 'this workstation', links: null, minted: null, problem: null, busy: false }); readShares(null); } : undefined}
             remote={remote.state?.connected && remote.state.host ? {
                 host: remote.state.host, driver: remote.state.driver, driving: remote.state.driving, locked: remote.state.locked,
-                viewOnly: remote.state.viewOnly === true,
+                viewOnly: remote.state.viewOnly === true, readonly: remote.state.readonly === true, isOwner: remote.state.isOwner,
                 lostTo: remote.state.batonLostTo ?? null, onTakeControl: () => { void remote.takeControl(); },
                 // Disconnect is the host badge's (Tynn #640), no longer Settings → Remote access.
                 onDisconnect: remote.disconnect,
@@ -2801,7 +2815,7 @@ function DesktopApp({ bridge }: AppProps) {
         {/* The host's password prompt for an elevated step clicked here (Tynn #973): over every page and modal. */}
         <ElevationPrompt elevation={resolvedBridge?.elevation} />
         {/* What's New, once per version (Tynn #762): closing records the version as seen. */}
-        {features.whatsNew && windowScope.kind === 'workstation' ? (
+        {features.whatsNew && look === null && windowScope.kind === 'workstation' ? (
             <WhatsNewWindow
                 whatsNew={features.whatsNew}
                 onClose={() => featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version }, 'What’s new was not recorded as seen')}
@@ -2944,5 +2958,6 @@ function DesktopApp({ bridge }: AppProps) {
         </PanelHostContext.Provider>
         </PluginEditorsContext.Provider>
         </HostPathPickerContext.Provider>
+        </OnlyLookProvider>
     );
 }

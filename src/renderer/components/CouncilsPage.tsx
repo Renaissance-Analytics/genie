@@ -10,6 +10,7 @@ import type { Impact } from '../../core/council/types.js';
 import type { DeckItem } from '../../core/deck.js';
 import type { CouncilsBridge } from '../bridge.js';
 import { useOnPage } from '../on-page.js';
+import { Acts, LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { useCouncils, type CouncilsState } from '../use-councils.js';
 import { CouncilMembers, refusedInRow } from './CouncilMembers.js';
 import { CouncilSettingsPage } from './CouncilSettings.js';
@@ -49,11 +50,12 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
     const [asking, setAsking] = useState(false);
     const settings = ref === SETTINGS;
     const { view } = state;
+    const looking = useOnlyLook() !== null;
     const council = view?.councils.find((c) => c.slug === slug) ?? null;
     const up = making ? () => { setMaking(false); state.forget(); } : ref !== null ? () => onNavigate(councilRoute(slug)) : slug !== null ? () => onNavigate(councilRoute()) : onLeave;
     const title = making ? 'New council' : council?.name ?? 'Councils';
     // Only with what it is about, as the host has it now: a page that could not read that has nothing to answer on.
-    const asks = state.failed || !onAnswerWaiting ? null : <Waiting items={waiting} onAnswer={onAnswerWaiting} />;
+    const asks = state.failed || !onAnswerWaiting || looking ? null : <Waiting items={waiting} onAnswer={onAnswerWaiting} />;
     const mayMake = view !== null && view.stopped === null && view.cannot === null;
     return (
         <div data-surface="councils" className={`flex h-full min-h-0 flex-1 flex-col ${onLeave ? TOUCH : ''}`}>
@@ -62,7 +64,7 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                 <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight">{title}</h1>
                 {settings && !making ? <span className="shrink-0 text-sm text-[var(--fg-3)]">Settings</span> : ref !== null && !making ? <span className="shrink-0 font-mono text-xs text-[var(--fg-3)]">{ref}</span> : null}
                 <span className="flex-1" />
-                {!making && slug === null && mayMake && view.councils.length ? (
+                {!making && slug === null && mayMake && !looking && view.councils.length ? (
                     <>
                         {onAsk && view.agents.length ? <Button type="button" size="sm" variant="ghost" icon="message-square" data-council-ask="" aria-expanded={asking} title="Ask an agent for a council" aria-label="Ask an agent for a council" onClick={() => setAsking(!asking)}>{onLeave ? null : 'Ask an agent'}</Button> : null}
                         <Button type="button" size="sm" icon="plus" data-council-new="" onClick={() => setMaking(true)}>New council</Button>
@@ -72,19 +74,20 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
             </div>
             <div data-councils-scroll="" {...(onLeave ? { 'data-mobile-scroll': true } : {})} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pb-[var(--toast-clear,0px)]">
                 <div className={`mx-auto flex max-w-4xl flex-col gap-4 ${onLeave ? 'p-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'p-6 pb-[calc(1.5rem+var(--toast-clear,0px))]'}`}>
+                    <OnlyLookLine />
                     {state.refused && !(ref === null && council !== null && refusedInRow(state, council.members)) ? <Said tone="bad" icon="triangle-alert" mark="refused">{state.refused}</Said> : null}
                     {state.said ? <Said tone="ok" icon="check" mark="done">{state.said}</Said> : null}
                     {state.failed ? <Said tone="bad" icon="triangle-alert" mark="failed" action={<Button type="button" size="xs" icon="rotate-ccw" onClick={state.again}>Try again</Button>}>{state.failed}</Said> : null}
                     {view === null ? (state.failed ? null : <Reading />)
-                        : view.stopped !== null ? <Stopped why={view.stopped} state={state} may={view.cannot === null} />
-                            : making && mayMake ? <NewCouncilForm view={view} busy={state.busy === 'create'} onMake={async (made) => {
+                        : view.stopped !== null ? <Stopped why={view.stopped} state={state} may={view.cannot === null && !looking} />
+                            : making && mayMake ? <LookOff><NewCouncilForm view={view} busy={state.busy === 'create'} onMake={async (made) => {
                                 const answer = await state.act({ kind: 'create', council: made });
                                 // It is there though part of it failed: the page shows it, with what was said.
                                 if (answer.council !== undefined) { setMaking(false); onNavigate(councilRoute(answer.council)); }
-                            }} />
+                            }} /></LookOff>
                                 : slug === null ? <Cards view={view} asking={asking} onAsk={onAsk} onAsking={() => setAsking(!asking)} onOpen={(c) => onNavigate(councilRoute(c.slug))} onNew={() => setMaking(true)} />
                                     : council === null ? <Said tone="neutral" icon="vote" mark="gone">There is no such council here.</Said>
-                                        : settings ? <CouncilSettingsPage council={council} view={view} state={state} />
+                                        : settings ? <LookOff><CouncilSettingsPage council={council} view={view} state={state} /></LookOff>
                                             : ref === null ? <>{asks}<One council={council} view={view} state={state} onNavigate={onNavigate} /></>
                                             : state.proposal === undefined ? (state.failed ? null : <Reading />)
                                                 : state.proposal === null ? <Said tone="neutral" icon="vote" mark="gone">{`${council.name} has no proposal ${ref}.`}</Said>
@@ -162,17 +165,17 @@ function AskWho({ view, onAsk }: { view: CouncilsView; onAsk: (agentId: string) 
 }
 
 function Cards({ view, asking, onAsk, onAsking, onOpen, onNew }: { view: CouncilsView; asking: boolean; onAsk: ((agentId: string) => void) | undefined; onAsking: () => void; onOpen: (c: CouncilCard) => void; onNew: () => void }) {
-    const who = asking && onAsk && view.cannot === null ? <AskWho view={view} onAsk={onAsk} /> : null;
+    const who = asking && onAsk && view.cannot === null ? <Acts><AskWho view={view} onAsk={onAsk} /></Acts> : null;
     if (!view.councils.length) {
         return (
             <div data-council-none="" className="flex flex-col items-center gap-3 py-16 text-center">
                 <Icon name="vote" size="lg" className="text-[var(--fg-3)]" />
                 <p className="max-w-sm text-sm text-[var(--fg-2)]">A council is a few of your agents who vote on a change before it is made. You decide when they cannot.</p>
                 {view.cannot === null ? (
-                    <div className="flex flex-wrap justify-center gap-2">
+                    <Acts><div className="flex flex-wrap justify-center gap-2">
                         <Button type="button" icon="plus" data-council-new="" onClick={onNew}>New council</Button>
                         {onAsk && view.agents.length ? <Button type="button" icon="message-square" data-council-ask="" aria-expanded={asking} onClick={onAsking}>Ask an agent</Button> : null}
-                    </div>
+                    </div></Acts>
                 ) : <p className="text-xs text-[var(--fg-3)]">{view.cannot}</p>}
                 {who}
             </div>
@@ -226,15 +229,15 @@ function One({ council: c, view, state, onNavigate }: { council: CouncilCard; vi
         <>
             <p className="text-sm text-[var(--fg-2)]">{c.domain}</p>
             {c.members.filter((m) => m.suspended !== null && m.blocks !== null).map((m) => <Suspended key={m.id} member={m} council={c} state={state} />)}
-            <CouncilMembers council={c} state={state} action={c.cannot === null && free.length ? <Button type="button" size="xs" icon={adding ? 'x' : 'user-plus'} data-council-add="" aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add'}</Button> : null}>
+            <CouncilMembers council={c} state={state} action={c.cannot === null && free.length ? <Acts><Button type="button" size="xs" icon={adding ? 'x' : 'user-plus'} data-council-add="" aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add'}</Button></Acts> : null}>
                 {adding ? (
-                    <div data-council-adding="" className="flex flex-wrap gap-2 border-t border-[var(--border-1)] p-3">
+                    <Acts><div data-council-adding="" className="flex flex-wrap gap-2 border-t border-[var(--border-1)] p-3">
                         {free.map((a) => (
                             <Button key={a.id} type="button" size="sm" data-council-add-agent={a.id} title={`${a.name} in ${a.workspace}: it must vote on ${c.subjects.join(', ')}`} loading={state.busy === `add-member/${a.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'add-member', council: c.id, member: a.id }); }}>
                                 <Name face={a} />
                             </Button>
                         ))}
-                    </div>
+                    </div></Acts>
                 ) : null}
             </CouncilMembers>
             <section data-council-proposals="" className={`${PANEL} overflow-hidden`}>
@@ -248,7 +251,7 @@ function One({ council: c, view, state, onNavigate }: { council: CouncilCard; vi
 function Suspended({ member: m, council, state }: { member: MemberFace; council: CouncilCard; state: CouncilsState }) {
     return (
         <Said tone="warn" icon="triangle-alert" mark="suspended" action={council.cannot === null ? (
-            <Button type="button" size="xs" color="red" icon="user-minus" data-council-remove={m.id} loading={state.busy === `remove-member/${m.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'remove-member', council: council.id, member: m.id }); }}>Remove</Button>
+            <Acts><Button type="button" size="xs" color="red" icon="user-minus" data-council-remove={m.id} loading={state.busy === `remove-member/${m.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'remove-member', council: council.id, member: m.id }); }}>Remove</Button></Acts>
         ) : null}>
             <b className="font-semibold">{m.name}</b> is suspended: {m.suspended}. No vote can start on {m.blocks}{m.waiting.length ? `; ${m.waiting.join(', ')} ${m.waiting.length === 1 ? 'waits' : 'wait'}` : ''}. If it comes back in Genie, this goes by itself.
         </Said>
@@ -345,6 +348,7 @@ const DECIDE: Readonly<Record<CouncilDecision, { readonly label: string; readonl
 function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | null; act: (action: CouncilAction) => Promise<CouncilAnswer> }) {
     const [seen, setSeen] = useState<ReadonlySet<number>>(new Set());
     const [reason, setReason] = useState('');
+    const looking = useOnlyLook() !== null;
     const said = v.words.said, blocking = toAcknowledge(v), over = v.can.includes('approve');
     const objections = v.votes.filter((x) => x.verdict === 'object'), rest = v.votes.filter((x) => x.verdict !== 'object');
     const decide = (kind: CouncilDecision): void => {
@@ -397,7 +401,7 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
                         <p className="text-xs text-[var(--fg-3)]">{v.rule}.{v.hidden ? ' Who voted what is only for the owner to see.' : ''}</p>
                     </div>
                     <ul className="divide-y divide-[var(--border-1)] border-t border-[var(--border-1)]">
-                        {objections.map((x) => <Vote key={x.member.id} vote={x} seen={x.ballot_id !== null && seen.has(x.ballot_id)} onSeen={over && x.blocking ? () => flip(x.ballot_id!) : undefined} />)}
+                        {objections.map((x) => <Vote key={x.member.id} vote={x} seen={x.ballot_id !== null && seen.has(x.ballot_id)} onSeen={over && x.blocking && !looking ? () => flip(x.ballot_id!) : undefined} />)}
                         {v.hidden ? null : rest.map((x) => <Vote key={x.member.id} vote={x} seen={false} />)}
                     </ul>
                 </section>
@@ -407,7 +411,7 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
                 <section data-council-decide="" className={`${PANEL} flex flex-col gap-3 p-4`}>
                     {v.cannot ? <p className="text-sm text-[var(--fg-3)]">{v.cannot}</p> : null}
                     {v.can.length ? (
-                        <>
+                        <LookOff>
                             <Textarea aria-label="Your reason" placeholder={v.can.some((d) => needsReason(d, blocking.length)) ? 'Why (the agents on it read this)' : 'Why, if you want to say (the agents on it read this)'} rows={2} value={reason} onValueChange={setReason} />
                             <div className="flex flex-wrap items-center gap-2">
                                 {v.can.map((d) => {
@@ -416,7 +420,7 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
                                 })}
                                 {wait ? <span data-council-wait="" className="text-xs text-[var(--fg-3)]">{wait}</span> : null}
                             </div>
-                        </>
+                        </LookOff>
                     ) : null}
                 </section>
             ) : null}
