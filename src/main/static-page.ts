@@ -17,6 +17,8 @@ export type PageServer = (urlPath: string) => Promise<ServedFile | null>;
 export interface StaticServerOptions {
     /** This host's name — what its installable app is called (genie#1346 PWA). Absent = no manifest, no worker. */
     readonly hostName?: () => string;
+    /** A file of the page that could not be read, for the host's log: the phone gets a 404 and nothing else says why. */
+    readonly log?: (line: string) => void;
 }
 
 const text = (s: string): Uint8Array => new Uint8Array(Buffer.from(s, 'utf8'));
