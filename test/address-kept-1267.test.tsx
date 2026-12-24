@@ -23,6 +23,13 @@ vi.mock('../src/renderer/bridge.js', async (real) => {
     return { ...its, SERVABLE: its.SERVABLE.filter((surface) => surface !== 'knowledge') };
 });
 
+// A flow's editor is a canvas of its own; here only what the App does once it has saved a new flow.
+const editor = vi.hoisted(() => ({ saved: (_id: string): void => {} }));
+vi.mock('../src/renderer/components/FlowEditorWindow.js', async (real) => ({
+    ...(await real<typeof import('../src/renderer/components/FlowEditorWindow.js')>()),
+    FlowEditorWindow: ({ onSaved }: { onSaved?: (id: string) => void }) => { editor.saved = onSaved ?? (() => {}); return null; },
+}));
+
 const WS = 'ws_1', ATLAS = `agent_${'a'.repeat(32)}`, OS = `agent_${'0'.repeat(32)}`;
 const row = { id: ATLAS, name: 'atlas', provider: 'claude', workspaceId: WS, fidelity: 'declared', state: 'idle', duration: null, ask: null, reason: null, fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: null, commsAgeSeconds: null, contextUsed: null, contextSize: null } as AgentRow;
 const estate: GenieSnapshot = { ...EMPTY_SNAPSHOT, workstation: { name: 'desk', healthy: true }, workspaces: [{ id: WS, path: '/w', name: 'orbit-api' }] as never, agents: [row] };
@@ -180,4 +187,27 @@ describe('an agent opened by its name', () => {
         await heard();
         expect(at()).toMatchObject({ surface: 'agent', agentId: ATLAS });
     });
+});
+
+describe('a new flow, saved', () => {
+    it('CONTROL: its window is on that flow', async () => {
+        const w = await open('genie://flow/new');
+        await w.listed();
+        act(() => editor.saved('nightly'));
+        expect(at()).toMatchObject({ surface: 'flow', flowId: 'nightly' });
+    });
+
+    it('another page, asked for while it was saved, stays', async () => {
+        const w = await open('genie://flow/new');
+        await w.listed();
+        ask('genie://settings');
+        act(() => editor.saved('nightly'));
+        expect(at()).toMatchObject({ surface: 'settings' });
+    });
+});
+
+it('a window with no address is on the Dashboard', async () => {
+    await open('');
+    expect(at()).toMatchObject({ surface: 'dashboard' });
+    expect(hash()).not.toBe('');
 });
