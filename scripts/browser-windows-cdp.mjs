@@ -9,9 +9,10 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
-import { pressKey, quietDesktop } from './launcher-row-lib.mjs';
+import { leftClickAt, moveCursor, pressKey, quietDesktop } from './launcher-row-lib.mjs';
 import { HOST_WORKSTATION, Page, twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2]), WIN = process.platform === 'win32';
@@ -120,11 +121,18 @@ async function type(host, words, frame) {
         const inside = await until(async () => (await targets()).find((t) => t.type === 'iframe' && t.url.startsWith(`https://${frame}/`)), 20_000);
         if (!inside) { say(`  no frame of ${frame}`); page.close(); return null; }
         field = await Page.connect(inside.webSocketDebuggerUrl);
-        // The note's own place inside the frame, clicked on the page it is in: the click goes where a person's does.
-        const note = await field.evaluate(() => { const b = document.getElementById('note').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + 30 }; });
-        const box = await page.evaluate(() => { const b = document.querySelector('iframe').getBoundingClientRect(); return { x: b.left, y: b.top }; });
-        for (const t of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type: t, x: box.x + note.x, y: box.y + note.y, button: t === 'mouseMoved' ? 'none' : 'left', clickCount: t === 'mouseMoved' ? 0 : 1 });
-        if (!(await until(() => field.evaluate(() => document.activeElement?.id === 'note'), 5_000))) say('  the click did not reach the frame\'s note');
+        // The note's own place inside the frame, clicked on the page it is in: the click goes where a person's does. The
+        // window is small, so the frame is scrolled into sight first; a frame not drawn yet hears nothing, so again.
+        let reached = null;
+        for (let n = 1; n <= 5 && !reached; n += 1) {
+            const box = await page.evaluate(() => { const f = document.querySelector('iframe'); f.scrollIntoView({ block: 'end' }); const b = f.getBoundingClientRect(); return { x: b.left, y: b.top, seen: innerHeight }; });
+            await sleep(700);
+            const note = await field.evaluate(() => { const b = document.getElementById('note').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+            const at = { x: box.x + note.x, y: box.y + note.y };
+            for (const t of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type: t, ...at, button: t === 'mouseMoved' ? 'none' : 'left', clickCount: t === 'mouseMoved' ? 0 : 1 });
+            reached = await until(() => field.evaluate(() => document.activeElement?.id === 'note'), 3_000);
+            say(`  click ${n} at ${Math.round(at.x)},${Math.round(at.y)} of a page ${box.seen} high ${reached ? 'reached' : 'did not reach'} the frame's note`);
+        }
     } else await click(page, '#note');
     await field.send('Input.insertText', { text: words });
     const held = await field.evaluate(() => document.getElementById('note').value);
@@ -140,7 +148,7 @@ const noteOf = async (host, type_ = 'page') => { const t = (await targets()).fin
 const hypr = (...a) => spawnSync('hyprctl', ['-i', '0', ...a], { encoding: 'utf8', timeout: 10_000 }).stdout;
 const isBrowser = (c) => /genie browser/i.test(`${c.title} ${c.initialTitle}`);
 const clients = () => { try { return JSON.parse(hypr('-j', 'clients')).filter(isBrowser); } catch { return []; } };
-const WIN32 = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public delegate bool P(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(P p,IntPtr l);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int t,uint f);}'
+const WIN32 = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public delegate bool P(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(P p,IntPtr l);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int t,uint f);}'
 $script:n = 0
 function Each($do) { [W]::EnumWindows({ param($h,$l) $s = New-Object Text.StringBuilder 200; [void][W]::GetWindowText($h,$s,200); if ([W]::IsWindowVisible($h) -and "$s" -ne '' -and "$s" -ne 'Program Manager') { & $do $h "$s" }; $true }, [IntPtr]::Zero) | Out-Null }
 `;
@@ -177,6 +185,31 @@ if ($script:all.Count -ge 2) { [void][W]::SetWindowPos($script:all[1],[IntPtr]::
 /** Linux: the browser's windows by their address, the first opened first; the question is any other of its windows. */
 const mine = [];
 const seen = () => { if (!WIN) for (const c of clients()) if (!mine.includes(c.address)) mine.push(c.address); };
+/** Linux: what Hyprland says as it happens (a window opened, closed, or given the keyboard), so an order can be read. */
+const happened = [];
+if (!WIN) connect(join(process.env.XDG_RUNTIME_DIR ?? '', 'hypr', process.env.HYPRLAND_INSTANCE_SIGNATURE ?? '', '.socket2.sock'))
+    .on('data', (d) => { for (const l of String(d).split('\n')) if (/^(openwindow|closewindow|activewindowv2)>>/.test(l)) happened.push(l.slice(0, 120)); })
+    .on('error', (e) => say(`  Hyprland's events: ${e.message}`)).unref();
+/** Is the question the window in front, before this row touches it? */
+function inFront() {
+    if (WIN) return win32(`Each { param($h,$t) $c = New-Object Text.StringBuilder 200; [void][W]::GetClassName($h,$c,200); if ($t -like 'Genie browser*' -and "$c" -notlike 'Chrome_*') { $script:said = "$([W]::GetForegroundWindow() -eq $h)" } }; $script:said`) === 'True';
+    const q = clients().find((c) => !mine.includes(c.address));
+    return q !== undefined && q.focusHistoryID === 0;
+}
+/** The question answered: Linux by a click on its button (keys sent by wtype do not reach it), Windows by the keyboard. */
+async function answer(close, picture) {
+    if (WIN) {
+        if (close) { pressKey('{LEFT}'); await sleep(400); }
+        if (picture) snap(picture);
+        pressKey('{ENTER}');
+        return;
+    }
+    const q = clients().find((c) => !mine.includes(c.address));
+    if (!q) { say('  no question to answer'); return; }
+    const x = Math.round(q.at[0] + q.size[0] * (close ? 0.25 : 0.75)), y = q.at[1] + q.size[1] - 23;
+    if (picture) { moveCursor(x, y); await sleep(400); snap(picture); }
+    say(`  answered at ${x},${y}: ${leftClickAt(x, y)}`);
+}
 /** The question given the keyboard, as a person's click on it does; and in front, as `why` says it was not. */
 async function toTheQuestion() {
     if (WIN) {
@@ -263,20 +296,24 @@ try {
     check(typed === 'Pay the sample invoice' && inFrame === 'A comment in a frame' && lost !== null && lost.tabs.length === 4, '8-CONTROL-text-in-two-pages-and-one-that-did-not-open', `${typed} / ${inFrame} ${await text()}`);
 
     // 5. DISCONNECT: one question, about those two.
-    const before = onScreen();
+    const before = onScreen(), from = happened.length;
     await click(remote, '[data-action="disconnect-host"]');
     const asking = await saysThat(second, (s) => s.tabs.length === 2, 30_000);
     const question = await until(() => onScreen() === before + 1, 20_000);
     // As it came up first; then with the question in front.
-    await sleep(1_200); snap('4-one-question-as-it-came.png'); await toTheQuestion(); snap('4-one-question-for-both.png');
+    await sleep(1_200); snap('4-one-question-as-it-came.png');
+    const front = inFront();
+    if (!WIN) say(`  the browser's windows are ${mine.join(', ')}; since the click: ${happened.slice(from).join(' | ')}`);
+    await toTheQuestion(); snap('4-one-question-for-both.png');
     check(asking !== null && titles(asking) === 'Payroll | Editor', '9-the-others-closed-the-typed-ones-stay', await text());
     check(question === true, '10-one-question-is-on-the-screen', `${before} before, ${onScreen()} now`);
+    check(front, '10b-the-question-came-in-front-of-its-window');
     check((await says(first)).tabs.length === 2, '11-this-computers-pages-are-left-alone', await text());
 
-    // 6. ENTER KEEPS THEM: the text stays, over a new connection too.
-    pressKey(WIN ? '{ENTER}' : 'Return');
+    // 6. KEEP THEM OPEN: the text stays, over a new connection too.
+    await answer(false);
     const gone = await until(() => onScreen() === before, 20_000);
-    check(gone === true && await noteOf('payroll.gen') === 'Pay the sample invoice' && await noteOf('comment.gen', 'iframe') === 'A comment in a frame', '12-enter-keeps-both-with-their-text', `${await noteOf('payroll.gen')} / ${await noteOf('comment.gen', 'iframe')}`);
+    check(gone === true && await noteOf('payroll.gen') === 'Pay the sample invoice' && await noteOf('comment.gen', 'iframe') === 'A comment in a frame', '12-kept-both-with-their-text', `${await noteOf('payroll.gen')} / ${await noteOf('comment.gen', 'iframe')}`);
     snap('5-kept.png');
     await remote.evaluate('window.close(); true').catch(() => {}); remote.close();
     await until(async () => !(await g.viewer.targets()).some((t) => /remote=relay:/.test(decodeURIComponent(String(t.url)))), 30_000);
@@ -289,7 +326,7 @@ try {
     await click(remote, '[data-action="disconnect-host"]');
     const twice = await until(() => onScreen() === before + 1, 30_000);
     await sleep(800); await toTheQuestion();
-    pressKey(WIN ? '{LEFT}' : 'Left'); await sleep(400); snap('6-close-them-chosen.png'); pressKey(WIN ? '{ENTER}' : 'Return');
+    await answer(true, '6-close-them-chosen.png');
     const closed = await saysThat(second, (s) => s.tabs.length === 0, 20_000);
     check(twice === true && closed !== null && (await says(first)).tabs.length === 2, '14-asked-again-and-closed-on-the-persons-word', await text());
     await sleep(900); snap('6b-the-pages-are-gone.png');

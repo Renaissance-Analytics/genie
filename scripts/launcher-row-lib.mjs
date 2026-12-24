@@ -604,6 +604,11 @@ export function moveCursor(x, y) {
     }
     return null;
 }
+export function leftClickAt(x, y) {
+    const moved = moveCursor(x, y);
+    const r = ydotool(['click', '0xC0']);
+    return `cursor ${JSON.stringify(cursorAt())} (${moved ?? 'it did not get there'}), click exit ${r.status}`;
+}
 export function openLinuxTrayMenu() {
     const bar = screenPixels();
     if (!bar) { console.log('  linux tray: the screen could not be read (grim -t ppm)'); return false; }
