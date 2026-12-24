@@ -120,6 +120,8 @@ afterEach(async () => {
     await rm(home, { recursive: true, force: true });
 });
 
+/** Each message's id its own, as a Genie's are: one of the same person's other window is not a repeat. */
+let sentIds = 0;
 interface Answer { ok: boolean; value?: unknown; reason?: string; code?: string }
 interface Pushed { kind: string; id?: string; from?: { name: string; workspace: string }; to?: string; text?: string; reads?: Array<{ id: string; readAt: string }> }
 
@@ -155,9 +157,9 @@ async function visitor(claims: Record<string, unknown>, o: { allow?: boolean; an
         return (heard.find((m) => m.kind === 'result' && m.id === id) ?? { ok: false, reason: 'ended' }) as unknown as Answer;
     };
     return {
-        t, call, ended: () => ended,
+        t, call, ended: () => ended, answers: () => heard.filter((m) => m.kind === 'result'),
         pushed: () => heard.filter((m) => m.kind === 'event' && m.channel === GUEST_MAIL_EVENT).map((m) => m.payload as Pushed),
-        write: (to: string, more: Record<string, unknown> = {}) => call('guestmail.deliver', { id: `msg_v${++n}`, from: { name: 'scout', workspace: 'lab' }, to, text: 'hello', ...more }),
+        write: (to: string, more: Record<string, unknown> = {}) => call('guestmail.deliver', { id: `msg_v${++sentIds}`, from: { name: 'scout', workspace: 'lab' }, to, text: 'hello', ...more }),
     };
 }
 const stored = () => inbox.all().filter((m) => m.origin !== undefined);
@@ -278,8 +280,16 @@ describe('who sends none, and sees no agent', () => {
 
     it('a guest nobody has let in yet', async () => {
         const v = await visitor(ONE, { allow: false });
-        expect((await v.write('open@garden')).ok).toBe(false);
+        // Not even answered: this machine reads nothing of theirs but their hello.
+        v.t.send(JSON.stringify({ kind: 'call', id: -1, method: 'guestmail.deliver', args: [{ id: 'msg_early', from: { name: 'scout', workspace: 'lab' }, to: 'open@garden', text: 'hello' }] }));
+        v.t.send(JSON.stringify({ kind: 'call', id: -2, method: 'guestmail.roster', args: [{}] }));
+        await settle(300);
+        expect(v.answers()).toEqual([]);
         expect(stored()).toEqual([]);
+        // The same words once let in are taken: it was the Allow that was missing.
+        host.answerPair(host.status().pairRequests.at(-1)!.id, true);
+        await settle(100);
+        expect((await v.write('open@garden')).ok).toBe(true);
     });
 
     it('the owner’s own window: this is for other people', async () => {
