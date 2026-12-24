@@ -1,4 +1,5 @@
 import { CLAUDE_CLI_TOO_OLD } from './claude-cli-version.js';
+import { providerName } from './provider-health.js';
 
 /**
  * CLAUDE CODE QUIT AS IT STARTED (Tynn #1218). Its process ended before it answered Genie's first request. The driver says
@@ -10,7 +11,9 @@ import { CLAUDE_CLI_TOO_OLD } from './claude-cli-version.js';
  */
 export type StartCause = 'too-old' | 'signed-out' | 'no-conversation' | 'settings' | 'unknown';
 /** What the card's one button does. */
-export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'retry';
+export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'retry' | 'install-claude-code' | 'install-codex';
+/** The CLIs Genie can install, by their Toolchain names. */
+export type InstallableCli = 'claude-code' | 'codex';
 
 export interface StartFailure {
     readonly cause: StartCause;
@@ -20,6 +23,24 @@ export interface StartFailure {
     readonly said: readonly string[];
     /** `exit code 1`, `ended by SIGKILL`; `null` when Genie ended it, or nothing was reported. */
     readonly ended: string | null;
+    /** The CLI that is not installed, which the button then installs. Beside `cause`, which an older window must know. */
+    readonly install?: InstallableCli;
+}
+
+/** What is said when an agent's private connections could not be made ready; what went wrong is never repeated (it can hold a key). */
+export const PREPARATION_FAILED = 'The agent could not prepare its private MCP connection. Restart to try again.';
+
+/**
+ * THE CLI COULD NOT BE STARTED, in the words that reach a session: the driver's own on Linux and macOS; on Windows, where the
+ * driver throws, Genie's sentence for any failure of the preparation. None of them says why: Genie looks for the file itself.
+ */
+export const LAUNCH_FAILED = new RegExp(`^(?:failed to spawn\\b|Codex app-server startup failed\\b|${PREPARATION_FAILED.replaceAll('.', '[.]')}$)`);
+
+const CLI_PROVIDER: Readonly<Record<InstallableCli, string>> = { 'claude-code': 'claude', codex: 'codex' };
+
+/** The card of an agent started where its CLI is not there. */
+export function cliNotInstalled(tool: InstallableCli): StartFailure {
+    return { cause: 'unknown', words: `${providerName(CLI_PROVIDER[tool])} is not installed on this computer, so the agent did not start.`, said: [], ended: null, install: tool };
 }
 
 /** What is said until its last lines are read, a moment later. */
@@ -43,7 +64,7 @@ const CAUSES: ReadonlyArray<readonly [Exclude<StartCause, 'unknown'>, RegExp]> =
 const WORDS: Readonly<Record<StartCause, string>> = {
     'too-old': 'This Claude Code is too old for Genie: it does not know an option Genie starts it with.',
     'signed-out': 'Claude Code is signed out, so it did not start.',
-    'no-conversation': 'Claude Code does not have this conversation on this account, so it did not start.',
+    'no-conversation': 'Claude Code could not find this chat on this computer, so it did not start.',
     settings: 'Claude Code refused a settings file, so it did not start.',
     unknown: QUIT_AT_START,
 };
@@ -55,6 +76,10 @@ export const START_FIXES: Readonly<Record<StartCause, { readonly fix: StartFix; 
     settings: { fix: 'retry', label: 'Try again', busy: 'Starting…' },
     unknown: { fix: 'retry', label: 'Try again', busy: 'Starting…' },
 };
+
+/** The card's one button. */
+export const startFixOf = (failure: StartFailure): { readonly fix: StartFix; readonly label: string; readonly busy: string } =>
+    failure.install === undefined ? START_FIXES[failure.cause] : { fix: `install-${failure.install}`, label: `Install ${providerName(CLI_PROVIDER[failure.install])}`, busy: 'Installing…' };
 
 const LINES = 8;
 const LINE_CHARS = 300;

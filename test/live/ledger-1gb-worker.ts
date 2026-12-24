@@ -77,9 +77,11 @@ export async function runLedgerWorker(work: LedgerWork): Promise<LedgerWorkerRep
                 return { methodWallMs, details: { count, expected: work.expectedRows, coldStore: true } };
             });
             if (count.failures.length === 0) await measure('oneAppend', async () => {
-                const before = (await stat(store.logFile(key))).size, started = performance.now();
+                // The whole log's: an append to one this large first makes it a segment and starts a new file (Tynn #557).
+                const size = async (): Promise<number> => { let n = (await stat(store.logFile(key))).size; for (const s of await store.segmentsNewestFirst(key)) n += (await stat(s.path)).size; return n; };
+                const before = await size(), started = performance.now();
                 await store.appendLog(key, [{ position: work.expectedRows, message: { kind: 'message', speaker: 'you', peerName: null, text: 'Synthetic L1 append' }, recorded_at: '2026-11-06T12:00:00.000Z' }] as never);
-                const methodWallMs = performance.now() - started, count = await store.logLength(key), after = (await stat(store.logFile(key))).size;
+                const methodWallMs = performance.now() - started, count = await store.logLength(key), after = await size();
                 if (count !== work.expectedRows + 1 || after <= before) throw new Error('one append did not add exactly one counted row');
                 return { methodWallMs, details: { countBefore: work.expectedRows, countAfter: count, bytesBefore: before, bytesAfter: after, appendBytes: after - before, sameStoreAfterFirstCount: true } };
             });

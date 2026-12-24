@@ -8,6 +8,7 @@ import {
     logAdd,
     logCuesFor,
     logDeck,
+    logOver,
     logPrune,
     logSee,
     reusesDeckId,
@@ -18,6 +19,7 @@ import {
 import { COUNCIL_DECK_PREFIX, firstCouncilDeckId } from '../core/council-deck.js';
 import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
 import { readMailSignal } from '../core/mail-actions.js';
+import type { GateView } from '../core/rate-limit-gate.js';
 import { ACTIVITY_LOG_METHODS, RESTRICTED_CALL_CONTEXT, type ActivityLogMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { cueOfAction, cueOfAlert, cueWanted, type CueAction, type CueAgent, type CueKind, type NewCue, type SoundCue } from '../core/sound-cues.js';
 import { readThingSignal } from '../core/thing-sounds.js';
@@ -103,6 +105,11 @@ export class ActivityLogStore {
     /** The Deck as it is now: the rows of items that left it are seen, by everyone ({@link logDeck}). */
     deck(present: ReadonlySet<string>, gone: (row: NewCue) => boolean): boolean {
         return this.#apply(logDeck(this.#state, present, gone));
+    }
+
+    /** The rows of what is over are seen, by everyone ({@link logOver}). */
+    over(which: (row: NewCue) => boolean): boolean {
+        return this.#apply(logOver(this.#state, which));
     }
 
     has(id: string): boolean {
@@ -195,7 +202,7 @@ export function activityLogOwnAnswers(port: ActivityLogPort | (() => ActivityLog
 }
 
 export interface ActivityRecorderPorts {
-    readonly store: Pick<ActivityLogStore, 'add'> & Partial<Pick<ActivityLogStore, 'deck' | 'has'>>;
+    readonly store: Pick<ActivityLogStore, 'add'> & Partial<Pick<ActivityLogStore, 'deck' | 'has' | 'over'>>;
     /** genie-host's settings now: which sound rows are set to a sound (a row set to None is not cued). */
     readonly settings: () => Readonly<Record<string, unknown>>;
     /** An agent as it is NOW: its name, workspace, its last answer's first line and its plan's step (the event's context). */
@@ -273,6 +280,8 @@ export class ActivityRecorder {
     readonly #added = new Set<string>();
     /** Every Deck id this run has had on its Deck. */
     readonly #had = new Set<string>();
+    /** The agents last seen held on a limit. */
+    readonly #held = new Set<string>();
     #readable: ((deckId: string) => boolean) | null = null;
 
     constructor(ports: ActivityRecorderPorts) {
@@ -319,8 +328,35 @@ export class ActivityRecorder {
         this.#handoffs = finishes.seen;
         const deck = snapshot.deckItems !== null ? alertsBetween(this.#prev, snapshot) : [];
         if (snapshot.deckItems !== null) this.#deckLeft(snapshot.deckItems);
+        this.#mended(snapshot.agents);
         for (const alert of [...deck, ...finishes.alerts]) this.#alert(alert, alert.deckId ? this.#deckRow(alert.deckId) : this.#id());
         if (snapshot.deckItems !== null) this.#prev = snapshot;
+    }
+
+    /**
+     * "Broken" is over once the agent is not (as a pause is, below). After a restart of genie-host every agent is stopped, which
+     * says nothing of what an earlier run's row told: that one waits until the agent runs.
+     */
+    #mended(agents: AlertSnapshot['agents']): void {
+        const state = new Map(agents.map((a) => [a.id, a.state]));
+        this.#ports.store.over?.((row) => {
+            const now = row.kind === 'broken' && row.agentId !== null ? state.get(row.agentId) : undefined;
+            return now !== undefined && now !== 'broken' && (now !== 'stopped' || this.#added.has(row.id));
+        });
+    }
+
+    /**
+     * EACH AGENT'S LIMIT AS IT IS NOW: "Paused by a limit" is over once the agent runs with room, on its account or another
+     * (Tynn #1089), so no sidebar row keeps its pause. An agent with no run says nothing. One of this run's rows waits until the
+     * agent was seen held: a look from just before the hold is not its end.
+     */
+    limits(agents: readonly { readonly id: string; readonly limit?: GateView | null | undefined }[]): void {
+        for (const { id, limit } of agents) {
+            if (!limit) continue;
+            if (limit.state !== 'open') { this.#held.add(id); continue; }
+            const wasHeld = this.#held.delete(id);
+            this.#ports.store.over?.((row) => row.kind === 'limited' && row.agentId === id && (wasHeld || !this.#added.has(row.id)));
+        }
     }
 
     toolchain(tools: readonly ToolStatus[]): void {

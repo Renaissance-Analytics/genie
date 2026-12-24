@@ -56,7 +56,7 @@ export const PHONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
 export const CLIENT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
     'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
     'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions',
-    'agents.setModel', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment',
+    'agents.setModel', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages',
     // What someone is typing (Tynn #730): with no window open, a client and a guest still see each other's.
     'agents.typing',
 ]);
@@ -106,7 +106,7 @@ export const HOST_LAST_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod
     // A question's files and visuals, from genie-host's own Deck; a file opened on its own screen (Tynn #912, 2f-1).
     'questions.files', 'questions.file', 'questions.visuals', 'questions.visualPart', 'files.openExternal', 'files.reveal',
     // A remote window's transport to another machine, owned by the calling connection (Tynn #941, 2f-2).
-    'deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser',
+    'deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser', 'deviceLink.browserSites', 'deviceLink.agentMail',
     // What an older Genie sealed, into genie-host's own keychain; Tynn asked again (Tynn #959, 2g-3b).
     'keychain.adoptLegacy', 'tynn.recheck', 'approvals.gate', 'window.view',
     // A write to genie-host's registry, by main's window registry (Tynn #1007, 2g-4e).
@@ -122,7 +122,7 @@ export const HOST_ALONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMetho
 export type HostAloneEngine = Pick<SessionHost,
     'probe' | 'start' | 'stop' | 'ended' | 'deliverOwed' | 'cancel' | 'stopToolCall' | 'resumeLimit' | 'prompt' | 'promptWith' | 'resolvePrompt' | 'answerApproval'
     | 'subscribe' | 'needsNewDriver' | 'notice' | 'ledgerFor' | 'historyPending' | 'turnsFor' | 'recentStderrFor' | 'rowsFor' | 'refusals' | 'startHeld'
-    | 'modelState' | 'switchModel' | 'settleParked' | 'historyRows' | 'toolOutput' | 'forgetShown' | 'attachment' | 'pausedAgents'>;
+    | 'modelState' | 'switchModel' | 'settleParked' | 'historyRows' | 'toolOutput' | 'forgetShown' | 'attachment' | 'olderMessages' | 'pausedAgents'>;
 
 export interface HostAlonePorts {
     readonly hostName: string;
@@ -135,6 +135,7 @@ export interface HostAlonePorts {
     /** Each provider's model list, asked of its CLI once and kept. */
     readonly models: AgentOpsWiring['models'];
     readonly providerInstalled: AgentOpsWiring['providerInstalled'];
+    readonly providerProblem?: AgentOpsWiring['providerProblem'];
     /** What the provider's status call last said (Tynn #698). Absent = not measured here, so nothing is claimed. */
     readonly signedIn?: AgentOpsWiring['signedIn'];
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
@@ -268,6 +269,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         startRefusal: ports.startRefusal,
         finished: () => ports.attention.finished(),
         providerInstalled: ports.providerInstalled,
+        ...(ports.providerProblem ? { providerProblem: ports.providerProblem } : {}),
         signedIn: ports.signedIn ?? (() => true),
         applyOnStart: (id) => settingApplier.requested(id),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),

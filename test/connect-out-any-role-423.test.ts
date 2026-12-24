@@ -28,6 +28,7 @@ function protocol(link: Partial<DeviceLinkProtocolPorts['link']>) {
         wordTynnRefusal: async () => ({ ok: false as const, reason: 'This workstation is a drone: it cannot browse or open other workstations.' }),
         openBrowser: async () => null,
         remoteVia: () => {},
+        remoteRefused: () => {},
     } as unknown as DeviceLinkProtocolPorts;
     return deviceLinkProtocol(ports);
 }

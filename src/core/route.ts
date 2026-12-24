@@ -1,5 +1,6 @@
 import { formatRange, parseRange, type TimeRange } from './lanes.js';
 import { councilRoute } from './council-page.js';
+import { isPersonInbox, mailRoute } from './person-inbox.js';
 import { followChat, type ChatRosterAgent } from './chat-scope.js';
 import { sectionFromRoute, type SectionId } from './settings-nav.js';
 /**
@@ -115,6 +116,8 @@ export type Route =
     | ({ surface: 'flow'; flowId: string | null; workspaceId: string | null; /** Tynn #860: the run to open in review. */ run?: number | null } & Common)
     /** The feature surfaces (§4.0's title-bar icons and the rest of §6): one route each. */
     | ({ surface: PlainFeature } & Common)
+    /** THE INBOX (Tynn #1258): Genie Mail, on its list (`null`) or with one mail open. */
+    | ({ surface: 'mail'; message: string | null } & Common)
     /** The councils (Tynn #867): all of them, one by its slug, or one of its proposals. */
     | ({ surface: 'councils'; council: string | null; ref: string | null } & Common)
     | ({ surface: 'hosting'; tab?: HostingTab; commandRun?: { processId: string; workspaceId: string } } & Common)
@@ -170,6 +173,9 @@ export function parseRoute(input: string): Route {
         pin: params.get('pin') === 'right' ? 'right' : null,
         ...(params.has('inbox') ? { inbox: params.get('inbox') ?? '' } : {}),
     };
+
+    // The Inbox was a drawer over any page (`inbox=you`); it is a page now (Tynn #1258). A window that is no page never had it.
+    if (isPersonInbox(common.inbox) && !['takeover', 'files', 'flow'].includes(head)) return { surface: 'mail', message: null, chat: common.chat, pin: common.pin };
 
     switch (head) {
         // The Deck merged into the Dashboard (Tynn #730): its route is the Dashboard, on the item it named.
@@ -255,6 +261,9 @@ export function parseRoute(input: string): Route {
 
         case 'browser':
             return { surface: 'browser', url: params.get('url') || null, ...common };
+
+        case 'mail':
+            return { surface: 'mail', message: plain(tail) || null, ...common };
 
         case 'councils': {
             const [council = '', ref = ''] = rest.map(plain);
@@ -349,6 +358,7 @@ export function formatRoute(route: Route): string {
         : route.surface === 'files' ? `files/${route.workspaceId}`
         : route.surface === 'flow' ? `flow/${route.flowId === null ? 'new' : encodeURIComponent(route.flowId)}`
         : route.surface === 'settings' && route.section !== null ? `settings/${route.section}`
+        : route.surface === 'mail' ? mailRoute(route.message).slice('genie://'.length)
         : route.surface === 'councils' ? councilRoute(route.council, route.ref).slice('genie://'.length)
         : route.surface;
 
@@ -361,11 +371,12 @@ export function formatRoute(route: Route): string {
 /**
  * An agent route reached by NAME (`genie://agent/genie`) settles on the resolved id: every live channel
  * and every link the Agent view builds is keyed by the minted id, so a page left at the name would never
- * update. Returns the canonical route, or `null` when the route is already canonical or not an agent's.
+ * update. Returns the canonical route, or `null` when the route is already canonical, not an agent's, or no longer the one
+ * of `asked`, the name that was resolved (Tynn #1267).
  */
-export function canonicalAgentRoute(current: string, resolvedId: string): string | null {
+export function canonicalAgentRoute(current: string, asked: string, resolvedId: string): string | null {
     const parsed = parseRoute(current);
-    if (parsed.surface !== 'agent' || parsed.agentId === resolvedId) return null;
+    if (parsed.surface !== 'agent' || parsed.agentId !== asked || parsed.agentId === resolvedId) return null;
     return formatRoute({ ...parsed, agentId: resolvedId });
 }
 

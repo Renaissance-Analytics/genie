@@ -21,7 +21,7 @@ const WORKSPACE = 'C:/_Projects/tynn.ai';
 function rig(project: Record<string, unknown>) {
     const disk: Record<string, string> = { [`${WORKSPACE}/project.json`]: `${JSON.stringify(project, null, 2)}\n` };
     const writes: [string, string][] = [];
-    const fs: SaveFs = { async readText(p) { return disk[p] ?? null; }, async writeTextAtomic(p, t) { writes.push([p, t]); disk[p] = t; } };
+    const fs: SaveFs = { async folderProblem() { return null; }, async makeFolder() {}, async readText(p) { return disk[p] ?? null; }, async writeTextAtomic(p, t) { writes.push([p, t]); disk[p] = t; } };
     const git: SaveGit = { async fetchUpstream() { return { ok: true }; }, async upstream() { return null; }, async mergeBase() { return null; }, async show() { return null; } };
     return { ops: workspaceSaveOps({ fs, git, pathOf: (id) => (id === 'tynn' ? WORKSPACE : null) }), writes };
 }

@@ -110,6 +110,15 @@ describe('the launcher asks the host to check and to install (never installs its
         expect(f.acts).toEqual([]);
     });
 
+    it('A SECURITY NOTICE WITH NO VERSION TO GO TO keeps its row and its words, and an update of it is refused, whatever is asked for (Tynn #1241)', async () => {
+        const words = 'PHP 8.1 is no longer supported and gets no security fixes; move to 8.4.27';
+        const f = fakeFeatures({ tools: [{ tool: 'php', installed: '8.1.33', latest: '8.5.12', tone: 'security-update', source: 'genie', installer: 'genie', advisory: words } as ToolStatus] });
+        const tools = launcherToolchain(() => f.features);
+        expect((await tools.call('state', []) as Rows).rows).toMatchObject([{ tool: 'php', installed: '8.1.33', to: null, advisory: words }]);
+        for (const ask of [{ tool: 'php' }, { tool: 'php', version: '' }, { tool: 'php', confirmed: true }, { tool: 'php', version: '8.5.12' }]) await expect(tools.call('update', [ask])).rejects.toThrow('php has no newer version to install.');
+        expect(f.acts).toEqual([]);
+    });
+
     it('nothing else is the launcher’s to ask', async () => {
         await expect(launcherToolchain(() => fakeFeatures({}).features).call('install', [{ tool: 'php' }])).rejects.toThrow('Genie’s launcher may not ask the toolchain for install.');
     });

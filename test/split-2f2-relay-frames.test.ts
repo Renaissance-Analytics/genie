@@ -39,10 +39,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const src = (path: string) => readFileSync(resolve(root, path), 'utf8');
 const code = (text: string) => text.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join('\n');
 const LOCAL: CallContext = { connectionId: 'conn_7', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'this Genie window' };
-const METHODS = ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser'];
+const METHODS = ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser', 'deviceLink.browserSites', 'deviceLink.agentMail'];
 
 describe('the protocol carries a window’s transport to another machine', () => {
-    it('the five methods are `local` (this machine’s own windows) and genie-host answers them; deck.watch is a control; one event channel each', () => {
+    it('the six methods are `local` (this machine’s own windows) and genie-host answers them; deck.watch is a control; one event channel each', () => {
         for (const m of METHODS) {
             expect(REMOTE_METHODS as readonly string[], m).toContain(m);
             expect(capabilityOf(m as RemoteMethod), m).toBe('local');
@@ -109,6 +109,8 @@ function fakeLink() {
             send: (owner: string, channel: string, text: string) => { calls.push(['send', owner, channel, text]); },
             close: (owner: string, channel: string) => { calls.push(['close', owner, channel]); },
             dropOwner: (owner: string) => { calls.push(['dropOwner', owner]); },
+            browserSites: () => {},
+            agentMail: async () => null,
             browserVia: async (owner: string, channel: string) => {
                 calls.push(['browserVia', owner, channel]);
                 return owner === 'conn_7' && channel === 'relay_1' ? { ok: true as const, workstationId: 'ws_alpha', port: 6262, ca: 'CA' } : { ok: false as const, reason: 'This window is not connected to its workstation right now. Reconnect, then open the browser again.' };
@@ -125,6 +127,7 @@ function protocol() {
         link: f.link,
         openBrowser: async (args) => { browser.push(args); return { browserUp: true }; },
         remoteVia: (key, port, ca) => { vias.push([key, port, ca]); },
+        remoteRefused: () => {},
     });
     return { ...f, p, browser, vias };
 }
@@ -179,7 +182,7 @@ describe('genie-host’s side: the caller’s connection owns what it opens', ()
         ]);
         expect(t.p.events({ type: 'closed', channel: 'relay_1', reason: 'gone' })).toEqual([{ type: 'closed', channel: 'relay_1', reason: 'gone' }]);
         expect(t.p.events({ type: 'step', workstationId: 'ws_alpha', step: 'relay' })).toEqual([{ type: 'step', workstationId: 'ws_alpha', step: 'relay' }]);
-        expect(t.p.events({ type: 'via', channel: 'relay_1', port: 7000, ca: 'NEW' })).toEqual([]);
+        expect(t.p.events({ type: 'via', channel: 'relay_1', workstationId: 'ws_alpha', port: 7000, ca: 'NEW' })).toEqual([]);
     });
 });
 
@@ -197,10 +200,9 @@ describe('the relay browser: this machine’s Genie browser on the caller’s ow
         expect(t.browser).toEqual([]);
     });
 
-    it('the door moving is the browser’s to hear (remoteVia), keyed by the channel’s workstation', async () => {
+    it('the door moving is the browser’s to hear (remoteVia), keyed by its workstation, on whatever connection it is', () => {
         const t = protocol();
-        await t.p.call('conn_7', 'openBrowser', ['relay_1', null, [], {}]);
-        t.p.events({ type: 'via', channel: 'relay_1', port: 7000, ca: 'NEW' });
+        t.p.events({ type: 'via', channel: 'relay_2', workstationId: 'ws_alpha', port: 7000, ca: 'NEW' });
         expect(t.vias).toEqual([['relay:ws_alpha', 7000, 'NEW']]);
     });
 });
@@ -329,7 +331,7 @@ describe('the window no longer reaches another machine off the one protocol', ()
 
     it('a relay window opens its workstation’s browser over its own session, never main', () => {
         const app = code(src('src/renderer/App.tsx'));
-        expect(app).toMatch(/browse: \(address: string \| undefined, hosts: readonly string\[\]\) => net\.openBrowser!\(opened\.channel, address \?\? null, hosts, browserView\(\)\)/);
+        expect(app).toMatch(/browse: \(address: string \| undefined, hosts: readonly string\[\], about\?: BrowseAbout\) => net\.openBrowser!\(opened\.channel, address \?\? null, hosts, \{ \.\.\.browserView\(\), \.\.\.about \}\)/);
     });
 });
 

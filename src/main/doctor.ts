@@ -7,6 +7,7 @@ import { agentRecord, mintAgentId } from '../core/identity.js';
 import { osaHomeFiles, writeOsaHome, type OsaFacts } from '../core/osa-home.js';
 import { omarchyFacts } from './omarchy-skills.js';
 import type { StreamEvent } from '../core/stream-event.js';
+import { wholeReplies } from '../core/whole-replies.js';
 import { doctorDataTools } from './doctor-data.js';
 import { DoctorRun } from './doctor-run.js';
 import { doctorPrompt } from './doctor-prompt.js';
@@ -97,7 +98,7 @@ export async function runDoctor(): Promise<void> {
     const osa: DoctorOsa = {
         tell: async (text) => (host.prompt(record.id, text, 'doctor') ? { ok: true } : { ok: false, reason: 'genie is not running' }),
         ask: (text, timeoutMs) => askAndWait(host, record.id, text, timeoutMs),
-        transcript: (limit) => host.rowsFor(record.id).slice(-limit).map((r) => ({ at: r.at, kind: r.event.kind, text: textOf(r.event) })),
+        transcript: (limit) => wholeReplies(host.rowsFor(record.id).slice(-limit)).map((r) => ({ at: r.at, kind: r.event.kind, text: textOf(r.event) })),
         status: () => ({ ...(host.probe(record.id) ?? { running: false }) }),
     };
     const server = genieMcpServer({ registrations: doctorTools(osa, facts), port: 0 });

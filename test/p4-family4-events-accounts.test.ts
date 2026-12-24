@@ -24,7 +24,7 @@ const feed: ActivityFeed = { agentId: 'agent_a', running: true, since: 10, lastA
 const state = { phase: 'idle', version: null, percent: null, error: null, checkedAt: null } as const;
 const localEvents = ['local-updates', 'local-activity', 'local-headroom'] as const;
 const newMethods = ['updates.notes', 'headroom', 'accountRetry'] as const;
-const kinds = ['tailnet owner', 'relay owner', 'workspace guest', 'host guest', 'readonly relay', 'phone owner', 'phone relay guest'] as const;
+const kinds = ['tailnet owner', 'relay owner', 'workspace guest', 'host guest', 'host guest that only reads', 'readonly relay', 'phone owner', 'phone relay guest'] as const;
 let dir: string, devices: DeviceStore;
 const closes: Array<() => void> = [];
 
@@ -82,7 +82,7 @@ function server(deps: HostApiDeps) {
 async function admitted(p: ReturnType<ReturnType<typeof server>['raw']>) { expect(await p.hello()).toMatchObject({ kind: 'welcome' }); p.clear(); return p; }
 function other(source: ReturnType<typeof server>, kind: typeof kinds[number]) {
     const relay = kind.includes('relay') || kind.includes('guest'), guest = kind.includes('guest');
-    return source.raw(relay ? { label: kind, isOwner: !guest, workspaceId: kind === 'workspace guest' ? 'work' : null, readonly: kind === 'readonly relay' } : undefined, kind.startsWith('phone'));
+    return source.raw(relay ? { label: kind, isOwner: !guest, workspaceId: kind === 'workspace guest' ? 'work' : null, readonly: kind === 'readonly relay' || kind === 'host guest that only reads' } : undefined, kind.startsWith('phone'));
 }
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-family4-events-')); let seq = 0;
@@ -194,8 +194,9 @@ describe('local event partition and per-view activity interest', () => {
         f.updates.emit(state); f.activity.emit(feed); f.headroom.emit(room); await tick();
         expect(here.events()).toEqual(expect.arrayContaining(localEvents.map((channel, i) => ({ kind: 'event', channel, payload: [state, feed, room][i] }))));
         expect(here.events()).toHaveLength(3); expect(there.events().some((frame) => localEvents.includes(frame.channel as typeof localEvents[number]))).toBe(false);
-        if (kind === 'tailnet owner' || kind === 'relay owner') expect(there.events()).toEqual([{ kind: 'event', channel: 'updates', payload: state }, { kind: 'event', channel: 'activity', payload: feed }]);
-        if (kind === 'workspace guest' || kind === 'host guest') expect(there.events()).toEqual([{ kind: 'event', channel: 'activity', payload: feed }]);
+        // The host's update: its owner's, and a guest's with full control (Tynn #1264).
+        if (kind === 'tailnet owner' || kind === 'relay owner' || kind === 'host guest') expect(there.events()).toEqual([{ kind: 'event', channel: 'updates', payload: state }, { kind: 'event', channel: 'activity', payload: feed }]);
+        if (kind === 'workspace guest' || kind === 'host guest that only reads') expect(there.events()).toEqual([{ kind: 'event', channel: 'activity', payload: feed }]);
     });
     it('connection alone and reads send no activity frames, while updates/headroom still reach every local connection', async () => {
         const f = setup(), source = server(f.deps), here = await admitted(source.raw(localProof));

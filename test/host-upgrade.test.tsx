@@ -70,8 +70,9 @@ describe('the connected bar — Upgrade <host>', () => {
         expect(control(render({ onUpgradeHost: () => {} }), 'data-action="upgrade-host"')).toMatchObject({ tag: 'button', fancy: true, text: 'Upgrade studio' });
     });
 
-    it('CONTROL: not the owner (a shared workspace) — no Upgrade (the host would refuse it)', () => {
-        expect(render({ state: { ...connected, isOwner: false }, onUpgradeHost: () => {} })).not.toContain('data-action="upgrade-host"');
+    it('a guest with full control has it; a shared workspace, View and read-only do not (the host would refuse it)', () => {
+        expect(render({ state: { ...connected, isOwner: false }, onUpgradeHost: () => {} })).toContain('data-action="upgrade-host"');
+        for (const who of [{ workspaceId: 'shop' }, { viewOnly: true }, { readonly: true }]) expect(render({ state: { ...connected, isOwner: false, ...who }, onUpgradeHost: () => {} })).not.toContain('data-action="upgrade-host"');
     });
 
     it('while upgrading, the step is said in place of the button', () => {

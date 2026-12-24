@@ -1,4 +1,6 @@
 import type { Activation } from '../core/window-activation.js';
+import { machineRows, notConnectedWords, THIS_COMPUTER, type BrowserMachine, type BrowserMachineRow } from '../core/browser-machines.js';
+import { siteUnreachedWords } from '../core/shared-sites.js';
 import { browserReduce, browserTarget, devicePreset, DEVICE_PRESETS, EMPTY_BROWSER, handedOffHost, type BrowserAction, type BrowserState, type BrowserTab, type BrowserTarget } from '../core/genie-browser.js';
 
 /**
@@ -10,6 +12,9 @@ import { browserReduce, browserTarget, devicePreset, DEVICE_PRESETS, EMPTY_BROWS
  * opens here (a page's new window as a tab beside it, Genie 1); any other web address opens in the person's own browser,
  * and the chrome says so in one line. With no tab in front the chrome shows its welcome page (Tynn #740). Every change
  * is pushed whole to the chrome.
+ *
+ * WHICH MACHINE (Tynn #1078): one is chosen, this computer or a connected workstation, and the sites row, the welcome page
+ * and a typed address are its. A tab stays on the machine it was opened on; the tab in front is the one chosen.
  *
  * The Electron views sit behind {@link TabViewPort}; this file is tested with fakes (test/genie-browser-window.test.ts).
  */
@@ -60,6 +65,11 @@ export interface BrowserSnapshot extends BrowserState {
     readonly siteLabels?: Readonly<Record<string, string>>;
     /** The host the last address off the dev sites was handed to the person's own browser for (Tynn #741); null: none. */
     readonly handedOff?: string | null;
+    /** It shows another machine's sites (Tynn #1261): this computer's own browser cannot open them. */
+    readonly elsewhere?: true;
+    /** The picker's rows, this computer first, and the one chosen (Tynn #1078). */
+    readonly machines?: readonly BrowserMachineRow[];
+    readonly machine?: string;
 }
 
 export interface GenieBrowserPorts {
@@ -68,15 +78,13 @@ export interface GenieBrowserPorts {
     /** The labels for those hosts (core/browser-sites.ts `browserSiteLabels`); absent = each host's own safe label. */
     readonly siteLabels?: () => Readonly<Record<string, string>>;
     readonly newTabId: () => string;
-    /** `url`: the site it opens on, so its session can be that site's workspace's. */
-    readonly createView: (tabId: string, events: TabViewEvents, url: string) => TabViewPort;
+    /** `url`: the site it opens on, so its session can be that site's workspace's; `machine`: whose site it is. */
+    readonly createView: (tabId: string, events: TabViewEvents, url: string, machine: string) => TabViewPort;
     /** Which store a site's logins are in. A view has one session for its life, so another store is another tab. */
     readonly storeOf?: (url: string) => string | null;
     readonly push: (snapshot: BrowserSnapshot) => void;
     /** The person's normal browser (Electron's shell.openExternal), for an address that is not a dev site (Tynn #741). */
     readonly openExternal?: (url: string) => void;
-    /** `localhost` and `127.0.0.1` are dev sites here. False for a window onto another workstation: its loopback is not ours. */
-    readonly loopback?: boolean;
 }
 
 export type BrowserAnswer = { readonly ok: true } | { readonly ok: false; readonly error: string };
@@ -92,6 +100,8 @@ function hostOf(url: string): string | null {
 
 /** Electron's ERR_ABORTED: a load replaced by another (a click during a load) — not a failure to show. */
 const ABORTED = -3;
+/** Its ERR_PROXY_CONNECTION_FAILED. For another machine's sites the proxy is this computer's door to it, closed with the last connection. */
+export const NO_DOOR = -130;
 
 export class GenieBrowser {
     #notice: string | null = null;
@@ -101,18 +111,51 @@ export class GenieBrowser {
     readonly #views = new Map<string, TabViewPort>();
     #state: BrowserState = EMPTY_BROWSER;
     #presetId = 'fit';
+    /** The machine chosen, and the others known: connected, or gone with a tab still open (Tynn #1078). */
+    #chosen: string = THIS_COMPUTER;
+    readonly #others = new Map<string, BrowserMachine & { readonly connected: boolean }>();
+    /** Why another machine did not open a site, by machine and host, and when it said so (Tynn #1261). */
+    readonly #refusals = new Map<string, { readonly words: string; readonly at: number }>();
+    /** The tabs whose load failed, with the address that did; and when each tab's load began. */
+    readonly #failed = new Map<string, string>();
+    readonly #began = new Map<string, number>();
     #page: Bounds = { x: 0, y: 0, width: 0, height: 0 };
 
     constructor(ports: GenieBrowserPorts) {
         this.#ports = ports;
     }
 
+    /** The workstations connected now. One that went stays, as not connected, while it is chosen or a tab of it is open. */
+    setMachines(connected: readonly BrowserMachine[]): void {
+        const now = new Set(connected.map((m) => m.key));
+        for (const m of connected) this.#others.set(m.key, { ...m, connected: true });
+        for (const [key, m] of this.#others) if (!now.has(key)) this.#others.set(key, { ...m, hosts: [], connected: false });
+        this.#push();
+    }
+
+    /** One of them, as the window that opens its site says it. */
+    seeMachine(machine: BrowserMachine): void {
+        this.#others.set(machine.key, { ...machine, connected: true });
+        this.#push();
+    }
+
+    /** The picker: that machine's sites from here on, on the welcome page. The open tabs stay on theirs. */
+    choose(key: string): BrowserAnswer {
+        if (key !== THIS_COMPUTER && !this.#others.has(key)) return { ok: false, error: 'That workstation is not connected any more.' };
+        if (key === this.#chosen) return { ok: true };
+        this.#chosen = key;
+        this.#handedOff = null;
+        if (this.#state.active === null) this.#push();
+        else this.#apply({ kind: 'welcome' });
+        return { ok: true };
+    }
+
     /** A new tab on `input`, active; off the dev sites, the person's browser; or the rule's refusal, with nothing made. */
     open(input: string): BrowserAnswer {
-        const nav = this.#target(input);
+        const nav = this.#target(input, this.#chosen);
         if ('error' in nav) return { ok: false, error: nav.error };
         if ('external' in nav) return this.#handOff(nav.external);
-        this.#openTab(nav.url);
+        this.#openTab(nav.url, this.#chosen);
         return { ok: true };
     }
 
@@ -130,22 +173,26 @@ export class GenieBrowser {
      *
      * WHO ASKED (genie#1265): an agent's `sites open` is `background` — the site's tab is kept or made, and the tab the
      * person has in front stays in front. The person's chip or the Hosting row's Open is `user-gesture` and shows it.
+     *
+     * The same name on another machine is another site (Tynn #1078): only a tab of `machine` is it.
      */
-    showSite(input: string, activation: Activation = 'user-gesture'): BrowserAnswer {
+    showSite(input: string, activation: Activation = 'user-gesture', machine: string = this.#chosen): BrowserAnswer {
         // Only a dev site is SHOWN: an agent's open, or Genie's own, never sends the person to their browser unasked.
-        const nav = this.#target(input);
+        const nav = this.#target(input, machine);
         if ('external' in nav) return { ok: false, error: `${handedOffHost(nav.external)} is not an enabled tunnel on this host.` };
         if ('error' in nav) return { ok: false, error: nav.error };
         this.#clearHandOff();
         const host = hostOf(nav.url);
-        const onHost = (t: BrowserTab) => host !== null && hostOf(t.url) === host;
+        const onHost = (t: BrowserTab) => host !== null && t.machine === machine && hostOf(t.url) === host;
         const active = this.#state.tabs.find((t) => t.id === this.#state.active);
         const tab = active && onHost(active) ? active : this.#state.tabs.find(onHost);
         if (tab) {
             if (tab.id !== this.#state.active && activation === 'user-gesture') this.activate(tab.id);
+            // It shows a failure, not the site: asked for again, it is loaded again.
+            if (this.#failed.has(tab.id)) this.#views.get(tab.id)?.load(nav.url);
             return { ok: true };
         }
-        this.#openTab(nav.url, activation === 'background');
+        this.#openTab(nav.url, machine, activation === 'background');
         return { ok: true };
     }
 
@@ -153,12 +200,12 @@ export class GenieBrowser {
     navigate(input: string): BrowserAnswer {
         const active = this.#state.active;
         if (active === null) return this.open(input);
-        const nav = this.#target(input);
+        const nav = this.#target(input, this.#chosen);
         if ('error' in nav) return { ok: false, error: nav.error };
         if ('external' in nav) return this.#handOff(nav.external);
         this.#clearHandOff();
         const current = this.#state.tabs.find((t) => t.id === active);
-        if (this.#ports.storeOf && current && this.#ports.storeOf(current.url) !== this.#ports.storeOf(nav.url)) return this.showSite(nav.url);
+        if (this.#ports.storeOf && current && this.#chosen === THIS_COMPUTER && this.#ports.storeOf(current.url) !== this.#ports.storeOf(nav.url)) return this.showSite(nav.url);
         this.#views.get(active)?.load(nav.url);
         return { ok: true };
     }
@@ -183,6 +230,8 @@ export class GenieBrowser {
         const view = this.#views.get(id);
         if (!view) return;
         this.#views.delete(id);
+        this.#failed.delete(id);
+        this.#began.delete(id);
         view.destroy();
         this.#apply({ kind: 'close', id });
     }
@@ -204,20 +253,44 @@ export class GenieBrowser {
         this.#layout();
     }
 
+    /** `machine` did not open `host`: `words` are shown in place of the engine's error (Tynn #1261). */
+    refused(host: string, words: string, machine: string = THIS_COMPUTER): void {
+        const name = host.toLowerCase();
+        this.#refusals.set(`${machine} ${name}`, { words, at: Date.now() });
+        // The engine's failure may have come first: that tab says the reason now.
+        for (const [id, url] of this.#failed) if (hostOf(url) === name && this.#machineOf(id) === machine) this.#apply({ kind: 'failed', id, url, description: '', reason: words });
+    }
+
     setNotice(notice: string | null, restart = false): void {
         if (notice === this.#notice && restart === this.#noticeRestart) return;
         this.#notice = notice;
         this.#noticeRestart = restart;
-        this.#ports.push(this.snapshot());
+        this.#push();
     }
 
     snapshot(): BrowserSnapshot {
-        return { ...this.#state, notice: this.#notice, noticeRestart: this.#noticeRestart, handedOff: this.#handedOff, presetId: this.#presetId, presets: DEVICE_PRESETS.map((p) => ({ id: p.id, label: p.label })), sites: [...this.#ports.enabledHosts()], ...(this.#ports.siteLabels ? { siteLabels: this.#ports.siteLabels() } : {}) };
+        const other = this.#others.get(this.#chosen);
+        return {
+            ...this.#state,
+            ...(other
+                ? { notice: other.connected ? other.notice : notConnectedWords(other.name), noticeRestart: false, sites: [...other.hosts], elsewhere: true as const }
+                : { notice: this.#notice, noticeRestart: this.#noticeRestart, sites: [...this.#ports.enabledHosts()], ...(this.#ports.siteLabels ? { siteLabels: this.#ports.siteLabels() } : {}) }),
+            handedOff: this.#handedOff, presetId: this.#presetId, presets: DEVICE_PRESETS.map((p) => ({ id: p.id, label: p.label })),
+            machines: machineRows(this.#others.values()), machine: this.#chosen,
+        };
     }
 
-    /** The rule, with this window's sites read now. */
-    #target(input: string): BrowserTarget {
-        return browserTarget(input, new Set(this.#ports.enabledHosts()), { loopback: this.#ports.loopback !== false });
+    /** The rule, with that machine's sites read now. */
+    #target(input: string, machine: string): BrowserTarget {
+        if (machine === THIS_COMPUTER) return browserTarget(input, new Set(this.#ports.enabledHosts()));
+        const target = browserTarget(input, new Set(), { loopback: false });
+        const other = this.#others.get(machine);
+        if (!('url' in target) || other?.connected === true) return target;
+        return { error: siteUnreachedWords({ host: hostOf(target.url) ?? target.url, machine: other?.name ?? 'that workstation' }) };
+    }
+
+    #machineOf(tabId: string): string {
+        return this.#state.tabs.find((t) => t.id === tabId)?.machine ?? THIS_COMPUTER;
     }
 
     /** Off the dev sites: the person's own browser, and the chrome's one line naming where it went. Nothing loads here. */
@@ -235,18 +308,18 @@ export class GenieBrowser {
         this.#push();
     }
 
-    #openTab(url: string, background = false): void {
+    #openTab(url: string, machine: string, background = false): void {
         this.#clearHandOff();
         const id = this.#ports.newTabId();
-        const view = this.#ports.createView(id, this.#events(id), url);
+        const view = this.#ports.createView(id, this.#events(id, machine), url, machine);
         this.#views.set(id, view);
-        this.#apply({ kind: 'open', id, url, background });
+        this.#apply({ kind: 'open', id, url, machine, background });
         // A tab made behind the active one is hidden now: the active tab did not change, so #apply laid nothing out.
         if (this.#state.active !== id) this.#layout();
         view.load(url);
     }
 
-    #events(id: string): TabViewEvents {
+    #events(id: string, machine: string): TabViewEvents {
         const tab = (): BrowserTab | undefined => this.#state.tabs.find((t) => t.id === id);
         return {
             navigated: (url, canGoBack, canGoForward) => this.#apply({ kind: 'navigated', id, url, title: tab()?.title ?? null, canGoBack, canGoForward }),
@@ -254,18 +327,28 @@ export class GenieBrowser {
                 const t = tab();
                 if (t) this.#apply({ kind: 'navigated', id, url: t.url, title, canGoBack: t.canGoBack, canGoForward: t.canGoForward });
             },
-            loading: () => this.#apply({ kind: 'loading', id }),
+            loading: () => {
+                this.#failed.delete(id);
+                this.#began.set(id, Date.now());
+                this.#apply({ kind: 'loading', id });
+            },
             loaded: () => this.#apply({ kind: 'loaded', id }),
             failed: (code, description, url, isMainFrame) => {
-                if (isMainFrame && code !== ABORTED) this.#apply({ kind: 'failed', id, url, description });
+                if (!isMainFrame || code === ABORTED) return;
+                this.#failed.set(id, url);
+                // The other machine's reason for THIS load; one from before it began belongs to an earlier load.
+                const refusal = this.#refusals.get(`${machine} ${hostOf(url) ?? ''}`);
+                const other = code === NO_DOOR ? this.#others.get(machine) : undefined;
+                const reason = other ? siteUnreachedWords({ host: hostOf(url) ?? url, machine: other.name }) : refusal && refusal.at >= (this.#began.get(id) ?? 0) ? refusal.words : undefined;
+                this.#apply({ kind: 'failed', id, url, description, ...(reason !== undefined ? { reason } : {}) });
             },
             openWindow: (url) => {
-                const nav = this.#target(url);
-                if ('url' in nav) this.#openTab(nav.url);
+                const nav = this.#target(url, machine);
+                if ('url' in nav) this.#openTab(nav.url, machine);
                 else if ('external' in nav) this.#handOff(nav.external);
             },
             external: (url) => {
-                const nav = this.#target(url);
+                const nav = this.#target(url, machine);
                 if ('external' in nav) this.#handOff(nav.external);
             },
         };
@@ -276,6 +359,8 @@ export class GenieBrowser {
         if (next === this.#state) return;
         const activeChanged = next.active !== this.#state.active;
         this.#state = next;
+        // The tab in front is the machine chosen, however it came there.
+        if (next.active !== null) this.#chosen = this.#machineOf(next.active);
         if (activeChanged) this.#layout();
         this.#push();
     }
@@ -299,6 +384,7 @@ export class GenieBrowser {
     }
 
     #push(): void {
+        for (const [key, m] of this.#others) if (!m.connected && key !== this.#chosen && !this.#state.tabs.some((t) => t.machine === key)) this.#others.delete(key);
         this.#ports.push(this.snapshot());
     }
 }

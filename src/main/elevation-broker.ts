@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { hasFullControl, type ControlHolder } from '../core/full-control.js';
 import type { ElevationPromptEvent } from '../core/elevation.js';
 import type { AskPassword, PasswordAnswer, PasswordQuestion } from './linux-elevation.js';
 
@@ -24,9 +25,8 @@ export interface ElevationBrokerPorts {
 }
 
 /** Who clicked: the admitted connection, and whether it may change this host. */
-export interface ElevationCaller {
+export interface ElevationCaller extends ControlHolder {
     readonly connectionId: string;
-    readonly isOwner: boolean;
     readonly readonly: boolean;
 }
 
@@ -53,7 +53,7 @@ export class ElevationBroker {
 
     ask(caller: ElevationCaller | null, question: PasswordQuestion): Promise<PasswordAnswer> {
         if (caller === null || caller.connectionId === '') return Promise.resolve({ refused: NO_CLIENT });
-        if (!caller.isOwner || caller.readonly) return Promise.resolve({ refused: 'only this machine’s owner can run something on it as administrator; nothing was run' });
+        if (!hasFullControl(caller)) return Promise.resolve({ refused: 'only someone with full control of this machine can run something on it as administrator; nothing was run' });
         if (!this.#ports.capable(caller.connectionId)) return Promise.resolve({ refused: NOT_CAPABLE });
         const id = this.#ports.newId?.() ?? randomBytes(16).toString('base64url');
         const now = this.#ports.now?.() ?? Date.now();

@@ -89,6 +89,8 @@ export const ENGINE_METHODS = [
     'engine.toolOutput',
     // One image a thread kept, read by the host from its own store when a sent message's pill asks (Tynn #642).
     'engine.attachment',
+    // A page of an agent's messages from before its ledger, read by the host from its own store when the chat asks (Tynn #1252).
+    'engine.olderMessages',
     // Subscriptions: an agent's ledger is sent only while the window watches it (cheap, incremental — patches only).
     'engine.watchLedger',
     'engine.unwatchLedger',

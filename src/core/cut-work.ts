@@ -96,16 +96,42 @@ export function cutWork(rows: readonly TimedEvent[], nowMs: number): CutWork {
 
 export const cutNothing = (cut: CutWork): boolean => cut.subagents.length === 0 && cut.tasks.length === 0 && cut.jobs.length === 0;
 
+export interface MoveCut {
+    readonly from: string;
+    readonly to: string;
+    readonly provider?: string;
+    /** The turn was not over: it is told to carry on. */
+    readonly turnCut: boolean;
+    /** The calls that were still running when the process ended (Tynn #1248). */
+    readonly calls?: readonly { readonly label: string; readonly command: string | null }[];
+    /** Messages given to it mid-turn that it may not have read (`AgentSession.takenMidTurn`). */
+    readonly unread?: readonly { readonly by: string | null; readonly text: string }[];
+    /** On a new conversation: the person's choice, or its chat is gone from the machine (Tynn #1244). */
+    readonly fresh?: boolean;
+    /** The new account did not take it: it runs on `from` again. */
+    readonly back?: boolean;
+}
+
 /**
- * WHAT THE NEW RUN IS TOLD (Tynn #1119), as its first word from Genie: what the move ended and how to bring each back. One
- * line per item, each starting "- ", in the order Claude reported them. `null` when the move cut nothing and no turn.
+ * WHAT THE NEW RUN IS TOLD (Tynn #1119, #1248), as its first word from Genie: what the move ended and how to bring each back. One
+ * line per item, each starting "- ", in the order they were reported. `null` when the move cut nothing and no turn.
  */
-export function cutWorkWords(cut: CutWork, input: { readonly from: string; readonly to: string; readonly turnCut: boolean }): string | null {
-    if (cutNothing(cut) && !input.turnCut) return null;
+export function cutWorkWords(cut: CutWork, input: MoveCut): string | null {
+    const calls = input.calls ?? [], unread = input.unread ?? [];
+    if (cutNothing(cut) && !input.turnCut && calls.length === 0 && unread.length === 0) return null;
+    const name = input.provider === 'codex' ? 'Codex' : 'Claude';
     const out: string[] = [
-        `Genie moved you from ${input.from} to ${input.to} (the active Claude account changed). That started a new Claude process on this same conversation, and the old process ended${cutNothing(cut) ? '.' : ', taking with it the background work below, which had not finished.'}`,
+        `${input.back ? `Genie could not move you from ${input.from} to ${input.to}, so you are on ${input.from} again.` : `Genie moved you from ${input.from} to ${input.to} (the active ${name} account changed).`} That started a new ${name} process on ${input.fresh ? 'a new conversation' : 'this same conversation'}, and the old process ended${cutNothing(cut) ? '.' : ', taking with it the background work below, which had not finished.'}`,
     ];
+    if (calls.length > 0) {
+        out.push('', `${calls.length === 1 ? 'This call was' : 'These calls were'} still running and ${calls.length === 1 ? 'was' : 'were'} stopped part-way. Before you run ${calls.length === 1 ? 'it' : 'one'} again, check what it left:`);
+        for (const c of calls) out.push(`- ${c.command === null ? c.label : `${c.label}: ${c.command}`}`);
+    }
     if (input.turnCut) out.push('', 'Your turn was cut mid-way. Check the state of anything you were changing, then carry on from where you left off.');
+    if (unread.length > 0) {
+        out.push('', 'You were given these messages during that turn and may not have read them. If they are not in the conversation above, act on them now:');
+        for (const m of unread) out.push(`- ${m.by === null || m.by === 'you' ? 'from the person' : `from ${m.by}`}: ${m.text}`);
+    }
     if (cut.subagents.length > 0) {
         out.push('', 'Background agents that were stopped. Resume each one now with SendMessage to its id (it keeps its own transcript):');
         for (const s of cut.subagents) out.push(`- ${s.id}: ${s.description ?? '(no description)'}`);
@@ -115,8 +141,8 @@ export function cutWorkWords(cut: CutWork, input: { readonly from: string; reado
         for (const j of cut.jobs) out.push(`- ${j.id ?? '(no id)'}, ${j.recurring ? 'recurring' : 'one-shot'}, cron "${j.cron}": ${j.prompt}`);
     }
     if (cut.tasks.length > 0) {
-        out.push('', 'Background commands that ended with the old process. Run them again only if you still need them:');
-        for (const t of cut.tasks) out.push(`- ${t.id}: ${t.description ?? t.command ?? '(no description)'}`);
+        out.push('', 'Background commands that ended with the old process. Start each one again now, unless what it was for is done:');
+        for (const t of cut.tasks) out.push(`- ${t.id}: ${[t.description, t.command].filter((x) => x !== null).join(', command: ') || '(no description)'}`);
     }
     return out.join('\n');
 }

@@ -1,4 +1,5 @@
 import { Badge, Button } from '@particle-academy/react-fancy';
+import { Acts } from '../only-look.js';
 import type { DesignAuthView } from '../../core/design-auth.js';
 
 /**
@@ -13,7 +14,7 @@ export function DesignAuthRow({ design, account, onSignIn }: { design: DesignAut
             <span className="font-medium">Claude Design</span>
             <Badge size="sm" variant="soft" color={design.authorized ? 'green' : design.state === 'unknown' ? 'zinc' : 'amber'} data-design-auth-words="">{design.words}</Badge>
             {account ? <span className="min-w-0 truncate text-[var(--fg-3)]" data-design-account={account}>{`Opens with ${account}`}</span> : null}
-            <Button type="button" size="xs" className="ml-auto" data-action="design-sign-in" onClick={() => onSignIn?.()}>Design sign-in</Button>
+            <Acts><Button type="button" size="xs" className="ml-auto" data-action="design-sign-in" onClick={() => onSignIn?.()}>Design sign-in</Button></Acts>
         </div>
     );
 }

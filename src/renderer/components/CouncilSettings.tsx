@@ -8,8 +8,8 @@ import type { CouncilsState } from '../use-councils.js';
 import { Choice, LABEL, Name, ON, PANEL, Said } from './council-parts.js';
 
 /**
- * ONE COUNCIL'S SETTINGS (Tynn #867 part 2, spec §7): its members' weights, its own rules, and how each kind of proposal is
- * decided. The one editor is for a workflow that is there and for a new one; a new one starts with nothing chosen, with the
+ * ONE COUNCIL'S SETTINGS (Tynn #867 part 2, spec §7): its own rules, and how each kind of proposal is decided (its
+ * members and their vote weights are on its own page: CouncilMembers.tsx). The one editor is for a workflow that is there and for a new one; a new one starts with nothing chosen, with the
  * presets beside it. What is saved says which version was on screen, and the host refuses it over a newer one.
  */
 interface Props { readonly council: CouncilCard; readonly view: CouncilsView; readonly state: CouncilsState }
@@ -37,9 +37,6 @@ export function CouncilSettingsPage({ council: c, view, state }: Props) {
     return (
         <>
             {s.cannot ? <Said tone="neutral" icon="lock" mark="locked">{s.cannot}</Said> : <p className="text-xs text-[var(--fg-3)]">A vote that is open keeps the rules it started with.</p>}
-            <Part title="Members" mark="members">
-                <ul className="flex flex-col gap-2">{c.members.map((m) => <MemberRow key={`${m.id}/${m.weight}`} member={m} council={c} busy={state.busy} act={save} />)}</ul>
-            </Part>
             <Part title="Its own rules" mark="charter">
                 {may ? <CharterForm key={s.version} now={s.charter} members={c.members} busy={state.busy} onSave={(charter) => { void save({ kind: 'set-charter', council: c.id, version: s.version, charter }); }} /> : null}
                 <Lines lines={may ? s.lines.filter((l) => !['Silent', 'Weight', 'Votes'].includes(l.label)) : s.lines} />
@@ -58,22 +55,6 @@ export function CouncilSettingsPage({ council: c, view, state }: Props) {
                 </Part>
             ) : <Button type="button" size="sm" icon="plus" data-council-edit="new" className="self-start" onClick={() => setOpen('new')}>New kind of proposal</Button>}
         </>
-    );
-}
-
-function MemberRow({ member: m, council: c, busy, act }: { member: MemberFace; council: CouncilCard; busy: string | null; act: (action: CouncilAction) => Promise<boolean> }) {
-    const [text, setText] = useState(`${m.weight}`);
-    const weight = whole(text, 0), may = c.cannot === null;
-    return (
-        <li data-council-row={m.id} className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="min-w-32 flex-1"><Name face={m} /></span>
-            {may ? (
-                <Button type="button" size="xs" icon="star" data-council-steward={m.id} aria-pressed={m.steward} title={m.steward ? 'It is the steward: it is told of everything. Press to end that' : 'Make it the steward, who is told of everything'} className={m.steward ? ON : ''} loading={busy === `set-steward/${m.steward ? null : m.id}`} disabled={busy !== null}
-                    onClick={() => { void act({ kind: 'set-steward', council: c.id, member: m.steward ? null : m.id }); }}>Steward</Button>
-            ) : m.steward ? <span className="text-xs text-[var(--fg-3)]">Steward</span> : null}
-            {may ? <span className="w-24"><Input aria-label={`Weight of ${m.name}`} name={`weight-${c.members.indexOf(m)}`} inputMode="numeric" value={text} onValueChange={setText} /></span> : <span title="Weight" className="text-xs text-[var(--fg-3)]">×{m.weight}</span>}
-            {may && weight !== m.weight ? <Button type="button" size="xs" icon="check" data-council-weigh={m.id} loading={busy === `set-weight/${m.id}`} disabled={busy !== null || weight === null} title={weight === null ? 'A whole number from 0' : undefined} onClick={() => { void act({ kind: 'set-weight', council: c.id, member: m.id, was: m.weight, weight: weight! }); }}>Save</Button> : null}
-        </li>
     );
 }
 

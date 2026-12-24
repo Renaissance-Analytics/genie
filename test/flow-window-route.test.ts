@@ -151,7 +151,7 @@ describe('the wiring these steps stand for', () => {
         expect(app).toMatch(/const route = routeInScope\(askedRoute, windowScope, snapshot\.agents\);/);
         const helper = readFileSync(new URL('../src/renderer/window-address.ts', import.meta.url), 'utf8');
         expect(helper).toMatch(/return ctx \? routeOfAddress\(address, ctx\) \?\? DEFAULT_ROUTE : isInternalRoute\(address\) \? address : DEFAULT_ROUTE;/);
-        expect(app).toMatch(/if \(parsed\.surface === 'flow'\) \{\s*return \(\s*<FlowEditorWindow/);
+        expect(app).toMatch(/if \(parsed\.surface === 'flow'\) \{\s*return \(\s*<OnlyLookProvider reason=\{lookWords\}><FlowEditorWindow/);
     });
 
     it('main loads the flow editor window on the renderer’s index.html with the route as its hash', () => {

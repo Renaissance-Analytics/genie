@@ -101,6 +101,11 @@ export interface UpdaterPort {
      */
     prepareInstall?(): Promise<void>;
     /**
+     * The launcher's own update, when it has one, before a host update begins (Tynn #1234): once the host drains, the launcher
+     * puts its own off. Settles when the launcher that will swap this host is the one running, updated or not; never rejects.
+     */
+    launcherFirst?(): Promise<void>;
+    /**
      * Who installs takes it over, before `restarting` is said and any window leaves (Tynn #1129). A rejection ends the
      * install in words with every window still open. Absent = `quitAndInstall` hands it over itself (the helper).
      */

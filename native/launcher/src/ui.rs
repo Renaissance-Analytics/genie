@@ -350,6 +350,8 @@ enum Resident {
     ShowUpdates(std::sync::Arc<crate::control::Context>),
     /// L6: what the open Updates window shows now.
     UpdatesView(Value),
+    /// A VM row's click on the Updates window's page.
+    ClickUpdates(String),
     /// #1514: the tray panel opened for a click at this point (physical; the pointer when `None`), or closed when open.
     ShowPanel(std::sync::Arc<crate::control::Context>, Value, Option<(i32, i32)>),
     /// #1515: the launch pad opened (or brought forward).
@@ -555,7 +557,29 @@ pub fn show_updates(ctx: std::sync::Arc<crate::control::Context>) -> bool {
     proxy.send_event(Resident::ShowUpdates(ctx)).is_ok()
 }
 
+type UpdatesWindow = (tao::window::Window, wry::WebView, std::sync::Arc<crate::control::Context>);
+
+/// The Updates window closed, in any of its ways: "Back on the version that worked" on it has been seen (Tynn #1232).
+fn updates_closed(updates: &mut Option<UpdatesWindow>) {
+    UPDATES_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some((_, _, ctx)) = updates.take() {
+        ctx.updates.dismiss_back();
+    }
+}
+
 static UPDATES_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the Updates window is open: a launcher that takes over opens it again (Tynn #1234).
+pub fn updates_open() -> bool {
+    UPDATES_OPEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// A click on the element `id` of the Updates window's page, as the person's click (its own handler runs): a VM row's
+/// (`launcher.uiProbe`, GENIE_LAUNCHER_TRAY_PROBE=1 only).
+pub fn click_updates(id: &str) -> bool {
+    updates_open() && resident().map_or(false, |p| p.send_event(Resident::ClickUpdates(id.to_string())).is_ok())
+}
+
 static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The window's buttons, each acted on off the window's thread (a host's drain or a download takes a while).
@@ -574,7 +598,10 @@ fn updates_act(ctx: std::sync::Arc<crate::control::Context>, msg: Value, proxy: 
                 CHECKING.store(false, Ordering::SeqCst);
             }
             "apply" => {
-                if let Some(track) = msg["track"].as_str().and_then(Track::parse) {
+                // The host's comes after the launcher's own, when that has one (Tynn #1234).
+                if msg["track"] == "host" {
+                    crate::control::update(&ctx, &[Track::Host], true);
+                } else if let Some(track) = msg["track"].as_str().and_then(Track::parse) {
                     if let Err(why) = crate::control::apply_track(&ctx, track) {
                         ui_say!("genie: updates window: {why}");
                     }
@@ -596,18 +623,14 @@ fn updates_act(ctx: std::sync::Arc<crate::control::Context>, msg: Value, proxy: 
                 crate::updates::tools_changed(&ctx.updates);
             }
             "applyAll" => {
-                // The client and the browser first (nothing stops), then the host (its drain), the launcher last (it hands over).
-                let v = crate::updates::view(&ctx.updates, &ctx.roots);
-                let ready = |t: &str| v["tracks"].as_array().map_or(false, |rows| rows.iter().any(|r| r["track"] == t && r["state"] == "ready"));
-                for track in [Track::Client, Track::Browser, Track::Host, Track::Launcher] {
-                    if ready(track.as_str()) {
-                        if let Err(why) = crate::control::apply_track(&ctx, track) {
-                            ui_say!("genie: updates window: {why}");
-                        }
-                    }
-                }
+                // The launcher first, then the client and the browser (nothing stops), then the host (its drain): Tynn #1234.
+                let rest = crate::control::rest_ready(&ctx.roots);
+                crate::control::update(&ctx, &rest, true);
             }
+            // "See updates" on "Back on the version that worked" (Tynn #1232): the list, now and at every opening after.
+            "seeUpdates" => ctx.updates.dismiss_back(),
             "openGenie" => {
+                ctx.updates.dismiss_back();
                 if let Err(why) = crate::control::open_window(&ctx) {
                     ui_say!("genie: updates window: Open Genie: {why}");
                 }
@@ -678,7 +701,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
     let mut context = WebContext::new(Some(data_dir));
     let mut open: std::collections::HashMap<tao::window::WindowId, (tao::window::Window, wry::WebView, std::sync::mpsc::Sender<bool>, String)> = Default::default();
     // L6: the Updates window, one at most, and the launcher it shows.
-    let mut updates: Option<(tao::window::Window, wry::WebView, std::sync::Arc<crate::control::Context>)> = None;
+    let mut updates: Option<UpdatesWindow> = None;
     // #1514/#1515: the tray panel and the launch pad, one of each at most.
     let mut panel: Option<OpenSurface> = None;
     let mut pad: Option<OpenSurface> = None;
@@ -888,6 +911,11 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                     Err(why) => ui_say!("genie: {why}"),
                 }
             }
+            Event::UserEvent(Resident::ClickUpdates(id)) => {
+                if let Some((_, webview, _)) = &updates {
+                    let _ = webview.evaluate_script(&format!("(function (e) {{ if (e && !e.disabled) e.click(); }})(document.getElementById({}))", json!(id)));
+                }
+            }
             Event::UserEvent(Resident::UpdatesView(v)) => {
                 if let Some((_, webview, _)) = &updates {
                     let _ = webview.evaluate_script(&format!("window.render && window.render({})", v.to_string().replace('<', "\\u003c")));
@@ -907,10 +935,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                             window.set_minimized(true);
                         }
                     }
-                    Some("close") | Some("later") => {
-                        UPDATES_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
-                        updates = None;
-                    }
+                    Some("close") | Some("later") => updates_closed(&mut updates),
                     Some(_) => {
                         if let Some((_, _, ctx)) = &updates {
                             updates_act(std::sync::Arc::clone(ctx), msg, proxy.clone());
@@ -920,8 +945,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                 }
             }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if updates.as_ref().map_or(false, |(w, _, _)| w.id() == window_id) => {
-                UPDATES_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
-                updates = None;
+                updates_closed(&mut updates);
             }
             Event::UserEvent(Resident::CancelAsks) => {
                 for (_, (window, webview, reply, title)) in open.drain() {
