@@ -213,7 +213,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         await options.ready?.();
         const result = await ask({ agent, path: workspace.path, text }, options.tynn() ?? null, true, revokeUnused);
         if (result.status === 'unlinked') return { ok: false, reason: 'This workspace is not linked to Tynn.' };
-        if (result.status === 'failed') { if (result.key) keep(agent.id, result.key); return { ok: false, reason: result.reason }; }
+        if (result.status === 'failed') { if (result.key) keep(agent.id, result.key); return { ok: false, reason: result.reason, ...(result.key ? { state: result.key } : {}) }; }
         const made = result.status === 'minted';
         if (made || without.has(agent.id)) restart.add(agent.id);
         without.delete(agent.id); prepared.delete(agent.id); unverified.delete(agent.id); keep(agent.id, null);

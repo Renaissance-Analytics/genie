@@ -46,4 +46,5 @@ export function tynnKeyNote(state: TynnKeyState): string {
 export const renewedWords = (made: boolean): string =>
     `${made ? 'New key made.' : 'This agent’s Tynn key works.'} This agent has its Tynn tools from its next session.`;
 
-export type RenewTynnKeyAnswer = { readonly ok: true; readonly made: boolean } | { readonly ok: false; readonly reason: string };
+/** `state`: what was the matter when it was answered, so the page shows the reason beside that and nothing later. */
+export type RenewTynnKeyAnswer = { readonly ok: true; readonly made: boolean } | { readonly ok: false; readonly reason: string; readonly state?: TynnKeyState };

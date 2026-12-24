@@ -10,12 +10,13 @@ import { Acts } from '../only-look.js';
  */
 export function TynnKeyStrip({ state, onRenew, className = 'px-5 py-2', touch = '' }: { readonly state: TynnKeyState | undefined; readonly onRenew?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined; readonly className?: string; readonly touch?: string }) {
     const [busy, setBusy] = useState(false);
-    const [refused, setRefused] = useState<string | null>(null);
+    /** Why the last press did not do it, and what was the matter then: as it was pressed, and as it was answered. */
+    const [refused, setRefused] = useState<{ readonly why: string; readonly about: readonly (TynnKeyState | undefined)[] } | null>(null);
     const [done, setDone] = useState<string | null>(null);
     const here = useRef(true);
     useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
     // Said anew by the host: what was done before is no longer the news.
-    useEffect(() => { if (state === undefined) setRefused(null); else setDone(null); }, [state]);
+    useEffect(() => { if (state !== undefined) setDone(null); setRefused((was) => (state !== undefined && was?.about.includes(state) ? was : null)); }, [state]);
     const press = () => {
         if (busy || !onRenew || state === undefined) return;
         setBusy(true);
@@ -23,7 +24,7 @@ export function TynnKeyStrip({ state, onRenew, className = 'px-5 py-2', touch = 
         void onRenew(revokesUnused(state)).catch((e: unknown): RenewTynnKeyAnswer => ({ ok: false, reason: e instanceof Error ? e.message : String(e) })).then((answer) => {
             if (!here.current) return;
             setBusy(false);
-            if (answer.ok) setDone(renewedWords(answer.made)); else setRefused(answer.reason);
+            if (answer.ok) setDone(renewedWords(answer.made)); else setRefused({ why: answer.reason, about: [state, answer.state] });
         });
     };
     if (done !== null) return <p role="status" data-tynn-key="renewed" className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] text-xs text-[var(--fg-2)] ${className}`}><Icon name="circle-check" size="xs" className="shrink-0 text-[var(--success)]" />{done}</p>;
@@ -32,7 +33,7 @@ export function TynnKeyStrip({ state, onRenew, className = 'px-5 py-2', touch = 
         <div data-tynn-key={state} className={`flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--border-1)] text-xs text-[var(--fg-1)] ${className}`}>
             <p className="flex min-w-0 flex-1 basis-64 items-start gap-2"><Icon name="key-round" size="xs" className="mt-0.5 shrink-0 text-[var(--warning)]" /><span>{tynnKeyWords(state)}</span></p>
             {renewable(state) && onRenew ? <Acts><Button type="button" size="xs" color="blue" data-action="renew-tynn-key" loading={busy} disabled={busy} className={`shrink-0 whitespace-nowrap ${touch}`} onClick={press}>{busy ? RENEW_BUSY : renewLabel(state)}</Button></Acts> : null}
-            {refused !== null ? <p role="alert" className="w-full text-[var(--danger)]">{refused}</p> : null}
+            {refused !== null ? <p role="alert" className="w-full text-[var(--danger)]">{refused.why}</p> : null}
         </div>
     );
 }

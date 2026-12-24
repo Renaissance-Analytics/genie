@@ -180,7 +180,7 @@ export interface AgentOpsProps {
     readonly accessScope: 'none' | 'self' | 'specific' | 'all';
     readonly onSetMode: (mode: 'automated' | 'manual') => void;
     /** "Make a new key" (Tynn #1289). Absent = an older host. */
-    readonly onRenewTynnKey?: (() => Promise<RenewTynnKeyAnswer>) | undefined;
+    readonly onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
     /** Its app wake cap (Tynn #1053): turns an hour an app's mail may give it, or no limit. Absent setter = no row. */
     readonly appWakeCap?: number | 'unlimited';
     readonly onSetAppWakeCap?: (cap: number | 'unlimited') => void;

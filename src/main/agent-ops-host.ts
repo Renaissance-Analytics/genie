@@ -599,7 +599,7 @@ export async function renewTynnKey(ports: AgentOpsPorts, agentId: string, revoke
     if (!ports.renewTynnKey) return { ok: false, reason: 'This Genie makes no Tynn keys for its agents.' };
     const answer = await ports.renewTynnKey(record, revokeUnused);
     // The asker may be on another machine: only this crosses, never the key.
-    return answer.ok ? { ok: true, made: answer.made } : { ok: false, reason: answer.reason };
+    return answer.ok ? { ok: true, made: answer.made } : { ok: false, reason: answer.reason, ...(answer.state ? { state: answer.state } : {}) };
 }
 
 export async function setAccessScope(ports: AgentOpsPorts, agentId: string, scope: AgentRecord['accessScope']): Promise<{ ok: true; record: AgentRecord } | Refusal> {

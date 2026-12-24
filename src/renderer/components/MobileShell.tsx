@@ -375,7 +375,7 @@ export interface MobileAgentProps {
     /** Claude Code did not start (Tynn #1220): the one button of its card. */
     onFixStart?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** Its Tynn key on that machine no longer works (Tynn #1289): the one button of its line. */
-    onRenewTynnKey?: (() => Promise<RenewTynnKeyAnswer>) | undefined;
+    onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
     /** The machine Genie runs on, by name: where a signed-out Claude Code is signed in again (Tynn #1220). */
     hostName?: string | undefined;
     /** This phone only reads: the reason is shown, with nothing to press. */
