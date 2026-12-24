@@ -17,7 +17,7 @@ afterEach(() => { act(() => root.unmount()); place.remove(); });
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const button = () => place.querySelector<HTMLButtonElement>('[data-action="renew-tynn-key"]');
 const text = () => place.textContent ?? '';
-async function draw(state: string | undefined, onRenew?: () => Promise<Answer>, look: string | null = null) {
+async function draw(state: string | undefined, onRenew?: (revokeUnused: boolean) => Promise<Answer>, look: string | null = null) {
     const TynnKeyStrip = await strip();
     act(() => root.render(<OnlyLookProvider reason={look}><TynnKeyStrip state={state} onRenew={onRenew} /></OnlyLookProvider>));
 }
@@ -37,6 +37,35 @@ describe('the line', () => {
         await draw('unconfirmed', async () => ({ ok: true, made: true }));
         expect(text()).toContain('got no answer');
         expect(button()).not.toBeNull();
+    });
+
+    it.each([
+        ['unused-key', 'Revoke the unused key and make a new one', /unused key .*another computer/],
+        ['unused-keys', 'Revoke the unused keys and make a new one', /unused keys .*another computer/],
+    ])('%s: says what is not known, and its one button says all it does', async (state, label, said) => {
+        const asked: boolean[] = [];
+        await draw(state, async (revokeUnused) => { asked.push(revokeUnused); return { ok: true, made: true }; });
+        expect(text()).toMatch(said);
+        expect(place.querySelectorAll('button')).toHaveLength(1);
+        expect(button()!.textContent).toBe(label);
+        await press();
+        expect(asked).toEqual([true]);
+        expect(text()).toContain('New key made.');
+    });
+
+    it.each(['revoked', 'unconfirmed'])('%s: its button never asks for a revoke', async (state) => {
+        const asked: boolean[] = [];
+        await draw(state, async (revokeUnused) => { asked.push(revokeUnused); return { ok: true, made: true }; });
+        await press();
+        expect(asked).toEqual([false]);
+    });
+
+    it('a press that turned up an unused key: the button is then the one that says it revokes, with why nothing was done', async () => {
+        await draw('unconfirmed', async () => ({ ok: false, reason: 'Nothing was revoked and no key was made.' }));
+        await press();
+        await draw('unused-key', async () => ({ ok: true, made: true }));
+        expect(button()!.textContent).toBe('Revoke the unused key and make a new one');
+        expect(place.querySelector('[role="alert"]')!.textContent).toBe('Nothing was revoked and no key was made.');
     });
 
     it.each(['suspended', 'archived'])('%s: says which, and offers no key', async (state) => {
@@ -59,11 +88,13 @@ describe('the line', () => {
 
 it('whose button it is: this machine’s own window, its owner, and a guest with Control of the workstation; who may only look has none', async () => {
     const asked: string[] = [];
-    const renew = async (id: string) => { asked.push(id); return { ok: true as const, made: true }; };
+    const revokes: boolean[] = [];
+    const renew = async (id: string, revokeUnused: boolean) => { asked.push(id); revokes.push(revokeUnused); return { ok: true as const, made: true }; };
     const whole = { connected: true, isOwner: false, workspaceId: null };
     const may = [undefined, null, { ...whole, connected: false }, { ...whole, isOwner: true }, whole];
-    for (const state of may) await renewKeyDoor(state, renew, 'atlas')!();
+    for (const state of may) await renewKeyDoor(state, renew, 'atlas')!(state === whole);
     expect(asked).toEqual(may.map(() => 'atlas'));
+    expect(revokes, 'what the button does goes with it').toEqual(may.map((state) => state === whole));
     for (const state of [{ ...whole, readonly: true }, { ...whole, viewOnly: true }, { ...whole, isOwner: true, viewOnly: true }, { ...whole, workspaceId: 'tynn' }]) {
         expect(renewKeyDoor(state, renew, 'atlas'), JSON.stringify(state)).toBeUndefined();
     }
