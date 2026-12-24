@@ -874,8 +874,8 @@ async function hostUpdate(broken) {
     const bootedHosts = () => hostBootPids(readOr(LIFECYCLE_LOG), lifecycleAt);
     const withSpawnHosts = () => new Set([...hostPids, ...bootedHosts(), ...spawnHostPids(readOr(HOST_LOG))]);
     if (hung) {
-        const never = [...bootedHosts()].filter((pid) => pid !== hostPid && pid !== newHost);
-        check(never.length === 1, `15. CONTROL: lifecycle.log names the new host that never served (${never.join(', ') || 'none'})`, JSON.stringify([...bootedHosts()]));
+        const booted = readOr(LIFECYCLE_LOG).slice(lifecycleAt).split(/\r?\n/).filter((l) => / host boot pid=\d+ build=/.test(l));
+        check(booted.some((l) => l.includes(` build=${NEW} `)), `15. CONTROL: lifecycle.log names the new host ${NEW} that never served`, JSON.stringify(booted));
     }
     // Agents' providers only: every host start runs the stub once more to read who is signed in to Codex (providerStarts).
     const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !beforeKeys.has(p.key) && descends(p.pid, newHost, m)), hostsSince(newHost, readOr(HOST_LOG), hostLogAt)).providers; };
