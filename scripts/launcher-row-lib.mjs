@@ -292,6 +292,7 @@ export function providerUnderHost(read, pid, host) {
 const CODEX_APP_SERVER = / app-server --listen stdio:\/\/$/;
 /** The spawn hosts genie-host names in its own log as they come up. */
 export function spawnHostPids(log) { return new Set([...String(log).matchAll(/spawn host ready pid=(\d+) /g)].map((m) => Number(m[1]))); }
+export function hostBootPids() { return new Set(); }
 /** The hosts of `host` itself: it, and the spawn hosts its log names from `at` on (where the log ended before it started; the whole log when it was begun anew). */
 export function hostsSince(host, log, at) { return new Set([host, ...spawnHostPids(log.length >= at ? log.slice(at) : log)]); }
 /**
