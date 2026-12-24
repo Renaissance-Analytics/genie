@@ -17,6 +17,9 @@
  *   C8 Settings lists all three, Earlier signed out with Sign in (10); Studio's menu (11); Sign out and remove takes Studio away: the
  *      links first, so every conversation is still in the main home (12). Codex was never asked to sign Main out, and nothing else in
  *      its home changed.
+ *   C9 the settings that follow (Tynn #1187): the notice after the switch says only which stop is missing (04a); Studio's folder has the
+ *      instructions, skill, rules, plugin and model of Main's and no key, hook, notify command or MCP server of it; Settings names the
+ *      plugin's MCP server, off (13), and turns it on (14); Choose (15); Separate takes everything away again (16)
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
@@ -27,7 +30,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const WIN = process.platform === 'win32', OUT = resolve('ci-out/codex-accounts-1190'), PORT = 9511, INSPECT = 9512, sessions = [], checks = [];
 /** When this row began: nothing older is ever taken for one of its own processes (end-own-tree.mjs). */
@@ -98,8 +101,16 @@ try {
     root = mkdtempSync(join(tmpdir(), 'genie-codex-1190-'));
     const workspace = join(root, 'workspace'), genie = join(root, '.genie'), runtime = join(genie, 'runtime'), mainHome = join(root, '.codex');
     for (const dir of [workspace, OUT, mainHome, join(root, 'AppData', 'Roaming'), join(root, 'AppData', 'Local')]) mkdirSync(dir, { recursive: true });
-    writeFileSync(join(mainHome, 'config.toml'), 'model = "gpt-6.1-sol"\n');
-    writeFileSync(join(mainHome, 'AGENTS.md'), 'Fixture instructions.\n');
+    // Main's settings (Tynn #1187), with a planted key wherever Codex takes one.
+    const PLANTED = 'fixtureplanted1187', NOTES = join('plugins', 'cache', 'fixture', 'notes', '1.0.0');
+    const seed = (name, text) => { mkdirSync(dirname(join(mainHome, name)), { recursive: true }); writeFileSync(join(mainHome, name), text); };
+    seed('config.toml', `model = "gpt-6.1-sol"\napproval_policy = "never"\nnotify = ["say", "${PLANTED}"]\n\n[mcp_servers.tickets]\ncommand = "node"\nenv = { TICKETS_TOKEN = "${PLANTED}" }\n\n[plugins."notes@fixture"]\nenabled = true\n`);
+    seed('AGENTS.md', 'Fixture instructions.\n');
+    seed('hooks.json', JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `echo ${PLANTED}` }] }] } }));
+    seed(join('skills', 'review', 'SKILL.md'), '---\nname: review\ndescription: Fixture.\n---\nFixture.\n');
+    seed(join('rules', 'default.rules'), `prefix_rule(pattern=["npm", "test"], decision="allow")\nprefix_rule(pattern=["deploy", "--token=${PLANTED}"], decision="forbidden")\n`);
+    seed(join(NOTES, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'notes', version: '1.0.0', description: 'Fixture.' }));
+    seed(join(NOTES, '.mcp.json'), JSON.stringify({ mcpServers: { notebook: { command: 'node', args: ['--version'] } } }));
     /** Every file of the main home and what is in it, but for the conversations. */
     const mainNow = () => { const seen = []; const walk = (dir, at) => { for (const e of readdirSync(dir, { withFileTypes: true })) { const path = join(dir, e.name), name = `${at}${e.name}`; if (['sessions', 'archived_sessions'].includes(name)) continue; if (e.isDirectory()) walk(path, `${name}/`); else seen.push(`${name} ${createHash('sha256').update(readFileSync(path)).digest('hex')}`); } }; walk(mainHome, ''); return JSON.stringify(seen.sort()); };
     const mainBefore = mainNow();
@@ -211,6 +222,17 @@ try {
     check('C3a', studioCard !== null && activeNow() === studio.id, 'Studio is the active account, signed in, with its own usage', studioCard ?? await card(studio.id));
     const mainOther = await cardWhen('Main beside it', MAIN, (c) => c.pane === 'others' && c.can.includes('account-switch'));
     check('C3b', mainOther !== null, 'Main is still signed in: it has Switch', mainOther ?? await card(MAIN));
+    // C9: what stayed with Main, said once, and what is in Studio's folder.
+    const inStudio = (name) => { try { return readFileSync(join(studio.configDir, name), 'utf8'); } catch { return null; } };
+    const holdsPlanted = (dir) => readdirSync(dir, { withFileTypes: true }).some((e) => (e.isDirectory() ? holdsPlanted(join(dir, e.name)) : e.isFile() && readFileSync(join(dir, e.name)).includes(PLANTED)));
+    const notice = await maybe('the notice', () => text(`${POP} [data-settings-left="codex"]`), 15_000);
+    check('C9a', /^1 deny rule that may hold a key stayed with Main: nothing on Studio stops what it denies\. The approval setting/.test(notice ?? '') && !/hook|notify|MCP server/.test(notice ?? ''), 'after the switch: that a rule which stops something is not there, and nothing else (Tynn #1243)', notice);
+    await page.shot('04a-notice-after-switch');
+    check('C9b', await press(`${POP} [data-action="settings-left-dismiss"]`) && await maybe('the notice away', async () => !(await has(`${POP} [data-settings-left]`)), 15_000), 'Dismiss puts it away');
+    const settled = inStudio('config.toml') ?? '';
+    check('C9c', inStudio('AGENTS.md') === 'Fixture instructions.\n' && lstatSync(join(studio.configDir, 'skills', 'review')).isSymbolicLink() && inStudio(join('rules', 'genie.rules')) === 'prefix_rule(pattern=["npm","test"], decision="allow")\n' && inStudio(join(NOTES, '.mcp.json')) !== null
+        && settled.includes('model = "gpt-6.1-sol"') && /\[features\]\nhooks = false/.test(settled) && /mcp_servers\.notebook\]\nenabled = false/.test(settled) && !/tickets|notify|approval_policy/.test(settled), 'Studio\'s folder has Main\'s instructions, skill, rule, plugin and model; hooks off, the plugin\'s MCP server off', settled);
+    check('C9d', !holdsPlanted(studio.configDir) && holdsPlanted(mainHome), 'the key planted in Main\'s settings is in no file of Studio\'s (and is in Main\'s)');
     await page.shot('04-studio-active');
     await closePopover();
 
@@ -272,6 +294,21 @@ try {
     const middle = () => page.call((s) => { document.querySelector(s)?.scrollIntoView({ block: 'center' }); return true; }, setting(EARLIER));
     await middle(); await sleep(400);
     await page.shot('10-settings');
+    // C9 in Settings, one state at a time.
+    const FOLLOW = '[data-account-settings-follow="codex"]', SERVER = `${FOLLOW} [data-follow-server="notes@fixture/notebook"]`;
+    const toFollow = async () => { await page.call((s) => { document.querySelector(s)?.scrollIntoView({ block: 'center' }); return true; }, FOLLOW); await sleep(500); };
+    const mode = async (label, value) => await page.call((s, l) => { const b = [...document.querySelectorAll(`${s} button, ${s} [role="radio"]`)].find((e) => e.textContent.trim() === l); b?.click(); return Boolean(b); }, FOLLOW, label) && Boolean(await maybe(label, () => has(`${FOLLOW}[data-mode="${value}"]`), 15_000));
+    await toFollow();
+    const same = await text(FOLLOW);
+    check('C9e', await has(`${FOLLOW}[data-mode="same"]`) && /Your hooks, the notify command, environment variables and your own MCP servers stay with Main\./.test(same ?? '') && await has(`${FOLLOW} [data-follow-missing]`) && await has(`${SERVER}[data-on="false"]`), 'Settings: Same on every account; what stays with Main; the plugin\'s MCP server by name, off', same);
+    await page.shot('13-settings-same');
+    check('C9f', await press(`${SERVER} button, ${SERVER} [role="switch"], ${SERVER} input`) && await maybe('it is on', () => has(`${SERVER}[data-on="true"]`), 15_000) && /mcp_servers\.notebook\]\nenabled = true/.test(inStudio('config.toml') ?? ''), 'its switch turns it on in Studio\'s folder', inStudio('config.toml'));
+    await toFollow(); await page.shot('14-plugin-server-on');
+    check('C9g', await mode('Choose', 'choose') && (await page.call((s) => document.querySelectorAll(s).length, `${FOLLOW} [data-follow-part]`)) === 5, 'Choose lists the five parts');
+    await toFollow(); await page.shot('15-settings-choose');
+    check('C9h', await mode('Separate', 'separate') && inStudio('AGENTS.md') === null && inStudio(join('rules', 'genie.rules')) === null && !existsSync(join(studio.configDir, NOTES)) && !/hooks|plugins|gpt-6/.test(inStudio('config.toml') ?? 'hooks'), 'Separate takes away what Genie put there', inStudio('config.toml'));
+    await toFollow(); await page.shot('16-settings-separate');
+    await middle();
     const items = async (id) => { await press(`${setting(id)} [data-row-menu]`); await maybe('the menu', () => has('[data-row-item]'), 5_000); return page.call(() => [...document.querySelectorAll('[data-row-item]')].map((e) => e.textContent.trim())); };
     const mainItems = await items(MAIN);
     check('C8d', !mainItems.includes('Sign out and remove') && !mainItems.some((i) => /Sign in/.test(i)), 'Main\'s menu cannot sign it out or in: that stays Codex\'s own', mainItems);

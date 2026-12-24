@@ -1798,6 +1798,8 @@ async function main(): Promise<void> {
     const announceSwitch = (provider: string, accountId: string): void => {
         const account = accounts.get(accountId);
         if (!account) return;
+        // Its folder has the person's settings with the switch (Tynn #1187): what the Accounts panel says of it is so by then.
+        settingsFollow.prepare(account);
         const reading = headroomFeedNow?.accounts().find((r) => r.provider === provider && r.accountId === accountId);
         host.accountSwitched(provider, { account, headroom: reading?.room ?? null });
         // Its own reading, at once when it has none of its own in 15 min (Tynn #1084).
@@ -1914,6 +1916,7 @@ async function main(): Promise<void> {
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
             else if (action.kind === 'sign-out') return await signInsOf(action.id).signOut(action.id);
             else if (action.kind === 'follow') { await settingsFollow.choose(action.provider, action.mode, action.parts); accountsChangedNow?.(); }
+            else if (action.kind === 'plugin-server') { await settingsFollow.pluginServer(action.provider, action.id, action.on); accountsChangedNow?.(); }
             else if (action.kind === 'dismiss-left') { await settingsFollow.dismiss(action.provider, action.key); accountsChangedNow?.(); }
             else if (action.kind === 'set-active') {
                 // SWITCH = CHOOSE (Tynn #1011): the account becomes the active one; every agent moves to it within moments (Tynn #1248),

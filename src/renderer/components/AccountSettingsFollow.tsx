@@ -1,4 +1,4 @@
-import { Button, Callout, Checkbox, Icon, MultiSwitch } from '@particle-academy/react-fancy';
+import { Button, Callout, Checkbox, Icon, MultiSwitch, Switch } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { followProvider, isFollowMode, type AccountSettingsFollowView, type FollowMode, type FollowPartId } from '../../core/account-settings-follow.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
@@ -56,6 +56,19 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
                         );
                     })}
                 </ul>
+            ) : null}
+            {view.servers && view.servers.length > 0 ? (
+                <div data-follow-servers="" className="flex flex-col gap-1">
+                    <span className="font-medium text-[var(--fg-2)]">MCP servers from your plugins, on your other accounts</span>
+                    <ul className="flex flex-col divide-y divide-[var(--border-1)]">
+                        {view.servers.map((s) => (
+                            <li key={s.id} data-follow-server={s.id} data-on={s.on ? 'true' : 'false'} className="flex items-center gap-3 py-2">
+                                <span className="min-w-0 flex-1 truncate"><span className="font-medium">{s.server}</span> <span className="text-[var(--fg-3)]">from {s.plugin.split('@')[0]}</span></span>
+                                <Switch size="sm" checked={s.on} aria-label={`${s.server} from ${s.plugin.split('@')[0]}`} onCheckedChange={(on) => act({ kind: 'plugin-server', provider, id: s.id, on })} />
+                            </li>
+                        ))}
+                    </ul>
+                </div>
             ) : null}
             {view.mode === 'choose' ? (
                 <div data-follow-never="" className="flex items-start gap-2 text-[var(--fg-3)]">

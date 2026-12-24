@@ -39,6 +39,8 @@ export type AccountsAction =
     | { readonly kind: 'move-now'; readonly provider: string; readonly agentId?: string; readonly fresh?: true }
     /** Tynn #1182: which of the person's settings follow a switch, for every account of the provider; `parts` with `choose`. */
     | { readonly kind: 'follow'; readonly provider: string; readonly mode: FollowMode; readonly parts?: readonly FollowPartId[] }
+    /** Tynn #1187: an MCP server that comes with a plugin, on or off on the provider's other accounts (`pluginServerId`). */
+    | { readonly kind: 'plugin-server'; readonly provider: string; readonly id: string; readonly on: boolean }
     /** Tynn #1182: the notice about what stayed behind, put away until something else stays. */
     | { readonly kind: 'dismiss-left'; readonly provider: string; readonly key: string };
 
@@ -79,6 +81,10 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         const mode = v['mode'];
         if (!isFollowMode(mode)) return null;
         return mode === 'choose' ? { kind: 'follow', provider, mode, parts: knownParts(provider, v['parts']) } : { kind: 'follow', provider, mode };
+    }
+    if (v['kind'] === 'plugin-server') {
+        const { provider, id, on } = v;
+        return typeof provider === 'string' && followProvider(provider) !== null && typeof id === 'string' && id.includes('/') && id.length <= 400 && typeof on === 'boolean' ? { kind: 'plugin-server', provider, id, on } : null;
     }
     // Tynn #1084: only these fields are kept.
     if (v['kind'] === 'read-usage' || v['kind'] === 'move-now') {
