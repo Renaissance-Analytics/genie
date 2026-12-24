@@ -1,4 +1,4 @@
-import { memo, useInsertionEffect, useRef, type ComponentType, type FunctionComponent } from 'react';
+import { memo, useInsertionEffect, useRef, type ComponentType, type FunctionComponent, type ReactElement } from 'react';
 import { share } from '../core/share.js';
 
 /**
@@ -18,7 +18,8 @@ import { share } from '../core/share.js';
  *    identity, so `memo`'s shallow compare sees what actually changed — and so do the view's own effects and memos.
  *
  * A function prop is therefore never a way to make the view draw: a render prop whose OUTPUT depends on data would go
- * stale (Tynn #1230: the Agent view took one, and its bar went missing). Hand such a view the data instead.
+ * stale (Tynn #1230: the Agent view took one, and its bar went missing). Hand such a view the data instead:
+ * `stableView` does not take a view with one, and the typecheck names the prop (`DrawnByAFunction`).
  */
 type Fn = (...args: unknown[]) => unknown;
 
@@ -86,8 +87,20 @@ export function useShared<T>(value: T): T {
     return shared;
 }
 
+/** `true` for a function that may answer with something drawn: a React element fits what it returns. */
+type Draws<F> = F extends (...args: never[]) => infer Out ? ([ReactElement] extends [Out] ? true : never) : never;
+/** The members of an object prop that draw; a function, a list and an element handed over as it is have none. */
+type DrawingMembers<V> = V extends ((...args: never[]) => unknown) | readonly unknown[] | ReactElement ? never
+    : V extends object ? { [M in keyof V]-?: [Draws<NonNullable<V[M]>>] extends [never] ? never : M }[keyof V] : never;
+/**
+ * The props of `P` that are functions answering with what is drawn, themselves or one of their members: the ones handed on as
+ * stable proxies above, whose drawing would be an old one. It goes by the declared type, so it cannot see a function that
+ * answers with plain data the view reads while it draws.
+ */
+export type DrawnByAFunction<P> = { [K in keyof P]-?: [Draws<NonNullable<P[K]>>, DrawingMembers<NonNullable<P[K]>>] extends [never, never] ? never : K }[keyof P];
+
 /** `Inner`, drawn only when a prop it shows changed (see above). */
-export function stableView<P extends object>(Inner: ComponentType<P>, name: string): FunctionComponent<P> {
+export function stableView<P extends object>(Inner: ComponentType<P>, name: [DrawnByAFunction<P>] extends [never] ? string : { readonly handItTheDataInsteadOf: DrawnByAFunction<P> }): FunctionComponent<P> {
     const Memo = memo(Inner) as unknown as ComponentType<P>;
     function Stable(props: P) {
         const keep = useRef<StableProps<P> | null>(null);
@@ -97,6 +110,6 @@ export function stableView<P extends object>(Inner: ComponentType<P>, name: stri
         useInsertionEffect(() => { stable.commit(props); });
         return <Memo {...passed} />;
     }
-    Stable.displayName = name;
+    Stable.displayName = String(name);
     return Stable;
 }
