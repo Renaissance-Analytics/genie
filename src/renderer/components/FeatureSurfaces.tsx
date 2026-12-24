@@ -51,6 +51,7 @@ import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js
 import { chooseEngines, switchActiveWarning, type ServiceInstance } from '../../core/services.js';
 import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
+import { useAddress, useSend } from '../typed.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
@@ -836,6 +837,12 @@ export function ProcessLogView({ process: p, log }: { process: NonNullable<Featu
     );
 }
 
+/** The form, open until the host took the process; a no is said in it, with what was filled in still there (Tynn #1287). */
+function AddProcessAsk({ workspaces, onAction, onClose }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction']; onClose: () => void }) {
+    const { busy, refused, send } = useSend();
+    return <AddProcessForm workspaces={workspaces} busy={busy} refused={refused} onCancel={onClose} onSubmit={(a) => { void send(() => onAction(a), onClose); }} />;
+}
+
 /** "Add process": a button that opens the labelled form in a modal. The only hook in the Processes tab, kept out of the panel. */
 export function AddProcessButton({ workspaces, onAction }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction'] }) {
     const [open, setOpen] = useState(false);
@@ -845,7 +852,7 @@ export function AddProcessButton({ workspaces, onAction }: { workspaces: readonl
             <Modal open={open} onClose={() => setOpen(false)} size="md">
                 <Modal.Header>Add process</Modal.Header>
                 <Modal.Body>
-                    <AddProcessForm workspaces={workspaces} onCancel={() => setOpen(false)} onSubmit={(a) => { onAction(a); setOpen(false); }} />
+                    <AddProcessAsk workspaces={workspaces} onAction={onAction} onClose={() => setOpen(false)} />
                 </Modal.Body>
             </Modal>
         </>
@@ -3376,6 +3383,15 @@ function BrowserBox({ url, onBounds }: { url: string | null; onBounds: (b: { x: 
 
 const chromeButton = 'shrink-0 rounded-md p-1.5 text-[var(--fg-2)] hover:bg-[var(--bg-1)] disabled:opacity-40 disabled:hover:bg-transparent';
 
+function BrowserAddress({ url, site, onNavigate }: { url: string; site: boolean; onNavigate: (address: string) => void }) {
+    const address = useAddress(url);
+    return (
+        <form className="ml-1.5 flex-1" onSubmit={(e) => { e.preventDefault(); address.opened(); onNavigate(address.value); }}>
+            <Input name="url" type="url" data-browser-address {...address.props} placeholder="site.gen or localhost:3000" leading={site ? <Icon name="lock" size="xs" /> : <Icon name="globe" size="xs" />} />
+        </form>
+    );
+}
+
 export function BrowserSurface({ data, onAction, onBrowserBounds }: SurfaceProps) {
     const { url, routes, canGoBack, canGoForward, handedOff } = data.browser;
     const nav = url ? classifyNavigation(url, routes) : null;
@@ -3393,14 +3409,8 @@ export function BrowserSurface({ data, onAction, onBrowserBounds }: SurfaceProps
                 <Button size="xs" labelClassName="contents" type="button" data-browser-nav="reload" aria-label="Reload" title="Reload" disabled={url === null} onClick={() => onAction({ kind: 'browser.reload' })} className={chromeButton}>
                     <Icon name="rotate-cw" size="xs" />
                 </Button>
-                {/* Keyed by the url: the field shows the page the view reports (a link, a redirect, back), not a stale entry. */}
-                <form
-                    key={url ?? ''}
-                    className="ml-1.5 flex-1"
-                    onSubmit={(e) => { e.preventDefault(); onAction({ kind: 'browser.navigate', url: (new FormData(e.currentTarget).get('url') as string) ?? '' }); }}
-                >
-                    <Input name="url" type="url" data-browser-address defaultValue={url ?? ''} placeholder="site.gen or localhost:3000" leading={nav?.kind === 'site' ? <Icon name="lock" size="xs" /> : <Icon name="globe" size="xs" />} />
-                </form>
+                {/* It shows the page the view reports (a link, a redirect, back), and keeps what is being typed. */}
+                <BrowserAddress url={url ?? ''} site={nav?.kind === 'site'} onNavigate={(address) => onAction({ kind: 'browser.navigate', url: address })} />
                 {nav?.kind === 'site' ? <Badge variant="soft" size="sm" color="emerald">{nav.host}</Badge> : null}
                 {nav?.kind === 'no-site' ? <Badge variant="soft" size="sm" color="amber">no site at {nav.host}</Badge> : null}
                 {nav?.kind === 'refused' ? <Badge variant="soft" size="sm" color="red">{nav.reason}</Badge> : null}

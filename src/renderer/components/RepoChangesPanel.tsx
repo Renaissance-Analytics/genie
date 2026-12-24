@@ -39,7 +39,8 @@ export interface RepoChangesActions {
     readonly push?: () => void;
     readonly pull?: () => void;
     readonly refresh?: () => void;
-    readonly branch?: (name: string) => void;
+    /** Whether git made it: its name stays in the field when it did not. */
+    readonly branch?: (name: string) => void | Promise<boolean>;
     readonly tagOpen?: () => void;
     readonly tag?: (tag: string, versionId: string | null) => void;
     readonly tagCancel?: () => void;
@@ -63,6 +64,7 @@ export interface RepoChangesViewProps {
 /** The panel as drawn — pure, so it is rendered in a test. */
 export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, error, notice, draft, tagging, on }: RepoChangesViewProps) {
     const [newBranch, setNewBranch] = useState('');
+    const makeBranch = (): void => { const name = newBranch.trim(); void Promise.resolve(on.branch?.(name)).then((made) => { if (made !== false) setNewBranch((now) => (now.trim() === name ? '' : now)); }); };
     const wt = status ? workingTreeStatusFrom(status) : null;
     return (
         <section data-repo-panel={repoRel} className="flex h-full min-h-0 flex-col text-[13px]">
@@ -82,8 +84,8 @@ export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, 
             </header>
             {tagging !== undefined ? <TagReleaseForm options={tagging} busy={busy} onTag={(tag, versionId) => on.tag?.(tag, versionId)} onCancel={() => on.tagCancel?.()} /> : null}
             <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-3 py-1.5">
-                <Input size="sm" aria-label="New branch name" placeholder="New branch name…" value={newBranch} onValueChange={setNewBranch} onKeyDown={(e) => { if (e.key === 'Enter' && newBranch.trim()) { on.branch?.(newBranch.trim()); setNewBranch(''); } }} />
-                <Button size="sm" variant="ghost" data-action="repo-branch" disabled={busy || !newBranch.trim()} onClick={() => { on.branch?.(newBranch.trim()); setNewBranch(''); }}>Create branch</Button>
+                <Input size="sm" aria-label="New branch name" placeholder="New branch name…" value={newBranch} onValueChange={setNewBranch} onKeyDown={(e) => { if (e.key === 'Enter' && newBranch.trim()) { makeBranch(); } }} />
+                <Button size="sm" variant="ghost" data-action="repo-branch" disabled={busy || !newBranch.trim()} onClick={() => { makeBranch(); }}>Create branch</Button>
             </div>
             {error ? <p role="alert" data-repo-error="" className="m-2 rounded-md border border-[var(--danger)] p-2 font-mono text-xs">{error}</p> : null}
             {/* What an action did is a Flash, never a line that pushes the panel (the owner, 2026-11-16). */}
@@ -225,12 +227,12 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
                     const message = draft.message.trim();
                     if (!message) { setError('A commit message is required.'); return; }
                     const full = draft.description?.trim() ? `${message}\n\n${draft.description.trim()}` : message;
-                    void run('Committed', () => repo.call('commit', workspaceId, repoRel, full)).then(() => setDraft({ message: '' }));
+                    void run('Committed', () => repo.call('commit', workspaceId, repoRel, full)).then((done) => { if (done) setDraft((now) => (now === draft ? { message: '' } : now)); });
                 },
                 push: () => void run('Pushed', () => repo.call('push', workspaceId, repoRel)),
                 pull: () => void run('Pulled', () => repo.call('pull', workspaceId, repoRel)),
                 refresh: () => void refresh(),
-                branch: (name) => void run(`Switched to ${name}`, () => repo.call('branch', workspaceId, repoRel, name)),
+                branch: (name) => run(`Switched to ${name}`, () => repo.call('branch', workspaceId, repoRel, name)),
                 tagOpen: () => {
                     setTagging(null); setError(null);
                     void repo.call('tagOptions', workspaceId, repoRel).then((r) => {

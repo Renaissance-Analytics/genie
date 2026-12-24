@@ -13,6 +13,7 @@ import type { TynnTabHost } from '../../core/tynn-pages.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { IssueWatchPanelView } from '../../core/issue-watch.js';
+import { FormRefused, useSend } from '../typed.js';
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
@@ -109,7 +110,7 @@ export interface WorkspaceOpsProps {
         readonly list: readonly RepoEntry[] | null;
         /** "Remove stale lock" on a red repo chip (the board's fix). */
         readonly onRemoveLock?: ((slug: string) => void) | undefined;
-        readonly onAdd: (input: { name: string; path: string }) => void;
+        readonly onAdd: (input: { name: string; path: string }) => unknown;
         readonly onRemove: (slug: string) => void;
         readonly onOpen: (path: string) => void;
     } | undefined;
@@ -147,7 +148,7 @@ export interface WorkspaceOpsProps {
         readonly values: Readonly<Record<string, boolean | string>> | null;
         /** Keys this workspace overrides (the workstation value differs). */
         readonly overridden: readonly string[];
-        readonly onSet: (key: string, value: boolean | string) => void;
+        readonly onSet: (key: string, value: boolean | string) => unknown;
         readonly onReset: (key: string) => void;
     } | undefined;
     /**
@@ -286,13 +287,17 @@ export interface WorkspaceProps {
 
 /** A repo to add to the project: its name and its folder. */
 export function AddRepoForm({ root, onAdd }: { root: string; onAdd: (input: { name: string; path: string }) => unknown }) {
+    const { busy, refused, send } = useSend();
     return (
-        <form data-form="add-repo" className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); const d = new FormData(e.currentTarget); onAdd({ name: String(d.get('name') ?? ''), path: String(d.get('path') ?? '') }); e.currentTarget.reset(); }}>
+        <>
+        <form data-form="add-repo" className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget, d = new FormData(form); void send(() => onAdd({ name: String(d.get('name') ?? ''), path: String(d.get('path') ?? '') }), () => form.reset()); }}>
             <input name="name" placeholder="Name" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
             <input name="path" placeholder="repos/<folder>" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono" />
             <PathBrowse name="path" root={root} />
-            <Button size="xs" type="submit" className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Add repo</Button>
+            <Button size="xs" type="submit" loading={busy} disabled={busy} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Add repo</Button>
         </form>
+        <FormRefused reason={refused} />
+        </>
     );
 }
 
@@ -313,7 +318,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
     const tabsRaw = ops?.settings?.values?.['workspace_tabs'];
     const designed = parseTabs(typeof tabsRaw === 'string' ? tabsRaw : '{"tabs":[]}');
     const canDesign = !looking && Boolean(ops?.settings && ops.settings.values !== null);
-    const saveTabs = (next: TabsState): void => { ops?.settings?.onSet('workspace_tabs', serializeTabs(next)); };
+    const saveTabs = (next: TabsState): unknown => ops?.settings?.onSet('workspace_tabs', serializeTabs(next));
     // A terminal panel's new terminal, placed in its cell. Two panels starting at once each build on the other's placement
     // (the setting's round trip has not come back yet), never on the same stale tabs.
     // A panel no longer in these tabs closes its page; the layer keeps the rest, on screen or not.

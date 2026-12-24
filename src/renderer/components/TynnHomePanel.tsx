@@ -1,5 +1,6 @@
 import { Button, Chart, Icon, Input, Progress, Select, Switch, Tabs, Textarea } from '@particle-academy/react-fancy';
 import { useEffect, useState, type ReactNode } from 'react';
+import { FormRefused, useSend, useTyped } from '../typed.js';
 import type { LiveState } from '../../core/tynn-board.js';
 import { SLICE_STATE_LABEL } from '../../core/slice-state.js';
 import { HOME_FIELDS, HOME_RANGES, pickedRelease, type ChartData, type HomeDashboard, type HomeDetails, type HomeSection, type HomeView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState } from '../../core/tynn-pages.js';
@@ -19,7 +20,8 @@ import { LiveMark, OpLine } from './TynnBoardPanel.js';
 export interface TynnHomePanelProps {
     readonly state: TynnPageState<HomeView>;
     readonly onQuery: (query: TynnPageQuery) => void;
-    readonly onSave: (input: TynnPageActionInput) => void;
+    /** Tynn's answer, so a form closes only after a yes. */
+    readonly onSave: (input: TynnPageActionInput) => unknown;
     readonly onRetry?: (() => void) | undefined;
     readonly live?: LiveState | undefined;
 }
@@ -243,14 +245,16 @@ export function Editable({ field, title, value, canEdit, busy, onSave }: { field
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(value);
     useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);
+    const { busy: saving, refused, send } = useSend();
     return (
         <Panel title={title} data={{ 'data-home-field': field }}>
             {editing ? (
-                <form onSubmit={(e) => { e.preventDefault(); onSave({ action: 'details.update', body: { [field]: draft } }); setEditing(false); }} className="flex flex-col gap-2">
+                <form onSubmit={(e) => { e.preventDefault(); void send(() => onSave({ action: 'details.update', body: { [field]: draft } }), () => setEditing(false)); }} className="flex flex-col gap-2">
                     <Textarea aria-label={title} rows={6} value={draft} onValueChange={setDraft} />
+                    <FormRefused reason={refused} />
                     <div className="flex justify-end gap-2">
                         <Button type="button" size="xs" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
-                        <Button type="submit" size="xs" icon="check" data-tynn-submit="" disabled={busy}>Save</Button>
+                        <Button type="submit" size="xs" icon="check" data-tynn-submit="" loading={saving} disabled={busy || saving}>Save</Button>
                     </div>
                 </form>
             ) : (
@@ -280,8 +284,7 @@ function rowText(r: unknown): string {
 function Workflow({ d, busy, onSave }: { d: HomeDetails; busy: boolean; onSave: TynnHomePanelProps['onSave'] }) {
     const w = d.workflow;
     const save = (body: Record<string, unknown>) => onSave({ action: 'details.update', body });
-    const [max, setMax] = useState(String(w.maxActiveReleases));
-    useEffect(() => { setMax(String(w.maxActiveReleases)); }, [w.maxActiveReleases]);
+    const { value: max, put: setMax } = useTyped(String(w.maxActiveReleases));
     const off = !d.canEdit || busy;
     const row = (label: string, field: string, control: ReactNode) => <div data-home-workflow={field} className="flex items-center justify-between gap-3 text-[12px] text-[var(--fg-2)]"><span>{label}</span>{control}</div>;
     const patterns = w.patterns.length > 0 ? w.patterns : [{ key: w.versioningPattern, label: w.versioningPattern }];

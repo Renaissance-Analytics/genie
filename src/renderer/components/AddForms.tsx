@@ -5,6 +5,7 @@ import { workspaceLabel } from '../../core/workspace-label.js';
 import type { KnowledgeForm, Problem, ServiceForm, SiteFormDefaults, SiteMode } from '../../core/forms.js';
 import { exactPin, isExactPin, pickPinned, pinWords } from '../../core/php-versions.js';
 import type { FeatureAction } from '../features.js';
+import { FormRefused } from '../typed.js';
 import { PROCESS_SCHEDULE_PRESETS } from '../../core/scheduled-task.js';
 import { CUSTOM_KINDS, DEFAULT_CUSTOM_NAME, parseEnvLines, SERVICE_CATALOG } from '../../core/services.js';
 
@@ -337,10 +338,14 @@ type CreateProcess = Extract<FeatureAction, { kind: 'hosting.createProcess' }>;
  * "Add process" — a process Genie keeps running, or runs on a schedule (Tynn #708). A form of labelled fields, opened from
  * the Processes tab's Add process button in a modal. It reads its values from the DOM on submit, like the other forms here.
  */
-export function AddProcessForm({ workspaces, onSubmit, onCancel }: {
+export function AddProcessForm({ workspaces, onSubmit, onCancel, busy = false, refused = null }: {
     readonly workspaces: readonly { id: string; path: string; name?: string | undefined }[];
     readonly onSubmit: (action: CreateProcess) => void;
     readonly onCancel: () => void;
+    /** The host is asked. */
+    readonly busy?: boolean;
+    /** Why the host said no. */
+    readonly refused?: string | null;
 }) {
     const field = 'rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm';
     return (
@@ -400,9 +405,10 @@ export function AddProcessForm({ workspaces, onSubmit, onCancel }: {
                 </select>
             </Row>
             <Row label="Custom schedule (cron, when Schedule is custom)"><Input name="scheduleCustom" placeholder="0 3 * * *" /></Row>
+            <FormRefused reason={refused} />
             <div className="flex justify-end gap-2">
                 <Button type="button" onClick={onCancel}>Cancel</Button>
-                <Button type="submit" color="blue" disabled={workspaces.length === 0}>Add process</Button>
+                <Button type="submit" color="blue" loading={busy} disabled={busy || workspaces.length === 0}>Add process</Button>
             </div>
         </form>
     );
