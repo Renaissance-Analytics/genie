@@ -386,12 +386,23 @@ function visibleAgentSubject(snapshot: GenieSnapshot, subject: string | null): s
 }
 
 /**
- * Where THIS machine's Genie browser opens for a relay window's workstation, and what it is called: over this window, on its
+ * Where THIS machine's Genie browser opens for a remote window's machine, and what it is called: over this window, on its
  * display (Tynn #739). genie-host opens it (deviceLink.openBrowser, Tynn #941); this is only where, never which.
  */
 function browserView(): import('./device-channels.js').BrowserView {
     if (typeof window === 'undefined') return {};
     return { title: document.title, anchor: { x: window.screenX, y: window.screenY, width: window.outerWidth, height: window.outerHeight } };
+}
+
+/**
+ * What this machine lends a window of another one, whether Tynn or an address reached it (Tynn #1078): the Genie browser on
+ * that machine's sites, and the word of which sites those are for its picker. A Take Over window says none.
+ */
+function browserLent(net: NonNullable<GenieBridge['tynnNetwork']>, channel: string, companion: boolean): Pick<NonNullable<Parameters<typeof connectRemote>[3]>, 'browse' | 'browseSites'> {
+    return {
+        ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => net.openBrowser!(channel, address ?? null, hosts, { ...browserView(), ...about }) } : {}),
+        ...(net.browserSites && !companion ? { browseSites: (hosts: readonly string[], notice: string | null) => net.browserSites!(channel, hosts, notice) } : {}),
+    };
 }
 
 /** The own window's cached bridge, including local protocol families and retained native window/channel ports. */
@@ -516,7 +527,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     setRelayConnect({ kind: 'working', step: 'host' });
                     const transport = channelTransport(net, opened.channel);
                     // A host older than this client needs is said as such, never as its protocol words (Tynn #651).
-                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => net.openBrowser!(opened.channel, address ?? null, hosts, { ...browserView(), ...about }) } : {}), ...(net.browserSites && !companionTicket.current ? { browseSites: (hosts: readonly string[], notice: string | null) => net.browserSites!(opened.channel, hosts, notice) } : {}), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
+                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
                     setClient(next);
                     setState(next.state());
                     return next.ready.then((r) => {
@@ -552,7 +563,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                 if (!opened.ok) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason })); return false; }
                 const transport = channelTransport(net, opened.channel);
                 const ticket = companionTicket.current;
-                const next = connectRemote(transport, auth, label || 'another screen', { ...(ticket ? { companion: ticket } : { drive: true }), elevationPrompt: true });
+                const next = connectRemote(transport, auth, label || 'another screen', { ...(ticket ? { companion: ticket } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), elevationPrompt: true });
                 // Dropped after it was up: the host's words, when it has some.
                 transport.onClose(() => { const why = transport.closedBecause(); if (why) setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: why })); });
                 setClient(next);
