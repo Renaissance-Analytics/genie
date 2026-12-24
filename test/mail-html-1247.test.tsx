@@ -19,6 +19,7 @@ import { fullMessage, INBOXES, NAMES, settle, SUMMARIES } from './inbox-genie-ma
  */
 const PIC = 'data:image/png;base64,iVBORw0KGgo=';
 const REMOTE = 'https://pictures.example.test/a.png';
+const PLAIN = 'http://pictures.example.test/c.png';
 /** The document as the frame reads it. */
 const drawn = (html: string, options?: Parameters<typeof mailDocument>[1]) => {
     const made = mailDocument(html, options);
@@ -179,10 +180,35 @@ describe('the open mail', () => {
     });
 
     it('says how many did not come, and can be asked again', async () => {
-        await open(mail({ html: `<img src="${REMOTE}"><img src="http://pictures.example.test/c.png">` }), async () => ({ [REMOTE]: PIC }));
+        await open(mail({ html: `<img src="${REMOTE}"><img src="https://pictures.example.test/c.png">` }), async () => ({ [REMOTE]: PIC }));
         await click('[data-action="mail-pictures"]');
         expect($('[data-mail-pictures]')!.textContent).toContain('1 picture could not be loaded');
         expect($('[data-action="mail-pictures"]')!.textContent).toContain('Try again');
+    });
+
+    it('one over plain http is never asked for: once only such are left, that is said, with nothing to press', async () => {
+        const asked: Array<readonly string[]> = [];
+        await open(mail({ html: `<img src="${REMOTE}"><img src="${PLAIN}"><img src="HTTP://pictures.example.test/d.png">` }), async (_id, urls) => { asked.push(urls); return { [REMOTE]: PIC }; });
+        await click('[data-action="mail-pictures"]');
+        expect(asked).toEqual([[REMOTE]]);
+        expect($('[data-mail-pictures]')!.textContent).toBe('2 pictures could not be loaded.');
+        expect($('[data-action="mail-pictures"]')).toBeNull();
+    });
+
+    it('with only plain http ones from the start: the same words, and no Show pictures that could bring nothing', async () => {
+        await open(mail({ html: `<img src="${PLAIN}">` }), async () => { throw new Error('asked'); });
+        expect($('[data-mail-pictures]')!.textContent).toBe('1 picture could not be loaded.');
+        expect($('[data-action="mail-pictures"]')).toBeNull();
+    });
+
+    it('asked again, only what can still come is asked for, and all that is missing is counted', async () => {
+        const asked: Array<readonly string[]> = [];
+        await open(mail({ html: `<img src="${REMOTE}"><img src="${PLAIN}">` }), async (_id, urls) => { asked.push(urls); return asked.length === 1 ? {} : { [REMOTE]: PIC }; });
+        await click('[data-action="mail-pictures"]');
+        expect($('[data-mail-pictures]')!.textContent).toContain('2 pictures could not be loaded');
+        await click('[data-action="mail-pictures"]');
+        expect(asked).toEqual([[REMOTE], [REMOTE]]);
+        expect($('[data-mail-pictures]')!.textContent).toBe('1 picture could not be loaded.');
     });
 
     it('a failed ask says why', async () => {
