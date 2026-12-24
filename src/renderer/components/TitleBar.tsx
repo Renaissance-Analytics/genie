@@ -14,6 +14,7 @@ import { WorkspaceSwatch, wsStyle } from '../workspace-colors.js';
 import type { DndHeaderView } from '../../core/dnd-header.js';
 import { FlowPills, type FlowPillsProps } from './FlowPills.js';
 import { RateLimitPills, type RateLimitPillsProps } from './Dashboard.js';
+import { AgentMailButton, type AskAgentMail } from './AgentMailButton.js';
 import { HostUpdateMenu, type HostUpdateControl } from './HostUpdatePrompt.js';
 import type { OutsideExchange } from '../../core/outside-comms.js';
 
@@ -155,7 +156,11 @@ export interface RemoteBadge {
     readonly lostTo?: string | null | undefined;
     /** The person at the host set this window to watch only (Tynn #732): said, and Take control is not offered. */
     readonly viewOnly?: boolean | undefined;
+    /** The link itself only reads (Tynn #1265). */
+    readonly readonly?: boolean | undefined;
     readonly onTakeControl?: (() => void) | undefined;
+    /** Which of this computer's agents may message the visited machine (Tynn #1268). Absent = no button. */
+    readonly agentMail?: AskAgentMail | undefined;
     /** End this window's link to the host (Tynn #640: it used to be on Settings → Remote access). Absent = no button. */
     readonly onDisconnect?: (() => void) | undefined;
     /** The host's menu (Tynn #1108): its version and Update host at any time. Given to the host's OWNER only; absent = no menu. */
@@ -448,7 +453,7 @@ export function TitleBar(props: TitleBarProps) {
                             </Popover.Content>
                         </Popover>
                     ) : null}
-                    <span className="text-[var(--fg-3)]">{remote.viewOnly ? 'view only' : remote.locked ? 'locked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
+                    <span className="text-[var(--fg-3)]">{remote.readonly ? 'read only' : remote.viewOnly ? 'view only' : remote.locked ? 'locked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
                     {remote.onTakeControl && !remote.driving && !remote.locked && !remote.viewOnly ? (
                         <Button size="xs" type="button" data-action="take-control" onClick={remote.onTakeControl}
                             // no-drag: in the bar's drag region a click is the OS's.
@@ -456,6 +461,8 @@ export function TitleBar(props: TitleBarProps) {
                             {remote.driver ? `Take control from ${remote.driver}` : 'Take control'}
                         </Button>
                     ) : null}
+                    {remote.agentMail ? <AgentMailButton host={remote.host} ask={remote.agentMail}
+                        className="[-webkit-app-region:no-drag] rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20" /> : null}
                     {remote.onDisconnect ? (
                         <Button size="xs" type="button" data-action="disconnect-host" onClick={remote.onDisconnect}
                             className="[-webkit-app-region:no-drag] rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">

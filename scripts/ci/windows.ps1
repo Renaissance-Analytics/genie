@@ -78,7 +78,8 @@ $Rows = @(
 # installs php.net's newest 8.4 security patch by itself, the Toolchain's PHP panel photographed before and after.
 # php-card-shots: a fresh machine installs PHP from the card, then every other supported line from the panel.
 # toolchain-patch (Tynn #1237): a new PHP patch takes the older one's place while its sites are asked ten times a second.
-$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch')
+# mail-html (Tynn #1247): Mailpit's own Windows build is downloaded, and a picture comes from the public internet.
+$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'mail-html')
 
 if ($List) { $Rows | ForEach-Object { Write-Output $_ }; exit 0 }
 
@@ -448,6 +449,20 @@ function Row-site-open-in-your-browser {
     foreach ($k in $own.Keys) { $before[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $own[$k], 'Process') }
     try { Run 'site-open-in-your-browser-cdp' { node scripts/site-open-in-your-browser-cdp.mjs } } finally { foreach ($k in $own.Keys) { [Environment]::SetEnvironmentVariable($k, $before[$k], 'Process') } }
 }
+# A MAIL WITH HTML OPENS AS IT LOOKS (Tynn #1247). No Docker on this machine: Mailpit's own Windows build of the version Genie
+# runs (test/mailpit-measure/mailpit-image.ts), held to the sha256 GitHub gives for it; the script says what that leaves unproven.
+function Row-mail-html {
+    Need-Build; Need-TestMachine
+    $dir = Join-Path $Setup 'mailpit'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $zip = Join-Path $dir 'mailpit.zip'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/axllent/mailpit/releases/download/v1.30.7/mailpit-windows-amd64.zip' -OutFile $zip -ErrorAction Stop
+    $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+    if ($hash -ne 'e4815d2c961a4ad024f4d942d0d286fd7b7da49c49fc7f01c565ff296bd3fdce') { throw "mailpit-windows-amd64.zip is not the one that was pinned (sha256 $hash)" }
+    Expand-Archive -Path $zip -DestinationPath $dir -Force -ErrorAction Stop
+    $env:MAIL_HTML_MAILPIT = Join-Path $dir 'mailpit.exe'
+    try { Run 'mail-html-cdp' { node scripts/mail-html-cdp.mjs } } finally { Remove-Item Env:MAIL_HTML_MAILPIT }
+}
 function Row-accounts-popover { Need-Build; Need-TestMachine; Run 'accounts-popover-cdp' { node scripts/accounts-popover-cdp.mjs } }
 function Row-claude-accounts { Need-Build; Need-TestMachine; Run 'claude-accounts-cdp' { node scripts/claude-accounts-cdp.mjs } }
 # Tynn #1190: more than one Codex account: add, switch there and back with an agent's conversation, Take Over, remove.
@@ -767,7 +782,7 @@ function Ceiling([string]$name) {
         'toolchain-remove' { return 1500 }
         'toolchain-cli-found' { return 900 }
         'toolchain-offers' { return 720 }
-        'dashboard-notices' { return 600 }
+        { $_ -in 'dashboard-notices', 'mail-html' } { return 600 }
         'chat-long-lines' { return 480 }
         'php-live-shots' { return 1200 }
         'toolchain-patch' { return 1800 }

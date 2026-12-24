@@ -40,6 +40,8 @@ export const ICON_NAMES: readonly string[] = [
     'star', 'arrow-up',
     // Compliance (Tynn #518): its row and its doors.
     'scale',
+    // A mail's pictures from the internet, off until asked for, and its text (Tynn #1247).
+    'image-off',
     // chrome
     'search', 'inbox', 'layout-list', 'sparkles',
     // The Tynn tab's board (genie#1295): each card's next step, delete, its claimant.

@@ -73,8 +73,10 @@ export interface InboxMessage {
     /**
      * MAIL ANOTHER WORKSTATION SENT HERE (P9): the station it came from (Tynn's workstation id, from the grant), its name
      * then, and its id there. A repeat of the same origin is stored once. `receiptSent`: the read was told back to it.
+     * `person`: ANOTHER PERSON'S agent sent it over a share link (Tynn #1268); `station` is then who (`guest-<hash>`) and
+     * `stationName` their name. Mail to or from a person is never the cross-station queue's: nothing dials for it.
      */
-    readonly origin?: { readonly station: string; readonly stationName: string; readonly id: string; readonly receiptSent?: true };
+    readonly origin?: { readonly station: string; readonly stationName: string; readonly id: string; readonly receiptSent?: true; readonly person?: true };
     /**
      * MAIL THIS HOST SENT TO ANOTHER WORKSTATION (P9): `queued` until that station took it (`delivered`) or refused it in
      * its own words (`refused`). The queue is this field, so it survives a restart.
@@ -84,9 +86,9 @@ export interface InboxMessage {
 
 /** `stationName`: the station's name when it was sent, how the person reads the recipient (absent on older mail). */
 export type OutboundState =
-    | { readonly station: string; readonly stationName?: string; readonly state: 'queued'; readonly attempts: number; readonly reason?: string }
-    | { readonly station: string; readonly stationName?: string; readonly state: 'delivered'; readonly attempts: number; readonly deliveredAt: string }
-    | { readonly station: string; readonly stationName?: string; readonly state: 'refused'; readonly attempts: number; readonly reason: string };
+    | { readonly station: string; readonly stationName?: string; readonly person?: true; readonly state: 'queued'; readonly attempts: number; readonly reason?: string }
+    | { readonly station: string; readonly stationName?: string; readonly person?: true; readonly state: 'delivered'; readonly attempts: number; readonly deliveredAt: string }
+    | { readonly station: string; readonly stationName?: string; readonly person?: true; readonly state: 'refused'; readonly attempts: number; readonly reason: string };
 
 /**
  * HOW MUCH MAIL ONE OTHER STATION MAY HAND THIS HOST (the review of #2180, finding 3): per minute and per day, counted as
@@ -99,6 +101,8 @@ export const STATION_ARRIVAL_LIMITS: StationArrivalLimits = { perMinute: 120, pe
 export interface StationArrival {
     readonly station: string;
     readonly stationName: string;
+    /** Another person's agent, over a share link (Tynn #1268): `station` is who. */
+    readonly person?: true;
     /** The message's id on the sending station. */
     readonly id: string;
     readonly from: Participant;
@@ -163,7 +167,7 @@ export interface SendInput {
     /** Names this mail: a second send with it stores nothing and answers the first (Tynn #866: a council's mail after a restart). */
     readonly key?: string;
     /** To another workstation (P9): kept as queued for it until it is settled. Never with attachments (P9.6). */
-    readonly outbound?: { readonly station: string; readonly stationName?: string };
+    readonly outbound?: { readonly station: string; readonly stationName?: string; readonly person?: true };
 }
 
 /** What a refusal at each end tells the agent will happen instead. */
@@ -171,7 +175,7 @@ const SEND_REFUSED = 'only files inside it can be attached, and nothing was sent
 
 // A station id is [A-Za-z0-9._-] (core/cross-station.ts), so `|` after it cannot be part of it.
 const originKey = (station: string, id: string): string => `${station}|${id}`;
-const stationOf = (o: OutboundState): { station: string; stationName?: string } => ({ station: o.station, ...(o.stationName ? { stationName: o.stationName } : {}) });
+const stationOf = (o: OutboundState): { station: string; stationName?: string; person?: true } => ({ station: o.station, ...(o.stationName ? { stationName: o.stationName } : {}), ...(o.person ? { person: true as const } : {}) });
 const SAVE_REFUSED = 'a received file can only be saved inside it, and nothing was written';
 
 export interface ReceiveInput {
@@ -362,7 +366,7 @@ export class InboxStore {
             readAt: null,
             ...(input.app ? { app: input.app } : {}),
             ...(input.key === undefined ? {} : { key: input.key }),
-            ...(input.outbound ? { outbound: { station: input.outbound.station, ...(input.outbound.stationName ? { stationName: input.outbound.stationName } : {}), state: 'queued' as const, attempts: 0 } } : {}),
+            ...(input.outbound ? { outbound: { station: input.outbound.station, ...(input.outbound.stationName ? { stationName: input.outbound.stationName } : {}), ...(input.outbound.person ? { person: true as const } : {}), state: 'queued' as const, attempts: 0 } } : {}),
         };
         const arrivals: InboxMessage[] = [message];
         const fromAgent = asAgentId(input.from);
@@ -415,12 +419,12 @@ export class InboxStore {
         const seen = (this.#arrivals.get(input.station) ?? []).filter((t) => at - t < 86_400_000);
         if (seen.length >= limits.perDay || seen.filter((t) => at - t < 60_000).length >= limits.perMinute) {
             this.#arrivals.set(input.station, seen);
-            throw new Error('too much mail from that workstation for now: it is taken again in a while');
+            throw new Error(`too much mail from ${input.person ? 'you' : 'that workstation'} for now: it is taken again in a while`);
         }
         const seq = Math.max(this.#mail.lastSeq ?? 0, this.#mail.messages.at(-1)?.seq ?? 0) + 1;
         const message: InboxMessage = {
             seq, id: `msg_${randomUUID()}`, from: input.from, to: input.to, text: input.text, attachments: [],
-            sentAt: input.sentAt, readAt: null, origin: { station: input.station, stationName: input.stationName, id: input.id },
+            sentAt: input.sentAt, readAt: null, origin: { station: input.station, stationName: input.stationName, id: input.id, ...(input.person ? { person: true as const } : {}) },
         };
         this.#mail.lastSeq = seq;
         this.#mail.messages.push(message);
@@ -446,7 +450,12 @@ export class InboxStore {
 
     /** What waits for `station` (P9), oldest first; every station's when none is named. */
     outboundFor(station?: string): InboxMessage[] {
-        return this.#mail.messages.filter((m) => m.outbound?.state === 'queued' && (station === undefined || m.outbound.station === station));
+        return this.#mail.messages.filter((m) => m.outbound?.state === 'queued' && m.outbound.person !== true && (station === undefined || m.outbound.station === station));
+    }
+
+    /** What is on its way to another person's agents (Tynn #1268): theirs goes once, over a connection that is there. */
+    outboundToPeople(): InboxMessage[] {
+        return this.#mail.messages.filter((m) => m.outbound?.state === 'queued' && m.outbound.person === true);
     }
 
     /** One more try that did not reach the station: counted, with why. The mail stays queued. */
@@ -482,7 +491,7 @@ export class InboxStore {
 
     /** Which stations are owed reads now. */
     stationsOwedReceipts(): string[] {
-        return [...new Set(this.#mail.messages.filter((m) => m.origin !== undefined && m.readAt !== null && m.origin.receiptSent !== true).map((m) => m.origin!.station))];
+        return [...new Set(this.#mail.messages.filter((m) => m.origin !== undefined && m.origin.person !== true && m.readAt !== null && m.origin.receiptSent !== true).map((m) => m.origin!.station))];
     }
 
     async markReceiptsSent(station: string, originIds: readonly string[]): Promise<void> {

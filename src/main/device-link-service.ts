@@ -1,6 +1,8 @@
 import type { DeviceTokens } from './device-tokens.js';
+import type { VisitMail } from '../core/guest-mail.js';
 import { machineName, machineSites, type BrowserMachine } from '../core/browser-machines.js';
 import { relayWorkstationOf } from '../core/remote-window.js';
+import type { GuestMailVisitor } from './guest-mail-visitor.js';
 import type { PopKeypair, RelayMemberResult, RelayMemberTransport } from './relay-member.js';
 import type { PopJwk } from './relay-wire.js';
 import type { RemoteBrowsers } from './remote-browsers.js';
@@ -76,6 +78,8 @@ export interface DeviceLinkServiceOptions {
     readonly relay?: RelayMemberPorts;
     /** The browser's doors to those workstations' `.gen` sites (remote-browsers.ts). */
     readonly browsers?: RemoteBrowsers;
+    /** This Genie's own agent mail beside a window's calls, on a visited machine's connection (Tynn #1268; guest-mail-visitor.ts). */
+    readonly mail?: Pick<GuestMailVisitor, 'joined' | 'left' | 'heard' | 'state'>;
     /** `machines()` may answer something else now (Tynn #1078). */
     readonly onMachines?: () => void;
 }
@@ -191,11 +195,13 @@ export class DeviceLinkService {
         const channel: RelayChannel = { id, owner, workstationId, transport: opened.transport, machine: null, sites: null, closed: false };
         this.#relays.set(id, channel);
         opened.transport.onMessage((text) => {
+            if (this.#options.mail?.heard(id, text)) return;
             const welcome = channel.machine === null ? frameOf(text) : null;
             // The browser's sites go over a connection the host has let in (Tynn #1261).
             if (welcome?.kind === 'welcome') {
                 channel.machine = machineName(welcome.host);
                 this.#options.browsers?.letIn(opened.transport);
+                this.#options.mail?.joined({ id, workstationId, send: (frame) => { if (!channel.closed) opened.transport.send(frame); } }, welcome);
                 this.#options.onMachines?.();
             }
             if (!channel.closed) this.#options.send(owner, { type: 'frame', channel: id, text });
@@ -204,6 +210,7 @@ export class DeviceLinkService {
             if (channel.closed) return;
             channel.closed = true;
             this.#relays.delete(id);
+            this.#options.mail?.left(id);
             this.#options.onMachines?.();
             this.#options.send(owner, { type: 'closed', channel: id, reason: opened.transport.closedBecause() });
         });
@@ -234,6 +241,13 @@ export class DeviceLinkService {
         if (!r || r.owner !== owner || r.closed) return;
         r.sites = machineSites(hosts, notice);
         this.#options.onMachines?.();
+    }
+
+    /** Agent mail with the machine a channel visits (Tynn #1268), for the window that owns the channel; null = none there. */
+    agentMail(owner: string, id: string, change?: unknown): Promise<VisitMail | null> {
+        const r = this.#relays.get(id);
+        if (!r || r.owner !== owner || r.closed || !this.#options.mail) return Promise.resolve(null);
+        return this.#options.mail.state(id, change);
     }
 
     /** The browser's door to a workstation that let a window here in (Tynn #1078); null = none is connected to it. */
@@ -300,7 +314,17 @@ export class DeviceLinkService {
 
     send(owner: string, id: string, text: string): void {
         const relay = this.#relays.get(id);
-        if (relay) { if (relay.owner === owner && !relay.closed) relay.transport.send(text); return; }
+        if (relay) {
+            if (relay.owner !== owner || relay.closed) return;
+            // Agent mail is this host's to send, never a window's (Tynn #1268). Read only when a frame may be one.
+            const call = /"(?:guestmail|xstation)\./.test(text) ? frameOf(text) : null;
+            if (call?.kind === 'call' && typeof call.method === 'string' && /^(?:guestmail|xstation)\./.test(call.method)) {
+                this.#options.send(owner, { type: 'frame', channel: id, text: JSON.stringify({ kind: 'result', id: call.id, ok: false, reason: 'agent mail is sent by Genie, never by a window' }) });
+                return;
+            }
+            relay.transport.send(text);
+            return;
+        }
         const channel = this.#channels.get(id);
         if (!channel || channel.owner !== owner || channel.closed) return;
         if (channel.hello === 'sent') { channel.socket.send(text); return; }

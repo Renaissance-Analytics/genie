@@ -1,3 +1,4 @@
+import type { VisitMail } from '../core/guest-mail.js';
 import { DEVICE_PIECE_CHARS, FrameJoiner, framePieces } from '../core/device-frames.js';
 
 /**
@@ -32,6 +33,8 @@ export interface DeviceChannels {
     openBrowser(channel: string, address: string | null, hosts: readonly string[], view: BrowserView): Promise<{ ok: true } | { ok: false; error: string }>;
     /** The sites of the machine a channel reaches, for the browser's workstation picker (Tynn #1078). */
     browserSites(channel: string, hosts: readonly string[], notice: string | null): void;
+    /** Which of this computer's agents may write to those of the machine a channel visits (Tynn #1268); null = none may. */
+    agentMail(channel: string, change?: unknown): Promise<VisitMail | null>;
     /** The session went: every channel still open is closed, with this reason. */
     lost(reason: string): void;
 }
@@ -90,6 +93,7 @@ export function deviceChannels(ports: DeviceChannelsPorts): DeviceChannels {
         openBrowser: (channel, address, hosts, view) => ports.call('deviceLink.openBrowser', channel, address, [...hosts], view)
             .then((r) => r as { ok: true } | { ok: false; error: string }, (e: unknown) => ({ ok: false as const, error: reasonOf(e) })),
         browserSites: (channel, hosts, notice) => { void ports.call('deviceLink.browserSites', channel, [...hosts], { notice }).catch(() => {}); },
+        agentMail: (channel, change) => ports.call('deviceLink.agentMail', channel, ...(change === undefined ? [] : [change])) as Promise<VisitMail | null>,
         lost: (reason) => { for (const channel of [...open]) closed(channel, reason); },
     };
 }

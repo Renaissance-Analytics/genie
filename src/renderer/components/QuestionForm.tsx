@@ -236,7 +236,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     return (
         <form ref={formRef} data-deck-form={item.id} data-question-version={read.revision ?? 0} onSubmit={submit} className={`flex min-w-0 ${fill ? 'w-full' : wide ? 'max-w-[160ch]' : 'max-w-[72ch]'} flex-col gap-4 font-sans text-[13px]`}>
             {leftOver ? (
-                <p role="status" data-question-left="" className={`${NOTICE} sticky top-0 z-[5]`}>{isRemoteQuestionId(item.id) ? 'This question is no longer asked, or its machine is not connected.' : 'This question is no longer asked: it was answered, dismissed or withdrawn.'} What you wrote is still here.</p>
+                <p role="status" data-question-left="" className={`${NOTICE} sticky top-0 z-[5]`}>{isRemoteQuestionId(item.id) ? 'This question is no longer asked, or its machine is not connected.' : 'This question is no longer asked: it was answered, dismissed or withdrawn.'} {draftWritten(draft) ? 'What you wrote is still here.' : 'It stays until you close it.'}</p>
             ) : null}
             {!leftOver && changed ? (
                 <div role="status" data-question-changed="" className={`${NOTICE} sticky top-0 z-[5] flex flex-wrap items-center gap-x-3 gap-y-1`}>

@@ -5,6 +5,7 @@ import { QuestionForm } from './QuestionForm.js';
 import { draftHeld, questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { ProviderLogo } from './ProviderLogo.js';
+import { useOnlyLook } from '../only-look.js';
 import { personText } from '../../core/person-text.js';
 import { answeringFor, type ApprovalAnswering } from '../../core/approval-answering.js';
 import {
@@ -85,9 +86,11 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const draft = useKeptAnswer(item.id);
     const read = questionRead(item, draft);
     const questions = read.answer.kind === 'form' ? (read.answer.questions ?? null) : null;
-    const dismissable = onDismiss !== undefined && isDismissable(item);
+    // One that may only look reads the row (Tynn #1265): no answer, no Dismiss, no form. What it had written is kept (kept-answers.ts).
+    const looking = useOnlyLook() !== null;
+    const dismissable = !looking && onDismiss !== undefined && isDismissable(item);
     const focused = item.id === focusId;
-    const showForm = item.answer.kind === 'form' && questions !== null && (stale === undefined || opened || draftHeld(draft));
+    const showForm = !looking && item.answer.kind === 'form' && questions !== null && (stale === undefined || opened || draftHeld(draft));
     // THE QUESTION MAXIMIZED (Tynn #1019): it fills the window below the title bar; Esc (taken first) or its button restores it.
     const max = usePreviewFull();
     // This row's own flight: an agent parks one approval at a time, so the agent is the identity (core/approval-answering.ts).
@@ -196,10 +199,10 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
              * set as code. A to-do or a message is prose already shown whole in the row — its buttons only,
              * never its text again in a monospace box.
              */}
-            {item.answer.kind === 'inline' && item.source === 'agent-question' && toastIds?.has(item.id) ? (
+            {item.answer.kind === 'inline' && item.source === 'agent-question' && toastIds?.has(item.id) && !looking ? (
                 <ApprovalMarker where="the toast at the bottom left" />
             ) : null}
-            {item.answer.kind === 'inline' && item.source === 'agent-question' && !toastIds?.has(item.id) ? (
+            {item.answer.kind === 'inline' && item.source === 'agent-question' && (looking || !toastIds?.has(item.id)) ? (
                 <ApprovalCard compact noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
@@ -208,7 +211,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
              * note, Answer and Dismiss (which carries the notes too). Keyed by the question, never its revision: one its
              * agent updated keeps the form and what is typed in it (Tynn #1250). A stale one is folded behind "Answer anyway".
              */}
-            {item.answer.kind === 'form' && questions && stale && !showForm ? (
+            {item.answer.kind === 'form' && questions && stale && !showForm && !looking ? (
                 <div className="mt-2">
                     <Button size="xs" type="button" data-action="deck-answer-anyway" data-deck-answer-anyway={item.id} onClick={() => setOpened(true)} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
                         Answer
@@ -244,7 +247,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                     />
                 </div>
             ) : null}
-            {item.answer.kind === 'form' && !questions ? (
+            {item.answer.kind === 'form' && !questions && !looking ? (
                 <div className="mt-2 flex items-center gap-2">
                     <Button size="xs" labelClassName="contents"
                         type="button"
@@ -308,6 +311,7 @@ function linked(text: string): ReactNode[] {
 }
 
 function InlineOptions({ options, answering, busy = null, onAnswer, inRow = false }: { options: readonly { id: string; label: string }[]; answering: string | null; busy?: string | null; onAnswer: (optionId: string) => void; inRow?: boolean }) {
+    if (useOnlyLook() !== null) return null;
     return (
         <div {...(busy ? { 'data-deck-busy': busy } : {})} className={inRow ? 'flex shrink-0 gap-1' : 'mt-2 flex flex-wrap gap-2'}>
             {options.map((option) => (
