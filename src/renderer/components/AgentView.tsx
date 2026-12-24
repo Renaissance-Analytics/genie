@@ -1,5 +1,4 @@
 import { accountLine } from '../../core/account-move.js';
-import { activityRows } from '../../core/stream-view.js';
 import { formatRoute } from '../../core/route.js';
 import type { OutputStream } from '../../core/terminal-output-stream.js';
 import { outputViewObserver } from '../terminal-output-view.js';
@@ -58,12 +57,13 @@ import { Inspector } from './Inspector.js';
 import { Lanes } from './Lanes.js';
 import { ChipsRow } from './ChipsRow.js';
 import { AgentPulse } from './AgentPulse.js';
-import { chipRow } from '../../core/session-timeline.js';
+import { activityChips } from '../../core/session-timeline.js';
 import { nextEditAfter, rowsInRange, type TimeRange } from '../../core/lanes.js';
 import { findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
 import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
 import type { RepoCommit } from '../../core/commits.js';
 import { agentViewAction, approvalChoice, inspectorOnEnter, isTypingTarget, stepRow, toggleThoughts } from '../../core/keys.js';
+import { useStreamPrep } from '../use-stream-prep.js';
 import { Stream } from './Stream.js';
 import type { StreamMarkup } from './StreamRow.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
@@ -589,26 +589,27 @@ function AgentViewBody({
 
     // THE INDEX COLUMN (the board): Turns / Files touched, counted from the rows; absent without turn markers.
     const shells = useMemo(() => agentShells(rows), [rows]);
-    const index = active === 'stream' ? agentIndex(rows, session, workspace?.path ?? null, selectedId) : null;
+    // THE LEDGER FOLDED ONCE, from its raw rows (Tynn #1296): the Stream, the cards, the lanes, the find, the index and the
+    // Inspector all read these rows, one per call. Keyed on `prepared`: its `rows` grow in place.
+    const prepared = useStreamPrep(rows);
+    const activity = prepared.rows;
+    const index = active === 'stream' ? agentIndex(activity, session, workspace?.path ?? null, selectedId) : null;
     // THE CHIPS ROW (the board); the Lanes drawer behind `L`.
-    // The activity the Stream shows (replies live in the chat): the find and the lanes read the same rows.
-    // The same array while the rows are unchanged, so the Stream's own derivations (keyed on it) are not run again.
-    const activity = useMemo(() => activityRows(rows), [rows]);
     // NEXT EDIT — `E`: a search ("find me the next one") that opens the edit it lands on, the
     // cursor following. `false` when there is none.
     const nextEdit = (): boolean => {
-        const next = nextEditAfter(rowsInRange(rows, range), selectedId);
+        const next = nextEditAfter(rowsInRange(activity, range), selectedId);
         if (!next) return false;
         setCursorId(next);
         onSelect(next);
         return true;
     };
-    const chips = useMemo(() => chipRow(rows, lanes), [rows, lanes]);
+    const chips = useMemo(() => activityChips(prepared.rows, lanes), [prepared, lanes]);
     // The find's match count: content rows that say the query (structure rows are not matches); null without a query.
     const findMatches = findQuery.trim() === '' ? null : findRows(rowsInRange(activity, range), findQuery).filter((r) => r.event.kind !== 'turn' && r.event.kind !== 'divider').length;
     const drawerOpen = lanesOpenProp ?? ownLanesOpen;
     // THE `turns` LAYOUT (the board): the Stream folded into cards; the chips row goes, the index stays.
-    const shownRows = findRows(rowsInRange(activity, range), findQuery);
+    const shownRows = layout === 'turns' ? findRows(rowsInRange(activity, range), findQuery) : [];
     const cards = active === 'stream' && layout === 'turns' ? turnCards(shownRows, session, workspace?.path ?? null) : null;
 
     /**
@@ -655,7 +656,7 @@ function AgentViewBody({
                 case 'toggle-inspector': {
                     // Enter opens the Inspector on the cursor row (an edit with arguments), closes it on the row already
                     // open, and does nothing on a row that cannot be inspected — an empty cell is not a control.
-                    const inspectable = (id: string): boolean => { const row = rows.find((r) => r.id === id); return row ? ledgerRow(row).inspectable : false; };
+                    const inspectable = (id: string): boolean => { const row = activity.find((r) => r.id === id); return row ? ledgerRow(row).inspectable : false; };
                     const decision = inspectorOnEnter(cursorId, selectedId, inspectable);
                     if (decision === null) return;
                     e.preventDefault();
@@ -714,9 +715,9 @@ function AgentViewBody({
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [rows, range, lanes, selectedId, cursorId, onSelect, onNavigate, onLanes, approval, placement, onAnswerApproval, onTakeOver, agent.id, findQuery]);
+    }, [prepared, range, lanes, selectedId, cursorId, onSelect, onNavigate, onLanes, approval, placement, onAnswerApproval, onTakeOver, agent.id, findQuery]);
 
-    const selectedRow = selectedId === null ? null : rows.find((r) => r.id === selectedId);
+    const selectedRow = selectedId === null ? null : activity.find((r) => r.id === selectedId);
     const inspector =
         selectedRow && selectedRow.event.kind === 'tool' ? inspectorFor(selectedRow.event) : null;
     // REVERT THIS EDIT (the board's footer door): the call's own before-text goes back through the file panel's write,
@@ -1128,10 +1129,12 @@ function AgentViewBody({
 
                             <div className="min-h-0 flex-1">
                                 {cards ? (
-                                    <TurnCards cards={cards} rows={shownRows} agentName={agent.name} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
+                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} agentName={agent.name} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
                                 ) : (
                                 <Stream
-                                    rows={shownRows}
+                                    rows={rows}
+                                    prepared={prepared}
+                                    range={range}
                                     findQuery={findQuery}
                                     lanes={lanes}
                                     at={at}

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -163,5 +165,15 @@ describe('StreamPrep is told when it is given rows it cannot follow', () => {
             prep.update([...frames.slice(0, n - 1), { ...frames[n - 1]! }]);
         }
         expect(said).toEqual([]);
+    });
+});
+
+describe('the ledger is folded in one place', () => {
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : /[.]tsx?$/.test(e.name) ? [join(dir, e.name)] : []));
+    const naming = (words: readonly string[]) => files('src/renderer').filter((f) => { const text = readFileSync(f, 'utf8'); return words.some((w) => text.includes(w)); }).map((f) => f.split(sep).join('/'));
+
+    it('no page folds rows itself, and only the hook holds a StreamPrep', () => {
+        expect(naming(['new StreamPrep('])).toEqual(['src/renderer/use-stream-prep.ts']);
+        expect(naming(['activityRows(', 'joinToolCalls('])).toEqual([]);
     });
 });

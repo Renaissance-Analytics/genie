@@ -128,7 +128,7 @@ export interface LedgerRow {
     /**
      * A short inline statement about what is MISSING from this row's data.
      *
-     * `(kind not reported)` and `(arguments not reported)`. Said once, inline, rather than
+     * `(arguments not reported)`. Said once, inline, rather than
      * drawn as a dash or quietly defaulted — which is the difference between a row that is
      * honest about a gap and a row that invents a category the provider never claimed.
      */
@@ -276,8 +276,7 @@ function toolRow(
         : undefined;
 
     const note =
-        event.toolKind === null && serviceCommand === null ? '(kind not reported)'
-        : isEdit && (event.editsOmitted === true || (event.edits?.some((e) => e.diff === undefined) ?? false)) ? DIFF_TOO_LARGE
+        isEdit && (event.editsOmitted === true || (event.edits?.some((e) => e.diff === undefined) ?? false)) ? DIFF_TOO_LARGE
         : isEdit && !hasArguments && event.edits === undefined ? '(arguments not reported)'
         : null;
 
@@ -295,7 +294,7 @@ function toolRow(
         ...(answer !== undefined ? { toolOutput: answer } : {}),
         meta: metaFor(event, context, isEdit),
         metaTone: event.status === 'failed' ? 'bad' : event.status === 'in_progress' || event.status === 'pending' ? 'warn' : 'default',
-        // The board's kind column: the tool's name. A nameless tool gets no kind — its note already says so.
+        // The board's kind column: the tool's name. A nameless tool gets no kind.
         kind: event.name,
         who: null,
         // Two cells, from a REAL diff only; a zero side is absent rather than `+0`.
@@ -629,6 +628,20 @@ function outputOf(e: Extract<StreamEvent, { kind: 'tool' }>): Pick<typeof e, 'ou
     };
 }
 
+type ToolEvent = Extract<StreamEvent, { kind: 'tool' }>;
+
+/** A call's later frame `e` put into the call as known so far. The one rule: joinToolCalls and StreamPrep both use it (Tynn #1296). */
+export function joinToolFrame(call: ToolEvent, e: ToolEvent): ToolEvent {
+    const { output: _o, outputBytes: _b, outputFile: _f, edits: _e, editsOmitted: _m, ...p } = call;
+    const output = e.output !== undefined ? outputOf(e) : outputOf(call);
+    // A native edit's list: the latest that carried one (the completed call describes what was applied).
+    const edits = e.edits !== undefined || e.editsOmitted === true ? e : call;
+    return {
+        ...p, name: p.name ?? e.name, title: p.title ?? e.title, toolKind: p.toolKind ?? e.toolKind, rawInput: p.rawInput ?? e.rawInput, status: e.status, ...output,
+        ...(edits.edits !== undefined ? { edits: edits.edits } : {}), ...(edits.editsOmitted === true ? { editsOmitted: true as const } : {}),
+    };
+}
+
 export function joinToolCalls(rows: readonly TimedEvent[]): TimedEvent[] {
     const out: TimedEvent[] = [];
     const at = new Map<string, number>();
@@ -638,12 +651,7 @@ export function joinToolCalls(rows: readonly TimedEvent[]): TimedEvent[] {
         const i = at.get(e.toolCallId);
         if (i === undefined) { at.set(e.toolCallId, out.length); out.push(r); continue; }
         const prev = out[i]!;
-        const { output: _o, outputBytes: _b, outputFile: _f, ...p } = prev.event as typeof e;
-        const output = e.output !== undefined ? outputOf(e) : outputOf(prev.event as typeof e);
-        // A native edit's list: the latest that carried one (the completed call describes what was applied).
-        const edits = e.edits !== undefined || e.editsOmitted === true ? { edits: e.edits, editsOmitted: e.editsOmitted } : { edits: p.edits, editsOmitted: p.editsOmitted };
-        const { edits: _e, editsOmitted: _m, ...q } = p;
-        out[i] = { ...prev, event: { ...q, name: p.name ?? e.name, title: p.title ?? e.title, toolKind: p.toolKind ?? e.toolKind, rawInput: p.rawInput ?? e.rawInput, status: e.status, ...output, ...(edits.edits !== undefined ? { edits: edits.edits } : {}), ...(edits.editsOmitted === true ? { editsOmitted: true as const } : {}) } };
+        out[i] = { ...prev, event: joinToolFrame(prev.event as typeof e, e) };
     }
     return out;
 }
