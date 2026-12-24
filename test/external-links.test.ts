@@ -57,6 +57,6 @@ describe('the wiring', () => {
         // fancy-term 0.8.0's `links.url` (Tynn #763; was 0.7.0's onLinkActivate).
         expect(pane).toMatch(/url: \(url\) => \{ if \(\/\^https\?:\/i\.test\(url\)\) window\.open\(url, '_blank', 'noopener'\); \},/);
         const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { dependencies: Record<string, string> };
-        expect(pkg.dependencies['@particle-academy/fancy-term']).toBe('^0.8.0');
+        expect(pkg.dependencies['@particle-academy/fancy-term']).toBe('0.9.0');
     });
 });

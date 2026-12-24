@@ -292,7 +292,9 @@ describe('the running host serves its sites over its relay link', () => {
 
     it('genie-host hands the relay a site dialer on its front door, and its CA (counted: exactly one)', () => {
         const main = src('src/main/genie-host.ts');
-        expect(main.match(/site: \{ dial: \(name: string\) => dialFrontDoor\(hostingStack\.frontDoorPort, name\), ca: \(\) => hostingStack\.browserTrust\(\)\.caPem, refusal: /g) ?? []).toHaveLength(1);
+        expect(main.match(/const hostSites: HostSites \| null = hostingStack \? \{\s*dial: \(name\) => dialFrontDoor\(hostingStack\.frontDoorPort, name\),\s*ca: \(\) => hostingStack\.browserTrust\(\)\.caPem,\s*refusal: /g) ?? []).toHaveLength(1);
+        expect(main.match(/dialFrontDoor\(/g) ?? []).toHaveLength(1);
+        expect(main.match(/\{ site: hostSites \}/g) ?? []).toHaveLength(1);
     });
 
     it('startRelayHost passes it to the link (positive control: the reconnect option beside it is found the same way)', () => {

@@ -50,12 +50,12 @@ describe('which browser a window gets', () => {
         for (const r of down) expect(r.reason).toMatch(/not connected/i);
     });
 
-    it('a window that reaches its host directly (ws/wss) is refused, pointing at the Tynn network — not given this machine', async () => {
+    it('a window that reaches its host directly (ws/wss) is refused too: its browser is opened over its own connection, never this machine’s', async () => {
         const { browserConnectionFor } = await connection();
         for (const url of ['ws://alphar.example.test:7421', 'wss://alphar.example.test:7421']) {
             const r = browserConnectionFor({ remoteUrl: url, relays: [] });
             expect(r.kind).toBe('refused');
-            expect(r.reason).toMatch(/Tynn/);
+            expect(r.reason).toMatch(/over its own connection/);
         }
     });
 });
@@ -200,13 +200,14 @@ describe('the Electron half, from source', () => {
 
     it('a relay window’s browser is genie-host’s to open, on the channel the CALLER owns (Tynn #941, 2f-2)', () => {
         const service = readFileSync('src/main/device-link-service.ts', 'utf8');
-        expect(service).toMatch(/if \(!r \|\| r\.owner !== owner \|\| r\.closed\) return \{ ok: false/);
-        expect(readFileSync('src/main/device-link-protocol.ts', 'utf8')).toMatch(/key: `relay:\$\{via\.workstationId\}`/);
+        expect(service).toMatch(/return c && c\.owner === owner && !c\.closed \? c : null;/);
+        expect(service).toMatch(/async browserVia\([^\n]*\n\s*const r = this\.#browsedBy\(owner, id\);\n\s*if \(!r\) return \{ ok: false/);
+        expect(readFileSync('src/main/device-link-protocol.ts', 'utf8')).toMatch(/\{ key: via\.key, title, port: via\.port, ca: via\.ca, hosts/);
     });
 
-    it('the preload carries the host’s site names; the relay window’s bridge is given the browser (the direct one is not)', () => {
+    it('the preload carries the host’s site names; a remote window’s bridge is given the browser, whichever way it is connected (Tynn #1078)', () => {
         expect(preload).toMatch(/ipcRenderer\.invoke\('genie:browser-window-open', address, hosts\)/);
-        expect(count(app, /connectRemote\([^\n]*browse/g)).toBe(1);
-        expect(app).toMatch(/connectRemote\(transport, \{ kind: 'relay'[^\n]*browse: \(address: string \| undefined, hosts: readonly string\[\], about\?: BrowseAbout\) => net\.openBrowser!/);
+        expect(count(app, /connectRemote\([^\n]*\.\.\.browserLent\(net, opened\.channel/g)).toBe(2);
+        expect(app).toMatch(/browse: \(address: string \| undefined, hosts: readonly string\[\], about\?: BrowseAbout\) => net\.openBrowser!\(channel,/);
     });
 });

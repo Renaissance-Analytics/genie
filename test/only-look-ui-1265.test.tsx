@@ -128,7 +128,7 @@ describe.each(PAGES)('%s', (_page, route, scope) => {
         expect(pressed, 'the page is drawn').toBeGreaterThan(0);
         expect(changed).toEqual([]);
         await render(shell(route, how, scope));
-        expect(document.body.textContent).toMatch(how === 'link' && scope.kind === 'workspace' ? /This link only reads|read-only access/ : new RegExp(REASON[how].replace(/[.]/g, '\\.')));
+        expect(document.body.textContent).toMatch(how === 'link' && scope.kind === 'workspace' ? /This link only reads|read-only access/ : new RegExp(REASON[how].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     });
 
     it('CONTROL: with Control the same pages do have controls that change it', async () => {

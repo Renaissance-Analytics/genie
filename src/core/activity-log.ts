@@ -107,6 +107,7 @@ export function activityCueOf(raw: unknown): NewCue | null {
         ...(step !== undefined ? { step } : {}),
         ...(what !== undefined ? { what } : {}),
         ...(deckId !== undefined ? { deckId } : {}),
+        ...(r.kind === 'outsidemail' && r.person === true ? { person: true as const } : {}),
     };
 }
 

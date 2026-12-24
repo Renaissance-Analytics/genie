@@ -1,5 +1,5 @@
 import { compareVersions } from './host-version.js';
-import type { ProviderHealth } from './provider-health.js';
+import { cliAnswers, type ProviderHealth } from './provider-health.js';
 import type { ProviderHold } from './provider-hold.js';
 import type { RepairOutcome } from './toolchain.js';
 
@@ -99,7 +99,7 @@ export async function startupTasks(ports: StartupTaskPorts): Promise<StartupUpda
             // A repair needs no newest version, and must not wait for one that cannot be read.
             const health = await ports.check(p.provider);
             if (cut && health !== null) {
-                if (!health.installed) return { ...p, repair: true as const };
+                if (!cliAnswers(health)) return { ...p, repair: true as const };
                 ports.settled?.(p.provider);
             }
             const latest = await ports.latest(p.npmPackage);
@@ -111,7 +111,7 @@ export async function startupTasks(ports: StartupTaskPorts): Promise<StartupUpda
                 return { ...p, from, to };
             }
             const installed = health?.installed ? cliVersion(health.version) : null;
-            ports.log?.(`startup updates: ${!health?.installed ? `${p.label} is not installed` : installed === null ? `${p.label}'s version could not be read` : latest === null ? `${p.label} ${installed}: no newest version could be read` : `${p.label} ${installed} is current (latest ${cliVersion(latest) ?? latest})`}`);
+            ports.log?.(`startup updates: ${!health?.installed ? health?.words ?? `${p.label} is not installed` : installed === null ? `${p.label}'s version could not be read` : latest === null ? `${p.label} ${installed}: no newest version could be read` : `${p.label} ${installed} is current (latest ${cliVersion(latest) ?? latest})`}`);
             return null;
         } catch (error) {
             ports.log?.(`startup updates: ${p.label} could not be checked: ${error instanceof Error ? error.message : String(error)}`);

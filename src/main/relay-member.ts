@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import type { ClientTransport } from '../core/remote-protocol.js';
 import { e2eWords, hostKeyOf, RelayE2eError, startMember, type FrameCipher, type MemberExchange } from './relay-e2e.js';
-import { pipeSiteStream, type SiteFrame, type SiteOpen, type SitePipe } from './relay-site.js';
+import { memberSiteStreams, type SiteOpen } from './relay-site.js';
 import { decodeFrame, decodeMemberControl, encodeFrame, encodeMemberHello, OPEN, popSignedInput, textOf, type Frame, type PopJwk, type RelaySocketFactory } from './relay-wire.js';
 
 /**
@@ -68,14 +68,6 @@ export interface RelayMemberTransport extends ClientTransport {
     openSite(host: string): Promise<SiteOpen>;
 }
 
-interface SiteStream {
-    settle: ((opened: SiteOpen) => void) | null;
-    pipe: SitePipe | null;
-    early: SiteFrame[];
-}
-
-const SITE_OPEN_TIMEOUT_MS = 15_000;
-
 /**
  * RENEWING THE GRANT DURING A LIVE SESSION (genie#1401). Tynn's grants live 15 minutes and the host ends a session whose
  * grant has expired, so the member fetches a fresh one (bound to the SAME proof key) before then and hands it to the host
@@ -135,7 +127,7 @@ export function openRelayMember(input: {
         let closed = false;
         let because: string | null = null;
         let offline = false;
-        const streams = new Map<string, SiteStream>();
+        const streams = memberSiteStreams((reqId, frame) => { if (sid !== null) sendSealed({ ...frame, channel: 'site', sid, reqId }); });
         let nextReq = 0;
         let renewTimer: ReturnType<typeof setTimeout> | null = null;
         /** The handshake in flight, then the session's cipher: nothing of Genie's own moves before `cipher` is set. */
@@ -198,11 +190,7 @@ export function openRelayMember(input: {
             exchange = null;
             cipher = null;
             input.pop.discard();
-            for (const stream of [...streams.values()]) {
-                stream.settle?.({ ok: false, reason: reason ?? 'the connection to the host closed' });
-                stream.pipe?.destroy();
-            }
-            streams.clear();
+            streams.end(reason ?? 'the connection to the host closed');
             try { ws.close(); } catch { /* already closing */ }
             finish(offline ? { ok: false, reason: reason ?? 'the relay closed the connection', offline: true } : { ok: false, reason: reason ?? 'the relay closed the connection' });
             for (const l of closes) l();
@@ -218,53 +206,9 @@ export function openRelayMember(input: {
             onClose: (l) => { closes.add(l); return () => { closes.delete(l); }; },
             close: () => closeOnce(null),
             closedBecause: () => because,
-            openSite: (host) => new Promise<SiteOpen>((resolve) => {
-                if (closed || sid === null || cipher === null || ws.readyState !== OPEN) {
-                    resolve({ ok: false, reason: because ?? 'not connected to the host' });
-                    return;
-                }
-                const reqId = `site_${++nextReq}`;
-                const session = sid;
-                const say = (f: SiteFrame) => { sendSealed({ ...f, channel: 'site', sid: session, reqId }); };
-                const stream: SiteStream = { settle: null, pipe: null, early: [] };
-                const timer = setTimeout(() => {
-                    if (!stream.settle) return;
-                    say({ kind: 'close' });
-                    streams.delete(reqId);
-                    stream.settle({ ok: false, reason: 'the host did not open the site' });
-                }, SITE_OPEN_TIMEOUT_MS);
-                stream.settle = (opened) => { clearTimeout(timer); stream.settle = null; resolve(opened); };
-                streams.set(reqId, stream);
-                say({ kind: 'open', payload: { host } });
-            }),
-        };
-
-        /** A site frame from the host: the answer to an open, or bytes for a piped stream. */
-        const siteFrame = (reqId: string, frame: SiteFrame) => {
-            const stream = streams.get(reqId);
-            if (!stream) return;
-            if (stream.settle) {
-                const p = frame.payload as { t?: unknown; ca?: unknown } | undefined;
-                if (frame.kind === 'data' && p?.t === 'open') {
-                    const say = (f: SiteFrame) => { if (sid !== null) sendSealed({ ...f, channel: 'site', sid, reqId }); };
-                    stream.settle({
-                        ok: true,
-                        ...(typeof p.ca === 'string' ? { ca: p.ca } : {}),
-                        pipe: (socket) => {
-                            if (closed || streams.get(reqId) !== stream) { socket.destroy(); return; }
-                            const pipe = pipeSiteStream(socket, say, () => { if (streams.get(reqId) === stream) streams.delete(reqId); });
-                            stream.pipe = pipe;
-                            for (const f of stream.early.splice(0)) pipe.receive(f);
-                        },
-                    });
-                    return;
-                }
-                streams.delete(reqId);
-                stream.settle({ ok: false, reason: frame.kind === 'error' ? (frame.reason ?? 'the host refused the site') : 'the host closed the site stream' });
-                return;
-            }
-            if (stream.pipe) stream.pipe.receive(frame);
-            else if (stream.early.length < 64) stream.early.push(frame);
+            openSite: (host) => (closed || sid === null || cipher === null || ws.readyState !== OPEN
+                ? Promise.resolve({ ok: false, reason: because ?? 'not connected to the host' })
+                : streams.open(host)),
         };
 
         ws.onopen = () => ws.send(encodeMemberHello(input.workstationId, input.grant));
@@ -355,7 +299,7 @@ export function openRelayMember(input: {
                 return;
             }
             if (opened.channel === 'site' && opened.reqId) {
-                siteFrame(opened.reqId, { kind: opened.kind, ...(opened.payload !== undefined ? { payload: opened.payload } : {}), ...(opened.reason !== undefined ? { reason: opened.reason } : {}) });
+                streams.receive(opened.reqId, { kind: opened.kind, ...(opened.payload !== undefined ? { payload: opened.payload } : {}), ...(opened.reason !== undefined ? { reason: opened.reason } : {}) });
             }
         };
         ws.onclose = () => closeOnce(because ?? 'the relay closed the connection');

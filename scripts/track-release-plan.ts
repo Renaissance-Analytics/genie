@@ -54,7 +54,7 @@ function fingerprints(): TrackFingerprints {
     const licences = LICENCE_FILES.map(entry);
     const launcher = walk('native/launcher', (rel) => /^native\/launcher\/target[^/]*$/.test(rel)).concat('build/tray-icon.png',
         // Its list of third-party parts is made from its Cargo.lock by these, where there is a cargo (Tynn #1202).
-        ...['scripts/third-party-notices.mjs', 'scripts/third-party-licences.json'].filter((p) => existsSync(p)), ...walk('scripts/third-party-licences'));
+        ...['scripts/third-party-notices.mjs', 'scripts/program-parts.mjs', 'scripts/third-party-licences.json'].filter((p) => existsSync(p)), ...walk('scripts/third-party-licences'));
     return {
         client: fingerprintOf([...client.filter((p) => existsSync(p)).map(entry), ...licences]),
         host: fingerprintOf([...host.filter((p) => existsSync(p)).map(entry), ...licences]),
