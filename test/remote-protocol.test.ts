@@ -162,10 +162,13 @@ describe('the capability table', () => {
         // 218 with its reviews (Tynn #520): `compliance.reviews`, `.report` and `.guides` (reads), `.run` and `.stop` (writes).
         // 219 with `deviceLink.leave` (the person disconnected from a machine: its sites' logins here end, Tynn #1078): local.
         expect(capabilityOf('deviceLink.leave')).toBe('local');
-        // 220 with `agents.repairClaudeConfig` (Tynn #1226): a write, agent-scoped, with full control of the host.
+        // 220 with `agents.renewTynnKey` (a new Tynn key for an agent whose key no longer works, Tynn #1289): a write, agent-scoped.
+        expect(capabilityOf('agents.renewTynnKey')).toBe('write');
+        expect(AGENT_SCOPED_METHODS).toContain('agents.renewTynnKey');
+        // 221 with `agents.repairClaudeConfig` (Tynn #1226): a write, agent-scoped, with full control of the host.
         expect(capabilityOf('agents.repairClaudeConfig')).toBe('write');
         expect(AGENT_SCOPED_METHODS).toContain('agents.repairClaudeConfig');
-        expect(REMOTE_METHODS.length).toBe(220);
+        expect(REMOTE_METHODS.length).toBe(221);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);

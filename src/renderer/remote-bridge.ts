@@ -670,7 +670,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             reviews: (id) => answer<ReviewsReply>('compliance.reviews', id),
             report: (id, report) => answer<ReportReply>('compliance.report', id, report),
             guides: (id) => answer<GuidesReply>('compliance.guides', id),
-            run: (id, flow) => answer<RunReply>('compliance.run', id, flow),
+            run: (id, flow, given) => answer<RunReply>('compliance.run', id, flow, ...(given === undefined ? [] : [given])),
             stop: (id, run) => answer<RunReply>('compliance.stop', id, run),
             onRuns: (listener) => on(local ? LOCAL_EVENTS.compliance : COMPLIANCE_EVENT, (p) => { listener((p as ComplianceEvent).workspaceId); }),
         },
@@ -832,6 +832,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             setModel: (agentId, model) => model === undefined
                 ? Promise.resolve({ ok: false, reason: 'a model is a name, or null for the provider default' })
                 : answer('agents.setModel', agentId, model),
+            renewTynnKey: (agentId, revokeUnused) => answer('agents.renewTynnKey', agentId, revokeUnused === true),
             models: (agentId, refresh) => answer('agents.models', agentId, refresh === true),
             diagnose: (agentId) => answer('agents.diagnose', agentId),
             toolOutput: (agentId, toolCallId) => answer('agents.toolOutput', agentId, toolCallId),

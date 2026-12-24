@@ -28,7 +28,10 @@ export function choiceHolds(choice: WriteChoice | null, seen: RepoSeen): boolean
     return choice !== null && choice.repo === seen.repo && (choice.told === 'public' || seen.visibility !== 'public');
 }
 
-/** The choice once the repo was seen private: what was agreed to while it was public is asked again if it turns public. */
+/**
+ * The choice once the repo was seen private: what was agreed to while it was public is asked again if it turns public. Genie looks
+ * only when it writes, so a repo that was private and public again with no write in between is not noticed (docs/decisions.md D10).
+ */
 export function choiceOnceSeen(choice: WriteChoice, seen: RepoSeen): WriteChoice {
     return seen.visibility === 'private' && choice.told === 'public' ? { ...choice, told: 'not_known' } : choice;
 }
@@ -73,7 +76,7 @@ export function consentItem(a: Asked): DeckItem {
         title: WARNING[a.told],
         why: [
             ...(a.failed === null ? [] : [a.failed]),
-            `${a.workspaceName}: not saved yet: ${a.waiting.join(', ')}.`,
+            `${a.workspaceName}: not saved yet: ${a.waiting.join(', ')}. It is lost if Genie stops before you answer.`,
             ...(a.told === 'not_known' ? ['Genie knows a repo is private when GitHub says so on your GitHub sign-in.'] : []),
             ...(a.line === null ? [] : [`Add to .gitignore: Genie adds ${a.line} and saves; git leaves it out.`]),
             ...(a.tracked ? [`Take out of git: Genie takes the whole ${a.tracked.folder} folder out of git${a.tracked.reports ? ', with the reports already in git' : ''}. Its files stay on this machine. After the next commit, pulling it deletes them from other people's copies. Earlier commits still have them.`] : []),
