@@ -34,10 +34,22 @@ const Panel = ({ id, children }: { id: string; children: ReactNode }) => <div da
 const NotRead = ({ reviews, touch }: { reviews: Reviews; touch: boolean }) => (reviews.read.state === 'failed' ? <Failed data-reviews-failed="" reason={reviews.read.reason} onAgain={reviews.again} touch={touch} /> : <Reading />);
 
 const END_ICON: Readonly<Record<RunEnd['kind'], string>> = { report: 'file-text', answers: 'list-checks', waits: 'pause', no_report: 'circle-alert', stopped: 'square', interrupted: 'circle-alert' };
+/** What a person has to do something about, what simply ended, and what is as good as it gets. */
+const toneOf = (end: RunEnd): 'waits' | 'over' | 'done' => (end.kind === 'answers' ? (end.waits ? 'waits' : end.not_saved !== undefined ? 'over' : 'done') : end.kind === 'report' ? 'done' : end.kind === 'stopped' ? 'over' : 'waits');
+const TONE_COLOR = { waits: 'amber', over: 'zinc', done: 'blue' } as const;
+const iconOf = (end: RunEnd): string => (end.kind === 'answers' && end.waits ? END_ICON.waits : END_ICON[end.kind]);
+/** Answers that are not in the workspace's file are never said to be given. */
+const answersWords = ({ found, waits, not_saved }: Extract<RunEnd, { kind: 'answers' }>): string => {
+    if (found === 0) return 'The repo alone answered nothing.';
+    const what = found === 1 ? 'the answer to one question' : `the answers to ${found} questions`;
+    if (waits) return `The repo shows ${what}. Not saved yet: that waits for a person.`;
+    if (not_saved !== undefined) return `The repo showed ${what}. ${not_saved}`;
+    return `The repo answered ${found === 1 ? 'one question' : `${found} questions`}.`;
+};
 const endWords = (end: RunEnd): string | null => {
     switch (end.kind) {
         case 'report': return null;
-        case 'answers': return `${end.found === 0 ? 'The repo alone answered nothing.' : `The repo answered ${end.found === 1 ? 'one question' : `${end.found} questions`}.`}${end.asked === 0 ? '' : ` Genie asks you ${end.asked === 1 ? 'the other one' : `the other ${end.asked}`}.`}`;
+        case 'answers': return `${answersWords(end)}${end.asked === 0 ? '' : ` Genie asks you ${end.asked === 1 ? 'the other one' : `the other ${end.asked}`}.`}`;
         case 'waits': return 'It ended, and its report waits for a person.';
         case 'stopped': return 'A person stopped it, so there is no report.';
         case 'no_report': case 'interrupted': return end.reason;
@@ -60,7 +72,7 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
                 <section className="flex flex-col gap-3">
                     <h2 className="flex items-center gap-2 text-sm font-semibold"><Icon name="history" size="sm" className="text-[var(--fg-2)]" />History</h2>
                     <Timeline animated={false}>
-                        {value.history.map((h) => <Timeline.Item key={h.key} date={h.started === null ? h.on : dayAndClock(h.started)} color={h.end.kind === 'report' || h.end.kind === 'answers' ? 'blue' : h.end.kind === 'stopped' ? 'zinc' : 'amber'}><Run row={h} touch={touch} onReport={onReport} /></Timeline.Item>)}
+                        {value.history.map((h) => <Timeline.Item key={h.key} date={h.started === null ? h.on : dayAndClock(h.started)} color={TONE_COLOR[toneOf(h.end)]}><Run row={h} touch={touch} onReport={onReport} /></Timeline.Item>)}
                     </Timeline>
                     {value.older > 0 ? <p className={MUTED}>{`${value.older} older not shown.`}</p> : null}
                 </section>
@@ -103,8 +115,8 @@ function Review({ review, reviews, agent, canStop, touch, onReport }: { review: 
                 </div>
                 {running !== null ? <Running now={running} title={review.title} /> : null}
                 {ended !== null ? (
-                    <p data-review-ended={ended.kind} role="status" className={`flex items-start gap-2 text-[13px] ${ended.kind === 'stopped' || ended.kind === 'answers' ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
-                        <Icon name={END_ICON[ended.kind]} size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{endWords(ended)}</span>
+                    <p data-review-ended={ended.kind} role="status" className={`flex items-start gap-2 text-[13px] ${toneOf(ended) === 'waits' ? 'text-[var(--warning)]' : 'text-[var(--fg-2)]'}`}>
+                        <Icon name={iconOf(ended)} size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{endWords(ended)}</span>
                     </p>
                 ) : null}
                 {no !== null ? <p data-review-refused="" role={tooLate ? 'status' : 'alert'} className={`flex items-start gap-2 text-[13px] ${tooLate ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}><Icon name={tooLate ? 'info' : 'circle-alert'} size="sm" className="mt-0.5 shrink-0" /><span>{no.reason}</span></p> : null}
@@ -136,7 +148,7 @@ function Run({ row, touch, onReport }: { row: HistoryRow; touch: boolean; onRepo
                 <span className="font-medium">{row.title}</span>
                 {row.by === null ? <span className={MUTED}>came with the repo</span> : <span className={`flex items-center gap-1 ${MUTED}`}><Icon name={WHO_ICON[row.by]} size="xs" />{WHO[row.by]}</span>}
             </p>
-            {words === null ? null : <p className="flex items-start gap-1.5 text-[13px] text-[var(--fg-2)]"><Icon name={END_ICON[end.kind]} size="xs" className="mt-1 shrink-0" /><span className="min-w-0 break-words">{words}</span></p>}
+            {words === null ? null : <p className="flex items-start gap-1.5 text-[13px] text-[var(--fg-2)]"><Icon name={iconOf(end)} size="xs" className="mt-1 shrink-0" /><span className="min-w-0 break-words">{words}</span></p>}
             {end.kind === 'report' ? <div><ReportButton id={end.report} on={row.on} touch={touch} onReport={onReport} /></div> : null}
         </div>
     );
@@ -182,7 +194,7 @@ function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & 
         <article data-report={id} className="flex flex-col gap-3">
             <header className="flex flex-col gap-1">
                 <h2 className="text-[15px] font-medium leading-snug">{title}</h2>
-                <p className="text-[13px] text-[var(--fg-2)]">What an agent saw in the repo that day. It does not say whether a law, a contract or a scheme is met; a person decides that.</p>
+                <p className="text-[13px] text-[var(--fg-2)]">What an agent saw in the repo that day. What was not found can be there under another name, or be done elsewhere. It does not say whether a law, a contract or a scheme is met; a person decides that.</p>
                 <p data-report-since={view.since.state} className={MUTED}>{sinceWords(view)}</p>
             </header>
             {view.controls.map((c) => <OneFinding key={c.id} control={c} touch={touch} />)}
@@ -199,10 +211,11 @@ function sinceWords({ since, controls, gone }: ReportView): string {
     return controls.every((c) => c.change === 'same') && gone.length === 0 ? `Nothing changed since the last one, of ${last}.` : `Compared with the last one, of ${last}.`;
 }
 
-const LISTS = [['seen', 'Seen'], ['missing', 'Missing'], ['ask', 'Ask a person']] as const;
+const LISTS = [['gaps', 'Gaps seen'], ['seen', 'Seen'], ['missing', 'Looked for, not found in the repo'], ['ask', 'Ask a person']] as const;
 
 function OneFinding({ control: c, touch }: { control: ReportControl; touch: boolean }) {
-    const [open, setOpen] = useState(c.change !== 'same');
+    // With nothing to compare it with, every control would be open: then only a gap is.
+    const [open, setOpen] = useState(c.change === null ? c.state === 'gap' : c.change !== 'same');
     const mark = c.change === 'new' ? 'New' : c.change === 'changed' ? 'Changed' : null;
     return (
         <Card data-finding={c.id} data-change={c.change ?? undefined} padding="sm">

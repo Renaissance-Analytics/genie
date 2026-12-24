@@ -230,6 +230,7 @@ import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
 import { ComplianceRuns } from './compliance-runs.js';
+import { repoPlaces } from './repo-places.js';
 import { codexServersOf, reviewDriverFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
@@ -3441,7 +3442,7 @@ async function main(): Promise<void> {
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
                 // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
-                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), answers: complianceAsking, mail: complianceMail, runs: complianceRuns, review: reviews, trust: hostUnarmedTrust },
+                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), answers: complianceAsking, look: (workspaceId) => repoPlaces(hostRegistry.workspace(workspaceId)?.path ?? null), mail: complianceMail, runs: complianceRuns, review: reviews, trust: hostUnarmedTrust },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];
