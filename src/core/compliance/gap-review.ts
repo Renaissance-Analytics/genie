@@ -54,14 +54,14 @@ export const gapSteps = (all: readonly Control[] = CONTROLS): readonly ReviewSte
 });
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-type Answer = ReadonlyMap<unknown, Record<string, unknown>>;
+export type Answer = ReadonlyMap<unknown, Record<string, unknown>>;
 
-/** What one step answered, by control; null: nothing that can be read. */
-function answerOf(output: unknown): Answer | null {
+/** What one step answered: its list of this name, by what each is about; null: nothing that can be read. */
+export function answersBy(output: unknown, list: string, key: string): Answer | null {
     try {
         const given = readReply((output as { reply: string }).reply);
-        if (!isRecord(given) || !Array.isArray(given.controls)) return null;
-        return new Map((given.controls as unknown[]).filter(isRecord).map((c) => [c.id, c]));
+        if (!isRecord(given) || !Array.isArray(given[list])) return null;
+        return new Map((given[list] as unknown[]).filter(isRecord).map((one) => [one[key], one]));
     } catch { return null; }
 }
 
@@ -84,37 +84,44 @@ async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, look: L
 
 const byPlace = (a: Finding, b: Finding): number => (a.where === b.where ? 0 : a.where! < b.where! ? -1 : 1);
 
-async function standing(c: Control, given: Answer | null, look: LookUp): Promise<ControlFindings> {
-    const one = given?.get(c.id), gaps: Finding[] = [], seen: Finding[] = [], claims: Finding[] = [];
-    let unused = 0;
-    for (const [kind, into] of [['gaps', gaps], ['seen', seen]] as const) {
-        const items = one?.[kind] ?? [];
-        if (!Array.isArray(items)) { unused += 1; continue; }
-        unused += Math.max(0, items.length - MOST);
-        for (const item of items.slice(0, MOST) as unknown[]) {
-            const place = await placeOf(kind, item, c.id, look);
-            if (place === null) unused += 1; else (place.claim ? claims : into).push(place.finding);
-        }
+/** The places in a list of the session's: what is there, what only a text says, and how many cannot be used. */
+export interface Places { readonly real: readonly Finding[]; readonly claims: readonly Finding[]; readonly unused: number }
+export async function placesOf(kind: 'gaps' | 'seen', items: unknown, id: string, look: LookUp): Promise<Places> {
+    const real: Finding[] = [], claims: Finding[] = [], list = items ?? [];
+    if (!Array.isArray(list)) return { real, claims, unused: 1 };
+    let unused = Math.max(0, list.length - MOST);
+    for (const item of list.slice(0, MOST) as unknown[]) {
+        const place = await placeOf(kind, item, id, look);
+        if (place === null) unused += 1; else (place.claim ? claims : real).push(place.finding);
     }
+    return { real: real.sort(byPlace), claims: claims.sort(byPlace), unused };
+}
+/** What is said of those that cannot be used. */
+export const leftOut = (unused: number): readonly string[] => (unused === 0 ? [] : [`Genie left out ${unused === 1 ? 'one finding' : `${unused} findings`} of the review: the place is not there as it was named, or it could not be used.`]);
+export const UNREAD = 'The review gave no answer here that Genie can read.';
+
+async function standing(c: Control, given: Answer | null, look: LookUp): Promise<ControlFindings> {
+    const one = given?.get(c.id), open = await placesOf('gaps', one?.gaps, c.id, look), done = await placesOf('seen', one?.seen, c.id, look);
+    const gaps = open.real, seen = done.real;
     const numbers = new Set<unknown>(Array.isArray(one?.not_found) ? one.not_found : []);
     const missing = c.repo_signals.flatMap((text, i) => (numbers.has(i + 1) ? [{ text }] : []));
     const state: FindingState = gaps.length > 0 ? 'gap' : seen.length > 0 ? 'seen' : missing.length > 0 ? 'not_seen' : 'not_assessed';
     const silence = c.repo_signals.length === 0 ? 'There is nothing to look for in a repo.'
-        : given === null ? 'The review gave no answer here that Genie can read.'
+        : given === null ? UNREAD
         : one === undefined ? 'The review said nothing about this.' : null;
     const ask: Finding[] = [
-        ...claims.sort(byPlace),
-        ...(unused > 0 ? [{ text: `Genie left out ${unused === 1 ? 'one finding' : `${unused} findings`} of the review: the place is not there as it was named, or it could not be used.` }] : []),
+        ...[...open.claims, ...done.claims].sort(byPlace),
+        ...leftOut(open.unused + done.unused).map((text) => ({ text })),
         ...(silence === null ? [] : [{ text: silence }]),
         ...c.not_in_a_repo.map((text) => ({ text: `A repo does not show: ${text}` })),
         { text: `What would show it: ${c.evidence}` },
     ];
-    return { id: c.id, state, gaps: gaps.sort(byPlace), seen: seen.sort(byPlace), missing, ask };
+    return { id: c.id, state, gaps, seen, missing, ask };
 }
 
 /** The report, out of what each step answered. Every control of these families is in it. Throws when no step's answer can be read. */
 export async function gapReport(outputs: Readonly<Record<string, unknown>>, look: LookUp, all: readonly Control[] = CONTROLS): Promise<ReportInput> {
-    const answers = new Map<string, Answer | null>(FAMILIES.map((family) => [family, answerOf(outputs[stepOf(family)])]));
+    const answers = new Map<string, Answer | null>(FAMILIES.map((family) => [family, answersBy(outputs[stepOf(family)], 'controls', 'id')]));
     if ([...answers.values()].every((a) => a === null)) throw new Error('no answer can be read');
     const controls: ControlFindings[] = [];
     for (const family of FAMILIES) for (const c of ofFamily(family, all)) controls.push(await standing(c, answers.get(family) ?? null, look));
