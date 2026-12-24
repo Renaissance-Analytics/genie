@@ -63,7 +63,7 @@ describe('the mail about a write that was refused', () => {
         const g = run();
         for (const told of ['It ended. The answers name Q-WE-ARE-COMPLIANT. Nothing was saved.', 'It ended, and its report is saved.']) await g.mail.ended(await g.mail.waits('agent-a', 'the run of "Repo gap review"', 'run'), { told });
         expect(claimsIn(g.mails[0]!.text)).toEqual([]);
-        expect(g.mails[0]!.text).toMatch(/^Genie: ended: the run of "Repo gap review"\. .*Compliance page/);
+        expect(g.mails[0]!.text).toMatch(/^Genie: ended: the run of "Repo gap review"\. .*Compliance tab\.$/);
         expect(g.mails[1]!.text).toBe('Genie: ended: the run of "Repo gap review". It ended, and its report is saved.');
     });
 });
