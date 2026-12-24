@@ -2771,7 +2771,7 @@ async function main(): Promise<void> {
     // PHP'S CACHE FILES HAVE A LIMIT (Tynn #1245): looked at once the sites are up, then every hour. Only PHP on Windows keeps such files.
     const phpCache = process.platform === 'win32' ? new PhpCacheKeeper({ ...phpCacheInputs(home), log: (line) => { say(line); lifecycleLog(line); } }) : undefined;
     if (phpCache) keepPhpCache(phpCache);
-    const nativeToolchain = nativeFeatureToolchain({ home, ...(phpCache ? { phpCache } : {}), cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, download: downloadFeature, busy: step => hostFeatures?.busy(step),
+    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {
