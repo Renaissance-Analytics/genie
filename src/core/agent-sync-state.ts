@@ -1,0 +1,40 @@
+import type { AgentPermissions, AgentRecord } from './identity.js';
+
+/**
+ * HOW AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), for the one small mark on its page and the lines under it.
+ */
+export const SYNC_KEYS = ['provider', 'model', 'instructions', 'permissions', 'mode', 'auto_approve', 'access_scope', 'skills_off', 'mcp_off', 'issue_watch', 'purpose'] as const;
+export type SyncKey = (typeof SYNC_KEYS)[number];
+
+export type AgentSyncState =
+    /** Tynn has what this machine has. */
+    | 'synced'
+    /** A change is kept here and goes when Tynn can be asked. */
+    | 'waiting'
+    /** Somebody else changed the same setting: both values are shown. */
+    | 'clash'
+    /** A setting stays here: it holds a key or a folder of this computer, or Tynn refuses it. */
+    | 'refused'
+    /** The signed-in person may not change this project's agents. */
+    | 'not-allowed'
+    | 'archived'
+    /** Tynn has no such agent (any more). */
+    | 'gone'
+    /** The change was made under another Tynn account. */
+    | 'other-account'
+    /** Genie's own list could not be read. */
+    | 'unreadable';
+
+/** One setting two people chose differently. `applied`: Tynn's narrower one is already in force here. */
+export interface SyncLine { readonly key: SyncKey; readonly label: string; readonly here: string; readonly tynn: string; readonly applied?: true }
+export interface SyncRefused { readonly key: SyncKey; readonly label: string; readonly why: string }
+export interface AgentSyncView { readonly state: AgentSyncState; readonly lines?: readonly SyncLine[]; readonly refused?: readonly SyncRefused[] }
+export type SyncChoice = 'mine' | 'tynn';
+export type SyncAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+/** Settings as an agent's record has them, to put here. `null` takes a model off. */
+export interface SyncedHere {
+    readonly provider?: string; readonly model?: string | null; readonly permissions?: AgentPermissions; readonly mode?: AgentRecord['mode'];
+    readonly autoApprove?: boolean; readonly accessScope?: AgentRecord['accessScope']; readonly skillsOff?: readonly string[]; readonly mcpOff?: readonly string[];
+    readonly issueWatch?: AgentRecord['issueWatch']; readonly purpose?: string;
+}
