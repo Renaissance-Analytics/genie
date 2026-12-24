@@ -149,6 +149,18 @@ describe('a push costs what it changed (the real Shell, rendered)', () => {
         expect({ StreamRow: n('StreamRow'), ChatReply: n('ChatReply') }).toEqual({ StreamRow: 1, ChatReply: 1 });
     });
 
+    it('a call that ends far up the page redraws its own row, says so, and no other row (Tynn #1296)', async () => {
+        const base = detail(40);
+        const running = base.rows.map((r, i): TimedEvent => (i === 10 && r.event.kind === 'tool' ? { ...r, event: { ...r.event, status: 'in_progress' } } : r));
+        await act(async () => root.render(draw(estate('idle'), { ...base, rows: running })));
+        const said = () => host.querySelector('[data-stream-row="r10"] [data-meta]')?.textContent;
+        expect(said()).toBe('running');
+        reset();
+        const end: TimedEvent = { id: 'r10-end', at: at0 + 60_000, event: { kind: 'tool', toolCallId: 'c10', name: null, title: null, status: 'completed', toolKind: null, rawInput: null } };
+        await act(async () => root.render(draw(estate('idle'), { ...base, rows: [...running, end] })));
+        expect({ said: said(), StreamRow: n('StreamRow') }).toEqual({ said: 'ok · 50s', StreamRow: 1 });
+    });
+
     it('a keystroke in the composer re-renders no thread row, no Stream row and not the Agent view', async () => {
         await act(async () => root.render(draw(estate('idle'), detail(40))));
         const change = vi.spyOn(keeper, 'change');

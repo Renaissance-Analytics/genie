@@ -82,6 +82,8 @@ export class StreamPrep {
     #last: TimedEvent | undefined;
     #undo: Undo | null = null;
 
+    constructor(_onBroken?: (why: string) => void) {}
+
     /** The prepared stream for `ledger`, reading only what changed since the last call. */
     update(ledger: readonly TimedEvent[]): PreparedStream {
         const n = ledger.length;
