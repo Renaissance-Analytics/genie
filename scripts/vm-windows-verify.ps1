@@ -128,25 +128,19 @@ if (-not $SkipSource) {
     Run 'npm test' 'test.log'
     Get-Content test.log -Tail 12
 
-    # The two LIVE terminal checks, through the real engine (node-pty via fancy-term-host).
+    # The two LIVE terminal checks, through the real engine (fancy-pty via fancy-term-host).
     # verify:leak is the measurement genie#805 lacked, and Windows (conpty) is where that
     # incident's numbers came from, so this is the baseline that can actually go red.
     Step 'live terminal + leak baseline'
     Run 'npm run verify:terminal' 'terminal.log'
     Get-Content terminal.log -Tail 10
-    # The leak baseline is RED on Windows by design until fancy-term-host runs on fancy-pty
-    # (node-pty/conpty retains ~1 thread, ~18 handles, ~13 MB per exited pty — genie#805, and
-    # what took v1 down in genie#867). It is REPORTED here, not a gate, so the checks after it
-    # still run; the fancy-pty acceptance turns it back into a throw.
+    # A pty held in this process kept ~1 thread, ~18 handles and ~13 MB after its exit (genie#805, and what took v1 down
+    # in genie#867). Each terminal is a fancy-pty helper of its own now, so a red leak check stops the run.
     & cmd /c 'npm run verify:leak > leak.log 2>&1'
     $leak = $LASTEXITCODE
     Get-Content leak.log -Tail 14
-    # With fancy-pty installed (fancy-term-host >= 0.10) the leak check IS the gate — the owner's
-    # release hold is "until fancy-pty passes the Windows VM acceptance", and this is the number.
-    $fancyPty = Test-Path (Join-Path $root 'node_modules\@particle-academy\fancy-pty\package.json')
-    if ($leak -eq 0) { Write-Output 'LEAK BASELINE: GREEN' }
-    elseif ($fancyPty) { throw "LEAK CHECK RED (exit $leak) with fancy-pty installed — the acceptance gate" }
-    else { Write-Output "LEAK BASELINE: RED (exit $leak) — known until fancy-pty; not a gate without it" }
+    if ($leak -ne 0) { throw "LEAK CHECK RED (exit $leak)" }
+    Write-Output 'LEAK CHECK: GREEN'
 
     Step 'build'
     Run 'npm run build' 'build.log'
@@ -197,8 +191,9 @@ if (-not $SkipInstaller) {
     $exe = Join-Path $installDir 'Genie.exe'
     if (-not (Test-Path $exe)) { throw "installed, but $exe is not there" }
     Write-Output "installed: $exe"
-    $unpacked = Join-Path $installDir 'resources\app.asar.unpacked\node_modules\node-pty'
-    Write-Output ("node-pty unpacked: " + (Test-Path $unpacked))
+    $helper = Join-Path $installDir 'resources\app.asar.unpacked\node_modules\@particle-academy\fancy-pty\bin\win32-x64\fancy-pty-helper.exe'
+    if (-not (Test-Path $helper)) { throw "no terminal helper at $helper" }
+    Write-Output ("the terminal helper: sha256 " + (Get-FileHash $helper).Hash)
 
     # Two Start-menu shortcuts (the owner, 2026-10-13): electron-builder's own, and build/installer.nsh's doctor one —
     # the same executable with --doctor. The normal one is the positive control: it must be there too.
