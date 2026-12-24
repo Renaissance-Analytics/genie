@@ -254,7 +254,8 @@ export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, 
     const [value, setValue] = useState('');
     const [state, setState] = useState<ConnectProgress>({ kind: 'idle' });
     // "Connect to my workstations" reads Tynn's list again each time it opens (M0 finding 1); so does the other form, quietly.
-    useEffect(() => { if (mode === 'workstations') onRefresh?.(); else if (mode === 'other') onRecheck?.(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { if (mode === 'workstations') onRefresh?.(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { if (mode === 'other') onRecheck?.(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
     const open = () => {
         if (!openLink) { setState({ kind: 'failed', reason: 'Share links open from Genie on a desktop' }); return; }
         setState({ kind: 'working', step: 'Checking the link…' });
