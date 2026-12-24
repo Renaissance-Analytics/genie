@@ -45,13 +45,13 @@ export function HostButton({ action, of, run, underWay = false, disabled, childr
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
         <Popover open={refused !== null || waits} onOpenChange={() => {}} placement="bottom">
             <Popover.Trigger className="inline-flex min-w-0 shrink-0">
-                <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`[&>.animate-spin]:shrink-0 ${className ?? ''}`} data-host-action={action} loading={busy} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
+                <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) work.start(key, async () => { const answer = await run(); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, again); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : children}
                 </Button>
             </Popover.Trigger>
-            <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className={`flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>
-                <span className="min-w-0 break-words">{refused === null ? 'No answer yet' : wordsFor(refused)}</span>
+            <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
+                <span className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : wordsFor(refused)}</span>
                 <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); if (refused === null) putAway(true); else work.clear(key); }} />
             </Popover.Content>
         </Popover>
