@@ -39,7 +39,7 @@ function genie(t: ReturnType<typeof agentTynn>, roster: AgentRecord[], d = disk(
         bindings: async (a) => (bound.on ? [{ userId: bound.person, projectId: t.project, remoteId: `remote-${a.name}` }] : []),
         purposeOf: async (a) => purposes[a.name] ?? null,
         tynn: () => t.tynn as never,
-        applyNarrower: async (id, settings) => { applied.push(settings as Record<string, unknown>); const i = roster.findIndex((a) => a.id === id); roster[i] = { ...roster[i]!, ...settings }; },
+        applyNarrower: async (id, settings) => { applied.push(settings as Record<string, unknown>); const i = roster.findIndex((a) => a.id === id); roster[i] = { ...roster[i]!, ...settings } as AgentRecord; },
         schedule: (ms, fn) => { const timer = { ms, fn, off: false }; timers.push(timer); return () => { timer.off = true; }; },
         newId: () => `change-${String(++ids).padStart(4, '0')}`,
         log: (line) => log.push(line),
