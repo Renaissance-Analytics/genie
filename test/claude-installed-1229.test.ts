@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LAUNCH_FAILED } from '../src/core/claude-start-failure.js';
 import { planCliRepair, planCliUpdate } from '../src/core/cli-repair.js';
@@ -9,6 +11,7 @@ import { startupTasks } from '../src/core/startup-updates.js';
 import { isHere, withProviderHealth, type ToolStatus } from '../src/core/toolchain.js';
 import { diagnose, switchDriver, type AgentOpsPorts } from '../src/main/agent-ops-host.js';
 import { runCliRepair } from '../src/main/cli-repair.js';
+import { nativeFeatureToolchain } from '../src/main/feature-native-toolchain.js';
 import { ProviderHealthBook, checkProviderHealth, realProviderHealthPorts, type ProviderHealthPorts } from '../src/main/provider-health.js';
 import { missingCli, providerBinary, providerStartProblem } from '../src/main/session-host.js';
 
@@ -313,6 +316,21 @@ describe('an agent on it', () => {
         // The row's own version probe never opens Claude desktop.
         expect(code('src/main/feature-native-toolchain.ts')).toMatch(/opensDesktopApp\(provider[\s\S]{0,300}opens \? \{ stdout: '', exitCode: 1/);
     });
+});
+
+describe('Check for updates goes tool by tool', () => {
+    // Each of them waited for every agent CLI, so one that does not answer cost a minute for each tool on the machine.
+    it.each([['git', []], ['codex', ['codex']], ['claude-code', ['claude']]] as const)('the check of %s asks the agent CLIs %j', async (tool, clis) => {
+        const home = mkdtempSync(join(tmpdir(), 'genie-1229-')), asked: string[] = [];
+        try {
+            const tc = nativeFeatureToolchain({
+                home, providerHealth: new ProviderHealthBook(async (provider) => { asked.push(provider); return health({ provider } as never); }), busy: () => {},
+                activity: async () => ({ agents: [], processes: [], services: [] }) as never, download: async () => { throw new Error('offline'); },
+            });
+            await tc.probeTool!(tool);
+            expect(asked).toEqual(clis);
+        } finally { rmSync(home, { recursive: true, force: true }); }
+    }, 60_000);
 });
 
 describe('Update and Repair on one that did not answer', () => {
