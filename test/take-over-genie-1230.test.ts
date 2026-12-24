@@ -51,7 +51,7 @@ async function handedTo(provider: 'claude' | 'codex'): Promise<readonly McpServe
     vi.stubEnv('CODEX_HOME', home);
     const handed: Array<Parameters<DriverFor>[3]> = [];
     const driverFor: DriverFor = (_agent, _cwd, _resume, extras) => { handed.push(extras); return () => ({ start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null, ready: new Promise<void>(() => {}) }); };
-    const host = new SessionHost({ userData: dir, driverFor, stopGraceMs: 0, mcpServersFor: () => [GENIE], prepareMcpServers: async () => [GENIE] });
+    const host = new SessionHost({ userData: dir, driverFor, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, stopGraceMs: 0, mcpServersFor: () => [GENIE], prepareMcpServers: async () => [GENIE] });
     hosts.push(host);
     expect(host.start(record(provider), ws)).toEqual({ ok: true });
     await vi.waitFor(() => expect(handed).toHaveLength(1));

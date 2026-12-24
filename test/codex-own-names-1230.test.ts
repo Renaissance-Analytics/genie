@@ -122,7 +122,7 @@ function session(provider: 'claude' | 'codex') {
     const reported: Array<readonly McpServerReport[]> = [];
     const driverFor: DriverFor = (_agent, _cwd, _resume, extras) => { handed.push(extras); return ({ events: own }) => { events = own; return { start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null, ready: new Promise<void>(() => {}) }; }; };
     const record = agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider, name: 'atlas' });
-    const host = new SessionHost({ userData: dir, driverFor, stopGraceMs: 0, mcpServersFor: () => [GENIE], prepareMcpServers: async () => [GENIE, TYNN], onMcpServers: (_id, reports) => { reported.push(reports); } });
+    const host = new SessionHost({ userData: dir, driverFor, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, stopGraceMs: 0, mcpServersFor: () => [GENIE], prepareMcpServers: async () => [GENIE, TYNN], onMcpServers: (_id, reports) => { reported.push(reports); } });
     hosts.push(host);
     return { host, record, handed, reported, events: () => events!, start: async () => { expect(host.start(record, ws)).toEqual({ ok: true }); await vi.waitFor(() => expect(handed).toHaveLength(1)); return handed[0]!; } };
 }

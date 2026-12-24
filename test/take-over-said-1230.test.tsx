@@ -44,10 +44,11 @@ const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let root: Root, box: HTMLElement;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; asked = []; box = document.createElement('div'); document.body.append(box); root = createRoot(box); });
 afterEach(async () => { await act(async () => { root.unmount(); }); box.remove(); vi.useRealTimers(); });
-async function open(agents = [row(AGENT, 'atlas')], route = `genie://agent/${AGENT}`): Promise<void> {
+async function open(agents = [row(AGENT, 'atlas')], route = `genie://agent/${AGENT}`, shown = '[data-action="take-over"]'): Promise<void> {
     window.location.hash = `#${route}`;
     await act(async () => { root.render(<App bridge={bridgeWith(agents)} />); });
-    await act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
+    // The page asks for its agent first; a busy machine takes longer than a fixed wait.
+    for (const end = Date.now() + 10_000; Date.now() < end && document.querySelector(shown) === null;) await act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
 }
 const one = (selector: string): HTMLElement => { const found = document.querySelector<HTMLElement>(selector); if (!found) throw new Error(`${selector} is not on the screen`); return found; };
 const press = (selector: string) => act(async () => { one(selector).click(); });
@@ -134,7 +135,7 @@ describe('the strip over any page says who waits', () => {
     });
 
     it.each([[['atlas'], 'atlas starts by itself'], [['atlas', 'kai', 'nova'], '3 agents start by themselves']])('in the app, %s waiting', async (names, words) => {
-        await open([...names.map((n) => waits(n)), waits('other', 'Genie is updating Codex; this agent starts by itself when that is done.')]);
+        await open([...names.map((n) => waits(n)), waits('other', 'Genie is updating Codex; this agent starts by itself when that is done.')], undefined, '[data-action="start"]');
         await press('[data-action="start"]');
         expect(one('[data-dock-notice="held"]').textContent).toContain(words);
         expect(one('[data-dock-notice="held"]').textContent).not.toContain('this agent');

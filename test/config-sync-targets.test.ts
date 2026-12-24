@@ -67,10 +67,10 @@ describe('the four targets', () => {
     });
 
     it('a target whose setting is off writes nothing and does not remove what is there; a failing target reports alone', async () => {
-        const m = memFs({ '/w/tynn/.cursor/mcp.json': JSON.stringify({ mcpServers: { genie: { url: 'http://old' } } }), __cursor_fails__: '1' });
+        const m = memFs({ '/w/tynn/.cursor/mcp.json': JSON.stringify({ mcpServers: { genie: { url: 'http://127.0.0.1:1/old' } } }), __cursor_fails__: '1' });
         const off = await configSync(configSyncTargets({ workspacePath: '/w/tynn', fs: m.fs, flags: { ...flags, mcp_sync_cursor: false } }), payload);
         expect(off.find((r) => r.id === 'cursor')).toEqual({ id: 'cursor', label: 'Cursor (.cursor/mcp.json)', ok: true });
-        expect(JSON.parse(m.files.get('/w/tynn/.cursor/mcp.json')!).mcpServers.genie.url).toBe('http://old');
+        expect(JSON.parse(m.files.get('/w/tynn/.cursor/mcp.json')!).mcpServers.genie.url).toBe('http://127.0.0.1:1/old');
 
         const failing = await configSync(configSyncTargets({ workspacePath: '/w/tynn', fs: m.fs, flags }), payload);
         expect(failing.find((r) => r.id === 'cursor')).toMatchObject({ ok: false, error: 'EACCES: .cursor is read-only' });

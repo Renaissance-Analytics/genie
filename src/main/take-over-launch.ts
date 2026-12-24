@@ -50,7 +50,8 @@ const reasonOf = (error: unknown): string => (error instanceof Error ? error.mes
 
 /** One word of a terminal's command line (fancy-term-host `parseCommandLine`), or `null`: it cannot be written as one. */
 function commandWord(text: string): string | null {
-    if (text !== '' && !/\s/.test(text) && !text.startsWith('"')) return text;
+    // One the person gave in quotes already is a word (GENIE2_CLAUDE_BINARY).
+    if (/^"[^"]+"$/.test(text) || (text !== '' && !/\s/.test(text) && !text.startsWith('"'))) return text;
     return text.includes('"') ? null : `"${text}"`;
 }
 

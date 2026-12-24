@@ -76,6 +76,12 @@ interface Live {
 /** How many bursts to remember. A minute of bars needs twelve; this is ten minutes at 1 Hz. */
 const BURSTS_KEPT = 600;
 
+/** Genie going, the window closing and the TUI's own end can each say it: the first counts. */
+function once(fn: (() => void) | undefined): () => void {
+    let left = fn;
+    return () => { const now = left; left = undefined; now?.(); };
+}
+
 export class TakeOverHost {
     readonly #terminals: TakeOverOptions['terminals'];
     readonly #accountFor: TakeOverOptions['accountFor'];
@@ -165,7 +171,7 @@ export class TakeOverHost {
         try { opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) }); }
         catch (error) { return { ok: false, reason: takeOverRefused(error instanceof Error ? error.message : String(error)) }; }
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
-        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: options.ended ?? (() => {}) });
+        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: once(options.ended) });
         this.#changed();
         if (!window) return { ok: true, terminalId: opened.id, started: true, ...(options.noTynn ? { noTynn: options.noTynn } : {}) };
         this.#openWindow(`genie://takeover/${opened.id}`);
