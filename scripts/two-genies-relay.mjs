@@ -207,6 +207,7 @@ if (process.env.STAND_IN_CA && typeof tls.getCACertificates === 'function') {
 /**
  * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
  * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs. `agents`: rows for its agents.json (id, name, and more).
+ * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it, for the visit (session_only) and not at all without one.
  */
 export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
@@ -251,7 +252,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
             if (path === `/api/v1/workstations/${person.workstation}/enroll`) { state.enrolled.set(person.workstation, body.host_public_key); return reply(200, { ok: true }); }
             if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation }, role: 'pilot' });
             if (path === '/api/v1/workstations/connectable') {
-                return reply(200, { workstations: person.side === 'viewer' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: 'active', connectable: state.active, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION) }] : [] });
+                if (person.side === 'viewer' && state.link && !state.active) return reply(200, { workstations: [] });
+                return reply(200, { workstations: person.side === 'viewer' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: 'active', connectable: state.active, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link ? { share_origin: 'link', session_only: true } : {}) }] : [] });
             }
             if (person.side === 'viewer' && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant` && state.active) {
                 return reply(201, { token: mint(person, body.pop_jwk), relay_endpoint: relay.url, host_public_key: state.enrolled.get(HOST_WORKSTATION) ?? null });
