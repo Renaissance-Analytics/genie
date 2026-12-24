@@ -956,8 +956,10 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         const e = payload as BatonEvent;
         const lostTo = state.driving && !e.mine && e.by !== null ? e.by : e.mine ? null : (state.batonLostTo ?? null);
         // The mode the person at the host set (Tynn #732): said on every baton event, absent = full control.
-        const could = hasFullControl(state);
+        const could = hasFullControl(state), watched = state.viewOnly === true;
         setState({ driver: e.driver, driving: e.mine, locked: e.locked, batonLostTo: lostTo, viewOnly: e.viewOnly === true });
+        // View taken off while nobody drives: it drives at once, as when it connected, or each control it has again would be refused (Tynn #1265).
+        if (watched && e.viewOnly !== true && e.driver === null && !e.locked && options.drive === true && options.companion === undefined) void control('baton.take');
         // Set to View and back: its sites are another answer now (Tynn #1078).
         if (options.browseSites && could && !hasFullControl(state)) void sayShared();
         else if (options.browseSites && !could && hasFullControl(state)) void read<FeatureData>('features.snapshot').then(sayRoutes).catch(() => {});

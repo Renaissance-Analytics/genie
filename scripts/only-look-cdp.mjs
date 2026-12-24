@@ -130,6 +130,7 @@ async function both(part, scope) {
     check(refused === null, `${part}-7-nothing-was-sent-that-the-host-refused`, refused ?? '');
 
     check(await press(g, page, 'control'), `${part}-8-back-to-Control-at-the-host`);
+    check(await until(() => page.evaluate(() => window.genieTestRemote.state()?.driving === true || null), 20_000) === true, `${part}-8b-and-it-drives-again-by-itself`);
     await go(page, HOME);
     const kept = await until(() => page.evaluate((s) => document.querySelector(s)?.textContent ?? null, box), 10_000);
     await page.shot(join(OUT, `${part}-control-again-workspace.png`));
