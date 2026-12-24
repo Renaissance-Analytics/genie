@@ -208,7 +208,7 @@ export class GenieBrowser {
         if (this.#questions[0]?.id === id) this.#settle((q) => q.id === id, close);
     }
 
-    /** Its pages are gone: nothing is left to ask. */
+    /** Its pages are gone, or it is connected again: nothing is left to ask, and a page that is there stays. */
     withdraw(machine: string): void {
         this.#settle((q) => q.machine === machine, false);
     }

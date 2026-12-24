@@ -54,6 +54,8 @@ export class GenieBrowserSet {
     readonly #sessions = new Set<string>();
     /** The machines the person left whose pages are being closed: asked about once. */
     readonly #leaving = new Map<string, Promise<void>>();
+    /** Of those, the ones connected again since. */
+    readonly #back = new Set<string>();
     #connected: readonly BrowserMachine[] = [];
     #notice: string | null = null;
     #noticeRestart = false;
@@ -73,10 +75,17 @@ export class GenieBrowserSet {
         for (const { browser } of this.#windows.values()) browser.setNotice(notice, restart);
     }
 
-    /** The machines connected now. */
+    /** The machines connected now. One that came back is not asked about any more: the pages kept for the question stay. */
     machines(connected: readonly BrowserMachine[]): void {
+        const before = new Set(this.#connected.map((m) => m.key));
         this.#connected = connected;
         for (const { browser } of this.#own()) browser.setMachines(connected);
+        for (const { key } of connected) {
+            // Listed all along, it did not come back: a machine can be forgotten while a window is still connected to it.
+            if (before.has(key) || !this.#leaving.has(key)) continue;
+            this.#back.add(key);
+            for (const { browser } of this.#own()) browser.withdraw(key);
+        }
     }
 
     /** `machine` did not open `host`: its tabs say `words`. */
@@ -92,7 +101,9 @@ export class GenieBrowserSet {
     machineLeft(machine: string, removed: boolean): Promise<void> {
         if (!this.#sessions.has(machine)) return Promise.resolve();
         if (removed) { this.#closePages(machine); return Promise.resolve(); }
-        const leaving = this.#leaving.get(machine) ?? this.#leave(machine).finally(() => { this.#leaving.delete(machine); });
+        // Left once more after it came back: that is the word that counts.
+        this.#back.delete(machine);
+        const leaving = this.#leaving.get(machine) ?? this.#leave(machine).finally(() => { this.#leaving.delete(machine); this.#back.delete(machine); });
         this.#leaving.set(machine, leaving);
         return leaving;
     }
@@ -114,7 +125,7 @@ export class GenieBrowserSet {
         // Those the person closed meanwhile, or that a removal did, are not asked about.
         const unsaved = pages.filter((page, i) => typed[i] && page.entry.browser.pagesOf(machine).some((p) => p.id === page.id));
         const first = unsaved[0];
-        if (!first) return;
+        if (!first || this.#back.has(machine)) return;
         // In front, on the page it is about: the person's own Disconnect brought it up.
         first.entry.shell.bringUp('user-gesture');
         first.entry.browser.activate(first.id);

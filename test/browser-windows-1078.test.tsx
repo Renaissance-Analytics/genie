@@ -509,6 +509,21 @@ describe('leaving a machine closes its pages', () => {
         expect(t.views[0]!.destroyed).toBe(false);
     });
 
+    it('connected again and left again before its pages said: asked, once', async () => {
+        const t = three();
+        let say: (typed: boolean) => void = () => {};
+        t.views[0]!.typed = new Promise((done) => { say = done; });
+        t.answer = async () => false;
+        const left = t.set.machineLeft(STUDIO.key, false);
+        t.set.machines([ATTIC]);
+        t.set.machines([STUDIO, ATTIC]);
+        t.set.machines([ATTIC]);
+        const again = t.set.machineLeft(STUDIO.key, false);
+        say(true);
+        await Promise.all([left, again]);
+        expect(t.questions).toEqual([{ name: 'studio', pages: ['Payroll'] }]);
+    });
+
     it('forgotten while a window is still connected to it, and another machine’s news comes: it did not come back, so the question stands', async () => {
         const { t, question } = await asking();
         t.set.machines([STUDIO, { ...ATTIC, hosts: [] }]);
