@@ -7,7 +7,7 @@ import { COMPLIANCE_DIR, FOLDER_AWAY, PROFILE_FILE } from '../core/compliance/pr
 import { REPORTS_FOLDER } from '../core/compliance/report.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import { resolveProgram } from '../core/program-lookup.js';
-import { ComplianceHeld, type HeldWrite, type Hold } from './compliance-held.js';
+import { ComplianceHeld, type HeldWrite, type Hold, type Said } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { gitIgnoredOver, type GitIgnoreAnswer } from './dotenv-sync.js';
 import { fileIsTracked, GIT_NEEDS_TRUST, gitMayRun } from './git-read-policy.js';
@@ -55,8 +55,8 @@ export interface Asker {
 /** How a write that waited for a person ended, once it did (Tynn #520). */
 export type Settled = (end: 'dropped' | { readonly saved: string } | { readonly refused: string }) => void;
 
-/** What to write in place of what was found, or why not. */
-export type NextValue = (found: FoundText) => { readonly ok: true; readonly value: unknown; readonly changed: boolean } | { readonly ok: false; readonly reason: string };
+/** What to write in place of what was found, or why not. `about`: the questions whose answers are still to be written. */
+export type NextValue = (found: FoundText, about: readonly string[]) => { readonly ok: true; readonly value: unknown; readonly changed: boolean } | { readonly ok: false; readonly reason: string };
 
 /** A new file in one of its folders: its name out of the names that are there, and its text once `reads` was read. */
 export interface NewFile {
@@ -83,7 +83,7 @@ type Planned = { readonly ok: false; readonly reason: string } | {
 };
 /** Why an answer did not do it, and whether the same answer may do it yet. */
 interface NotDone { readonly why: string; readonly again: boolean }
-interface Writing { readonly key: string; readonly what: string; /** compliance-held.ts `HeldWrite.same`. */ readonly same: string | null; readonly asker: Asker | null; /** Its agent was promised a mail: what for (compliance-mail.ts). */ readonly note: string | null; readonly settled: Settled | null; readonly plan: () => Promise<Planned> }
+interface Writing { readonly key: string; readonly what: string; /** compliance-held.ts. */ readonly said: Said | null; readonly asker: Asker | null; /** Its agent was promised a mail: what for (compliance-mail.ts). */ readonly note: string | null; readonly settled: Settled | null; readonly plan: (said: Said | null) => Promise<Planned> }
 
 export interface ComplianceFilePorts {
     readonly gitIgnored: (dir: string, file: string) => Promise<GitIgnoreAnswer>;
@@ -93,7 +93,7 @@ export interface ComplianceFilePorts {
     readonly untrack: (root: string, path: string) => Promise<string | null>;
     readonly seen: (dir: string) => Promise<RepoSeen>;
     readonly held: ComplianceHeld;
-    readonly mail: Pick<HeldMail, 'waits' | 'ended'>;
+    readonly mail: Pick<HeldMail, 'waits' | 'isAbout' | 'ended'>;
 }
 
 /** GitHub's answer about one repo, on the sign-in there is; null when it gives none. */
@@ -174,15 +174,16 @@ export class ComplianceFiles {
         }
     }
 
-    /** Changes one file from what it holds: read, decided and written as one turn, whole or not at all. `same`: who says it about
-     * what, so that it waits once however often it is said. */
-    change(place: CompliancePlace, name: string, next: NextValue, asker: Asker | null = null, same: string | null = null): Promise<WriteOutcome> {
-        return this.#inTurn(() => this.#write(place, { key: name, what: name === PROFILE_FILE ? 'the answers about this workspace' : name, same, asker, note: null, settled: null, plan: () => this.#planChange(place.folder, name, next) }));
+    /** Changes one file from what it holds: read, decided and written as one turn, whole or not at all. `said`: who answers which
+     * questions, so that one answer to each waits however often it is given. `agentId`: who hears of it by mail. */
+    change(place: CompliancePlace, name: string, next: NextValue, said: Said, agentId: string | null = null): Promise<WriteOutcome> {
+        const asker = agentId === null ? null : { agentId, what: said.words(said.about) };
+        return this.#inTurn(() => this.#write(place, { key: name, what: name === PROFILE_FILE ? 'the answers about this workspace' : name, said, asker, note: null, settled: null, plan: (now) => this.#planChange(place.folder, name, (found) => next(found, (now ?? said).about)) }));
     }
 
     /** Writes a new file and never over another. `settled` hears how it ended if it has to wait. */
     add(place: CompliancePlace, folder: string, file: NewFile, asker: Asker | null = null, settled: Settled | null = null): Promise<WriteOutcome> {
-        return this.#inTurn(() => this.#write(place, { key: folder, what: file.what, same: null, asker, note: null, settled, plan: () => this.#planNew(place.folder, folder, file) }));
+        return this.#inTurn(() => this.#write(place, { key: folder, what: file.what, said: null, asker, note: null, settled, plan: () => this.#planNew(place.folder, folder, file) }));
     }
 
     /** THE PERSON'S ANSWER, from their Deck (deck-answer.ts, the only caller). What did not work is thrown in words. */
@@ -220,7 +221,7 @@ export class ComplianceFiles {
         return mine;
     }
 
-    async #planChange(folder: string, name: string, next: NextValue): Promise<Planned> {
+    async #planChange(folder: string, name: string, next: (found: FoundText) => ReturnType<NextValue>): Promise<Planned> {
         const found = await this.read(folder, name);
         const wanted = next(found);
         if (!wanted.ok) return wanted;
@@ -247,7 +248,7 @@ export class ComplianceFiles {
 
     /** One that waited, tried now. Its agent hears how it ended, unless it waits again. */
     async #again(write: HeldWrite): Promise<WriteOutcome> {
-        const done = await write.run();
+        const done = await write.run(write.said ?? null);
         if (done.ok) await this.#ended(write, { saved: done.path });
         else if (done.held === undefined && !done.full) await this.#ended(write, { refused: done.reason });
         return done;
@@ -261,7 +262,7 @@ export class ComplianceFiles {
     /** `after`: what waited before it was tried already. */
     async #write(place: CompliancePlace, writing: Writing, after = false): Promise<WriteOutcome> {
         const { held } = this.#ports, { workspaceId, folder } = place;
-        const planned = await writing.plan();
+        const planned = await writing.plan(writing.said);
         if (!planned.ok) return planned;
         const path = `${COMPLIANCE_DIR}/${planned.name}`;
         // Something that waits may change it yet: then "it says this already" is not so.
@@ -273,8 +274,8 @@ export class ComplianceFiles {
                 await this.#ended(writing, { refused: full });
                 return { ok: false, full: true, reason: `Not saved. ${WARNING[hold.told]} ${full}` };
             }
-            const note = writing.note ?? held.noteOf(workspaceId, writing) ?? (writing.asker === null ? null : await this.#ports.mail.waits(writing.asker.agentId, writing.asker.what));
-            held.hold(workspaceId, { key: writing.key, what: writing.what, same: writing.same, folder, name: planned.name, note, settled: writing.settled, run: () => this.#write(place, { ...writing, note }) }, hold);
+            const note = await this.#noteFor(workspaceId, writing);
+            held.hold(workspaceId, { key: writing.key, what: writing.what, said: writing.said, folder, name: planned.name, note, settled: writing.settled, run: (said) => this.#write(place, { ...writing, said, note }) }, hold);
             return { ok: false, held: hold.told, reason: `Not saved yet. ${WARNING[hold.told]} It waits on Genie's Deck, where only a person can answer; it is lost if Genie stops before that.${note === null ? '' : ' You get a mail when it is saved, when it is not, or when it is lost: do not ask again.'}` };
         }
         // What was held for the same file goes first, so that the later word stays the last one.
@@ -292,6 +293,15 @@ export class ComplianceFiles {
             return { ok: false, reason: `${path} could not be written: ${codeOf(error)}.` };
         }
         return { ok: true, path, changed: true };
+    }
+
+    /** The mail its agent is promised. None comes for what this takes the place of; one that is left in part is about that part. */
+    async #noteFor(workspaceId: string, { key, said, asker, note: own }: Writing): Promise<string | null> {
+        const { held, mail } = this.#ports, { cut, gone } = held.replacedBy(workspaceId, { key, said });
+        const note = own ?? (asker === null ? null : await mail.waits(asker.agentId, said?.words(said.about) ?? asker.what));
+        for (const w of gone) await mail.isAbout(w.note, null);
+        for (const w of cut) await mail.isAbout(w.note, w.said!.words(w.said!.about));
+        return note;
     }
 
     /** What a person must be asked before this is written, or null. */
