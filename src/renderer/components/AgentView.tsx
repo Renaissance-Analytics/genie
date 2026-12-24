@@ -13,7 +13,7 @@ import type { ToolOutputReply } from '../../core/tool-row-bound.js';
 import { activityBars, outputHistogram, outputTotalLabel, activityLedger, lastOutputLabel, type TakeOverProbe } from '../../core/observed.js';
 import { contextNote, diffHeader, headerActions, personaView, planSteps, processEnded, railMode, railSummary, tabNote } from '../../core/agent-view.js';
 import { agentIndex, type IndexLive } from '../../core/agent-index.js';
-import { agentColumns } from '../../core/agent-columns.js';
+import { agentColumns, barFolds } from '../../core/agent-columns.js';
 import { readIndexCollapsed, turnNumbers, writeIndexCollapsed } from '../../core/index-column.js';
 import type { McpRow } from '../../core/agent-mcp.js';
 import { McpServerSwitches, SkillsAndCommands } from './AgentSkills.js';
@@ -585,6 +585,11 @@ function AgentViewBody({
     // THE TERMINAL BLOCK (the board's blind state): an observed agent's column carries its Take Over window's facts.
     const termBlock = agent.fidelity === 'observed' && takeOver ? takeOver : null;
 
+    // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell. A move, a restart or an
+    // account it stays on asks for the person's attention, and stays in the bar.
+    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, restarting: session.account.restarting }) : null;
+    const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && !session.account.movesTo && !session.account.restarting && !session.account.stays ? accountSaid : null;
+
     // A tab the agent does not have falls back to its first one, rather than rendering an empty
     // body under a tab strip that does not contain the selected tab.
     const active = tabs.includes(tab) ? tab : (tabs[0] ?? 'changes');
@@ -858,11 +863,11 @@ function AgentViewBody({
                             <span data-agent-runs-on={session.account.id} data-moves-to={session.account.movesTo?.id} data-restarting={session.account.restarting ? 'true' : undefined} data-stays={session.account.stays ? 'true' : undefined}
                                 title={session.account.stays
                                     ? `It did not move to ${session.account.stays.label}: ${session.account.stays.why}. Restart on ${session.account.stays.label} now starts a new chat there.`
-                                    : accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, restarting: session.account.restarting }).title}
-                                className={`min-w-0 max-w-full shrink truncate text-xs ${session.account.movesTo || session.account.restarting || session.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
+                                    : accountSaid!.title}
+                                className={accountInMenu ? 'sr-only' : `min-w-0 max-w-full shrink truncate text-xs ${session.account.movesTo || session.account.restarting || session.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
                                 {session.account.stays
                                     ? `Stays on ${session.account.label}: ${session.account.stays.why}`
-                                    : accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, restarting: session.account.restarting }).words}
+                                    : accountSaid!.words}
                             </span>
                         ) : null}
                         {actions.moveNow && onMoveNow && session?.account?.stays ? (
@@ -939,6 +944,7 @@ function AgentViewBody({
                                     </Button>
                                 </Dropdown.Trigger>
                                 <Dropdown.Items>
+                                    {accountInMenu ? <p data-menu-account="" title={accountInMenu.title} className="border-b border-[var(--border-1)] px-3 py-1.5 text-[11px] text-[var(--fg-3)]">{accountInMenu.words}</p> : null}
                                     {menu.map((item) => (
                                         <Dropdown.Item key={item.id} {...(item.danger ? { danger: true } : {})} onClick={() => act(item.id)}>
                                             <span className="flex flex-col"><span>{item.label}</span><span className="text-[11px] text-[var(--fg-4)]">{item.hint}</span></span>
@@ -1136,7 +1142,8 @@ function AgentViewBody({
                         ))}
                     </nav>
                 ) : null}
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {/* THE WORK, a container of its own: in a narrow one its rows and filters are drawn for it (Tynn #1297). */}
+                <div data-work="" className="@container/work flex min-h-0 min-w-0 flex-1 flex-col">
                     {active === 'stream' ? (
                         <>
                             {/* The board's empty state draws no chips: counts over nothing are furniture. */}

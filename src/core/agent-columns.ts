@@ -24,7 +24,7 @@ export const WORK_NARROW_BELOW = 380;
 export const workNarrow = (_work: number): boolean => false;
 /** Narrower than this, the bar folds what does not fit into its ⋯ menu (Tynn #1297). The same number is in TopBar's classes. */
 export const BAR_FOLDS_BELOW = 640;
-export const barFolds = (_view: number | null): boolean => false;
+export const barFolds = (view: number | null): boolean => view !== null && view > 0 && view < BAR_FOLDS_BELOW;
 
 /** `view`: the view's own width, `null` or 0 before it is measured. `strip`: what the closed right column takes. */
 export function agentColumns({ view, turns, plan, strip }: { view: number | null; turns: boolean; plan: boolean; strip: number }): AgentColumns {
