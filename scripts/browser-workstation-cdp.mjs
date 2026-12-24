@@ -114,8 +114,8 @@ const browserOnScreen = () => { try { return JSON.parse(hypr('-j', 'clients').st
 const FRONT = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public delegate bool P(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(P p,IntPtr l);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);}'
 [W]::EnumWindows({ param($h,$l) $s = New-Object Text.StringBuilder 200; [void][W]::GetWindowText($h,$s,200); $t = "$s"; if ([W]::IsWindowVisible($h) -and $t -ne '' -and $t -ne 'Program Manager') { if ($t -like 'Genie browser*') { if ([W]::IsIconic($h)) { [void][W]::ShowWindow($h,9) }; [void][W]::SetForegroundWindow($h); "front: $t" } elseif (-not [W]::IsIconic($h)) { [void][W]::ShowWindow($h,7); "away: $t" } }; $true }, [IntPtr]::Zero) | Out-Null`;
 function frontOnWindows() {
-    const r = spawnSync('powershell', ['-NoProfile', '-Command', FRONT], { encoding: 'utf8', timeout: 60_000 });
-    if (r.status !== 0 || r.stderr) say(`  the windows were not placed: ${r.status} ${r.stderr.slice(0, 200)}`);
+    const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(FRONT, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000 });
+    if (r.status !== 0) say(`  the windows were not placed: ${r.status} ${r.stderr.slice(0, 200)}`);
 }
 async function place() {
     if (WIN) { frontOnWindows(); await sleep(600); return; }

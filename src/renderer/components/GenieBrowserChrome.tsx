@@ -71,11 +71,11 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                 {s.tabs.map((t) => {
                     const on = t.id === s.active;
                     return (
-                        <div key={t.id} className={`flex max-w-[220px] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-1)]'}`}>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-tab={t.id} {...(on ? { 'data-current': 'true' } : {})} className="truncate" title={t.url} onClick={() => p.onActivate(t.id)}>
+                        <div key={t.id} className={`flex max-w-[280px] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-1)]'}`}>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-tab={t.id} {...(on ? { 'data-current': 'true' } : {})} className="min-w-0" title={t.url} onClick={() => p.onActivate(t.id)}>
                                 {t.loading ? <Icon name="loader" size="xs" className="mr-1 inline animate-spin" /> : null}
-                                {t.title || t.url}
-                                {machines.length > 1 ? <span data-browser-tab-machine={t.machine} className="ml-1.5 text-[var(--fg-4)]">{machines.find((m) => m.key === t.machine)?.name ?? ''}</span> : null}
+                                <span data-browser-tab-title="" className="min-w-0 truncate">{t.title || t.url}</span>
+                                {machines.length > 1 ? <span data-browser-tab-machine={t.machine} className="ml-1.5 max-w-[110px] shrink-0 truncate text-[var(--fg-4)]" title={machines.find((m) => m.key === t.machine)?.name}>{machines.find((m) => m.key === t.machine)?.name ?? ''}</span> : null}
                             </Button>
                             <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-close={t.id} aria-label={`Close ${t.title || t.url}`} className="text-[var(--fg-4)] hover:text-[var(--fg-1)]" onClick={() => p.onClose(t.id)}>
                                 <Icon name="x" size="xs" />
@@ -169,7 +169,7 @@ function Welcome({ sites, labels, elsewhere, onOpen }: { sites: readonly string[
                     ))}
                 </div>
             )}
-            <div className="max-w-sm text-xs">{elsewhere === undefined ? 'Dev sites only: .gen and localhost. Other addresses open in your browser.' : `The .gen sites of ${elsewhere}. Other addresses open in your browser.`}</div>
+            {elsewhere !== undefined && sites.length === 0 ? null : <div className="max-w-sm text-xs">{elsewhere === undefined ? 'Dev sites only: .gen and localhost. Other addresses open in your browser.' : `The .gen sites of ${elsewhere}. Other addresses open in your browser.`}</div>}
         </div>
     );
 }
