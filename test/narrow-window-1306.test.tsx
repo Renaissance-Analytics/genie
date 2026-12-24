@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
 import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot } from '../src/renderer/bridge.js';
 import type { ChatThread } from '../src/renderer/components/ChatFlyout.js';
+import { AgentView } from '../src/renderer/components/AgentView.js';
 import { Shell, type ShellProps } from '../src/renderer/Shell.js';
 
 /**
@@ -267,7 +268,33 @@ describe('opening and closing', () => {
     });
 });
 
+describe('a wide window', () => {
+    it('asking for the chat moves nothing: it has its place', () => {
+        draw({ chatAsked: 0 });
+        const row = one('[data-nav="genie://settings"]');
+        act(() => row.focus());
+        draw({ chatAsked: 1 });
+        expect(chat()).toBe('docked');
+        expect(document.activeElement).toBe(row);
+    });
+});
+
 describe('Esc', () => {
+    it('that closed a menu does not also leave the agent’s page', () => {
+        const left: string[] = [];
+        act(() => root.render(<AgentView agent={{ id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w/shop.example', instructions: null } as never} session={session() as never} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={(to: string) => { left.push(to); }} onSelect={() => {}} />));
+        const menu = document.body.appendChild(document.createElement('div'));
+        const take = (e: Event): void => { e.preventDefault(); };
+        menu.addEventListener('keydown', take);
+        esc(menu);
+        expect(left).toEqual([]);
+        // CONTROL: one nobody took leaves it, as before.
+        menu.removeEventListener('keydown', take);
+        esc(menu);
+        expect(left).toEqual(['genie://dashboard']);
+        menu.remove();
+    });
+
     it('closes the part over the page, keeps the words, and goes no further', () => {
         draw();
         act(() => setWindowWidth(720));
