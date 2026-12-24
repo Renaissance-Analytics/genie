@@ -53,7 +53,7 @@
     "@particle-academy/prism-harness": "0.10.3",
     "@particle-academy/prism-mcp": "^0.3.0",
     "@particle-academy/prism-mcp-server": "0.5.0",
-    "@particle-academy/react-fancy": "6.33.2",
+    "@particle-academy/react-fancy": "6.33.3",
     "bcryptjs": "3.0.3",
     "electron-updater": "^6.8.9",
     "js-yaml": "4.3.2",
