@@ -142,7 +142,7 @@ describe('which sandbox Codex uses on Windows follows', () => {
         config(`[windows]\nsandbox = "other"\nnote = "${SECRET}"\n`);
         apply();
         expect(mine()).not.toContain('windows');
-        expect(host().s.view('codex')!.missing).toBe('A Windows sandbox Genie does not know stayed with Main, so your other accounts run without it.');
+        expect(host().s.view('codex')!.stayed).toBe('A Windows sandbox Genie does not know stayed with Main, so your other accounts run without it.');
     });
     it('changed or taken out in the account, it stays so', () => {
         config(`${WRITE}[windows]\nsandbox = "unelevated"\n`); apply();
@@ -172,10 +172,10 @@ describe('a setting Genie does not know is left out and said', () => {
         apply();
         expect([at('approval_policy'), at('sandbox_mode'), at('model')]).toEqual([undefined, undefined, undefined]);
         const words = 'The default model of your own model provider, an approval setting Genie does not know and a sandbox setting Genie does not know stayed with Main';
-        expect(host().s.view('codex')!.missing).toBe(`${words}, so your other accounts run without them.`);
-        expect(host().s.view('codex')!.left!.words).toBe(`${words}, so agents on Studio run without them.`);
+        expect(host().s.view('codex')!.stayed).toBe(`${words}, so your other accounts run without them.`);
+        expect([host().s.view('codex')!.left, host().s.view('codex')!.missing]).toEqual([undefined, undefined]);
         config('default_permissions = "mine"\napproval_policy = { granular = {} }\n');
-        expect(host().s.view('codex')!.missing).toBe('Your permission profile stayed with Main, so your other accounts run without it.');
+        expect(host().s.view('codex')!.stayed).toBe('Your permission profile stayed with Main, so your other accounts run without it.');
     });
 });
 
