@@ -6,7 +6,9 @@
  *   node scripts/compliance-journey-cdp.mjs [out-dir]        (Linux: in dbus-run-session, under scripts/with-test-keyring.sh)
  *
  * The app, its genie-host, its MCP server and git are real, on a home of their own. THE PROVIDER IS A STAND-IN
- * (scripts/stub-codex.mjs) whose answers are written here: what a real model would find in a repo is not shown by this.
+ * whose answers are written here: what a real model would find in a repo is not shown by this. It is a Codex on Linux
+ * (scripts/stub-codex.mjs) and a Claude Code on Windows (scripts/stub-claude-review.mjs): Codex cannot be held to a session
+ * that only reads there, so Genie gives it no review.
  *
  *   1  a person runs all four Flows from the page, in a repo that leaves the files out of git, and opens each result.
  *      After each one every file of the repo is compared: only its report, or the answers, may have changed.
@@ -73,7 +75,7 @@ for (const [name, at] of Object.entries(folders)) {
 writeFileSync(join(folders.shop, '.gitignore'), '.ai/compliance/\n');
 git(folders.storefront, 'remote', 'add', 'origin', 'https://github.com/example/storefront.git');
 writeFileSync(join(h.genie, 'runtime', 'workspaces.json'), JSON.stringify(Object.entries(folders).map(([id, path]) => ({ id, path })), null, 2));
-writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([workspaceId, a]) => ({ ...a, workspaceId, provider: 'codex', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
+writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([workspaceId, a]) => ({ ...a, workspaceId, provider: WIN ? 'claude' : 'codex', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
 
 /** Every file of a repo by what is in it, git's own aside. */
 const filesOf = (workspace) => {
@@ -100,6 +102,7 @@ const answersOf = (workspace) => { try { return JSON.parse(readFileSync(join(fol
 
 // ── THE STAND-IN PROVIDER: what its next turn answers, and the servers a started agent was given ──
 chmodSync(join(ROOT, 'scripts', 'stub-codex.mjs'), 0o755);
+h.env = { ...h.env, GENIE2_CLAUDE_BINARY: join(ROOT, 'scripts', 'stub-claude-review.mjs') };
 const mark = (name) => join(tmpdir(), `genie-stub-codex-${name}`);
 const REPLY = mark('reply'), RECORD = mark('record-servers');
 const clearMarks = () => { for (const name of ['reply', 'record-servers', 'ticker', 'measure', 'plan', 'ask', 'ask.asked', 'ask.result']) rmSync(mark(name), { force: true }); };
