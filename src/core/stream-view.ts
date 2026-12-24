@@ -318,7 +318,7 @@ function metaFor(
     if (event.status === 'pending' || event.status === 'in_progress') {
         // The same two words for every call; an edit is `applied` only once the provider said so (Tynn #1296).
         if (context.open === 'no-answer') return 'no answer';
-        if (context.open === 'approval') return 'waiting for approval';
+        if (context.open === 'approval') return 'needs approval';
         if (isEdit) return 'applying';
     }
     if (isEdit) {

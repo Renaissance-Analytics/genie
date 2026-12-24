@@ -158,7 +158,7 @@ describe('an edit says what is true of it', () => {
     it('waiting for approval: the one asked about says so, and only while it waits', async () => {
         const two = [turn, edit('E', 1, { status: 'pending' }), edit('F', 2, { status: 'pending' })];
         await draw(two, { session: asked('E') });
-        expect([meta('E-start'), meta('F-start')]).toEqual(['waiting for approval', 'applying']);
+        expect([meta('E-start'), meta('F-start')]).toEqual(['needs approval', 'applying']);
         await draw(two);
         expect(meta('E-start')).toBe('applying');
     });
