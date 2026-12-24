@@ -29,3 +29,9 @@ export function takeOverTerminalOf(hash: string): string | null {
         return null;
     }
 }
+
+/** Is the window at `url` the Take Over window `route` asks for: the same terminal, whichever form its address is in by now. */
+export function sameTakeOverWindow(url: string, route: string): boolean {
+    const wanted = takeOverTerminalOf(route), at = url.indexOf('#');
+    return wanted !== null && at >= 0 && takeOverTerminalOf(url.slice(at)) === wanted;
+}

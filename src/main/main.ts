@@ -7,7 +7,7 @@ import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { MainErrorBook, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
 import { forwardRendererConsole } from '../core/render-error.js';
 import { relayWorkstationOf, remoteFromSearch, remoteWindowSearch } from '../core/remote-window.js';
-import { takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
+import { sameTakeOverWindow, takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
 import { browserConnectionFor } from '../core/browser-connection.js';
 import { drivablePages } from './page-navigation-electron.js';
 import { livenessOf } from '../core/liveness.js';
@@ -588,7 +588,7 @@ function requestQuit(answer?: 'shut-down'): void {
 function openTakeOverWindow(route: string, activation: Activation): Promise<'closed' | 'raised'> {
     const request = { activation, reason: `take-over window ${route}`, ledger: activationLedger, label: 'takeover' };
     for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed() && !remoteTakeOverWindows.has(w) && w.webContents.getURL().endsWith(`#${route}`)) { bringUp(w, request); return Promise.resolve('raised'); }
+        if (!w.isDestroyed() && !remoteTakeOverWindows.has(w) && sameTakeOverWindow(w.webContents.getURL(), route)) { bringUp(w, request); return Promise.resolve('raised'); }
     }
     const win = takeOverWindow(route, request, null);
     // Settled when it closes: a Take Over TUI's or a sign-in's window is asked by genie-host (windowOps), which ends the TUI
