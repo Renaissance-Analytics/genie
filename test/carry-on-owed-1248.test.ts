@@ -168,6 +168,26 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         });
     });
 
+    it('after a move that failed the agent is left where it came back, however long its chat takes', async () => {
+        const w = world(), id = await w.working();
+        let refused = 0;
+        const real = ThreadStore.prototype.activeLinesFromEnd;
+        // A second at the least: longer than a look at the first run, asked for just before that run ended, waits.
+        vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(async function* (this: ThreadStore, key) { refused += 1; await new Promise((r) => { setTimeout(r, 1_000); }); yield* real.call(this, key); });
+        w.state.failOn = [B.label];
+        w.switchTo(B);
+        await vi.waitFor(() => { expect(w.told(id)).toContain('carry on from where you left off'); }, { timeout: 20_000 });
+        await w.host.moved();
+        expect(refused).toBeGreaterThan(0);
+        expect(w.of(id).map((r) => r.account)).toEqual([A.label, B.label, A.label]);
+        expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off');
+        // And the person's next switch is still taken.
+        w.state.failOn = [];
+        w.last(id).events.onUpdate?.(says('Going on'));
+        w.switchTo(B);
+        await vi.waitFor(() => { expect(w.last(id).account).toBe(B.label); expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off'); }, { timeout: 20_000 });
+    });
+
     it('that it was not told is off its page once it works again', async () => {
         const w = world(), id = await w.working();
         w.state.refuse = true;
