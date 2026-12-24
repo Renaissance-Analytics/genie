@@ -2806,7 +2806,7 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
                 onConnect({ host: String(data.get('host') ?? ''), pin: String(data.get('pin') ?? ''), label: String(data.get('label') ?? '') });
             }}
         >
-            <label className="flex flex-col gap-1 text-sm">
+            <label className="flex w-[26rem] max-w-full flex-col gap-1 text-sm">
                 <span className="font-medium">Host</span>
                 <Input name="host" list="remote-hosts" placeholder="studio.your-tailnet.ts.net:7421" defaultValue={remembered[0] ?? ''} />
                 {remembered.length > 0 ? (

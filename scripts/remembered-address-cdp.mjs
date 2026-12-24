@@ -13,6 +13,7 @@
  * (3) after that the form in the main window ("Other ways...") shows it whole; (4) Connect with nothing typed reaches it with the
  * saved token; (5) VAULT, asked for with wss://, is shown so, and after it fails every connection to it began with TLS; (6) the
  * same with no scheme typed; (7) STUDIO typed with no scheme: its PIN is asked for, and then only TLS reaches it, no hello.
+ * (8) an ordinary tailnet address, scheme and path, is seen whole in the field, in the window and in the dialog's width.
  * Out: 1-its-own-window.png, 2-the-form.png, 3-secure-refused.png, proof.json. Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -325,6 +326,12 @@ try {
     const overTls = await connectUntil(safe, () => studio.heard.tls > then.tls);
     await sleep(4_000);
     check('7-a-machine-remembered-with-ws-gets-no-plain-dial-from-its-bare-address', wanted && dialledNothing && overTls && studio.heard.pinHellos === then.pinHellos && studio.heard.tokenHellos === then.tokenHellos && studio.heard.refused === then.refused, { then, after: { ...studio.heard }, wanted, dialledNothing });
+
+    // Shown whole is seen whole: the field is as wide as an ordinary address is long, also at the dialog's width.
+    const seenWhole = {};
+    await typeIn(safe, HOST, 'ws://studio.your-tailnet.ts.net:7421/genie');
+    for (const [at, width] of [['window', ''], ['dialog', '462px']]) seenWhole[at] = await safe.evaluate((selector, w) => { const f = document.querySelector(selector); f.form.style.width = w; const seen = { inside: f.clientWidth, text: f.scrollWidth }; f.form.style.width = ''; return seen; }, HOST, width);
+    check('8-an-ordinary-address-is-seen-whole', Object.values(seenWhole).every((f) => f.inside > 0 && f.text <= f.inside), seenWhole);
 } catch (error) {
     check('the-run-threw', false, error instanceof Error ? error.message : String(error));
 }
