@@ -2,6 +2,9 @@ import { HostButton } from './HostButton.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { BAR_ACTION } from './TopBar.js';
 
+/** The host's answer to a stop, a no in words. */
+export const turnStopAnswer = (answer: unknown): unknown => answer;
+
 /**
  * `STOP THIS TURN` — the one turn Stop, drawn where the running turn is shown: beside the Agent view's state pill
  * (`Turn 14 · running`) and on the chat's context line (`Working · …`). It ends the TURN; the agent keeps running and the
@@ -15,7 +18,7 @@ import { BAR_ACTION } from './TopBar.js';
  *
  * Hook-free, so a test presses it without a DOM. Only drawn when `turnStopOffered` says the turn CAN be stopped.
  */
-export function TurnStop({ onStop, of, agentName, className, iconOnly = false }: { /** The agent whose turn it is. */ of: string; onStop: () => unknown; agentName?: string | undefined; className?: string | undefined; /** In the top bar (TopBar.tsx): the icon, named for a screen reader; no words. */ iconOnly?: boolean }) {
+export function TurnStop({ onStop, of, agentName, className, iconOnly = false }: { /** The agent whose turn it is. */ of: string; onStop: () => unknown; agentName?: string | undefined; /** The host took the stop and the turn has not ended yet. */ stopping?: boolean | undefined; className?: string | undefined; /** In the top bar (TopBar.tsx): the icon, named for a screen reader; no words. */ iconOnly?: boolean }) {
     return (
         <HostButton action="agent.stop-turn" of={of} size="xs" labelClassName="contents"
             type="button"

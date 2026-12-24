@@ -267,6 +267,21 @@ describe('SessionHost.cancel — the slot stays, the agent keeps running', () =>
         expect(counts.cancels).toBe(1);
     });
 
+    it('while an accepted stop has not ended the turn yet, the agent says so; an interrupt that sends a message does not (Tynn #1285)', () => {
+        const { h, dir, endTurn } = host();
+        const agent = agentRecord({ id: mintAgentId(), workspaceId: 'ws_example', provider: 'claude', name: 'atlas' });
+        h.start(agent, dir);
+        h.prompt(agent.id, 'go', 'you');
+        expect(h.probe(agent.id)?.stopAsked).toBe(false);
+        h.cancel(agent.id, 'you', 'interrupt');
+        expect(h.probe(agent.id)?.stopAsked).toBe(false);
+        h.cancel(agent.id);
+        expect(h.probe(agent.id)?.stopAsked).toBe(true);
+        endTurn(CANCELLED);
+        expect(h.probe(agent.id)?.stopAsked).toBe(false);
+        h.stop(agent.id);
+    });
+
     it('an agent whose driver has no turn cancel is probed `cancelTurn: false` — no turn Stop is offered on it', () => {
         const { h, dir } = host('no');
         const agent = agentRecord({ id: mintAgentId(), workspaceId: 'ws_example', provider: 'claude', name: 'wren' });

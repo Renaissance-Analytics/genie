@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TurnStop } from '../src/renderer/components/TurnStop.js';
 import { HostButton, NO_ANSWER_MS, type HostButtonProps } from '../src/renderer/components/HostButton.js';
 
 /**
@@ -141,5 +142,45 @@ describe('work the host only accepts', () => {
         expect(run).toHaveBeenCalledTimes(1);
         await draw({ action: 'update.download', run, underWay: false });
         expect(works(button())).toBe(false);
+    });
+});
+
+describe('Stop this turn', () => {
+    const stop = (onStop: () => unknown, stopping?: boolean) => act(async () => { root.render(<TurnStop of={`t${n}`} onStop={onStop} stopping={stopping} />); });
+
+    it.each([
+        ['no-turn', 'That turn has already ended.'],
+        ['not-running', 'The agent is not running any more.'],
+        ['unsupported', 'This agent cannot stop one turn. Stop agent ends the whole session.'],
+        ['refused', 'The agent did not take the stop. The turn may still be running.'],
+    ])('a no of %s is said in words', async (reason, words) => {
+        await stop(() => Promise.resolve({ ok: false, reason }));
+        await press();
+        expect(refused()?.textContent).toBe(words);
+    });
+
+    it('another reason is said as it came', async () => {
+        await stop(() => Promise.resolve({ ok: false, reason: 'this window may only look' }));
+        await press();
+        expect(refused()?.textContent).toBe('this window may only look');
+    });
+
+    it('it goes on after the answer, until the turn has ended', async () => {
+        const run = vi.fn(() => Promise.resolve({ ok: true }));
+        await stop(run);
+        await press();
+        expect(works(button())).toBe(false);
+        await stop(run, true);
+        expect(works(button())).toBe(true);
+        await press();
+        expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it('both places that draw it are told', async () => {
+        const { readFileSync } = await import('node:fs');
+        const read = (file: string) => readFileSync(new URL(`../src/renderer/${file}`, import.meta.url), 'utf8');
+        expect(read('Shell.tsx')).toContain('turnStopping={chatSession?.stopAsked}');
+        expect(read('components/ChatFlyout.tsx')).toContain('stopping={turnStopping}');
+        expect(read('components/AgentView.tsx')).toContain('stopping={session?.stopAsked}');
     });
 });

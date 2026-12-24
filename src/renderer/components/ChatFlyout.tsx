@@ -341,6 +341,8 @@ export interface ChatFlyoutProps {
      * the context line, with the turn's status. Absent = no turn Stop in the chat — never a Stop that ends the agent.
      */
     onStopTurn?: (() => unknown) | undefined;
+    /** The host took that stop and the turn has not ended yet (`LiveSession.stopAsked`). */
+    turnStopping?: boolean | undefined;
     /**
      * `Interrupt and send` on a message waiting behind a step (beta.33 item 21): end the current turn so what waits runs
      * next. Absent = this turn cannot be stopped from here; the waiting message still says why.

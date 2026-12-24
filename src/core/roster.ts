@@ -167,6 +167,8 @@ export interface LiveSession {
      * ending the agent stays "Stop agent".
      */
     cancelTurn?: boolean | undefined;
+    /** A stop of this turn is accepted and the turn has not ended yet (Tynn #1285): its Stop shows that. Absent from an older host. */
+    stopAsked?: boolean | undefined;
 }
 
 /**
