@@ -310,8 +310,8 @@ describe('the wiring — every turn Stop reaches cancel; "Stop agent" still stop
         expect(shell).toMatch(/onCancelTurn=\{readOnly \? undefined : onCancelTurn\}/);
 
         const app = source('../src/renderer/App.tsx');
-        expect(app).toMatch(/onCancelTurn=\{\(agentId, intent\) => \{ void resolvedBridge\?\.cancelTurn\(agentId, intent\); \}\}/);
+        expect(app).toMatch(/onCancelTurn=\{\(agentId, intent\) => resolvedBridge\?\.cancelTurn\(agentId, intent\)\}/);
         // Control: Stop agent still reaches the bridge's stop.
-        expect(app).toMatch(/onStopAgent=\{\(agentId\) => \{ resolvedBridge\?\.stopAgent\(agentId\); \}\}/);
+        expect(app).toMatch(/onStopAgent=\{\(agentId\) => resolvedBridge\?\.stopAgent\(agentId\)\}/);
     });
 });

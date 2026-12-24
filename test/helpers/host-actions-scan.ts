@@ -142,7 +142,9 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
                     }
                 }
                 if (target) for (const [k, v] of attrs) if (!target.has(k) && !HARMLESS.test(k)) { const r = carried(v); if (r) { target.set(k, r); moved = true; } }
-                if (last && (tag === 'Button' || tag === 'button' || tag === 'HostButton')) {
+                // A menu's or a sidebar's item is pressed as a button is.
+                const item = isN(open.name) && (open.name as N).type === 'JSXMemberExpression' && String(((open.name as N).property as N).name) === 'Item';
+                if (last && (item || tag === 'Button' || tag === 'button' || tag === 'HostButton')) {
                     const what = carried(attrs.get(tag === 'HostButton' ? 'run' : 'onClick'));
                     if (what !== null || tag === 'HostButton') {
                         const text = files.get(c.file)!, said = attrs.get('data-action') ?? attrs.get('action') ?? attrs.get('aria-label');

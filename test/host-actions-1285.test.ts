@@ -1,0 +1,140 @@
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { HOST_ACTIONS } from '../src/core/host-actions.js';
+import { rendererSources, scanAsking } from './helpers/host-actions-scan.js';
+
+/**
+ * EVERY BUTTON THAT ASKS THE HOST FOR SOMETHING SHOWS IT (Tynn #1285). The scan reads the whole renderer and finds each Button,
+ * menu item and sidebar item whose press reaches the host, however many components hand the handler on. One is right when it is a
+ * HostButton, named on src/core/host-actions.ts, or draws its own work with Fancy's `loading`.
+ *
+ * NOT_YET names, by file, how many do neither. It may only go DOWN: a new button starts right, and one on the list is lowered
+ * here when it is put right. Some only open a form first, and stay counted until somebody has looked at them.
+ */
+const NOT_YET = new Map<string, number>([
+    ['App.tsx', 1],
+    ['DoctorApp.tsx', 1],
+    ['Shell.tsx', 1],
+    ['components/AccountFailure.tsx', 2],
+    ['components/AccountSettingsFollow.tsx', 2],
+    ['components/AccountsChip.tsx', 5],
+    ['components/AccountsSettings.tsx', 4],
+    ['components/AddForms.tsx', 3],
+    ['components/AddWorkspaceModal.tsx', 1],
+    ['components/AddWorkspaceWizard.tsx', 3],
+    ['components/AgentFilesCard.tsx', 1],
+    ['components/AgentView.tsx', 18],
+    ['components/AgiRemoteChoice.tsx', 1],
+    ['components/AppWakeCapControl.tsx', 1],
+    ['components/ApprovalToasts.tsx', 2],
+    ['components/BrowserSitesRow.tsx', 2],
+    ['components/ChatFlyout.tsx', 5],
+    ['components/ChatNotSaved.tsx', 1],
+    ['components/ChatQueueBar.tsx', 3],
+    ['components/ClaudeSignIn.tsx', 2],
+    ['components/CompliancePage.tsx', 1],
+    ['components/ConnectedHereBanner.tsx', 2],
+    ['components/Dashboard.tsx', 9],
+    ['components/DeckRow.tsx', 5],
+    ['components/DesignAuthRow.tsx', 1],
+    ['components/DesignedTab.tsx', 4],
+    ['components/ElevationPrompt.tsx', 1],
+    ['components/FeatureSurfaces.tsx', 80],
+    ['components/FilesPanel.tsx', 9],
+    ['components/FlowEditorWindow.tsx', 3],
+    ['components/GenieBrowserChrome.tsx', 8],
+    ['components/GitReadProblem.tsx', 1],
+    ['components/HostDirectoryScreen.tsx', 2],
+    ['components/HotkeyCapture.tsx', 1],
+    ['components/ImportedAgents.tsx', 1],
+    ['components/InboxFlyout.tsx', 9],
+    ['components/Inspector.tsx', 1],
+    ['components/IssueWatchPanel.tsx', 1],
+    ['components/MarketplacePane.tsx', 6],
+    ['components/MoveFreshConfirm.tsx', 1],
+    ['components/MoveWorkspaceCard.tsx', 4],
+    ['components/NewAgentModal.tsx', 1],
+    ['components/NoticeToasts.tsx', 2],
+    ['components/OffersDialog.tsx', 1],
+    ['components/Onboarding.tsx', 2],
+    ['components/PairGuide.tsx', 2],
+    ['components/PairPin.tsx', 1],
+    ['components/PairPrompt.tsx', 3],
+    ['components/PluginEditorBody.tsx', 1],
+    ['components/PluginsPage.tsx', 3],
+    ['components/ProviderProgramChoice.tsx', 1],
+    ['components/QuestionApp.tsx', 4],
+    ['components/QuestionForm.tsx', 6],
+    ['components/RendererNoticeBar.tsx', 1],
+    ['components/RowMenu.tsx', 2],
+    ['components/SafeModeBanner.tsx', 4],
+    ['components/SaveToRepoDialog.tsx', 1],
+    ['components/Sidebar.tsx', 7],
+    ['components/SilentCall.tsx', 1],
+    ['components/SingleSiteBar.tsx', 5],
+    ['components/SitePanel.tsx', 2],
+    ['components/SoundPicker.tsx', 1],
+    ['components/StartFailureCard.tsx', 1],
+    ['components/StoragePanel.tsx', 5],
+    ['components/TerminalCell.tsx', 1],
+    ['components/TitleBar.tsx', 1],
+    ['components/TynnProjectLink.tsx', 1],
+    ['components/Workspace.tsx', 13],
+    ['components/WorkspaceColorPicker.tsx', 1],
+    ['components/WorkspaceDashboard.tsx', 2],
+    ['components/WorkspaceRuntimeModal.tsx', 1],
+    ['components/WorkspaceTabs.tsx', 2],
+]);
+
+const SOURCES = rendererSources(join(__dirname, '..', 'src', 'renderer'));
+const found = scanAsking(SOURCES);
+const count = (file: string) => found.filter((a) => a.file === file && a.how === 'not-yet').length;
+
+describe('the whole renderer', () => {
+    it('no file has more buttons that do not show it than it is known for', () => {
+        const over = [...new Set(found.map((a) => a.file))].filter((f) => count(f) > (NOT_YET.get(f) ?? 0))
+            .flatMap((f) => found.filter((a) => a.file === f && a.how === 'not-yet').map((a) => `${a.file}:${a.line} ${a.label} asks ${a.asks}: use HostButton`));
+        expect(over).toEqual([]);
+    });
+    it('the numbers go down with the work: a file that has fewer is lowered here', () => {
+        expect([...NOT_YET].filter(([f, n]) => count(f) < n).map(([f, n]) => `${f}: ${n}, now ${count(f)}`)).toEqual([]);
+    });
+    it('every action on the list has a button', () => {
+        const all = [...SOURCES.values()].join(' ');
+        // An update's step is named through updateAction, which gives one of these for each.
+        const unused = Object.keys(HOST_ACTIONS).filter((name) => !name.startsWith('update.') && !all.includes(`'${name}'`) && !all.includes(`"${name}"`));
+        expect(unused).toEqual([]);
+        expect(found.filter((a) => a.how === 'shown').length).toBeGreaterThan(20);
+    });
+});
+
+describe('what the scan finds', () => {
+    const kinds = (text: string) => scanAsking(new Map([['App.tsx', text]])).map((a) => a.how);
+    it('a press that calls the bridge, itself or through functions of its own', () => {
+        expect(kinds('function App() { return <Button onClick={() => { void bridge.stopAgent(1); }} />; }')).toEqual(['not-yet']);
+        expect(kinds('function App() { const stop = () => { void go(); }; const go = async () => bridge.stopAgent(1); return <Button onClick={stop} />; }')).toEqual(['not-yet']);
+    });
+    it('one handed down through components, a spread, an object of handlers and a wrapper', () => {
+        const body = 'const Row = stable(RowBody); function RowBody({ ops }) { return <Button onClick={() => ops.onStop(1)} />; } function List(props) { return <Row {...props} />; }';
+        expect(kinds(`${body} function App() { return <List ops={{ onStop: (id) => bridge.stopAgent(id) }} />; }`)).toEqual(['not-yet']);
+        expect(kinds(`${body} function App() { return <List ops={{ onStop: (id) => log(id) }} />; }`)).toEqual([]);
+    });
+    it('a component of another file, by its import, and not one that only has its name', () => {
+        const app = (from: string) => scanAsking(new Map([
+            ['App.tsx', `import { Row } from '${from}'; function App() { return <Row onStop={() => bridge.stopAgent(1)} />; }`],
+            ['a/Row.tsx', 'export function Row({ onStop }) { return <Button onClick={onStop} />; }'],
+            ['b/Row.tsx', 'export function Row({ onStop }) { return <p />; }'],
+        ])).map((a) => a.file);
+        expect(app('./a/Row.js')).toEqual(['a/Row.tsx']);
+        expect(app('./b/Row.js')).toEqual([]);
+    });
+    it('a menu item and a sidebar item too', () => {
+        expect(kinds('function App() { return <Dropdown.Item onClick={() => bridge.stopAgent(1)} />; }')).toEqual(['not-yet']);
+    });
+    it('right: a HostButton, and a Button that draws its own work', () => {
+        expect(kinds('function App() { return <><HostButton action="agent.stop" run={() => bridge.stopAgent(1)} /><Button loading={busy} onClick={() => bridge.stopAgent(1)} /></>; }')).toEqual(['shown', 'loading']);
+    });
+    it('CONTROL: moving about in this window asks nothing', () => {
+        expect(kinds('function App() { return <><Button onClick={() => navigate("/a")} /><Button onClick={() => setOpen(true)} /></>; }')).toEqual([]);
+    });
+});
