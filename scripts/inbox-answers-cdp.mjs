@@ -8,7 +8,7 @@
  *
  * The viewer has Control of the whole host. There: 300 mails between the person and atlas, so everything the host tells about
  * itself is already more than a frame of the relay; a decided question; a file of 1 MB and one of 13 MB. One picture a state:
- *   1 the thread   2 the question a mail names   3 the file of 1 MB saved   4 why the one of 13 MB is not   5 a search in the thread
+ *   1 the thread   2 the question a mail names   3 the file of 1 MB saved   4 a search in the thread   5 why the one of 13 MB is not
  *
  * Prints a PASS/FAIL line per check, then `### inbox-answers=PASS|FAIL`; exits non-zero on FAIL.
  */
@@ -120,17 +120,19 @@ try {
     check(saved.saved.length === 1 && saved.saved[0].name === 'report.pdf' && saved.saved[0].size === MB && saved.error === null, '3b-the-file-is-saved-whole', JSON.stringify({ saved: saved.saved, error: saved.error }));
     await remote.shot(join(OUT, '3-file-saved.png'));
 
-    // 4. ONE TOO LARGE FOR ANOTHER MACHINE.
-    check(await remote.evaluate(FILE, 'recording.mp4'), '4a-the-large-file-is-pressed');
-    const refused = await pane((p) => p.error !== null);
-    check(Boolean(refused.error?.includes('too large to send to another device')) && refused.saved.length === saved.saved.length, '4b-why-it-is-not-saved-shows', refused.error ?? 'nothing was said');
-    await remote.shot(join(OUT, '4-file-too-large.png'));
-
-    // 5. A SEARCH IN THE THREAD, in all of it.
-    check(await remote.evaluate(TYPE, 'bad row'), '5a-words-are-typed-in-the-search');
+    // 4. A SEARCH IN THE THREAD, in all of it.
+    check(await remote.evaluate(TYPE, 'bad row'), '4a-words-are-typed-in-the-search');
     const found = await pane((p) => p.hits >= 0 || p.none);
-    check(found.hits === 300, '5b-every-mail-with-the-words-is-found', JSON.stringify({ hits: found.hits, none: found.none }));
-    await remote.shot(join(OUT, '5-search.png'));
+    check(found.hits === 300, '4b-every-mail-with-the-words-is-found', JSON.stringify({ hits: found.hits, none: found.none }));
+    await remote.shot(join(OUT, '4-search.png'));
+    await remote.evaluate(TYPE, '');
+    await pane((p) => p.messages > 0);
+
+    // 5. ONE TOO LARGE FOR ANOTHER MACHINE.
+    check(await remote.evaluate(FILE, 'recording.mp4'), '5a-the-large-file-is-pressed');
+    const refused = await pane((p) => p.error !== null);
+    check(Boolean(refused.error?.includes('too large to send to another device')) && refused.saved.length === saved.saved.length, '5b-why-it-is-not-saved-shows', refused.error ?? 'nothing was said');
+    await remote.shot(join(OUT, '5-file-too-large.png'));
 } catch (error) {
     check(false, 'the-row-threw', error?.stack ?? String(error));
 }
