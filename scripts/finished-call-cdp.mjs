@@ -8,6 +8,7 @@
  * The built Genie, a message typed and sent with the mouse, and a stub Claude (finished-call-stub-claude.mjs) that starts a
  * command, an MCP call and an edit at once and ends each when this row says so. One picture a state:
  *   1 all three run (the gauge: "running" is seen)   2 the first has ended, the two after it still run   3 all have ended
+ *   4 a second turn's edit and command, cut off by the end of the process: neither says it runs, nor that it was applied
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -112,19 +113,20 @@ try {
     await page.send('Input.insertText', { text: 'Build it, look up the checklist and update the notes.' });
     await press(SEND);
     // The seeded agent is not started yet: its Start, when the chat offers one, is what a person presses next.
-    const RUNS = /^running$/, OK = /^ok · [0-9.]+s$/, APPLIED = /^(applied|new file)/;
+    const RUNS = /^running$/, OK = /^ok · [0-9.]+s$/, APPLYING = /^applying$/, APPLIED = /^(applied|new file)/, NONE = /^no answer$/;
     const began = await until('three calls in the Stream', async () => (await calls()).length === 3, 90_000).catch(() => false);
     if (!began && await page.evaluate((sel) => Boolean(document.querySelector(sel)), '[data-action="start-agent"]')) { await press('[data-action="start-agent"]'); await until('three calls in the Stream', async () => (await calls()).length === 3, 90_000); }
     await sleep(1_500);
     const one = await calls();
     check('1-all-three-run', one.length === 3 && RUNS.test(one[0].says ?? '') && RUNS.test(one[1].says ?? ''), 'gauge: the command and the MCP call say they run', one);
     check('1-nothing-about-the-kind', one.length === 3 && one.every((c) => c.note === null), 'no row says a kind was not reported', one.map((c) => c.note));
+    check('1-the-edit-is-being-applied', APPLYING.test(one[2]?.says ?? ''), 'an edit under way does not say it was applied', one[2] ?? null);
     await shot('1-all-three-run');
 
     endCall(1);
-    await until('the first call to say it ended', () => reads([OK, RUNS, /./]), 5_000).catch(() => null);
+    await until('the first call to say it ended', () => reads([OK, RUNS, APPLYING]), 5_000).catch(() => null);
     const two = await says();
-    check('2-the-first-has-ended', OK.test(two[0] ?? '') && RUNS.test(two[1] ?? ''), 'the first says its result and its time while the two after it run', two);
+    check('2-the-first-has-ended', OK.test(two[0] ?? '') && RUNS.test(two[1] ?? '') && APPLYING.test(two[2] ?? ''), 'the first says its result and its time while the two after it run', two);
     await shot('2-the-first-has-ended');
 
     endCall(2); endCall(3);
@@ -132,6 +134,19 @@ try {
     const three = await says();
     check('3-all-have-ended', OK.test(three[0] ?? '') && OK.test(three[1] ?? '') && APPLIED.test(three[2] ?? ''), 'every call says how it ended', three);
     await shot('3-all-have-ended');
+
+    await until('the turn to be over', () => page.evaluate(() => !document.querySelector('[data-surface="agent"] [data-pill^="Working"]')), 20_000).catch(() => null);
+    await press(FIELD);
+    await page.send('Input.insertText', { text: 'Now change the note again and run the tests.' });
+    await press(SEND);
+    await until('the second turn’s two calls', () => reads([OK, OK, APPLIED, APPLYING, RUNS]), 60_000).catch(() => null);
+    const under = await says();
+    check('4-gauge-two-more-run', under.length === 5 && APPLYING.test(under[3] ?? '') && RUNS.test(under[4] ?? ''), 'before the process ends, both say they are under way', under);
+    writeFileSync(join(root, 'end-all'), '');
+    await until('both to say no answer came', () => reads([OK, OK, APPLIED, NONE, NONE]), 20_000).catch(() => null);
+    const four = await says();
+    check('4-cut-off-says-no-answer', four.length === 5 && NONE.test(four[3] ?? '') && NONE.test(four[4] ?? ''), 'the process ended in the middle: neither runs, neither was applied', four);
+    await shot('4-cut-off');
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) { failure = e.stack ?? String(e); console.error(failure); }
 finally {
