@@ -20,7 +20,7 @@ const BUILT = `<!doctype html><html class="dark"><head>
 </head><body><div id="root"></div></body></html>`;
 
 /** The page's own inline script; '' when it carries none. */
-const inline = (html: string): string => /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+const inline = (html: string): string => /<script>([\s\S]*?)<\/script>/i.exec(html)?.[1] ?? '';
 
 /** A phone's browser that came to the page by `type`, its body there or still being read. */
 function phone(type: string | undefined, { body = true } = {}) {
@@ -94,6 +94,12 @@ describe('the phone’s page when the app’s script does not arrive', () => {
 });
 
 describe('the page that carries it', () => {
+    it('has it before the app’s script however the page writes its tags', () => {
+        const html = mobileHtml(BUILT.replace('<script ', '<SCRIPT ').replace('</script>', '</SCRIPT>'), 'alphar');
+        expect(html.indexOf('<script>')).toBeGreaterThan(-1);
+        expect(html.indexOf('<script>')).toBeLessThan(html.indexOf('<SCRIPT '));
+    });
+
     it('has it before the app’s script, and its policy lets exactly it run', () => {
         const html = mobileHtml(BUILT, 'alphar');
         const own = inline(html);
