@@ -113,7 +113,7 @@ try {
         const drawn = (el, x, y) => { const top = document.elementFromPoint(x, y); return top !== null && (el === top || el.contains(top) || top.contains(el)); };
         return [...document.querySelectorAll('[data-surface="agent"] [data-stream-row]')].map((row) => {
             // Before this change what happened had no name of its own: it is the cell after the kind.
-            const main = row.querySelector('[data-main]') ?? row.querySelector('.min-w-0.flex-1'), box = main.getBoundingClientRect(), whole = main.textContent ?? '';
+            const main = row.querySelector('[data-main]') ?? row.querySelector('.min-w-0.flex-1'), box = main.getBoundingClientRect(), whole = (main.textContent ?? '').replace(/\s+/g, ' ').trim();
             const cut = main.scrollWidth > main.clientWidth + 1 || main.scrollHeight > main.clientHeight + 1;
             let letters = 0;
             const walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
@@ -124,9 +124,9 @@ try {
             }
             // Where words are cut, "…" takes the place of the last of them.
             const end = row.querySelector('[data-meta]'), e = end?.getBoundingClientRect();
-            const time = [...row.querySelectorAll('span')][0];
+            const time = row.querySelector('[data-time]') ?? [...row.querySelectorAll('span')].find((s) => s.childElementCount === 0 && /^\d/.test(s.textContent));
             return {
-                kind: row.querySelector('[data-kind]')?.getAttribute('data-kind') ?? null, whole, letters: cut ? Math.max(0, letters - 2) : letters, of: whole.length,
+                kind: row.querySelector('[data-kind]')?.getAttribute('data-kind') ?? null, whole, letters: Math.min(whole.length, cut ? Math.max(0, letters - 2) : letters), of: whole.length,
                 time: time?.innerText.trim() ?? null, hover: time?.getAttribute('title') ?? null,
                 says: end?.textContent ?? null, seen: e ? [e.left + 1, e.right - 1].every((x) => drawn(end, x, e.top + e.height / 2)) : null,
             };
