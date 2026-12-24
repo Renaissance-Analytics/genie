@@ -1,5 +1,5 @@
 import { PROVIDER_TOOL, planCliRepair, planCliUpdate, type RepairStep } from '../core/cli-repair.js';
-import { providerName, type ProviderHealth } from '../core/provider-health.js';
+import { cliAnswers, providerName, type ProviderHealth } from '../core/provider-health.js';
 import { vendorPlace } from '../core/provider-copies.js';
 import { platformArgv, repairOutcome, type Platform, type RepairOutcome } from '../core/toolchain.js';
 import type { EnvPort } from './toolchain-ops.js';
@@ -98,12 +98,12 @@ export async function runCliUpdate(provider: string, ports: CliRepairPorts, vers
         const failed = await runSteps(steps, ports);
         let after = await measured();
         let note: string | null = null;
-        if (after !== null && !after.installed) {
+        if (after !== null && !cliAnswers(after)) {
             const broken = `${failed ?? 'The update ran'}, and ${after.words ?? `${name} does not run any more`}`;
             const again = planCliRepair({ provider, platform: ports.platform as Platform, health: after });
             const unrepaired = Array.isArray(again) ? await runSteps(again, ports) : again.refused;
             after = await measured();
-            if (after === null || !after.installed) return { kind: 'unverified', reason: `${broken}. Genie installed it again and it still does not run${unrepaired === null ? '' : `: ${unrepaired}`}; it is repaired at Genie's next start` };
+            if (after === null || !cliAnswers(after)) return { kind: 'unverified', reason: `${broken}. Genie installed it again and it still does not run${unrepaired === null ? '' : `: ${unrepaired}`}; it is repaired at Genie's next start` };
             note = `${broken}; Genie installed it again`;
         }
         if (after !== null) ports.mark?.(provider, false);
@@ -131,7 +131,7 @@ export async function runCliRepair(provider: string, ports: CliRepairPorts): Pro
         ports.progress(`Checking that ${provider} answers`);
         const after = await ports.check(provider);
         if (after === null) return { kind: 'failed', reason: `The steps ran, but ${name} could not be checked afterwards; the result is unknown` };
-        if (!after.installed) return { kind: 'failed', reason: `The steps ran, but ${after.words ?? `${name} still does not run`}` };
+        if (!cliAnswers(after)) return { kind: 'failed', reason: `The steps ran, but ${after.words ?? `${name} still does not run`}` };
         const signedOut = after.signedIn === false ? ` It is not signed in: Log in to ${name}.` : '';
         return { kind: 'repaired', version: after.version, signedIn: after.signedIn, words: `${name}${after.version ? ` ${after.version}` : ''} is installed and answers.${signedOut}` };
     } finally {

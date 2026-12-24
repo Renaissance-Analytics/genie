@@ -169,6 +169,12 @@ export interface AgentRecord {
      */
     readonly accessAgents?: readonly string[];
     /**
+     * THIS MACHINE KEEPS ITS OWN (Tynn #1274): the settings Tynn holds a wider value for that the person did not take when
+     * they mounted this shared agent. Never sent to Tynn as this machine has them; setting one here takes it off.
+     * Absent = none. OPTIONAL and not in AGENT_RECORD_FIELDS: older records load.
+     */
+    readonly sharedKept?: readonly ('autoApprove' | 'permissions' | 'accessScope')[];
+    /**
      * A daily dollar limit (§6.2) that parks the NEXT turn and asks — never kills one in flight.
      * OPTIONAL and not in AGENT_RECORD_FIELDS, so records written before it exist still load.
      * No provider reports a cost over ACP today, so it is shown as unenforceable until one does.

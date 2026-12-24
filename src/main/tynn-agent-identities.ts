@@ -1,8 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { isAcpProvider } from '../core/engine.js';
 import type { AgentRecord } from '../core/identity.js';
+import { isWider, splitShared, type SharedAgentSettings, type WiderSettings } from '../core/shared-agent-settings.js';
 import { TYNN_HOST } from '../core/tynn.js';
 import { TYNN_AGENT_KEY } from '../core/tynn-agent-key.js';
+import { isOnlyMaintainer } from './tynn-shared-settings.js';
 import type { TynnAgentToken, TynnSessionPort } from './tynn-agent-token.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
 import type { MigrationSource, OldRead } from './keychain-migration.js';
@@ -27,13 +29,7 @@ export interface AgentCredentialPorts {
     readonly isLocalAgent?: (id: string) => boolean;
 }
 /** The settings Tynn holds for an agent, as Genie keeps them: what a mounting machine applies (Tynn #1016). */
-export interface TynnAgentSettings {
-    readonly permissions?: 'all' | 'ask' | 'edits';
-    readonly mode?: 'automated' | 'manual';
-    readonly autoApprove?: boolean;
-    readonly accessScope?: AgentRecord['accessScope'];
-    readonly model?: string;
-}
+export type TynnAgentSettings = SharedAgentSettings;
 /** An agent's settings as Tynn's config holds them (Tynn AgentConfig: a closed set of keys). Sent on register and on change. */
 export function tynnConfigOf(agent: AgentRecord): Record<string, unknown> {
     return {
@@ -70,7 +66,7 @@ const MCP_URL = `${TYNN_HOST}/mcp/tynn`;
 const RPK = new RegExp(`^${TYNN_AGENT_KEY}$`, 'i');
 const object = (value: unknown): Record<string, unknown> | null => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 /** What of Tynn's config this agent takes: only values Genie knows, and a model only for the provider it names. */
-function settingsFrom(config: unknown, agent: AgentRecord): TynnAgentSettings {
+export function settingsFrom(config: unknown, agent: Pick<AgentRecord, 'provider'>): TynnAgentSettings {
     const c = object(config) ?? {};
     const permission = Array.isArray(c.permissions) && c.permissions.length === 1 ? c.permissions[0] : undefined;
     return {
@@ -88,6 +84,16 @@ function remoteAgent(value: unknown): RemoteAgent | null {
     if (row.tokens.some((token) => { const t = object(token); return !t || typeof t.public_id !== 'string' || typeof t.active !== 'boolean'; })) return null;
     return row as unknown as RemoteAgent;
 }
+
+/** The agents of `projectId` in Tynn's answer, or null when it is not that project's or not agents. */
+export function remoteAgentsOf(answer: unknown, projectId: string): RemoteAgent[] | null {
+    const list = object(answer);
+    if (list?.project_id !== projectId || !Array.isArray(list.agents)) return null;
+    const agents = list.agents.map(remoteAgent);
+    return agents.some((a) => a === null) ? null : agents as RemoteAgent[];
+}
+/** Tynn's name of each setting this machine can keep its own of (`AgentRecord.sharedKept`). */
+const TYNN_KEY = { autoApprove: 'auto_approve', permissions: 'permissions', accessScope: 'access_scope' } as const;
 
 /** Main-process vault and identity provisioner. No project file supplies or receives an agent credential. */
 export function tynnAgentIdentities(ports: AgentCredentialPorts) {
@@ -201,6 +207,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
         if (!remote && known) remote = (agents as RemoteAgent[]).find((a) => a.id === known.remoteAgentId && !heldByAnother(a.id));
         if (known && (!remote || remote.id !== known.remoteAgentId)) throw new ProvisionFailure('conflict', 'The stored Tynn agent identity no longer matches this project.');
         let adopted: TynnAgentSettings | undefined;
+        let kept: WiderSettings | undefined;
         if (!remote) {
             const named = agents.filter((a) => a!.name.toLowerCase() === agent.name.toLowerCase()) as RemoteAgent[];
             const same = named.length === 1 && named[0]!.name === agent.name && named[0]!.external_id !== null ? named[0]! : undefined;
@@ -214,6 +221,10 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             if (same && !local) {
                 remote = same;
                 adopted = settingsFrom(same.config, agent);
+                // What would let it do more here than it may is not applied unless the person took it on the mount step
+                // (then this agent has it already) or the settings are their own (Tynn #1274).
+                const { plain, wider } = splitShared(adopted, agent);
+                if (isWider(wider) && !(await isOnlyMaintainer({ projectId, tynn: tynn!, ...(input.signal ? { signal: input.signal } : {}) }))) { adopted = plain; kept = wider; }
             } else {
                 if (named.length > 0) throw new ProvisionFailure('conflict', 'Another Tynn agent already uses this name. Resolve the identity conflict before provisioning.');
                 const registered = await api(path, 'POST', { name: agent.name, external_id: agent.id, config: tynnConfigOf({ ...agent, permissions }) });
@@ -245,13 +256,14 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
         if (!held.ok) throw new ProvisionFailure('pending', 'The issued Tynn key could not be kept in the keychain. Review the pending key before trying again.');
         await save(key, { ...binding, state: 'ready', publicId });
         currentAccount();
-        return { status: 'minted', mcp: { url: MCP_URL, token }, remoteAgentId: remote.id, ...(adopted ? { adopted } : {}) };
+        return { status: 'minted', mcp: { url: MCP_URL, token }, remoteAgentId: remote.id, ...(adopted ? { adopted } : {}), ...(kept ? { kept } : {}) };
     }
 
     /**
      * A LATER SETTING CHANGE, SENT (Tynn #1001): this agent's settings to the Tynn agent this vault binds it to (the one it
      * registered, or the shared one it mounted). Only when signed in as the binding's person and the binding is ready;
-     * `unbound` = nothing to send to (its first start registers it with its settings).
+     * `unbound` = nothing to send to (its first start registers it with its settings). A setting this machine keeps its own
+     * of (Tynn #1274) is sent as Tynn holds it now: Tynn takes the settings as a whole, and that one is not this machine's to change.
      */
     async function push(input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null }): Promise<'sent' | 'unbound' | 'failed'> {
         const tynn = input.tynn;
@@ -260,8 +272,20 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
         let known: Stored | undefined;
         try { known = (await load())[JSON.stringify([userId, input.projectId, input.agent.id])]; } catch { return 'failed'; }
         if (!known || !object(known) || known.state !== 'ready' || typeof known.remoteAgentId !== 'string' || known.genieId !== input.agent.id) return 'unbound';
+        const path = `/api/v1/projects/${encodeURIComponent(input.projectId)}/agents`;
         try {
-            const response = await tynn.request(`/api/v1/projects/${encodeURIComponent(input.projectId)}/agents/${encodeURIComponent(known.remoteAgentId)}`, { method: 'PATCH', body: { config: tynnConfigOf(input.agent) } });
+            const config = tynnConfigOf(input.agent);
+            if (input.agent.sharedKept?.length) {
+                const list = await tynn.request(path, { method: 'GET' });
+                const remote = list.ok ? remoteAgentsOf(await list.json(), input.projectId)?.find((a) => a.id === known.remoteAgentId) : undefined;
+                if (!remote) return 'failed';
+                const held = object(remote.config) ?? {};
+                for (const name of input.agent.sharedKept) {
+                    const key = TYNN_KEY[name];
+                    if (held[key] === undefined || held[key] === null) delete config[key]; else config[key] = held[key];
+                }
+            }
+            const response = await tynn.request(`${path}/${encodeURIComponent(known.remoteAgentId)}`, { method: 'PATCH', body: { config } });
             return response.ok ? 'sent' : 'failed';
         } catch { return 'failed'; }
     }

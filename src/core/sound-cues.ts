@@ -105,6 +105,8 @@ export interface SoundCue {
     readonly what?: string | undefined;
     /** The Deck item it came from (a question, an approval, Genie's own ask): the Activity row asks whether it still waits. */
     readonly deckId?: string | undefined;
+    /** Mail of another PERSON's agent (Tynn #1268), not of one on the owner's other workstation. */
+    readonly person?: true | undefined;
 }
 
 /** A thing a cue is about, said and linked (Tynn #1118): today a security alert (core/security-notices.ts). */
@@ -205,6 +207,8 @@ export interface CueAction {
     /** Mail from another workstation (Tynn #1111): its id here, and its sender as a person reads it. */
     readonly id?: string | undefined;
     readonly from?: string | undefined;
+    /** ...from another PERSON's agent (Tynn #1268). */
+    readonly person?: boolean | undefined;
 }
 
 export interface CueAgent {
@@ -265,6 +269,7 @@ export function cueOfAction(action: CueAction, agents: readonly CueAgent[], at: 
         detail: said ? `${cueVerb(action.kind)}: ${said}` : action.alerts?.length ? `${cueVerb(action.kind)}: ${action.alerts[0]!.title}${action.alerts.length > 1 ? ` (+${action.alerts.length - 1} more)` : ''}` : cueVerb(action.kind),
         at,
         ...(action.alerts?.length ? { about: action.alerts } : {}),
+        ...(action.kind === 'outsidemail' && action.person === true ? { person: true as const } : {}),
         // What the host said it was (a flow's name and result), else what the agent's row says now (Tynn #1134).
         ...(typeof action.title === 'string' && action.title !== '' ? { what: action.title } : {}),
         ...(typeof action.context === 'string' && action.context !== '' ? { context: action.context } : action.kind === 'outsidemail' && action.from ? { context: `From ${action.from}` } : action.alerts?.length === 1 ? { context: aboutLine(action.alerts[0]!) } : agentContext(action.kind, agent)),
@@ -332,6 +337,11 @@ export function cueEvent(kind: CueKind): string {
     return CUE_EVENT[kind];
 }
 
+/** The words of one cue: its kind's, except that another person's agent's mail says whose it is (Tynn #1268). */
+export function eventOf(cue: Pick<SoundCue, 'kind' | 'person'>): string {
+    return cue.kind === 'outsidemail' && cue.person ? 'Mail from another person’s agent' : cueEvent(cue.kind);
+}
+
 /** The names a chip's subject is read from at draw time: an agent the roster learned after its cue was kept is named too. */
 export interface CueNames {
     readonly agents?: Readonly<Record<string, string>> | undefined;
@@ -392,7 +402,7 @@ export function groupCues(list: readonly SoundCue[], names: CueNames = {}): CueG
     for (const cue of list) {
         const subject = cueSubject(cue, names);
         const place = cue.agentId ? `agent:${cue.agentId}` : cue.workspaceId ? `workspace:${cue.workspaceId}` : `machine:${subject}`;
-        const key = `${cue.kind}|${place}`;
+        const key = `${cue.kind}${cue.person ? ':person' : ''}|${place}`;
         const group = groups.get(key);
         if (group) group.cues.push(cue);
         else groups.set(key, { kind: cue.kind, subject, cues: [cue] });
@@ -400,7 +410,7 @@ export function groupCues(list: readonly SoundCue[], names: CueNames = {}): CueG
     return [...groups.entries()]
         .map(([key, g]) => {
             const cues = [...g.cues].sort((a, b) => b.at - a.at);
-            return { key, kind: g.kind, subject: g.subject, event: cueEvent(g.kind), count: cues.length, unseen: cues.filter((c) => !c.seen).length, newest: cues[0]!, ids: cues.map((c) => c.id) };
+            return { key, kind: g.kind, subject: g.subject, event: eventOf(cues[0]!), count: cues.length, unseen: cues.filter((c) => !c.seen).length, newest: cues[0]!, ids: cues.map((c) => c.id) };
         })
         .sort((a, b) => b.newest.at - a.newest.at);
 }

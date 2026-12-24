@@ -310,12 +310,13 @@ describe('what a write needs (who is asked: compliance-write-511)', () => {
         expect(await readFile(file(), 'utf8')).toBe(theirs);
     });
 
+    // Its own limit: it reads every file of src/, and on a fresh machine the first read is from the disk (over 6 s there, 2 to 3 s after).
     it('one file of src/ names the folder and may write there', () => {
         const root = fileURLToPath(new URL('../src', import.meta.url));
         const all = (at: string): string[] => readdirSync(at).flatMap((n) => { const p = join(at, n); return statSync(p).isDirectory() ? all(p) : /\.tsx?$/.test(n) ? [p] : []; });
         const names = all(root).filter((p) => /\bCOMPLIANCE_DIR\b|\.ai[\\/]+compliance/.test(codeOf(p, readFileSync(p, 'utf8')))).map((p) => relative(root, p).split('\\').join('/')).filter((p) => !p.startsWith('core/compliance/content/'));
         expect(names.sort()).toEqual(['core/compliance/profile.ts', 'main/compliance-files.ts']);
-    });
+    }, 30_000);
 });
 
 describe('through the one protocol', () => {

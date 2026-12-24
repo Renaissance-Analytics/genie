@@ -26,6 +26,8 @@ export type ProviderFault =
     | 'wrong-arch'
     /** It is there and does not answer its version. */
     | 'not-runnable'
+    /** It is there and did not answer in time (Tynn #1229): a machine reading a program for the first time can take a while. */
+    | 'no-answer'
     /** It runs; its own status call says it is not signed in. */
     | 'signed-out';
 
@@ -61,14 +63,18 @@ export interface ProviderHealthInput {
     /** The status call; `null` when it was not run. */
     readonly status: CommandAnswer | null;
     readonly checkedAt: number;
+    /** The apps that keep a copy of their own of a CLI that is not installed (Tynn #1229, provider-own-copies.ts). */
+    readonly ownCopies?: readonly string[];
 }
 
 export interface ProviderHealth {
     readonly provider: string;
     /** Installed AND not known to be signed out: an agent on it can start. */
     readonly ok: boolean;
-    /** The CLI runs. */
+    /** The CLI runs; or it is there and has not answered yet (`no-answer`), which is no reason to call it missing. */
     readonly installed: boolean;
+    /** `missing` only: the apps found here that keep a copy of their own (Tynn #1229). Absent = none was found. */
+    readonly ownCopies?: readonly string[];
     /** What its status call said; `null` when it could not say. */
     readonly signedIn: boolean | null;
     readonly version: string | null;
@@ -118,13 +124,16 @@ const VERSION = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)/;
 /** The first line that says something, trimmed and bounded, for words. */
 const firstLine = (text: string): string => (text.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '').slice(0, 200);
 
+/** Whether the CLI was seen to run: a `no-answer` one is there and was not. */
+export const cliAnswers = (health: Pick<ProviderHealth, 'installed' | 'fault'>): boolean => health.installed && health.fault !== 'no-answer';
+
 /** The verdict, from what was measured. Never claims what was not measured: an unanswered status call is `signedIn: null`. */
 export function judgeProviderHealth(input: ProviderHealthInput): ProviderHealth {
     const name = providerName(input.provider);
     const done = (fault: ProviderFault | null, words: string | null, extra: { version?: string | null; signedIn?: boolean | null } = {}): ProviderHealth => {
         const installed = fault === null || !CANNOT_RUN.has(fault);
         const signedIn = extra.signedIn ?? null;
-        return { provider: input.provider, ok: installed && signedIn !== false, installed, signedIn, version: extra.version ?? null, program: input.program?.path ?? null, fault, words, checkedAt: input.checkedAt };
+        return { provider: input.provider, ok: installed && signedIn !== false, installed, signedIn, version: extra.version ?? null, program: input.program?.path ?? null, fault, words, checkedAt: input.checkedAt, ...(fault === 'missing' && input.ownCopies?.length ? { ownCopies: input.ownCopies } : {}) };
     };
     const program = input.program;
     if (program === null) return done('missing', `${name} is not installed: Genie found no \`${input.provider}\` program on this machine`);
@@ -142,10 +151,11 @@ export function judgeProviderHealth(input: ProviderHealthInput): ProviderHealth 
     const v = input.version;
     let version: string | null = null;
     if (v !== null) {
+        if (v.error === 'ETIMEDOUT') return done('no-answer', `${name} is installed and did not answer in time`);
         const said = firstLine(v.output);
         version = v.exitCode === 0 ? (VERSION.exec(v.output)?.[1] ?? null) : null;
         if (version === null) {
-            const why = v.error === 'ENOENT' ? `${program.path} could not be started` : v.error === 'ETIMEDOUT' ? 'it did not answer in time' : said ? `it said “${said}”` : `it exited ${v.exitCode ?? 'without a code'} and printed nothing`;
+            const why = v.error === 'ENOENT' ? `${program.path} could not be started` : said ? `it said “${said}”` : `it exited ${v.exitCode ?? 'without a code'} and printed nothing`;
             return done('not-runnable', `${name} is installed but does not run: \`${input.provider} --version\` failed (${why})`);
         }
     }

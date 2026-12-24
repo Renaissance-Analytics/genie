@@ -1,5 +1,6 @@
 import type { AgentConfig } from './agent-config.js';
 import type { IssueWatchSetting } from './issue-watch.js';
+import type { WiderSettings } from './shared-agent-settings.js';
 import { isAcpProvider, type AcpProvider } from './engine.js';
 
 /**
@@ -47,6 +48,8 @@ export interface ImportedAgent {
     readonly refusal: string | null;
     /** How its config says it hears IssueWatch (v0.5.0), applied when it is adopted. Absent: never chosen. A capability grant is never part of an offer. */
     readonly issueWatch?: IssueWatchSetting;
+    /** What Tynn's shared agent of this name may do more than a new agent here (Tynn #1274): the mount step names it. */
+    readonly shared?: WiderSettings;
 }
 
 /** Why `.agents/<folder>` cannot be adopted under its name, or `null`. `sacredName`: the workspace's one granted term. */
