@@ -97,7 +97,15 @@ async function visit(g) {
 async function uncover(mine, ...over) {
     if (process.platform !== 'win32') return;
     const was = await mine.evaluate('document.visibilityState');
-    for (const p of over) await p.evaluate('window.moveTo(260, 180); true');
+    for (const p of over) {
+        // A page drawn at a set size keeps a move to itself: the window is moved at its own size, then drawn as before.
+        const drawn = await p.evaluate(() => [innerWidth, innerHeight]);
+        await p.send('Emulation.clearDeviceMetricsOverride');
+        await p.evaluate('window.moveTo(260, 180); true');
+        const at = await until(() => p.evaluate(() => (screenX > 200 ? [screenX, screenY, outerWidth, outerHeight] : null)), 5_000);
+        say(`  the window over it stands at ${JSON.stringify(at ?? await p.evaluate(() => [screenX, screenY, outerWidth, outerHeight]))}`);
+        await p.size(drawn[0], drawn[1]);
+    }
     const seen = await until(() => mine.evaluate('document.visibilityState === "visible"'), 15_000);
     say(`  the window it is pressed in: ${was}, then ${seen ? 'visible' : 'still covered'}`);
     if (!seen) throw new Error('the main window is covered, so nothing pressed there would count');
