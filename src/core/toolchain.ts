@@ -178,8 +178,12 @@ export interface ToolStatus {
     readonly product?: { readonly name: string; readonly installed: string };
     /** `broken` only (Tynn #698): what the health check found, in words. */
     readonly problem?: string;
+    /** An agent CLI that is there and did not answer in time (Tynn #1229): no version is known, and Check again is offered. */
+    readonly unanswered?: true;
     /** `broken` only: the health check found no such program. Absent = it is there and does not run. The one source for which of the two is said. */
     readonly missing?: true;
+    /** `missing` only: the apps here that keep a copy of their own (Tynn #1229). */
+    readonly ownCopies?: readonly string[];
     /** An agent CLI that runs and says it is signed out (Tynn #698): "Not signed in" and Log in, never Broken. */
     readonly signedOut?: boolean;
     /** An agent CLI with several copies on this machine (Tynn #1155): which one Genie runs, and the others. */
@@ -193,6 +197,9 @@ export interface ToolStatus {
     readonly daemon?: Exclude<DockerDaemon, 'running'>;
 }
 
+/** Whether the tool is on this machine, its version known or not: an agent CLI can be there and not run, or not answer (Tynn #1229). */
+export const isHere = (t: Pick<ToolStatus, 'installed' | 'tone' | 'missing' | 'unanswered'>): boolean => t.installed !== null || t.unanswered === true || (t.tone === 'broken' && t.missing !== true);
+
 /** The Toolchain row each agent provider's CLI is. */
 const PROVIDER_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code', codex: 'codex' };
 
@@ -201,12 +208,14 @@ const PROVIDER_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code',
  * its version print said (an npm placeholder answers nothing; another copy on PATH answered 2.1.316). Signed out is a login
  * matter, not the tool's state: that row keeps its tone and is marked `signedOut` ("Not signed in", Log in).
  */
-export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly fault?: string | null; readonly version?: string | null; readonly copy?: ProviderCopy } | null>): T[] {
+export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly fault?: string | null; readonly ownCopies?: readonly string[]; readonly version?: string | null; readonly copy?: ProviderCopy } | null>): T[] {
     return statuses.map((plain) => {
         const found = health.find((h) => h !== null && PROVIDER_TOOL[h.provider] === plain.tool) ?? null;
         if (found === null) return plain;
         const { copy } = found;
         const status: T = copy && copy.others.length > 0 ? { ...plain, copies: { using: copy.using, path: copy.path, others: copy.others } } : plain;
+        const problem = found.words ? { problem: found.words } : {};
+        if (found.fault === 'no-answer') return { ...status, installed: null, tone: 'unknown', unanswered: true, ...problem };
         if (found.installed) {
             // The version of the program the AGENTS run (Tynn #734), not of whichever `claude` cmd.exe found first: with two copies
             // on one machine the row read the old one while the agent refused to start on it.
@@ -214,7 +223,7 @@ export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[],
             const row: T = measured === null || measured === status.installed ? status : { ...status, installed: measured, tone: status.latest === null ? 'unknown' : compareVersions(status.latest, measured) > 0 ? 'update-available' : 'up-to-date' };
             return found.signedIn === false ? { ...row, signedOut: true } : row;
         }
-        return { ...status, tone: 'broken', ...(found.fault === 'missing' ? { missing: true as const, installed: null } : {}), ...(found.words ? { problem: found.words } : {}) };
+        return { ...status, tone: 'broken', ...(found.fault === 'missing' ? { missing: true as const, installed: null, ...(found.ownCopies ? { ownCopies: found.ownCopies } : {}) } : {}), ...problem };
     });
 }
 

@@ -31,6 +31,7 @@ export interface AgentOpsWiring {
     finished(): readonly Finished[];
     readonly providerInstalled: AgentOpsPorts['providerInstalled'];
     readonly providerProblem?: AgentOpsPorts['providerProblem'];
+    readonly providerAgain?: AgentOpsPorts['providerAgain'];
     /** What the provider's own status call last said (Tynn #698, the health book). */
     readonly signedIn: AgentOpsPorts['signedIn'];
     readonly applyOnStart?: AgentOpsPorts['applyOnStart'];
@@ -89,6 +90,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         linkedSystems: () => [],
         providerInstalled: wiring.providerInstalled,
         ...(wiring.providerProblem ? { providerProblem: wiring.providerProblem } : {}),
+        ...(wiring.providerAgain ? { providerAgain: wiring.providerAgain } : {}),
         signedIn: wiring.signedIn,
         ...(wiring.applyOnStart ? { applyOnStart: wiring.applyOnStart } : {}),
         ...(wiring.log ? { log: wiring.log } : {}),

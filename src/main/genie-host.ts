@@ -3227,6 +3227,7 @@ async function main(): Promise<void> {
         models: providerModels,
         providerInstalled: (provider) => providerHealth.installed(provider),
         providerProblem: (provider) => providerHealth.problem(provider),
+        providerAgain: (provider) => providerHealth.again(provider),
         signedIn: (provider) => providerHealth.signedIn(provider),
         attention: own.attention,
         approvals,
