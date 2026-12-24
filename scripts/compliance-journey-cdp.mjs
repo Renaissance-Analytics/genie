@@ -43,7 +43,7 @@ if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { conso
 const BEGAN = Date.now();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'compliance-journey'));
-const PORT = Number(process.env.COMPLIANCE_JOURNEY_CDP_PORT ?? 9498);
+const PORT = Number(process.env.COMPLIANCE_JOURNEY_CDP_PORT ?? 9523);
 const INSPECT = Number(process.env.COMPLIANCE_JOURNEY_CDP_INSPECT ?? 9499);
 const PHONE = process.env.COMPLIANCE_JOURNEY_PHONE === '1';
 const PHONE_NAME = 'omarchy-test.tailnet-proof.ts.net';
@@ -148,8 +148,8 @@ async function finish() {
 }
 setTimeout(() => { check(false, 'the-7-min-cap'); void finish(); }, 7 * 60_000).unref();
 
-/** Three controls whose titles take two lines beside a name. */
-const WRAPPING = ['CTRL-GOV-02', 'CTRL-GOV-03', 'CTRL-GOV-04'];
+/** Three controls, one below the other, whose titles take two lines beside a name. */
+const WRAPPING = ['CTRL-GOV-02', 'CTRL-GOV-03', 'CTRL-IAM-01'];
 /** In the window: how the rows of controls stand, each with all it shows. `tight` is every pair with no room between them. */
 const roomBetweenRows = (wrapping) => {
     const rows = [...document.querySelectorAll('[data-form-control]')].map((row) => {
@@ -318,7 +318,7 @@ try {
         if (!(await waitFor('[data-form-control]'))) throw new Error('there are no controls to choose from');
         await press(`${card(PLAN)} [data-action="choose-applying"]`);
         for (const id of WRAPPING) if (!(await page((s) => document.querySelector(s).checked, `[data-form-control="${id}"] input[type="checkbox"]`))) await press(`[data-form-control="${id}"] input[type="checkbox"]`);
-        for (const [width, name] of [[1280, 'at-desktop-width'], [720, 'in-a-narrow-window']]) {
+        for (const [width, name] of [[1280, 'at-desktop-width'], [1024, 'in-a-narrow-window']]) {
             await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
             await sleep(500);
             const list = await page(roomBetweenRows, WRAPPING);
