@@ -470,7 +470,7 @@ const NO_DECK_ITEMS: readonly DeckItem[] = [];
 export const SHELL_WRITES = [
     'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onDesignSignIn', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
     'onAnswerDeckForm', 'onRestartAndSend', 'onResolveQueued', 'onAddAgent', 'onSaveToRepo', 'cloneOffers', 'onAddWorkspace', 'onWakeWorkspace', 'onAnswerCompliance',
-    'onPauseAgent', 'onResumeAgent', 'updates', 'onTynnRecheck', 'onTakeOver', 'onOpenScratchTerminal', 'onChooseProviderProgram', 'onRestartAgent',
+    'onPauseAgent', 'onResumeAgent', 'onTynnRecheck', 'onTakeOver', 'onOpenScratchTerminal', 'onChooseProviderProgram', 'onRestartAgent',
     'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onAccountRetry', 'onDesignLogin', 'onSaveChat', 'onMoveNow',
     'onSendAllKept', 'onSwitchToAccount', 'onStartAgent', 'onSafeModeStartAgent', 'onShareWorkstation', 'onAddWorkspaceFromGit', 'onAddWorkspaceFromTynn',
 ] as const satisfies readonly (keyof ShellProps)[];
@@ -566,7 +566,7 @@ function ShellBody({
     dockNotice = null,
     onDismissDockNotice,
     onFilesDirtyChange,
-    updates = NO_UPDATES,
+    updates: givenUpdates = NO_UPDATES,
     onTynnRecheck,
     windowChrome,
     clientBuild = null,
@@ -688,7 +688,10 @@ function ShellBody({
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
-    const updateState = useUpdateState(updates);
+    // It may only look (Tynn #1265): what the updater says is read, in Settings; its update is offered nowhere and none of its verbs is held.
+    const updates = useMemo(() => (readOnly ? { ...NO_UPDATES, state: givenUpdates.state, subscribe: givenUpdates.subscribe } : givenUpdates), [readOnly, givenUpdates]);
+    const updaterSays = useUpdateState(updates);
+    const updateState = readOnly ? null : updaterSays;
     // RESTART TO INSTALL (genie#1201): the click shows the restart screen at once, before main has answered; main's
     // `installing` progress fills it in. A refused or failed install brings the window back.
     // A DECK ACTION IS NEVER A SILENT NO-OP (Tynn #600): a refused dismiss is said on its item, "Dismiss all" under the header.
@@ -1219,7 +1222,7 @@ function ShellBody({
                             />
                         </ErrorBoundary>
                     ) : null}
-                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updateState, onCheck: () => { void updates.check(); } }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => { void updates.check(); } }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
 

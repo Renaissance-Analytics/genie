@@ -95,7 +95,7 @@ async function pages(page, part, mode) {
     for (const [name, route] of PAGES[part]) {
         await go(page, route);
         await page.shot(join(OUT, `${part}-${mode}-${name}.png`));
-        seen[name] = { live: await live(page), says: await reasons(page) };
+        seen[name] = { live: await live(page), says: await reasons(page), updates: await page.evaluate(() => document.querySelector('[data-update-status]')?.textContent ?? null) };
     }
     return seen;
 }
@@ -125,6 +125,7 @@ async function both(part, scope) {
     check(left.length === 0, `${part}-5-View-has-none`, left.join(' | '));
     const silent = Object.entries(view).filter(([, v]) => !v.says.some((t) => /you can look, not change anything/.test(t))).map(([n]) => n);
     check(silent.length === 0, `${part}-6-each-page-says-why`, silent.length ? `silent: ${silent.join(', ')}` : JSON.stringify(view.workspace.says));
+    if (part === 'whole') check(view.settings.updates !== null && view.settings.updates === control.settings.updates, `${part}-6b-Settings-still-reads-its-values`, JSON.stringify([control.settings.updates, view.settings.updates]));
     const refused = await page.evaluate(() => window.genieTestRemote.state()?.lastRefusal ?? null);
     check(refused === null, `${part}-7-nothing-was-sent-that-the-host-refused`, refused ?? '');
 

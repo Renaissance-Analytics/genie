@@ -745,7 +745,7 @@ export function ProcessesPanel({ processes, workspaces, onAction, now, commandRu
                 <p role="status" className="px-5 py-1 text-xs text-[var(--fg-3)]">This command is not in the current process history.</p>
             ) : null}
             {processes.length === 0 ? (
-                <Empty>No background processes yet. Add one — a queue worker, a watcher, a dev server — and Genie keeps it running and brings it back after a restart.</Empty>
+                <Empty>No background processes yet.<Acts> Add one — a queue worker, a watcher, a dev server — and Genie keeps it running and brings it back after a restart.</Acts></Empty>
             ) : (
                 <ul className="divide-y divide-[var(--border-1)]">
                     {processes.map((p) => {
@@ -1035,7 +1035,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                 </Button>
             </form></Acts>
             {services.instances.length === 0 ? (
-                <Empty>No service engines yet. Add an engine — Postgres, MySQL, MariaDB, Redis, Mongo, Mailpit, Meilisearch, S3, or an image of your own — dedicated to a workspace or shared by the workstation.</Empty>
+                <Empty>No service engines yet.<Acts> Add an engine — Postgres, MySQL, MariaDB, Redis, Mongo, Mailpit, Meilisearch, S3, or an image of your own — dedicated to a workspace or shared by the workstation.</Acts></Empty>
             ) : (
                 <ul className="divide-y divide-[var(--border-1)]">
                     {services.instances.map(({ instance: i, status, note }) => {
