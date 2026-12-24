@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { ClaudeDriver } from '@particle-academy/prism-acp';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
+import { CLAUDE_CLI_MINIMUM, CLAUDE_CLI_TOO_OLD, providerProblemWords } from '../src/core/claude-cli-version.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import { AgentSession, type SessionDriverFactory } from '../src/core/session.js';
 import { openAgentThread, openDurableStore } from '../src/core/thread-store.js';
@@ -20,7 +21,7 @@ import { fakeClaude, type FakeClaude } from './helpers/fake-claude-cli.js';
  * Driven end to end: Genie's own Claude options (`claudeOptionsFor`) and event wiring (`driverEvents`), prism-acp's REAL
  * ClaudeDriver, and a stand-in CLI that reports the version under test.
  */
-const UPDATE = 'Update Claude Code to 2.1.295 or later';
+const UPDATE = `Update Claude Code to ${CLAUDE_CLI_MINIMUM} or later`;
 
 const dirs: string[] = [];
 const fakes: FakeClaude[] = [];
@@ -43,8 +44,8 @@ function agentOn(version: string) {
     return { session, store, id: record.id };
 }
 
-describe('a Claude Code older than 2.1.295', () => {
-    it('ends the agent with what to do: update Claude Code to 2.1.295 or later', async () => {
+describe('a Claude Code that is too old', () => {
+    it('ends the agent with what to do: update Claude Code to a version that starts', async () => {
         const { session, store, id } = agentOn('2.1.200');
         session.start();
         session.prompt('hello');
@@ -60,6 +61,30 @@ describe('a Claude Code older than 2.1.295', () => {
             .filter((m) => m.kind === 'notice' && m.level === 'error');
         expect(notices.map((n) => n.message).join('\n')).toContain(UPDATE);
     }, 30_000);
+
+    // Measured with the published programs (scripts/claude-oldest-real.mjs, Tynn #1226): 2.1.295 is refused though it is the
+    // version prism-acp names, and 2.1.296 starts. The person was told to update to the one that does not.
+    it('names the first version that really starts, never one before prism-acp’s own minimum', async () => {
+        const asked: string[] = [];
+        const cli = fakeClaude({ version: '0.0.1' });
+        fakes.push(cli);
+        const dir = mkdtempSync(join(tmpdir(), 'genie-old-cli-'));
+        dirs.push(dir);
+        const driver = new ClaudeDriver({ ...claudeOptionsFor(agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' }), dir, null), binary: process.execPath, binaryArgs: [cli.script] }, { onProtocolError: (problem) => { asked.push(problem); } });
+        driver.start();
+        await vi.waitFor(() => { expect(asked.length).toBeGreaterThan(0); }, { timeout: 20_000, interval: 50 });
+        driver.kill('SIGTERM');
+        const own = /\b(\d+)\.(\d+)\.(\d+) or later\b/.exec(asked.join(' '))!.slice(1).map(Number);
+        const told = CLAUDE_CLI_MINIMUM.split('.').map(Number);
+        const at = told.findIndex((n, i) => n !== own[i]);
+        expect(at === -1 || told[at]! > own[at]!, `${CLAUDE_CLI_MINIMUM} against ${own.join('.')}`).toBe(true);
+        expect(CLAUDE_CLI_MINIMUM).not.toBe('2.1.295');
+    }, 30_000);
+
+    it('knows the refusal by its words, whichever version prism-acp names', () => {
+        for (const version of ['2.1.295', '2.4.0']) expect(providerProblemWords(`Claude permission prompts require an initialize version of ${version} or later, consistent with system/init`)).toBe(CLAUDE_CLI_TOO_OLD);
+        expect(providerProblemWords('Claude permission prompts are off')).toBe('Claude permission prompts are off');
+    });
 
     it('CONTROL: Claude Code 2.1.310 (the owner’s) runs the turn — no failure, nothing about updating', async () => {
         const { session } = agentOn('2.1.310');

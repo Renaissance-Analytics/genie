@@ -53,7 +53,7 @@ describe('acting on it', () => {
         const d = deps();
         const out = await dispatchConnectLink('genie://workstation/open?id=ws_1&name=studio', TYNN, null, d);
         expect(d.openWorkstation).toHaveBeenCalledWith('ws_1', 'studio');
-        expect(out).toEqual({ ok: true, note: 'Opening studio in its own window' });
+        expect(out).toEqual({ ok: true, note: 'Opening studio in its own window', opened: 'window' });
     });
 
     it('the browser refused: says so', async () => {

@@ -96,7 +96,8 @@ export class TreeTrash {
         if (this.#known.has(aside)) return false;
         this.#known.add(aside);
         this.#tail = this.#tail.then(async () => {
-            try { await this.#remove(aside); } catch (error) {
+            // One that has gone was listed before that by whoever asks for it now (main/php-cache.ts): not a second time.
+            try { if (lstatSync(aside, { throwIfNoEntry: false }) !== undefined) await this.#remove(aside); } catch (error) {
                 this.log(`${basename(dirname(aside))}: a removed folder's files are not deleted yet (${error instanceof Error ? error.message : String(error)}); the next start tries again`);
             } finally { this.#known.delete(aside); }
         });

@@ -68,6 +68,7 @@ function fakes() {
         },
         agentOps: {
             restart: async (id, kind) => { calls.push(`agent-restart:${id}:${kind}`); return { ok: true, kind }; },
+            repairClaudeConfig: async (id, agreed) => { calls.push(`agent-repair:${id}:${String(agreed)}`); return { ok: true, done: true, put: null }; },
             previewDelete: async () => ({ ok: true, plan: { outcome: 'unmount', removes: [], keeps: [], external: [] } }),
             delete: async (id, outcome) => { calls.push(`agent-delete:${id}:${outcome}`); return { ok: true, plan: { outcome, removes: [], keeps: [], external: [] } }; },
             switchDriver: async (id, to) => { calls.push(`agent-switch:${id}:${to}`); return { ok: true, from: 'claude', to }; },

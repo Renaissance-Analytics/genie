@@ -210,6 +210,22 @@ describe('the host is not held by it', () => {
         expect(readFileSync('src/main/hosting-inputs.ts', 'utf8')).toContain('remove: (path) => toolchainTrash.finish(path)');
     });
 
+    // The order the test above meets only on a busy machine: both looks have listed the folders before any of them has gone.
+    it.each(['the start of Genie', 'the cache'])('each is deleted once when %s has looked first', async (first) => {
+        for (const n of ['.removing-0123abcd', '.removing-4567cdef']) phpWrites(join(toolchain, 'php-cache', n), 5);
+        const gone: string[] = [];
+        let open = (): void => {};
+        const opened = new Promise<void>((done) => { open = done; });
+        const trash = new TreeTrash({ remove: async (path) => { await opened; gone.push(path); rmSync(path, { recursive: true, force: true }); } });
+        const { k } = keeper({ remove: (path) => trash.finish(path) });
+        const looks = [() => trash.sweep(toolchain), () => k.pass()];
+        for (const look of first === 'the cache' ? looks.reverse() : looks) await look();
+        open();
+        await k.idle(); await trash.idle();
+        expect(gone.map((path) => path.slice(-8)).sort()).toEqual(['0123abcd', '4567cdef']);
+        expect(aside()).toEqual([]);
+    });
+
     it('two passes at once are one', async () => {
         phpWrites(cacheOf(), 80);
         let renames = 0;

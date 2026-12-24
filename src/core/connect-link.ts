@@ -56,9 +56,12 @@ export function classifyConnectLink(raw: string, tynnHost: string): ConnectLink 
 export interface ConnectLinkDeps {
     /** Open an https URL in the person's browser; false when it could not. */
     openExternal(url: string): Promise<boolean>;
-    /** Open a Tynn workstation in its own window, over the relay. */
-    openWorkstation(workstationId: string, name?: string | null): void;
+    /** Open a Tynn workstation in its own window, over the relay; false when no window came of it. */
+    openWorkstation(workstationId: string, name?: string | null): boolean | void;
 }
+
+/** How opening it went, in words, and what opened: the machine's own window, or the browser (its window comes after the person accepts). */
+export interface ConnectLinkOutcome { readonly ok: boolean; readonly note: string; readonly opened?: 'window' | 'browser' }
 
 /** What the host decided a pasted link is (Tynn #896, 2b-4): a refusal in words, or the one thing to open. */
 export type ConnectLinkDecision =
@@ -106,23 +109,24 @@ export function connectLinkDecisionOf(raw: unknown): ConnectLinkDecision | null 
 }
 
 /** ACT (the window's own): the person's browser for an invite, the workstation's window. Always answers with a sentence. */
-export async function actOnConnectLink(decision: ConnectLinkDecision, deps: ConnectLinkDeps): Promise<{ ok: boolean; note: string }> {
+export async function actOnConnectLink(decision: ConnectLinkDecision, deps: ConnectLinkDeps): Promise<ConnectLinkOutcome> {
     if (!decision.ok) return { ok: false, note: decision.note };
     const link = decision.link;
     try {
         if (link.kind === 'invite') {
             return (await deps.openExternal(link.url))
-                ? { ok: true, note: 'Opened the invite in your browser: accept it there and Genie opens the machine.' }
+                ? { ok: true, note: 'Opened the invite in your browser: accept it there and Genie opens the machine.', opened: 'browser' }
                 : { ok: false, note: 'Could not open that link in your browser.' };
         }
-        deps.openWorkstation(link.workstationId, link.name ?? null);
-        return { ok: true, note: `Opening ${link.name ?? 'the workstation'} in its own window` };
+        const name = link.name ?? 'the workstation';
+        if (deps.openWorkstation(link.workstationId, link.name ?? null) === false) return { ok: false, note: `Genie could not open a window for ${name}. Try again in a moment.` };
+        return { ok: true, note: `Opening ${name} in its own window`, opened: 'window' };
     } catch (error) {
         return { ok: false, note: error instanceof Error ? error.message : String(error) };
     }
 }
 
 /** Decide and act in one process (what Genie 1 did, and the tests' reference). */
-export async function dispatchConnectLink(pasted: string, tynnHost: string | null, role: TynnRole | null, deps: ConnectLinkDeps): Promise<{ ok: boolean; note: string }> {
+export async function dispatchConnectLink(pasted: string, tynnHost: string | null, role: TynnRole | null, deps: ConnectLinkDeps): Promise<ConnectLinkOutcome> {
     return actOnConnectLink(decideConnectLink(pasted, tynnHost, role), deps);
 }

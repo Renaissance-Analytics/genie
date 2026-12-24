@@ -19,6 +19,8 @@ import { ELECTRON_BUILDER_VERSION, classify, shouldSignFile } from '../scripts/w
 const require = createRequire(import.meta.url);
 type Row = { file: string; kind: 'ours' | 'third-party' | 'unsigned' | 'invalid'; signer: string | null };
 const measured = (JSON.parse(readFileSync('test/fixtures/win-packed-signatures.json', 'utf8')) as { files: Row[] }).files;
+/** The measured files the package still holds: node-pty is no longer packed (Tynn #1303). */
+const packed = measured.filter((r) => !r.file.includes('/node-pty/'));
 const yaml = (file: string) => require('js-yaml').load(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')) ?? {};
 const signExts = (): string[] | null => yaml('electron-builder.yml').win?.signExts ?? null;
 
@@ -55,15 +57,20 @@ describe('a signed Windows build signs only what ships unsigned', () => {
     });
 
     it('with electron-builder.yml\'s signExts, no file signed by another publisher is signed again', () => {
-        const resigned = measured.filter((r) => r.kind === 'third-party' && builderSigns(r.file, signExts())).map((r) => r.file);
-        expect(resigned).toEqual([]);
+        const others = packed.filter((r) => r.kind === 'third-party').map((r) => r.file);
+        expect(others).toEqual(['d3dcompiler_47.dll']);
+        expect(others.filter((file) => builderSigns(file, signExts()))).toEqual([]);
     });
 
     it('and every .exe and .dll that ships unsigned is still signed (ours: Genie.exe and genie-launch.exe among them)', () => {
-        const unsignedBinaries = measured.filter((r) => r.kind === 'unsigned' && /\.(exe|dll)$/.test(r.file));
+        const unsignedBinaries = packed.filter((r) => r.kind === 'unsigned' && /\.(exe|dll|node)$/.test(r.file));
         expect(unsignedBinaries.map((r) => r.file)).toEqual(expect.arrayContaining(['Genie.exe', 'resources/bin/genie-launch.exe']));
         const missed = unsignedBinaries.filter((r) => !builderSigns(r.file, signExts())).map((r) => r.file);
         expect(missed).toEqual([]);
+    });
+
+    it('every entry of signExts names a file the package holds', () => {
+        expect(signExts()!.filter((entry) => !packed.some((r) => r.file.endsWith(entry.replace(/^!/, ''))))).toEqual([]);
     });
 
     it('classify: ours, another publisher\'s, unsigned, invalid', () => {

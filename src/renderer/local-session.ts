@@ -380,6 +380,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         dismissSwitchOffer: async (id) => (await requestBridge((bridge) => bridge.dismissSwitchOffer!(id))) === true,
         agents: {
             restart: (id, kind) => requestAgent((agents) => agents.restart(id, kind)),
+            repairClaudeConfig: (id, agreed) => requestAgent((agents) => agents.repairClaudeConfig(id, agreed)),
             previewDelete: (id, outcome, also) => requestAgent((agents) => agents.previewDelete(id, outcome, also)),
             delete: (id, outcome, also, handoff) => requestAgent((agents) => agents.delete(id, outcome, also, handoff)),
             switchDriver: (id, to) => requestAgent((agents) => agents.switchDriver(id, to)),

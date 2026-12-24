@@ -44,7 +44,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'terminals.close', 'files.upload', 'compliance.answer', 'compliance.run', 'compliance.stop', 'inbox.sendFile',
     ],
     'OC---': [
-        'providerLogin', 'agents.setAppWakeCap', 'agents.renewTynnKey', 'takeOver', 'workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create',
+        'providerLogin', 'agents.setAppWakeCap', 'agents.renewTynnKey', 'agents.repairClaudeConfig', 'takeOver', 'workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create',
         'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit',
         'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects',
         'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent',

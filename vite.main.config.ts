@@ -31,18 +31,11 @@ export default defineConfig({
         lib: { entry: { entry: 'src/main/entry.ts', main: 'src/main/main.ts', 'browser-process': 'src/main/browser-process.ts', 'updater-process': 'src/main/updater-process.ts', doctor: 'src/main/doctor.ts', host: 'src/main/genie-host.ts', 'spawn-host': 'src/main/spawn-host.ts', 'staging-acl-worker': 'src/main/staging-acl-worker.ts' }, formats: ['es'], fileName: (_format, name) => `${name}.js` },
         // Electron and Node builtins are provided by the runtime, not bundled.
         /*
-         * `node-pty` is EXTERNAL, and it has to be: it is a native addon that loads its `.node`
-         * binary with a `require` relative to its own package directory. Bundled into
-         * `dist/main/main.js`, that relative path points at nothing and the first terminal
-         * dies with "Failed to load native module". So the main bundle imports it from
-         * `node_modules` at runtime, which `electron-builder.yml` packs explicitly (it is a
-         * PEER of fancy-term-host, and electron-builder's dependency walk does not follow
-         * peers) and keeps outside the asar (`asarUnpack`). fancy-term-host itself is bundled;
-         * its `import { spawn } from 'node-pty'` becomes the external import.
-         *
-         * prism-acp is external for the same reason (Tynn #575): it finds its prebuilt supervisor and the pin that checks it
-         * relative to its own package directory.
+         * `@napi-rs/keyring` is EXTERNAL, and it has to be: it is a native addon that loads its `.node`
+         * binary with a `require` relative to its own package directory, which points at nothing from
+         * inside `dist/main/main.js`. prism-acp is external for the same reason (Tynn #575): it finds
+         * its prebuilt supervisor and the pin that checks it relative to its own package directory.
          */
-        rollupOptions: { external: ['electron', 'node-pty', '@napi-rs/keyring', '@particle-academy/prism-acp', /^node:/] },
+        rollupOptions: { external: ['electron', '@napi-rs/keyring', '@particle-academy/prism-acp', /^node:/] },
     },
 });

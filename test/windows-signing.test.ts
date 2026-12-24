@@ -74,8 +74,7 @@ describe('Windows release signing', () => {
             timestampRfc3161: 'http://timestamp.acs.microsoft.com' });
         expect(Object.keys(win.azureSignOptions).filter((key) => key.startsWith('Exclude'))).toEqual([]);
         // Only what ships unsigned is signed, never another publisher's file (test/win-sign-plan.test.ts proves which).
-        expect(win.signExts).not.toContain('.dll');
-        expect(win.signExts).toContain('!OpenConsole.exe');
+        expect(win.signExts).toEqual(['dxcompiler.dll', 'electron_wer.dll', 'ffmpeg.dll', 'vk_swiftshader.dll', 'vulkan-1.dll', '.node']);
         expect(win.signExecutable).not.toBe(false);
         expect(win.verifyUpdateCodeSignature).not.toBe(false);
     });

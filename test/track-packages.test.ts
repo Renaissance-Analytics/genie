@@ -171,15 +171,15 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
             'icudtl.dat': 'icu', 'v8_context_snapshot.bin': 'v8', 'libffmpeg.so': 'ffmpeg', 'ffmpeg.dll': 'ffmpeg', 'resources.pak': 'pak',
             'LICENSE.electron.txt': 'the licence of Electron', 'LICENSES.chromium.html': 'the credits of Chromium',
             'resources/app.asar': 'asar',
-            'resources/app.asar.unpacked/node_modules/node-pty/build/Release/pty.node': 'native pty',
+            'resources/app.asar.unpacked/node_modules/@napi-rs/keyring-own/keyring.node': 'native keyring',
         });
         // The asar's contents, extracted (scripts/build-track-packages.mjs does it with @electron/asar).
         const asar = join(dir, 'asar');
         await put(asar, {
             'package.json': '{"name":"genie"}',
             'dist/main/main.js': 'main',
-            'node_modules/node-pty/build/Release/pty.node': 'stub',
-            'node_modules/node-pty/lib/index.js': 'pty js',
+            'node_modules/@napi-rs/keyring-own/keyring.node': 'stub',
+            'node_modules/@napi-rs/keyring-own/index.js': 'keyring js',
             'node_modules/@particle-academy/prism-acp/index.js': 'prism',
         });
         const dist = join(dir, 'dist');
@@ -200,8 +200,8 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
             ...runtimeFiles(platform),
             'app/dist/main/host.js', 'app/dist/main/main.js', 'app/dist/renderer/index.html',
             'app/node_modules/@particle-academy/prism-acp/index.js',
-            'app/node_modules/node-pty/build/Release/pty.node',
-            'app/node_modules/node-pty/lib/index.js',
+            'app/node_modules/@napi-rs/keyring-own/keyring.node',
+            'app/node_modules/@napi-rs/keyring-own/index.js',
             'app/package.json',
             `resources/runtime/${platform === 'win32' ? 'caddy.exe' : 'caddy'}`,
         ].sort();
@@ -212,7 +212,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
         expect(await readFile(join(out, 'resources/runtime/LICENSE.caddy.txt'), 'utf8')).toBe('Apache');
         expect(await readFile(join(out, 'THIRD-PARTY-NOTICES'), 'utf8')).toBe('the parts of the app');
         // A native file is the unpacked one: the asar holds only a stub of it.
-        expect(await readFile(join(out, 'app/node_modules/node-pty/build/Release/pty.node'), 'utf8')).toBe('native pty');
+        expect(await readFile(join(out, 'app/node_modules/@napi-rs/keyring-own/keyring.node'), 'utf8')).toBe('native keyring');
         // The bundle is the build's dist, host.js and all (the client's asar has none).
         expect(await readFile(join(out, 'app/dist/main/host.js'), 'utf8')).toBe('host');
         // Execute bits exist only where the file system has them (the Windows unit run has none).
@@ -231,12 +231,9 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
 });
 
 describe('what each package must hold, and must not', () => {
-    const own = 'win32-x64';
-    const nodePty = (p: string) => `${p}node_modules/node-pty/prebuilds/${own}/`;
     const winHostRequired = [
         'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources/runtime/LICENSE.caddy.txt',
         'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/package.json', 'resources/runtime/caddy.exe',
-        ...['pty.node', 'conpty.node', 'conpty_console_list.node', 'winpty.dll', 'winpty-agent.exe', 'conpty/conpty.dll', 'conpty/OpenConsole.exe'].map((f) => `${nodePty('app/')}${f}`),
         'app/node_modules/@particle-academy/fancy-pty/bin/win32-x64/fancy-pty-helper.exe',
         'app/node_modules/@napi-rs/keyring-win32-x64-msvc/keyring.win32-x64-msvc.node',
         'app/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe',
@@ -252,9 +249,16 @@ describe('what each package must hold, and must not', () => {
     });
 
     it('a host package holds no other platform\'s binaries and no build leftovers (Tynn #437\'s rule, under app/)', () => {
-        const extra = [`app/node_modules/node-pty/prebuilds/linux-x64/pty.node`, 'app/node_modules/node-pty/src/unix/pty.cc', 'app/node_modules/x/build.ps1'];
+        const extra = ['app/node_modules/node-pty/prebuilds/win32-x64/pty.node', 'app/node_modules/@particle-academy/fancy-pty/bin/linux-x64/fancy-pty-helper', 'app/node_modules/x/build.ps1'];
         const problems = trackTreeProblems({ track: 'host', platform: 'win32', arch: 'x64', files: [...winHostRequired, ...extra] });
         expect(problems.map((p: { file: string }) => p.file).sort()).toEqual([...extra].sort());
+    });
+
+    it('a Linux host package without the terminal helper is caught: no terminal could start (Tynn #1303)', () => {
+        const helper = 'app/node_modules/@particle-academy/fancy-pty/bin/linux-x64/fancy-pty-helper';
+        const missing = (files: string[]) => trackTreeProblems({ track: 'host', platform: 'linux', arch: 'x64', files }).filter((p: { why: string }) => p.why === 'missing').map((p: { file: string }) => p.file);
+        expect(missing([])).toContain(helper);
+        expect(missing([helper])).not.toContain(helper);
     });
 
     it('a client package holds no host bundle: host.js in its app.asar fails it', () => {
@@ -314,13 +318,10 @@ describe('what the release signs in each package (Windows)', () => {
     const signExts = (yaml('electron-builder.yml').win as { signExts: string[] }).signExts;
 
     it('the host package: every program and native module ships signed, never a file another publisher signed', () => {
-        const files = ['genie-host.exe', 'icudtl.dat', 'app/dist/main/host.js', 'resources/runtime/caddy.exe', 'app/node_modules/node-pty/prebuilds/win32-x64/pty.node',
-            'app/node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe', 'app/node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll',
-            'app/node_modules/node-pty/prebuilds/win32-x64/winpty.dll', 'app/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe'];
-        expect(packagePlan(files, signExts).sort()).toEqual([
-            'genie-host.exe', 'resources/runtime/caddy.exe', 'app/node_modules/node-pty/prebuilds/win32-x64/pty.node',
-            'app/node_modules/node-pty/prebuilds/win32-x64/winpty.dll', 'app/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe',
-        ].sort());
+        const programs = ['genie-host.exe', 'resources/runtime/caddy.exe', 'app/node_modules/@napi-rs/keyring-win32-x64-msvc/keyring.win32-x64-msvc.node',
+            'app/node_modules/@particle-academy/fancy-pty/bin/win32-x64/fancy-pty-helper.exe', 'app/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe'];
+        const others = ['icudtl.dat', 'app/dist/main/host.js', 'd3dcompiler_47.dll'];
+        expect(packagePlan([...others, ...programs], signExts)).toEqual(programs);
     });
 
     it('the launcher package: Genie.exe', () => {

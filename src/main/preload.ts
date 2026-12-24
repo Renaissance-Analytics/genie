@@ -109,6 +109,11 @@ const bridge: PreloadBridge = {
     // channel is its own protocol session's since 2f-2 (Tynn #941, renderer/device-channels.ts). Only a pasted link is here.
     tynnNetwork: {
         openLink: (text) => ipcRenderer.invoke('genie:connect-link', text) as Promise<never>,
+        onWindowOpened: (listener) => {
+            const handler = () => listener();
+            ipcRenderer.on('genie:remote-window-opened', handler);
+            return () => { ipcRenderer.removeListener('genie:remote-window-opened', handler); };
+        },
     },
 
     files: {

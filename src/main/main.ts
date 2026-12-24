@@ -881,14 +881,17 @@ const isRemoteWindow = (sender: Electron.WebContents): boolean => [...remoteWind
 const remoteWindowAccount = new Map<BrowserWindow, string | null>();
 /** The Tynn account genie-host is signed in to, as its summary says (Tynn #954, 2g-3a); `null` = signed out. */
 const tynnAccountKeyNow = (): string | null => hostSummaryNow.tynnAccountKey;
-function openRemoteWindow(url: string, name?: string | null): void {
+/** Another machine's window is there: every window hears it, so the share link dialog that waited for it closes (Tynn #1305). */
+function remoteWindowThere(): true { broadcast('genie:remote-window-opened'); return true; }
+/** Whether that machine's window is there after it. */
+function openRemoteWindow(url: string, name?: string | null): boolean {
     // Another host's window is dialled through this computer's host today (its deviceLink and Tynn grants); with no host
     // linked yet the directory is what there is to show (a client's own way to other hosts is step 4 of the split).
-    if (agentEngineLink === null) { revealMainWindow(`open ${url} with no host linked`); return; }
+    if (agentEngineLink === null) { revealMainWindow(`open ${url} with no host linked`); return false; }
     // The machine's NAME rides with the window (Genie 1's openWorkstationById: "The display name drives the host window
     // title"): its connecting screen says it, never the raw `relay:<id>`.
     const search = remoteWindowSearch(url, name);
-    if (remoteFromSearch(search) === null) return;
+    if (remoteFromSearch(search) === null) return false;
     const open = remoteWindows.get(url);
     const exists = open !== undefined && !open.isDestroyed();
     const account = tynnAccountKeyNow();
@@ -907,12 +910,13 @@ function openRemoteWindow(url: string, name?: string | null): void {
         // Asked for by the person: the rail's Open, or a Tynn share link they clicked.
         bringUp(open, { activation: 'user-gesture', reason: 'remote window', ledger: activationLedger, label: 'remote' });
         if (action === 'reconnect') open.webContents.send('genie:remote-reconnect');
-        return;
+        return remoteWindowThere();
     }
     const win = createWindow(true, search);
     remoteWindows.set(url, win);
     remoteWindowAccount.set(win, account);
     win.on('closed', () => { if (remoteWindows.get(url) === win) remoteWindows.delete(url); remoteWindowAccount.delete(win); });
+    return remoteWindowThere();
 }
 /** The Tynn account changed: a relay window opened under another account holds that account's grant, and goes. */
 function closeRelayWindowsOfOtherAccounts(): void {

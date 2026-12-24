@@ -11,7 +11,7 @@ import { providerName } from './provider-health.js';
  */
 export type StartCause = 'too-old' | 'signed-out' | 'no-conversation' | 'settings' | 'unknown';
 /** What the card's one button does. */
-export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'retry' | 'install-claude-code' | 'install-codex';
+export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'repair' | 'retry' | 'install-claude-code' | 'install-codex';
 /** The CLIs Genie can install, by their Toolchain names. */
 export type InstallableCli = 'claude-code' | 'codex';
 
@@ -25,6 +25,8 @@ export interface StartFailure {
     readonly ended: string | null;
     /** The CLI that is not installed, which the button then installs. Beside `cause`, which an older window must know. */
     readonly install?: InstallableCli;
+    /** Its own .claude.json is damaged: the button repairs it, after a yes (Tynn #1226). Beside `cause`, as `install` is. */
+    readonly repair?: 'claude-config';
 }
 
 /** What is said when an agent's private connections could not be made ready; what went wrong is never repeated (it can hold a key). */
@@ -53,20 +55,47 @@ export function startProblemWords(problem: string): string {
     return DRIVER_WORDS.test(problem) ? QUIT_AT_START : problem;
 }
 
-/** In this order: a signed-out Claude Code asked for a conversation says both. */
-const CAUSES: ReadonlyArray<readonly [Exclude<StartCause, 'unknown'>, RegExp]> = [
+/**
+ * What Claude Code can say, finer than {@link StartCause}: that one goes to windows and phones of an older Genie, which know no
+ * other value. A new reason is sent as the cause with the same button, and tells its own sentence (Tynn #1226).
+ */
+type Reason = Exclude<StartCause, 'unknown'> | 'config-damaged' | 'conversation-id' | 'mcp-server' | 'mcp-list';
+
+/** Its own .claude.json only (Tynn #1226): a file of any other name is not the one the repair puts right. Up to the file's name. */
+const CONFIG_FILE = /^(?:Claude configuration file at .+[\\/]\.claude\.json is corrupted|Configuration error in .+[\\/]\.claude\.json)(?=: |$)/;
+/** What it says about that file which quotes nothing out of it. */
+const CONFIG_KEPT = /^(?:The corrupted file has (?:already )?been backed up\b|No backup of this file was found\.$|A backup file exists at: )/;
+
+/** In this order: a damaged settings file is behind whatever else is said, and a signed-out Claude Code asked for a conversation says both. */
+const REASONS: ReadonlyArray<readonly [Reason, RegExp]> = [
+    ['config-damaged', CONFIG_FILE],
     ['signed-out', /^Not logged in\b|\bPlease run \/login\b/],
     ['no-conversation', /^No conversation found (?:with session ID\b|to continue\b)/],
+    ['conversation-id', /^Error: --resume requires a valid session ID\b/],
     ['too-old', /^error: unknown option '|^It looks like your version of Claude Code \(.+\) needs an update/],
     ['settings', /^Error processing (?:--)?settings: |^Error: (?:Settings file (?:not found|exceeds)|Invalid JSON provided to --settings)/],
+    // Measured: 2.0.10 and 2.1.100 quit on a server they do not accept; from 2.1.294 on it starts without it.
+    ['mcp-server', /: Does not adhere to MCP server configuration schema\b/],
+    // Genie's own list (`--mcp-config`), written anew for every start. A project's .mcp.json is not read this way.
+    ['mcp-list', /^Error: Invalid MCP configuration:/],
 ];
 
-const WORDS: Readonly<Record<StartCause, string>> = {
+const WORDS: Readonly<Record<Reason | 'unknown', string>> = {
     'too-old': 'This Claude Code is too old for Genie: it does not know an option Genie starts it with.',
     'signed-out': 'Claude Code is signed out, so it did not start.',
     'no-conversation': 'Claude Code could not find this chat on this computer, so it did not start.',
     settings: 'Claude Code refused a settings file, so it did not start.',
+    'config-damaged': 'Claude Code’s own settings file, .claude.json, is damaged, so it did not start.',
+    'conversation-id': 'This chat has an id Claude Code does not accept, so it did not start.',
+    'mcp-server': 'This Claude Code is too old for an MCP server this agent uses, so it did not start.',
+    'mcp-list': 'Claude Code could not read the list of MCP servers Genie wrote for this start. Genie writes a new one each time.',
     unknown: QUIT_AT_START,
+};
+
+/** What each is sent as: the cause whose button puts it right. */
+const SENT_AS: Readonly<Record<Reason, StartCause>> = {
+    'too-old': 'too-old', 'signed-out': 'signed-out', 'no-conversation': 'no-conversation', settings: 'settings',
+    'config-damaged': 'unknown', 'conversation-id': 'no-conversation', 'mcp-server': 'too-old', 'mcp-list': 'unknown',
 };
 
 export const START_FIXES: Readonly<Record<StartCause, { readonly fix: StartFix; readonly label: string; readonly busy: string }>> = {
@@ -78,8 +107,10 @@ export const START_FIXES: Readonly<Record<StartCause, { readonly fix: StartFix; 
 };
 
 /** The card's one button. */
-export const startFixOf = (failure: StartFailure): { readonly fix: StartFix; readonly label: string; readonly busy: string } =>
-    failure.install === undefined ? START_FIXES[failure.cause] : { fix: `install-${failure.install}`, label: `Install ${providerName(CLI_PROVIDER[failure.install])}`, busy: 'Installing…' };
+export function startFixOf(failure: StartFailure): { readonly fix: StartFix; readonly label: string; readonly busy: string } {
+    if (failure.install !== undefined) return { fix: `install-${failure.install}`, label: `Install ${providerName(CLI_PROVIDER[failure.install])}`, busy: 'Installing…' };
+    return failure.repair !== undefined ? { fix: 'repair', label: 'Repair it', busy: 'Looking…' } : START_FIXES[failure.cause];
+}
 
 const LINES = 8;
 const LINE_CHARS = 300;
@@ -110,6 +141,12 @@ const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
     [/\b(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{36,}/g, OUT],
 ];
 
+/**
+ * ITS .claude.json IS NEVER QUOTED. After the file's name comes the JSON reader's own message, which can hold a piece of the file,
+ * and that is the person's: accounts, projects and servers with their keys. The line is cut before it.
+ */
+export const withoutConfigText = (line: string): string => CONFIG_FILE.exec(line.slice(0, LINE_READ).replace(ESCAPES, '').trim())?.[0] ?? line;
+
 /** One line of a provider's stderr as it may be shown: plain text, no secrets, not longer than a line. */
 export function shownLine(line: string): string {
     let out = line.slice(0, LINE_READ).replace(ESCAPES, '').replace(UNSEEN, '').trimEnd();
@@ -128,8 +165,16 @@ export function claudeStartFailure(failure: string | null, code: number | null, 
     if (failure === CLAUDE_CLI_TOO_OLD) return { cause: 'too-old', words: CLAUDE_CLI_TOO_OLD, said: [], ended: null };
     if (failure !== QUIT_AT_START) return null;
     const lines = stderr.map((line) => line.replace(ESCAPES, '').trim()).filter((line) => line !== '');
-    const cause = CAUSES.find(([, text]) => lines.some((line) => text.test(line)))?.[0] ?? 'unknown';
+    const reason = REASONS.find(([, text]) => lines.some((line) => text.test(line)))?.[0];
+    // Of a damaged .claude.json only the sentences that quote nothing out of it, each once.
+    const told = reason === 'config-damaged' ? [...new Set(lines.filter((line) => CONFIG_FILE.test(line) || CONFIG_KEPT.test(line)).map(withoutConfigText))] : lines;
     // A crash prints its stack last: the frames push out the line that says what happened.
-    const said = lines.filter((line) => !/^at .+[:(]/.test(line)).slice(-LINES).map(shownLine);
-    return { cause, words: cause === 'unknown' && said.length === 0 ? 'Claude Code quit as it started and gave no reason.' : WORDS[cause], said, ended: endedWords(code, signal) };
+    const said = told.filter((line) => !/^at .+[:(]/.test(line)).slice(-LINES).map(shownLine);
+    return {
+        cause: reason === undefined ? 'unknown' : SENT_AS[reason],
+        words: reason !== undefined ? WORDS[reason] : said.length === 0 ? 'Claude Code quit as it started and gave no reason.' : WORDS.unknown,
+        said,
+        ended: endedWords(code, signal),
+        ...(reason === 'config-damaged' ? { repair: 'claude-config' as const } : {}),
+    };
 }

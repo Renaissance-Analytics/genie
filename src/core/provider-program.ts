@@ -1,5 +1,7 @@
 import { posix, win32 } from 'node:path';
 import { genieCopy, inNodeModules, occupiedPlace, otherCopies, type CopyPorts, type CopyUsed, type ProviderCopy } from './provider-copies.js';
+import { commandWord } from './php-versions.js';
+import { findProgram } from './program-lookup.js';
 import { PROVIDER_PROGRAM_PROBLEM, isProviderProgramProblem, providerOfProgramProblem } from './provider-program-words.js';
 
 export { isProviderProgramProblem, providerOfProgramProblem };
@@ -178,6 +180,48 @@ export function resolveProviderProgram(provider: string, ports: ProviderProgramP
     if (native !== null && ports.isFile(native)) return { kind: 'found', path: native, using: 'path' };
     const path = namedByWrapper(first, text, ports) ?? installed(provider, ports);
     return path !== null ? { kind: 'found', path, using: 'path' } : { kind: 'wrapper', file: first };
+}
+
+/** npm's batch shim names its target relative to itself, in both of its shapes (with a `%_prog%` interpreter, or none). */
+const SHIM_TARGET = /"%dp0%\\([^"%\r\n]+)"/;
+/**
+ * The file an npm shim runs, read the way cmd runs it. The shim's `IF EXIST "%dp0%\node.exe" (SET "_prog=%dp0%\node.exe")
+ * ELSE (SET "_prog=node")` is a PROBE for an optional interpreter, not the target: without that node.exe beside it cmd
+ * runs `node` from PATH (Tynn #712). So conditionals and assignments are skipped, and the target is the first
+ * `"%dp0%\..."` on a line that runs something.
+ */
+export function npmShimTarget(shimText: string): string | undefined {
+    for (const line of shimText.split(/\r?\n/)) {
+        if (/^\s*(?:IF\s|SET\s|\))/i.test(line)) continue;
+        const target = SHIM_TARGET.exec(line)?.[1];
+        if (target) return target;
+    }
+    return undefined;
+}
+
+/**
+ * WHAT A TERMINAL STARTS FOR A PROVIDER (Tynn #1303): the words, and the file Windows runs for them. npm's `claude` is a batch file,
+ * and Windows hands a batch file's arguments to cmd, which reads `&` and `%` in a folder's name as its own. So the program behind
+ * it is started instead, as a session's driver does: the .exe, or the script with the node the shim would take. A wrapper nothing
+ * can be read from stays as it is.
+ */
+export function terminalProgram(provider: string, configured: string | undefined, ports: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>): { readonly words: readonly string[]; readonly file: string } {
+    const own = configured ?? provider;
+    if (ports.platform !== 'win32') return { words: [own], file: own };
+    const file = configured ?? providerOnPath(provider, ports) ?? provider, asItIs = { words: [own], file };
+    const batch = /\.(cmd|bat)$/i.test(file);
+    const behind = batch ? npmShimTarget(ports.readText(file)) : undefined;
+    const target = behind === undefined ? file : win32.join(win32.dirname(file), behind);
+    if ((batch && behind === undefined) || !RUNNABLE.test(target) || (batch && !ports.isFile(target))) return asItIs;
+    if (PROGRAM.test(target)) return batch ? { words: [target], file: target } : asItIs;
+    const beside = win32.join(win32.dirname(file), 'node.exe');
+    const node = batch && ports.isFile(beside) ? beside : findProgram('node', { platform: 'win32', env: { ...ports.env }, isFile: ports.isFile });
+    return node === null ? asItIs : { words: [node, target], file: node };
+}
+
+/** {@link terminalProgram} as a terminal's command line. */
+export function terminalCommand(...asked: Parameters<typeof terminalProgram>): string {
+    return terminalProgram(...asked).words.map(commandWord).join(' ');
 }
 
 /** What is wrong when a wrapper hides the program, naming the file; `null` when nothing is. Ends without a full stop: callers go on. */

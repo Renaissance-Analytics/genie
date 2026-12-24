@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
 import { providerProblemWords } from './claude-cli-version.js';
-import { claudeStartFailure, cliNotInstalled, LAUNCH_FAILED, shownLine, startProblemWords, type InstallableCli, type StartFailure } from './claude-start-failure.js';
+import { claudeStartFailure, cliNotInstalled, LAUNCH_FAILED, shownLine, startProblemWords, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
 import { explainProviderStop, providerStopNote, type ProviderStopState } from './provider-stops.js';
 
 /**
@@ -1712,7 +1712,7 @@ export class AgentSession {
                     // Kept, never promoted to a fault. Plenty of providers log here normally,
                     // and a build that painted every one of them red would teach people to
                     // ignore red.
-                    this.#stderr = [...this.#stderr, line].slice(-STDERR_KEPT);
+                    this.#stderr = [...this.#stderr, withoutConfigText(line)].slice(-STDERR_KEPT);
                 },
                 onRequestPermission: (request) =>
                     new Promise<PermissionOutcomeLike>((resolve) => {
@@ -1770,7 +1770,7 @@ export class AgentSession {
                     if (this.#startFailure) {
                         this.#failure = this.#startFailure.words;
                         // These lines go to the ledger and to the screen: without the secrets an error may quote.
-                        this.#stderr = this.#stderr.map(shownLine);
+                        this.#stderr = this.#startFailure.repair ? [...this.#startFailure.said] : this.#stderr.map(shownLine);
                         // As a turn refused for want of a login: Genie brings the agent back once the person is signed in.
                         if (this.#startFailure.cause === 'signed-out') this.#signedOut = true;
                     }

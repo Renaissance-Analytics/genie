@@ -289,12 +289,12 @@ function programsOf(track, platform, arch) {
     if (track === 'browser') return ['browser.json'];
     if (track === 'launcher') return [programName('launcher', platform)];
     const base = [programName('host', platform), ...hostRuntimeFiles(platform), HOST_ENTRY, 'app/package.json', `resources/runtime/${platform === 'win32' ? 'caddy.exe' : 'caddy'}`];
-    if (platform !== 'win32') return [...base, 'app/node_modules/node-pty/lib/index.js'];
-    const pty = 'app/node_modules/node-pty/prebuilds/';
+    // Every terminal is one of these (Tynn #1303).
+    const helper = `app/node_modules/@particle-academy/fancy-pty/bin/${own}/fancy-pty-helper${platform === 'win32' ? '.exe' : ''}`;
+    if (platform !== 'win32') return [...base, helper];
     return [
         ...base,
-        ...['pty.node', 'conpty.node', 'conpty_console_list.node', 'winpty.dll', 'winpty-agent.exe', 'conpty/conpty.dll', 'conpty/OpenConsole.exe'].map((f) => `${pty}${own}/${f}`),
-        `app/node_modules/@particle-academy/fancy-pty/bin/${own}/fancy-pty-helper.exe`,
+        helper,
         `app/node_modules/@napi-rs/keyring-${own}-msvc/keyring.${own}-msvc.node`,
         // Both architectures whatever this build's (Tynn #575): prism-acp picks by the machine.
         'app/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe',

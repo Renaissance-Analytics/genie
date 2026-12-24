@@ -513,6 +513,8 @@ export interface GenieBridge {
     agents: {
         /** Graceful resumes the same thread and REFUSES when it cannot; fresh discards it on purpose. */
         restart(agentId: string, kind: 'graceful' | 'fresh'): Promise<{ ok: true; kind: 'graceful' } | { ok: true; kind: 'fresh'; discarded: string | null } | import('../core/start-refused.js').StartRefused>;
+        /** Claude Code's damaged .claude.json (Tynn #1226): `null` asks what would be done; with that plan's `agreed`, it is done. */
+        repairClaudeConfig(agentId: string, agreed: string | null): Promise<import('../core/claude-config-repair.js').ClaudeConfigRepair>;
         /** What a delete WOULD do — shown before the person confirms. Touches nothing. */
         previewDelete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
         /** `handoff`: ask a running agent for a handoff first; the call returns once it lands or the bounded wait ends. */
