@@ -292,6 +292,7 @@ function Details({ id, given, offer, record }: { id: string; given: ReadonlyMap<
                                 <Icon name={WHO_ICON[a.by]} size="xs" className="text-[var(--fg-3)]" />
                                 <span className={MUTED}>{`${a.by === 'guest' ? BY_GUEST : WHO[a.by]}, ${a.on}`}</span>
                             </p>
+                            {a.seen_in ? <p data-seen-in="" className={`flex items-start gap-1.5 break-all ${MUTED}`}><Icon name="file-text" size="xs" className="mt-0.5 shrink-0" />{a.seen_in.join(', ')}</p> : null}
                         </div>
                         {a.by === 'guest' ? <ConfirmOrChange question={{ id: a.question_id, ask: a.ask }} answer={a.answer} offer={offer} /> : null}
                         {/* The host refuses a guest who takes back what a person answered. */}

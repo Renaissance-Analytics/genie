@@ -195,6 +195,21 @@ export class ComplianceHost {
     }
 
     /**
+     * The yeses that a review found in the repo's code, each with where (Tynn #515), as an agent's. Only what is still open when
+     * it is written: an answer that anybody gave meanwhile stays.
+     */
+    async fill(workspaceId: string, found: ReadonlyMap<string, readonly string[]>, agentId: string | null): Promise<WriteOutcome> {
+        const folder = this.#folderOf(workspaceId);
+        if (folder === null) return NO_WORKSPACE;
+        const ids = [...found.keys()], questions = questionsOf(this.#shown());
+        if (!ids.every((id) => questions.has(id))) return { ok: false, reason: 'Each answer names a question there is. Nothing was saved.' };
+        return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (text) => {
+            const profile = profileOf(text), open = ids.filter((id) => profile.state !== 'known' || !profile.answers.has(id));
+            return withAnswers(profile, new Map(open.map((id) => [id, 'yes'] as const)), 'agent', this.#today(), found);
+        }, agentId === null ? null : { agentId, what: `what the repo shows about ${ids.join(', ')}` });
+    }
+
+    /**
      * Writes a review of the workspace as a new report, and says where. No client method yet: a review calls it on
      * the host. What changed is told against the last report of the same review that this repo has.
      */

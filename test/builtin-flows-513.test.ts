@@ -37,7 +37,7 @@ vi.mock('../src/core/builtin-flows.js', async (original) => {
     const real = await original<typeof import('../src/core/builtin-flows.js')>();
     const at = { x: 0, y: 0 };
     const flow: BuiltinFlow = {
-        id: G.id as BuiltinFlow['id'], title: G.title, says: 'What the repo shows of two controls.',
+        id: G.id as BuiltinFlow['id'], title: G.title, hands_in: 'report', says: 'What the repo shows of two controls.',
         document: { version: 1, graph: { nodes: [{ id: 't', kind: 'manual_trigger', position: at }, { id: 'ask', kind: 'genie/agent_prompt', position: at, config: { agent: real.RUN_AGENT, prompt: G.ask, waitForReply: true } }], edges: [{ id: 'e', source: 't', target: 'ask' }] } },
         report: (outputs) => JSON.parse((outputs.ask as { reply: string }).reply) as unknown,
     };
@@ -124,7 +124,7 @@ async function run(over: { files?: Partial<ComplianceFilePorts>; trust?: 'truste
         supervisor: { start: (spec: unknown) => { commands.push(spec); }, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never,
         trust: verdicts.armed,
-        builtins: { report: (ws, given, agentId) => host.writeReport(ws, given, agentId), mail, runs: new ComplianceRuns(), review, trust: verdicts.unarmed },
+        builtins: { report: (ws, given, agentId) => host.writeReport(ws, given, agentId), answers: { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, mail, runs: new ComplianceRuns(), review, trust: verdicts.unarmed },
     });
     engines.push(engine);
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
@@ -454,9 +454,9 @@ describe('what one may be', () => {
         expect(sent).toEqual(['agent-a']);
     });
 
-    it('none ships yet, and every one that does will be held to this; the tool says there are none', async () => {
+    it('every one that ships is held to this, and the tool says so where there are none', async () => {
         const real = await vi.importActual<typeof import('../src/core/builtin-flows.js')>('../src/core/builtin-flows.js');
-        expect(real.BUILTIN_FLOWS.map((f) => [f.id, builtinFlowProblem(f)])).toEqual([]);
+        expect(real.BUILTIN_FLOWS.map((f) => [f.id, builtinFlowProblem(f)])).toEqual([['builtin:which-obligations-apply', null]]);
         const host = new ComplianceHost({ folderOf: () => join(dir, 'shop'), today: () => TODAY, flows: () => ({ list: () => [], start: async () => ({ ok: false, reason: 'no' }), stop: () => ({ ok: false, reason: 'no' }) }) });
         const opening = new ComplianceHost({ folderOf: () => join(dir, 'shop'), today: () => TODAY });
         const say = async (compliance: ComplianceHost) => JSON.parse((await complianceTools({ resolveCaller: () => ({ agentId: 'x' as AgentId, agentName: 'x', workspaceId: 'shop', workspacePath: dir }), compliance })[0]!.handler({ action: 'flows' } as never, { server: 'genie', tool: 'compliance', headers: { 'genie-session': 'x' } })).text) as Answer;

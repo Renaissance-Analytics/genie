@@ -511,7 +511,7 @@ describe('who may answer', () => {
         expect(holding(/complianceDoor\??\.answer\(/)).toEqual(['main/deck-answer.ts']);
         expect(holding(/\bcomplianceDoor\b/)).toEqual(['main/deck-answer.ts', 'main/features-host.ts', 'main/genie-host.ts']);
         expect(holding(/\bnew ComplianceFiles\(/)).toEqual(['main/compliance-host.ts', 'main/genie-host.ts']);
-        expect(Object.getOwnPropertyNames(ComplianceHost.prototype).sort()).toEqual(['answer', 'constructor', 'flows', 'guides', 'record', 'report', 'result', 'reviews', 'run', 'runAsPerson', 'runs', 'scope', 'stop', 'view', 'writeReport']);
+        expect(Object.getOwnPropertyNames(ComplianceHost.prototype).sort()).toEqual(['answer', 'constructor', 'fill', 'flows', 'guides', 'record', 'report', 'result', 'reviews', 'run', 'runAsPerson', 'runs', 'scope', 'stop', 'view', 'writeReport']);
     });
 
     it('an answer to no question of ours, or an option it does not have, does nothing', async () => {

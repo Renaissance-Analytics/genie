@@ -59,7 +59,7 @@ export function appliesAnswer({ content, scope, today }: View): Answered {
         as_of: oldest(scope.obligations.map((o) => o.as_of), today), source: ANSWERS,
         says: 'What the answers so far say concerns this workspace. It does not say whether any of it is met.',
         answers: profile.state === 'known'
-            ? { state: 'known', given: profile.answers.map((a) => ({ question_id: a.question_id, ask: a.ask, answer: a.answer, by: a.by, on: a.on })), by_means: 'What was written down. Whoever can edit the file can write it, so it is not proof of who answered.', ...(profile.not_asked.length > 0 ? { others_in_the_file: profile.not_asked.length } : {}) }
+            ? { state: 'known', given: profile.answers.map((a) => ({ question_id: a.question_id, ask: a.ask, answer: a.answer, by: a.by, on: a.on, ...(a.seen_in ? { seen_in: a.seen_in } : {}) })), by_means: 'What was written down. Whoever can edit the file can write it, so it is not proof of who answered.', ...(profile.not_asked.length > 0 ? { others_in_the_file: profile.not_asked.length } : {}) }
             : profile.state === 'none' ? { state: 'none' } : { state: 'not_known', says: `${PROFILE} cannot be read, so what was answered is not known. It is not empty, and it is left as it is. A person has to look at it.` },
         open_questions: [...open].map(([question_id, ask]) => ({ question_id, ask })),
         obligations: scope.obligations.map((o) => ({ id: o.id, title: o.title, nature: o.nature, ...why(o), as_of: o.as_of, ...recheck(o), source_ids: cited.get(o.id) ?? [] })),
