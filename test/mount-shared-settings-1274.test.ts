@@ -55,14 +55,10 @@ const vault = () => tynnAgentIdentities({ file: join(dir, 'vault', 'agents.json'
 
 describe('at its first start a mounted agent takes what applies by itself', () => {
     it('what would let it do more here is kept aside, not applied', async () => {
-        const t = fakeTynn();
-        const b = atlas();
-        expect(await vault().ensure({ projectId: PROJECT, agent: b, tynn: t.tynn })).toMatchObject({
-            status: 'minted', adopted: { permissions: 'edits', mode: 'automated', model: 'opus' }, kept: { autoApprove: true, accessScope: 'all' },
-        });
-        const again = await vault().ensure({ projectId: PROJECT, agent: atlas(), tynn: t.tynn });
-        expect((again as { adopted: object }).adopted).not.toHaveProperty('autoApprove');
-        expect((again as { adopted: object }).adopted).not.toHaveProperty('accessScope');
+        const result = await vault().ensure({ projectId: PROJECT, agent: atlas(), tynn: fakeTynn().tynn }) as { status: string; adopted?: object; kept?: object };
+        expect(result.status).toBe('minted');
+        expect(result.adopted).toEqual({ permissions: 'edits', mode: 'automated', model: 'opus' });
+        expect(result.kept).toEqual({ autoApprove: true, accessScope: 'all' });
     });
 
     it('settings accepted on the mount step are already the agent’s own: nothing is kept aside', async () => {

@@ -1,7 +1,9 @@
+// @vitest-environment happy-dom
 import { isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { ImportedAgent } from '../src/core/agent-adoption.js';
+import { OnlyLookProvider } from '../src/renderer/only-look.js';
 import { AgentRosterView, ImportedAgentsView } from '../src/renderer/components/ImportedAgents.js';
 import { control } from './helpers/control-markup.js';
 
@@ -40,6 +42,13 @@ describe.each(screens)('%s', (_name, verb, view) => {
         expect(did).toHaveLength(2);
         expect(did).toContainEqual(['atlas']);
         expect(did).toContainEqual(['atlas', wider]);
+    });
+
+    it('a window that may only look shows the line, and its button is off', () => {
+        const button = (why: string | null) => { document.body.innerHTML = renderToStaticMarkup(<OnlyLookProvider reason={why}>{view(null, noop)}</OnlyLookProvider>); return document.querySelector('[data-with-shared="atlas"]')!; };
+        expect(button(null).closest('fieldset[disabled]')).toBeNull();
+        expect(button('View only.').closest('fieldset[disabled]')).not.toBeNull();
+        expect(document.body.textContent).toContain('Shared in Tynn:');
     });
 
     it('while an agent is being mounted this button waits too', () => {

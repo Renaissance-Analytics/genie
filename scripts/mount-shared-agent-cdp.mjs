@@ -320,6 +320,7 @@ try {
     check(await press('bolt', 'without'), 'A8-press-reattach');
     check(Boolean(await waitFor('bolt', async () => record('bolt'))) && same(has('bolt'), { autoApprove: false, accessScope: 'self', kept: [] }), 'A9-bolt-is-mounted-with-this-machines-own', has('bolt'));
     await waitFor('the list to be read again', async () => (await rows()).length === 2);
+    await ev(`document.querySelector('[data-ws-card="agents"]')?.scrollIntoView({ block: 'center' }); true`);
     await shot('3-both-mounted');
     check(await start('atlas') && await start('bolt'), 'A10-both-start-and-get-their-tynn-key', `minted ${tynn.minted}`);
     const own = { autoApprove: false, accessScope: 'self', kept: ['autoApprove', 'accessScope'] };
