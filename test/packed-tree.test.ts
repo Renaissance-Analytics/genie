@@ -21,9 +21,9 @@ const LICENCES = ['resources/LICENSE', 'resources/NOTICE', 'resources/THIRD-PART
 const yaml = (file: string) => require('js-yaml').load(read(file)) ?? {};
 
 describe('what the Windows install directory holds', () => {
-    it('CONTROL: beta.60\'s tree holds 150 files the app never uses, of every kind the rule names', () => {
+    it('CONTROL: beta.60\'s tree holds the files the app never uses, of every kind the rule names, node-pty whole among them', () => {
         const found = leftovers(beta60);
-        expect(found).toHaveLength(150);
+        expect(found.filter((f) => f.file.includes('/node-pty/'))).toEqual(beta60.filter((f) => f.includes('/node-pty/')).map((file) => ({ file, why: expect.stringContaining('node-pty') as unknown })));
         const names = found.map((f) => f.file);
         for (const kind of [
             'node-pty/prebuilds/darwin-arm64/pty.node', 'node-pty/prebuilds/win32-arm64/pty.node', 'fancy-pty/bin/linux-x64/fancy-pty-helper',
@@ -43,8 +43,8 @@ describe('what the Windows install directory holds', () => {
 
     it('a tree missing a file the app loads is caught', () => {
         // beta.60's tree predates the prebuilt supervisors (Tynn #575), so they are added: this names the one file removed.
-        const without = new Set([...beta60.filter((f) => !f.endsWith('prebuilds/win32-x64/conpty.node')), ...LICENCES, 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe', 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-arm64/prism-acp-supervisor.exe']);
-        expect(required().filter((f) => !without.has(f))).toEqual(['resources/app.asar.unpacked/node_modules/node-pty/prebuilds/win32-x64/conpty.node']);
+        const without = new Set([...beta60.filter((f) => !f.endsWith('bin/win32-x64/fancy-pty-helper.exe')), ...LICENCES, 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe', 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-arm64/prism-acp-supervisor.exe']);
+        expect(required().filter((f) => !without.has(f))).toEqual(['resources/app.asar.unpacked/node_modules/@particle-academy/fancy-pty/bin/win32-x64/fancy-pty-helper.exe']);
     });
 
     it('a tree without Genie\'s licence and notices is caught (Tynn #1202)', () => {
@@ -57,11 +57,8 @@ describe('what the Windows install directory holds', () => {
     it('electron-builder.yml excludes the leftovers from the Windows build', () => {
         const win = (yaml('electron-builder.yml').win?.files ?? []) as string[];
         for (const pattern of [
-            '!**/node_modules/node-pty/{deps,src,scripts,third_party}/**',
-            '!**/node_modules/node-pty/prebuilds/{darwin-*,linux-*,win32-arm64}/**',
             '!**/node_modules/@particle-academy/fancy-pty/bin/{darwin-*,linux-*,win32-arm64}/**',
             '!**/node_modules/@particle-academy/fancy-pty/native/**',
-            '!**/node_modules/node-pty/lib/**/*.test.{js,js.map}',
         ]) expect(win, pattern).toContain(pattern);
     });
 
@@ -112,7 +109,7 @@ describe('every executable the Windows install directory holds is signed', () =>
 
     it('every .node the app loads is signed by the build (a .node is a DLL)', () => {
         const nodes = beta60.filter((f) => f.endsWith('.node') && !leftovers([f]).length);
-        expect(nodes).toHaveLength(4);
+        expect(nodes.map((f) => f.slice(f.lastIndexOf('/') + 1))).toEqual(['keyring.win32-x64-msvc.node']);
         expect(nodes.filter((f) => !shouldSignFile(f, signExts()))).toEqual([]);
     });
 
