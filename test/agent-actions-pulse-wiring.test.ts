@@ -49,9 +49,9 @@ describe('main: one door to the window’s view, and it asks who', () => {
         expect(main).toMatch(/signal\.kind === 'site-opened' && typeof signal\.workspaceId === 'string'\) showToPerson\(\{ activation: 'background', workspaceId: signal\.workspaceId, reason: 'sites open' \}\)/);
         const host = strip(readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8'));
         expect(host).toMatch(/open: \(url\) => browserService\.call\('open', \[url, 'background'\], 'genie-host'\),/);
-        // ...and the browser window keeps the person's tab in front (genie-browser-window.ts `showSite(…, activation)`).
-        const browser = strip(readFileSync(new URL('../src/main/genie-browser-electron.ts', import.meta.url), 'utf8'));
-        expect(browser).toMatch(/return entry!\.browser\.showSite\(target, activation, remote\?\.key \?\? THIS_COMPUTER\);/);
+        // ...and the browser window keeps the person's tab in front (genie-browser-set.ts, then genie-browser-window.ts `showSite(…, activation)`).
+        const browser = strip(readFileSync(new URL('../src/main/genie-browser-set.ts', import.meta.url), 'utf8'));
+        expect(browser).toMatch(/return entry\.browser\.showSite\(address, activation, remote\?\.key \?\? THIS_COMPUTER\);/);
     });
 
     it('every user-gesture view request sits beside the gesture that revealed the window (tray, menu) — the positive control', () => {

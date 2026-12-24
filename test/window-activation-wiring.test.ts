@@ -75,7 +75,7 @@ describe('the paths an agent or a job can reach are BACKGROUND', () => {
     it('the Genie browser window shows and re-raises through the rule, with the caller’s activation', () => {
         const browser = code('../src/main/genie-browser-electron.ts');
         expect(browser).toMatch(/onceShowable\(window, process\.platform, \(\) => showWhenReady\(window, \{ activation, /);
-        expect(browser).toMatch(/bringUp\(entry!\.win, \{ activation, /);
+        expect(browser).toMatch(/bringUp\(window, \{ activation: how, /);
         // The caller says which: `open(address, activation, remote)` has no default to fall back on.
         expect(browser).toMatch(/open\(address: string \| undefined, activation: Activation, remote\?: RemoteBrowsing, anchor\?: Rect\)/);
     });

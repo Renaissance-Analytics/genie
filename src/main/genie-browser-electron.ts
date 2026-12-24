@@ -13,7 +13,8 @@ import { browserTarget, isAllowedBrowserRequest } from '../core/genie-browser.js
 import { browserWindowOptions, overlayColorsOk, TITLE_BAR_HEIGHT } from '../core/window.js';
 import { genieWindowIcon } from './app-identity.js';
 import { genCertificateVerifier, type PresentedCertificate } from './browser-trust.js';
-import { GenieBrowser, NO_DOOR, type BrowserAnswer, type TabViewEvents, type TabViewPort } from './genie-browser-window.js';
+import { GenieBrowserSet, SINGLE, type BrowserShell } from './genie-browser-set.js';
+import { NO_DOOR, type BrowserAnswer, type GenieBrowser, type TabViewEvents, type TabViewPort } from './genie-browser-window.js';
 import { attachPageNavigation } from './page-navigation-electron.js';
 import { bringUp, onceShowable, showWhenReady, type Activation, type ActivationLedger } from '../core/window-activation.js';
 
@@ -196,25 +197,22 @@ export interface GenieBrowserWindows {
 const NOT_OURS = { ok: false as const, error: 'this is not the Genie browser window' };
 /** This machine's own browser window's key. */
 const LOCAL = 'local';
-/** A panel's site alone in its own window: this machine's sites, keyed by the panel. */
-const SINGLE = 'single:';
 
 export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBrowserWindows {
     const log = options.log ?? ((line: string) => console.log(line));
     /** The open windows: `local`, the browser's one, and one per panel's own site. */
-    const windows = new Map<string, { win: BrowserWindow; browser: GenieBrowser }>();
+    const windows = new Map<string, BrowserWindow>();
     /** Each remote key's latest state (a reconnect replaces it; its session reads it live). */
     const remotes = new Map<string, RemoteBrowsing>();
     const remoteSessions = new Map<string, { ses: Session; port: number; routed: Promise<void> }>();
-    let seq = 0;
 
-    const entryOf = (event: IpcMainInvokeEvent) => [...windows.values()].find((w) => !w.win.isDestroyed() && event.sender === w.win.webContents) ?? null;
+    const keyOf = (event: IpcMainInvokeEvent): string | null => [...windows].find(([, w]) => !w.isDestroyed() && event.sender === w.webContents)?.[0] ?? null;
+    const windowOf = (event: IpcMainInvokeEvent): BrowserWindow | null => windows.get(keyOf(event) ?? '') ?? null;
     // The chrome's calls, registered once; answered only for a browser window's own chrome — the brain of THAT window.
-    const brain = (event: IpcMainInvokeEvent): GenieBrowser | null => entryOf(event)?.browser ?? null;
+    const brain = (event: IpcMainInvokeEvent): GenieBrowser | null => set.browser(keyOf(event) ?? '');
     const restartThisProcess = (): void => { app.relaunch(); app.exit(0); };
     const closeIfSingle = (event: IpcMainInvokeEvent): void => {
-        const key = [...windows].find(([, w]) => w.win.webContents === event.sender)?.[0];
-        if (key?.startsWith(SINGLE)) windows.get(key)?.win.close();
+        if (keyOf(event)?.startsWith(SINGLE)) windowOf(event)?.close();
     };
     ipcMain.handle('browser-window:state', (event) => brain(event)?.snapshot() ?? null);
     ipcMain.handle('browser-window:navigate', (event, address: unknown) => brain(event)?.navigate(String(address ?? '')) ?? NOT_OURS);
@@ -250,7 +248,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
     // when dismissed. On some platforms the close callback runs before the item's click, so the dismissal waits a tick.
     ipcMain.handle('browser-window:sites-menu', (event, hosts: unknown, at: unknown) => {
         const b = brain(event);
-        const w = entryOf(event)?.win;
+        const w = windowOf(event);
         const point = menuAnchor(at);
         if (!b || !w || !point) return null;
         const snap = b.snapshot();
@@ -272,7 +270,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
     });
     ipcMain.handle('browser-window:overlay-colors', (event, color: unknown, symbolColor: unknown) => {
         const b = brain(event);
-        const w = entryOf(event)?.win;
+        const w = windowOf(event);
         if (!b || !w || process.platform === 'darwin' || !overlayColorsOk(color, symbolColor)) return false;
         w.setTitleBarOverlay({ color: color as string, symbolColor: symbolColor as string, height: TITLE_BAR_HEIGHT });
         return true;
@@ -390,26 +388,17 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         if (move) win.setBounds(move);
     };
 
-    const make = (key: string, title: string, activation: Activation, anchor?: Rect): { window: BrowserWindow; brain: GenieBrowser } => {
+    const makeWindow = (key: string, { activation, anchor }: { readonly activation: Activation; readonly anchor?: Rect }): BrowserShell => {
         const window = new BrowserWindow({
             ...browserWindowOptions(process.platform),
             ...placeFresh(anchor),
             ...genieWindowIcon(options.here),
-            title,
+            title: 'Genie browser',
             backgroundColor: '#0a0a0c',
             show: false,
             webPreferences: { preload: options.preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
         });
-        const b = new GenieBrowser({
-            enabledHosts: options.enabledHosts,
-            ...(options.siteLabels ? { siteLabels: options.siteLabels } : {}),
-            newTabId: () => `tab-${++seq}`,
-            createView: (id, events, url, machine) => createView(window, machine === THIS_COMPUTER ? key : machine, id, events, url),
-            storeOf,
-            push: (snapshot) => { if (!window.isDestroyed()) window.webContents.send('browser-window:state', snapshot); },
-            // Off the dev sites (Tynn #741): the person's own browser, http(s) only.
-            openExternal: (url) => { if (/^https?:/i.test(url)) void shell.openExternal(url).catch(() => {}); },
-        });
+        windows.set(key, window);
         // The chrome is Genie's page: it never navigates; a link in it opens in the machine's browser.
         window.webContents.setWindowOpenHandler(({ url }) => {
             if (/^https?:/i.test(url)) void shell.openExternal(url).catch(() => {});
@@ -418,76 +407,46 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         window.webContents.on('will-navigate', (event) => event.preventDefault());
         onceShowable(window, process.platform, () => showWhenReady(window, { activation, reason: `Genie browser (${key})`, label: 'browser', ...(options.ledger ? { ledger: options.ledger } : {}) }));
         window.on('closed', () => {
-            b.closeAll();
-            if (windows.get(key)?.win === window) windows.delete(key);
+            if (windows.get(key) === window) windows.delete(key);
+            set.closed(key);
             if (key.startsWith(SINGLE)) options.onSingleClosed?.(key.slice(SINGLE.length));
         });
         void loadWindowPage(window.webContents, 'browser', key.startsWith(SINGLE) ? { search: 'single=1' } : undefined).catch((error: unknown) => console.error(`[window-pages] ${String(error)}`));
-        return { window, brain: b };
+        return {
+            createView: (id, events, url, machine) => createView(window, machine === THIS_COMPUTER ? key : machine, id, events, url),
+            push: (snapshot) => { if (!window.isDestroyed()) window.webContents.send('browser-window:state', snapshot); },
+            // Off the dev sites (Tynn #741): the person's own browser, http(s) only.
+            openExternal: (url) => { if (/^https?:/i.test(url)) void shell.openExternal(url).catch(() => {}); },
+            bringUp: (how, from) => {
+                placeOpen(window, how, from);
+                bringUp(window, { activation: how, reason: `Genie browser (${key})`, label: 'browser', ...(options.ledger ? { ledger: options.ledger } : {}) });
+            },
+            close: () => { if (!window.isDestroyed()) window.close(); },
+        };
     };
 
-    /** The workstations connected now, and what a window made later is told. */
-    let connected: readonly BrowserMachine[] = [];
-    let notice: string | null = null;
-    let noticeRestart = false;
+    const set = new GenieBrowserSet({ enabledHosts: options.enabledHosts, ...(options.siteLabels ? { siteLabels: options.siteLabels } : {}), storeOf, makeWindow });
     return {
-        setNotice(next, restart = false) {
-            notice = next;
-            noticeRestart = restart;
-            for (const entry of windows.values()) if (!entry.win.isDestroyed()) entry.browser.setNotice(next, restart);
-        },
+        setNotice: (next, restart = false) => set.setNotice(next, restart),
         machines(next) {
-            connected = next;
             for (const m of next) remotes.set(m.key, { key: m.key, machine: m.name, notice: m.notice, hosts: m.hosts, port: () => options.remotePort?.(m.key) ?? 0, ca: () => options.remoteCa?.(m.key) ?? null });
-            const entry = windows.get(LOCAL);
-            if (entry && !entry.win.isDestroyed()) entry.browser.setMachines(next);
+            set.machines(next);
         },
         doorMoved(key) {
             if (remotes.has(key)) void remoteSession(key).routed().catch((error: unknown) => log(`the door to ${key} could not be followed: ${String(error)}`));
         },
         siteRefused(key, host, reason) {
             const machine = remotes.get(key)?.machine;
-            if (machine !== undefined) windows.get(LOCAL)?.browser.refused(host, siteRefusalWords({ host, machine, reason }), key);
+            if (machine !== undefined) set.siteRefused(key, host, siteRefusalWords({ host, machine, reason }));
         },
         openSingle(panelKey, url) {
-            const key = `${SINGLE}${panelKey}`;
-            let entry = windows.get(key);
-            if (!entry || entry.win.isDestroyed()) {
-                const m = make(key, 'Genie browser', 'user-gesture');
-                m.brain.setNotice(notice, noticeRestart);
-                entry = { win: m.window, browser: m.brain };
-                windows.set(key, entry);
-            } else {
-                bringUp(entry.win, { activation: 'user-gesture', reason: `Genie browser (${key})`, label: 'browser', ...(options.ledger ? { ledger: options.ledger } : {}) });
-            }
-            const answer = entry.browser.showSite(url, 'user-gesture');
+            const answer = set.openSingle(panelKey, url);
             if (!answer.ok) log(`a site's own window was refused: ${answer.error}`);
         },
-        closeSingle(panelKey) {
-            const entry = windows.get(`${SINGLE}${panelKey}`);
-            if (entry && !entry.win.isDestroyed()) entry.win.close();
-        },
+        closeSingle: (panelKey) => set.closeSingle(panelKey),
         open: (address, activation, remote, anchor) => {
             if (remote) remotes.set(remote.key, remote);
-            let entry = windows.get(LOCAL);
-            const fresh = !entry || entry.win.isDestroyed();
-            if (fresh) {
-                const m = make(LOCAL, 'Genie browser', activation, anchor);
-                m.brain.setNotice(notice, noticeRestart);
-                m.brain.setMachines(connected);
-                entry = { win: m.window, browser: m.brain };
-                windows.set(LOCAL, entry);
-            } else {
-                placeOpen(entry!.win, activation, anchor);
-                bringUp(entry!.win, { activation, reason: `Genie browser (${LOCAL})`, label: 'browser', ...(options.ledger ? { ledger: options.ledger } : {}) });
-            }
-            if (remote) entry!.browser.seeMachine({ key: remote.key, name: remote.machine, hosts: remote.hosts, notice: remote.notice });
-            // No address: the welcome page (Tynn #740), a fresh window's first view, never the first site served.
-            const target = address ?? null;
-            if (target === null) return remote ? entry!.browser.choose(remote.key) : { ok: true };
-            // A site opened from Genie shows its tab when one is open (genie#1196): never a second tab on the same site.
-            // Who asked decides the tab too (genie#1265): an agent's site waits in a tab behind the person's.
-            return entry!.browser.showSite(target, activation, remote?.key ?? THIS_COMPUTER);
+            return set.open(address ?? null, activation, remote ? { key: remote.key, name: remote.machine, hosts: remote.hosts, notice: remote.notice } : undefined, anchor);
         },
     };
 }
