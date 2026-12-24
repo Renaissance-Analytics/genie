@@ -42,7 +42,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
     });
 
     function world() {
-        const state = { active: A, failOn: [] as string[], refuse: false };
+        const state = { active: A, failOn: [] as string[], refuse: false, silent: false };
         const runs: Run[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
         const tree: ProcessTree = {
@@ -52,6 +52,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         const driverFor: DriverFor = (agent, _cwd, _resume, extras) => ({ events }) => {
             const pid = process.pid + 6_000_000 + runs.length + 1;
             let running = false;
+            const silent = state.silent;
             const run: Run = { agent: agent.id, account: extras?.account?.label, prompts: [], events };
             runs.push(run);
             const driver: SessionDriver = {
@@ -63,6 +64,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
                 cancel: () => Promise.resolve(),
                 kill: () => { running = false; processes = processes.filter((p) => p.pid !== pid); },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
+                ...(silent ? { modelState: () => new Promise<never>(() => undefined) } : {}),
             };
             return driver;
         };
@@ -242,16 +244,14 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         };
         const times = (run: Run | undefined) => count(run?.prompts.join('\n') ?? '', 'carry on from where you left off');
 
-        it('the person switches again: the agent moves there too, and each run is told once', async () => {
+        it('the person switches again: the agent moves there too, and is told there, once', async () => {
             const { w, id, letGo } = await reading();
             w.switchTo(A);
             letGo();
-            // The second run is told first, and moves once its turn has begun, as any turn does.
-            await vi.waitFor(() => { expect(times(w.of(id)[1])).toBe(1); }, { timeout: 10_000 });
-            w.of(id)[1]!.events.onUpdate?.(says('Going on'));
+            // The second run is about to end, so the words wait for the third, as anything sent after a switch does.
             await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 20_000 });
             await w.host.moved();
-            expect(w.of(id).map((run) => [run.account, times(run)])).toEqual([[A.label, 0], [B.label, 1], [A.label, 1]]);
+            expect(w.of(id).map((run) => [run.account, times(run)])).toEqual([[A.label, 0], [B.label, 0], [A.label, 1]]);
         });
 
         it('the person restarts the agent: the run that is there then gets them, once', async () => {
@@ -261,6 +261,18 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             letGo();
             await restarted;
             await w.host.moved();
+            expect(w.of(id).map((run) => [run.account, times(run)])).toEqual([[A.label, 0], [B.label, 0], [B.label, 1]]);
+        });
+
+        it('the person restarts it while the CLI has not answered on the new account: it starts, and is told, once', async () => {
+            const w = world(), id = await w.working();
+            w.state.silent = true;
+            w.switchTo(B);
+            await vi.waitFor(() => { expect(w.of(id)).toHaveLength(2); }, { timeout: 20_000 });
+            w.state.silent = false;
+            await w.restart(id);
+            expect(w.host.probe(id)?.running).toBe(true);
+            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 10_000 });
             expect(w.of(id).map((run) => [run.account, times(run)])).toEqual([[A.label, 0], [B.label, 0], [B.label, 1]]);
         });
     });
