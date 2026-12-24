@@ -41,8 +41,10 @@ const SHOWN = (sel) => {
     /** Its parts keep inside it, and its spinner is as wide as it is high. */
     const fits = (b) => { const o = b.getBoundingClientRect(); return [...b.querySelectorAll('*')].every((e) => { const r = e.getBoundingClientRect(), s = e.classList.contains('animate-spin'); return r.width === 0 || (r.left >= o.left - 2 && r.right <= o.right + 2 && r.top >= o.top - 2 && r.bottom <= o.bottom + 2 && (!s || (e.offsetWidth >= 10 && e.offsetWidth === e.offsetHeight))); }); };
     const chat = document.querySelector(sel), icon = document.querySelector('[data-action="stop-turn"][aria-label]');
-    const waits = [...document.querySelectorAll('[data-action-waits]')].filter((e) => e.getBoundingClientRect().width > 0).map((e) => e.innerText.trim());
-    return { chat: chat ? one(chat) : null, icon: icon ? { ...one(icon), fits: fits(icon), parts: icon.querySelectorAll('svg, .animate-spin').length } : null, waits, refused: [...document.querySelectorAll('[data-action-refused]')].filter((e) => e.getBoundingClientRect().width > 0).map((e) => e.innerText.trim()), timed: window.__press1285 ?? null };
+    // Fancy places a bubble unseen for a frame first: only what a person sees counts.
+    const seen = (e) => e.getBoundingClientRect().width > 0 && e.checkVisibility({ visibilityProperty: true });
+    const waits = [...document.querySelectorAll('[data-action-waits]')].filter(seen).map((e) => e.innerText.trim());
+    return { chat: chat ? one(chat) : null, icon: icon ? { ...one(icon), fits: fits(icon), parts: icon.querySelectorAll('svg, .animate-spin').length } : null, waits, refused: [...document.querySelectorAll('[data-action-refused]')].filter(seen).map((e) => e.innerText.trim()), timed: window.__press1285 ?? null };
 };
 /** Times the next press: from the click to the first moment the button says it works. */
 const TIME_IT = (sel) => {
@@ -116,9 +118,9 @@ try {
     await p.shot(join(OUT, '2-at-work.png'));
 
     // 3. NO ANSWER FOR 30 S.
-    const late = await wait(p, (s) => s.chat?.text === 'No answer yet', 45_000);
-    check(late !== null && late.chat.disabled && !late.chat.spinner, '3-no-answer-is-said-and-it-stays-held', words(late ?? await shown(p)));
-    check(late?.icon?.fits === true && late.icon.text === '' && late.icon.parts === 1 && late.waits.length === 1 && late.waits[0] === 'No answer yet', '3b-the-small-one-says-it-under-itself', words(late));
+    const late = await wait(p, (s) => s.chat?.text === 'No answer yet' && s.waits.length > 0, 45_000) ?? await shown(p);
+    check(late.chat?.text === 'No answer yet' && late.chat.disabled && !late.chat.spinner, '3-no-answer-is-said-and-it-stays-held', words(late));
+    check(late.icon?.fits === true && late.icon.text === '' && late.icon.parts === 1 && late.waits.length === 1 && late.waits[0] === 'No answer yet', '3b-the-small-one-says-it-under-itself', words(late));
     await p.shot(join(OUT, '3-no-answer-yet.png'));
 
     // 4. THE ANSWER COMES.
