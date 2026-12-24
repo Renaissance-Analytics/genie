@@ -31,7 +31,7 @@ import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
 import { parseTabs } from '../core/workspace-tabs.js';
 import { addressOf, rehomeAddress, type AddressContext } from '../core/address.js';
-import { routeFor, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
+import { routeFor, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
 import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
@@ -1278,9 +1278,7 @@ function DesktopApp({ bridge }: AppProps) {
     // Not readable yet (no snapshot): an old internal route is used as it is; an address waits on the Dashboard.
     const askedRoute = routeFor(address, addressContext);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
-    useEffect(() => {
-        if (route !== askedRoute) window.location.replace(`#${addressContext ? addressOf(route, addressContext) : route}`);
-    }, [route, askedRoute]);
+    useAddressInScope(address, (asked) => routeInScope(asked, windowScope, snapshot.agents), addressContext);
     /*
      * WHERE AN AGENT ACTED (genie#1265; the owner, 2026-10-27): an agent's file, tab or site never moves this window — its
      * workspace is marked, and the rail row (and the Dashboard's header) pulses until the person ARRIVES there; the arrival

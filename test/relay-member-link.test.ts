@@ -231,6 +231,39 @@ describe('the relay member, in genie-host', () => {
             expect(await t.ask()).toBe('connection 3');
         });
 
+        it('both let in: Open in either window asks on that window’s own connection, so by its own link’s rights', async () => {
+            const t = await two();
+            const one = await t.dial('window-1'), whole = await t.dial('window-2');
+            t.letIn(1);
+            t.letIn(2);
+            await t.r.service.call('window-1', 'browserVia', [one]);
+            expect(await t.ask()).toBe('connection 1');
+            await t.r.service.call('window-2', 'browserVia', [whole]);
+            expect(await t.ask()).toBe('connection 2');
+            await t.r.service.call('window-1', 'browserVia', [one]);
+            expect(await t.ask()).toBe('connection 1');
+        });
+
+        it('the let-in one ends: another let in takes over, before one that waits; with the last gone, nothing is asked', async () => {
+            const t = await two();
+            const [a, b] = [await t.dial('window-1'), await t.dial('window-2')];
+            const waiting = await t.dial('window-3');
+            t.letIn(1);
+            t.letIn(2);
+            await t.r.service.call('window-2', 'browserVia', [b]);
+            await t.r.service.call('window-1', 'browserVia', [a]);
+            await t.r.service.call('window-3', 'browserVia', [waiting]);
+            expect(await t.ask()).toBe('connection 1');
+            t.dialled[0]!.drop('revoked');
+            expect(await t.ask()).toBe('connection 2');
+            t.dialled[1]!.drop('lost');
+            expect(await t.ask()).toBe('connection 3');
+            t.dialled[2]!.drop('lost');
+            const before = t.asked.length;
+            await t.ask();
+            expect(t.asked).toHaveLength(before);
+        });
+
         it('what a window sends counts for nothing: only the host’s own welcome lets it in', async () => {
             const t = await two();
             const mine = await t.dial('window-1'), other = await t.dial('window-2');
