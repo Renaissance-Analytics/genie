@@ -63,6 +63,8 @@ export interface DeviceLinkBridge {
     hosts(): Promise<string[]>;
     forget(url: string): Promise<boolean>;
     adopt(url: string, token: string): Promise<boolean>;
+    /** The person disconnected from that machine (Tynn #1078): its sites' logins here end. */
+    leave?(url: string): void;
 }
 
 /**

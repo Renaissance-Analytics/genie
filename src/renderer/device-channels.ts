@@ -13,7 +13,7 @@ import { DEVICE_PIECE_CHARS, FrameJoiner, framePieces } from '../core/device-fra
 export type DeviceOpened = { ok: true; channel: string } | { ok: false; reason: string };
 export type RelayOpenedForWindow = { ok: true; channel: string } | { ok: false; reason: string; stage?: 'tynn' | 'relay'; offline?: boolean };
 /** Where the browser window opens, and what it is called (cosmetic; device-link-protocol.ts). */
-export interface BrowserView { readonly title?: string; /** That machine's name, and why none of its sites opens (Tynn #1261). */ readonly machine?: string; readonly notice?: string; readonly anchor?: { x: number; y: number; width: number; height: number } | null }
+export interface BrowserView { readonly title?: string; /** That machine's name, and why none of its sites opens (Tynn #1261). */ readonly machine?: string; readonly notice?: string; /** In a new window, whatever is open (Tynn #1078). */ readonly newWindow?: boolean; readonly anchor?: { x: number; y: number; width: number; height: number } | null }
 
 export interface DeviceChannelsPorts {
     /** A protocol call on the session; rejects with the host's reason. */
@@ -27,6 +27,8 @@ export interface DeviceChannels {
     openRelay(workstationId: string): Promise<RelayOpenedForWindow>;
     send(channel: string, text: string): void;
     close(channel: string): void;
+    /** The person disconnected from the machine at `url` (Tynn #1078); said after the closes before it. */
+    leave(url: string): void;
     onMessage(listener: (channel: string, text: string) => void): () => void;
     onClosed(listener: (channel: string, reason: string | null) => void): () => void;
     onOpenStep(listener: (workstationId: string, step: 'relay') => void): () => void;
@@ -87,6 +89,7 @@ export function deviceChannels(ports: DeviceChannelsPorts): DeviceChannels {
             joiner.drop(channel);
             outbox = outbox.then(() => ports.call('deviceLink.close', channel)).catch(() => {});
         },
+        leave: (url) => { outbox = outbox.then(() => ports.call('deviceLink.leave', url)).catch(() => {}); },
         onMessage: (l) => { messages.add(l); return () => { messages.delete(l); }; },
         onClosed: (l) => { closes.add(l); return () => { closes.delete(l); }; },
         onOpenStep: (l) => { steps.add(l); return () => { steps.delete(l); }; },

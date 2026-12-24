@@ -30,7 +30,7 @@ function browser(machines: readonly BrowserMachine[] = [STUDIO]) {
         createView: (_id, events, _url, machine) => {
             const v = { events, loads: [] as string[], machine, visible: false };
             views.push(v);
-            return { load: (u: string) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible(on: boolean) { v.visible = on; }, destroy() {} };
+            return { load: (u: string) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible(on: boolean) { v.visible = on; }, typedText: async () => false, destroy() {} };
         },
     });
     b.setMachines(machines);
@@ -196,7 +196,7 @@ describe('tracker.gen here and tracker.gen there are two sites', () => {
 
     it('the Electron half gives a tab the session of ITS machine: in memory per workstation, the workspace’s store here', () => {
         const win = readFileSync('src/main/genie-browser-electron.ts', 'utf8');
-        expect(win).toMatch(/createView: \(id, events, url, machine\) => createView\(window, machine === THIS_COMPUTER \? key : machine, id, events, url\)/);
+        expect(win).toMatch(/createView: \(id, events, url, machine\) => createView\(window, key, machine !== THIS_COMPUTER \? machine : key\.startsWith\(SINGLE\) \? key : LOCAL, id, events, url\)/);
         expect(win).toMatch(/session\.fromPartition\(`genie-browser:\$\{key\}`\)/);
         expect(win).toMatch(/if \(!isLocal\(key\)\) return remoteSession\(key\);/);
     });
@@ -275,7 +275,7 @@ function host() {
             },
         },
     } as never);
-    protocol = deviceLinkProtocol({ link, openBrowser: async () => null, remoteVia: () => {}, remoteRefused: () => {} });
+    protocol = deviceLinkProtocol({ link, openBrowser: async () => null, remoteVia: () => {}, remoteLeft: () => {}, remoteRefused: () => {} });
     const connect = async (owner: string, id: string, name: string) => {
         const { channel } = await protocol!.call(owner, 'openRelay', [id]) as { channel: string };
         const member = members.at(-1)!;

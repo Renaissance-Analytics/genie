@@ -65,6 +65,8 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['browser-window:reload', 'browser-process'],
     ['browser-window:preset', 'browser-process'],
     ['browser-window:choose-machine', 'browser-process'],
+    ['browser-window:answer', 'browser-process'],
+    ['browser-window:new-window', 'browser-process'],
     ['browser-window:sites-menu', 'browser-process'],
     ['browser-window:bounds', 'browser-process'],
     ['browser-window:overlay-colors', 'browser-process'],

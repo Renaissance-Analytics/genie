@@ -261,7 +261,8 @@ export interface GenieBridge {
     /** `hosts`: the `.gen` names of the workstation a remote window is driving (main decides which browser by the window). */
     /** The sites a share link gives its guest (Tynn #1261); absent on this machine's own windows. */
     sharedSites?: import('./shared-sites-view.js').SharedSitesBridge;
-    browserWindow?: { open(address?: string, hosts?: readonly string[]): Promise<{ ok: true } | { ok: false; error: string }> };
+    /** `newWindow`: in a new window of the browser, whatever is open (Tynn #1078). */
+    browserWindow?: { open(address?: string, hosts?: readonly string[], newWindow?: boolean): Promise<{ ok: true } | { ok: false; error: string }> };
     /** One folder of the HOST this window drives (Tynn #835) — what every file and folder picker reads. */
     host?: { listDir(path: string): Promise<import('../main/host-fs.js').HostListing>; /** The folder picker's New folder: `name` made inside `parent` on the host. */ mkdir?(parent: string, name: string): Promise<import('../main/host-fs.js').HostMade>; /** The host's home folder: a picker's last-resort start — the REMOTE's on a remote host (Tynn #527). */ home?(): Promise<string> };
     /** The Tynn network (Tynn #837): the workstations Tynn lists, and a channel to one over the relay. Desktop only. */
