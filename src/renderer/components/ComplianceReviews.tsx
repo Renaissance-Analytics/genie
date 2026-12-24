@@ -27,6 +27,10 @@ interface Shared {
 }
 
 const clock = (at: number | string): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+/** The day and the time, both this machine's. */
+const dayAndClock = (at: string): string => { const d = new Date(at), two = (n: number): string => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}, ${clock(at)}`; };
+/** A report by its day, wherever it is named: the second of one day has a (2), and so on. */
+const dayOf = (id: string, on: string): string => { const n = /\.(\d+)$/.exec(id)?.[1]; return n ? `${on} (${n})` : on; };
 const Panel = ({ id, children }: { id: string; children: ReactNode }) => <div data-compliance-panel={id} role="tabpanel" className="flex flex-col gap-4">{children}</div>;
 const NotRead = ({ reviews, touch }: { reviews: Reviews; touch: boolean }) => (reviews.read.state === 'failed' ? <Failed data-reviews-failed="" reason={reviews.read.reason} onAgain={reviews.again} touch={touch} /> : <Reading />);
 
@@ -57,7 +61,7 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
                 <section className="flex flex-col gap-3">
                     <h2 className="flex items-center gap-2 text-sm font-semibold"><Icon name="history" size="sm" className="text-[var(--fg-2)]" />History</h2>
                     <Timeline animated={false}>
-                        {value.history.map((h) => <Timeline.Item key={h.key} date={h.on} color={h.end.kind === 'report' || h.end.kind === 'answers' ? 'blue' : h.end.kind === 'stopped' ? 'zinc' : 'amber'}><Run row={h} touch={touch} onReport={onReport} /></Timeline.Item>)}
+                        {value.history.map((h) => <Timeline.Item key={h.key} date={h.started === null ? h.on : dayAndClock(h.started)} color={h.end.kind === 'report' || h.end.kind === 'answers' ? 'blue' : h.end.kind === 'stopped' ? 'zinc' : 'amber'}><Run row={h} touch={touch} onReport={onReport} /></Timeline.Item>)}
                     </Timeline>
                     {value.older > 0 ? <p className={MUTED}>{`${value.older} older not shown.`}</p> : null}
                 </section>
@@ -68,7 +72,7 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
 }
 
 const ReportButton = ({ id, on, touch, onReport }: { id: string; on: string; touch: boolean; onReport: (id: string) => void }) => (
-    <Button size={touch ? 'md' : 'xs'} type="button" icon="file-text" data-action="open-report" onClick={() => onReport(id)} className={thumb(touch)}>{`Report of ${on}`}</Button>
+    <Button size={touch ? 'md' : 'xs'} type="button" icon="file-text" data-action="open-report" onClick={() => onReport(id)} className={thumb(touch)}>{`Report of ${dayOf(id, on)}`}</Button>
 );
 
 /** One review: Run, how far it is, or how the last one ended. `agent`: who would do it; null offers no Run. */
@@ -152,7 +156,7 @@ function Run({ row, touch, onReport }: { row: HistoryRow; touch: boolean; onRepo
 export function ComplianceFindingsTab({ bridge, workspaceId, touch, after, asked, onReport, onRuns, onOpenFile }: Shared & { readonly asked: string | null; readonly onReport: (id: string) => void; readonly onRuns: () => void; readonly onOpenFile: ((path: string) => void) | undefined }) {
     const reviews = useReviews(bridge, workspaceId, after);
     if (reviews.read.state !== 'ready') return <Panel id="findings"><NotRead reviews={reviews} touch={touch} /></Panel>;
-    const reports = reviews.read.value.history.flatMap((h) => (h.end.kind === 'report' ? [{ id: h.end.report, label: `${h.title}, ${h.on}${nth(h.end.report)}` }] : []));
+    const reports = reviews.read.value.history.flatMap((h) => (h.end.kind === 'report' ? [{ id: h.end.report, label: `${h.title}, ${dayOf(h.end.report, h.on)}` }] : []));
     const id = asked ?? reports[0]?.id ?? null;
     if (id === null) {
         return (
@@ -171,9 +175,6 @@ export function ComplianceFindingsTab({ bridge, workspaceId, touch, after, asked
         </Panel>
     );
 }
-
-/** The second report of one day, and the ones after it. */
-const nth = (id: string): string => { const n = /\.(\d+)$/.exec(id)?.[1]; return n ? ` (${n})` : ''; };
 
 function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & { readonly id: string; readonly title: string; readonly onOpenFile: ((path: string) => void) | undefined }) {
     const ask = useCallback(() => bridge!.report(workspaceId, id), [bridge, workspaceId, id]);
@@ -205,8 +206,9 @@ function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & 
 
 function sinceWords(since: ReportView['since'], same: boolean): string {
     if (since.state === 'first') return 'The first report of this review.';
-    if (since.state === 'not_known') return `What changed is not known: the last one, of ${since.on}, cannot be read.`;
-    return same ? `Nothing changed since the last one, of ${since.on}.` : `Compared with the last one, of ${since.on}.`;
+    const last = dayOf(since.id, since.on);
+    if (since.state === 'not_known') return `What changed is not known: the last one, of ${last}, cannot be read.`;
+    return same ? `Nothing changed since the last one, of ${last}.` : `Compared with the last one, of ${last}.`;
 }
 
 const LISTS = [['gaps', 'Gaps seen'], ['seen', 'Seen'], ['missing', 'Looked for, not found in the repo'], ['ask', 'Ask a person']] as const;
