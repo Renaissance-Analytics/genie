@@ -18,6 +18,7 @@ import { FlowsService } from '../src/main/flows-host.js';
 import { flowTools } from '../src/main/mcp-tools-flows.js';
 import type { Caller } from '../src/main/mcp-tools.js';
 import { FlowRow } from '../src/renderer/components/FeatureSurfaces.js';
+import { HostButton } from '../src/renderer/components/HostButton.js';
 import { FlowPills, StopFlowButton } from '../src/renderer/components/FlowPills.js';
 import type { FeatureAction } from '../src/renderer/features.js';
 
@@ -165,11 +166,11 @@ describe('Stop in the title bar\'s pill and the Flows view (Tynn #833)', () => {
         expect(html).not.toContain('data-flow-stop="flow_b"');
     });
 
-    it('the pill\'s Stop is a react-fancy Button that stops THAT flow, and does not open it', () => {
+    it('the pill\'s Stop is the shared button that stops THAT flow, and does not open it', () => {
         const stopped: string[] = [];
         for (const state of ['running', 'paused'] as const) {
             const el = StopFlowButton({ pill: pill(state), onStop: (id) => stopped.push(id) }) as { type?: unknown; props?: Record<string, unknown> } | null;
-            expect(el?.type).toBe(Button);
+            expect(el?.type).toBe(HostButton);
             (el!.props!.run as () => void)();
         }
         expect(stopped).toEqual(['flow_a', 'flow_a']);
