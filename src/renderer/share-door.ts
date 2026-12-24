@@ -13,7 +13,7 @@ export function shareDoor<S>(input: { connected: boolean; isOwner: boolean; own:
  * "Make a new key" for an agent (Tynn #1289), made with that machine's own pairing: for whoever has full control of it. Who may
  * only look, or was given one workspace, reads the line and has no button. `state`: the machine this window drives; none = this one.
  */
-export function renewKeyDoor<R>(state: (ControlHolder & { readonly connected: boolean }) | null | undefined, renew: ((agentId: string) => Promise<R>) | undefined, agentId: string): (() => Promise<R>) | undefined {
+export function renewKeyDoor<R>(state: (ControlHolder & { readonly connected: boolean }) | null | undefined, renew: ((agentId: string, revokeUnused: boolean) => Promise<R>) | undefined, agentId: string): ((revokeUnused: boolean) => Promise<R>) | undefined {
     if (!renew || (state?.connected === true && !hasFullControl(state))) return undefined;
-    return () => renew(agentId);
+    return (revokeUnused) => renew(agentId, revokeUnused);
 }

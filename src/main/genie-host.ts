@@ -3136,9 +3136,9 @@ async function main(): Promise<void> {
         lifecycleLog,
         // AN AGENT'S TYNN KEY THAT NO LONGER WORKS (Tynn #1289): said on its page, and made new by the click there alone.
         tynnKeyState: (id) => agentKeys.keyState(id),
-        renewTynnKey: async (agent) => {
-            const answer = await agentKeys.renew(agent);
-            lifecycleLog(`agent tynn key asked for agent=${agent.id} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
+        renewTynnKey: async (agent, revokeUnused) => {
+            const answer = await agentKeys.renew(agent, revokeUnused);
+            lifecycleLog(`agent tynn key asked for agent=${agent.id}${revokeUnused ? ' revoke-unused' : ''} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
             if (answer.ok) void tynnRecovery?.recover();
             return answer;
         },

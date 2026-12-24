@@ -40,8 +40,8 @@ export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSig
     push(agent: AgentRecord): Promise<'sent' | 'unbound' | 'failed' | 'unlinked'>;
     /** What is the matter with this agent's Tynn key here; null = nothing known to be (Tynn #1289). */
     keyState(agentId: string): TynnKeyState | null;
-    /** The person's click on its page: one new key for them on this machine. */
-    renew(agent: AgentRecord): Promise<RenewTynnKeyAnswer>;
+    /** The person's click on its page: one new key for them on this machine. `revokeUnused`: the button that says it revokes the unused one first. */
+    renew(agent: AgentRecord, revokeUnused?: boolean): Promise<RenewTynnKeyAnswer>;
 };
 
 export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {

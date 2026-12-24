@@ -97,8 +97,8 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     /** Signed out or unreachable: the failures a sign-in can cure. The rest need the person, and are not restarted in a loop. */
     const SIGN_IN_CURES: ReadonlySet<TynnFailure> = new Set<TynnFailure>(['refused', 'offline']);
 
-    const ask = (held: { agent: AgentRecord; path: string; text: string | null }, tynn: TynnSessionPort | null, renew = false) => tokens.ensure({
-        workspacePath: held.path, agent: held.agent, tynn, renew,
+    const ask = (held: { agent: AgentRecord; path: string; text: string | null }, tynn: TynnSessionPort | null, renew = false, revokeUnused = false) => tokens.ensure({
+        workspacePath: held.path, agent: held.agent, tynn, renew, revokeUnused,
         fs: { read: async () => held.text, write: async () => { throw new Error('Private agent credentials never enter a workspace'); } },
     });
 
@@ -203,15 +203,15 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     /**
      * "MAKE A NEW KEY" on the agent's page (Tynn #1289), the only way a key that no longer works is replaced: one for this
      * person on this machine. An agent that went without its tools is then named by `recovery`, so a running one gets them at
-     * its next idle; one that is stopped, at its next start.
+     * its next idle; one that is stopped, at its next start. `revokeUnused`: the button that says so revokes the unused key first.
      */
-    const renew = async (agent: AgentRecord): Promise<RenewTynnKeyAnswer> => {
+    const renew = async (agent: AgentRecord, revokeUnused = false): Promise<RenewTynnKeyAnswer> => {
         const workspace = options.workspaces()?.find((w) => w.id === agent.workspaceId);
         if (agent.workspaceId === OS_WORKSPACE || !workspace || workspace.asleep) return { ok: false, reason: 'This agent’s workspace is not open here.' };
         let text: string | null;
         try { text = await projectText(workspace.path); } catch { return { ok: false, reason: 'The workspace’s link to Tynn could not be read.' }; }
         await options.ready?.();
-        const result = await ask({ agent, path: workspace.path, text }, options.tynn() ?? null, true);
+        const result = await ask({ agent, path: workspace.path, text }, options.tynn() ?? null, true, revokeUnused);
         if (result.status === 'unlinked') return { ok: false, reason: 'This workspace is not linked to Tynn.' };
         if (result.status === 'failed') { if (result.key) keep(agent.id, result.key); return { ok: false, reason: result.reason }; }
         const made = result.status === 'minted';

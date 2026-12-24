@@ -73,14 +73,14 @@ export function tynnAgentTokens(credentials?: AgentCredentialPorts) {
             workspacePath: string; fs: SyncFs; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal;
             // Accepted for older callers of the identity module; config switches never govern private credentials.
             flags?: SyncFlags; ignore?: () => Promise<void>;
-            /** The person asked for a new key (Tynn #1289). */
-            renew?: boolean;
+            /** The person asked for a new key (Tynn #1289); `revokeUnused`: and, by the button's own words, for the unused one to be revoked first. */
+            renew?: boolean; revokeUnused?: boolean;
         }): Promise<TynnAgentToken> {
             if (!input.agent) return { status: 'failed', code: 'refused', reason: 'A Genie agent identity is required. Shared workspace credentials are disabled.' };
             if (!identities) return { status: 'failed', code: 'storage', reason: 'Private Tynn agent credential storage is not configured.' };
             try {
                 const projectId = tynnProjectIdOf(await input.fs.read(join(input.workspacePath, 'project.json').replace(/\\/g, '/')));
-                return projectId ? identities.ensure({ projectId, agent: input.agent, tynn: input.tynn, ...(input.signal ? { signal: input.signal } : {}), ...(input.renew ? { renew: true } : {}) }) : { status: 'unlinked' };
+                return projectId ? identities.ensure({ projectId, agent: input.agent, tynn: input.tynn, ...(input.signal ? { signal: input.signal } : {}), ...(input.renew ? { renew: true, revokeUnused: input.revokeUnused === true } : {}) }) : { status: 'unlinked' };
             } catch { return { status: 'failed', code: 'storage', reason: 'The workspace Tynn link could not be read.' }; }
         },
     };

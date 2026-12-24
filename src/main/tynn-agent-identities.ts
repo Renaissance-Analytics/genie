@@ -62,7 +62,7 @@ interface RemoteAgent {
     readonly name: string;
     readonly external_id: string | null;
     readonly status: 'active' | 'suspended' | 'archived';
-    readonly tokens: readonly { readonly public_id: string; readonly active: boolean; readonly scope_target?: string; readonly last_used_at?: string | null }[];
+    readonly tokens: readonly { readonly id?: string; readonly public_id: string; readonly active: boolean; readonly scope_target?: string; readonly last_used_at?: string | null }[];
     readonly config?: unknown;
 }
 /** An agent Tynn has put away, by which it is. */
@@ -108,6 +108,11 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
     let writes: Promise<unknown> = Promise.resolve();
     const inFlight = new Map<string, Promise<TynnAgentToken>>();
     const projects = new Map<string, Promise<TynnAgentToken>>();
+    /**
+     * The unused keys each agent's page last spoke of, by public id (Tynn #1289). A click revokes only these: one that came
+     * after the button was drawn was not agreed to.
+     */
+    const offered = new Map<string, ReadonlySet<string>>();
 
     const load = async (): Promise<Record<string, Stored>> => {
         let text: string;
@@ -169,8 +174,13 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
      * `renew` (Tynn #1289): the person pressed "Make a new key" for an agent whose key here no longer works, or whose last
      * request got no answer. One key is asked for, for this person and this machine, by the same steps as a first one; no
      * other key is touched. Never set by a start.
+     *
+     * AN UNUSED KEY AFTER A LOST ANSWER. Tynn's list says no key's person or computer, so Genie cannot tell the lost one from one
+     * another computer just got. It is only said, by a start as by a plain click. `revokeUnused`, the button that says it,
+     * revokes those it was drawn for and then asks for the one new key. A key that was used, or was there before the
+     * request, is never among them; and while one is not revoked, no key is asked for.
      */
-    async function decide(input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal }, userId: string, key: string, renew = false): Promise<TynnAgentToken> {
+    async function decide(input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal }, userId: string, key: string, renew = false, revokeUnused = false): Promise<TynnAgentToken> {
         const { projectId, agent, tynn } = input;
         await keychainAnswers('Unlock the keychain before provisioning a Tynn agent.');
         const currentAccount = () => {
@@ -190,7 +200,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             throw new ProvisionFailure('storage', 'The stored Tynn agent binding is invalid.');
         }
         if (renew && !known) throw new ProvisionFailure('refused', 'This agent has no Tynn key on this computer yet. It gets one when it starts.');
-        const api = async (path: string, method: 'GET' | 'POST' | 'PATCH', body?: unknown): Promise<Record<string, unknown>> => {
+        const api = async (path: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<Record<string, unknown>> => {
             currentAccount();
             try {
                 const response = await tynn!.request(path, { method, ...(body === undefined ? {} : { body }), ...(input.signal ? { signal: input.signal } : {}) });
@@ -246,13 +256,29 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
         }
         if (remote.status !== 'active') throw new ProvisionFailure('inactive', `This agent is ${remote.status} in Tynn, so it gets no key.`, putAway(remote.status));
         const forAgents = (t: RemoteAgent['tokens'][number]) => t.scope_target === undefined || t.scope_target === 'mcp';
+        const revoke = async (t: RemoteAgent['tokens'][number], state: TynnKeyState): Promise<void> => {
+            const refused = () => new ProvisionFailure('refused', 'Tynn did not revoke the unused key, so no new one was made. It may be another person’s: only they or the project’s owner can revoke it.', state);
+            if (typeof t.id !== 'string' || !t.id) throw refused();
+            const answer = await api(`${path}/${encodeURIComponent(remote!.id)}/tokens/${encodeURIComponent(t.id)}`, 'DELETE').catch((error: unknown): never => {
+                if (error instanceof ProvisionFailure && error.answered) throw refused();
+                if (error instanceof ProvisionFailure && error.code === 'offline') throw new ProvisionFailure('offline', 'Tynn gave no answer about the unused key, so no new one was made. Try again.', state);
+                throw error;
+            });
+            if (object(answer.token)?.active !== false) throw refused();
+        };
         if (known?.state === 'pending') {
-            if (!renew) throw new ProvisionFailure('pending', 'An earlier key request is unconfirmed.', 'unconfirmed');
-            // Tynn may have made it: a key nobody has used, that was not there before. Asking again would leave two.
-            const before = new Set((Array.isArray(known.listed) ? known.listed : []).map((id) => String(id).toLowerCase()));
-            if (remote.tokens.some((t) => t.active && forAgents(t) && !t.last_used_at && !before.has(t.public_id.toLowerCase()))) {
-                throw new ProvisionFailure('pending', 'Tynn has a key for this agent that nobody has used. It may be the one that never arrived here. Revoke it in Tynn, then try again.', 'unconfirmed');
+            // A record an older Genie left names no key that was there before: then none can be told from those, and none is offered.
+            const before = Array.isArray(known.listed) ? new Set(known.listed.map((id) => String(id).toLowerCase())) : null;
+            const unused = before ? remote.tokens.filter((t) => t.active && forAgents(t) && !t.last_used_at && !before.has(t.public_id.toLowerCase())) : [];
+            const agreed = offered.get(key);
+            offered.set(key, new Set(unused.map((t) => t.public_id)));
+            const left = (n: number): TynnKeyState => (n === 0 ? 'unconfirmed' : n === 1 ? 'unused-key' : 'unused-keys');
+            const state = left(unused.length);
+            if (!renew) throw new ProvisionFailure('pending', 'An earlier key request is unconfirmed.', state);
+            if (unused.length > 0 && !(revokeUnused && unused.every((t) => agreed?.has(t.public_id)))) {
+                throw new ProvisionFailure('pending', 'Nothing was revoked and no key was made.', state);
             }
+            for (const [i, t] of unused.entries()) await revoke(t, left(unused.length - i));
         } else if (known) {
             const live = remote.tokens.find((t) => t.public_id.toLowerCase() === known.publicId?.toLowerCase());
             if (live?.active && forAgents(live)) {
@@ -377,23 +403,24 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
                 const work = writes.then(run, run); writes = work.catch(() => {}); return work;
             },
         },
-        ensure(input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal; /** The person asked for a new key (Tynn #1289): `decide`. */ renew?: boolean }): Promise<TynnAgentToken> {
+        ensure(input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal; /** The person asked for a new key (Tynn #1289): `decide`. */ renew?: boolean; revokeUnused?: boolean }): Promise<TynnAgentToken> {
             // Signed in: Tynn is asked first, as always. Not (yet) signed in: only the saved account's stored key (genie#1234).
             const signedIn = input.tynn?.status().signedIn === true;
             const renew = input.renew === true;
+            const revokeUnused = renew && input.revokeUnused === true;
             if (renew && !signedIn) return Promise.resolve({ status: 'failed', code: 'refused', reason: 'Sign in to Tynn first (Settings → Accounts), then make the key.' });
             const userId = signedIn ? input.tynn?.userId?.() : input.tynn?.savedUserId?.();
             if (!userId) return Promise.resolve({ status: 'failed', code: 'refused', reason: 'Sign in to Tynn before provisioning an agent credential.' });
             const key = JSON.stringify([userId, input.projectId, input.agent.id]);
             // Pressed twice is one request; a start under way is not one, and the click waits for it (`projects`).
-            const asked = renew ? `renew:${key}` : key;
+            const asked = renew ? `${revokeUnused ? 'revoke' : 'renew'}:${key}` : key;
             const pending = inFlight.get(asked); if (pending) return pending;
             // Tynn upserts by case-insensitive name. Different local ids share that namespace, so serializing only
             // identical ids would still let two name-colliding registrations overwrite each other.
             const project = JSON.stringify([userId, input.projectId]);
             const before = projects.get(project) ?? Promise.resolve();
             // Tynn unreachable (network, 5xx) is the only failure the stored key answers; a refusal Tynn GAVE stands.
-            const run = renew ? () => decide(input, userId, key, true) : signedIn
+            const run = renew ? () => decide(input, userId, key, true, revokeUnused) : signedIn
                 ? () => decide(input, userId, key).catch((error: unknown) => {
                     if (!(error instanceof ProvisionFailure) || error.code !== 'offline' || input.signal?.aborted) throw error;
                     return stored(input, userId, key).catch(() => { throw error; });

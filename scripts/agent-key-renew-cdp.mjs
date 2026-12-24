@@ -13,8 +13,10 @@
  *    it has no Tynn tools, its page says so with one button, its chat points at that button, and no key was made.
  * B. The button: it shows it is working, one key is made, and the agent's next session is given that key. The old one stays revoked.
  * C. Suspended, then archived in Tynn: the page says which, with no button, and no key is made.
- * D. The answer to a request is lost: the page says so, a click makes no second key while Tynn has the one nobody used, and
- *    makes one after the person revoked it.
+ * D. The answer to a request is lost: the page says so. A click finds the key nobody used and does nothing with it; the button
+ *    then says it revokes that one and makes a new one. A revoke Tynn refuses or does not answer: no key is asked for.
+ * E. Two unused keys: a start only says so. F. The same page on a phone (a second browser of a phone's size and touch, paired
+ *    with the PIN over this machine's loopback), whose button revokes both and makes one.
  *
  * Prints `### key-renew <check>=PASS|FAIL  detail`, then `### key-renew=PASS|FAIL`. Shots and proof.json in the out-dir.
  */
@@ -62,6 +64,7 @@ const check = (ok, name, detail = '') => {
 
 const root = mkdtempSync(join(tmpdir(), 'key-renew-'));
 const home = join(root, 'home');
+const bin = join(root, 'bin');
 const data = join(root, 'user-data');
 const genieHome = join(home, '.genie');
 const runtime = join(genieHome, 'runtime');
@@ -76,9 +79,11 @@ chmodSync(stub, 0o755);
 seedWhatsNewSeen(genieHome);
 writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER.id, scopes: SCOPES }), { mode: 0o600 });
 
-// THE FAKE TYNN: it registers the agent, makes keys, and can keep an answer to itself (`mint`: ok, slow, lost).
-const tynn = { agents: [], minted: 0, mint: 'ok', log: [] };
+// THE FAKE TYNN: it registers the agent, makes keys, and can keep an answer to itself (`mint`: ok, slow, lost; `revoke`: ok, refused, lost before it was done).
+const tynn = { agents: [], minted: 0, mint: 'ok', revoke: 'ok', revoked: [], log: [] };
 const KEY = (n) => `rpk_01ARZ3NDEKTSV4RRFFQ69G5F0${n}.${String(n).repeat(64)}`;
+const REVOKE_ONE = 'Revoke the unused key and make a new one';
+const REVOKE_ALL = 'Revoke the unused keys and make a new one';
 /** What each start of the stub was really given. */
 const RECORD = join(tmpdir(), 'genie-stub-codex-record-servers');
 writeFileSync(RECORD, '', { mode: 0o600 });
@@ -116,6 +121,9 @@ function tynnAnswers(req, res) {
             if (tynn.mint === 'slow') { setTimeout(() => reply(200, answer), 4000); return undefined; }
             return reply(200, answer);
         }
+        const token = req.method === 'DELETE' ? tynn.agents.flatMap((a) => a.tokens.map((t) => ({ t, at: `${base}/agents/${a.id}/tokens/${t.id}` }))).find((x) => x.at === path)?.t : undefined;
+        if (token && tynn.revoke === 'lost') { tynn.log.push(`DELETE ${path} (answer lost)`); req.socket.destroy(); return undefined; }
+        if (token && tynn.revoke === 'ok') { token.active = false; tynn.revoked.push(token.id); return reply(200, { token }); }
         return reply(404, { message: 'Not Found' });
     });
 }
@@ -154,6 +162,7 @@ class Cdp {
 }
 
 let app = null;
+let phone = null;
 let cdp = null;
 const servers = [];
 const ev = (expression, ...args) => cdp.evaluate(expression, ...args);
@@ -194,6 +203,7 @@ async function endApp() {
     return ours().length === 0 && !(hostPid && alive(hostPid));
 }
 async function finish() {
+    if (phone?.pid) { try { process.kill(-phone.pid, 'SIGKILL'); } catch { /* gone */ } }
     const gone = await endApp();
     if (!gone) check(false, 'z-everything-started-is-ended');
     for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* gone */ } }
@@ -208,7 +218,7 @@ async function finish() {
     console.log(`### key-renew=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
-setTimeout(() => { check(false, 'the-9-min-cap'); void finish(); }, 9 * 60_000).unref();
+setTimeout(() => { check(false, 'the-14-min-cap'); void finish(); }, 14 * 60_000).unref();
 
 let proxyPort = 0;
 let caFile = '';
@@ -219,7 +229,7 @@ async function launch(tag) {
         XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
         GENIE2_CODEX_BINARY: stub, GENIE_PAGE_PROBE: '1',
         HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`, SSL_CERT_FILE: caFile,
-        PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
+        PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     };
     for (const name of ['https_proxy', 'NO_PROXY', 'no_proxy', 'HTTP_PROXY', 'http_proxy']) delete env[name];
     const logFd = openSync(join(OUT, `electron-${tag}.log`), 'a');
@@ -249,7 +259,7 @@ async function openAgents() {
 }
 /** The Tynn key each start of the provider was given, oldest first; null = it started without its Tynn tools. */
 const starts = () => readFileSync(RECORD, 'utf8').split('\n').filter(Boolean).map((l) => { const t = JSON.parse(l).servers.tynn; return t && t.enabled ? t.bearer ?? t.headers?.Authorization?.replace('Bearer ', '') ?? 'no bearer' : null; });
-const nth = (key) => (key === null ? 'none' : [1, 2, 3, 4, 5].find((n) => KEY(n) === key) ?? 'another');
+const nth = (key) => (key === null ? 'none' : [1, 2, 3, 4, 5, 6].find((n) => KEY(n) === key) ?? 'another');
 /** One more start of the provider, made by `act`: which of Tynn's keys it was given. */
 async function nextStart(label, act) {
     const before = starts().length;
@@ -303,6 +313,11 @@ try {
 
     const { AsyncEntry } = require('@napi-rs/keyring');
     await new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(PAIRING);
+
+    // The tailnet a phone comes in by: this machine's loopback, by a `tailscale` that reports it.
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'tailscale'), `#!/bin/sh\n[ "$1" = status ] && echo '{"BackendState":"Running","Self":{"TailscaleIPs":["127.0.0.1"]},"CurrentTailnet":{"MagicDNSEnabled":false}}' && exit 0\nexit 1\n`);
+    chmodSync(join(bin, 'tailscale'), 0o755);
 
     // A. REVOKED
     check((await launch('a')) === USER.name, 'A1-signed-in-to-tynn');
@@ -373,12 +388,74 @@ try {
     tynn.mint = 'ok';
     await waitFor('the button', async () => (await strip())?.buttons[0]?.off === false);
     await press();
-    const reason = await waitFor('the reason', async () => { const s = await strip(); return s?.text.includes('Revoke it in Tynn') ? s : null; });
-    check(Boolean(reason) && tynn.minted === 3, 'D3-a-click-makes-no-second-key', { line: reason, minted: tynn.minted });
-    await shot('8-no-second-key');
-    atlas.tokens[2].active = false;
+    const found = await stripIs('unused-key');
+    check(same(found?.buttons, [{ text: REVOKE_ONE, off: false }]) && tynn.minted === 3 && tynn.revoked.length === 0, 'D3-a-click-finds-the-unused-key-and-does-nothing-with-it', { line: found, minted: tynn.minted });
+    await shot('8-unused-key');
+    await size(960);
+    await shot('9-unused-key-narrow');
+    check((await cutOff()) === 0, 'D3b-nothing-is-cut-at-960');
+    await size(WIDTH);
+    tynn.revoke = 'refused';
+    check(await press(), 'D4-press-its-button');
+    const refused = await waitFor('the reason', async () => { const s = await strip(); return s?.text.includes('did not revoke') ? s : null; });
+    check(refused?.buttons[0]?.text === REVOKE_ONE && tynn.minted === 3, 'D5-the-revoke-is-refused-no-key-is-asked-for', { line: refused, minted: tynn.minted });
+    await shot('10-revoke-refused');
+    tynn.revoke = 'lost';
     await press();
-    check(Boolean((await stripIs('renewed'))?.text.startsWith('New key made.')) && tynn.minted === 4, 'D4-after-the-person-revoked-it-one-is-made', { minted: tynn.minted });
+    const unanswered = await waitFor('the other reason', async () => { const s = await strip(); return s?.text.includes('gave no answer') ? s : null; }, 60_000);
+    check(unanswered?.buttons[0]?.text === REVOKE_ONE && tynn.minted === 3, 'D6-the-revoke-gets-no-answer-no-key-is-asked-for', { line: unanswered, minted: tynn.minted });
+    await shot('11-revoke-no-answer');
+    tynn.revoke = 'ok';
+    await press();
+    check(Boolean((await stripIs('renewed'))?.text.startsWith('New key made.')) && tynn.minted === 4 && same(tynn.revoked, ['key-3']), 'D7-its-button-revokes-that-key-and-makes-one', { minted: tynn.minted, revoked: tynn.revoked });
+    await shot('12-revoked-and-made');
+    check(Boolean(await waitFor('its session with key 4', async () => nth(starts().at(-1)) === 4, 45_000)), 'D8-its-next-session-has-that-key', starts().map(nth).slice(-3));
+
+    // E. SEVERAL, AND THE PHONE: the answer is lost at a start's own request, and another computer gets a key meanwhile.
+    atlas.tokens[3].active = false;
+    atlas.tokens[3].last_used_at = '2026-12-03T00:00:00Z';
+    await nextStart('a start with key 4 revoked', again);
+    await stripIs('revoked');
+    tynn.mint = 'lost';
+    await press();
+    await stripIs('unconfirmed');
+    tynn.mint = 'ok';
+    atlas.tokens.push({ id: 'key-other', public_id: '01ARZ3NDEKTSV4RRFFQ69G5F0X', active: true, last_used_at: null });
+    const given = await nextStart('a start with two unused keys', again);
+    const several = await stripIs('unused-keys');
+    check(given === 'none' && same(several?.buttons, [{ text: REVOKE_ALL, off: false }]) && tynn.minted === 5 && tynn.revoked.length === 1, 'E1-a-start-says-there-are-several-and-does-nothing', { given, line: several, minted: tynn.minted, revoked: tynn.revoked });
+    check(Boolean(await waitFor('the chat to name that button', async () => (await chat()).includes(`Press “${REVOKE_ALL}”`), 15_000)), 'E2-the-chat-names-that-button');
+    await shot('13-unused-keys');
+
+    const act = (action) => ev((a) => (window.genieTest ?? window.genie).features.act(a).then((d) => d.remote), action);
+    await act({ kind: 'settings.set', key: 'remote_access', value: true });
+    const listening = await waitFor('the host to listen', () => ev(`(window.genieTest ?? window.genie).features.snapshot().then((d) => d.remote?.url ?? null)`));
+    const pin = (await act({ kind: 'remote.issuePin' })).pin?.code;
+    const address = `${String(listening).replace(/^ws/, 'http').replace(/[/]genie$/, '/mobile')}#pin=${pin}`;
+    const main = join(root, 'phone.cjs');
+    writeFileSync(main, `const { app, BrowserWindow } = require('electron'); app.whenReady().then(() => { new BrowserWindow({ width: 390, height: 844, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } }).loadURL(process.env.PHONE_PAGE, { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36' }); });`);
+    const phoneLog = openSync(join(OUT, 'phone.log'), 'a');
+    phone = spawn(require('electron'), [main, '--no-sandbox', `--remote-debugging-port=${PORT + 1}`, `--user-data-dir=${join(root, 'phone-data')}`], { env: { ...process.env, PHONE_PAGE: address }, stdio: ['ignore', phoneLog, phoneLog], detached: true });
+    const target = await waitFor('the phone’s page', async () => (await (await fetch(`http://127.0.0.1:${PORT + 1}/json/list`)).json()).find((t) => t.type === 'page' && t.url.includes('/mobile')));
+    if (!target) throw new Error('the phone never opened its page');
+    const click = (selector) => waitFor(selector, () => ev((sel) => { const e = document.querySelector(sel); if (!e || e.disabled) return false; e.click(); return true; }, selector));
+    check(await click('[data-action="allow-pair"]'), 'F1-the-person-allows-the-phone-in-genie');
+    const desktop = cdp;
+    cdp = await Cdp.connect(target.webSocketDebuggerUrl);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await click(`[data-mobile-agent="${id()}"]`);
+    const onPhone = await stripIs('unused-keys');
+    check(same(onPhone?.buttons, [{ text: REVOKE_ALL, off: false }]), 'F2-the-phones-page-of-the-agent-has-the-line-and-the-button', onPhone);
+    check((await cutOff()) === 0 && await ev(() => document.documentElement.scrollWidth <= window.innerWidth) === true, 'F3-nothing-is-wider-than-the-phone');
+    check(await ev(() => (document.querySelector('[data-action="renew-tynn-key"]')?.getBoundingClientRect().height ?? 0) >= 44), 'F4-the-button-is-large-enough-to-touch');
+    await shot('14-phone');
+    check(await press(), 'F5-press-on-the-phone');
+    check(Boolean((await stripIs('renewed'))?.text.startsWith('New key made.')) && tynn.minted === 6 && same(tynn.revoked, ['key-3', 'key-5', 'key-other']), 'F6-both-revoked-and-one-new-key', { minted: tynn.minted, revoked: tynn.revoked });
+    await shot('15-phone-made');
+    cdp.close();
+    cdp = desktop;
 } catch (error) {
     check(false, 'the-run', error instanceof Error ? error.stack?.slice(0, 600) ?? error.message : String(error));
 }

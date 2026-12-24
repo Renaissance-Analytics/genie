@@ -358,6 +358,7 @@ describe('an unused key in Tynn after a lost answer: that one, or one another co
         await start(keys);
         t.state.refuse = 'key-new';
         expect(await keys.renew(atlas, true)).toMatchObject({ ok: false });
+        expect(keys.keyState(atlas.id), 'one is left').toBe('unused-key');
         expect(t.state.revoked).toEqual(['key-2']);
         expect(t.state.minted).toBe(2);
     });

@@ -117,7 +117,7 @@ export function agentOpsApi(ops: AgentOpsPorts, touch: () => void, engine: () =>
         setIssueWatch: (id, setting) => setIssueWatch(ops, id, setting).finally(touch),
         setPermissions: (id, permissions) => setPermissions(ops, id, permissions).finally(touch),
         setModel: (id, model) => setModel(ops, id, model).finally(touch),
-        renewTynnKey: (id) => renewTynnKey(ops, id).finally(touch),
+        renewTynnKey: (id, revokeUnused) => renewTynnKey(ops, id, revokeUnused).finally(touch),
         models: (id, refresh) => listModels(ops, id, refresh),
         diagnose: (id) => diagnose(ops, id),
         // A tool row's whole output, read by the agent host from its own store (Tynn story #386).

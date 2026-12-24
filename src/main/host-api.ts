@@ -325,8 +325,8 @@ export interface HostApiDeps {
         setIssueWatch(agentId: string, setting: unknown): Promise<unknown>;
         setPermissions(agentId: string, permissions: AgentPermissions): Promise<unknown>;
         setModel(agentId: string, model: string | null): Promise<unknown>;
-        /** A new Tynn key for an agent whose key here no longer works (Tynn #1289): the person's click. Absent = this host makes none. */
-        renewTynnKey?(agentId: string): Promise<RenewTynnKeyAnswer>;
+        /** A new Tynn key for an agent whose key here no longer works (Tynn #1289): the person's click; `revokeUnused`: on the button that says it revokes the unused one first. Absent = this host makes none. */
+        renewTynnKey?(agentId: string, revokeUnused: boolean): Promise<RenewTynnKeyAnswer>;
         /** The provider's models for the agent's picker; `refresh` asks the provider again. */
         models(agentId: string, refresh: boolean): Promise<unknown>;
         diagnose(agentId: string): Promise<{ ok: true; diagnosis: Diagnosis } | { ok: false; reason: string }>;
@@ -618,7 +618,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 return deps.agentOps.setModel(args[0], args[1]);
             case 'agents.renewTynnKey':
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'unknown agent' };
-                return deps.agentOps.renewTynnKey ? deps.agentOps.renewTynnKey(args[0]) : { ok: false, reason: 'this host makes no Tynn keys' };
+                return deps.agentOps.renewTynnKey ? deps.agentOps.renewTynnKey(args[0], args[1] === true) : { ok: false, reason: 'this host makes no Tynn keys' };
             case 'agents.models':
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'unknown agent' };
                 // Only an explicit `true` asks the provider again: a refresh starts its CLI.

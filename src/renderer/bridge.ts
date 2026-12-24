@@ -553,8 +553,8 @@ export interface GenieBridge {
         setMcpServer(agentId: string, name: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** One skill on or off for this agent (Tynn #1114): kept on its record, applied at its next session start. */
         setSkill(agentId: string, name: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
-        /** A new Tynn key for an agent whose key on the host no longer works (Tynn #1289). Optional: an older host has none. */
-        renewTynnKey?(agentId: string): Promise<import('../core/tynn-key-state.js').RenewTynnKeyAnswer>;
+        /** A new Tynn key for an agent whose key on the host no longer works (Tynn #1289); `revokeUnused`: the button that says it revokes the unused one first. Optional: an older host has none. */
+        renewTynnKey?(agentId: string, revokeUnused: boolean): Promise<import('../core/tynn-key-state.js').RenewTynnKeyAnswer>;
         /** What the agent hears from IssueWatch (Tynn #806). */
         setIssueWatch(agentId: string, setting: IssueWatchSetting): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** What a Claude agent may do: all tools, ask before shell commands, or edits only. Refused for a Codex agent. */

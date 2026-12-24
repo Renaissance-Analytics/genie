@@ -118,8 +118,8 @@ export interface AgentOpsPorts {
     signedIn(provider: string): boolean;
     /** A setting read at start changed: when it takes effect (`SettingApplier.requested`). Absent = the next start, said so. */
     applyOnStart?(id: AgentRecord['id']): ApplyWhen;
-    /** A new Tynn key for this agent, for this machine's person (Tynn #1289): the click on its page, and nothing else. */
-    renewTynnKey?(record: AgentRecord): Promise<RenewTynnKeyAnswer>;
+    /** A new Tynn key for this agent, for this machine's person (Tynn #1289): the click on its page, and nothing else. `revokeUnused`: the button that says it. */
+    renewTynnKey?(record: AgentRecord, revokeUnused: boolean): Promise<RenewTynnKeyAnswer>;
     /** The host's lifecycle log: a changed setting is one line (Tynn #1053). Absent = nothing is logged; it is never why a write fails. */
     log?(line: string): void;
 }
@@ -593,11 +593,11 @@ export async function setIssueWatch(ports: AgentOpsPorts, agentId: string, raw: 
 }
 
 /** "Make a new key" on the agent's page (Tynn #1289). */
-export async function renewTynnKey(ports: AgentOpsPorts, agentId: string): Promise<RenewTynnKeyAnswer> {
+export async function renewTynnKey(ports: AgentOpsPorts, agentId: string, revokeUnused = false): Promise<RenewTynnKeyAnswer> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
     if (!ports.renewTynnKey) return { ok: false, reason: 'This Genie makes no Tynn keys for its agents.' };
-    const answer = await ports.renewTynnKey(record);
+    const answer = await ports.renewTynnKey(record, revokeUnused);
     // The asker may be on another machine: only this crosses, never the key.
     return answer.ok ? { ok: true, made: answer.made } : { ok: false, reason: answer.reason };
 }
