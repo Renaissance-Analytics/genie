@@ -369,6 +369,10 @@ describe('a write that waits', () => {
         expect(g.mails).toEqual([]);
         await g.press('write');
         expect(g.mails).toEqual([{ to: 'agent-a', text: expect.stringMatching(/saved now/) }]);
+        // No promise is left of the first one: the next start would say that it was lost.
+        const next = run();
+        await next.mail.tellLost();
+        expect(next.mails).toEqual([]);
     });
 
     it('that has to wait again is not over: no mail until it is, then one', async () => {
