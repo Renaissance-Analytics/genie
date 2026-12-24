@@ -102,7 +102,7 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
  * base64). The member checks the host against it and nothing else (relay-e2e.ts); `null` = Tynn named none, and the
  * member then refuses, in words, before it dials.
  */
-export async function mintConnectGrant(request: SessionRequest, workstationId: string, popJwk: PopJwk): Promise<{ ok: true; token: string; relayEndpoint: string; hostPublicKey: string | null } | { ok: false; reason: string; refusedByTynn?: true }> {
+export async function mintConnectGrant(request: SessionRequest, workstationId: string, popJwk: PopJwk): Promise<{ ok: true; token: string; relayEndpoint: string; hostPublicKey: string | null } | { ok: false; reason: string; refusedByTynn?: true; /** Tynn knows this person, and their access there reaches nothing any more. */ accessEnded?: true }> {
     let res: Awaited<ReturnType<SessionRequest>>;
     try {
         res = await request(`/api/v1/workstations/${encodeURIComponent(workstationId)}/connect-grant`, { method: 'POST', body: { pop_jwk: popJwk } });
@@ -113,7 +113,11 @@ export async function mintConnectGrant(request: SessionRequest, workstationId: s
     if (tooOld) return { ok: false, reason: tooOld };
     // Since tynn.ai#303 an unauthenticated OR unentitled request is one 404: Tynn no longer says which.
     if (signedOut(res.status)) return { ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true };
-    if (!res.ok) return { ok: false, reason: await tynnSays(res, 'Tynn refused a connection') };
+    if (!res.ok) {
+        const said = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        const ended = res.status === 403 && said?.error === 'workspace_out_of_scope';
+        return { ok: false, reason: await tynnSays({ status: res.status, json: async () => said }, 'Tynn refused a connection'), ...(ended ? { accessEnded: true as const } : {}) };
+    }
     const body = (await res.json().catch(() => null)) as { token?: unknown; relay_endpoint?: unknown; host_public_key?: unknown } | null;
     if (typeof body?.token !== 'string' || typeof body.relay_endpoint !== 'string' || body.relay_endpoint === '') return { ok: false, reason: 'Tynn answered without a grant and a relay' };
     return { ok: true, token: body.token, relayEndpoint: body.relay_endpoint, hostPublicKey: typeof body.host_public_key === 'string' && body.host_public_key !== '' ? body.host_public_key : null };

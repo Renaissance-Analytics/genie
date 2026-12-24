@@ -39,7 +39,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const src = (path: string) => readFileSync(resolve(root, path), 'utf8');
 const code = (text: string) => text.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join('\n');
 const LOCAL: CallContext = { connectionId: 'conn_7', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'this Genie window' };
-const METHODS = ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser', 'deviceLink.browserSites', 'deviceLink.agentMail'];
+const METHODS = ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.leave', 'deviceLink.openBrowser', 'deviceLink.browserSites', 'deviceLink.agentMail'];
 
 describe('the protocol carries a window’s transport to another machine', () => {
     it('the six methods are `local` (this machine’s own windows) and genie-host answers them; deck.watch is a control; one event channel each', () => {
@@ -108,6 +108,7 @@ function fakeLink() {
             },
             send: (owner: string, channel: string, text: string) => { calls.push(['send', owner, channel, text]); },
             close: (owner: string, channel: string) => { calls.push(['close', owner, channel]); },
+            leave: () => {},
             dropOwner: (owner: string) => { calls.push(['dropOwner', owner]); },
             browserSites: () => {},
             agentMail: async () => null,
@@ -127,7 +128,7 @@ function protocol() {
         link: f.link,
         openBrowser: async (args) => { browser.push(args); return { browserUp: true }; },
         remoteVia: (key, port, ca) => { vias.push([key, port, ca]); },
-        remoteRefused: () => {},
+        remoteLeft: () => {}, remoteRefused: () => {},
     });
     return { ...f, p, browser, vias };
 }

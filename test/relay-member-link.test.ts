@@ -306,7 +306,7 @@ describe('the relay member, in genie-host', () => {
 describe('genie.relay-member in the catalog', () => {
     it('is a host-service on both sides, linked by the protocol\'s device-link methods and event (Tynn #941, 2f-2)', () => {
         expect(genieCatalog().list('host-service').find((d) => d.id === 'genie.relay-member')).toMatchObject({
-            reach: { side: 'both', requiresWindow: false, remote: 'local', link: { calls: ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser', 'deviceLink.browserSites', 'deviceLink.agentMail'], events: ['local-device'] } },
+            reach: { side: 'both', requiresWindow: false, remote: 'local', link: { calls: ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.leave', 'deviceLink.openBrowser', 'deviceLink.browserSites', 'deviceLink.agentMail'], events: ['local-device'] } },
             payload: { start: 'deviceLink.openRelay', stop: 'deviceLink.close', health: 'deviceLink.relayHealth', settingsSection: 'workstation' },
         });
         expect(RELAY_MEMBER_ELEMENT.id).toBe('genie.relay-member');

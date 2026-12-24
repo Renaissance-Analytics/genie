@@ -43,6 +43,7 @@ function chain(answer: () => SiteOpen) {
         link: service,
         openBrowser: (args) => browserService.call('open', args, 'genie-host'),
         remoteVia: (...args) => { void browserService.call('remoteVia', args, 'genie-host'); },
+        remoteLeft: () => {},
         remoteRefused: (...args) => { void browserService.call('remoteRefused', args, 'genie-host'); },
     });
     return {
@@ -109,7 +110,7 @@ function browser(hosts: string[] = ['tracker.gen', 'docs.gen'], other?: string) 
     let n = 0;
     const b = new GenieBrowser({
         enabledHosts: () => hosts, newTabId: () => `t${++n}`, push: (s) => { snapshots.push(s); },
-        createView: (_id, events) => { const v = { events, loads: [] as string[] }; views.push(v); return { load: (u: string) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible() {}, destroy() {} } as TabViewPort; },
+        createView: (_id, events) => { const v = { events, loads: [] as string[] }; views.push(v); return { load: (u: string) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible() {}, typedText: async () => false, destroy() {} } as TabViewPort; },
     });
     if (other !== undefined) { b.seeMachine({ key: OTHER, name: other, hosts: [], notice: null }); b.choose(OTHER); }
     const fail = (i: number, url = 'https://tracker.gen/') => views[i]!.events.failed(...TUNNEL, url, true);

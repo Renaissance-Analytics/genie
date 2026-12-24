@@ -103,7 +103,7 @@ const bridge: PreloadBridge = {
         },
     },
     // The Genie browser window (beta.35 item 36): the rail's Browser row opens it.
-    browserWindow: { open: (address, hosts) => ipcRenderer.invoke('genie:browser-window-open', address, hosts) as Promise<never> },
+    browserWindow: { open: (address, hosts, newWindow) => ipcRenderer.invoke('genie:browser-window-open', address, hosts, newWindow) as Promise<never> },
     // This machine's disk, one folder at a time, for every picker (Tynn #835).
     // The Tynn network (Tynn #837): genie-host holds the grant, the proof key and every socket to another machine; a window's
     // channel is its own protocol session's since 2f-2 (Tynn #941, renderer/device-channels.ts). Only a pasted link is here.
