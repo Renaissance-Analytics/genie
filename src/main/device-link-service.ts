@@ -44,7 +44,9 @@ export type DeviceLinkEvent =
     /** The browser's door to a channel's machine moved, or learned that host's CA (Tynn #552). `key`: that machine's (browser-machines.ts). */
     | { readonly type: 'via'; readonly channel: string; readonly key: string; readonly port: number; readonly ca: string | null }
     /** The machine of a channel did not open a site, and why (Tynn #1261). */
-    | { readonly type: 'siteRefused'; readonly channel: string; readonly key: string; readonly host: string; readonly reason: string };
+    | { readonly type: 'siteRefused'; readonly channel: string; readonly key: string; readonly host: string; readonly reason: string }
+    /** The person left that machine, or this device was `removed` there (Tynn #1078): no login of its sites lasts. */
+    | { readonly type: 'left'; readonly key: string; readonly removed: boolean };
 
 /** Tynn's answer to a connect grant (tynn-network.ts `mintConnectGrant`). */
 export type ConnectGrant = Awaited<ReturnType<typeof mintConnectGrant>>;
@@ -111,6 +113,19 @@ interface RelayChannel extends Browsed {
 
 /** A machine's key by its address: one address, one machine. The key does not spell it. */
 const directKey = (url: string): string => `direct:${createHash('sha256').update(new URL(url).href).digest('hex').slice(0, 16)}`;
+
+/** The machine an address leads to, as the browser knows it; null when it is none. */
+function machineKey(url: string): string | null {
+    if (relayWorkstationOf(url) !== null) return url;
+    return isDeviceUrl(url) && URL.canParse(url) ? directKey(url) : null;
+}
+
+/** A host's word that it does not know this device (any more): removed there, or gone unused too long. */
+function saysNotPaired(text: string): boolean {
+    if (!/"refused"/.test(text.slice(0, 40))) return false;
+    const frame = frameOf(text);
+    return frame?.kind === 'refused' && typeof frame.reason === 'string' && /not paired/i.test(frame.reason);
+}
 
 export const isDeviceUrl = (url: unknown): url is string => typeof url === 'string' && /^wss?:\/\/./i.test(url);
 
@@ -205,6 +220,8 @@ export class DeviceLinkService {
         // grant. The owner's desktop reached none of his machines and its logs held no trace of an attempt.
         if (!grant.ok) {
             this.#options.log(`relay open ${workstationId}: Tynn gave no way in: ${grant.reason}`);
+            // Only Tynn's own word that the access is gone. Its 404 says the same for a sign-in that ran out: a drop, no more.
+            if (grant.accessEnded) this.#left(owner, `relay:${workstationId}`, true);
             return { ok: false, stage: 'tynn', refusal: grant };
         }
         const name = await naming;
@@ -397,6 +414,16 @@ export class DeviceLinkService {
         if (channel && channel.owner === owner) this.#shut(channel, null);
     }
 
+    /** The person disconnected from that machine. With another window here still connected to it, it is not left. */
+    leave(owner: string, url: string): void {
+        const key = machineKey(url);
+        if (key !== null && this.#browsed(key).length === 0) this.#left(owner, key, false);
+    }
+
+    #left(owner: string, key: string, removed: boolean): void {
+        this.#options.send(owner, { type: 'left', key, removed });
+    }
+
     dropOwner(owner: string): void {
         for (const channel of [...this.#channels.values()]) if (channel.owner === owner) this.#shut(channel, null);
         for (const relay of [...this.#relays.values()]) if (relay.owner === owner) relay.transport.close();
@@ -420,6 +447,7 @@ export class DeviceLinkService {
             if (site) channel.streams.receive(site.reqId, site.frame);
             return;
         }
+        if (saysNotPaired(text)) this.#left(channel.owner, channel.key, true);
         if (channel.inbound) { channel.inbound.push(text); return; }
         if (channel.welcomed) { this.#deliver(channel, text); return; }
         const message = frameOf(text);
@@ -474,7 +502,13 @@ export class DeviceLinkService {
             case 'send': this.send(owner, String(args[0] ?? ''), String(args[1] ?? '')); return true;
             case 'close': this.close(owner, String(args[0] ?? '')); return true;
             case 'hosts': return this.#options.tokens.hosts();
-            case 'forget': return (await this.#options.tokens.forget(String(args[0] ?? ''))).ok;
+            case 'forget': {
+                const url = String(args[0] ?? '');
+                const { ok } = await this.#options.tokens.forget(url);
+                const key = machineKey(url);
+                if (key !== null) this.#left(owner, key, false);
+                return ok;
+            }
             case 'adopt': {
                 const url = args[0];
                 const token = args[1];

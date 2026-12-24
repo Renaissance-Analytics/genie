@@ -70,6 +70,18 @@ export function machineLabel(row: BrowserMachineRow): string {
     return row.connected ? `● ${row.name}` : `○ ${row.name} (not connected)`;
 }
 
+const PAGES_NAMED = 8;
+
+/** Asked once, after the person left a machine, when text they typed in its pages is not saved: close those pages? */
+export function closePagesQuestion(name: string, pages: readonly string[]): { readonly message: string; readonly detail: string; readonly buttons: readonly [string, string] } {
+    const one = pages.length === 1, more = pages.length - PAGES_NAMED;
+    return {
+        message: one ? `Close this page of ${name}?` : `Close these ${pages.length} pages of ${name}?`,
+        detail: `You are disconnected from ${name}. What you typed in ${one ? 'this page' : 'these pages'} is not saved:\n\n${pages.slice(0, PAGES_NAMED).join('\n')}${more > 0 ? `\nand ${more} more` : ''}`,
+        buttons: one ? ['Close it', 'Keep it open'] : ['Close them', 'Keep them open'],
+    };
+}
+
 /** Said while a machine that went is still chosen. */
 export function notConnectedWords(name: string): string {
     return `${name} is not connected. Connect to it again, or choose another computer.`;

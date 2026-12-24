@@ -15,6 +15,7 @@ import { DEVICE_FRAME_LIMIT_BYTES, type DeviceLinkEvent, type DeviceLinkOpened, 
  * - A frame crosses the window's door in pieces, both ways (core/device-frames.ts): joined here before the socket hears
  *   it, and cut here before the window does.
  * - `browserSites`: the sites of the machine the caller's channel reaches, for the browser's picker (Tynn #1078).
+ * - `leave`: the person disconnected from the machine at that address; a connection that only closed is not that.
  * - `agentMail`: which of this computer's agents may write to those of the machine the channel visits (Tynn #1268).
  * - The relay browser: THIS machine's Genie browser on the caller's own relay channel's workstation, opened by genie-host
  *   with that workstation's door; the door moving reaches the browser from here, never through a window.
@@ -25,6 +26,7 @@ export interface DeviceLinkProtocolPorts {
         openRelay(owner: string, workstationId: string): Promise<RelayOpened>;
         send(owner: string, channel: string, text: string): void;
         close(owner: string, channel: string): void;
+        leave(owner: string, url: string): void;
         dropOwner(owner: string): void;
         browserSites(owner: string, channel: string, hosts: unknown, notice: unknown): void;
         agentMail(owner: string, channel: string, change?: unknown): Promise<VisitMail | null>;
@@ -36,6 +38,8 @@ export interface DeviceLinkProtocolPorts {
     readonly remoteVia: (key: string, port: number, ca: string | null) => void;
     /** A relay workstation did not open a site, and why (Tynn #1261): the browser's to show, never a window's. */
     readonly remoteRefused: (key: string, host: string, reason: string) => void;
+    /** The person left that machine, or this device was `removed` there (Tynn #1078): the browser ends its logins. */
+    readonly remoteLeft: (key: string, removed: boolean) => void;
 }
 
 /** What a window is told of its channels: a frame's piece (`more` until its last), a close, a relay's step. */
@@ -98,6 +102,9 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                     ports.link.close(owner, channel);
                     return true;
                 }
+                case 'leave':
+                    ports.link.leave(owner, String(args[0] ?? ''));
+                    return true;
                 case 'browserSites': {
                     ports.link.browserSites(owner, String(args[0] ?? ''), args[1], (args[2] as { notice?: unknown } | null | undefined)?.notice);
                     return true;
@@ -110,12 +117,12 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                     if (!via.ok) return { ok: false, error: via.reason };
                     const address = typeof args[1] === 'string' ? args[1] : null;
                     const hosts = Array.isArray(args[2]) ? args[2].filter(isGenHost) : [];
-                    const view = (args[3] ?? {}) as { title?: unknown; anchor?: unknown; machine?: unknown; notice?: unknown };
+                    const view = (args[3] ?? {}) as { title?: unknown; newWindow?: unknown; anchor?: unknown; machine?: unknown; notice?: unknown };
                     const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() !== '' ? v.slice(0, max) : null);
                     const [machine, notice] = [text(view.machine, TITLE_MAX), text(view.notice, NOTICE_MAX)];
                     const title = typeof view.title === 'string' && view.title.trim() !== '' ? view.title.slice(0, TITLE_MAX) : 'another workstation';
                     try {
-                        await ports.openBrowser([address, 'user-gesture', { key: via.key, title, port: via.port, ca: via.ca, hosts, ...(machine !== null ? { machine } : {}), ...(notice !== null ? { notice } : {}) }, anchorOf(view.anchor)]);
+                        await ports.openBrowser([address, 'user-gesture', { key: via.key, title, port: via.port, ca: via.ca, hosts, ...(machine !== null ? { machine } : {}), ...(notice !== null ? { notice } : {}) }, anchorOf(view.anchor), ...(view.newWindow === true ? [true] : [])]);
                         return { ok: true };
                     } catch (error) {
                         return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -136,6 +143,10 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
             }
             if (event.type === 'siteRefused') {
                 ports.remoteRefused(event.key, event.host, event.reason);
+                return [];
+            }
+            if (event.type === 'left') {
+                ports.remoteLeft(event.key, event.removed);
                 return [];
             }
             if (event.type === 'closed') return [{ type: 'closed', channel: event.channel, reason: event.reason }];

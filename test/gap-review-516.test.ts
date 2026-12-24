@@ -151,7 +151,7 @@ describe('a place is there, or it is not in the report', () => {
         await g.host.runAsPerson('shop', FLOW, 'person');
         for (let i = 0; i < STEPS.length; i++) { await until(`step ${i + 1}`, () => g.prompts.length > i); g.reply('wren', JSON.stringify({ controls: [{ id: 'CTRL-TENANT-01', gaps: [NO_TENANT] }] })); }
         await until('it looks', () => looks.length === 1);
-        expect(await g.host.stop('shop', FLOW)).toMatchObject({ ok: true });
+        expect(await g.host.stop('shop', (await last(g)).running!.id)).toMatchObject({ ok: true });
         looks[0]!();
         await until('its end', async () => (await last(g)).running === null);
         expect([(await last(g)).last!.end, existsSync(join(dir, 'shop', '.ai'))]).toEqual([{ kind: 'stopped' }, false]);
@@ -249,7 +249,7 @@ describe('what the review is asked', () => {
         await until('the first step', () => g.prompts.length === 1);
         expect((await last(g)).running).toMatchObject({ done: 0, total: 6 });
         expect(await g.host.runAsPerson('shop', FLOW, 'person')).toMatchObject({ ok: false, reason: expect.stringMatching(/running in this workspace already/) });
-        await g.host.stop('shop', FLOW);
+        await g.host.stop('shop', (await last(g)).running!.id);
         await until('its end', async () => (await last(g)).running === null);
         expect([(await last(g)).last!.end, existsSync(join(dir, 'shop', '.ai'))]).toEqual([{ kind: 'stopped' }, false]);
     });
