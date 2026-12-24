@@ -75,13 +75,12 @@ for (const collapsed of [false, true]) {
             expect(html).toMatch(/<nav\b[^>]*data-react-fancy-sidebar-nav=""[^>]*aria-label="Genie"|<nav\b[^>]*aria-label="Genie"[^>]*data-react-fancy-sidebar-nav=""/);
         });
 
-        it('Councils and Compliance are told apart by their icon: the collapsed rail shows nothing else', () => {
+        it('its named rows are told apart by their icon: the collapsed rail shows nothing else', () => {
             registerAppIcons();
-            const both = renderToStaticMarkup(<Sidebar route="genie://dashboard" deckCount={0} workspaces={[]} available={['dashboard', 'councils', 'compliance']} onNavigate={() => {}} railStorage={memory(collapsed)} />);
-            const [councils, compliance] = ['data-nav="genie://councils"', 'data-nav="genie://compliance"'].map((attr) => drawn(both, attr));
-            expect(councils).toContain('<svg');
-            expect(compliance).toContain('<svg');
-            expect(councils).not.toBe(compliance);
+            const all = renderToStaticMarkup(<Sidebar route="genie://dashboard" deckCount={0} workspaces={[]} available={['dashboard', 'councils', 'hosting', 'settings']} onNavigate={() => {}} railStorage={memory(collapsed)} />);
+            const icons = ['councils', 'hosting', 'settings'].map((page) => drawn(all, `data-nav="genie://${page}"`));
+            for (const icon of icons) expect(icon).toContain('<svg');
+            expect(new Set(icons).size).toBe(3);
         });
 
         it('every destination is a Sidebar item, not a Button (COUNTED)', () => {
