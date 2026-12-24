@@ -2144,7 +2144,7 @@ export class SessionHost {
             const look: NonNullable<Running['moveLook']> = {
                 timer: setTimeout(() => {
                     if (entry.moveLook === look) delete entry.moveLook;
-                    this.#considerMove(agentId).then(resolve, reject);
+                    this.#considerMove(agentId, false, false, entry).then(resolve, reject);
                 }, entry.session.inTurn ? MOVE_SETTLE_MS : 0),
                 dropped: resolve,
             };
@@ -2167,12 +2167,17 @@ export class SessionHost {
         while (this.#moves.size > 0) await Promise.allSettled([...this.#moves]);
     }
 
-    /** Moves the agent if this is the moment, in its turn: `force`, the person's own Restart, does not wait for the moment. */
-    async #considerMove(agentId: AgentId, force = false, fresh = false): Promise<void> {
+    /**
+     * Moves the agent if this is the moment, in its turn: `force`, the person's own Restart, does not wait for the moment. `asked`: the run
+     * this look was asked for. That run may be over by now, its move tried and gone back; the run that came back was told that it stays, and
+     * is not moved for the earlier one's sake (Tynn #1248: it was, a second time, before it had been told to carry on).
+     */
+    async #considerMove(agentId: AgentId, force = false, fresh = false, asked = this.#running.get(agentId)): Promise<void> {
         for (;;) {
             const entry = this.#running.get(agentId);
             // Genie is ending: nothing moves any more, and what waits is kept for the next start.
             if (!entry || this.#moving.has(agentId) || this.#shutdownPending) return;
+            if (!force && entry !== asked && this.#elsewhere(entry) === null) return;
             if (!force && this.#movesTo(entry) !== null) {
                 const when = this.#moveWhen(entry);
                 if (when !== 'now') {
