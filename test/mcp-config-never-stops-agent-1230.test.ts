@@ -42,10 +42,10 @@ const linkFolder = async (file: string, text: string): Promise<string> => {
 };
 
 function keys({ signedIn = true }: { readonly signedIn?: boolean } = {}) {
-    const state = { minted: 0, requests: 0 };
+    const state = { minted: 0, requests: 0 }, tynn = { signedIn };
     const rows: Array<{ id: string; name: string; external_id: string; status: string; tokens: Array<{ public_id: string; active: boolean }> }> = [];
     const held = new Map<string, string>();
-    const account = { status: () => ({ signedIn }), userId: () => 'user-7', savedUserId: () => null,
+    const account = { status: () => ({ signedIn: tynn.signedIn }), userId: () => 'user-7', savedUserId: () => null,
         request: async (path: string, init: { method: string; body?: any }) => {
             state.requests += 1;
             const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
@@ -63,7 +63,7 @@ function keys({ signedIn = true }: { readonly signedIn?: boolean } = {}) {
         keychain: { probe: async () => ({ ok: true as const }),
             get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; },
             set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; } } });
-    return { state, start: (agent: AgentRecord) => read(agent, ws) };
+    return { state, tynn, keys: read, start: (agent: AgentRecord) => read(agent, ws) };
 }
 const agentOf = (provider: 'claude' | 'codex') => agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider, name: `agent-${provider}` });
 const bearer = (servers: readonly McpServer[]) => servers.map((s) => ('headers' in s ? s.headers.find((h) => h.name === 'Authorization')?.value : undefined));
@@ -126,6 +126,38 @@ describe('Claude Code starts with its own Tynn key', () => {
         const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CODEX, text);
         const got = await t.start(agentOf('claude'));
         expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(got.note).toBeNull();
+    });
+});
+
+describe('Take Over asks for the agent’s own key, and changes nothing its session goes by', () => {
+    const linked = () => put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } }));
+
+    it('it is the key its session has, whatever tynn entry the workspace holds', async () => {
+        const t = keys(); await linked(); await put(CLAUDE, json(managed));
+        const agent = agentOf('claude'), session = await t.start(agent);
+        expect(await t.keys.takeOver(agent)).toEqual(session.servers[0]);
+        expect(t.state.minted).toBe(1);
+        expect(await read(CLAUDE)).toBe(json(managed));
+    });
+
+    it('none to be had: none is given, and no sign-in restarts an agent for a Take Over alone', async () => {
+        const t = keys({ signedIn: false }); await linked();
+        const agent = agentOf('claude');
+        expect(await t.keys.takeOver(agent)).toBeNull();
+        t.tynn.signedIn = true;
+        expect(await t.keys.recovery()).toEqual([]);
+    });
+
+    it('CONTROL: a session that started without one is named at the sign-in, a Take Over in between or not', async () => {
+        const t = keys({ signedIn: false }); await linked();
+        const agent = agentOf('claude'); await t.start(agent);
+        t.tynn.signedIn = true;
+        expect(await t.keys.takeOver(agent)).not.toBeNull();
+        expect(await t.keys.recovery()).toEqual([agent.id]);
+    });
+
+    it('a workspace not linked to Tynn has none', async () => {
+        expect(await keys().keys.takeOver(agentOf('claude'))).toBeNull();
     });
 });
 

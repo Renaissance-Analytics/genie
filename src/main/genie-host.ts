@@ -67,7 +67,7 @@ import { HangWatchdog } from './hang-watchdog.js';
 import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
-import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
+import { claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
 import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive } from './claude-accounts-live.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
@@ -93,7 +93,6 @@ import { DesignAuthBook } from '../core/design-auth.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import { TrustVerdicts } from './trust-verdict.js';
 import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
-import { claudeLaunchSettingsFile } from './claude-launch-settings.js';
 import { writeGenieInstructions } from './genie-instructions.js';
 import { SpawnLedger } from './spawn-ledger.js';
 import { startSpawnRelay, type SpawnRelay } from './spawn-relay.js';
@@ -126,6 +125,7 @@ import { restoreClone, watchNewWorkspaces, type CloneRestorePorts } from './work
 import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scratchArea } from './scratch-area.js';
+import { takeOverLaunch } from './take-over-launch.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
@@ -937,7 +937,6 @@ async function main(): Promise<void> {
             trustForLaunch(account, cwd);
             return null;
         },
-        claudeSettings: () => claudeLaunchSettingsFile(join(runtime, 'claude-launch'), (line) => lifecycleLog(line)),
         chatReady: (record) => { const account = accounts.activeFor(record.provider); agentChats.ready(record, account, chatFolderFree(account) && account.configDir !== undefined && host.runningIn(account.configDir) === 0); },
         terminals: terminalHost,
         openWindow: () => {},
@@ -964,7 +963,7 @@ async function main(): Promise<void> {
     });
     const ownTakeOver: Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> = {
         takeOver: async (args, context) => {
-            const started = takeOverService.start(args[0]);
+            const started = await takeOverService.start(args[0]);
             if (started.ok) {
                 openCallersTerminalWindow(terminalWindowPorts, context, takeOverRouteOf(started.terminalId), {
                     startedHere: started.started === true,
@@ -978,7 +977,14 @@ async function main(): Promise<void> {
         host: takeOverHost,
         find: (id) => hostRegistry.find(id),
         workspacePath: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? null,
-        tuiFor: (record) => providerBinary(record.provider) ?? record.provider,
+        launchFor: (record) => takeOverLaunch(record, {
+            configured: providerBinary,
+            lookup: realProgramPorts(process.env),
+            tynn: async () => null,
+            places: [join(runtime, 'claude-launch')],
+            restrict: (folder) => restrictPrivateDirectories([folder]),
+            log: (line) => lifecycleLog(line),
+        }),
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).

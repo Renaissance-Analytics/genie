@@ -9,8 +9,7 @@ import { routerText } from '../src/main/agent-routers.js';
 import { CLAUDE_LAUNCH_SETTINGS, claudeLaunchSettingsFile } from '../src/main/claude-launch-settings.js';
 import { configSyncTargets, writeAgentProtocol } from '../src/main/config-sync-targets.js';
 import { writeGenieInstructions } from '../src/main/genie-instructions.js';
-import { TakeOverHost } from '../src/main/take-over-host.js';
-import type { TerminalOptions } from '../src/main/terminal-host.js';
+import { takeOverLaunch } from '../src/main/take-over-launch.js';
 
 /**
  * NO CO-AUTHOR AND NO "GENERATED WITH" LINE (Tynn #1253; the owner: "That should be part of the genie protocol"). Said to every
@@ -104,30 +103,23 @@ describe('the settings Genie gives Claude Code at launch', () => {
 });
 
 describe('Take Over starts Claude Code with them', () => {
-    function takeOver(provider: 'claude' | 'codex', settings: string | null, tui: string = provider) {
-        const opened: TerminalOptions[] = [];
-        const host = new TakeOverHost({
-            terminals: { open: (o: TerminalOptions) => { opened.push(o); return { id: 'term_1', pid: 1, shell: '', scrollback: '' }; }, close: () => true, onData: () => () => {}, onExit: () => () => {} },
-            openWindow: () => {},
-            claudeSettings: () => settings,
+    async function takeOver(provider: 'claude' | 'codex', folder: string) {
+        const got = await takeOverLaunch(agentRecord({ id: mintAgentId(), workspaceId: 'fixture', provider, name: 'fixture' }), {
+            configured: () => undefined, lookup: { platform: 'linux', env: {}, isFile: () => false, readText: () => '' }, tynn: async () => null, places: [join(dir, folder)], restrict: async () => {},
         });
-        expect(host.start(agentRecord({ id: mintAgentId(), workspaceId: 'fixture', provider, name: 'fixture' }), '/work', tui)).toMatchObject({ ok: true });
-        return parseCommandLine(opened[0]!.command!);
+        if (!got.ok) throw new Error(got.reason);
+        return parseCommandLine(got.command);
     }
 
-    it('on its command line, as one argument each, a folder with a space included', () => {
-        expect(takeOver('claude', '/home/a person/.genie/claude-launch/settings.json')).toEqual({ command: 'claude', args: ['--settings', '/home/a person/.genie/claude-launch/settings.json'] });
+    it.each(['a person', 'a&b', '100% done'])('on its command line, as one argument, in a folder named %s', async (folder) => {
+        const { command, args } = await takeOver('claude', folder);
+        expect([command, args[0]]).toEqual(['claude', '--settings']);
+        expect(args[1]).toContain(folder);
+        expect(JSON.parse(readFileSync(args[1]!, 'utf8'))).toMatchObject(CLAUDE_LAUNCH_SETTINGS);
     });
 
-    it('Codex, which has no such setting, is started as it was', () => {
-        expect(takeOver('codex', '/home/person/settings.json')).toEqual({ command: 'codex', args: [] });
-    });
-
-    it.each([['no file', null], ['a path a batch file would read a command from', 'C:\\Users\\a&b\\settings.json'], ['a path with a quote', '/home/a"b/settings.json']])('%s: it opens all the same, without them', (_name, settings) => {
-        expect(takeOver('claude', settings)).toEqual({ command: 'claude', args: [] });
-    });
-
-    it('wired: genie-host gives it the file in its own folder', () => {
-        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/claudeSettings: \(\) => claudeLaunchSettingsFile\(join\(runtime, 'claude-launch'\)/);
+    it('Codex, which has no such setting, is started as it was', async () => {
+        expect(await takeOver('codex', 'genie')).toEqual({ command: 'codex', args: [] });
+        expect(readdirSync(dir)).toEqual([]);
     });
 });

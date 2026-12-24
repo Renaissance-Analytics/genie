@@ -3,6 +3,7 @@ import type { AgentRecord } from '../core/identity.js';
 import type { TakeOverProbe } from '../core/observed.js';
 import type { Caller } from './mcp-tools.js';
 import type { TakeOverHost } from './take-over-host.js';
+import type { TakeOverLaunch } from './take-over-launch.js';
 
 /**
  * TAKE OVER, OWNED BY GENIE-HOST (Tynn #553, host split P5d.5c). Who has a TUI open is decided in one place, so a client's click
@@ -24,8 +25,8 @@ export interface TakeOverServicePorts {
     readonly host: TakeOverHost;
     find(id: string): AgentRecord | null;
     workspacePath(record: AgentRecord): string | null;
-    /** The provider's own CLI, resolved the way a session resolves it. */
-    tuiFor(record: AgentRecord): string;
+    /** The provider's own CLI, resolved the way a session resolves it, with what Genie starts it with (take-over-launch.ts). */
+    launchFor(record: AgentRecord): Promise<TakeOverLaunch>;
     /**
      * THE WORKSPACE'S VERDICT AS IT IS NOW (Tynn #364), the one its agents read (genie-host's `hostUntrustedNow`): read at each
      * click, never kept. `true` = not trusted, or not read yet.
@@ -48,7 +49,7 @@ export class TakeOverService {
         ports.host.onChange(() => this.#push.request('view'));
     }
 
-    start(agentId: unknown): TakeOverStart {
+    async start(agentId: unknown): Promise<TakeOverStart> {
         if (typeof agentId !== 'string') return { ok: false, reason: 'No agent named.' };
         const record = this.#ports.find(agentId);
         if (!record) return { ok: false, reason: `No agent is registered as ${agentId}.` };
@@ -62,7 +63,9 @@ export class TakeOverService {
         }
         const held = this.#ports.host.probe(record.id) === null ? this.#ports.heldNow?.(record) ?? null : null;
         if (held !== null) return { ok: false, reason: held };
-        return this.#ports.host.start(record, path, this.#ports.tuiFor(record), { window: false });
+        const launch = await this.#ports.launchFor(record);
+        if (!launch.ok) return launch;
+        return this.#ports.host.start(record, path, launch.command, { window: false });
     }
 
     ended(terminalId: string): void {

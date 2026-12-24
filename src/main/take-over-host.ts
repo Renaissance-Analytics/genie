@@ -3,7 +3,6 @@ import type { AgentId, AgentRecord } from '../core/identity.js';
 import { type Burst, type TakeOverProbe } from '../core/observed.js';
 import { randomUUID } from 'node:crypto';
 import { takeOverEnv } from '../core/take-over-env.js';
-import { withClaudeLaunchSettings } from './claude-launch-settings.js';
 import type { TerminalsApi } from './terminals-host.js';
 
 /**
@@ -38,8 +37,6 @@ export interface TakeOverOptions {
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
     /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents; words when it cannot be: nothing opens. */
     prepareAccount?: (record: AgentRecord, cwd: string) => string | null | void;
-    /** The settings file Genie starts Claude Code with (Tynn #1253), or `null`: none. */
-    claudeSettings?: () => string | null;
     /** The agent's chat is where the TUI looks for it (Tynn #1244), on every account. Never throws. */
     chatReady?: (record: AgentRecord) => void;
     terminals: Pick<TerminalsApi, 'open' | 'close' | 'onData' | 'onExit'>;
@@ -75,7 +72,6 @@ export class TakeOverHost {
     readonly #terminals: TakeOverOptions['terminals'];
     readonly #accountFor: TakeOverOptions['accountFor'];
     readonly #prepareAccount: TakeOverOptions['prepareAccount'];
-    readonly #claudeSettings: () => string | null;
     readonly #chatReady: TakeOverOptions['chatReady'];
     readonly #listeners = new Set<() => void>();
     readonly #openWindow: (route: string) => void;
@@ -89,7 +85,6 @@ export class TakeOverHost {
         this.#terminals = options.terminals;
         this.#accountFor = options.accountFor;
         this.#prepareAccount = options.prepareAccount;
-        this.#claudeSettings = options.claudeSettings ?? (() => null);
         this.#chatReady = options.chatReady;
         this.#openWindow = options.openWindow;
         this.#clock = options.clock ?? (() => Date.now());
@@ -126,6 +121,8 @@ export class TakeOverHost {
      * `window: false` (Tynn #529 part A): the click came from ANOTHER machine, whose own Take Over window attaches to this
      * terminal over the link — no window here. `started` then says whether this click started the TUI (the remote window
      * may end it) or found one already open (not its to end).
+     *
+     * `tui` is the whole command line (take-over-launch.ts).
      */
     start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean } = {}): { ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string } {
         const window = options.window !== false;
@@ -155,8 +152,7 @@ export class TakeOverHost {
             ...(configDir === undefined ? {} : { [record.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: configDir }),
         };
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
-        const command = record.provider === 'claude' ? withClaudeLaunchSettings(tui, this.#claudeSettings()) : tui;
-        const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command, personal: true, limited: false, ...(env === undefined ? {} : { env }) });
+        const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) });
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
         this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [] });
         this.#changed();
