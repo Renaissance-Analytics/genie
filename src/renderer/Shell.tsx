@@ -1322,7 +1322,7 @@ function ShellBody({
                                 onStopToolCall={readOnly ? undefined : onStopToolCall}
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
-                                onFixStart={onFixStart}
+                                onFixStart={onFixStart} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onDesignLogin={scoped ? undefined : onDesignLogin}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
@@ -1565,7 +1565,7 @@ function ShellBody({
                         loadAttachment={loadAttachment}
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
-                        onFixStart={onFixStart}
+                        onFixStart={onFixStart} startInstead={startInstead(chatSession?.failure?.start)}
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}

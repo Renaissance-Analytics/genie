@@ -2940,6 +2940,12 @@ export class SessionHost {
         return true;
     }
 
+    /** One line of Genie's in its chat, nothing being wrong (Tynn #1226). It is kept with the conversation, ended run or not. */
+    chatNotice(agentId: AgentId, words: string): void {
+        this.#running.get(agentId)?.session.notice(words, { level: 'info', chat: true });
+        this.#emit(agentId);
+    }
+
     /**
      * STOP THIS CALL (Tynn #855): end exactly the processes one running call started; the turn goes on and the agent is told
      * (`AgentSession.endToolCall`). `cause`: the person's Stop this call, or the no-output timeout.

@@ -10,7 +10,7 @@ import type { StreamEvent } from '../core/stream-event.js';
 import { withMcpServer } from '../core/agent-mcp.js';
 import { appWakeCapOf, parseAppWakeCap, type AppWakeCap } from '../core/app-inbox.js';
 import type { AgentPermissions, AgentRecord } from '../core/identity.js';
-import type { ClaudeConfigRepair } from '../core/claude-config-repair.js';
+import { repairedNotice, type ClaudeConfigRepair } from '../core/claude-config-repair.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { StartWhy } from '../core/start-why.js';
 import { parseIssueWatchSetting, type IssueWatchSetting } from '../core/issue-watch.js';
@@ -210,7 +210,11 @@ export async function repairClaudeConfigFor(ports: Pick<AgentOpsPorts, 'log' | '
     if (record.provider !== 'claude') return { ok: false, reason: `${record.name} does not run on Claude Code.` };
     if (!ports.repairClaudeConfig) return { ok: false, reason: 'This Genie cannot repair it.' };
     const answer = await ports.repairClaudeConfig(agreed);
-    if (answer.ok && answer.done && answer.put !== null) ports.log?.(`claude config repaired agent=${record.id} put=${answer.put}`);
+    if (answer.ok && answer.done && answer.put !== null) {
+        ports.log?.(`claude config repaired agent=${record.id} put=${answer.put}`);
+        // The card goes as the agent starts: what was done to the person's file stays readable in its chat.
+        ports.chatNotice?.(record.id, repairedNotice(answer.put));
+    }
     return answer;
 }
 

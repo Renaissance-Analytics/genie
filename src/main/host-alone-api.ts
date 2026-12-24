@@ -134,6 +134,7 @@ export interface HostAlonePorts {
     readonly startRefusal: AgentOpsWiring['startRefusal'];
     /** Claude Code's damaged .claude.json (Tynn #1226), of the account in use. Absent = refused in words. */
     readonly repairClaudeConfig?: AgentOpsWiring['repairClaudeConfig'];
+    readonly chatNotice?: AgentOpsWiring['chatNotice'];
     /** Each provider's model list, asked of its CLI once and kept. */
     readonly models: AgentOpsWiring['models'];
     readonly providerInstalled: AgentOpsWiring['providerInstalled'];
@@ -276,6 +277,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...(ports.providerAgain ? { providerAgain: ports.providerAgain } : {}),
         signedIn: ports.signedIn ?? (() => true),
         applyOnStart: (id) => settingApplier.requested(id),
+        ...(ports.chatNotice ? { chatNotice: ports.chatNotice } : {}),
         ...(ports.repairClaudeConfig ? { repairClaudeConfig: ports.repairClaudeConfig } : {}),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),
     });

@@ -36,6 +36,7 @@ export interface AgentOpsWiring {
     readonly signedIn: AgentOpsPorts['signedIn'];
     readonly applyOnStart?: AgentOpsPorts['applyOnStart'];
     readonly repairClaudeConfig?: AgentOpsPorts['repairClaudeConfig'];
+    readonly chatNotice?: AgentOpsPorts['chatNotice'];
     /** The host's lifecycle log: a changed setting is one line of it (Tynn #1053). Absent = nothing is logged. */
     readonly log?: AgentOpsPorts['log'];
 }
@@ -92,6 +93,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         ...(wiring.providerAgain ? { providerAgain: wiring.providerAgain } : {}),
         signedIn: wiring.signedIn,
         ...(wiring.applyOnStart ? { applyOnStart: wiring.applyOnStart } : {}),
+        ...(wiring.chatNotice ? { chatNotice: wiring.chatNotice } : {}),
         ...(wiring.repairClaudeConfig ? { repairClaudeConfig: wiring.repairClaudeConfig } : {}),
         ...(wiring.log ? { log: wiring.log } : {}),
         startRefusal: wiring.startRefusal,

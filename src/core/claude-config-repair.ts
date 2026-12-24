@@ -28,3 +28,8 @@ export function repairAsk(plan: ClaudeConfigPlan, when: (ms: number) => string =
 /** What was done, once it is; `null` = nothing had to be. */
 export const repairedWords = (put: 'copy' | 'defaults' | null): string =>
     put === 'copy' ? 'The copy was put back.' : put === 'defaults' ? 'Claude Code has its default settings again.' : 'The file can be read again.';
+
+/** The same in the agent's chat, where it is read later and by itself. */
+export const repairedNotice = (put: 'copy' | 'defaults'): string =>
+    put === 'copy' ? 'Genie put back Claude Code’s own copy of its settings file, .claude.json. The damaged one is kept beside it.'
+        : 'Genie put Claude Code’s damaged settings file, .claude.json, aside under a new name beside it. Claude Code starts with default settings.';
