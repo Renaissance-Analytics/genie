@@ -17,6 +17,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { HOST_WORKSTATION, WORKSPACE, twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/full-control');
@@ -36,6 +37,8 @@ function picture(width = 320, height = 200) {
 
 /** A real click in the middle of it; false when something else is on top of it or it is not there. */
 async function click(page, selector) {
+    // What's new opens late, over the whole window: closed before every click, on whichever page this one is.
+    await closeWhatsNew((e) => page.evaluate(e), { log: say });
     const at = await page.evaluate((sel) => {
         const el = document.querySelector(sel);
         if (!el) return null;
@@ -141,6 +144,7 @@ async function joined(scope, asked) {
     const page = theirs = await g.dial();
     const prompt = await until(async () => (await onHost(g, () => document.querySelector('[data-action="allow-pair"]') ? document.body.innerText : null)), 60_000);
     if (asked) { await g.host.page.shot(join(OUT, asked)); check(String(prompt).includes('They would have full control of this computer'), '1-the-host-is-told-what-they-get'); }
+    await closeWhatsNew((e) => g.host.page.evaluate(e), { log: say });
     const allowed = await g.allow();
     // Of the window's own connection to the host: `genieTest` in that window is the viewer's own Genie, not the host.
     const link = allowed ? await until(() => page.evaluate((id) => {
