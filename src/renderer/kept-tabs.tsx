@@ -27,6 +27,19 @@ const shownNowhere = (): (() => void) => () => {};
 /** Whether the page asking is in sight; one that is not kept always is. */
 export const useShown = (): boolean => useContext(ShownContext);
 
+/** Whether it is in sight now, for what is told to the page later. `back` is called when it comes into sight again. */
+export function useInSight(back: () => void): { readonly current: boolean } {
+    const shown = useShown();
+    const now = useRef(shown), told = useRef(back);
+    told.current = back;
+    useEffect(() => {
+        const returned = shown && !now.current;
+        now.current = shown;
+        if (returned) told.current();
+    }, [shown]);
+    return now;
+}
+
 /** Where the kept page of `id` is while this is drawn. */
 export function KeptPlace({ id }: { readonly id: string }) {
     const put = useContext(PlaceContext);
