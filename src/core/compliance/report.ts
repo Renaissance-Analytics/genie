@@ -17,6 +17,7 @@ const MARK = /^<!-- genie compliance report, version (\d{1,6}) -->$/;
 const END = '<!-- end of the report -->';
 
 export const FINDING_STATES = {
+    gap: 'Gap seen in the repo',
     seen: 'Seen in the repo',
     not_seen: 'Not seen in the repo',
     not_assessed: 'Not assessed: needs a person',
@@ -32,7 +33,10 @@ export interface Finding {
 export interface ControlFindings {
     readonly id: ControlId;
     readonly state: FindingState;
+    /** What is there and leaves open what the control is about. */
+    readonly gaps: readonly Finding[];
     readonly seen: readonly Finding[];
+    /** What was looked for and not found. That is no word on whether somebody does it. */
     readonly missing: readonly Finding[];
     /** What no repo shows, to ask somebody. */
     readonly ask: readonly Finding[];
@@ -62,8 +66,8 @@ function quoted(words: string): string {
 }
 
 const FLOW = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const LISTS = [['seen', 'Seen:'], ['missing', 'Missing:'], ['ask', 'Ask a person:']] as const;
-const LIST_OF: Readonly<Record<FindingState, (typeof LISTS)[number][0]>> = { seen: 'seen', not_seen: 'missing', not_assessed: 'ask' };
+const LISTS = [['gaps', 'Gaps seen:'], ['seen', 'Seen:'], ['missing', 'Looked for, not found in the repo:'], ['ask', 'Ask a person:']] as const;
+const LIST_OF: Readonly<Record<FindingState, (typeof LISTS)[number][0]>> = { gap: 'gaps', seen: 'seen', not_seen: 'missing', not_assessed: 'ask' };
 const MAX = { controls: 500, items: 50, text: 500, where: 300, quote: 200 } as const;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -99,9 +103,9 @@ export function reportInputOf(given: unknown, content: ComplianceContent): { rea
         const id = isRecord(one) ? one.id : null;
         if (!isRecord(one) || typeof id !== 'string' || !known.has(id)) return refuse('A report names a control that Genie does not have.');
         if (controls.some((c) => c.id === id)) return refuse(`${id} is in the report twice.`);
-        if (typeof one.state !== 'string' || !Object.hasOwn(FINDING_STATES, one.state)) return refuse(`${id} is seen, not_seen or not_assessed.`);
+        if (typeof one.state !== 'string' || !Object.hasOwn(FINDING_STATES, one.state)) return refuse(`${id} is gap, seen, not_seen or not_assessed.`);
         const state = one.state as FindingState;
-        const lists: Record<'seen' | 'missing' | 'ask', Finding[]> = { seen: [], missing: [], ask: [] };
+        const lists: Record<(typeof LISTS)[number][0], Finding[]> = { gaps: [], seen: [], missing: [], ask: [] };
         for (const [key] of LISTS) {
             const items = one[key] ?? [];
             if (!Array.isArray(items) || items.length > MAX.items) return refuse(`${id}: ${key} is a list of at most ${MAX.items}.`);
@@ -157,9 +161,13 @@ export function readReport(name: string, text: string | null): EarlierReport {
     return { state: 'known', name, bodies };
 }
 
+/** The place a finding ends with. A file's name may be a word that judges ("src/secure.ts:3") and says nothing. */
+const PLACE = / \([^\s()]+:\d+\)$/;
+
 /** One control in a report read back, for whoever asks what a review found. */
 export interface ReadControl {
     readonly state: FindingState;
+    readonly gaps: readonly string[];
     readonly seen: readonly string[];
     readonly missing: readonly string[];
     readonly ask: readonly string[];
@@ -175,7 +183,7 @@ export function controlOf(body: string): ReadControl | null {
     const [first, ...lines] = body.split('\n');
     const state = (Object.keys(FINDING_STATES) as FindingState[]).find((s) => FINDING_STATES[s] === first);
     if (state === undefined) return null;
-    const lists: Record<(typeof LISTS)[number][0], string[]> = { seen: [], missing: [], ask: [] };
+    const lists: Record<(typeof LISTS)[number][0], string[]> = { gaps: [], seen: [], missing: [], ask: [] };
     let into: string[] | null = null, left_out = 0;
     for (const line of lines) {
         if (line.trim() === '') continue;
@@ -185,7 +193,7 @@ export function controlOf(body: string): ReadControl | null {
         const text = written === null ? '' : written.replace(/\\([^A-Za-z0-9\s])/g, '$1');
         // Genie escapes every mark: one that stands bare is somebody else's.
         const marked = written === null || /[\\`*_[\]<>#|~&!@$]/.test(written.replace(/\\[^A-Za-z0-9\s]/g, ''));
-        if (into === null || marked || oneLine(text) !== text || text.length > MAX.text + MAX.where + 3 || resultWord(text) !== null) left_out += 1;
+        if (into === null || marked || oneLine(text) !== text || text.length > MAX.text + MAX.where + 3 || resultWord(text.replace(PLACE, '')) !== null) left_out += 1;
         else into.push(text);
     }
     return { state, ...lists, left_out };
@@ -218,7 +226,7 @@ export function reportText(input: ReportInput, on: IsoDate, earlier: EarlierRepo
         `<!-- genie compliance report, version ${VERSION} -->`,
         `# Compliance report: ${input.flow}, ${on}`,
         '',
-        'What was found in this repo on that day. It does not say whether a law, a contract or a scheme is met; a person decides that.',
+        'What was found in this repo on that day. What was not found can be there under another name, or be done elsewhere. It does not say whether a law, a contract or a scheme is met; a person decides that.',
         '',
         '## Since the last report',
         '',
