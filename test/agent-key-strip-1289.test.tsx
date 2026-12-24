@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
+import { renewKeyDoor } from '../src/renderer/share-door.js';
 
 /** THE LINE ON THE AGENT'S PAGE (Tynn #1289): what is the matter with its Tynn key here, and one button that makes a new one. */
 const strip = async () => { const path: string = '../src/renderer/components/TynnKeyStrip.js'; return (await import(path) as any).TynnKeyStrip; };
@@ -54,6 +55,16 @@ describe('the line', () => {
         expect(text()).toContain('no longer works');
         expect(place.querySelectorAll('button')).toHaveLength(0);
     });
+});
+
+it('whose button it is: this machine’s own window and the owner of the one it drives; a guest there has none', async () => {
+    const asked: string[] = [];
+    const renew = async (id: string) => { asked.push(id); return { ok: true as const, made: true }; };
+    for (const state of [undefined, null, { connected: false }, { connected: true, isOwner: true }]) await renewKeyDoor(state, renew, 'atlas')!();
+    expect(asked).toEqual(['atlas', 'atlas', 'atlas', 'atlas']);
+    expect(renewKeyDoor({ connected: true, isOwner: false }, renew, 'atlas')).toBeUndefined();
+    expect(renewKeyDoor({ connected: true }, renew, 'atlas')).toBeUndefined();
+    expect(renewKeyDoor(undefined, undefined, 'atlas'), 'an older host makes none').toBeUndefined();
 });
 
 describe('the button', () => {
