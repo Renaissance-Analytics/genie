@@ -250,7 +250,7 @@ describe('the ArtBoard', () => {
             put(join(ws, 'mock.html'), '<p>2</p>');
             const same = spoil(list(), what, code);
             expect(reasonOf(await post('checkout'))).toMatch(says);
-            expect(reasonOf(await prepareQuestionVisuals(caller(), [{ header: 'Look', question: 'Which?', visuals: [{ kind: 'html', ref: 'mock.html' }], options: [] }], () => '2026-12-24T12:00:00.000Z').catch((e: Error) => ({ ok: false, reason: e.message })))).toMatch(says);
+            expect(reasonOf(await prepareQuestionVisuals(caller(), [{ header: 'Look', question: 'Which?', visuals: [{ kind: 'html', ref: 'mock.html' }], options: [] }], () => '2026-12-24T12:00:00.000Z'))).toMatch(says);
             await expect(recordQuestionOnBoard(ws, { questionId: 'q1', outcome: 'answered', questions: [{ header: 'Look', question: 'Which?', options: [{ label: 'A', visual: { postId: 'login', version: 1, title: 'Login', kind: 'html' } }] }] as never, selections: [['A']] }, '2026-12-24T12:00:00.000Z')).rejects.toThrow(says);
             for (const [id, verb] of [['login', 'approved'], ['login', 'pin'], ['login', 'delete'], [null, 'clear-everything']] as const) expect(reasonOf(await act(id, verb)), verb).toMatch(says);
             same();
@@ -406,7 +406,7 @@ describe.skipIf(root)('with a file that is really held, or really not permitted'
         const path = put(join(ws, '.artboard', 'index.json'), JSON.stringify({ posts: [{ id: 'login', title: 'Login', kind: 'html', file: 'login.html', createdAt: '2026-12-01T00:00:00.000Z' }] }));
         put(join(ws, 'mock.html'), '<p>2</p>');
         await held(path, async () => {
-            await expect(prepareQuestionVisuals({ agentId: 'agent_7', agentName: 'atlas', workspaceId: 'shop', workspacePath: ws }, [{ header: 'Look', question: 'Which?', visuals: [{ kind: 'html', ref: 'mock.html' }], options: [] }], () => '2026-12-24T12:00:00.000Z')).rejects.toThrow(/could not be read/);
+            expect(reasonOf(await prepareQuestionVisuals({ agentId: 'agent_7', agentName: 'atlas', workspaceId: 'shop', workspacePath: ws }, [{ header: 'Look', question: 'Which?', visuals: [{ kind: 'html', ref: 'mock.html' }], options: [] }], () => '2026-12-24T12:00:00.000Z'))).toMatch(/could not be read/);
             const files = new FilesHost({ workspace: () => ({ id: 'shop', path: ws }), agentsOf: () => [], eventsOf: () => [] });
             const saved = await files.write('shop', '.artboard/index.json', '{}', null);
             await files.close();
@@ -424,7 +424,61 @@ describe.skipIf(root)('with a file that is really held, or really not permitted'
  * these answers leads to a file of the person's being written. A new one fails here: a file that is written back is read with
  * persons-file.ts, which says why it cannot be read; a file that is only looked at, or Genie's own, is added with which of the two.
  */
-const SWALLOWS: Readonly<Record<string, readonly [times: number, why: 'only looked at' | 'Genie\'s own']>> = {};
+const LOOKED = 'only looked at', OWN = 'Genie\'s own', BOTH = 'some only looked at, some Genie\'s own', TOLD = 'whoever asked is told why, and nothing is written';
+const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOOKED | typeof OWN | typeof BOTH | typeof TOLD]>> = {
+    'agent-adoption-host.ts': [1, LOOKED],
+    'agent-engine.ts': [1, LOOKED],
+    'artboard-host.ts': [2, LOOKED],
+    'caddy-runtime.ts': [1, OWN],
+    'chat-draft-store.ts': [1, OWN],
+    'claude-account-dirs.ts': [1, LOOKED],
+    'claude-launch-settings.ts': [1, LOOKED],
+    'clipboard-ipc.ts': [1, LOOKED],
+    'council-requests.ts': [1, OWN],
+    'doctor-data.ts': [1, LOOKED],
+    'doctor-run.ts': [1, LOOKED],
+    'doctor.ts': [2, OWN],
+    'engine-launch.ts': [2, OWN],
+    'feature-native-toolchain.ts': [1, OWN],
+    'feature-personal.ts': [1, LOOKED],
+    'gapp-previews.ts': [1, LOOKED],
+    'gapps-host.ts': [1, LOOKED],
+    'gen-ca.ts': [1, BOTH],
+    'genie-host.ts': [8, BOTH],
+    'genie-instructions.ts': [1, OWN],
+    'genie-running-file.ts': [2, OWN],
+    'github-account.ts': [2, OWN],
+    'host-directory-window.ts': [1, OWN],
+    'host-runtime.ts': [1, OWN],
+    'hosting-compose.ts': [3, OWN],
+    'hosting-inputs.ts': [1, LOOKED],
+    'launcher-control.ts': [1, OWN],
+    'legacy-host-start.ts': [1, OWN],
+    'linux-keyring.ts': [1, OWN],
+    'machine-key.ts': [1, OWN],
+    'machine-path.ts': [3, TOLD],
+    'main.ts': [1, OWN],
+    'official-panels-host.ts': [2, LOOKED],
+    'php-versions.ts': [1, OWN],
+    'provider-health.ts': [1, LOOKED],
+    'proxy-memory.ts': [1, OWN],
+    'pty-ledger.ts': [1, OWN],
+    'review-session.ts': [1, LOOKED],
+    'safe-mode-host.ts': [1, OWN],
+    'session-host.ts': [1, LOOKED],
+    'toolchain-ops.ts': [1, OWN],
+    'trust-watch.ts': [1, LOOKED],
+    'tynn-account.ts': [2, OWN],
+    'v1-inbox.ts': [1, OWN],
+    'window-pages.ts': [1, OWN],
+    'workspace-clone-ports.ts': [1, LOOKED],
+    'workspace-color-host.ts': [2, TOLD],
+    'workspace-lifecycle-api.ts': [3, LOOKED],
+    'workspace-move-fixups.ts': [2, LOOKED],
+    'workspace-names.ts': [1, LOOKED],
+    'workspace-reads-api.ts': [1, LOOKED],
+    'workspace-relocate-host.ts': [1, LOOKED],
+};
 
 describe('a new place that takes a failed read for a missing file', () => {
     const READ = String.raw`(?:readFile(?:Sync|Text)?|readText)\(`;
