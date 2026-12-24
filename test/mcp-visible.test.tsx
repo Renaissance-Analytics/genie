@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import { parseRoute } from '../src/core/route.js';
@@ -36,6 +36,19 @@ describe('the session records the servers it was started with', () => {
     });
 });
 
+describe('an agent that is still starting', () => {
+    it('is said to be starting while its servers are prepared, and has them once it is up', async () => {
+        const genie = { type: 'http' as const, name: 'genie', url: 'http://127.0.0.1:1/mcp', headers: [] };
+        let prepared: () => void = () => {};
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, prepareMcpServers: () => new Promise((resolve) => { prepared = () => resolve([genie]); }) });
+        const r = agentRecord({ id: mintAgentId(), workspaceId: 'tynn', provider: 'claude', name: 'atlas' });
+        expect(host.start(r, dir)).toEqual({ ok: true });
+        expect(host.probe(r.id)).toMatchObject({ starting: true, mcpServers: [] });
+        await vi.waitFor(() => { prepared(); expect(host.probe(r.id)).toMatchObject({ starting: false, mcpServers: ['genie'] }); });
+        host.stopAll(); await host.settled();
+    });
+});
+
 describe('the Agent view rail', () => {
     const session = (mcpServers: readonly string[] | undefined) => ({ running: true, turnState: 'idle' as const, startedAt: null, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null, model: null, ...(mcpServers ? { mcpServers } : {}) });
     const render = (s: ReturnType<typeof session> | null) => renderToStaticMarkup(
@@ -46,6 +59,17 @@ describe('the Agent view rail', () => {
         expect(render(session(['genie']))).toMatch(/data-rail-mcp="given"[\s\S]*Genie’s MCP — given to this session[\s\S]*data-door="mcp-tools"/);
         expect(render(session([]))).toMatch(/data-rail-mcp="missing"[^>]*>[\s\S]*not given Genie’s MCP/);
         expect(render(null)).not.toContain('data-rail-mcp');
+    });
+
+    it('an agent still starting is said to be starting, not to be without the MCP', () => {
+        const html = render({ ...session([]), starting: true });
+        expect(html).toMatch(/data-rail-mcp="starting"[^>]*>This session is starting[.] Genie’s MCP connects with it[.]/);
+        expect(html).not.toContain('data-rail-mcp="missing"'); expect(html).not.toContain('Restart it to connect');
+    });
+
+    it('one that did not come up is not blamed on the MCP; one that is up without it is warned about', () => {
+        expect(render({ ...session([]), starting: false, running: false })).not.toContain('data-rail-mcp');
+        expect(render({ ...session([]), starting: false })).toContain('data-rail-mcp="missing"');
     });
 
     it('the door is the Settings page that lists the tools', () => {
