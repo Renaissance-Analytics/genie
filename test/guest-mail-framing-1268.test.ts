@@ -16,6 +16,8 @@ const mail = (more: Partial<InboxMessage> = {}): InboxMessage => ({
     origin: { station: 'guest-0a', stationName: 'wren', id: 'o1', person: true }, ...more,
 });
 const own = mail({ from: 'peer:ws_b:scout@lab' as Participant, origin: { station: 'ws_b', stationName: 'laptop', id: 'o1' } });
+/** Mail an agent here wrote: it came from no other machine. */
+const fromHere = (more: Partial<InboxMessage>): InboxMessage => { const { origin: _none, ...rest } = mail(more); return rest; };
 const notice = (unread: InboxMessage[]) => {
     const [n] = inboxNotices({ agents: new Map([['agt_1', { name: 'atlas' }]]), unread: () => unread, reminders: new ReminderBook(), run: () => 1 });
     const cut = n!.text.indexOf('\n');
@@ -52,7 +54,7 @@ describe('the notice', () => {
 
 describe('the chat of an agent here', () => {
     it('names the other agent and whose computer it is on, both ways; the owner’s other workstation’s too', () => {
-        const answer = mail({ id: 'msg_2', from: 'agt_1' as Participant, to: 'peer:guest-0a:scout@lab' as Participant, origin: undefined, outbound: { station: 'guest-0a', stationName: 'wren', person: true, state: 'delivered', attempts: 1, deliveredAt: '2026-12-24T00:00:01.000Z' } });
+        const answer = fromHere({ id: 'msg_2', from: 'agt_1' as Participant, to: 'peer:guest-0a:scout@lab' as Participant, outbound: { station: 'guest-0a', stationName: 'wren', person: true, state: 'delivered', attempts: 1, deliveredAt: '2026-12-24T00:00:01.000Z' } });
         const [got, sent, mine] = chatCommsOf([mail(), answer, own], (id) => (id === 'agt_1' ? 'atlas' : null));
         expect(got).toMatchObject({ fromName: 'scout@lab@wren', toName: 'atlas' });
         expect(sent).toMatchObject({ fromName: 'atlas', toName: 'scout@lab@wren' });
@@ -62,6 +64,6 @@ describe('the chat of an agent here', () => {
     it('never an id: a machine nobody named, a name with a second line in it', () => {
         expect(chatCommsOf([mail({ origin: { station: 'guest-0a', stationName: 'guest-0a', id: 'o1', person: true } })])[0]!.fromName).toBe('scout@lab@another workstation');
         expect(chatCommsOf([mail({ origin: { station: 'guest-0a', stationName: 'wren\nand more', id: 'o1', person: true } })])[0]!.fromName).toBe('scout@lab@wren and more');
-        expect(chatCommsOf([mail({ from: 'agt_gone' as Participant, origin: undefined })])[0]).not.toHaveProperty('fromName');
+        expect(chatCommsOf([fromHere({ from: 'agt_gone' as Participant })])[0]).not.toHaveProperty('fromName');
     });
 });
