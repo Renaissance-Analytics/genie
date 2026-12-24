@@ -1,3 +1,4 @@
+import { HostButton } from './HostButton.js';
 import { Avatar, Badge, Button, Callout, Icon, Popover, Progress } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
 import { switchingWords, type MoveAfter } from '../../core/account-move.js';
@@ -35,7 +36,7 @@ export interface AccountsChipProps {
     readonly offer: SwitchOffer | null;
     readonly now: number;
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
-    readonly onDismissOffer?: ((id: string) => void) | undefined;
+    readonly onDismissOffer?: ((id: string) => unknown) | undefined;
     /** Claude Design's authorization on the active account (Tynn #480): shown in Claude's popover. */
     readonly design?: DesignAuthView | undefined;
     readonly onDesignSignIn?: (() => void) | undefined;
@@ -185,7 +186,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                                 : <p className="text-[var(--fg-3)]">No other signed-in {name} account has room.</p>}
                             <Acts><div className="mt-1.5 flex gap-1.5">
                                 {offer.targets.length > 0 ? <Button type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" onClick={switchToOffer}>Switch</Button> : null}
-                                <Button type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" onClick={() => onDismissOffer?.(offer.id)}>Not now</Button>
+                                <HostButton action="accounts.dismiss-offer" of={offer.id} type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" run={() => onDismissOffer?.(offer.id)}>Not now</HostButton>
                             </div></Acts>
                         </Callout>
                     ) : null}

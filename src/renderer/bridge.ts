@@ -316,7 +316,7 @@ export interface GenieBridge {
     /** OPEN (show) the agent: starts nothing (q_04ce323c) — its first message or Start does. */
     openAgent(agentId: string): void;
     /** "Stop agent" — END the session: the provider tree goes, and the capacity slot frees. Not the turn's Stop. */
-    stopAgent(agentId: string): void;
+    stopAgent(agentId: string): void | Promise<{ ok: true } | { ok: false; reason: string }>;
     /**
      * `Stop this turn` (the chat's context line, the Agent view's header): the CURRENT TURN ends, the agent keeps
      * running (prism-acp's turn cancel). `ok: true` = the provider was asked; `reason` names why nothing was stopped —

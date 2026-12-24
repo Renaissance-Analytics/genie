@@ -1,3 +1,4 @@
+import { HostButton } from './HostButton.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { BAR_ACTION } from './TopBar.js';
 
@@ -14,18 +15,18 @@ import { BAR_ACTION } from './TopBar.js';
  *
  * Hook-free, so a test presses it without a DOM. Only drawn when `turnStopOffered` says the turn CAN be stopped.
  */
-export function TurnStop({ onStop, agentName, className, iconOnly = false }: { onStop: () => void; agentName?: string | undefined; className?: string | undefined; /** In the top bar (TopBar.tsx): the icon, named for a screen reader; no words. */ iconOnly?: boolean }) {
+export function TurnStop({ onStop, of, agentName, className, iconOnly = false }: { /** The agent whose turn it is. */ of: string; onStop: () => unknown; agentName?: string | undefined; className?: string | undefined; /** In the top bar (TopBar.tsx): the icon, named for a screen reader; no words. */ iconOnly?: boolean }) {
     return (
-        <Button size="xs" labelClassName="contents"
+        <HostButton action="agent.stop-turn" of={of} size="xs" labelClassName="contents"
             type="button"
             data-action="stop-turn"
             {...(iconOnly ? { 'aria-label': 'Stop this turn' } : {})}
             title={`Stop this turn — ${agentName ?? 'the agent'} keeps running`}
-            onClick={() => onStop()}
+            run={onStop}
             className={iconOnly ? `${BAR_ACTION} ${className ?? ''}` : `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)] ${className ?? ''}`}
         >
             <Icon name="square" size="xs" />
             {iconOnly ? null : 'Stop this turn'}
-        </Button>
+        </HostButton>
     );
 }

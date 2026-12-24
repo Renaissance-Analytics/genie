@@ -7,7 +7,8 @@
  * - `again`: safe to press again when no answer came (a check, a refresh, opening something). Anything else stays held: a
  *   second restart, removal or install is not the first one's answer.
  *
- * test/host-actions-1285.test.ts reads the whole renderer: a button that asks the host for something and is not here fails it.
+ * test/host-actions-1285.test.ts reads the whole renderer: a new button that asks the host for something without being one of these
+ * (components/HostButton.tsx) fails it, and it names, by file, those that do not say it yet.
  */
 export interface HostAction {
     readonly shows: 'answer' | 'progress';
@@ -28,14 +29,20 @@ export const HOST_ACTIONS = {
     'browser.open': check,
     'flow.open': check,
     'flow.stop': answer,
+    'github.open': check,
+    'github.refresh': check,
     'mcp.retry': progress,
     'repo.locate': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,
     'update.force': progress,
+    'update.install': progress,
     'update.open-launcher': check,
     'whats-new.open': check,
 } as const satisfies Record<string, HostAction>;
 
 export type HostActionName = keyof typeof HOST_ACTIONS;
+
+/** An update's step, by the name its button carries (core/deck.ts SignalAction). */
+export const updateAction = (step: string | undefined): HostActionName => (step === 'update-check' ? 'update.check' : step === 'launcher-updates' ? 'update.open-launcher' : step === 'update-install' ? 'update.install' : 'update.download');

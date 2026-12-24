@@ -56,7 +56,7 @@ import { setDashboardFilter } from './dashboard-filter.js';
 import { useHostHome, withPickerStart } from './host-home.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
 import { fixStart, phoneStartFixes } from './start-fix.js';
-import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type FeatureAction, type FeatureData } from './features.js';
+import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
 import { approvalKey, refusalWords, type ApprovalAnswering, type ApprovalRefusal } from '../core/approval-answering.js';
@@ -1085,11 +1085,11 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                         .finally(() => setSending(false));
                 }}
                 // The phone's Start is the one restart too (genie#1238).
-                onStart={() => { void bridge.agents.restart(agentId, 'graceful'); }}
+                onStart={() => bridge.agents.restart(agentId, 'graceful')}
                 onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
                 hostName={host}
                 readOnly={look !== null}
-                onResumeLimit={() => { void bridge!.resumeLimit(agentId); }}
+                onResumeLimit={() => bridge!.resumeLimit(agentId)}
             />
             </OnlyLookProvider>
         );
@@ -1434,7 +1434,7 @@ function DesktopApp({ bridge }: AppProps) {
         failedSignIns.current = now;
         if (gone.length > 0) setAlertToasts((prev) => withoutAbout(prev, gone));
     }, [signInFailures]);
-    const dismissSwitchOffer = useCallback((id: string) => { void resolvedBridge?.dismissSwitchOffer?.(id).then(() => readAccounts(), () => {}); }, [resolvedBridge, readAccounts]);
+    const dismissSwitchOffer = useCallback((id: string) => resolvedBridge?.dismissSwitchOffer?.(id).then(() => readAccounts()), [resolvedBridge, readAccounts]);
     useEffect(() => {
         const handle = (action: BridgeAction): void => {
             // A RATE-LIMIT ALERT the person set (Tynn #748): its own sound, held by Do not disturb, and a notice naming the account.
@@ -1501,20 +1501,19 @@ function DesktopApp({ bridge }: AppProps) {
         const t = setInterval(() => setMailSignalList((s) => mailSignals(s, { kind: 'tick', at: Date.now() })), 1_000);
         return () => clearInterval(t);
     }, [mailSignalList.length]);
-    const featureAct = (action: FeatureAction, what: string) => {
-        void (resolvedBridge?.features ?? NO_FEATURES).act(action).then(setFeatures).catch((error: unknown) => {
-            console.error(`[genie] ${what}:`, (error as Error).message);
-        });
-    };
-    useHostRequests(resolvedBridge, features.settings.values, () => featureAct({ kind: 'whatsNew.show' }, 'What’s new did not open'));
+    const featureAct = (action: FeatureAction): Promise<ActOutcome> =>
+        (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return { ok: true as const }; }, (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
+    // Asked for from the menu, where there is no button to say it at.
+    useHostRequests(resolvedBridge, features.settings.values, () => { void featureAct({ kind: 'whatsNew.show' }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new did not open', body: r.reason }); }); });
     // The add-workspace remote choice's GitHub asks (Add workspace parity 10): sign in where Settings does it, GitHub's own
     // install chooser, one installation's page (to approve the permission creating a repository needs), or read the
     // installations again after installing.
-    const githubAsk = (ask: GithubAsk) => {
-        if (typeof ask === 'object') featureAct({ kind: 'integrations.githubOpen', target: { page: 'installation', installationId: ask.approve } }, 'GitHub’s installation page did not open');
-        else if (ask === 'sign-in') navigate(GITHUB_ROUTE);
-        else if (ask === 'install') featureAct({ kind: 'integrations.githubOpen', target: { page: 'install' } }, 'GitHub’s install page did not open');
-        else featureAct({ kind: 'integrations.githubRefresh' }, 'GitHub was not read again');
+    const githubAsk = (ask: GithubAsk): Promise<ActOutcome> | undefined => {
+        if (typeof ask === 'object') return featureAct({ kind: 'integrations.githubOpen', target: { page: 'installation', installationId: ask.approve } });
+        if (ask === 'install') return featureAct({ kind: 'integrations.githubOpen', target: { page: 'install' } });
+        if (ask === 'refresh') return featureAct({ kind: 'integrations.githubRefresh' });
+        navigate(GITHUB_ROUTE);
+        return undefined;
     };
 
     const parsed = parseRoute(route);
@@ -1632,8 +1631,10 @@ function DesktopApp({ bridge }: AppProps) {
     const locateRepo = (workspaceId: string, slug: string) => {
         // Opens in the envelope: the repo's folder is inside it (Tynn #835).
         const envelope = snapshot.workspaces?.find((w) => w.id === workspaceId)?.path;
-        void pickFolder(`Where is ${slug} now? Pick its folder inside the envelope`, envelope).then((path) => {
-            if (path) void resolvedBridge?.workspaces.locateRepo(workspaceId, slug, path).then((r) => { if (r.ok) setFaultsTick((t) => t + 1); });
+        return pickFolder(`Where is ${slug} now? Pick its folder inside the envelope`, envelope).then(async (path) => {
+            const r = path ? await resolvedBridge?.workspaces.locateRepo(workspaceId, slug, path) : undefined;
+            if (r?.ok) setFaultsTick((t) => t + 1);
+            return r;
         });
     };
     // "Locate folder" on a workspace whose own folder is not there (host split P7): the host's picker, then its registry is
@@ -2050,7 +2051,7 @@ function DesktopApp({ bridge }: AppProps) {
     // An agent writing a file you have dirty is ASKED to pause, over its inbox (§4.3); lifted the same way.
     const tellAgent = (agent: string, text: string) => {
         void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'inbox.send', to: agent, text }).then(setFeatures).catch((error: unknown) => {
-            console.error('[genie] pause notice not delivered:', (error as Error).message);
+            showAlert({ title: 'The agent was not told', body: refusalReason(error) });
         });
     };
     const toggleFilesPin = (id: string) => {
@@ -2703,7 +2704,7 @@ function DesktopApp({ bridge }: AppProps) {
             {...(cloneOfferCount && cloneOfferCount.count > 0 ? { cloneOffers: { workspaceId: cloneOfferCount.workspaceId, count: cloneOfferCount.count, onOpen: () => setOffersFor(cloneOfferCount.workspaceId) } } : {})}
             onAddWorkspace={previewAdd}
             // The Genie browser window: this machine's sites, or — in a window driving a Tynn workstation — that workstation's.
-            onOpenBrowser={resolvedBridge?.browserWindow ? () => { void resolvedBridge.browserWindow?.open(); } : undefined}
+            onOpenBrowser={resolvedBridge?.browserWindow ? () => { void resolvedBridge.browserWindow?.open().catch((error: unknown) => showAlert({ title: 'The browser did not open', body: refusalReason(error) })); } : undefined}
             addFromGit={addFromGit}
             onAddWorkspaceFromGit={startAddFromGit}
             onCancelAddGit={() => setAddFromGit(false)}
@@ -2764,7 +2765,7 @@ function DesktopApp({ bridge }: AppProps) {
             // Attachments (§6.4) are the HOST's files, picked over its disk (Tynn #835).
             pickFiles={pickHostPath ? () => pickHostPath({ mode: 'files', title: 'Attach files', initialPath: pickerStart({ workspacePath: workspaceRow?.path ?? null, primaryWorkspace, home: hostHome }) }).then(async (p) => { const paths = Array.isArray(p) ? p : typeof p === 'string' ? [p] : []; await resolvedBridge?.features?.picked?.(paths); return paths; }) : undefined}
             updates={resolvedBridge?.updates ?? NO_UPDATES}
-            onTynnRecheck={resolvedBridge?.tynnRecheck ? () => { void resolvedBridge.tynnRecheck?.().catch(() => {}); } : undefined}
+            onTynnRecheck={resolvedBridge?.tynnRecheck ? () => resolvedBridge.tynnRecheck?.() : undefined}
             windowChrome={windowChromeOf({ local: ownBridge })}
             // Only for this machine's own host: another machine's host is updated from its own prompt (Tynn #1108).
             clientBuild={resolvedBridge !== undefined && resolvedBridge === ownBridge ? ownBridge.clientBuild ?? null : null}
@@ -2778,11 +2779,11 @@ function DesktopApp({ bridge }: AppProps) {
             {...(resolvedBridge?.scratchTerminal ? { onOpenScratchTerminal: (workspaceId: string) => resolvedBridge.scratchTerminal!(workspaceId).then((r) => { if (r.ok) openCompanion(r, 'Terminal'); return r; }) } : {})}
             // The Dashboard's broken-row Restart and every Start: the one restart (genie#1238). A refusal is logged, never dropped silently.
             onRestartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
-            onStopAgent={(agentId) => { resolvedBridge?.stopAgent(agentId); }}
-            onCancelTurn={(agentId, intent) => { void resolvedBridge?.cancelTurn(agentId, intent); }}
+            onStopAgent={(agentId) => resolvedBridge?.stopAgent(agentId)}
+            onCancelTurn={(agentId, intent) => resolvedBridge?.cancelTurn(agentId, intent)}
             // Stop this call (Tynn #855): a refusal (no process of its own, not running) is said, never dropped.
             onStopToolCall={(agentId, toolCallId) => { void resolvedBridge?.stopToolCall?.(agentId, toolCallId).then((r) => { if (!r.ok) showAlert({ title: 'Stop this call', body: r.reason }); }, () => {}); }}
-            onResumeLimit={(agentId) => { void resolvedBridge?.resumeLimit(agentId); }}
+            onResumeLimit={(agentId) => resolvedBridge?.resumeLimit(agentId)}
             onProviderLogin={(agentId) => { void resolvedBridge?.providerLogin(agentId).then((r) => { if (r.ok) openCompanion(r, 'Log in'); else showAlert({ title: 'Log in', body: r.reason }); }, () => {}); }}
             onFixStart={(agentId, fix) => fixStart(agentId, fix, {
                 restart: restartOne,
@@ -2797,7 +2798,7 @@ function DesktopApp({ bridge }: AppProps) {
                 await resolvedBridge.features.act({ kind: 'deck.answer', item, optionId: SAVE_CHAT_OPTION });
                 return { ok: true };
             }}
-            onAccountRetry={(agentId) => { void resolvedBridge?.accountRetry?.(agentId); }}
+            onAccountRetry={(agentId) => resolvedBridge?.accountRetry?.(agentId)}
             onDesignLogin={(agentId) => { void resolvedBridge?.designLogin?.(agentId).then((r) => { if (r.ok) openCompanion(r, 'Design sign-in'); else showAlert({ title: 'Design sign-in', body: r.reason }); }, () => {}); }}
             onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: chatAgents.find((a) => a.id === agentId)?.provider ?? 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}
             onChooseProviderProgram={chooseProviderProgram ?? undefined}

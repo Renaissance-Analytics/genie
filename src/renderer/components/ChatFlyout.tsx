@@ -1,3 +1,4 @@
+import { HostButton } from './HostButton.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { accountLine, type MoveAfter } from '../../core/account-move.js';
 import { countRender } from '../render-count.js';
@@ -339,7 +340,7 @@ export interface ChatFlyoutProps {
      * Present = a turn is running AND it can be stopped with the agent kept (`turnStopOffered`): `Stop this turn` sits on
      * the context line, with the turn's status. Absent = no turn Stop in the chat — never a Stop that ends the agent.
      */
-    onStopTurn?: (() => void) | undefined;
+    onStopTurn?: (() => unknown) | undefined;
     /**
      * `Interrupt and send` on a message waiting behind a step (beta.33 item 21): end the current turn so what waits runs
      * next. Absent = this turn cannot be stopped from here; the waiting message still says why.
@@ -348,13 +349,13 @@ export interface ChatFlyoutProps {
     /** Read one image a sent message kept, from the host (Tynn #642): its pill's thumbnail on first hover. Absent: images are named only. */
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** Present = the agent's provider login is held for its rate limit: `Resume now` on the context line (Tynn #794). */
-    onResumeLimit?: (() => void) | undefined;
+    onResumeLimit?: (() => unknown) | undefined;
     /** Signed out: `Log in` on the context line, with the provider's name. */
     onProviderLogin?: { provider: string; run: () => void } | undefined;
     /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
     onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** Its account paused by the provider: `Try again` on the context line, for every agent on that login. */
-    onAccountRetry?: (() => void) | undefined;
+    onAccountRetry?: (() => unknown) | undefined;
     /** A tool was refused for want of Claude Design's login (#1081): `Log in to Claude Design` on the context line. */
     onDesignLogin?: (() => void) | undefined;
     /** Its chat is not being saved (Tynn #1251): said above the composer, with the button when this window may save it. */
@@ -823,7 +824,7 @@ function ChatFlyoutBody({
                             {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                         </span>
                     ) : null}
-                    {onStopTurn ? <TurnStop onStop={onStopTurn} agentName={thread?.name} className="ml-auto" /> : null}
+                    {onStopTurn ? <TurnStop of={thread?.agentId ?? ''} onStop={onStopTurn} agentName={thread?.name} className="ml-auto" /> : null}
                     {onProviderLogin ? (
                         <Button size="xs" labelClassName="contents"
                             type="button"
@@ -837,15 +838,15 @@ function ChatFlyoutBody({
                         </Button>
                     ) : null}
                     {onAccountRetry ? (
-                        <Button size="xs"
+                        <HostButton action="agent.account-retry" of={thread?.agentId ?? ''} size="xs"
                             type="button"
                             data-action="account-retry"
                             title="Once the account is put right with the provider: every agent it stopped comes back"
-                            onClick={() => onAccountRetry()}
+                            run={onAccountRetry}
                             className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--danger)]/20"
                         >
                             Try again
-                        </Button>
+                        </HostButton>
                     ) : null}
                     {onDesignLogin ? (
                         <Button size="xs"
@@ -859,15 +860,15 @@ function ChatFlyoutBody({
                         </Button>
                     ) : null}
                     {onResumeLimit ? (
-                        <Button size="xs"
+                        <HostButton action="agent.resume-limit" of={thread?.agentId ?? ''} size="xs"
                             type="button"
                             data-action="resume-limit"
                             title="Resume now — every agent waiting for this provider's rate limit goes on"
-                            onClick={() => onResumeLimit()}
+                            run={onResumeLimit}
                             className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)]"
                         >
                             Resume now
-                        </Button>
+                        </HostButton>
                     ) : null}
                 </div>
             ) : null}

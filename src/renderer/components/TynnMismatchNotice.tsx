@@ -1,3 +1,4 @@
+import { HostButton } from './HostButton.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
 import type { TynnMismatchKind } from '../../core/tynn-api-version.js';
 import { updateGenieButton, type TynnUpdateControls } from '../../core/tynn-update-notice.js';
@@ -37,12 +38,11 @@ export function guardMismatch<T extends object>(host: T, report: (shown: TynnMis
 export function TynnMismatchNotice({ shown, updates, onRecheck }: { shown: TynnMismatchShown; updates?: TynnUpdateControls | undefined; onRecheck: () => void }) {
     const genie = shown.kind === 'update-genie';
     const button = genie ? updateGenieButton(updates?.state ?? null) : null;
-    const act = (): void => {
+    const act = (): unknown => {
         if (!updates || !button?.action) return;
-        if (button.action === 'check') updates.check();
-        else if (button.action === 'download') updates.download();
-        else if (button.action === 'install') updates.install();
-        else updates.openLauncher?.();
+        if (button.action === 'check') return updates.check();
+        if (button.action === 'download') return updates.download();
+        return button.action === 'install' ? updates.install() : updates.openLauncher?.();
     };
     return (
         <section data-tynn-mismatch={shown.kind} role="alert" className="m-auto flex w-full max-w-md flex-col items-center gap-3 p-6 text-center">
@@ -53,16 +53,17 @@ export function TynnMismatchNotice({ shown, updates, onRecheck }: { shown: TynnM
             <p data-tynn-mismatch-reason="" className="text-[12px] leading-relaxed text-[var(--fg-3)]">{shown.reason}</p>
             {button && updates ? (
                 <div className="flex w-full flex-col items-center gap-2">
-                    <Button
+                    <HostButton
+                        action={button.action === 'launcher' ? 'update.open-launcher' : button.action === 'download' || button.phase === 'downloading' ? 'update.download' : button.action === 'install' || button.phase === 'installing' ? 'update.install' : 'update.check'}
                         type="button"
                         size="sm"
                         icon={button.icon}
                         data-tynn-update=""
                         data-update-phase={button.phase}
-                        loading={button.busy}
-                        disabled={button.busy || button.action === null}
-                        onClick={act}
-                    >{button.label}</Button>
+                        underWay={button.busy}
+                        disabled={button.action === null}
+                        run={act}
+                    >{button.label}</HostButton>
                     {button.percent !== null ? (
                         <div data-tynn-update-progress="" role="progressbar" aria-valuenow={button.percent} aria-valuemin={0} aria-valuemax={100} className="h-1 w-48 overflow-hidden rounded bg-[var(--bg-2)]">
                             <div className="h-full rounded bg-[var(--accent,#7c9cff)]" style={{ width: `${button.percent}%` }} />

@@ -1,3 +1,4 @@
+import { HostButton } from './HostButton.js';
 import { browserPlatformHints, Button, detectPlatform, Icon, modifierKeyLabel, Popover, Tooltip, type FancyPlatform } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
 import { FEATURE_ICONS } from '../../core/rail-view.js';
@@ -70,7 +71,7 @@ export interface TitleBarProps {
      * Opens What's New (Tynn #1075): "Genie" and the build number become their own button for it, and the logo alone goes
      * to the Dashboard. Absent = the mark is one button to the Dashboard, as before. A workspace-share window never has it.
      */
-    onOpenWhatsNew?: (() => void) | undefined;
+    onOpenWhatsNew?: (() => unknown) | undefined;
     /**
      * The platform, for the palette's key hint. Injected so a test can render both branches on
      * one machine; resolved from the browser after mount when it is not.
@@ -245,17 +246,17 @@ export function TitleBar(props: TitleBarProps) {
                       * region, or the OS takes the click as the start of a window drag.
                       */}
                     <Tooltip content="What’s new" placement="bottom">
-                        <Button variant="ghost" size="xs" labelClassName="contents"
+                        <HostButton action="whats-new.open" variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-action="whats-new"
                             aria-label={version ? `What’s new in Genie ${version}` : 'What’s new in Genie'}
-                            onClick={onOpenWhatsNew}
+                            run={onOpenWhatsNew}
                             className="[-webkit-app-region:no-drag] -ml-1.5 flex shrink-0 cursor-pointer items-baseline gap-2 rounded-md px-1 py-0.5 hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] hover:underline hover:decoration-[var(--fg-4)] hover:underline-offset-4"
                         >
                             <span className="text-[13px] font-semibold">Genie</span>
                             {/* The running version until there is an update to act on — then the chip says what comes next. */}
                             {version && !update ? <span data-running-version={version} className="font-mono text-[10px] text-[var(--fg-4)]">v{version}</span> : null}
-                        </Button>
+                        </HostButton>
                     </Tooltip>
                 </>
             ) : (

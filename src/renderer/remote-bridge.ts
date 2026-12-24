@@ -700,7 +700,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         },
         // Sent by the window itself as a chat is shown, not by a press: a window that may only look has nothing to ask (Tynn #1265).
         openAgent: (agentId) => { if (onlyLook(state) === null) fire('openAgent', agentId); },
-        stopAgent: (agentId) => fire('stopAgent', agentId),
+        stopAgent: (agentId) => call('stopAgent', agentId).then((r) => { if (r.ok) return { ok: true as const }; refused(r.reason); return { ok: false as const, reason: r.reason }; }),
         cancelTurn: (agentId, intent) => answer<{ ok: true } | { ok: false; reason: string }>('cancelTurn', agentId, intent),
         stopToolCall: (agentId, toolCallId) => answer<{ ok: true; ended: number } | { ok: false; reason: string }>('stopToolCall', agentId, toolCallId),
         resumeLimit: (agentId) => answer<{ ok: true } | { ok: false; reason: string }>('resumeLimit', agentId),

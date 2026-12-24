@@ -1,4 +1,5 @@
-import { Button, Icon } from '@particle-academy/react-fancy';
+import { HostButton } from './HostButton.js';
+import { Icon } from '@particle-academy/react-fancy';
 import type { McpProblem } from '../../core/genie-mcp-wait.js';
 
 /**
@@ -19,13 +20,13 @@ export function StartHeld({ words, spin = true, className = '', retry }: { words
     );
 }
 
-export interface HeldRetry { readonly trying: boolean; readonly run: () => void }
+export interface HeldRetry { readonly trying: boolean; readonly run: () => unknown }
 
 /** An agent waits for Genie's own MCP and it cannot serve: its Try again, or nothing when this window may not or need not. */
 export function mcpRetryOf(problem: McpProblem | null | undefined, act: ((action: { kind: 'integrations.mcpRetry' }) => unknown) | undefined): HeldRetry | undefined {
-    return problem && act ? { trying: problem.trying, run: () => { void act({ kind: 'integrations.mcpRetry' }); } } : undefined;
+    return problem && act ? { trying: problem.trying, run: () => act({ kind: 'integrations.mcpRetry' }) } : undefined;
 }
 
 export function McpRetryButton({ trying, run }: HeldRetry) {
-    return <Button type="button" size="xs" data-action="mcp-retry" disabled={trying} onClick={run} className="ml-auto shrink-0">{trying ? 'Trying…' : 'Try again'}</Button>;
+    return <HostButton action="mcp.retry" type="button" size="xs" data-action="mcp-retry" underWay={trying} run={run} className="ml-auto shrink-0">{trying ? 'Trying…' : 'Try again'}</HostButton>;
 }

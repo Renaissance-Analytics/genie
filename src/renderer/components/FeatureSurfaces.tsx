@@ -1,4 +1,5 @@
 import { hasFullControl } from '../../core/full-control.js';
+import { HostButton } from './HostButton.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
 import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
 import { useHostPathPicker } from './HostPathPicker.js';
@@ -34,7 +35,7 @@ import { previewVolume } from '../../core/sound-volume.js';
 import { clientSoundValues } from '../client-sound-settings.js';
 import { LIMIT_ALERTS_SETTING, LIMIT_WINDOW_CHOICES, limitAlertSound, newLimitAlertId, parseLimitAlerts, removeLimitAlert, serializeLimitAlerts, upsertLimitAlert, type LimitWindowChoice, type RateLimitAlert } from '../../core/limit-alerts.js';
 import type { GithubCapability } from '../../core/github.js';
-import type { FeatureAction, FeatureData, InstallPreview, ProcessLogOpen, FirewallRuleFacts, FirewallRuleView, FrontDoorStatus, HostedSite, RemoteSection, SiteEditing, ToolCheckState, ToolchainRefusal } from '../features.js';
+import type { ActOutcome, FeatureAction, FeatureData, InstallPreview, ProcessLogOpen, FirewallRuleFacts, FirewallRuleView, FrontDoorStatus, HostedSite, RemoteSection, SiteEditing, ToolCheckState, ToolchainRefusal } from '../features.js';
 import type { KeyringView } from '../../main/linux-keyring.js';
 import { useSiteActions, type SitePending, type SiteRefusal } from '../site-actions.js';
 import { useWorking, type Working } from '../working.js';
@@ -101,10 +102,10 @@ interface SurfaceProps {
     readonly data: FeatureData;
     /**
      * App.tsx's answers with a Promise<ActOutcome>, so a control that shows its progress can tell success from a refusal
-     * (SiteList, genie#1393); typed `void` so a surface or a test may pass any handler, and read through
+     * (SiteList, genie#1393); a surface or a test may pass a handler that answers nothing, so it is read through
      * `Promise.resolve` by renderer/site-actions.ts, where a plain return counts as done.
      */
-    readonly onAction: (action: FeatureAction) => void;
+    readonly onAction: (action: FeatureAction) => void | Promise<ActOutcome>;
     readonly onNavigate: (route: string) => void;
 }
 
@@ -2677,7 +2678,7 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
 /** The update half of Settings → General. Absent when the window has no updates bridge — then no control is drawn. */
 export interface UpdateCheckProps {
     readonly state: UpdateState | null;
-    readonly onCheck: () => void;
+    readonly onCheck: () => unknown;
 }
 
 const updateClock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -2695,7 +2696,7 @@ function UpdatesBlock({ state, onCheck }: UpdateCheckProps) {
                 <div className="text-sm font-medium">Updates</div>
                 <div data-update-status className="text-xs text-[var(--fg-3)]">{updateStatusLine(state, updateClock)}</div>
             </div>
-            <Button data-action="update-check" size="sm" disabled={busy} onClick={onCheck}>{state?.phase === 'checking' ? 'Checking…' : 'Check for updates'}</Button>
+            <HostButton action="update.check" data-action="update-check" size="sm" underWay={state?.phase === 'checking'} disabled={busy} run={onCheck}>{state?.phase === 'checking' ? 'Checking…' : 'Check for updates'}</HostButton>
         </div>
     );
 }
