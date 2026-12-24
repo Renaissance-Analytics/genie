@@ -67,6 +67,15 @@ const projectText = async (workspacePath: string): Promise<string | null> => {
     }
 };
 
+const tynnServer = (mcp: { readonly url: string; readonly token: string }): McpServer => ({ type: 'http', name: 'tynn', url: mcp.url, headers: [{ name: 'Authorization', value: `Bearer ${mcp.token}` }] });
+/** Reading the key from the keychain, once the wait for Tynn is over. */
+const HELD_KEY_MS = 5_000;
+/** What it answers, or `null` once this long has gone by. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([work, new Promise<null>((done) => { timer = setTimeout(() => done(null), ms); })]); } finally { clearTimeout(timer); }
+}
+
 export function agentTynnPrep(options: AgentTynnPrepOptions) {
     const tokens = tynnAgentTokens({ file: options.vaultFile, secrets: options.secrets, ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}) });
     const withConfig = options.withConfig ?? (<T>(_path: string, run: () => Promise<T>) => run());
@@ -130,17 +139,24 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
 
     const prepare = (agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => prepareIn(sessions, agent, signal);
-    /** For a Take Over (Tynn #1230), beside the agent's session, whose own book it never touches. `why`: linked to Tynn, and no key all the same. */
-    const takeOver = async (agent: AgentRecord, signal: AbortSignal): Promise<TakeOverKey> => {
+    /**
+     * FOR A TAKE OVER (Tynn #1230), beside the agent's session, whose own book it never touches. A person waits, so only for
+     * `waitMs`; then the key the agent already has is used. The asking itself is never cut off: a session's start may be waiting
+     * for the same answer, and a key Tynn is just making would be left unconfirmed.
+     */
+    const takeOver = async (agent: AgentRecord, waitMs: number): Promise<TakeOverKey> => {
         const own = book();
-        try {
-            const server = (await prepareIn(own, agent, signal))[0] ?? null;
-            return { server, why: server === null ? own.without.get(agent.id) ?? null : null };
-        } catch (error) {
-            if (!(error instanceof McpPreparationError)) return { server: null, why: 'failed' };
-            // Cut off by the wait's end: Tynn did not answer in time.
-            return { server: null, why: error.code === 'cancelled' ? 'offline' : isNoTynn(error.code) ? error.code : 'failed' };
-        }
+        const asked = prepareIn(own, agent, new AbortController().signal).then(
+            ([server]): TakeOverKey => ({ server: server ?? null, why: server ? null : own.without.get(agent.id) ?? null }),
+            (error: unknown): TakeOverKey => ({ server: null, why: error instanceof McpPreparationError && isNoTynn(error.code) ? error.code : 'failed' }),
+        );
+        return (await within(asked, waitMs)) ?? (await within(alreadyHeld(agent), HELD_KEY_MS)) ?? { server: null, why: 'offline' };
+    };
+    const alreadyHeld = async (agent: AgentRecord): Promise<TakeOverKey | null> => {
+        const path = options.workspaces()?.find((w) => w.id === agent.workspaceId)?.path;
+        const projectId = path === undefined ? null : tynnProjectIdOf(await projectText(path).catch(() => null));
+        const key = projectId === null ? null : await tokens.held({ projectId, agent, tynn: options.tynn() ?? null });
+        return key?.status === 'already' ? { server: tynnServer(key.mcp), why: null } : null;
     };
     const prepareIn = async ({ without, heldByFile, prepared, unverified, restart }: Book, agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
         const checkStop = () => { if (signal.aborted) throw new McpPreparationError('cancelled'); };
@@ -190,7 +206,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         without.delete(agent.id);
         prepared.delete(agent.id);
         if (result.unverified) unverified.set(agent.id, { agent, path: here.path, text });
-        return [{ type: 'http', name: 'tynn', url: result.mcp.url, headers: [{ name: 'Authorization', value: `Bearer ${result.mcp.token}` }] }];
+        return [tynnServer(result.mcp)];
     };
 
     /** Is an agent running without what Tynn answering would give it: no key for want of Tynn, or a key nobody has checked? */

@@ -23,8 +23,10 @@ export interface HostAgentKeysOptions {
     readonly isLocalAgent?: AgentTynnPrepOptions['isLocalAgent'];
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
+    /** How long a Take Over waits for Tynn. Absent = {@link TAKE_OVER_KEY_MS}. */
+    readonly takeOverWaitMs?: number;
 }
-/** A click does not wait longer than this for Tynn: the TUI opens without the key then, and the name denied. */
+/** A click does not wait longer than this for Tynn: the TUI opens with the key the agent already has, or without one and the name denied. */
 const TAKE_OVER_KEY_MS = 20_000;
 
 export interface HostAgentKeysResult {
@@ -59,6 +61,6 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         options.onPrepared?.();
         return { servers, note: prep.note(agent.id) };
     };
-    const takeOver = (agent: AgentRecord): Promise<TakeOverKey> => prep.takeOver(agent, AbortSignal.timeout(TAKE_OVER_KEY_MS));
+    const takeOver = (agent: AgentRecord): Promise<TakeOverKey> => prep.takeOver(agent, options.takeOverWaitMs ?? TAKE_OVER_KEY_MS);
     return Object.assign(read, { takeOver, recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, push: prep.push });
 }
