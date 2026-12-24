@@ -1,5 +1,5 @@
 import { applyMachineFeatureAction, machineFeatureSnapshot } from './feature-machine.js';
-import type { GenieMailList, GenieMailMessage } from '../core/genie-mail-inbox.js';
+import type { GenieMailList, GenieMailMessage, GenieMailPictures } from '../core/genie-mail-inbox.js';
 import { applyToolchainCoreFeatureAction, toolchainSection } from './feature-toolchain.js';
 export { toolchainSection, toolchainStateFrom } from './feature-toolchain.js';
 import { applyHostingFeatureAction, hostingFeatureSnapshot } from './feature-hosting.js';
@@ -344,8 +344,10 @@ export interface FeatureState {
     servedQuestion?: { id: string; record: AskedRecord | null } | null;
     /** Transient (Tynn #1135): the Genie Mail list a `mail.list` action asked for, served in its answer only. */
     mailList?: GenieMailList | null;
-    /** Transient (Tynn #1135): the message a `mail.read` action opened, as text, served in its answer only. */
+    /** Transient (Tynn #1135): the message a `mail.read` action opened, served in its answer only. */
     mailMessage?: GenieMailMessage | null;
+    /** Transient (Tynn #1247): the remote pictures a `mail.pictures` action asked for, served in its answer only. */
+    mailPictures?: GenieMailPictures | null;
 }
 
 /** What the machine-PATH card shows: whether it is applied, where, and exactly what would change. */

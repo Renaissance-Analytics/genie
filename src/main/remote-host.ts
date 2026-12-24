@@ -39,7 +39,7 @@ import {
     type WireMessage,
     type PreAuth,
 } from '../core/remote-protocol.js';
-import { AnswerParts } from '../core/answer-parts.js';
+import { AnswerParts, PARTS_MAX_BYTES } from '../core/answer-parts.js';
 import { fitDetail, roomForRows } from '../core/window-fit.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
@@ -349,6 +349,9 @@ function withoutPairRequests(value: unknown): unknown {
     if (typeof remote !== 'object' || remote === null) return value;
     return { ...value, remote: { ...remote, pairRequests: [] } };
 }
+
+/** What its answer holds is in the reply alone (features-host.ts `mailList`, `mailMessage`, `mailPictures`). */
+const isMailAction = (action: unknown): boolean => ['mail.list', 'mail.read', 'mail.pictures'].includes(String((action as { kind?: unknown } | null)?.kind));
 
 const isSetMode = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setMode';
 const isAnswerPair = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.answerPair';
@@ -1460,7 +1463,7 @@ export class RemoteHost {
             // phone holds no feature state (#forPhone sends it none), so it is told only that the action was done; another
             // device's window gets the snapshot without pairing requests when it fits, else a revision it reads. Sent raw,
             // a busy host's snapshot was over the frame cap, and a done answer came back to the phone as "too large".
-            if (method === 'features.act') return ok(this.#actReply(connection, value));
+            if (method === 'features.act') return ok(this.#actReply(connection, args[0], value));
             if (method === 'features.snapshot' && !auth.isOwner) return ok(withoutRemoteSecrets(value));
             if (method === 'features.snapshot') return ok(withoutPairRequests(value));
             // The TUI started (or was open): a ticket for another machine's own Take Over window, which presents it (Tynn #529
@@ -1586,13 +1589,19 @@ export class RemoteHost {
         return { seq: opened.state.seq, detail: rest, rows: windowed ? opened.rows : rows69 };
     }
 
-    /** `features.act`'s reply to another device (Tynn #861): a revision for a phone or a snapshot over the cap, else the snapshot as pushed. */
-    #actReply(connection: Connection, value: unknown): unknown {
+    /**
+     * `features.act`'s reply to another device (Tynn #861): a revision for a phone or a snapshot over the cap, else the snapshot
+     * as pushed. What a mail action was answered (Tynn #1247: the list, a mail, its pictures) is in this reply alone, never in the
+     * snapshot a revision has it read: that one goes whole, in parts, to a window that reads them.
+     */
+    #actReply(connection: Connection, action: unknown, value: unknown): unknown {
         // A guest of one workspace holds none of the workstation's features (#guestScope): told only that it was done.
         if (connection.profile === 'mobile' || connection.auth?.workspaceId !== null) return { revision: ++this.#featuresRevision };
         let answer = withoutPairRequests(value);
         if (!connection.auth?.isOwner) answer = withoutRemoteSecrets(answer);
-        return Buffer.byteLength(JSON.stringify(answer) ?? '') > this.#frameBytes(connection) - 4 * 1024 ? { revision: ++this.#featuresRevision } : answer;
+        const size = Buffer.byteLength(JSON.stringify(answer) ?? '');
+        const most = isMailAction(action) && supports(connection.negotiated, CAP_ANSWER_PARTS) ? PARTS_MAX_BYTES : this.#frameBytes(connection) - 4 * 1024;
+        return size > most ? { revision: ++this.#featuresRevision } : answer;
     }
 
     /** A phone hears `snapshot`, and `agent:<id>` for an agent it watches as a patch on its window; nothing else. */
