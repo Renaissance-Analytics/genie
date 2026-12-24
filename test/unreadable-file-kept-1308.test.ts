@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseBoard } from '../src/core/artboard.js';
+import { hostsFileBlock, mergeHostsFile } from '../src/core/gen-router.js';
 import { OFFICIAL_PLUGINS } from '../src/core/official-plugins.js';
 import { parseManifest } from '../src/core/plugins.js';
 import { nodeAgentConfigFs } from '../src/main/agent-config-host.js';
 import { createAgent } from '../src/main/agent-create-host.js';
 import { readArtboardFiles } from '../src/main/artboard-files.js';
 import { artboardReview } from '../src/main/official-panels-host.js';
-import { readArtBoard } from '../src/main/artboard-host.js';
+import { readArtBoard, reviewArtBoardPost } from '../src/main/artboard-host.js';
 import { applyClaudeFollow } from '../src/main/claude-settings-follow.js';
 import { DotEnvSync } from '../src/main/dotenv-sync.js';
 import { realHostsIo } from '../src/main/elevate.js';
@@ -38,7 +39,7 @@ const hook = vi.hoisted(() => ({
     /** Every read of this path fails with the code. */
     fail: new Map<string, string>(),
     /** After a read of the path, before whoever asked has it. */
-    read: null as ((path: string) => void) | null,
+    read: null as ((path: string) => unknown) | null,
     real: null as unknown as typeof import('node:fs'),
 }));
 const { key, refuse } = vi.hoisted(() => {
@@ -47,7 +48,7 @@ const { key, refuse } = vi.hoisted(() => {
 });
 vi.mock('node:fs/promises', async (original) => {
     const real = await original<typeof import('node:fs/promises')>();
-    const over = { readFile: async (path: never, ...rest: never[]) => { refuse(path); const got = await real.readFile(path, ...rest); hook.read?.(key(path)); return got; } };
+    const over = { readFile: async (path: never, ...rest: never[]) => { refuse(path); const got = await real.readFile(path, ...rest); await hook.read?.(key(path)); return got; } };
     return { ...real, ...over, default: { ...real, ...over } };
 });
 vi.mock('node:fs', async (original) => {
@@ -231,14 +232,16 @@ describe('project.json', () => {
     });
 });
 
+const boardManifest = (() => {
+    const r = parseManifest(OFFICIAL_PLUGINS.find((p) => (p.manifest as { id: string }).id === 'ai.genie.artboard')!.manifest);
+    if (!r.ok) throw new Error(r.reason);
+    return r.manifest;
+})();
+const postTo = (id: string) => runOfficialTool({ pluginId: 'ai.genie.artboard', tool: 'post', args: { title: id, html: '<p>1</p>', id, askVerdict: true }, caller: { agentId: 'agent_7', agentName: 'atlas', workspaceId: 'shop', workspacePath: ws }, manifest: boardManifest });
+
 describe('the ArtBoard', () => {
-    const manifest = (() => {
-        const r = parseManifest(OFFICIAL_PLUGINS.find((p) => (p.manifest as { id: string }).id === 'ai.genie.artboard')!.manifest);
-        if (!r.ok) throw new Error(r.reason);
-        return r.manifest;
-    })();
+    const post = postTo;
     const caller = () => ({ agentId: 'agent_7', agentName: 'atlas', workspaceId: 'shop', workspacePath: ws });
-    const post = (id: string) => runOfficialTool({ pluginId: 'ai.genie.artboard', tool: 'post', args: { title: id, html: '<p>1</p>', id, askVerdict: true }, caller: caller(), manifest });
     const act = (postId: string | null, what: string) => artboardReview({ workspacePath: () => ws, send: async () => {}, now: () => '2026-12-24T12:00:00.000Z' }, 'shop', postId, what, null);
     const BOARD = `${JSON.stringify({ posts: [{ id: 'login', title: 'Login', kind: 'html', file: 'login.html', createdAt: '2026-12-01T00:00:00.000Z', agentId: 'agent_7', askVerdict: true }] })}\n`;
     const list = () => join(ws, '.artboard', 'index.json');
@@ -287,6 +290,24 @@ describe('the ArtBoard', () => {
         expect(once).toBe(false);
         expect(ids()).toEqual(['checkout', 'login']);
         expect(parseBoard(bytes(list()).toString('utf8')).find((p) => p.id === 'login')?.review).toMatchObject({ verdict: 'approved' });
+    });
+});
+
+describe('between the look and the change', () => {
+    it('an agent that posted after the verdict’s post was looked up is on the board beside the verdict', async () => {
+        await postTo('login');
+        let once = true;
+        hook.read = (path) => { if (!once || path !== slashed(join(ws, '.artboard', 'index.json'))) return undefined; once = false; return postTo('checkout'); };
+        expect(await reviewArtBoardPost(ws, 'login', { verdict: 'approved' }, { send: async () => {}, now: () => '2026-12-24T12:00:00.000Z' })).toMatchObject({ ok: true });
+        expect(once).toBe(false);
+        const posts = parseBoard(bytes(join(ws, '.artboard', 'index.json')).toString('utf8'));
+        expect(posts.map((p) => [p.id, p.review?.verdict]).sort()).toEqual([['checkout', undefined], ['login', 'approved']]);
+    });
+
+    it('the first files of a new workspace go over nothing that came there meanwhile', async () => {
+        put(join(ws, 'README.md'), '# Mine');
+        await expect(nodeWorkspaceFs().writeText(join(ws, 'README.md'), '# Genie')).rejects.toThrow();
+        expect(bytes(join(ws, 'README.md')).toString('utf8')).toBe('# Mine');
     });
 });
 
@@ -348,6 +369,19 @@ describe('others of the person\'s', () => {
         expect(bytes(hostsPath).equals(Buffer.concat([before, Buffer.from('127.0.0.1 shop.gen\n')]))).toBe(true);
         await io.stage(next);
         expect(bytes(join(dir, 'hosts.next')).equals(bytes(hostsPath))).toBe(true);
+    });
+
+    it('Genie’s own block in it, whose marker is not ASCII, is found again and written as it was', async () => {
+        const hostsPath = join(dir, 'hosts'), theirs = Buffer.concat([Buffer.from('# B'), Buffer.from([0xfc]), Buffer.from('ro 127.0.0.1 localhost' + String.fromCharCode(10))]);
+        const block = (...names: string[]) => Buffer.from(`${hostsFileBlock(names)}${String.fromCharCode(10)}`, 'utf8');
+        put(hostsPath, Buffer.concat([theirs, block('shop.gen')]));
+        const io = realHostsIo({ platform: process.platform, tmpDir: dir, hostsPath });
+        expect(mergeHostsFile(await io.read(), ['shop.gen']), 'nothing to write, so no prompt').toBe(await io.read());
+        const next = mergeHostsFile(await io.read(), ['new.gen', 'shop.gen']);
+        await io.write(next); await io.stage(next);
+        for (const file of [hostsPath, join(dir, 'hosts.next')]) expect(bytes(file).equals(Buffer.concat([theirs, block('new.gen', 'shop.gen')])), file).toBe(true);
+        await io.write(mergeHostsFile(await io.read(), []));
+        expect(bytes(hostsPath).equals(theirs)).toBe(true);
     });
 
     it('an account keeps the shortcuts it was given while the main ones cannot be read', () => {
