@@ -342,6 +342,9 @@ function withoutPairRequests(value: unknown): unknown {
     return { ...value, remote: { ...remote, pairRequests: [] } };
 }
 
+/** What its answer holds is in the reply alone (features-host.ts `mailList`, `mailMessage`, `mailPictures`). */
+const isMailAction = (action: unknown): boolean => ['mail.list', 'mail.read', 'mail.pictures'].includes(String((action as { kind?: unknown } | null)?.kind));
+
 const isSetMode = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setMode';
 const isAnswerPair = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.answerPair';
 
@@ -1391,7 +1394,7 @@ export class RemoteHost {
             // phone holds no feature state (#forPhone sends it none), so it is told only that the action was done; another
             // device's window gets the snapshot without pairing requests when it fits, else a revision it reads. Sent raw,
             // a busy host's snapshot was over the frame cap, and a done answer came back to the phone as "too large".
-            if (method === 'features.act') return ok(this.#actReply(connection, value));
+            if (method === 'features.act') return ok(this.#actReply(connection, args[0], value));
             if (method === 'features.snapshot' && !auth.isOwner) return ok(withoutRemoteSecrets(value));
             if (method === 'features.snapshot') return ok(withoutPairRequests(value));
             // The TUI started (or was open): a ticket for another machine's own Take Over window, which presents it (Tynn #529
@@ -1519,16 +1522,16 @@ export class RemoteHost {
 
     /**
      * `features.act`'s reply to another device (Tynn #861): a revision for a phone or a snapshot over the cap, else the snapshot
-     * as pushed. One that reads an answer in parts gets it whole (Tynn #1247): what an action was answered (a mail) is in this
-     * reply alone, never in the snapshot a revision has it read.
+     * as pushed. What a mail action was answered (Tynn #1247: the list, a mail, its pictures) is in this reply alone, never in the
+     * snapshot a revision has it read: that one goes whole, in parts, to a window that reads them.
      */
-    #actReply(connection: Connection, value: unknown): unknown {
+    #actReply(connection: Connection, action: unknown, value: unknown): unknown {
         // A guest of one workspace holds none of the workstation's features (#guestScope): told only that it was done.
         if (connection.profile === 'mobile' || connection.auth?.workspaceId !== null) return { revision: ++this.#featuresRevision };
         let answer = withoutPairRequests(value);
         if (!connection.auth?.isOwner) answer = withoutRemoteSecrets(answer);
         const size = Buffer.byteLength(JSON.stringify(answer) ?? '');
-        const most = supports(connection.negotiated, CAP_ANSWER_PARTS) ? PARTS_MAX_BYTES : this.#frameBytes(connection) - 4 * 1024;
+        const most = isMailAction(action) && supports(connection.negotiated, CAP_ANSWER_PARTS) ? PARTS_MAX_BYTES : this.#frameBytes(connection) - 4 * 1024;
         return size > most ? { revision: ++this.#featuresRevision } : answer;
     }
 

@@ -6,10 +6,10 @@ import type { RemoteOptions } from '../src/renderer/remote-bridge.js';
 import { genies, GUEST_OF_TYNN, OWNER, settle, type Genies } from './support/relay-genies.js';
 
 /**
- * WHAT AN ACTION WAS ANSWERED REACHES ANOTHER MACHINE, HOWEVER LARGE (Tynn #1247). An action's reply over a frame came back
- * as "read the snapshot again" (Tynn #861). But what one action was answered (a mail, a thread) is in that reply alone, never
- * in the snapshot, so the window had nothing. Between two Genies that read answers in parts (Tynn #1260) the reply now
- * arrives whole. Who may ask, what a guest is not told, and what an older Genie on either side gets are as they were.
+ * WHAT A MAIL ACTION WAS ANSWERED REACHES ANOTHER MACHINE, HOWEVER LARGE (Tynn #1247). An action's reply over a frame came back
+ * as "read the snapshot again" (Tynn #861). But a mail that was asked for is in that reply alone, never in the snapshot, so the
+ * window had nothing. Between two Genies that read answers in parts (Tynn #1260) that reply now arrives whole. Any other action's
+ * is as it was (deck-answer-ids-only-861.test.ts). Who may ask, what a guest is not told, and what an older Genie on either side gets are as they were.
  */
 const PIN = 'invented-pin-4821', DEVICE = 'invented-device';
 const LARGE = 'word '.repeat(200_000);
@@ -49,6 +49,16 @@ describe('a host and a window of this release', () => {
         expect(g.reads).toEqual(['features.act']);
         // Pairing is allowed on that machine's own screen only: no request in it.
         expect(answer.remote?.pairRequests).toEqual([]);
+    });
+
+    it.each(['mail.list', 'mail.read', 'mail.pictures'])('%s is answered whole; another action’s large reply is still a revision', async (kind) => {
+        await host(LARGE);
+        expect((await ask(OWNER, {}, { kind, id: 'm2', urls: [] })).mail?.message?.text === LARGE).toBe(true);
+        g.end();
+        await host(LARGE);
+        expect((await ask(OWNER, {}, { kind: 'knowledge.search', query: 'x' })).mail).toBeUndefined();
+        expect(inParts()).toBe(false);
+        expect(g.reads).toEqual(['features.act', 'features.snapshot']);
     });
 
     it('CONTROL: one that fits a frame is sent in one, as before', async () => {
