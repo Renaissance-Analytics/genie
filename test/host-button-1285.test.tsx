@@ -146,6 +146,8 @@ describe('a button with an icon and no words', () => {
         expect(button().className).toContain('[&>.animate-spin]:shrink-0');
         await act(async () => { g.settle(); });
         expect(button().querySelectorAll('svg')).toHaveLength(1);
+        // Nothing of the spinner stays on a button at rest.
+        expect(button().outerHTML).not.toContain('animate-spin');
     });
 
     it('no answer is said beside it, not squeezed into it, and can be put away', async () => {
