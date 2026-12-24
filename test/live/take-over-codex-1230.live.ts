@@ -5,7 +5,7 @@
  *   node + tsx: take-over-codex-1230.live.ts <folder with the codex command> <out dir>
  *
  * Each row opens the CLI as Take Over does (Genie's own terminal host, the command and the variable take-over-launch.ts makes), sends one
- * prompt, and says which Tynn server was asked and with whose key. The agent's key is in a variable of that terminal, as a Codex
+ * prompt, and says which Tynn server, and which of Genie's, was asked and with whose key. The agent's key is in a variable of that terminal, as a Codex
  * session's is; it is looked for in the terminal's text, every command line, the workspace and the CLI's own folder. The control
  * shows that a Take Over given nothing uses the entry in the workspace's file.
  */
@@ -18,6 +18,7 @@ import { delimiter, join, resolve } from 'node:path';
 import { configureInProcessBackend, inProcessBackend, resolveDefaultShell } from '@particle-academy/fancy-term-host';
 import { agentRecord, mintAgentId } from '../../src/core/identity.js';
 import { codexConfigFiles } from '../../src/main/codex-server-names.js';
+import { TOML_BEGIN, TOML_END } from '../../src/main/config-sync-targets.js';
 import { fancyTermPort } from '../../src/main/fancy-term-port.js';
 import { providerBinary, realProgramPorts } from '../../src/main/session-host.js';
 import { takeOverLaunch } from '../../src/main/take-over-launch.js';
@@ -28,7 +29,7 @@ const outDir = resolve(outGiven); mkdirSync(outDir, { recursive: true });
 const root = realpathSync.native(mkdtempSync(join(homedir(), 'take-over-codex-')));
 const say = (line: string): void => { const text = line.replaceAll(root, '<root>'); console.log(text); appendFileSync(join(outDir, 'take-over-codex.txt'), `${text}\n`); };
 const sleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
-const OWN = `own-key-${randomUUID()}`, SHARED = `shared-key-${randomUUID()}`;
+const OWN = `own-key-${randomUUID()}`, SHARED = `shared-key-${randomUUID()}`, TOKEN = `genie-token-${randomUUID()}`;
 
 interface Body { readonly id?: number | string; readonly method?: string; readonly params?: { readonly protocolVersion?: string } }
 let asked: string[] = [], turns = 0;
@@ -39,9 +40,9 @@ const server = createServer((req, res) => {
         const url = req.url ?? '';
         let body: Body = {}; try { body = JSON.parse(raw) as Body; } catch { /* none */ }
         const json = (status: number, value: unknown): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
-        if (/^\/(own|ws)\//.test(url)) {
+        if (/^\/(own|ws|genie)\//.test(url)) {
             const header = req.headers.authorization ?? '';
-            asked.push(`${url}[${header.includes(OWN) ? 'AGENT-KEY' : header.includes(SHARED) ? 'SHARED-KEY' : 'no-key'}]`);
+            asked.push(`${url}[${header.includes(OWN) ? 'AGENT-KEY' : header.includes(SHARED) ? 'SHARED-KEY' : header === `Bearer ${TOKEN}` ? 'GENIE-TOKEN' : 'no-key'}]`);
             if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
             if (body.id === undefined) { res.writeHead(202); res.end(); return; }
             json(200, { jsonrpc: '2.0', id: body.id, result: body.method === 'initialize' ? { protocolVersion: body.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'stand-in', version: '1' } }
@@ -79,16 +80,20 @@ const holding = (folder: string, text: string): string[] => readdirSync(folder, 
 
 const wrong: string[] = [];
 let n = 0;
-async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: boolean, want: readonly string[]): Promise<void> {
+/** What the workspace's file holds: nothing, a `tynn`, a `genie` for another address, or the block Genie writes there itself. */
+type Entry = 'none' | 'tynn' | 'genie' | 'Genie’s block';
+async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: Entry, want: readonly string[]): Promise<void> {
     const dir = join(root, `row-${++n}`), ws = join(dir, 'ws'), home = join(dir, 'cli home');
     for (const folder of [join(ws, '.codex'), home]) mkdirSync(folder, { recursive: true });
     execFileSync('git', ['init', '-q'], { cwd: ws, stdio: 'ignore' });
-    const file = `[mcp_servers.tynn]\nurl = "${base}/ws/tynn"\nhttp_headers = { Authorization = "Bearer ${SHARED}" }\n`;
-    if (entry) writeFileSync(join(ws, '.codex', 'config.toml'), file);
+    const file = entry === 'tynn' ? `[mcp_servers.tynn]\nurl = "${base}/ws/tynn"\nhttp_headers = { Authorization = "Bearer ${SHARED}" }\n`
+        : entry === 'genie' ? `[mcp_servers.genie]\nurl = "${base}/ws/genie"\n`
+            : `${TOML_BEGIN}\n[mcp_servers.genie]\nurl = "${base}/genie/mcp"\nhttp_headers = { Authorization = "Bearer ${TOKEN}" }\n${TOML_END}\n`;
+    if (entry !== 'none') writeFileSync(join(ws, '.codex', 'config.toml'), file);
     writeFileSync(join(home, 'config.toml'), ['model = "gpt-5.3-codex"', 'model_provider = "standin"', 'check_for_update_on_startup = false', '[model_providers.standin]', 'name = "stand-in"', `base_url = "${base}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false',
         `[projects.${JSON.stringify(ws)}]`, 'trust_level = "trusted"', ''].join('\n'));
     const launch = how === 'nothing' ? { ok: true as const, command: 'codex', ended: () => {} } : await takeOverLaunch(agentRecord({ id: mintAgentId(), workspaceId: 'probe', provider: 'codex', name: 'probe' }), {
-        configured: providerBinary, lookup: realProgramPorts(process.env), places: [], restrict: async () => {}, codexFiles: () => codexConfigFiles(ws, home), log: say,
+        configured: providerBinary, lookup: realProgramPorts(process.env), genie: () => `${base}/genie/mcp`, places: [], restrict: async () => {}, codexFiles: () => codexConfigFiles(ws, home), log: say,
         tynn: async () => (how === 'key' ? { why: null, server: { type: 'http', name: 'tynn', url: `${base}/own/tynn`, headers: [{ name: 'Authorization', value: `Bearer ${OWN}` }] } } : { server: null, why: 'refused' }),
     });
     if (!launch.ok) { say(`ROW ${label}\n    NOT OPENED: ${launch.reason}`); wrong.push(label); return; }
@@ -96,7 +101,7 @@ async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: bool
     let text = '', exited = false, id = '';
     const offData = terminals.onData((t, data) => { if (id === '' || t === id) text += data; });
     const offExit = terminals.onExit((t) => { if (t === id) exited = true; });
-    id = terminals.open({ workspaceId: 'probe', cwd: ws, personal: true, limited: false, cols: 140, rows: 45, command: launch.command, env: { ...('env' in launch ? launch.env : {}), CODEX_HOME: home } } as Parameters<TerminalHost['open']>[0]).id;
+    id = terminals.open({ workspaceId: 'probe', cwd: ws, personal: true, limited: false, cols: 140, rows: 45, command: launch.command, env: { ...('env' in launch ? launch.env : {}), CODEX_HOME: home, GENIE_MCP_TOKEN: TOKEN } } as Parameters<TerminalHost['open']>[0]).id;
     const until = async (done: () => boolean, ms: number): Promise<boolean> => { for (const end = Date.now() + ms; Date.now() < end && !exited;) { if (done()) return true; await sleep(100); } return done(); };
     await sleep(12_000);
     terminals.write(id, 'Say done.'); await sleep(800); terminals.write(id, '\r');
@@ -107,20 +112,23 @@ async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: bool
     offData(); offExit(); await sleep(1500);
     launch.ended();
     const used = [...new Set(asked)].sort();
-    const leaks = [...(text.includes(OWN) || scrollback.includes(OWN) ? ['the terminal’s text'] : []), ...(lines.includes(OWN) ? ['a command line'] : []), ...holding(ws, OWN).map((f) => `the workspace: ${f}`), ...holding(home, OWN).map((f) => `the CLI’s folder: ${f}`)];
+    const leaks = [...(text.includes(OWN) || scrollback.includes(OWN) ? ['the terminal’s text'] : []), ...(lines.includes(OWN) || lines.includes(TOKEN) ? ['a command line'] : []), ...holding(ws, OWN).map((f) => `the workspace: ${f}`), ...holding(home, OWN).map((f) => `the CLI’s folder: ${f}`)];
     // The gauge: this start's own address is in a command line that was read, so a key in one would be seen.
     const sees = how !== 'key' || lines.includes(`${base}/own/tynn`);
-    const kept = !entry || readFileSync(join(ws, '.codex', 'config.toml'), 'utf8') === file;
+    const kept = entry === 'none' || readFileSync(join(ws, '.codex', 'config.toml'), 'utf8') === file;
     say(`ROW ${label}\n    STARTS ${launch.command}\n    ANSWERED=${answered ? 'yes' : 'NO'} | asked ${used.join(', ') || 'none'} | the key is in ${leaks.join('; ') || 'nothing looked at'} | command lines read ${sees ? 'yes' : 'NO'} | the file ${kept ? 'as it was' : 'CHANGED'}`);
     if (!answered) say(`    SCREEN ${text.replace(/[^\x20-\x7e]+/g, ' ').slice(-1500)}`);
     if (!answered || JSON.stringify(used) !== JSON.stringify(want) || leaks.length > 0 || !sees || !kept) wrong.push(label);
 }
 
-await row('CONTROL: Take Over as it was, beside an entry in the workspace', 'nothing', true, ['/ws/tynn[SHARED-KEY]']);
-await row('the agent’s own key, no entry in its files', 'key', false, ['/own/tynn[AGENT-KEY]']);
-await row('the agent’s own key, beside an entry in the workspace', 'key', true, ['/own/tynn[AGENT-KEY]']);
-await row('no key, beside an entry in the workspace: that one off', 'no key', true, []);
-await row('no key, no entry', 'no key', false, []);
+await row('CONTROL: Take Over as it was, beside an entry in the workspace', 'nothing', 'tynn', ['/ws/tynn[SHARED-KEY]']);
+await row('the agent’s own key, no entry in its files', 'key', 'none', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]']);
+await row('the agent’s own key, beside an entry in the workspace', 'key', 'tynn', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]']);
+await row('no key, beside an entry in the workspace: that one off', 'no key', 'tynn', ['/genie/mcp[GENIE-TOKEN]']);
+await row('no key, no entry', 'no key', 'none', ['/genie/mcp[GENIE-TOKEN]']);
+await row('CONTROL: Take Over as it was, beside a genie for another address', 'nothing', 'genie', ['/ws/genie[no-key]']);
+await row('beside a genie for another address: that one off, Genie’s asked', 'key', 'genie', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]']);
+await row('beside the block Genie writes there itself', 'key', 'Genie’s block', ['/genie/mcp[GENIE-TOKEN]', '/own/tynn[AGENT-KEY]']);
 say(wrong.length === 0 ? 'ALL AS EXPECTED' : `NOT AS EXPECTED: ${wrong.join('; ')}`);
 say('MEASURED TO THE END');
 server.closeAllConnections(); server.close();

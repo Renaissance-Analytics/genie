@@ -4,11 +4,12 @@
  *
  *   node + tsx: take-over-tynn-1230.live.ts <folder with the claude command> <out dir>
  *
- * The workspace's `.mcp.json` holds an old `tynn` entry with a shared key. Each row opens the CLI as Take Over does (Genie's own
+ * The workspace's `.mcp.json` holds an old `tynn` entry with a shared key, and a `genie` entry for another address. Each row opens the CLI as Take Over does (Genie's own
  * terminal host, the command take-over-launch.ts makes), sends one prompt, opens /mcp, and says which server was asked and with whose key. The
  * agent's key goes the way a session's goes: in a file of Genie's own, private, named by `--mcp-config`. It is looked for in the
  * terminal's text, every command line, the workspace, and what the CLI left in its own folder; the file is removed while the CLI
- * runs, and a tool is called after that. The control shows the shared key IS used by a Take Over with neither.
+ * runs, and a tool is called after that. Genie's own server is named in the same file, its token only by the variable's name: the row
+ * says whether the CLI fills it in, and that the workspace's `genie` is not asked. The control shows the shared key IS used by a Take Over with neither.
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -29,7 +30,7 @@ const outDir = resolve(outGiven); mkdirSync(outDir, { recursive: true });
 const root = realpathSync.native(mkdtempSync(join(homedir(), 'take-over-')));
 const say = (line: string): void => { const text = line.replaceAll(root, '<root>'); console.log(text); appendFileSync(join(outDir, 'take-over.txt'), `${text}\n`); };
 const sleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
-const OWN = `own-key-${randomUUID()}`, SHARED = `shared-key-${randomUUID()}`;
+const OWN = `own-key-${randomUUID()}`, SHARED = `shared-key-${randomUUID()}`, TOKEN = `genie-token-${randomUUID()}`;
 const ESC = String.fromCharCode(27), BEL = String.fromCharCode(7);
 /** What a terminal shows, without its control sequences and its line breaks. */
 const plain = (text: string): string => text.replace(new RegExp(`${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)`, 'g'), '').replace(new RegExp(`${ESC}\\[[0-9;?<>=]*[A-Za-z]`, 'g'), ' ');
@@ -47,9 +48,9 @@ const server = createServer((req, res) => {
         const url = req.url ?? '';
         let body: Body = {}; try { body = JSON.parse(raw) as Body; } catch { /* none */ }
         const json = (status: number, value: unknown): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
-        if (/^\/(own|ws)\//.test(url)) {
+        if (/^\/(own|ws|genie)\//.test(url)) {
             const header = req.headers.authorization ?? '';
-            asked.push({ path: url, key: header.includes(OWN) ? 'AGENT-KEY' : header.includes(SHARED) ? 'SHARED-KEY' : 'no-key', method: body.method ?? String(req.method) });
+            asked.push({ path: url, key: header.includes(OWN) ? 'AGENT-KEY' : header.includes(SHARED) ? 'SHARED-KEY' : header === `Bearer ${TOKEN}` ? 'GENIE-TOKEN' : 'no-key', method: body.method ?? String(req.method) });
             if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
             if (body.id === undefined) { res.writeHead(202); res.end(); return; }
             const name = url.slice(1).replace('/', '_');
@@ -107,13 +108,13 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     const dir = join(root, `row-${++n}`), ws = join(dir, 'ws'), home = join(dir, 'cli home'), genie = join(dir, name, 'a folder of genie');
     for (const folder of [ws, home, genie]) mkdirSync(folder, { recursive: true });
     execFileSync('git', ['init', '-q'], { cwd: ws, stdio: 'ignore' });
-    const old = JSON.stringify({ mcpServers: { tynn: { type: 'http', url: `${base}/ws/tynn`, headers: { Authorization: `Bearer ${SHARED}` } } } });
+    const old = JSON.stringify({ mcpServers: { tynn: { type: 'http', url: `${base}/ws/tynn`, headers: { Authorization: `Bearer ${SHARED}` } }, genie: { type: 'http', url: `${base}/ws/genie` } } });
     writeFileSync(join(ws, '.mcp.json'), old);
     const trusted = { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true };
     writeFileSync(join(home, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', projects: { [ws.replaceAll('\\', '/')]: trusted, [ws]: trusted } }));
     writeFileSync(join(home, 'settings.json'), JSON.stringify({ enableAllProjectMcpServers: true, permissions: { allow: ['mcp__tynn'] } }));
     const launch = how === 'neither' ? { ok: true as const, command: 'claude', ended: () => {} } : await takeOverLaunch(agentRecord({ id: mintAgentId(), workspaceId: 'probe', provider: 'claude', name: 'probe' }), {
-        configured: providerBinary, lookup: realProgramPorts(process.env), places: [genie], restrict: (folder) => restrictPrivateDirectories([folder]), log: say,
+        configured: providerBinary, lookup: realProgramPorts(process.env), genie: () => `${base}/genie/mcp`, places: [genie], restrict: (folder) => restrictPrivateDirectories([folder]), log: say,
         tynn: async () => (how === 'handed' ? { why: null, server: { type: 'http', name: 'tynn', url: `${base}/own/tynn`, headers: [{ name: 'Authorization', value: `Bearer ${OWN}` }] } } : { server: null, why: 'refused' }),
     });
     if (!launch.ok) { say(`ROW ${label}\n    NOT OPENED: ${launch.reason}`); wrong.push(label); return; }
@@ -126,7 +127,7 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     id = terminals.open({
         workspaceId: 'probe', cwd: ws, personal: true, limited: false, cols: 140, rows: 45,
         command: launch.command,
-        env: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: 'probe-not-a-key', CLAUDE_CONFIG_DIR: home, ENABLE_TOOL_SEARCH: 'false', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' },
+        env: { GENIE_MCP_TOKEN: TOKEN, ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: 'probe-not-a-key', CLAUDE_CONFIG_DIR: home, ENABLE_TOOL_SEARCH: 'false', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' },
     } as Parameters<TerminalHost['open']>[0]).id;
     const until = async (done: () => boolean, ms: number): Promise<boolean> => { for (const end = Date.now() + ms; Date.now() < end && !exited;) { if (done()) return true; await sleep(100); } return done(); };
     await sleep(12_000);
@@ -153,7 +154,7 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     const late = asked.slice(gone + 1).filter((a) => a.method === 'tools/call').map((a) => `${a.path}[${a.key}]`);
     const leaks = [
         ...(text.includes(OWN) || shown.includes(OWN) || shown.replace(/\s+/g, '').includes(OWN) || scrollback.includes(OWN) ? ['the terminal’s text'] : []),
-        ...(lines.includes(OWN) ? ['a command line'] : []),
+        ...(lines.includes(OWN) || lines.includes(TOKEN) ? ['a command line'] : []),
         ...holding(ws, OWN).map((file) => `the workspace: ${file}`), ...holding(home, OWN).map((file) => `the CLI’s folder: ${file}`), ...holding(genie, OWN).map((file) => `Genie’s folder: ${file}`),
     ];
     // The gauge: the command lines read hold this start's own settings file, so a key in one would be seen.
@@ -162,7 +163,8 @@ async function row(label: string, how: 'neither' | 'handed' | 'denied', want: { 
     say(`    /mcp SHOWS ${mcpScreen.slice(0, 500) || 'nothing'}`);
     if (!answered) say(`    SCREEN ${shown.replace(/\s+/g, ' ').slice(-1200)}`);
     const own = used.some((u) => u === '/own/tynn[AGENT-KEY]'), shared = used.some((u) => u.includes('SHARED-KEY'));
-    if (!answered || own !== want.own || shared !== want.shared || leaks.length > 0 || left.length > 0 || (how !== 'neither' && !seesOwnLine) || (how === 'handed' && !late.includes('/own/tynn[AGENT-KEY]')) || (how === 'neither' && !late.includes('/ws/tynn[SHARED-KEY]'))) wrong.push(label);
+    const genies = used.includes('/genie/mcp[GENIE-TOKEN]'), theirs = used.some((u) => u.startsWith('/ws/genie')), wrongGenie = how === 'neither' ? genies || !theirs : !genies || theirs;
+    if (!answered || wrongGenie || own !== want.own || shared !== want.shared || leaks.length > 0 || left.length > 0 || (how !== 'neither' && !seesOwnLine) || (how === 'handed' && !late.includes('/own/tynn[AGENT-KEY]')) || (how === 'neither' && !late.includes('/ws/tynn[SHARED-KEY]'))) wrong.push(label);
 }
 
 await row('CONTROL: Take Over as it was, with neither', 'neither', { own: false, shared: true });
