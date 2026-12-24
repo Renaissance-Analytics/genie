@@ -103,7 +103,8 @@ if (args[0] === 'auth' && args[1] === 'login') {
         // The code itself is not logged: only that one came.
         fs.appendFileSync(${JSON.stringify(join(root, 'standin-calls.log'))}, JSON.stringify({ args: ['code-received'], dir }) + '\\n');
         const t = JSON.parse(fs.readFileSync(${JSON.stringify(tableFile)}, 'utf8'));
-        t[dir] = { loggedIn: true, authMethod: 'api_key', apiKeySource: '/login managed key', email: 'team@example.invalid', configDirectory: dir };
+        t[dir] = args.includes('--console') ? { loggedIn: true, authMethod: 'api_key', apiKeySource: '/login managed key', email: 'team@example.invalid', configDirectory: dir }
+            : { loggedIn: true, authMethod: 'claude.ai', email: 'work@example.invalid', orgId: 'org-work', orgName: 'Example Org', subscriptionType: 'max', configDirectory: dir };
         fs.writeFileSync(${JSON.stringify(tableFile)}, JSON.stringify(t));
         console.log('Login successful.');
         process.exit(0);
@@ -298,7 +299,7 @@ const seenOf = (cdp) => cdp.evaluate((sel, work, lab, team) => {
     if (!pop) return null;
     const row = (id) => { const s = pop.querySelector('[data-account="' + id + '"]'); if (!s) return null; const live = s.querySelector('[data-account-live]');
         return { pane: s.closest('[data-accounts-pane]')?.getAttribute('data-accounts-pane'), live: live?.getAttribute('data-account-live') ?? null, differences: live?.getAttribute('data-differences') ?? null,
-            title: live?.getAttribute('title') ?? null, billing: s.querySelector('[data-account-billing]')?.textContent ?? null, org: s.querySelector('[data-account-org]')?.textContent ?? null,
+            title: live?.getAttribute('title') ?? null, billing: s.querySelector('[data-account-billing], [data-account-per-use]')?.textContent ?? null, org: s.querySelector('[data-account-org]')?.textContent ?? null,
             switch: Boolean(s.querySelector('[data-action="account-switch"]')), signIn: Boolean(s.querySelector('[data-action="account-sign-in"]')), text: s.textContent.slice(0, 160) }; };
     return { work: row(work), lab: row(lab), team: row(team), ids: [...pop.querySelectorAll('[data-account]')].map((s) => s.getAttribute('data-account')),
         add: pop.querySelectorAll('[data-accounts-add] button').length === 1 && Boolean(pop.querySelector('[data-accounts-add] [data-action="account-add"]')) };
@@ -325,7 +326,7 @@ try {
     check(seen?.work?.pane === 'active' && seen.work.live === 'ready', '4. the active account (left pane) is Signed in, from describe in its own directory', JSON.stringify(seen?.work));
     check(seen?.work?.billing === 'Subscription' && (seen.work.org ?? '').includes('Example Org'), '5. with its billing (Subscription) and its org', `${seen?.work?.billing} / ${seen?.work?.org}`);
     check(seen?.lab?.live === 'mismatch' && seen.lab.differences === 'method', '6. Lab, signed in with a Console key where a subscription was chosen, is a typed Mismatch (method)', JSON.stringify(seen?.lab));
-    check(seen?.lab?.billing === 'API usage', '7. and its billing reads API usage', String(seen?.lab?.billing));
+    check(seen?.lab?.billing === 'Paid per use', '7. and it says Paid per use (Tynn #1205)', String(seen?.lab?.billing));
     check(seen?.team?.signIn === true && seen.team.switch === false, '8. Team API, not signed in, offers Sign in, not Switch', JSON.stringify(seen?.team));
     check(seen?.add === true, '9. one Add account button is there, and no other way to add one');
     await cdp.shot('claude-accounts-1011-popover.png');
@@ -338,6 +339,13 @@ try {
     // SWITCH: one click, no login window. The chip and the book follow.
     const pagesBefore = (await targets()).filter((t) => t.type === 'page').length;
     check(await press(cdp, `${POP} [data-account="${LAB}"] [data-action="account-switch"]`), '10. Switch on Lab takes a click');
+    // PAID PER USE (Tynn #1205): who is billed is said before anything changes; Cancel leaves it, the second Switch means it.
+    const ASK = `${POP} [data-per-use-confirm]`, activeInBook = () => JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8')).active?.claude;
+    const asks = () => waitFor(cdp, [(sel) => /^Lab is paid per use: everything your Claude agents do on it is billed to lab@example[.]invalid[.] /.test(document.querySelector(sel)?.textContent ?? ''), ASK], 20_000);
+    check(await asks() && activeInBook() === WORK, '10b. it asks first, and says who is billed; Work is still the active account', await cdp.evaluate(textOf, ASK));
+    await cdp.shot('claude-accounts-1205-question.png');
+    check(await press(cdp, `${ASK} [data-action="per-use-cancel"]`) && await waitFor(cdp, [gone, ASK], 5_000) && activeInBook() === WORK, '10c. Cancel changes nothing');
+    check(await press(cdp, `${POP} [data-account="${LAB}"] [data-action="account-switch"]`) && await asks() && await press(cdp, `${ASK} [data-action="per-use-confirm"]`), '10d. asked again, the yes takes a click');
     const switched = await waitFor(cdp, [(sel) => (document.querySelector(sel)?.textContent ?? '').includes('Lab'), CHIP], 15_000);
     check(switched, '11. the chip names Lab now', await cdp.evaluate(textOf, CHIP));
     const stored = JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8'));
@@ -345,6 +353,10 @@ try {
     check((await targets()).filter((t) => t.type === 'page').length === pagesBefore, '13. no login window opened for the switch (no terminal, no TUI)');
     await openPopover(cdp);
     await cdp.shot('claude-accounts-1011-after-switch.png');
+    check(await waitFor(cdp, [(sel) => document.querySelector(sel)?.textContent === 'Paid per use', `${CHIP} [data-account-per-use]`], 10_000), '13c. the header says Paid per use beside Lab');
+    check(await closePopover(cdp), '13d. the popover closes');
+    await cdp.shot('claude-accounts-1205-header.png');
+    await openPopover(cdp);
     await waitFor(cdp, [(sel) => document.querySelector(sel)?.getAttribute('data-design-account') === 'Lab', `${POP} [data-design-auth] [data-design-account]`], 10_000);
     const designAfter = await designLine();
     check(designAfter === 'Not checked yet / Lab', '13b. after the switch it reads Not checked yet, for Lab: Work\'s Authorized is not carried over', designAfter);
@@ -354,11 +366,11 @@ try {
     const readBook = () => JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8'));
     const seeded = [WORK, LAB, TEAM, 'account_legacy_claude', 'account_legacy_codex'];
     const FORM = `${POP} [data-add-account]`;
-    /** Fill the form in, as a person does: the name typed, Console chosen, the tick taken off. */
+    /** Fill the form in, as a person does: the name typed, Console chosen. That takes the tick off by itself (Tynn #1205). */
     const fillAdd = async (form, name) => {
         await click(cdp, `${form} input[data-add-account-name], ${form} [data-add-account-name] input`);
         await cdp.send('Input.insertText', { text: name });
-        await cdp.evaluate((sel) => { const f = document.querySelector(sel); [...f.querySelectorAll('[data-add-account-method] button, [data-add-account-method] [role="radio"]')].find((el) => /Console/.test(el.textContent))?.click(); f.querySelector('[data-add-account-activate] input, [data-add-account-activate] [role="checkbox"]')?.click(); return true; }, form);
+        await cdp.evaluate((sel) => { const f = document.querySelector(sel); [...f.querySelectorAll('[data-add-account-method] button, [data-add-account-method] [role="radio"]')].find((el) => /Console/.test(el.textContent))?.click(); return true; }, form);
         await sleep(300);
     };
     check(await press(cdp, `${POP} [data-action="account-add"]`) && await waitFor(cdp, [has, FORM], 5_000), '14. Add account opens its form in the popover');
@@ -448,9 +460,17 @@ try {
         await cdp.shot('claude-accounts-1181-settings-signed-out.png');
         check(await press(cdp, `${ROW(TEAM)} [data-row-menu]`), '32. the menu of Team API takes a click');
         const items = await waitFor(cdp, `document.querySelectorAll('[data-row-item]').length > 0`, 5_000) ? JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-row-item]')].map((e) => e.textContent.trim()))`)) : [];
-        check(JSON.stringify(items) === JSON.stringify(['Sign in again', 'Rename', 'Check usage now', 'Forget', 'Sign out and remove']), '33. it holds everything else', JSON.stringify(items));
+        check(JSON.stringify(items) === JSON.stringify(['Sign in again', 'Rename', 'Forget', 'Sign out and remove']), '33. it holds everything else, and no read of its usage, which costs', JSON.stringify(items));
+        const paidRead = await cdp.evaluate(textOf, `${ROW(TEAM)} [data-account-usage-paid]`);
+        check(/^Paid per use: read only when you ask.*costs a little/.test(paidRead ?? ''), '33a. that is a button in the row, which says so (Tynn #1205)', String(paidRead));
         await cdp.shot('claude-accounts-1181-settings-menu.png');
         await press(cdp, `${ROW(TEAM)} [data-row-menu]`);
+        const ROW_ASK = `${ROW(TEAM)} [data-per-use-confirm]`;
+        check(await cdp.evaluate(textOf, `${ROW(TEAM)} [data-account-per-use]`) === 'Paid per use' && await press(cdp, `${ROW(TEAM)} [data-action="account-switch"]`)
+            && await waitFor(cdp, [(sel) => /^Team API is paid per use: .+ is billed to team@example[.]invalid[.] /.test(document.querySelector(sel)?.textContent ?? ''), ROW_ASK], 20_000), '33b. Settings says Paid per use, and a Switch there asks the same (Tynn #1205)', await cdp.evaluate(textOf, ROW_ASK));
+        await cdp.evaluate(toMiddle, ROW(TEAM));
+        await cdp.shot('claude-accounts-1205-settings-question.png');
+        check(await press(cdp, `${ROW_ASK} [data-action="per-use-cancel"]`) && await waitFor(cdp, [gone, ROW_ASK], 5_000) && readBook().active?.claude === LAB, '33c. Cancel leaves Lab the active account');
         const loginsOfWork = () => calls().filter((c) => c.args[0] === 'auth' && c.args[1] === 'login' && c.dir === dirOf(WORK)).length;
         check(await press(cdp, `${ROW(WORK)} [data-action="account-sign-in"]`), '34. Sign in again takes a click');
         const codeField = `${ROW(WORK)} [data-sign-in-pending="${WORK}"] [data-sign-in-code] input`;

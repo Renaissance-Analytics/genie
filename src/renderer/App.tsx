@@ -69,7 +69,8 @@ import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
-import { accountsActionOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
+import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
+import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { AgentWindows, connectRemote, type RemoteClient, type RemoteState } from './remote-bridge.js';
 import { redialer } from './remote-redial.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
@@ -1342,7 +1343,12 @@ function DesktopApp({ bridge }: AppProps) {
     /** An account action from outside the Accounts popover: refused, it says why, with Retry (Tynn #1160). */
     const actOnAccounts = useCallback((action: AccountsAction, title: string): void => {
         const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => actOnAccounts(action, title) } });
-        void accountsAct(action).then((r) => { if (!r.ok) refused(r.reason); }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
+        void accountsAct(action).then((r) => {
+            if (r.ok) return;
+            // Not a refusal: who is billed, asked before the switch (Tynn #1205).
+            if (r.confirm) { showAlert({ title: r.confirm.known ? PAID_PER_USE : PAYMENT_UNKNOWN, body: r.reason, action: { label: 'Switch', run: () => actOnAccounts(confirmedAction(action), title) } }); return; }
+            refused(r.reason);
+        }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
     }, [accountsAct, showAlert]);
     // A FAILED SIGN-IN TRIED AGAIN OR PUT AWAY, in any window, takes its notice here with it (Tynn #1165).
     const failedSignIns = useRef<readonly string[]>([]);

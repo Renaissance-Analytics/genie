@@ -1,4 +1,5 @@
 import { claudeAccounts, type ClaudeAccountSelection, type ClaudeAccountStatus } from '@particle-academy/prism-acp';
+import { accountPayment, type PaymentFacts } from '../core/account-payment.js';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
 import type { KnownAccount } from '../core/switch-offer.js';
@@ -68,9 +69,9 @@ export function claudeSignedInByView(account: Pick<AccountRecord, 'id' | 'provid
     return accounts.some((a) => a.provider === account.provider && a.configDir === undefined && view[a.id]?.signedIn === true) ? false : null;
 }
 
-/** What an offer of a switch needs of each account: only one the last read says is signed in is offered (Tynn #1160; Codex, issue #860). */
-export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<Partial<Record<string, Readonly<Record<string, { readonly signedIn: boolean }>>>>>): KnownAccount[] {
-    return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, signedIn: claudeSignedInByView(a, all, views[a.provider] ?? {}) }));
+/** What an offer of a switch needs of each account: only one the last read says is signed in is offered (Tynn #1160; Codex, issue #860), and paid by a subscription (Tynn #1205). */
+export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<Partial<Record<string, Readonly<Record<string, NonNullable<PaymentFacts['live']> & { readonly signedIn: boolean }>>>>>): KnownAccount[] {
+    return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, signedIn: claudeSignedInByView(a, all, views[a.provider] ?? {}), payment: accountPayment({ live: views[a.provider]?.[a.id], plan: a.identity.plan, method: a.method }), ...(a.identity.email === null && a.configDir === undefined && views[a.provider]?.[a.id] === undefined ? { nobody: true as const } : {}) }));
 }
 
 /** What a read of every account of one provider says, kept and read again (the class below); `read` never rejects for one account. */
@@ -94,6 +95,12 @@ abstract class AccountsLive {
     /** Refresh when the last one is older than `maxAgeMs` (a window opening the popover asks for this). */
     refreshIfOlder(maxAgeMs: number, now = Date.now()): void {
         if (this.#running === null && now - this.#at >= maxAgeMs) void this.refresh();
+    }
+
+    /** The view, read again first unless that was done in the last `maxAgeMs` (0: always). What it costs is said before a switch (Tynn #1205). */
+    async upToDate(maxAgeMs: number, now = Date.now()): Promise<Readonly<Record<string, ClaudeAccountLive>>> {
+        if (this.#running !== null || now - this.#at >= maxAgeMs) await this.refresh();
+        return this.#view;
     }
 
     /**

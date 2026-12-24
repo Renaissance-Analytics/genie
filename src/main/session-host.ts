@@ -1753,6 +1753,11 @@ export class SessionHost {
      * never dictate agent operations, only rate limits." Each running agent of the provider draws on the new account from its
      * next clean idle: one idle now moves now; one in a turn, a tool, an approval or with work queued moves when that is over.
      */
+    /** The provider's agents running now, on whichever account (Tynn #1205): the ones a switch is for. */
+    runningOf(provider: string): number {
+        return [...this.#running.values()].filter((entry) => entry.provider === provider).length;
+    }
+
     /**
      * THE AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084): per account they are still on, how many. An agent moves at its next
      * clean idle, and a busy one may not have one for hours; the panel says so instead of leaving the person to guess.

@@ -6,7 +6,8 @@
  *   node scripts/account-switch-truth-cdp.mjs            (Linux: under xvfb-run when there is no display)
  *
  * Seeded: three Claude accounts with folders of their own. Spent is active and its week is used up; Roomy is signed in with
- * 65 % of its week left; Away has the most room, but nobody is signed in to it. Then:
+ * 65 % of its week left; Away has more room, but nobody is signed in to it; Metered, signed in, has the most, but is paid per use, so it is
+ * never suggested nor switched to by itself (Tynn #1205). Then:
  *   T1 the switch offer names Roomy and never Away (shot 01)
  *   T2 Sign in to Away fails: the popover keeps why, with Retry; Retry signs in again; Dismiss puts it away (shot 02)
  *   T3 Switch to Roomy while Claude Code cannot be asked: refused in the popover with Retry, Spent still active (shot 03)
@@ -14,6 +15,8 @@
  *      its reason; never "switched", no sign-in started, Spent still active (shot 04)
  *   T5 Roomy is signed out too: no switch, no sign-in, and the line says which account is not signed in (shot 05)
  *   T6 Roomy is signed in again: Genie switches, and says it only once the account book has Roomy active (shot 06)
+ *   T6e the person's own Switch to Metered says who is billed and for how many agents, and Cancel changes nothing (shot 07; Tynn #1205)
+ *   T6j all that time nothing read Metered's usage, though Roomy's was read by itself; its own button says it costs a little and reads it once (shot 08)
  *   T7 Take Over on atlas: Claude Code opens in Roomy's own folder, the active account's (Tynn #1183)
  */
 import { callFunction } from './cdp-call.mjs';
@@ -65,7 +68,7 @@ class Cdp {
 }
 
 // THE ACCOUNTS. Names are fixtures (no person).
-const SPENT = `account_${'e'.repeat(32)}`, ROOMY = `account_${'f'.repeat(32)}`, AWAY = `account_${'a'.repeat(32)}`;
+const SPENT = `account_${'e'.repeat(32)}`, ROOMY = `account_${'f'.repeat(32)}`, AWAY = `account_${'a'.repeat(32)}`, METERED = `account_${'d'.repeat(32)}`;
 const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1089aaaa0001';
 const HOUR = 3_600_000;
 
@@ -90,10 +93,11 @@ try {
         const built = spawnSync(csc, ['/nologo', '/target:exe', '/platform:x64', `/out:${binary}`, resolve('scripts', 'stub-cli-exe-1067.cs')], { encoding: 'utf8', timeout: 120_000, windowsHide: true });
         demand(built.status === 0, `csc could not build the stand-in .exe: ${((built.stdout ?? '') + (built.stderr ?? '')).slice(-400)}`);
     }
-    const spentDir = join(genie, 'accounts', 'claude', SPENT), roomyDir = join(genie, 'accounts', 'claude', ROOMY), awayDir = join(genie, 'accounts', 'claude', AWAY);
-    mkdirSync(spentDir, { recursive: true }); mkdirSync(roomyDir, { recursive: true }); mkdirSync(awayDir, { recursive: true });
+    const spentDir = join(genie, 'accounts', 'claude', SPENT), roomyDir = join(genie, 'accounts', 'claude', ROOMY), awayDir = join(genie, 'accounts', 'claude', AWAY), meteredDir = join(genie, 'accounts', 'claude', METERED);
+    mkdirSync(spentDir, { recursive: true }); mkdirSync(roomyDir, { recursive: true }); mkdirSync(awayDir, { recursive: true }); mkdirSync(meteredDir, { recursive: true });
     const roomyIn = { loggedIn: true, authMethod: 'claude.ai', email: 'roomy@example.invalid', subscriptionType: 'max', configDirectory: roomyDir, used: 0.35 };
-    const table = { [spentDir]: { loggedIn: true, authMethod: 'claude.ai', email: 'spent@example.invalid', subscriptionType: 'max', configDirectory: spentDir, spent: true }, [roomyDir]: roomyIn };
+    const table = { [spentDir]: { loggedIn: true, authMethod: 'claude.ai', email: 'spent@example.invalid', subscriptionType: 'max', configDirectory: spentDir, spent: true }, [roomyDir]: roomyIn,
+        [meteredDir]: { loggedIn: true, authMethod: 'api_key', apiKeySource: '/login managed key', email: 'metered@example.invalid', orgId: 'org-metered', orgName: 'Example Org', configDirectory: meteredDir, used: 0.02 } };
     /** Who is signed in where from now on; Away has no entry, so `auth status` there says nobody is. */
     const setRoomy = (state) => { if (state === null) delete table[roomyDir]; else table[roomyDir] = state; writeFileSync(join(stubDir, 'status.json'), JSON.stringify(table)); };
     setRoomy(roomyIn);
@@ -114,12 +118,13 @@ try {
         { id: SPENT, provider: 'claude', legacy: false, label: 'Spent', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'spent@example.invalid', plan: 'max' }, createdAt: created, configDir: spentDir, method: 'subscription' },
         { id: ROOMY, provider: 'claude', legacy: false, label: 'Roomy', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'roomy@example.invalid', plan: 'max' }, createdAt: created, configDir: roomyDir, method: 'subscription' },
         { id: AWAY, provider: 'claude', legacy: false, label: 'Away', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'away@example.invalid', plan: 'max' }, createdAt: created, configDir: awayDir, method: 'subscription' },
+        { id: METERED, provider: 'claude', legacy: false, label: 'Metered', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'metered@example.invalid', plan: null }, createdAt: created, configDir: meteredDir, method: 'console' },
     ] }, null, 2));
     // Each account's own last reading, as the host saves them (Tynn #1070): Spent's week used up, Roomy's 65 % left, Away's 95 %.
     const now = Date.now();
     const win = (leftPct, resetsAtMs) => ({ window: '7d', usedPct: 100 - leftPct, leftPct, resetsAtMs, over: false });
     const reading = (accountId, w) => ({ source: { provider: 'claude', accountId }, runId: 'seed', room: { plan: null, window: '7d', leftPct: w.leftPct, resetsAtMs: w.resetsAtMs, over: false, windows: [w] } });
-    writeFileSync(join(genie, 'headroom-board.json'), JSON.stringify({ format: 2, readings: [reading(SPENT, win(0, now + 144 * HOUR)), reading(ROOMY, win(65, now + 72 * HOUR)), reading(AWAY, win(95, now + 72 * HOUR))] }));
+    writeFileSync(join(genie, 'headroom-board.json'), JSON.stringify({ format: 2, readings: [reading(SPENT, win(0, now + 144 * HOUR)), reading(ROOMY, win(65, now + 72 * HOUR)), reading(AWAY, win(95, now + 72 * HOUR)), reading(METERED, win(98, now + 72 * HOUR))] }));
     // Its conversation is in the shared session store, so it can move to Roomy on its own thread.
     mkdirSync(join(root, '.claude', 'projects', '-workspace'), { recursive: true });
     writeFileSync(join(root, '.claude', 'projects', '-workspace', `${SESSION}.jsonl`), `${JSON.stringify({ type: 'summary', sessionId: SESSION })}\n`);
@@ -155,6 +160,9 @@ try {
     const offer = await eventually('the offer', async () => { const t = await text(`${POP} [data-switch-offer]`); return t && /Roomy/.test(t) ? t : null; }, 60_000);
     check('T1a', Boolean(offer), 'the offer suggests Roomy, signed in with room', offer ?? await text(POP));
     check('T1b', !/Away/.test((await text(`${POP} [data-switch-offer]`)) ?? 'Away'), 'and never Away, which nobody is signed in to, though it has the most room');
+    check('T1c', !/Metered/.test((await text(`${POP} [data-switch-offer]`)) ?? 'Metered'), 'nor Metered, which is paid per use, though it has more');
+    const apart = await text(`${POP} [data-accounts-per-use]`);
+    check('T1d', /Paid per use/.test((await text(`${POP} [data-account="${METERED}"] [data-account-per-use]`)) ?? '') && /Metered/.test(apart ?? '') && !/Roomy|Away/.test(apart ?? ''), 'Metered is listed apart, and says Paid per use', apart);
     await shot('01-offer-names-signed-in');
 
     // T2: a sign-in that fails.
@@ -219,9 +227,9 @@ try {
     // T5: nobody is signed in to an account with room.
     setRoomy(null);
     const nobody = await eventually('the signed-out line', async () => { const t = await text(LINE); return /not signed in/.test(t ?? '') ? t : null; }, 90_000);
-    check('T5a', /^No signed-in Claude account has room: Spent is out until .+\. Away has room but is not signed in\./.test(nobody ?? ''), 'only signed-out accounts have room: said so, and none is offered', nobody ?? await text(LINE));
+    check('T5a', /^No other signed-in Claude subscription has room: Spent is out until .+\. Away has room but is not signed in\./.test(nobody ?? ''), 'only a signed-out account and one paid per use have room: said so, and neither is offered', nobody ?? await text(LINE));
     check('T5b', !(await there(`${LINE} [data-action="switch-account"]`)), 'no Switch to a signed-out account');
-    check('T5c', logins().length === signInsAsked && active() === SPENT && json(bookFile).accounts.length === 5, 'no sign-in was started, no account added, Spent still active');
+    check('T5c', logins().length === signInsAsked && active() === SPENT && json(bookFile).accounts.length === 6, 'no sign-in was started, no account added, Spent still active');
     await shot('05-automatic-signed-out');
 
     // T6: signed in again, Genie switches, and says so once it has.
@@ -233,6 +241,31 @@ try {
     check('T6c', Boolean(await maybe('atlas told', () => page.evaluate(async (id) => { const d = await window.genieTest.agentDetail(id); return JSON.stringify(d?.rows ?? []).includes('so Genie switched to Roomy'); }, atlas.id), 20_000)), 'atlas, which it was made for, is told in its own stream');
     check('T6d', logins().length === signInsAsked, 'still with no sign-in started');
     await shot('06-automatic-switch-happened');
+
+    // T6e: the person's own switch to the one paid per use (Tynn #1205): who is billed, for how many agents, before anything starts.
+    const ASK = `${POP} [data-per-use-confirm]`;
+    await openPopover();
+    check('T6e', await press(`${POP} [data-account="${METERED}"] [data-action="account-switch"]`), 'Switch to Metered takes a click');
+    const asked = await maybe('the question', () => text(ASK), 20_000);
+    check('T6f', /^Metered is paid per use: everything your Claude agents do on it is billed to Example Org[.] This starts now, for 1 agent[.]/.test(asked ?? ''), 'it says who is billed and for how many agents', asked ?? await text(POP));
+    check('T6g', active() === ROOMY, 'and nothing has changed yet', active());
+    await shot('07-paid-per-use-question');
+    check('T6h', await press(`${ASK} [data-action="per-use-cancel"]`) && Boolean(await maybe('the question gone', async () => !(await there(ASK)), 5_000)), 'Cancel takes a click');
+    await sleep(1_500);
+    check('T6i', active() === ROOMY, 'Roomy is still the active account', active());
+    // T6j: its usage is a turn somebody pays for, so only the person asks for one (Tynn #1205). Roomy's own is the control: the same gauge.
+    // The stand-in writes one line for a launch and one for each message it is sent: a turn is a message, never the launch before it.
+    const turnsOn = (dir) => calls().filter((c) => c.probe && c.dir === dir && c.said !== undefined).length;
+    const launchesOn = (dir) => calls().filter((c) => c.probe && c.dir === dir && c.args !== undefined).length;
+    check('T6j', turnsOn(roomyDir) > 0 && turnsOn(meteredDir) === 0, 'the open panel read Roomy by itself, and never Metered', { Roomy: turnsOn(roomyDir), Metered: turnsOn(meteredDir) });
+    const PAID = `${POP} [data-account="${METERED}"] [data-account-usage-paid]`;
+    check('T6k', /^Paid per use: read only when you ask/.test((await text(PAID)) ?? '') && /costs a little/.test((await text(`${PAID} [data-action="check-usage"]`)) ?? ''), 'Metered says it is read only when asked for, and what that costs', await text(PAID));
+    await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), PAID);
+    await sleep(300); await shot('08-paid-per-use-usage');
+    check('T6l', await press(`${PAID} [data-action="check-usage"]`) && Boolean(await maybe('Metered read', async () => turnsOn(meteredDir) === 1, 30_000)), 'its button reads it');
+    await sleep(3_000);
+    check('T6m', turnsOn(meteredDir) === 1 && launchesOn(meteredDir) === 1, 'one press, one paid read: one launch, one turn', { turns: turnsOn(meteredDir), launches: launchesOn(meteredDir) });
+    await closePopover();
 
     // T7: the TUI of a Take Over is the active account's too. The stand-in logs each launch with its folder; only a TUI has no arguments.
     const opened = await page.evaluate(async (id) => window.genieTest.takeOver(id), atlas.id);
