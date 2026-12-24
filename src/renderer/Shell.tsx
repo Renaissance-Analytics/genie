@@ -1547,6 +1547,7 @@ function ShellBody({
                         onRestartAndSend={onRestartAndSend}
                         onDiscardDraft={onDiscardDraft}
                         onResolveQueued={readOnly ? undefined : onResolveQueued}
+                        turnStopping={chatSession?.stopAsked}
                         onStopTurn={chatTurnStop && chatThread && !readOnly ? () => onCancelTurn?.(chatThread.agentId, 'stop') : undefined}
                         // Interrupt and send (item 21): the same cancel, but an INTERRUPT: what waits is already with the provider and runs next,
                         // so the agent is not held for the person to type again, and Genie's notices still reach it (Tynn #672 part 3).

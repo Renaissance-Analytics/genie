@@ -2325,7 +2325,7 @@ export class AgentSession {
 
     /** Someone asked for this turn to stop, and it has not ended yet. An interrupt that goes on with a message is not that. */
     get stopAsked(): boolean {
-        return false;
+        return this.#cancelPending?.intent === 'stop' && this.#inTurn;
     }
 
     /**

@@ -22,7 +22,7 @@ const progress: HostAction = { shows: 'progress', again: false };
 export const HOST_ACTIONS = {
     'agent.start': answer,
     'agent.stop': answer,
-    'agent.stop-turn': answer,
+    'agent.stop-turn': progress,
     'agent.resume-limit': answer,
     'agent.account-retry': answer,
     'accounts.dismiss-offer': answer,

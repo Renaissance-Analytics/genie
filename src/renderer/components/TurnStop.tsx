@@ -1,9 +1,22 @@
+import type { CancelOutcome } from '../../core/session.js';
 import { HostButton } from './HostButton.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { BAR_ACTION } from './TopBar.js';
 
+type CancelRefusal = Extract<CancelOutcome, { ok: false }>['reason'];
+const NOT_STOPPED: Record<CancelRefusal, string> = {
+    'no-turn': 'That turn has already ended.',
+    'not-running': 'The agent is not running any more.',
+    unsupported: 'This agent cannot stop one turn. Stop agent ends the whole session.',
+    refused: 'The agent did not take the stop. The turn may still be running.',
+};
+
 /** The host's answer to a stop, a no in words. */
-export const turnStopAnswer = (answer: unknown): unknown => answer;
+export function turnStopAnswer(answer: unknown): unknown {
+    const reason = answer !== null && typeof answer === 'object' && 'reason' in answer ? answer.reason : null;
+    const words = typeof reason === 'string' && Object.hasOwn(NOT_STOPPED, reason) ? NOT_STOPPED[reason as CancelRefusal] : null;
+    return words === null ? answer : { ok: false, reason: words };
+}
 
 /**
  * `STOP THIS TURN` — the one turn Stop, drawn where the running turn is shown: beside the Agent view's state pill
@@ -18,14 +31,15 @@ export const turnStopAnswer = (answer: unknown): unknown => answer;
  *
  * Hook-free, so a test presses it without a DOM. Only drawn when `turnStopOffered` says the turn CAN be stopped.
  */
-export function TurnStop({ onStop, of, agentName, className, iconOnly = false }: { /** The agent whose turn it is. */ of: string; onStop: () => unknown; agentName?: string | undefined; /** The host took the stop and the turn has not ended yet. */ stopping?: boolean | undefined; className?: string | undefined; /** In the top bar (TopBar.tsx): the icon, named for a screen reader; no words. */ iconOnly?: boolean }) {
+export function TurnStop({ onStop, of, agentName, stopping, className, iconOnly = false }: { /** The agent whose turn it is. */ of: string; onStop: () => unknown; agentName?: string | undefined; /** The host took the stop and the turn has not ended yet. */ stopping?: boolean | undefined; className?: string | undefined; /** In the top bar (TopBar.tsx): the icon, named for a screen reader; no words. */ iconOnly?: boolean }) {
     return (
         <HostButton action="agent.stop-turn" of={of} size="xs" labelClassName="contents"
             type="button"
             data-action="stop-turn"
             {...(iconOnly ? { 'aria-label': 'Stop this turn' } : {})}
             title={`Stop this turn — ${agentName ?? 'the agent'} keeps running`}
-            run={onStop}
+            underWay={stopping}
+            run={async () => turnStopAnswer(await onStop())}
             className={iconOnly ? `${BAR_ACTION} ${className ?? ''}` : `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)] ${className ?? ''}`}
         >
             <Icon name="square" size="xs" />
