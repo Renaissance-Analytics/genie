@@ -9,7 +9,7 @@ import { registerAppIcons } from '../src/renderer/icons.js';
 import { answerGoing, answersOf, letAnswerGo, useWithLeftAnswers } from '../src/renderer/kept-answers.js';
 import { questionBridge, type QuestionPreload, type QuestionProtocol, type QuestionView } from '../src/renderer/question-bridge.js';
 import { DeckOnDashboard } from './helpers/deck-on-dashboard.js';
-import { pressOn, typeKeys } from './helpers/typing.js';
+import { clearField, pressOn, typeKeys } from './helpers/typing.js';
 
 /*
  * NOTHING THE PERSON TYPES IN A QUESTION IS EVER LOST (Tynn #1250; the owner, 2026-12-23: "I was just typing in the FTQ and
@@ -60,6 +60,15 @@ function goesOnTyping(field: HTMLTextAreaElement): void {
     expect([field.selectionStart, field.selectionEnd]).toEqual([8, 8]);
     typeKeys(field, 'fast ');
     expect(note().value).toBe('use the fast one');
+}
+
+/** Emptied, the question is still there with the cursor in it, and what is typed next is kept. */
+function writesAnew(field: HTMLTextAreaElement): void {
+    expect(document.querySelector('[data-question-left]')).not.toBeNull();
+    expect(note()).toBe(field);
+    expect(document.activeElement).toBe(field);
+    typeKeys(field, 'no, the other');
+    expect(note().value).toBe('no, the other');
 }
 
 /** happy-dom lays nothing out: its row of tabs is 0 wide and holds one tab, the rest behind "+N". Here it has a window's width. */
@@ -216,6 +225,20 @@ describe('the question window, when the question goes while the person is writin
         expect(w.done).toEqual(['q_1']);
     });
 
+    it('emptied to write it anew, it stays too: the field, the cursor and the next words', async () => {
+        const w = await page(view([q('q_1', V0), next]));
+        const field = beginTyping();
+        w.show(view([next]));
+        clearField(field);
+        writesAnew(field);
+        clearField(field);
+        // Main says its queue again while there is nothing in it.
+        w.show(view([next]));
+        writesAnew(field);
+        pressOn(act$('question-let-go'));
+        expect(document.querySelector('[data-question-window]')?.getAttribute('data-question-window')).toBe('q_2');
+    });
+
     it('another machine’s may only be disconnected: it says so', async () => {
         const w = await page(view([q('remote:7:q_1', V0), next]));
         beginTyping();
@@ -288,6 +311,42 @@ for (const [where, Surface] of [['the Deck', Deck], ['the phone', Phone]] as con
             pressOn(act$('question-let-go'));
             expect(document.querySelector('[data-question-note]')).toBeNull();
         });
+
+        it('withdrawn, then emptied to write it anew: it stays until the person closes it', () => {
+            draw(<Surface items={[q('q_1', V0)]} />);
+            const field = beginTyping();
+            draw(<Surface items={[]} />);
+            clearField(field);
+            // Nothing to copy or send until there is something in it.
+            expect([act$('question-copy')!.disabled, act$('question-tell')?.disabled ?? true]).toEqual([true, true]);
+            writesAnew(field);
+            expect(act$('question-copy')!.disabled).toBe(false);
+            clearField(field);
+            draw(<Surface items={[]} />);
+            writesAnew(field);
+            clearField(field);
+            pressOn(act$('question-let-go'));
+            expect(document.querySelector('[data-question-note]')).toBeNull();
+        });
+
+        it('withdrawn, then the only pick taken back: it stays until the person closes it', () => {
+            draw(<Surface items={[q('q_1', V0)]} />);
+            pressOn(option('SQLite'));
+            draw(<Surface items={[]} />);
+            pressOn(option('SQLite'));
+            expect(picked()).toEqual([]);
+            pressOn(option('Postgres'));
+            expect(picked()).toEqual(['Postgres']);
+            expect(document.querySelector('[data-question-left]')).not.toBeNull();
+        });
+
+        it('CONTROL: withdrawn with nothing written in it, it goes', () => {
+            draw(<Surface items={[q('q_1', V0)]} />);
+            const field = beginTyping();
+            clearField(field);
+            draw(<Surface items={[]} />);
+            expect(document.querySelector('[data-question-note]')).toBeNull();
+        });
     });
 }
 
@@ -305,6 +364,17 @@ describe('the Deck, more', () => {
         expect(document.activeElement).toBe(field);
         expect(field.selectionStart).toBe(8);
         expect(field.value).toBe('use the one');
+    });
+
+    it('its agent was removed: the form being written in stays open when it is emptied', () => {
+        draw(<Deck items={[q('q_1', V0)]} />);
+        const field = beginTyping();
+        draw(<Deck items={[q('q_1', V0, { stale: 'agent-gone' })]} />);
+        clearField(field);
+        expect(note()).toBe(field);
+        expect(document.activeElement).toBe(field);
+        typeKeys(field, 'no, the other');
+        expect(note().value).toBe('no, the other');
     });
 
     it('left with something written, it can be sent to its agent as a message; the words are what was typed', () => {

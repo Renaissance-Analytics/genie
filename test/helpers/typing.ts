@@ -17,4 +17,15 @@ export function typeKeys(field: HTMLTextAreaElement, text: string): void {
     }
 }
 
+/** Takes everything out of a field in one go, as select all and Delete do. */
+export function clearField(field: HTMLTextAreaElement): void {
+    if (document.activeElement !== field) return;
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    act(() => {
+        set.call(field, '');
+        field.setSelectionRange(0, 0);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+}
+
 export const pressOn = (el: Element | null): void => { act(() => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); };

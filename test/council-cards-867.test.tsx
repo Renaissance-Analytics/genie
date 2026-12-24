@@ -266,6 +266,35 @@ describe('the page can be scrolled clear of the cards', () => {
         } finally { spy.mockRestore(); }
     });
 
+    it('A CARD THAT LEAVES DOES NOT MOVE THE PAGE (Tynn #1250): the room it had stays under what is scrolled to, and goes as the person scrolls', async () => {
+        let resized = (): void => {}, height = 300;
+        vi.stubGlobal('ResizeObserver', class { constructor(say: () => void) { resized = say; } observe() { resized(); } unobserve() {} disconnect() {} });
+        const spy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
+        try {
+            const clear = () => host.style.getPropertyValue('--toast-clear'), room = () => Number.parseInt(clear() || '0', 10);
+            await act(async () => { root.render(<><main><div className="pb-[var(--toast-clear,0px)]">rows</div></main><ToastColumn>card</ToastColumn></>); });
+            // A page of 1000 px and the room below it, seen through 400: scrolled to its end, over the cards.
+            const main = host.querySelector('main')!;
+            Object.defineProperties(main, { clientHeight: { get: () => 400 }, scrollHeight: { get: () => 1000 + room() } });
+            const to = (top: number) => { main.scrollTop = top; main.dispatchEvent(new Event('scroll')); };
+            to(1000 + 332 - 400);
+            height = 120; resized();
+            expect(clear()).toBe('332px');
+            height = 0; resized();
+            expect(clear()).toBe('332px');
+            // Up a little: what is no longer needed is given back, and nothing on the screen moves by it.
+            to(800);
+            expect(clear()).toBe('200px');
+            // Another card needs less than that; a taller one more.
+            height = 120; resized();
+            expect(clear()).toBe('200px');
+            height = 300; resized();
+            expect(clear()).toBe('332px');
+            height = 0; resized(); to(600);
+            expect(clear()).toBe('');
+        } finally { spy.mockRestore(); }
+    });
+
     it('the councils page leaves that much below its content, and there is always room above the cards', async () => {
         await show([]);
         const scroll = host.querySelector('[data-councils-scroll]')!;

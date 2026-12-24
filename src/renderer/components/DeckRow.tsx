@@ -2,7 +2,7 @@ import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import type { QuestionImageDraft } from '../../core/question-images.js';
 import { useState, type ReactNode, type RefObject } from 'react';
 import { QuestionForm } from './QuestionForm.js';
-import { draftWritten, questionRead } from '../../core/question-drafts.js';
+import { draftHeld, questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { personText } from '../../core/person-text.js';
@@ -87,7 +87,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const questions = read.answer.kind === 'form' ? (read.answer.questions ?? null) : null;
     const dismissable = onDismiss !== undefined && isDismissable(item);
     const focused = item.id === focusId;
-    const showForm = item.answer.kind === 'form' && questions !== null && (stale === undefined || opened || draftWritten(draft));
+    const showForm = item.answer.kind === 'form' && questions !== null && (stale === undefined || opened || draftHeld(draft));
     // THE QUESTION MAXIMIZED (Tynn #1019): it fills the window below the title bar; Esc (taken first) or its button restores it.
     const max = usePreviewFull();
     // This row's own flight: an agent parks one approval at a time, so the agent is the identity (core/approval-answering.ts).
@@ -233,7 +233,8 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                         answering={answeringHere}
                         refusal={formRefusal?.itemId === item.id ? formRefusal.reason : null}
                         {...(draft ? { initial: draft } : {})}
-                        onDraft={(d) => keepAnswer(item.id, d)}
+                        // Being written in, it is open: emptying the note must not fold the form away under the person.
+                        onDraft={(d) => { setOpened(true); keepAnswer(item.id, d); }}
                         onSubmit={(selections, notes, images, older) => (images ? onAnswerForm?.(older ?? item, selections, notes, images) : onAnswerForm?.(older ?? item, selections, notes))}
                         onDismiss={dismissable ? (notes, older) => onDismiss?.(older ?? item, notes) : undefined}
                         onTell={onTell && item.agentId !== null ? (text) => onTell(item, text) : undefined}
