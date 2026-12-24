@@ -132,6 +132,15 @@ export function knownHosts(storage: TokenStorage, held?: { hosts(): string[]; fo
     };
 }
 
+/** What Tynn's list says of a workstation, as far as remembering it goes. */
+type ListedWorkstations = { readonly ok: true; readonly workstations: readonly { readonly id: string; readonly sessionOnly?: boolean | undefined }[] } | { readonly ok: false };
+
+export async function rememberWorkstation(hosts: Pick<ReturnType<typeof knownHosts>, 'noteConnected'>, _list: () => Promise<ListedWorkstations>, seen: { id: string; name: string | null; at: number }): Promise<void> {
+    hosts.noteConnected(`relay:${seen.id}`, seen.name, seen.at);
+}
+
+export function forgetLinkMachines(_hosts: Pick<ReturnType<typeof knownHosts>, 'list' | 'forget'>, _list: ListedWorkstations): void {}
+
 /**
  * OPEN A HOST IN ITS OWN WINDOW (Genie 1's remote.open; the two-VM proof, 2026-10-20): through the bridge that can open
  * windows — the injected one (tests), else this window's own (`window.genie`, the real app) — and only with neither does

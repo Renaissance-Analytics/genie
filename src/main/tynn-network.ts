@@ -38,6 +38,8 @@ export interface TynnWorkstation {
      * known (the relay could not be asked, or an older Tynn that does not say). `active` above is the RECORD's state.
      */
     readonly online: boolean | null;
+    /** Reached by a share LINK this person opened: a pass for one visit (Tynn #724, #1299). Listed while it lasts, never `mine`, never remembered. */
+    readonly sessionOnly?: true | undefined;
 }
 
 /** `refusedByTynn`: Tynn refused THIS caller (401/404/419 — it never says why), as against Tynn unreachable or broken. */

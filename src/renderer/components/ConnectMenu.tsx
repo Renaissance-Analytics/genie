@@ -80,10 +80,15 @@ function PresenceDot({ online }: { online: boolean | null | undefined }) {
 /** The one thing to press on a row: filled, so it reads as a button at a glance (the owner, 2026-10-27). */
 const OPEN_BUTTON = 'inline-flex items-center rounded-md bg-[var(--primary)] px-2.5 py-1 text-xs font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] disabled:cursor-default disabled:opacity-60';
 
+/** How often the list is asked for again while it is on screen with a share link's machine on it. */
+export const LINK_RECHECK_MS = 20_000;
+
 export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {} }: {
     list: TynnWorkstationList;
     onOpenWorkstation?: ((workstation: TynnWorkstationRow) => void) | undefined;
     opening?: Readonly<Record<string, ConnectProgress>> | undefined;
+    /** Ask Tynn again without a word: a share link's machine leaves when its visit is over (Tynn #1299). */
+    onRecheck?: (() => void) | undefined;
 }) {
     if (!list.ok || list.workstations.length === 0) {
         return (
@@ -172,6 +177,8 @@ export interface ConnectMenuProps {
     readonly refresh?: ConnectProgress | undefined;
     /** Read Tynn's list again (Retry, and the menu's own refresh button). */
     readonly onRefresh?: (() => void) | undefined;
+    /** Ask Tynn again without a word, while a share link's machine is on the list. */
+    readonly onRecheck?: (() => void) | undefined;
     /** Fill the space it is given (the ⌘K dialog); else the title-bar popover's own width. */
     readonly fill?: boolean | undefined;
 }
