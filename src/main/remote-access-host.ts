@@ -6,6 +6,7 @@ import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
 import { ACTIVITY_LOG_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
+import { GuestMailOff } from './guest-mail-off.js';
 import { RemoteHost, type CrossStationPort, type GuestMailPort, type HostApi } from './remote-host.js';
 import type { ProtocolOffer } from '../core/protocol-version.js';
 import { HOST_WORKSPACE_READ_METHODS } from './host-alone-api.js';
@@ -213,7 +214,7 @@ export class RemoteAccessHost {
             ...(options.createLocalUploads ? { createLocalUploads: options.createLocalUploads } : {}),
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
-            ...(options.guestMail ? { guestMail: options.guestMail } : {}),
+            ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
         });
         return new RemoteAccessHost(remote, pairing, devices);
     }
@@ -245,8 +246,8 @@ export class RemoteAccessHost {
     }
 
     /** Take or refuse mail from the agents of the person behind that connection (Tynn #1268). */
-    setAgentMail(connectionId: string, on: boolean): void {
-        this.remote.setAgentMail(connectionId, on);
+    setAgentMail(connectionId: string, on: boolean): Promise<void> {
+        return this.remote.setAgentMail(connectionId, on);
     }
 
     answerPair(id: string, allow: boolean): { ok: true } | { ok: false; reason: string } {
@@ -320,7 +321,7 @@ export class RemoteAccessService {
             case 'setAgentMail': {
                 const [id, on] = args;
                 if (typeof id !== 'string' || typeof on !== 'boolean') throw new Error('setAgentMail names a connection and on or off');
-                a.setAgentMail(id, on);
+                await a.setAgentMail(id, on);
                 return true;
             }
             case 'answerPair': return a.answerPair(String(args[0]), args[1] === true);

@@ -1,5 +1,6 @@
 import { guestMailRefusal, GUEST_MAIL_EVENT, isGuestMailMethod, type GuestMailMethod } from '../core/guest-mail.js';
 import type { GuestMailLink } from './guest-mail-host.js';
+import type { GuestMailOff } from './guest-mail-off.js';
 import { guestSiteRefusal, SHARED_SITES_EVENT, sharedSites, type RouteFact, type SharedSitesAnswer, type SiteFact } from '../core/shared-sites.js';
 import { LatestPush } from '../core/latest-push.js';
 import { isGenieOwnScratch } from './scratch-terminal.js';
@@ -427,8 +428,8 @@ export class RemoteHost {
     #featuresRevision = 0;
     #crossStation: CrossStationPort | null = null;
     readonly #guestMail: GuestMailPort | null;
-    /** The people whose agents' mail the person here turned off (Tynn #1268), by who their grant proves; kept until Genie closes. */
-    readonly #mailOff = new Set<string>();
+    /** The people whose agents' mail the person here turned off (Tynn #1268), by who their grant proves. Absent = everybody's is. */
+    readonly #mailOff: GuestMailOff | null;
     /** Connections that made a call other than agent mail between workstations: a person's window (P9 `personFrom`). */
     readonly #persons = new WeakSet<Connection>();
 
@@ -436,11 +437,12 @@ export class RemoteHost {
      * `confirm`: the desktop's "Pair this device?" (core/pair-confirm.ts). Required — a correct PIN pairs nothing until the
      * person presses Allow on this machine (q_8c07b142; Genie 1's confirmPair).
      */
-    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; guestMail?: GuestMailPort }) {
+    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff }) {
         this.#api = deps.api;
         // Given at construction (the review of #2180, finding 1): no call can arrive before it is here.
         this.#crossStation = deps.crossStation ?? null;
         this.#guestMail = deps.guestMail ?? null;
+        this.#mailOff = deps.guestMailOff ?? null;
         const protocol = deps.protocol;
         const build = deps.build ?? 'dev';
         this.#offer = typeof protocol === 'function' ? protocol : protocol ? () => protocol : () => remoteOffer('host', build);
@@ -752,16 +754,23 @@ export class RemoteHost {
     /** Whether a guest's agents may message those here (Tynn #1268); nothing for a connection that never carries such mail. */
     #agentMail(connection: Connection): { agentMail?: boolean } {
         const guest = connection.socket.preAuth?.guest;
-        return this.#guestMail === null || guest === undefined || connection.auth!.isOwner || connection.auth!.readonly ? {} : { agentMail: !this.#mailOff.has(guest) };
+        return this.#guestMail === null || guest === undefined || connection.auth!.isOwner || connection.auth!.readonly ? {} : { agentMail: !this.#mailIsOff(guest) };
     }
 
-    /** Take or refuse agent mail from the person behind that connection, on every one of theirs; set at THIS machine, as `setMode` is. */
-    setAgentMail(connectionId: string, on: boolean): void {
+    #mailIsOff(guest: string): boolean {
+        return this.#mailOff === null || this.#mailOff.has(guest);
+    }
+
+    /**
+     * Take or refuse agent mail from the person behind that connection, on every one of theirs; set at THIS machine, as
+     * `setMode` is. In force at once, and kept over a restart (guest-mail-off.ts): rejects, in words, when it could not be.
+     */
+    async setAgentMail(connectionId: string, on: boolean): Promise<void> {
         const guest = this.#connections.get(connectionId)?.socket.preAuth?.guest;
-        if (guest === undefined) return;
-        if (on) this.#mailOff.delete(guest);
-        else this.#mailOff.add(guest);
+        if (guest === undefined || this.#mailOff === null) return;
+        const kept = this.#mailOff.set(guest, !on);
         this.#changed();
+        await kept;
     }
 
     /** Why this connection carries no agent mail now, or null. */
@@ -772,7 +781,7 @@ export class RemoteHost {
         const guest = connection.socket.preAuth?.guest ?? null;
         return guestMailRefusal({
             isOwner: auth.isOwner, local: connection.local, readonly: auth.readonly, viewOnly: this.#viewOnlyRefusal(connection) !== null, locked: this.#locked,
-            workspaceId: auth.workspaceId, guest, mailOff: guest !== null && this.#mailOff.has(guest),
+            workspaceId: auth.workspaceId, guest, mailOff: guest !== null && this.#mailIsOff(guest),
         }, this.#hostName);
     }
 

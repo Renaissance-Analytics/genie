@@ -290,14 +290,14 @@ describe('who sends none, and sees no agent', () => {
         const [v, second, namesake] = [await visitor(ONE), await visitor(ONE), await visitor({ ...ONE, sub: 'user_3' })];
         const rows = () => host.remote.connections().map((c) => c.agentMail);
         expect(rows()).toEqual([true, true, true]);
-        host.remote.setAgentMail(host.remote.connections()[0]!.id, false);
+        await host.remote.setAgentMail(host.remote.connections()[0]!.id, false);
         expect(rows()).toEqual([false, false, true]);
         await refusedBoth(v, 'agent mail is turned off for you on studio');
         await refusedBoth(second, 'agent mail is turned off for you on studio');
         expect((await namesake.write('open@garden')).ok).toBe(true);
         const again = await visitor(ONE);
         expect((await again.write('open@garden')).ok, 'still off when they come back').toBe(false);
-        host.remote.setAgentMail(host.remote.connections()[0]!.id, true);
+        await host.remote.setAgentMail(host.remote.connections()[0]!.id, true);
         expect((await v.write('open@garden')).ok).toBe(true);
     });
 
@@ -411,9 +411,9 @@ describe('an agent here answers', () => {
         host.remote.setMode('wren', 'view');
         expect(await mail.send(atlas, to, 'x')).toMatchObject({ ok: false });
         host.remote.setMode('wren', 'control');
-        host.remote.setAgentMail(id, false);
+        await host.remote.setAgentMail(id, false);
         expect(await mail.send(atlas, to, 'x')).toMatchObject({ ok: false });
-        host.remote.setAgentMail(id, true);
+        await host.remote.setAgentMail(id, true);
         host.remote.lock();
         expect(await mail.send(atlas, to, 'x')).toMatchObject({ ok: false });
         host.remote.unlock();
