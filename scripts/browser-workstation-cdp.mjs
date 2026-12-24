@@ -281,7 +281,11 @@ try {
     reader.close(); await closeRemote(g);
 
     // 7. THE SAME MACHINE BY ITS ADDRESS AND A PIN, with nothing of Tynn between them.
-    check(await choose(HERE) && await saysThat((s) => s.rows.length === 1, 60_000) !== null, '19-CONTROL-connected-to-none-again', await text());
+    // The page just refused is still a tab of that machine, which keeps it listed (13): closed, as a person closes it.
+    const home = await choose(HERE);
+    const left = await saysThat((s) => s.chosen === HERE && s.tabs.some((t) => t.machine === THERE));
+    await click(await chrome(), `[data-browser-close="${left?.tabs.find((t) => t.machine === THERE).id}"]`);
+    check(home && await saysThat((s) => s.rows.length === 1, 60_000) !== null, '19-CONTROL-connected-to-none-again', await text());
     await g.viewer.page.evaluate((u) => window.genie.remoteWindows.open(u), ADDRESS);
     const direct = await until(async () => (await g.viewer.targets()).find((t) => t.type === 'page' && decodeURIComponent(String(t.url)).includes(`remote=${ADDRESS}`)), 60_000);
     const there = await Page.connect(direct.webSocketDebuggerUrl);
