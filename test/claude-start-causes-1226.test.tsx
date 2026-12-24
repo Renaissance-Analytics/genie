@@ -274,8 +274,8 @@ describe('who may ask the host for it', () => {
     const claude = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'atlas' });
     const codex = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'clio' });
     const ports = (answer: ClaudeConfigRepair) => {
-        const asked: (string | null)[] = [], lines: string[] = [];
-        return { asked, lines, ports: { registry: { find: (id: string): AgentRecord | null => [claude, codex].find((r) => r.id === id) ?? null }, repairClaudeConfig: async (agreed: string | null) => { asked.push(agreed); return answer; }, log: (line: string) => { lines.push(line); } } };
+        const asked: (string | null)[] = [], lines: string[] = [], said: string[] = [];
+        return { asked, lines, said, ports: { chatNotice: (id: string, words: string) => { said.push(`${id} ${words}`); }, registry: { find: (id: string): AgentRecord | null => [claude, codex].find((r) => r.id === id) ?? null }, repairClaudeConfig: async (agreed: string | null) => { asked.push(agreed); return answer; }, log: (line: string) => { lines.push(line); } } };
     };
 
     it('a Claude Code agent: the yes is passed on, and a repair is one line of the host’s log, without the file’s place', async () => {
@@ -283,9 +283,14 @@ describe('who may ask the host for it', () => {
         expect(await repairClaudeConfigFor(p.ports, claude.id, 'yes-1')).toEqual({ ok: true, done: true, put: 'copy' });
         expect(p.asked).toEqual(['yes-1']);
         expect(p.lines).toEqual([`claude config repaired agent=${claude.id} put=copy`]);
+        // The card goes as the agent starts, so its chat keeps what was done to the person's file.
+        expect(p.said).toEqual([`${claude.id} Genie put back Claude Code’s own copy of its settings file, .claude.json. The damaged one is kept beside it.`]);
+        const lost = ports({ ok: true, done: true, put: 'defaults' });
+        await repairClaudeConfigFor(lost.ports, claude.id, 'yes-1');
+        expect(lost.said).toEqual([`${claude.id} Genie put Claude Code’s damaged settings file, .claude.json, aside under a new name beside it. Claude Code starts with default settings.`]);
         const plan = ports({ ok: true, done: false, plan: { kept: 'k', copiedAt: null, agreed: 'a' } });
         await repairClaudeConfigFor(plan.ports, claude.id, null);
-        expect(plan.lines).toEqual([]);
+        expect([...plan.lines, ...plan.said]).toEqual([]);
     });
 
     it('another provider’s agent, an unknown one, or a host that cannot: refused, and nothing is asked', async () => {
@@ -298,6 +303,9 @@ describe('who may ask the host for it', () => {
 
     it('genie-host gives it the folder of the account in use', () => {
         expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain("repairClaudeConfig: (agreed) => repairClaudeConfig(claudeConfigPlace(accountLaunchDir(accounts.activeFor('claude')), userHome()), agreed),");
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain('chatNotice: (id, words) => { host.chatNotice(id, words); },');
+        const api = readFileSync('src/main/host-alone-api.ts', 'utf8') + readFileSync('src/main/agent-ops-api.ts', 'utf8');
+        for (const passed of ['...(ports.chatNotice ? { chatNotice: ports.chatNotice } : {}),', '...(wiring.chatNotice ? { chatNotice: wiring.chatNotice } : {}),']) expect(api).toContain(passed);
     });
 });
 

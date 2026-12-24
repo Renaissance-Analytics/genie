@@ -653,7 +653,7 @@ function ShellBody({
     const readOnly = look !== null;
     const lookWords = useOnlyLook();
     // What is the machine's own takes full control of it: one that may only look, or was given one workspace, is told who can.
-    const startInstead = (failure: StartFailure) => insteadOfButton(failure, remote?.host ?? 'the other machine', readOnly ? 'look' : scoped ? 'workspace' : 'all');
+    const startInstead = (failure: StartFailure | undefined) => failure && insteadOfButton(failure, remote?.host ?? 'the other machine', readOnly ? 'look' : scoped ? 'workspace' : 'all');
     /*
      * GENIE'S NOTICES AS TOASTS (Tynn #1068): Genie's own items, and anything with no agent row on the Dashboard to sit on, in
      * the same column. The board's agents: the roster's, less the hibernated or sleeping workspaces' (the Dashboard draws none
@@ -1322,7 +1322,7 @@ function ShellBody({
                                 onStopToolCall={readOnly ? undefined : onStopToolCall}
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
-                                onFixStart={onFixStart} startInstead={startInstead}
+                                onFixStart={onFixStart}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onDesignLogin={scoped ? undefined : onDesignLogin}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
@@ -1565,7 +1565,7 @@ function ShellBody({
                         loadAttachment={loadAttachment}
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
-                        onFixStart={onFixStart} startInstead={startInstead}
+                        onFixStart={onFixStart}
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}

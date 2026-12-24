@@ -2,7 +2,6 @@
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatContext } from '../src/core/chat-view.js';
 import type { StartCause, StartFailure } from '../src/core/claude-start-failure.js';
@@ -12,7 +11,7 @@ import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentV
 import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyout.js';
 import { MobileAgent } from '../src/renderer/components/MobileShell.js';
 import { StartFailureCard, type StartFixAnswer } from '../src/renderer/components/StartFailureCard.js';
-import { insteadOfButton } from '../src/renderer/start-fix.js';
+import { insteadOfButton, type WindowMay } from '../src/renderer/start-fix.js';
 
 /**
  * THE CARD FOR THE NEW REASONS CLAUDE CODE DOES NOT START (Tynn #1226): it says what would be done to the person's file and
@@ -128,22 +127,26 @@ describe('who may press it', () => {
         expect(buttons()).toEqual(['Repair it']);
     });
 
-    it('in the desktop chat and the Agent view alike', () => {
-        const agent = { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared' as const };
+    const agent = { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared' as const };
+    const fix = () => Promise.resolve({ ok: true as const });
+    const chat = (may: WindowMay) => {
         const thread: ChatThread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: chatContext({ agent, session: session(DAMAGED), rows: [] }), messages: [] };
-        const fix = () => Promise.resolve({ ok: true as const });
-        for (const [may, shown] of [['workspace', 0], ['all', 1]] as const) {
-            const startInstead = (f: StartFailure) => insteadOfButton(f, 'studio', may);
-            for (const html of [
-                renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onFixStart={fix} startInstead={startInstead} />),
-                renderToStaticMarkup(<AgentView agent={{ ...agent, cwd: '/w/orbit', instructions: null }} session={session(DAMAGED)} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} onStart={() => {}} onStop={() => {}} onTakeOver={() => {}} now={() => 2_000}
-                    ops={{ mode: 'manual', accessScope: 'self', budgetUsd: null, deletePreview: null, diagnosis: null, lastOutcome: null } as unknown as AgentOpsProps} onFixStart={fix} startInstead={startInstead} />),
-            ]) {
-                expect(html.match(/data-action="start-fix"/g) ?? []).toHaveLength(shown);
-                expect(html.includes(WHO)).toBe(shown === 0);
+        return <ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onFixStart={fix} startInstead={insteadOfButton(DAMAGED, 'studio', may)} />;
+    };
+    const view = (may: WindowMay) => (
+        <AgentView agent={{ ...agent, cwd: '/w/orbit', instructions: null }} session={session(DAMAGED)} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} onStart={() => {}} onStop={() => {}} onTakeOver={() => {}} now={() => 2_000}
+            ops={{ mode: 'manual', accessScope: 'self', budgetUsd: null, deletePreview: null, diagnosis: null, lastOutcome: null } as unknown as AgentOpsProps} onFixStart={fix} startInstead={insteadOfButton(DAMAGED, 'studio', may)} />
+    );
+
+    for (const [name, draw] of [['the desktop chat', chat], ['the Agent view', view]] as const) {
+        it(`${name}: set to look only and back while it is open, it follows at once`, () => {
+            for (const [may, shown] of [['all', true], ['look', false], ['all', true], ['workspace', false]] as const) {
+                act(() => root.render(draw(may)));
+                expect(q('[data-action="start-fix"]') !== null, may).toBe(shown);
+                expect(q('[data-start-instead]')?.textContent, may).toBe(shown ? undefined : WHO);
             }
-        }
-    });
+        });
+    }
 
     it('is wired: the phone’s page and the desktop’s shell say what this window may', () => {
         const page = /<MobileAgent\s[^]*?\n {12}\/>/.exec(readFileSync('src/renderer/App.tsx', 'utf8'))?.[0] ?? '';

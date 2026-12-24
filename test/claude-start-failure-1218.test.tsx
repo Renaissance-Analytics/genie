@@ -217,7 +217,7 @@ describe('the card, in the chat and in the Agent view', () => {
         const read = (p: string) => readFileSync(join(import.meta.dirname, '..', p), 'utf8');
         expect(read('src/main/session-host.ts')).toContain('start: session.startFailure');
         expect(read('src/renderer/App.tsx')).toMatch(/onFixStart=\{\(agentId, fix\) => fixStart\(agentId, fix, \{/);
-        expect(read('src/renderer/Shell.tsx').match(/onFixStart=\{onFixStart\} startInstead=\{startInstead\}/g)).toHaveLength(2);
+        expect(read('src/renderer/Shell.tsx').match(/onFixStart=\{onFixStart\} startInstead=\{startInstead\((?:agentDetail|chatSession)\b/g)).toHaveLength(2);
     });
 });
 

@@ -122,6 +122,8 @@ export interface AgentOpsPorts {
     applyOnStart?(id: AgentRecord['id']): ApplyWhen;
     /** Claude Code's .claude.json of the account in use (Tynn #1226): the plan, or the repair once `agreed` to. Absent = refused. */
     repairClaudeConfig?(agreed: string | null): Promise<ClaudeConfigRepair>;
+    /** One line of Genie's in the agent's chat. Absent = nothing is said there. */
+    chatNotice?(id: AgentRecord['id'], words: string): void;
     /** The host's lifecycle log: a changed setting is one line (Tynn #1053). Absent = nothing is logged; it is never why a write fails. */
     log?(line: string): void;
 }
@@ -202,7 +204,7 @@ export async function restartAgent(ports: AgentRestartPorts, agentId: string, ki
  * CLAUDE CODE'S DAMAGED .claude.json (Tynn #1226), asked for from the card of an agent that could not start. The file is the
  * account's, not the agent's. The log has the agent and what was put, never the file's place or content.
  */
-export async function repairClaudeConfigFor(ports: Pick<AgentOpsPorts, 'log' | 'repairClaudeConfig'> & { registry: Pick<AgentOpsPorts['registry'], 'find'> }, agentId: string, agreed: string | null): Promise<ClaudeConfigRepair> {
+export async function repairClaudeConfigFor(ports: Pick<AgentOpsPorts, 'log' | 'repairClaudeConfig' | 'chatNotice'> & { registry: Pick<AgentOpsPorts['registry'], 'find'> }, agentId: string, agreed: string | null): Promise<ClaudeConfigRepair> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
     if (record.provider !== 'claude') return { ok: false, reason: `${record.name} does not run on Claude Code.` };
