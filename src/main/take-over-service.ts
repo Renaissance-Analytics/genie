@@ -2,7 +2,7 @@ import { Coalescer, realSchedule } from '../core/coalesce.js';
 import type { AgentRecord } from '../core/identity.js';
 import type { TakeOverProbe } from '../core/observed.js';
 import type { Caller } from './mcp-tools.js';
-import type { TakeOverHost } from './take-over-host.js';
+import { takeOverRefused, type TakeOverHost } from './take-over-host.js';
 
 /**
  * TAKE OVER, OWNED BY GENIE-HOST (Tynn #553, host split P5d.5c). Who has a TUI open is decided in one place, so a client's click
@@ -33,6 +33,8 @@ export interface TakeOverServicePorts {
     untrustedNow(record: AgentRecord): boolean;
     /** Why its provider's CLI may not start now (it is being replaced, Tynn #1153), or `null`. */
     heldNow?(record: AgentRecord): string | null;
+    /** Why the terminal just opened was not started, or `null` once it was (`TerminalHost.startRefusal`). */
+    startRefusal?(terminalId: string): Promise<string | null>;
     onChange(view: TakeOverView): void;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly now?: () => number;
@@ -65,6 +67,13 @@ export class TakeOverService {
         return this.#ports.host.start(record, path, this.#ports.tuiFor(record), { window: false });
     }
 
+    /** The click: {@link start}, answered once its terminal runs. One that was not started is the reason, never an empty window (Tynn #1303). */
+    async open(agentId: unknown): Promise<TakeOverStart> {
+        const started = this.start(agentId);
+        const refused = started.ok && started.started === true ? await this.#ports.startRefusal?.(started.terminalId) ?? null : null;
+        return refused === null ? started : { ok: false, reason: takeOverRefused(refused) };
+    }
+
     ended(terminalId: string): void {
         this.#ports.host.windowClosed(terminalId);
     }
@@ -77,7 +86,7 @@ export class TakeOverService {
     call(method: string, args: readonly unknown[]): unknown {
         switch (method) {
             case 'status': return this.view();
-            case 'start': return this.start(args[0]);
+            case 'start': return this.open(args[0]);
             case 'ended': this.ended(typeof args[0] === 'string' ? args[0] : ''); return null;
             default: throw new Error(`take over has no ${method}`);
         }

@@ -145,11 +145,21 @@ export function findBatchFile(name: string, ports: LookupPorts = { platform: pro
 
 /**
  * Windows always runs a batch file through cmd, so an argument can be a command to it however it's quoted. The argument
- * that can't go to one, or `null`. fancy-pty 0.5.0 refuses the same set.
+ * that can't go to one, or `null`. fancy-pty refuses the same set, from 0.5.0.
  */
 export function unsafeBatchArgument(program: string, args: readonly string[]): string | null {
     if (!/\.(cmd|bat)$/i.test(program)) return null;
     return args.find((arg) => /[&|<>^%"!\r\n]/.test(arg)) ?? null;
+}
+
+/** Why such a start was refused, in words. */
+export function batchRefusalWords(command: string, argument: string): string {
+    return `${command} is a batch file, and Windows would read part of its argument "${argument}" as a command. Nothing was started.`;
+}
+
+/** Whether a start was refused for that, by Genie or by fancy-pty: trying again cannot change it. */
+export function isBatchRefusal(reason: string): boolean {
+    return /is a batch file, and Windows would read part of its argument|refusing to start the batch file/.test(reason);
 }
 
 export function resolveProgram(name: string, ports: LookupPorts = { platform: process.platform, env: process.env }): string {
