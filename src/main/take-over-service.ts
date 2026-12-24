@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Coalescer, realSchedule } from '../core/coalesce.js';
 import type { AgentRecord } from '../core/identity.js';
 import type { TakeOverProbe } from '../core/observed.js';
@@ -27,7 +28,7 @@ export interface TakeOverServicePorts {
     find(id: string): AgentRecord | null;
     workspacePath(record: AgentRecord): string | null;
     /** The provider's own CLI, resolved the way a session resolves it, with what Genie starts it with (take-over-launch.ts). */
-    launchFor(record: AgentRecord): Promise<TakeOverLaunch>;
+    launchFor(record: AgentRecord, /** What this one window is known by to Genie's server. */ caller: string): Promise<TakeOverLaunch>;
     /**
      * THE WORKSPACE'S VERDICT AS IT IS NOW (Tynn #364), the one its agents read (genie-host's `hostUntrustedNow`): read at each
      * click, never kept. `true` = not trusted, or not read yet.
@@ -68,12 +69,13 @@ export class TakeOverService {
         if (!asked.ok) return asked;
         // Already open: found, and nothing is made for it.
         if (this.#ports.host.probe(asked.record.id) !== null) return this.#ports.host.start(asked.record, asked.path, '', { window: false });
-        const launch = await this.#ports.launchFor(asked.record);
+        const caller = `takeover_${randomUUID()}`;
+        const launch = await this.#ports.launchFor(asked.record, caller);
         if (!launch.ok) return launch;
         // Asked again: trust, the account or the workspace may have changed while the key was read.
         const now = this.#mayStart(agentId);
         let started: TakeOverStart;
-        try { started = now.ok ? this.#ports.host.start(now.record, now.path, launch.command, { window: false, noTynn: launch.noTynn, env: launch.env, ended: () => { launch.ended(); } }) : now; }
+        try { started = now.ok ? this.#ports.host.start(now.record, now.path, launch.command, { window: false, caller, noTynn: launch.noTynn, env: launch.env, ended: () => { launch.ended(); } }) : now; }
         catch (error) { started = { ok: false, reason: takeOverRefused(error instanceof Error ? error.message : String(error)) }; }
         if (!started.ok || started.started === false) launch.ended();
         return started;

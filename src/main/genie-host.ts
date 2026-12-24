@@ -985,7 +985,8 @@ async function main(): Promise<void> {
         host: takeOverHost,
         find: (id) => hostRegistry.find(id),
         workspacePath: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? null,
-        launchFor: (record) => takeOverLaunch(record, {
+        launchFor: (record, caller) => takeOverLaunch(record, {
+            caller,
             configured: providerBinary,
             lookup: realProgramPorts(process.env),
             tynn: (agent) => agentKeys.takeOver(agent),

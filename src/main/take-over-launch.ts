@@ -9,6 +9,7 @@ import type { NoTynn } from '../core/take-over-tynn.js';
 import type { TakeOverKey } from './agent-tynn-prep.js';
 import { CLAUDE_LAUNCH_SETTINGS } from './claude-launch-settings.js';
 import { codexGiven } from './codex-server-names.js';
+import { SESSION_HEADER } from './mcp-callers.js';
 import { pidAlive } from './engine-launch.js';
 
 /**
@@ -29,6 +30,8 @@ import { pidAlive } from './engine-launch.js';
 export type TakeOverLaunch = { readonly ok: true; readonly command: string; /** What Codex reads the key from. */ readonly env?: Readonly<Record<string, string>> | undefined; /** Why it has no Tynn, which its window says. */ readonly noTynn?: NoTynn | undefined; ended(): void } | { readonly ok: false; readonly reason: string };
 
 export interface TakeOverLaunchPorts {
+    /** What this one window is known by to Genie's server: its connection says it, not an id the model passes on. */
+    readonly caller?: string;
     /** The CLI's own file, found the way a session finds it, or `undefined`: its bare name. */
     readonly configured: (provider: string) => string | undefined;
     readonly lookup: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>;
@@ -63,7 +66,7 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
 
     let key: TakeOverKey = { server: null, why: 'failed' };
     try { key = await ports.tynn(record); } catch (error) { ports.log?.(`take over: no Tynn key for ${record.name}: ${reasonOf(error)}`); }
-    if (record.provider === 'codex') return codexLaunch(started.join(' '), key, ports.genie?.() ?? null, ports.codexFiles?.(record) ?? []);
+    if (record.provider === 'codex') return codexLaunch(started.join(' '), key, ports.genie?.() ?? null, ports.codexFiles?.(record) ?? [], ports.caller);
     const problems: string[] = [];
     for (const place of ports.places) {
         // Windows runs a batch file through cmd, which reads some characters of a path as part of a command: no quoting stops it.
@@ -88,14 +91,14 @@ export const codexKeepsTo = (...variables: readonly string[]): string[] =>
 /** A server in its files, off for this start. Codex wants a whole entry even of one that is off; nothing is asked at this address. */
 const codexOff = (name: string, program: boolean): string[] => [`mcp_servers.${name}.enabled=false`, program ? `mcp_servers.${name}.command=off` : `mcp_servers.${name}.url=http://127.0.0.1:1`];
 
-function codexLaunch(command: string, key: TakeOverKey, genie: string | null, files: readonly string[]): TakeOverLaunch {
+function codexLaunch(command: string, key: TakeOverKey, genie: string | null, files: readonly string[], caller: string | undefined): TakeOverLaunch {
     const own: McpServer[] = genie === null ? [] : [{ type: 'http', name: 'genie', url: genie, headers: [] }];
     const given = codexGiven([...own, ...(key.server === null ? [] : [key.server])], files);
     const named = (name: string): McpServer | undefined => given.servers.find((s) => (given.ours.get(s.name) ?? s.name) === name);
     const server = named('tynn'), genies = named('genie');
     // The person's own `genie` goes off only for Genie's to stand in its place.
     const set = given.off.filter((name) => name === 'tynn' || genies !== undefined).flatMap((name) => codexOff(name, given.programs.has(name)));
-    if (genies !== undefined && genie !== null) set.push(`mcp_servers.${genies.name}.url=${genie}`, `mcp_servers.${genies.name}.bearer_token_env_var=GENIE_MCP_TOKEN`);
+    if (genies !== undefined && genie !== null) set.push(`mcp_servers.${genies.name}.url=${genie}`, `mcp_servers.${genies.name}.bearer_token_env_var=GENIE_MCP_TOKEN`, ...(caller === undefined ? [] : [`mcp_servers.${genies.name}.http_headers.${SESSION_HEADER}=${caller}`]));
     const bearer = server !== undefined && 'url' in server ? server.headers.find((h) => h.name === 'Authorization')?.value.replace(/^Bearer /, '') : undefined;
     if (server !== undefined && 'url' in server && bearer !== undefined) set.push(`mcp_servers.${server.name}.url=${server.url}`, `mcp_servers.${server.name}.bearer_token_env_var=${CODEX_TYNN_KEY}`);
     set.push(...codexKeepsTo(...(genie === null ? [] : ['GENIE_MCP_TOKEN']), ...(bearer === undefined ? [] : [CODEX_TYNN_KEY])));
@@ -118,7 +121,7 @@ async function privateFiles(place: string, tynn: McpServer | null, ports: TakeOv
         const server = tynn !== null && 'url' in tynn ? { type: tynn.type, url: tynn.url, headers: Object.fromEntries(tynn.headers.map((h) => [h.name, h.value])) } : null;
         const args = ['--settings', write('settings.json', { ...CLAUDE_LAUNCH_SETTINGS, ...(server === null ? { deniedMcpServers: [{ serverName: 'tynn' }] } : {}) })];
         const genie = ports.genie?.() ?? null;
-        const servers = { ...(genie === null ? {} : claudeMcpConfig({ mcpUrl: genie }).mcpServers), ...(server === null ? {} : { tynn: server }) };
+        const servers = { ...(genie === null ? {} : claudeMcpConfig({ mcpUrl: genie, headers: ports.caller === undefined ? {} : { [SESSION_HEADER]: ports.caller } }).mcpServers), ...(server === null ? {} : { tynn: server }) };
         // Last: it takes every word after it.
         if (Object.keys(servers).length > 0) args.push('--mcp-config', write('mcp.json', { mcpServers: servers }));
         return { args, remove };

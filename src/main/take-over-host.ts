@@ -136,9 +136,9 @@ export class TakeOverHost {
      * terminal over the link — no window here. `started` then says whether this click started the TUI (the remote window
      * may end it) or found one already open (not its to end).
      *
-     * `tui` is the whole command line, `env` what the program is given beside it, and `ended` what to do when it is over (take-over-launch.ts).
+     * `caller` is what its connection to Genie's server already names (Tynn #1230), `tui` the whole command line, `env` what the program is given beside it, and `ended` what to do when it is over (take-over-launch.ts).
      */
-    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean; noTynn?: NoTynn | undefined; env?: Readonly<Record<string, string>> | undefined; ended?: () => void } = {}): { ok: true; terminalId: string; started?: boolean; noTynn?: NoTynn } | { ok: false; reason: string } {
+    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean; caller?: string; noTynn?: NoTynn | undefined; env?: Readonly<Record<string, string>> | undefined; ended?: () => void } = {}): { ok: true; terminalId: string; started?: boolean; noTynn?: NoTynn } | { ok: false; reason: string } {
         const window = options.window !== false;
         const existing = this.#live.get(record.id);
         if (existing) {
@@ -150,7 +150,7 @@ export class TakeOverHost {
         // the pty exists, because the environment must be in place at spawn; the pty's own id is a
         // different key and stays the terminal host's. This host is the one place that maps the two.
         const mcp = this.#mcp();
-        const callerId = `takeover_${randomUUID()}`;
+        const callerId = options.caller ?? `takeover_${randomUUID()}`;
         let configDir: string | undefined;
         if (this.#accountFor) {
             const account = this.#accountFor(record);

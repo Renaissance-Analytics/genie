@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentId, AgentRecord } from '../core/identity.js';
-import type { Caller } from './mcp-tools.js';
+import type { Caller, Registration } from './mcp-tools.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
 
 /**
- * WHO IS CALLING GENIE'S MCP, for an agent SESSION. A Take Over window passes its terminal's id as `terminalId`; an
- * agent session has no terminal, so Genie configures its session with a key in its own header (`SESSION_HEADER`). Each
+ * WHO IS CALLING GENIE'S MCP, for an agent SESSION: Genie configures it with a key in its own header (`SESSION_HEADER`). A Take
+ * Over window has the id minted for that one window there (Tynn #1230, take-over-launch.ts). Each
  * agent gets its own key here — random, not derived from its id, stable for the run — and the key resolves back to
  * that agent. A key nobody minted resolves to nothing: Genie never guesses who is calling.
  */
@@ -74,4 +74,25 @@ export function callerFrom<C>(args: Readonly<Record<string, unknown>>, headers: 
     const terminalId = typeof args.terminalId === 'string' ? args.terminalId : headers.terminalid;
     if (!terminalId) return 'Genie could not tell who is calling: a Genie session is known by its session (leave terminalId out); an agent in a plain terminal passes the value of GENIE_TERMINAL_ID';
     return resolve(terminalId) ?? `terminal ${terminalId} is not one Genie knows; nothing was done`;
+}
+
+/**
+ * THE CONNECTION AND THE ID A CALL PASSES NAME TWO DIFFERENT CALLERS (Tynn #1230): `callerFrom` takes the connection's, and this says
+ * so in the log, once for each pair and tool. A model may read the id of another window in its shell, or make one up.
+ */
+export function withCallerDisagreements(registrations: readonly Registration[], resolve: (id: string) => { readonly agentId: string; readonly agentName: string } | null, log: (line: string) => void): Registration[] {
+    const said = new Set<string>();
+    return registrations.map((r) => ({
+        ...r,
+        handler: async (args, context) => {
+            const session = context.headers?.['genie-session'], passed = args.terminalId;
+            if (typeof session === 'string' && typeof passed === 'string' && passed !== session) {
+                const caller = resolve(session), other = resolve(passed);
+                const line = caller === null || other?.agentId === caller.agentId ? null
+                    : `mcp: ${r.definition.name} was called on ${caller.agentName}’s connection with the terminal id of ${other?.agentName ?? 'nobody Genie knows'}; it is taken for ${caller.agentName}`;
+                if (line !== null && !said.has(line)) { said.add(line); log(line); }
+            }
+            return r.handler(args, context);
+        },
+    }));
 }
