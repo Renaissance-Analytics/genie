@@ -160,10 +160,12 @@ try {
     const first = await connected(g, there.p);
     check(first !== null && first.workspaces.includes(WORKSPACE) && !first.workspaces.includes(OTHER) && !first.text.includes(OTHER), '2-the-link-opens-its-one-workspace', words(first ?? await there.p.evaluate(SHOWN)));
     await there.p.shot(join(OUT, '2-the-window-of-the-link.png'));
+    // First seen, then the key: a covered page takes no keys either, and its dialog would stay over everything after it.
+    await uncover(mine);
     await mine.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await mine.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    check((await until(() => mine.evaluate(() => document.querySelector('[data-share-link-input]') === null), 10_000)) === true, '2b-CONTROL-the-dialog-is-closed');
 
-    await uncover(mine);
     // 3. ON THE LIST WHILE ITS WINDOW IS OPEN.
     const listed = await openMenu(mine, (s) => s.group !== null);
     check(listed?.group === 'shared' && listed.heading === 'Shared with you' && listed.canOpen && listed.text.includes(HOST_NAME), '3-listed-under-shared-with-you', JSON.stringify(listed ?? await mine.evaluate(MENU, HOST_WORKSTATION)));
