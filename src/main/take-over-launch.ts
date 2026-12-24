@@ -78,6 +78,14 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
 
 /** The variable a Codex Take Over has its agent's key in. */
 export const CODEX_TYNN_KEY = 'GENIE_TYNN_KEY';
+/**
+ * These variables are for Codex itself, as they are in its sessions (prism-acp): what it runs is not given them. Each is named on its
+ * own, so the person's own list of variables stays as it is.
+ */
+export const codexKeepsTo = (...variables: readonly string[]): string[] =>
+    variables.length === 0 ? [] : ['features.shell_snapshot=false', ...variables.map((name) => `shell_environment_policy.set.${name}=`)];
+/** A server in its files, off for this start. Codex wants a whole entry even of one that is off; nothing is asked at this address. */
+const codexOff = (name: string, program: boolean): string[] => [`mcp_servers.${name}.enabled=false`, program ? `mcp_servers.${name}.command=off` : `mcp_servers.${name}.url=http://127.0.0.1:1`];
 
 function codexLaunch(command: string, key: TakeOverKey, genie: string | null, files: readonly string[]): TakeOverLaunch {
     const own: McpServer[] = genie === null ? [] : [{ type: 'http', name: 'genie', url: genie, headers: [] }];
@@ -85,10 +93,11 @@ function codexLaunch(command: string, key: TakeOverKey, genie: string | null, fi
     const named = (name: string): McpServer | undefined => given.servers.find((s) => (given.ours.get(s.name) ?? s.name) === name);
     const server = named('tynn'), genies = named('genie');
     // The person's own `genie` goes off only for Genie's to stand in its place.
-    const set = given.off.filter((name) => name === 'tynn' || genies !== undefined).map((name) => `mcp_servers.${name}.enabled=false`);
+    const set = given.off.filter((name) => name === 'tynn' || genies !== undefined).flatMap((name) => codexOff(name, given.programs.has(name)));
     if (genies !== undefined && genie !== null) set.push(`mcp_servers.${genies.name}.url=${genie}`, `mcp_servers.${genies.name}.bearer_token_env_var=GENIE_MCP_TOKEN`);
     const bearer = server !== undefined && 'url' in server ? server.headers.find((h) => h.name === 'Authorization')?.value.replace(/^Bearer /, '') : undefined;
     if (server !== undefined && 'url' in server && bearer !== undefined) set.push(`mcp_servers.${server.name}.url=${server.url}`, `mcp_servers.${server.name}.bearer_token_env_var=${CODEX_TYNN_KEY}`);
+    set.push(...codexKeepsTo(...(genie === null ? [] : ['GENIE_MCP_TOKEN']), ...(bearer === undefined ? [] : [CODEX_TYNN_KEY])));
     return { ok: true, command: [command, ...set.flatMap((value) => ['-c', value])].join(' '), ...(bearer === undefined ? {} : { env: { [CODEX_TYNN_KEY]: bearer } }), ...(key.why === null ? {} : { noTynn: key.why }), ended: () => {} };
 }
 

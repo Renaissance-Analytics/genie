@@ -18,6 +18,8 @@ export interface CodexGiven {
     readonly servers: readonly McpServer[];
     /** The files' entries of Genie's names, which this agent does not use. */
     readonly off: readonly string[];
+    /** Those of the files' servers that are a program, not an address. */
+    readonly programs: ReadonlySet<string>;
     /** What each renamed server is, by the name it was given. */
     readonly ours: ReadonlyMap<string, string>;
     /** The servers in the files that Codex will not take, each with its file: for the words of a start that fails. */
@@ -93,7 +95,8 @@ export function codexGiven(handed: readonly McpServer[], files: readonly string[
         servers.push({ ...server, name }); ours.set(name, server.name);
     }
     const broken = new Map([...entries].filter(([, { keys }]) => !keys.has('url') && !keys.has('command')).map(([name, { file }]) => [name, file] as const));
-    return { servers, off, ours, broken };
+    const programs = new Set([...entries].filter(([, { keys }]) => keys.has('command')).map(([name]) => name));
+    return { servers, off, programs, ours, broken };
 }
 
 /** What a session reports, by the names Genie knows its servers by; the files' own entries of those names are not Genie's. */
