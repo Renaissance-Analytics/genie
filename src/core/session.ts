@@ -3478,6 +3478,17 @@ function clearsOnItsOwn(error: unknown): boolean {
     return code === 'session_locked' || code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
 }
 
+/** Something done with the thread's file, tried again as a write is (`WRITE_RETRY_MS`) while the fault is one that clears on its own. */
+export async function againWhenHeld<T>(work: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+        try { return await work(); } catch (error) {
+            const wait = WRITE_RETRY_MS[attempt];
+            if (wait === undefined || !clearsOnItsOwn(error)) throw error;
+            await new Promise((r) => setTimeout(r, wait));
+        }
+    }
+}
+
 /**
  * A ledger row as the thread can actually store it.
  *

@@ -243,6 +243,8 @@ export const REMOTE_METHODS = [
     'deviceLink.send',
     'deviceLink.close',
     'deviceLink.openBrowser',
+    // The sites of the machine that channel reaches, for the browser's workstation picker (Tynn #1078).
+    'deviceLink.browserSites',
     // WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b): main's one-time unsealer hands each old copy to genie-host, which keeps
     // it in its own keychain (`phase: 'adopt'`), and is told which old copies main then deleted (`phase: 'removed'`).
     'keychain.adoptLegacy',
@@ -279,12 +281,13 @@ export type RemoteMethod = (typeof REMOTE_METHODS)[number];
  * workstations, said by one host to another. Taken only from the owner's own workstation (the grant's `src_ws`), never
  * on the baton.
  */
+/** `sites.shared` (Tynn #1261): the sites of what a share link shares, for its guest's window (core/shared-sites.ts). A read. */
 /**
  * `host.version` and `host.update` (Tynn #894): the host's version and window, read at any time, and the client's request
  * that the host update. The two calls a connection outside the support window may still make; neither takes the baton.
  */
 /** `answer.part` (Tynn #1260): one part of an answer to THIS connection that was larger than a frame (core/answer-parts.ts). */
-export const CONTROL_METHODS = ['baton.take', 'baton.release', 'baton.status', 'baton.watch', 'deck.watch', 'summary.watch', 'remote.watch', 'settings.watch', 'registry.watch', 'registry.read', 'frontdoor.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'agent.watch', 'agent.unwatch', 'answer.part', 'activity.watch', 'activity.unwatch', 'upload.begin', 'upload.chunk', 'upload.abort', ...BLOB_METHODS, ...LOCAL_CONTENT_METHODS, ...FILES_WATCH_METHODS, ...TYNN_WATCH_METHODS, ...CROSS_STATION_METHODS] as const;
+export const CONTROL_METHODS = ['baton.take', 'baton.release', 'baton.status', 'baton.watch', 'deck.watch', 'summary.watch', 'remote.watch', 'settings.watch', 'registry.watch', 'registry.read', 'frontdoor.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'sites.shared', 'agent.watch', 'agent.unwatch', 'answer.part', 'activity.watch', 'activity.unwatch', 'upload.begin', 'upload.chunk', 'upload.abort', ...BLOB_METHODS, ...LOCAL_CONTENT_METHODS, ...FILES_WATCH_METHODS, ...TYNN_WATCH_METHODS, ...CROSS_STATION_METHODS] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 
 /** Moved native pushes have separate local channels; existing remote subscriptions keep their channels. */
@@ -511,6 +514,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'deviceLink.send': 'local',
     'deviceLink.close': 'local',
     'deviceLink.openBrowser': 'local',
+    'deviceLink.browserSites': 'local',
     'keychain.adoptLegacy': 'local',
     'approvals.gate': 'local',
     'window.view': 'local',

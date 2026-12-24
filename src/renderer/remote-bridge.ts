@@ -1,5 +1,7 @@
 import type { AnswerReply, RecordReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
+import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
+import { hasFullControl } from '../core/full-control.js';
 import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
 import { localTerminalClient } from './local-terminal-client.js';
 import type { Headroom } from '../core/headroom.js';
@@ -8,7 +10,7 @@ import type { RepoListing } from '../core/github.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
-import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type CompanionEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
+import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
@@ -124,7 +126,13 @@ export interface RemoteClient {
     close(): void;
 }
 
-type Result = { ok: true; value: unknown } | { ok: false; reason: string };
+type Result = { ok: true; value: unknown } | { ok: false; reason: string; code?: ResultCode };
+
+/** What the browser says of the machine whose sites it shows (Tynn #1261): its name, and why it opens none. */
+export interface BrowseAbout {
+    readonly machine?: string;
+    readonly notice?: string;
+}
 
 /**
  * What this machine lends a remote window. `browse`: Genie's browser on THIS machine, which main points at the host's
@@ -132,7 +140,10 @@ type Result = { ok: true; value: unknown } | { ok: false; reason: string };
  * window); the host's site names ride along for the address bar.
  */
 export interface RemoteOptions {
-    readonly browse?: (address: string | undefined, hosts: readonly string[]) => Promise<{ ok: true } | { ok: false; error: string }>;
+    /** `about`: that machine's name, and why none of its sites opens, for the browser to show (Tynn #1261). */
+    readonly browse?: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => Promise<{ ok: true } | { ok: false; error: string }>;
+    /** The host's sites this window may open, and why none, said at once and on every change: the browser's picker (Tynn #1078). */
+    readonly browseSites?: (hosts: readonly string[], notice: string | null) => void;
     /**
      * A PHONE (genie#1346): hello as `mobile`, so the host sends the snapshot and the agents this screen watches — as a
      * window of the ledger, then patches — and never terminal bytes. Files read through the host and upload in chunks; a
@@ -261,6 +272,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 }
                 setState({ protocol: agreed.negotiated, compatible: true, hostUpdate: view, connected: true, host: m.host, isOwner: m.isOwner, workspaceId: m.workspaceId, readonly: m.readonly === true, viewOnly: m.viewOnly === true, token: m.token ?? null, pairing: null, hostBuild, skew: null });
                 resolveReady({ ok: true });
+                void sayShared();
                 // A window that drives hears who drives, and drives at once (Tynn #529). Others ask nothing more than before.
                 if (options.drive === true && options.companion === undefined && auth.kind !== 'local') {
                     void call('baton.watch');
@@ -288,7 +300,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                         const waiter = pending.get(id);
                         pending.delete(id);
                         pendingMethods.delete(id);
-                        waiter?.({ ok: false, reason: `${state.host ?? 'the host'}${OLDER_GENIE}` });
+                        waiter?.({ ok: false, reason: `${state.host ?? 'the host'}${OLDER_GENIE}`, code: 'unsupported' });
                     }
                     return;
                 }
@@ -301,7 +313,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 const waiter = pending.get(m.id);
                 pending.delete(m.id);
                 pendingMethods.delete(m.id);
-                waiter?.(m.ok ? { ok: true, value: m.value } : { ok: false, reason: m.reason });
+                waiter?.(m.ok ? { ok: true, value: m.value } : { ok: false, reason: m.reason, ...(m.code ? { code: m.code } : {}) });
                 return;
             }
             case 'event':
@@ -378,6 +390,36 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         const r = await call(method, ...args);
         return r.ok ? (r.value as T) : { ok: false, reason: r.reason };
     };
+
+    /** The sites the link shares (Tynn #1261); a machine whose Genie does not know the question is named as the one to update. */
+    const readSharedSites = async (): Promise<SharedSitesAnswer & { readonly tooOld?: true }> => {
+        const r = await call('sites.shared');
+        if (r.ok) return r.value as SharedSitesAnswer;
+        if (r.code === 'unsupported') return { sites: [], refusal: `The Genie on ${state.host ?? 'that machine'} needs the update before its sites open here.`, tooOld: true };
+        throw new Error(r.reason);
+    };
+
+    /**
+     * THIS MACHINE'S SITES, FOR THE BROWSER'S PICKER (Tynn #1078). With full control they are in the host's features, which
+     * this window reads and hears anyway; a guest's are asked for (`sites.shared`). Said once for each change.
+     */
+    let saidSites = '';
+    const saySites = (hosts: readonly string[], notice: string | null): void => {
+        const said = JSON.stringify([hosts, notice]);
+        if (said === saidSites) return;
+        saidSites = said;
+        options.browseSites?.(hosts, notice);
+    };
+    const sayRoutes = (data: FeatureData): FeatureData => {
+        if (options.browseSites && hasFullControl(state)) saySites((data.browser?.routes ?? []).map((r) => r.host), null);
+        return data;
+    };
+    const sayShared = async (): Promise<void> => {
+        if (!options.browseSites || hasFullControl(state)) return;
+        const shared = await readSharedSites().catch(() => null);
+        if (shared && !hasFullControl(state)) saySites(shared.sites.filter((s) => s.open).map((s) => s.host), shared.refusal);
+    };
+    if (options.browseSites) on(SHARED_SITES_EVENT, () => { void sayShared(); });
 
     const refreshBaton = async (): Promise<void> => {
         const r = await call('baton.status');
@@ -545,6 +587,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             onMessage: (listener) => devices.onMessage(listener),
             onClosed: (listener) => devices.onClosed(listener),
             openBrowser: (channel, address, hosts, view) => devices.openBrowser(channel, address, hosts, view),
+            browserSites: (channel, hosts, notice) => devices.browserSites(channel, hosts, notice),
             workstations: () => read('tynnNetwork.workstations'),
             shares: {
                 list: (id) => read('tynnNetwork.shares.list', ownerText(id)),
@@ -819,11 +862,11 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             onExit: (listener) => on('terminal-exit', (p) => { const e = p as { id: string; exitCode: number }; listener(e.id, e.exitCode); }),
         },
         features: {
-            snapshot: () => read<FeatureData>('features.snapshot'),
+            snapshot: () => read<FeatureData>('features.snapshot').then(sayRoutes),
             // A snapshot too large for the wire arrives as a revision only (Tynn #579): it is read, as the host's own windows do.
             subscribe: (onChange) => on('features', (p) => {
-                if (!isFeaturesRevision(p)) return onChange(p as FeatureData);
-                void read<FeatureData>('features.snapshot').then(onChange).catch((error: unknown) => {
+                if (!isFeaturesRevision(p)) return onChange(sayRoutes(p as FeatureData));
+                void read<FeatureData>('features.snapshot').then(sayRoutes).then(onChange).catch((error: unknown) => {
                     console.warn(`[genie] the feature snapshot could not be read: ${error instanceof Error ? error.message : String(error)}`);
                 });
             }),
@@ -846,16 +889,25 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         // The REMOTE host's disk, for every picker in this window (Tynn #835).
         // Its home too (Tynn #527): a picker that opened at THIS machine's home asked the remote for a path it does not have.
         host: { listDir: (path: string) => answer('host.listDir', path) as never, mkdir: (parent: string, name: string) => answer('host.mkdir', parent, name) as never, home: () => read<string>('host.home') },
+        ...(local ? {} : { sharedSites: { read: readSharedSites, onChange: (listener: () => void) => on(SHARED_SITES_EVENT, listener) } }),
         // The HOST's sites in Genie's browser: its site names read from the host, the window opened by main for this connection.
         ...(options.browse ? {
             browserWindow: {
                 open: async (address?: string) => {
                     const browse = options.browse!;
                     let hosts: string[] = [];
+                    const about = state.host ? { machine: state.host } : {};
+                    if (!hasFullControl(state)) {
+                        // A share link's guest (Tynn #1261): the sites it opens, and why it opens none.
+                        const shared = await readSharedSites().catch(() => null);
+                        const notice = shared?.refusal ? { notice: shared.refusal } : {};
+                        if (shared && shared.tooOld !== true) return browse(address, shared.sites.filter((s) => s.open).map((s) => s.host), { ...about, ...notice });
+                        return browse(address, [], { ...about, ...notice });
+                    }
                     try {
                         hosts = ((await read<FeatureData>('features.snapshot')).browser?.routes ?? []).map((route) => route.host);
                     } catch { /* the host would not say; the address bar just has no list */ }
-                    return browse(address, hosts);
+                    return browse(address, hosts, about);
                 },
             },
         } : {}),
@@ -902,7 +954,11 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         const e = payload as BatonEvent;
         const lostTo = state.driving && !e.mine && e.by !== null ? e.by : e.mine ? null : (state.batonLostTo ?? null);
         // The mode the person at the host set (Tynn #732): said on every baton event, absent = full control.
+        const could = hasFullControl(state);
         setState({ driver: e.driver, driving: e.mine, locked: e.locked, batonLostTo: lostTo, viewOnly: e.viewOnly === true });
+        // Set to View and back: its sites are another answer now (Tynn #1078).
+        if (options.browseSites && could && !hasFullControl(state)) void sayShared();
+        else if (options.browseSites && !could && hasFullControl(state)) void read<FeatureData>('features.snapshot').then(sayRoutes).catch(() => {});
     });
 
     const blobRead = async <T>(method: ControlMethod | RemoteMethod, ...args: unknown[]): Promise<T> => {

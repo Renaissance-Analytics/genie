@@ -836,6 +836,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'deviceLink.send':
             case 'deviceLink.close':
             case 'deviceLink.openBrowser':
+            case 'deviceLink.browserSites':
                 if (!deps.deviceLinkProtocol || !context) return { ok: false, reason: 'this Genie connects to no other machines' };
                 return deps.deviceLinkProtocol.call(context.connectionId, method.slice('deviceLink.'.length), args);
             // WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b; host-legacy-adopt.ts). `local` keeps every other machine out (RemoteHost's);
