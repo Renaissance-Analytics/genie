@@ -1257,8 +1257,9 @@ export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = 
     ) : (
         <div data-chat-earlier="problem" role="alert" className={`flex items-center gap-2 self-center font-mono text-[var(--danger)] ${size}`}>
             <Icon name="circle-alert" size="xs" />
-            <span>Earlier messages could not be loaded: {thread.earlierProblem}</span>
-            {onRetry ? <Button size="xs" type="button" data-chat-earlier-retry="" onClick={onRetry} className={touch ? 'min-h-11 min-w-11' : ''}>Try again</Button> : null}
+            <span data-chat-earlier-reason="" className="min-w-0">Earlier messages could not be loaded: {thread.earlierProblem}</span>
+            {/* One line, always: the chat breaks long words anywhere and its rows inherit that, so a button that may shrink breaks inside a word. The reason wraps. */}
+            {onRetry ? <Button size="xs" type="button" data-chat-earlier-retry="" onClick={onRetry} className={`shrink-0 whitespace-nowrap ${touch ? 'min-h-11 min-w-11' : ''}`}>Try again</Button> : null}
         </div>
     );
     if (thread?.loaded === false) return null;
