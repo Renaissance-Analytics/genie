@@ -68,6 +68,14 @@ const MENU = (id) => {
 const menu = (p, ready = () => true, ms = 20_000) => until(async () => { const s = await p.evaluate(MENU, HOST_WORKSTATION); return s && !s.asking && ready(s) ? s : null; }, ms);
 const openMenu = async (p, ready, ms) => { if (!(await p.evaluate(MENU, HOST_WORKSTATION))) await click(p, BUTTON); return menu(p, ready, ms); };
 const closeMenu = async (p) => { if (await p.evaluate(MENU, HOST_WORKSTATION)) await click(p, BUTTON); await until(async () => (await p.evaluate(MENU, HOST_WORKSTATION)) === null, 5_000); };
+/** The mouse goes off the button, so its tooltip does not lie over the menu; then the group's heading is what is drawn at its place. */
+const headingSeen = async (p) => {
+    await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1100, y: 600, button: 'none' });
+    return (await until(() => p.evaluate(() => {
+        const e = document.querySelector('[data-connect-menu] [data-tynn-workstations-heading="shared"]'), b = e?.getBoundingClientRect();
+        return Boolean(b) && b.width > 0 && [b.left + 2, b.left + b.width / 2, b.right - 2].every((x) => { const top = document.elementFromPoint(x, b.top + b.height / 2); return top !== null && (e.contains(top) || top.contains(e)); }) && document.querySelector('[role="tooltip"]') === null;
+    }), 5_000)) === true;
+};
 const theme = async (p, to) => {
     await p.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), to);
     return until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, to === 'dark'), 10_000);
@@ -129,9 +137,11 @@ try {
     // 3. ON THE LIST WHILE ITS WINDOW IS OPEN.
     const listed = await openMenu(mine, (s) => s.group !== null);
     check(listed?.group === 'shared' && listed.heading === 'Shared with you' && listed.canOpen && listed.text.includes(HOST_NAME), '3-listed-under-shared-with-you', JSON.stringify(listed ?? await mine.evaluate(MENU, HOST_WORKSTATION)));
+    check(await headingSeen(mine), '3a-the-heading-can-be-seen');
     await mine.shot(join(OUT, '3-listed-dark.png'));
     check((await theme(mine, 'light')) === true, '3b-CONTROL-the-light-theme-is-on');
     await openMenu(mine, (s) => s.group !== null);
+    check(await headingSeen(mine), '3c-the-heading-can-be-seen-in-light');
     await mine.shot(join(OUT, '3-listed-light.png'));
     await theme(mine, 'dark');
 
