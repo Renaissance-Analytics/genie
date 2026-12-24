@@ -10,8 +10,10 @@ import { resolveProgram } from '../core/program-lookup.js';
 import { ComplianceHeld, type HeldWrite, type Hold } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { gitIgnoredOver, type GitIgnoreAnswer } from './dotenv-sync.js';
+import { addIgnoreLines } from './gitignore-file.js';
 import { fileIsTracked, GIT_NEEDS_TRUST, gitMayRun } from './git-read-policy.js';
 import { gitRemotes, repoVisibility } from './repo-visibility.js';
+import { LeftAlone } from './persons-file.js';
 import { writeJsonAtomic } from './store.js';
 import { execFileRunner } from './toolchain-runner.js';
 import { confinePathSync } from './workspace-confine.js';
@@ -345,10 +347,14 @@ export class ComplianceFiles {
     /** `once`: not where the file has the line already. */
     async #addLine(folder: string, add: { readonly root: string; readonly line: string }, once = false): Promise<NotDone | null> {
         try {
-            await appendLine(confinePathSync(folder, relative(folder, join(add.root, '.gitignore')), 'it was not touched'), add.line, once);
+            const file = confinePathSync(folder, relative(folder, join(add.root, '.gitignore')), 'it was not touched');
+            const is = await lstat(file).catch((error: unknown) => { if (codeOf(error) === 'ENOENT') return null; throw error; });
+            // Git does not follow one that is a link: a line in it would keep nothing out.
+            if (is?.isSymbolicLink()) throw new LeftAlone(file, 'is a link, which git does not follow');
+            await addIgnoreLines(folder, file, { heading: null, lines: [add.line], again: !once });
             return null;
         } catch (error) {
-            return { why: `Genie could not add the line to .gitignore: ${error instanceof TypeError ? 'it is not UTF-8 text' : codeOf(error)}. Nothing was saved.`, again: true };
+            return { why: `Genie could not add the line to .gitignore: ${error instanceof LeftAlone ? `it ${error.why}` : codeOf(error)}. Nothing was saved.`, again: true };
         }
     }
 
@@ -384,13 +390,3 @@ function ignoreLine(folder: string, from: string): { readonly root: string; read
 
 /** The folder "Take out of git" gives to git, from `root`. The warning names the same one. */
 const takenOut = (add: { readonly line: string }): string => add.line.slice(1, -1);
-
-/** The last line wins in git, so it goes at the end, in the file's own line endings; nothing else in it is touched. */
-async function appendLine(path: string, line: string, once: boolean): Promise<void> {
-    const is = await lstat(path).catch((error: unknown) => { if (codeOf(error) === 'ENOENT') return null; throw error; });
-    if (is !== null && !is.isFile()) throw Object.assign(new Error('not a file'), { code: 'it is not a file' });
-    const before = is === null ? '' : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await readFile(path));
-    if (once && before.split(/\r?\n/).includes(line)) return;
-    const eol = before.includes('\r\n') ? '\r\n' : '\n';
-    await writeTextAtomic(path, `${before}${before === '' || before.endsWith('\n') ? '' : eol}${line}${eol}`);
-}
