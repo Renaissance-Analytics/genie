@@ -45,8 +45,8 @@ export type DeviceLinkEvent =
     | { readonly type: 'via'; readonly channel: string; readonly key: string; readonly port: number; readonly ca: string | null }
     /** The machine of a channel did not open a site, and why (Tynn #1261). */
     | { readonly type: 'siteRefused'; readonly channel: string; readonly key: string; readonly host: string; readonly reason: string }
-    /** The person left that machine, or this device was removed there (Tynn #1078): no login of its sites lasts. */
-    | { readonly type: 'left'; readonly key: string };
+    /** The person left that machine, or this device was `removed` there (Tynn #1078): no login of its sites lasts. */
+    | { readonly type: 'left'; readonly key: string; readonly removed: boolean };
 
 /** Tynn's answer to a connect grant (tynn-network.ts `mintConnectGrant`). */
 export type ConnectGrant = Awaited<ReturnType<typeof mintConnectGrant>>;
@@ -220,7 +220,8 @@ export class DeviceLinkService {
         // grant. The owner's desktop reached none of his machines and its logs held no trace of an attempt.
         if (!grant.ok) {
             this.#options.log(`relay open ${workstationId}: Tynn gave no way in: ${grant.reason}`);
-            if (grant.refusedByTynn) this.#left(owner, `relay:${workstationId}`);
+            // Only Tynn's own word that the access is gone. Its 404 says the same for a sign-in that ran out: a drop, no more.
+            if (grant.accessEnded) this.#left(owner, `relay:${workstationId}`, true);
             return { ok: false, stage: 'tynn', refusal: grant };
         }
         const name = await naming;
@@ -416,11 +417,11 @@ export class DeviceLinkService {
     /** The person disconnected from that machine. With another window here still connected to it, it is not left. */
     leave(owner: string, url: string): void {
         const key = machineKey(url);
-        if (key !== null && this.#browsed(key).length === 0) this.#left(owner, key);
+        if (key !== null && this.#browsed(key).length === 0) this.#left(owner, key, false);
     }
 
-    #left(owner: string, key: string): void {
-        this.#options.send(owner, { type: 'left', key });
+    #left(owner: string, key: string, removed: boolean): void {
+        this.#options.send(owner, { type: 'left', key, removed });
     }
 
     dropOwner(owner: string): void {
@@ -446,7 +447,7 @@ export class DeviceLinkService {
             if (site) channel.streams.receive(site.reqId, site.frame);
             return;
         }
-        if (saysNotPaired(text)) this.#left(channel.owner, channel.key);
+        if (saysNotPaired(text)) this.#left(channel.owner, channel.key, true);
         if (channel.inbound) { channel.inbound.push(text); return; }
         if (channel.welcomed) { this.#deliver(channel, text); return; }
         const message = frameOf(text);
@@ -505,7 +506,7 @@ export class DeviceLinkService {
                 const url = String(args[0] ?? '');
                 const { ok } = await this.#options.tokens.forget(url);
                 const key = machineKey(url);
-                if (key !== null) this.#left(owner, key);
+                if (key !== null) this.#left(owner, key, false);
                 return ok;
             }
             case 'adopt': {

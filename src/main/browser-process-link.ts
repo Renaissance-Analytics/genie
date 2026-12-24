@@ -27,8 +27,8 @@ export interface BrowserLinkPorts {
     remoteVia?(key: string, port: number, ca: string | null): void;
     /** Another workstation did not open a site, and why (Tynn #1261). */
     remoteRefused?(key: string, host: string, reason: string): void;
-    /** The person left another machine, or this device was removed there (Tynn #1078). */
-    remoteLeft?(key: string): void;
+    /** The person left another machine, or this device was `removed` there (Tynn #1078). */
+    remoteLeft?(key: string, removed: boolean): void;
     openSingle?(panelKey: string, url: string): void;
     closeSingle?(panelKey: string): void;
     /** A call into a page, from the `pages` tool. */
@@ -67,7 +67,7 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
         else if (event.kind === 'pageCall') { if (client) ports.pageCall?.(event, client); }
         else if (event.kind === 'machines') ports.machines?.(event.machines);
         else if (event.kind === 'remoteRefused') ports.remoteRefused?.(event.key, event.host, event.reason);
-        else if (event.kind === 'remoteLeft') ports.remoteLeft?.(event.key);
+        else if (event.kind === 'remoteLeft') ports.remoteLeft?.(event.key, event.removed);
         else if (event.kind === 'remoteVia') ports.remoteVia?.(event.key, event.port, event.ca);
         else {
             const open = (): void => {

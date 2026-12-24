@@ -88,7 +88,7 @@ function harness(options: { elsewhere?: true } = {}) {
         enabledHosts: () => [...served],
         newTabId: () => `t${++n}`,
         createView: (_id, events) => {
-            const v: FakeView = { loads: [], visible: null, events, load(url) { this.loads.push(url); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible(on) { this.visible = on; }, destroy() {} };
+            const v: FakeView = { loads: [], visible: null, events, load(url) { this.loads.push(url); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible(on) { this.visible = on; }, typedText: async () => false, destroy() {} };
             views.push(v);
             return v;
         },

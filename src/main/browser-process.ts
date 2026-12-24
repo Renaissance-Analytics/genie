@@ -131,7 +131,7 @@ export async function runBrowserProcess(): Promise<void> {
         machines: (now) => { machines = now; windows?.machines(now); },
         remoteVia: (key, port, ca) => { if (remoteDoors.has(key)) { remoteDoors.set(key, { port, ca }); windows?.doorMoved(key); } },
         remoteRefused: (key, host, reason) => { windows?.siteRefused(key, host, reason); },
-        remoteLeft: (key) => { windows?.machineLeft(key); },
+        remoteLeft: (key, removed) => { windows?.machineLeft(key, removed); },
         openSingle: (panelKey, url) => { opened = true; windows?.openSingle(panelKey, url); },
         closeSingle: (panelKey) => { windows?.closeSingle(panelKey); },
         quit: () => { app.quit(); },

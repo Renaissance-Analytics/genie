@@ -34,6 +34,8 @@ export interface TabViewPort {
     reload(): void;
     setBounds(bounds: Bounds): void;
     setVisible(visible: boolean): void;
+    /** Whether the person typed something in the page that is not saved (page-typed-text.ts); rejects when it does not say. */
+    typedText(): Promise<boolean>;
     /** Off the window and its page closed. */
     destroy(): void;
 }
@@ -164,9 +166,19 @@ export class GenieBrowser {
         return 'url' in nav && this.#state.tabs.some((t) => t.machine === machine && hostOf(t.url) === hostOf(nav.url));
     }
 
-    /** Every tab of that machine, from the start of the page it is on. */
-    loadAgain(machine: string): void {
-        for (const t of this.#state.tabs) if (t.machine === machine) this.#views.get(t.id)?.load(t.url);
+    /** The tabs of that machine, each by its title. */
+    pagesOf(machine: string): ReadonlyArray<{ readonly id: string; readonly title: string }> {
+        return this.#state.tabs.filter((t) => t.machine === machine).map((t) => ({ id: t.id, title: t.title || t.url }));
+    }
+
+    /** Whether that tab holds text the person typed and did not save. A page that does not say counts as one that does. */
+    async typedIn(tabId: string): Promise<boolean> {
+        try { return await this.#views.get(tabId)?.typedText() ?? false; } catch { return true; }
+    }
+
+    /** That machine's name, as this window knows it. */
+    nameOf(machine: string): string | null {
+        return this.#others.get(machine)?.name ?? null;
     }
 
     /** The picker: that machine's sites from here on, on the welcome page. The open tabs stay on theirs. */

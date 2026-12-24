@@ -1,6 +1,6 @@
-import { BrowserWindow, Menu, WebContentsView, app, ipcMain, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type Session, type WebContents } from 'electron';
+import { BrowserWindow, Menu, WebContentsView, app, dialog, ipcMain, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type Session, type WebContents } from 'electron';
 import { siteRefusalWords } from '../core/shared-sites.js';
-import { THIS_COMPUTER, type BrowserMachine } from '../core/browser-machines.js';
+import { closePagesQuestion, THIS_COMPUTER, type BrowserMachine } from '../core/browser-machines.js';
 import { besideWindows, browserWindowBounds, browserWindowMove, type Rect } from '../core/browser-placement.js';
 import { menuAnchor, sitesMenuItems } from '../core/browser-sites.js';
 import { loadWindowPage } from './window-pages.js';
@@ -16,6 +16,7 @@ import { genCertificateVerifier, type PresentedCertificate } from './browser-tru
 import { GenieBrowserSet, SINGLE, type BrowserShell } from './genie-browser-set.js';
 import { NO_DOOR, type BrowserAnswer, type GenieBrowser, type TabViewEvents, type TabViewPort } from './genie-browser-window.js';
 import { attachPageNavigation } from './page-navigation-electron.js';
+import { hasTypedText, watchTypedText } from './page-typed-text.js';
 import { bringUp, onceShowable, showWhenReady, type Activation, type ActivationLedger } from '../core/window-activation.js';
 
 /**
@@ -189,13 +190,22 @@ export interface GenieBrowserWindows {
     machines(connected: readonly BrowserMachine[]): void;
     /** Another workstation did not open a site, and why (Tynn #1261): its tab says so, in place of the engine's error. */
     siteRefused(key: string, host: string, reason: string): void;
-    /** The person left another machine, or this device was removed there (Tynn #1078): its logins end. */
-    machineLeft(key: string): void;
+    /** The person left another machine, or this device was `removed` there (Tynn #1078): its logins end and its pages close. */
+    machineLeft(key: string, removed: boolean): void;
     /** The door to another workstation moved (a reconnect): its session is routed to the new one. */
     doorMoved(key: string): void;
     /** One line for this machine's window, shown now and in any made later. `restart`: with the way out beside it. */
     setNotice(notice: string | null, restart?: boolean): void;
 }
+
+/** The world page-typed-text.ts runs in: not the page's, nor the page navigation's (NAV_WORLD). */
+const TYPED_WORLD = 1002;
+/** A page that has not said by then whether something is typed in it is asked about. */
+const TYPED_ANSWER_MS = 2_000;
+const within = <T>(ms: number, answer: Promise<T>): Promise<T> => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the page did not answer')), ms);
+    answer.then(resolve, reject).finally(() => clearTimeout(timer));
+});
 
 const NOT_OURS = { ok: false as const, error: 'this is not the Genie browser window' };
 /** This machine's sites, as a page's id and its session say them. */
@@ -346,6 +356,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         // Agents may drive it (browser rebuild step 7): fancy's navigation script, in an isolated world, on every load.
         const detachPage = attachPageNavigation(`window:${key}:${tabId}`, wc);
         hearNewWindowKey(wc, windowKey);
+        wc.on('dom-ready', () => { void wc.executeJavaScriptInIsolatedWorld(TYPED_WORLD, [{ code: `(${watchTypedText})()` }]).catch(() => { /* a page that went away mid-load */ }); });
         view.setVisible(false);
         window.contentView.addChildView(view);
         const history = () => wc.navigationHistory;
@@ -387,6 +398,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
             reload: () => { void routing().catch(() => {}).then(() => { if (!wc.isDestroyed()) wc.reload(); }); },
             setBounds: (bounds) => view.setBounds(bounds),
             setVisible: (visible) => view.setVisible(visible),
+            typedText: () => within(TYPED_ANSWER_MS, wc.executeJavaScriptInIsolatedWorld(TYPED_WORLD, [{ code: `(${hasTypedText})()` }])) as Promise<boolean>,
             destroy: () => {
                 detachPage();
                 if (!window.isDestroyed()) window.contentView.removeChildView(view);
@@ -452,6 +464,11 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
                 placeOpen(window, how, from);
                 bringUp(window, { activation: how, reason: `Genie browser (${key})`, label: 'browser', ...(options.ledger ? { ledger: options.ledger } : {}) });
             },
+            askToClose: async (name, pages) => {
+                const { message, detail, buttons } = closePagesQuestion(name, pages);
+                const { response } = await dialog.showMessageBox(window, { type: 'question', title: 'Genie browser', message, detail, buttons: [...buttons], defaultId: 1, cancelId: 1, noLink: true });
+                return response === 0;
+            },
             close: () => { if (!window.isDestroyed()) window.close(); },
         };
     };
@@ -463,7 +480,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
             for (const m of next) remotes.set(m.key, { key: m.key, machine: m.name, notice: m.notice, hosts: m.hosts, port: () => options.remotePort?.(m.key) ?? 0, ca: () => options.remoteCa?.(m.key) ?? null });
             set.machines(next);
         },
-        machineLeft: (key) => set.machineLeft(key),
+        machineLeft: (key, removed) => { void set.machineLeft(key, removed).catch((error: unknown) => log(`the pages of ${key} could not be closed: ${String(error)}`)); },
         doorMoved(key) {
             if (remotes.has(key)) void remoteSession(key).routed().catch((error: unknown) => log(`the door to ${key} could not be followed: ${String(error)}`));
         },

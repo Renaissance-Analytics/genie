@@ -89,8 +89,8 @@ export type BrowserEvent =
     | { readonly kind: 'machines'; readonly machines: readonly BrowserMachine[] }
     /** Another workstation did not open a site, and why (Tynn #1261). */
     | { readonly kind: 'remoteRefused'; readonly key: string; readonly host: string; readonly reason: string }
-    /** The person left another machine, or this device was removed there (Tynn #1078). */
-    | { readonly kind: 'remoteLeft'; readonly key: string }
+    /** The person left another machine, or this device was `removed` there (Tynn #1078). */
+    | { readonly kind: 'remoteLeft'; readonly key: string; readonly removed: boolean }
     | { readonly kind: 'pages'; readonly pages: readonly BrowserPage[] }
     /** A panel's site, alone in its own window (the owner: "a single site ux"). */
     | { readonly kind: 'openSingle'; readonly panelKey: string; readonly url: string }
@@ -256,9 +256,9 @@ export class BrowserService {
                 return null;
             }
             case 'remoteLeft': {
-                if (!isOtherMachine(args[0])) throw new Error('that is not another workstation to leave');
+                if (!isOtherMachine(args[0]) || typeof args[1] !== 'boolean') throw new Error('that is not another workstation to leave');
                 // With no browser linked nothing holds a login of it: they are in the browser's memory.
-                if (this.#browser !== null) this.#emit({ kind: 'remoteLeft', key: args[0] });
+                if (this.#browser !== null) this.#emit({ kind: 'remoteLeft', key: args[0], removed: args[1] });
                 return null;
             }
             case 'register': {

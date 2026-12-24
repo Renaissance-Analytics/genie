@@ -13,7 +13,7 @@ import { GenieBrowser, type BrowserAnswer, type BrowserSnapshot, type GenieBrows
  * opens behind, in the last used window that shows its machine or else the last used one, and never in a new window.
  *
  * A LOGIN TO ANOTHER MACHINE ends when no window shows that machine and no tab of it is open, or when the person leaves it
- * ({@link machineLeft}). A connection that drops ends nothing: it may be back.
+ * ({@link machineLeft}), and then its pages close too. A connection that drops ends nothing: it may be back.
  */
 
 /** One window, as Electron holds it. */
@@ -21,6 +21,8 @@ export interface BrowserShell extends Pick<GenieBrowserPorts, 'createView' | 'op
     push(snapshot: BrowserSnapshot): void;
     /** Shown again: the person's click focuses it, anything else never takes the keyboard. */
     bringUp(activation: Activation, anchor?: Rect): void;
+    /** The one question before pages of `name` with unsaved text are closed; true = close them. */
+    askToClose(name: string, pages: readonly string[]): Promise<boolean>;
     close(): void;
 }
 
@@ -50,6 +52,8 @@ export class GenieBrowserSet {
     #used: string[] = [];
     /** The other machines a page was opened on here: each has a session. */
     readonly #sessions = new Set<string>();
+    /** The machines the person left whose pages are being closed: asked about once. */
+    readonly #leaving = new Map<string, Promise<void>>();
     #connected: readonly BrowserMachine[] = [];
     #notice: string | null = null;
     #noticeRestart = false;
@@ -80,12 +84,38 @@ export class GenieBrowserSet {
         for (const { browser } of this.#own()) browser.refused(host, words, machine);
     }
 
-    /** The person disconnected from it or forgot it, or this device was removed there: its logins end now. */
-    machineLeft(machine: string): void {
-        if (!this.#sessions.has(machine)) return;
+    /**
+     * The person disconnected from it or forgot it: its logins end and its pages close, but one with text the person typed
+     * and did not save closes only on their word, asked once for all of them. `removed`: this device lost its access there,
+     * so every page closes at once and nothing is asked.
+     */
+    machineLeft(machine: string, removed: boolean): Promise<void> {
+        if (!this.#sessions.has(machine)) return Promise.resolve();
+        if (removed) { this.#closePages(machine); return Promise.resolve(); }
+        const leaving = this.#leaving.get(machine) ?? this.#leave(machine).finally(() => { this.#leaving.delete(machine); });
+        this.#leaving.set(machine, leaving);
+        return leaving;
+    }
+
+    #closePages(machine: string): void {
+        for (const { browser } of this.#own()) for (const page of browser.pagesOf(machine)) browser.close(page.id);
         this.#ports.endSession(machine);
-        // A page that is up still holds what it had: loaded again, it is what that machine shows a stranger.
-        for (const { browser } of this.#own()) browser.loadAgain(machine);
+    }
+
+    async #leave(machine: string): Promise<void> {
+        const pages = this.#own().flatMap((entry) => entry.browser.pagesOf(machine).map((page) => ({ ...page, entry })));
+        const name = pages[0]?.entry.browser.nameOf(machine) ?? 'that computer';
+        const typed = await Promise.all(pages.map((page) => page.entry.browser.typedIn(page.id)));
+        for (const [i, page] of pages.entries()) if (!typed[i]) page.entry.browser.close(page.id);
+        this.#ports.endSession(machine);
+        // Those the person closed meanwhile, or that a removal did, are not asked about.
+        const unsaved = pages.filter((page, i) => typed[i] && page.entry.browser.pagesOf(machine).some((p) => p.id === page.id));
+        const first = unsaved[0];
+        if (!first) return;
+        // In front, on the page it is about: the person's own Disconnect brought it up.
+        first.entry.shell.bringUp('user-gesture');
+        first.entry.browser.activate(first.id);
+        if (await first.entry.shell.askToClose(name, unsaved.map((page) => page.title))) this.#closePages(machine);
     }
 
     /** That window has the keyboard. */

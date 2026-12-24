@@ -30,7 +30,7 @@ function browser(machines: readonly BrowserMachine[] = [STUDIO]) {
         createView: (_id, events, _url, machine) => {
             const v = { events, loads: [] as string[], machine, visible: false };
             views.push(v);
-            return { load: (u: string) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible(on: boolean) { v.visible = on; }, destroy() {} };
+            return { load: (u: string) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible(on: boolean) { v.visible = on; }, typedText: async () => false, destroy() {} };
         },
     });
     b.setMachines(machines);

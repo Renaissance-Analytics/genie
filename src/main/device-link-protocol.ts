@@ -38,8 +38,8 @@ export interface DeviceLinkProtocolPorts {
     readonly remoteVia: (key: string, port: number, ca: string | null) => void;
     /** A relay workstation did not open a site, and why (Tynn #1261): the browser's to show, never a window's. */
     readonly remoteRefused: (key: string, host: string, reason: string) => void;
-    /** The person left that machine, or this device was removed there (Tynn #1078): the browser ends its logins. */
-    readonly remoteLeft: (key: string) => void;
+    /** The person left that machine, or this device was `removed` there (Tynn #1078): the browser ends its logins. */
+    readonly remoteLeft: (key: string, removed: boolean) => void;
 }
 
 /** What a window is told of its channels: a frame's piece (`more` until its last), a close, a relay's step. */
@@ -146,7 +146,7 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                 return [];
             }
             if (event.type === 'left') {
-                ports.remoteLeft(event.key);
+                ports.remoteLeft(event.key, event.removed);
                 return [];
             }
             if (event.type === 'closed') return [{ type: 'closed', channel: event.channel, reason: event.reason }];
