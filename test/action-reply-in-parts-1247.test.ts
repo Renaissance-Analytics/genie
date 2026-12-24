@@ -118,8 +118,9 @@ describe('a guest', () => {
         expect(wire()).not.toContain('word word');
     });
 
-    it('of one workspace: its answer to a question is told as done, never with the reply', async () => {
-        g = await genies({ agents: [{ id: 'agent_a', name: 'atlas', workspaceId: 'tynn', rows: [] }], act: (action) => { acted.push(action); return reply(LARGE); } });
+    // A small reply would fit the frame: only the rule for this guest keeps it from them.
+    it.each([['large', LARGE], ['small', 'word word']])('of one workspace: its answer to a question is told as done, never with the reply (%s)', async (_size, text) => {
+        g = await genies({ agents: [{ id: 'agent_a', name: 'atlas', workspaceId: 'tynn', rows: [] }], act: (action) => { acted.push(action); return reply(text); } });
         const item = { id: 'q_1', source: 'agent-question', agentId: 'agent_a' };
         const before = g.snapshot;
         g.snapshot = () => ({ ...(before() as object), deckItems: [item] });
