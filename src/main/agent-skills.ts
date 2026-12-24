@@ -19,7 +19,10 @@
 export interface SkillFs {
     read(path: string): Promise<string | null>;
     write(path: string, text: string): Promise<void>;
+    /** Byte for byte; what is copied need not be text. */
+    copy(from: string, to: string): Promise<void>;
     remove(path: string): Promise<void>;
+    isFolder(path: string): Promise<boolean>;
     /** The entries (files and folders) directly inside a folder; [] when it does not exist. */
     list(dir: string): Promise<string[]>;
     /** Remove an EMPTY folder. */
@@ -388,8 +391,7 @@ export function skillFile(s: GenieSkill): string {
 async function filesUnder(fs: SkillFs, dir: string, prefix = ''): Promise<string[]> {
     const out: string[] = [];
     for (const entry of await fs.list(dir)) {
-        const inner = await fs.list(`${dir}/${entry}`);
-        if (inner.length === 0 && (await fs.read(`${dir}/${entry}`)) !== null) out.push(`${prefix}${entry}`);
+        if (!(await fs.isFolder(`${dir}/${entry}`))) out.push(`${prefix}${entry}`);
         else out.push(...(await filesUnder(fs, `${dir}/${entry}`, `${prefix}${entry}/`)));
     }
     return out;
@@ -405,8 +407,8 @@ export async function writeAgentSkills(input: { workspacePath: string; fs: Skill
             const files = await filesUnder(fs, dir);
             if (files.length === 0) continue;
             for (const f of files) {
-                const text = await fs.read(`${dir}/${f}`);
-                if (text !== null) await fs.write(at('.agents', '_genie', 'backups', 'skills', root.key, `${retired}.${input.stamp}`, f), text);
+                // A copy that fails is thrown, and the file stays (Tynn #1307).
+                await fs.copy(`${dir}/${f}`, at('.agents', '_genie', 'backups', 'skills', root.key, `${retired}.${input.stamp}`, f));
                 await fs.remove(`${dir}/${f}`);
             }
             const folders = [...new Set(files.flatMap((f) => f.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))))].sort((a, b) => b.length - a.length);
