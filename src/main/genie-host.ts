@@ -290,6 +290,8 @@ import { siteDoor } from './relay-site.js';
 import { DeviceLinkService } from './device-link-service.js';
 import { CrossStationHost } from './cross-station-host.js';
 import { GuestMailHost } from './guest-mail-host.js';
+import { GuestMailVisitor } from './guest-mail-visitor.js';
+import { CAP_GUEST_MAIL } from '../core/guest-mail.js';
 import { stationLinkOver } from './cross-station-link.js';
 import { CAP_CROSS_STATION, CROSS_STATION_MAIL, sharedWorkspaceId } from '../core/cross-station.js';
 import { deviceSocket } from './device-socket.js';
@@ -1577,15 +1579,17 @@ async function main(): Promise<void> {
         log: (line) => { say(line); lifecycleLog(line); },
     });
     // MAIL FROM A SHARE LINK'S GUEST'S AGENTS (Tynn #1268), received here: made before the remote host, as the one above is.
-    const guestMail = new GuestMailHost({
+    // And the other way: agents here writing to a machine a window here visits (guest-mail-visitor.ts).
+    const guestMailPorts = {
         inbox: own.inbox,
-        hostName: hostname(),
         roster: () => hostRegistry.listAgents(),
         slugs: () => hostRegistry.workspaceSlugs(),
-        asleep: () => new Set(),
-        cannotReceive: (agentId) => (inboxAgentPaused(sessionsForInbox?.probe(agentId as AgentId) ?? null) ? 'its provider has it paused' : null),
-        log: (line) => { say(line); lifecycleLog(line); },
-    });
+        asleep: () => new Set<string>(),
+        cannotReceive: (agentId: string) => (inboxAgentPaused(sessionsForInbox?.probe(agentId as AgentId) ?? null) ? 'its provider has it paused' : null),
+        log: (line: string) => { say(line); lifecycleLog(line); },
+    };
+    const guestMail = new GuestMailHost({ ...guestMailPorts, hostName: hostname() });
+    const visitMail = new GuestMailVisitor(guestMailPorts);
     bootStep('marketplace and gapps', stepAt);
     // THE SETTINGS, AS MAIN'S OWN CLIENT WATCHES THEM (Tynn #998, 2g-4b1): the whole data, then each change, on settings.watch.
     // Said from this host's start, as the registry and the front door are (P6-3, Tynn #1501): it rode on the host's own
@@ -1613,7 +1617,7 @@ async function main(): Promise<void> {
         // THE HOST'S OFFER (Tynn #894), read at each hello: its track and build, the wire's schema and the fixed window's
         // floor, and the catalog's elements as capabilities, so a client sees which elements this host has. `host.update`
         // is the launcher's on a host it started (L6); without one (genie-cloud, a dev run) RemoteHost's own answer stands.
-        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`]),
+        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_GUEST_MAIL}@1`]),
         ...(updatesFromLauncher ? { requestUpdate: launcherHostUpdate(updatesService, hostname()) } : {}),
         api: hostRemoteApi({
             hostName: hostname(),
@@ -1997,6 +2001,7 @@ async function main(): Promise<void> {
             },
         },
         browsers: new RemoteBrowsers(siteDoor),
+        mail: visitMail,
         onMachines: () => { browserService.machines(deviceLinkService.machines()); },
     });
     crossStationPersons = (station) => deviceLinkService.connectedTo(station) || remoteAccessHost.remote.personFrom(station);
@@ -3578,11 +3583,12 @@ async function main(): Promise<void> {
     // Its queue is picked up once the sessions are up (the host itself was built before the remote host, below).
     crossStation.start();
     guestMail.start();
+    visitMail.start();
     mcp = startHostMcp({
         crossStation: {
-            peers: (caller) => crossStation.peers(caller),
+            peers: async (caller) => (await Promise.all([crossStation.peers(caller), visitMail.peers(caller)])).flat(),
             // Another person's agent first (Tynn #1268): null = that address is not one.
-            send: async (caller, to, text) => (await guestMail.send(caller, to, text)) ?? crossStation.send(caller, to, text),
+            send: async (caller, to, text) => (await guestMail.send(caller, to, text)) ?? (await visitMail.send(caller, to, text)) ?? crossStation.send(caller, to, text),
         },
         toolCalls,
         stores: stores.stores,

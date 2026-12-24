@@ -88,3 +88,55 @@ export function isGuestMailMethod(method: string): method is GuestMailMethod {
 export type GuestMailPush =
     | { readonly kind: 'mail'; readonly id: string; readonly from: { readonly name: string; readonly workspace: string }; readonly to: string; readonly text: string; readonly sentAt: string }
     | { readonly kind: 'read'; readonly reads: ReadonlyArray<{ readonly id: string; readonly readAt: string }> };
+
+/** A stranger's words as one short plain line: control and direction characters out, clipped. */
+export function oneLine(text: string, max: number): string {
+    const chars = [...text.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim()];
+    return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('');
+}
+
+// ---- the visitor's side ------------------------------------------------------------------------------------------------
+
+const VISIT = /^visit-[A-Za-z0-9]+$/;
+
+/** An agent of the machine visited, as this inbox names it: `station` is `visit-<hash>`, never one of the owner's workstations. */
+export function visitPeer(station: string, name: unknown, workspace: unknown): `peer:${string}` | null {
+    return VISIT.test(station) && typeof name === 'string' && NAME.test(name) && typeof workspace === 'string' && NAME.test(workspace) ? peerParticipant(station, name, workspace) : null;
+}
+
+export function readVisitPeer(participant: string): { station: string; name: string; workspace: string } | null {
+    const p = readPeer(participant);
+    return p && VISIT.test(p.station) ? p : null;
+}
+
+/**
+ * The visited machine in an address, `<its name>.<mark>`: the mark keeps it apart from a workstation of the owner's with the
+ * same name, so mail meant for one never goes to the other.
+ */
+export function visitWord(host: string, mark: string): string {
+    const name = host.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 30).replace(/^-+|-+$/g, '');
+    return `${name === '' ? 'workstation' : name}.${mark}`;
+}
+
+/** What the window that visits a machine shows of agent mail with it; no state at all where there is none to have. */
+export interface VisitMail {
+    readonly host: string;
+    /** Why none goes over this connection, in words; null = it does. */
+    readonly refusal: string | null;
+    /** This computer's agents: `on` = the person ticked it for this connection; `closed` = why it cannot be. */
+    readonly mine: ReadonlyArray<{ readonly id: string; readonly name: string; readonly workspace: string; readonly on: boolean; readonly closed: string | null }>;
+    /** The agents there, each open or closed with the reason; null = that machine did not say. */
+    readonly theirs: ReadonlyArray<{ readonly name: string; readonly workspace: string; readonly closed: string | null }> | null;
+}
+
+/** That machine's answer to `guestmail.roster`, read strictly: an agent it does not plainly say is open is closed. */
+export function readGuestRoster(answer: unknown): NonNullable<VisitMail['theirs']> {
+    const agents = (answer as { agents?: unknown } | null)?.agents;
+    if (!Array.isArray(agents)) return [];
+    return agents.slice(0, 500).flatMap((raw: unknown) => {
+        const a = (raw ?? {}) as Record<string, unknown>;
+        if (typeof a.name !== 'string' || !NAME.test(a.name) || typeof a.workspace !== 'string' || !NAME.test(a.workspace)) return [];
+        const said = typeof a.closed === 'string' ? oneLine(a.closed, 120) : '';
+        return [{ name: a.name, workspace: a.workspace, closed: a.closed === null ? null : said === '' ? 'takes no mail' : said }];
+    });
+}

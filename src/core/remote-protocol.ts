@@ -246,6 +246,8 @@ export const REMOTE_METHODS = [
     'deviceLink.openBrowser',
     // The sites of the machine that channel reaches, for the browser's workstation picker (Tynn #1078).
     'deviceLink.browserSites',
+    // Which of this computer's agents may write to those of the machine that channel visits (Tynn #1268).
+    'deviceLink.agentMail',
     // WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b): main's one-time unsealer hands each old copy to genie-host, which keeps
     // it in its own keychain (`phase: 'adopt'`), and is told which old copies main then deleted (`phase: 'removed'`).
     'keychain.adoptLegacy',
@@ -517,6 +519,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'deviceLink.close': 'local',
     'deviceLink.openBrowser': 'local',
     'deviceLink.browserSites': 'local',
+    'deviceLink.agentMail': 'local',
     'keychain.adoptLegacy': 'local',
     'approvals.gate': 'local',
     'window.view': 'local',
