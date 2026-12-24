@@ -9,7 +9,7 @@ import { TYNN_TOML_BEGIN, TYNN_TOML_END } from './tynn-agent-token.js';
  * no such lines, and what Genie wrote there is the same, field for field, as what a person pastes from the Tynn site, so every `tynn`
  * entry in `.mcp.json` and `.cursor/mcp.json` stays. Genie's agents do not use one: Claude Code takes Genie's whole entry of the
  * name, and with no key to hand over the name is denied (session-host.ts mcpPolicyOptions). A file with a `tynn` of its own, or that
- * cannot be read, is left as it is and stops no agent. What a start makes of it is agent-tynn-prep.ts's.
+ * cannot be read, is left as it is and stops no agent. Codex, which merges two entries of one name, is given Genie's under another (codex-server-names.ts).
  */
 export const AGENT_MCP_FILES = ['.mcp.json', '.cursor/mcp.json', '.codex/config.toml'] as const;
 export type AgentMcpFile = (typeof AGENT_MCP_FILES)[number];
@@ -78,13 +78,3 @@ export async function reconcileLegacyTynnConfig({ workspacePath, fs }: { workspa
 }
 
 export const nodeTynnConfigFs = (workspacePath: string): SyncFs => nodeConfigFs(workspacePath);
-
-const WHY: Record<ConfigFileProblem, string> = {
-    'own-entry': 'has a tynn entry of its own',
-    invalid: 'is not valid TOML',
-    link: 'is a link',
-    unavailable: 'could not be opened',
-};
-/** What a Codex agent's chat says while its own file keeps Tynn's tools from it: one sentence, naming the file. */
-export const tynnHeldByFileNote = (file: AgentMcpFile, problem: ConfigFileProblem): string =>
-    `This agent has no Tynn tools because ${file} ${WHY[problem]}, which Genie left as it is.`;

@@ -126,6 +126,7 @@ import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scratchArea } from './scratch-area.js';
 import { clearTakeOverLeftovers, takeOverLaunch } from './take-over-launch.js';
+import { codexConfigFiles } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
@@ -987,6 +988,7 @@ async function main(): Promise<void> {
             configured: providerBinary,
             lookup: realProgramPorts(process.env),
             tynn: (agent) => agentKeys.takeOver(agent),
+            codexFiles: (agent) => codexConfigFiles(hostRegistry.workspace(agent.workspaceId)?.path ?? '', accounts.activeFor('codex').configDir ?? legacyProviderHomes().codex),
             places: takeOverPlaces,
             restrict: (folder) => restrictPrivateDirectories([folder]),
             log: (line) => lifecycleLog(line),

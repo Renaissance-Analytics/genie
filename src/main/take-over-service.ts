@@ -71,7 +71,7 @@ export class TakeOverService {
         // Asked again: trust, the account or the workspace may have changed while the key was read.
         const now = this.#mayStart(agentId);
         let started: TakeOverStart;
-        try { started = now.ok ? this.#ports.host.start(now.record, now.path, launch.command, { window: false, noTynn: launch.noTynn, ended: () => { launch.ended(); } }) : now; }
+        try { started = now.ok ? this.#ports.host.start(now.record, now.path, launch.command, { window: false, noTynn: launch.noTynn, env: launch.env, ended: () => { launch.ended(); } }) : now; }
         catch (error) { started = { ok: false, reason: `Take Over did not open: ${error instanceof Error ? error.message : String(error)}` }; }
         if (!started.ok || started.started === false) launch.ended();
         return started;

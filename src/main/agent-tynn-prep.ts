@@ -9,7 +9,7 @@ import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import type { AgentSecrets, TynnAgentSettings } from './tynn-agent-identities.js';
 import { tynnAgentTokens, tynnUnavailableNote, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
-import { CODEX_MCP_FILE, nodeTynnConfigFs, reconcileLegacyTynnConfig, tynnHeldByFileNote } from './tynn-config-cleanup.js';
+import { nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
 
 /** What a Take Over is given (Tynn #1230): the agent's own server, or why there is none; `null` when its workspace is not linked to Tynn. */
 export interface TakeOverKey { readonly server: McpServer | null; readonly why: NoTynn | null }
@@ -22,12 +22,8 @@ export interface TakeOverKey { readonly server: McpServer | null; readonly why: 
  * OFF GRID (genie#1234, the owner 2026-10-26: "Genie must work off grid"). An agent whose credential could not be prepared starts WITHOUT the
  * `tynn` server and is told why, and a sign-in brings the server back. It never starts on a shared workspace credential.
  *
- * WHAT THE WORKSPACE'S OWN FILES HOLD STOPS NO AGENT (Tynn #1230), and each provider's start looks at its own file only:
- *
- * - CODEX merges a server it is handed into the entry of that name in its own file. Genie's key beside an address, a command or
- *   headers Genie did not write could go elsewhere, so then no key is made or handed out: the agent starts without Tynn's
- *   tools, that entry off (session-host.ts mcpPolicyOptions), and its chat says so.
- * - CLAUDE CODE documents that it takes one whole entry of a name and merges none, so it is always handed Genie's.
+ * WHAT THE WORKSPACE'S OWN FILES HOLD STOPS NO AGENT AND CHANGES NOTHING HERE (Tynn #1230): Claude Code takes one whole entry of a
+ * name, Genie's, and Codex is given Genie's under a name no file of its has (codex-server-names.ts).
  */
 export interface AgentTynnPrepOptions {
     readonly vaultFile: string;
@@ -82,8 +78,6 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     /** What an agent's session goes by: its note, and whether a sign-in restarts it. */
     const book = () => ({
         without: new Map<string, TynnFailure>(),
-        /** The agents their provider's own file keeps Tynn's tools from, and what their chat says of it. */
-        heldByFile: new Map<string, string>(),
         /** What each of them needs to ask again. */
         prepared: new Map<string, { agent: AgentRecord; path: string; text: string | null }>(),
         unverified: new Map<string, { agent: AgentRecord; path: string; text: string | null }>(),
@@ -91,11 +85,9 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     });
     type Book = ReturnType<typeof book>;
     const sessions = book();
-    const { without, heldByFile, prepared, unverified, restart } = sessions;
+    const { without, prepared, unverified, restart } = sessions;
 
     const note = (agentId: string): string | null => {
-        const held = heldByFile.get(agentId);
-        if (held !== undefined) return held;
         const code = without.get(agentId);
         return code ? tynnUnavailableNote(code, code === 'offline' ? options.tynn()?.unreachableThrough?.() ?? null : null) : null;
     };
@@ -158,7 +150,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         const key = projectId === null ? null : await tokens.held({ projectId, agent, tynn: options.tynn() ?? null });
         return key?.status === 'already' ? { server: tynnServer(key.mcp), why: null } : null;
     };
-    const prepareIn = async ({ without, heldByFile, prepared, unverified, restart }: Book, agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
+    const prepareIn = async ({ without, prepared, unverified, restart }: Book, agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
         const checkStop = () => { if (signal.aborted) throw new McpPreparationError('cancelled'); };
         checkStop();
         if (agent.workspaceId === OS_WORKSPACE) return [];
@@ -168,17 +160,10 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         if (!workspace || workspace.asleep) throw new McpPreparationError('workspace');
         const here = workspace;
         const text = await projectText(here.path);
-        const codexFile = await withConfig(here.path, () => reconcileLegacyTynnConfig({ workspacePath: here.path, fs: nodeTynnConfigFs(here.path) }));
+        await withConfig(here.path, () => reconcileLegacyTynnConfig({ workspacePath: here.path, fs: nodeTynnConfigFs(here.path) }));
         checkStop();
-        heldByFile.delete(agent.id);
         const projectId = tynnProjectIdOf(text);
         if (projectId === null) return [];
-        if (agent.provider === 'codex' && codexFile !== 'clear') {
-            // Nothing of an earlier start waits for a sign-in: none can change this.
-            without.delete(agent.id); prepared.delete(agent.id); restart.delete(agent.id); unverified.delete(agent.id);
-            heldByFile.set(agent.id, tynnHeldByFileNote(CODEX_MCP_FILE, codexFile));
-            return [];
-        }
         await options.ready?.();
         const ensure = (tynn: TynnSessionPort | null) => tokens.ensure({
             workspacePath: here.path, agent, signal, tynn,

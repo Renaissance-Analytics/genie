@@ -7,6 +7,7 @@ import { terminalProgram, type ProviderProgramPorts } from '../core/provider-pro
 import type { NoTynn } from '../core/take-over-tynn.js';
 import type { TakeOverKey } from './agent-tynn-prep.js';
 import { CLAUDE_LAUNCH_SETTINGS } from './claude-launch-settings.js';
+import { codexGiven } from './codex-server-names.js';
 import { pidAlive } from './engine-launch.js';
 
 /**
@@ -16,8 +17,12 @@ import { pidAlive } from './engine-launch.js';
  * any entry of that name in the workspace or the person's own settings; and with no key the name is denied, so none of those is
  * used in its place. The key is in a file only this user may read, in a folder of this Take Over's own that goes with it. It is
  * not in the command line, and not in the environment, which every command the TUI runs could print.
+ *
+ * CODEX takes no server from a file of Genie's, only from its own files and `-c`, so it is told the address there and the NAME of
+ * the variable that holds the key, as its sessions are (prism-acp); it is started with that variable. Beside a `tynn` in its files that
+ * is not Genie's, Genie's goes by the name its session has it under, and that entry is off (codex-server-names.ts).
  */
-export type TakeOverLaunch = { readonly ok: true; readonly command: string; /** Why it has no Tynn, which its window says. */ readonly noTynn?: NoTynn | undefined; ended(): void } | { readonly ok: false; readonly reason: string };
+export type TakeOverLaunch = { readonly ok: true; readonly command: string; /** What Codex reads the key from. */ readonly env?: Readonly<Record<string, string>> | undefined; /** Why it has no Tynn, which its window says. */ readonly noTynn?: NoTynn | undefined; ended(): void } | { readonly ok: false; readonly reason: string };
 
 export interface TakeOverLaunchPorts {
     /** The CLI's own file, found the way a session finds it, or `undefined`: its bare name. */
@@ -25,6 +30,8 @@ export interface TakeOverLaunchPorts {
     readonly lookup: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>;
     /** The agent's own Tynn server with its key, or why it has none (`null`: its workspace is not linked to Tynn). */
     readonly tynn: (record: AgentRecord) => Promise<TakeOverKey>;
+    /** The config files Codex reads in this agent's workspace. */
+    readonly codexFiles?: (record: AgentRecord) => readonly string[];
     /** Folders to make this Take Over's private one in, the first that will do. */
     readonly places: readonly string[];
     /** Only this user may read it. */
@@ -45,10 +52,11 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
     const program = terminalProgram(record.provider, ports.configured(record.provider), ports.lookup);
     const started = program.words.map(commandWord);
     if (started.includes(null)) return { ok: false, reason: `Take Over cannot start ${program.file}: its path has a space and a quotation mark. Nothing was opened.` };
-    if (record.provider !== 'claude') return { ok: true, command: started.join(' '), ended: () => {} };
+    if (record.provider !== 'claude' && record.provider !== 'codex') return { ok: true, command: started.join(' '), ended: () => {} };
 
     let key: TakeOverKey = { server: null, why: 'failed' };
     try { key = await ports.tynn(record); } catch (error) { ports.log?.(`take over: no Tynn key for ${record.name}: ${reasonOf(error)}`); }
+    if (record.provider === 'codex') return codexLaunch(started.join(' '), key, ports.codexFiles?.(record) ?? []);
     const problems: string[] = [];
     for (const place of ports.places) {
         // Windows runs a batch file through cmd, which reads some characters of a path as part of a command: no quoting stops it.
@@ -59,6 +67,17 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
         } catch (error) { problems.push(`${place}: ${reasonOf(error)}`); }
     }
     return { ok: false, reason: `Take Over did not open: Genie found no folder for the private files Claude Code starts with. ${problems.join('; ')}.` };
+}
+
+/** The variable a Codex Take Over has its agent's key in. */
+export const CODEX_TYNN_KEY = 'GENIE_TYNN_KEY';
+
+function codexLaunch(command: string, key: TakeOverKey, files: readonly string[]): TakeOverLaunch {
+    const given = codexGiven(key.server === null ? [] : [key.server], files), server = given.servers[0];
+    const set = [...(given.off.includes('tynn') ? ['mcp_servers.tynn.enabled=false'] : [])];
+    const bearer = server !== undefined && 'url' in server ? server.headers.find((h) => h.name === 'Authorization')?.value.replace(/^Bearer /, '') : undefined;
+    if (server !== undefined && 'url' in server && bearer !== undefined) set.push(`mcp_servers.${server.name}.url=${server.url}`, `mcp_servers.${server.name}.bearer_token_env_var=${CODEX_TYNN_KEY}`);
+    return { ok: true, command: [command, ...set.flatMap((value) => ['-c', value])].join(' '), ...(bearer === undefined ? {} : { env: { [CODEX_TYNN_KEY]: bearer } }), ...(key.why === null ? {} : { noTynn: key.why }), ended: () => {} };
 }
 
 /** The settings, and the key when there is one, in a new folder that is only this user's before anything is in it. */
