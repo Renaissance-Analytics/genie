@@ -20,7 +20,7 @@ const HERE = 'local', THERE = `relay:${HOST_WORKSTATION}`;
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
-const check = (ok, name, detail = '') => { console.log(`### browser-windows ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${String(detail).slice(0, 420)}`}`); if (!ok) failures.push(name); };
+const check = (ok, name, detail = '') => { console.log(`### browser-windows ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${String(detail).slice(0, 2_000)}`}`); if (!ok) failures.push(name); };
 mkdirSync(OUT, { recursive: true });
 
 // ── THE SITES ──
@@ -101,7 +101,11 @@ async function choose(w, to) {
 }
 /** A new tab, and `address` typed in it. */
 async function goTo(w, address, title) {
-    if ((await says(w)).tabs.length > 0) await click(w.page, '[data-browser-new-tab]');
+    if ((await says(w)).tabs.length > 0) {
+        await click(w.page, '[data-browser-new-tab]');
+        // Typed before the new tab is there, the address would go to the page in front.
+        if (!(await saysThat(w, (s) => s.tabs.every((t) => !t.front), 10_000))) { say(`  no new tab for ${address}`); return false; }
+    }
     await click(w.page, '[data-browser-address]');
     await w.page.evaluate(() => { document.querySelector('[data-browser-address]').select(); return true; });
     await w.page.send('Input.insertText', { text: address });
@@ -124,6 +128,8 @@ async function type(host, words, frame) {
     } else await click(page, '#note');
     await field.send('Input.insertText', { text: words });
     const held = await field.evaluate(() => document.getElementById('note').value);
+    // Inside a frame Genie's two scripts run beside the page's own, so what they heard can be read.
+    if (frame) say(`  the frame's own record: ${JSON.stringify(await field.evaluate(() => { const t = globalThis.genieTypedText; return t ? { touched: [...t.touched].map((f) => f.id), changed: [...t.touched].map((f) => t.text(f) !== t.before.get(f)) } : 'never watched'; }))}`);
     if (field !== page) field.close();
     page.close();
     return held;
@@ -134,7 +140,7 @@ const noteOf = async (host, type_ = 'page') => { const t = (await targets()).fin
 const hypr = (...a) => spawnSync('hyprctl', ['-i', '0', ...a], { encoding: 'utf8', timeout: 10_000 }).stdout;
 const isBrowser = (c) => /genie browser/i.test(`${c.title} ${c.initialTitle}`);
 const clients = () => { try { return JSON.parse(hypr('-j', 'clients')).filter(isBrowser); } catch { return []; } };
-const WIN32 = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public delegate bool P(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(P p,IntPtr l);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);[DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int t,uint f);}'
+const WIN32 = `Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public delegate bool P(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(P p,IntPtr l);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr h);[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int c);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int t,uint f);}'
 $script:n = 0
 function Each($do) { [W]::EnumWindows({ param($h,$l) $s = New-Object Text.StringBuilder 200; [void][W]::GetWindowText($h,$s,200); if ([W]::IsWindowVisible($h) -and "$s" -ne '' -and "$s" -ne 'Program Manager') { & $do $h "$s" }; $true }, [IntPtr]::Zero) | Out-Null }
 `;
@@ -145,25 +151,46 @@ function win32(code) {
 }
 /** How many of the browser's windows are on the screen; its question is one more. */
 const onScreen = () => (WIN ? Number(win32(`Each { param($h,$t) if ($t -like 'Genie browser*') { $script:n++ } }; $script:n`)) : clients().length);
-/** The browser's windows side by side, everything else away. */
-async function sideBySide() {
+/** The two windows a little apart, the second lower and over the first, so each shows its picker and its page's title. */
+async function apart() {
     if (WIN) {
-        win32(`Add-Type -AssemblyName System.Windows.Forms; $b = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $w = [int]($b.Width / 2)
-Each { param($h,$t) if ($t -like 'Genie browser*') { [void][W]::SetWindowPos($h,[IntPtr]::Zero,$script:n * $w,0,$w,$b.Height,0x0040); $script:n++ } elseif (-not [W]::IsIconic($h)) { [void][W]::ShowWindow($h,7) } }`);
+        win32(`Add-Type -AssemblyName System.Windows.Forms; $b = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $w = [int]($b.Width * 0.7); $t = [int]($b.Height * 0.62); $script:all = @()
+Each { param($h,$t0) if ($t0 -like 'Genie browser*') { $script:all += $h } elseif (-not [W]::IsIconic($h)) { [void][W]::ShowWindow($h,7) } }
+# The window list has the one in front first: that is the second.
+if ($script:all.Count -ge 2) { [void][W]::SetWindowPos($script:all[1],[IntPtr]::Zero,0,0,$w,$t,0x0040); [void][W]::SetWindowPos($script:all[0],[IntPtr]::Zero,$b.Width - $w,$b.Height - $t,$w,$t,0x0040) }`);
         await sleep(1_200);
         return;
     }
-    const screen = JSON.parse(hypr('-j', 'monitors'))[0], width = Math.floor(screen.width / screen.scale / 2) - 20, height = Math.floor(screen.height / screen.scale) - 80;
-    for (let n = 0; n < 3; n += 1) {
-        for (const [i, c] of clients().sort((a, b) => (a.address < b.address ? -1 : 1)).entries()) {
-            const at = `address:${c.address}`;
+    const screen = JSON.parse(hypr('-j', 'monitors'))[0], W = Math.floor(screen.width / screen.scale), H = Math.floor(screen.height / screen.scale), width = Math.floor(W * 0.68), height = Math.floor((H - 60) * 0.62);
+    for (let n = 0; n < 2; n += 1) {
+        for (const [i, address] of mine.entries()) {
+            const c = clients().find((x) => x.address === address), at = `address:${address}`;
+            if (!c) continue;
             if (c.floating === false) { hypr('dispatch', `hl.dsp.window.float({ action = "set", window = "${at}" })`); await sleep(500); }
             hypr('dispatch', `hl.dsp.window.resize({ x = ${width}, y = ${height}, window = "${at}" })`); await sleep(400);
-            hypr('dispatch', `hl.dsp.window.move({ x = ${10 + i * (width + 20)}, y = 50, window = "${at}" })`);
+            hypr('dispatch', `hl.dsp.window.move({ x = ${i === 0 ? 10 : W - width - 10}, y = ${i === 0 ? 40 : H - height - 10}, window = "${at}" })`);
             hypr('dispatch', `hl.dsp.window.alter_zorder({ mode = "top", window = "${at}" })`); await sleep(400);
         }
     }
     await sleep(800);
+}
+/** Linux: the browser's windows by their address, the first opened first; the question is any other of its windows. */
+const mine = [];
+const seen = () => { if (!WIN) for (const c of clients()) if (!mine.includes(c.address)) mine.push(c.address); };
+/** The question given the keyboard, as a person's click on it does; and in front, as `why` says it was not. */
+async function toTheQuestion() {
+    if (WIN) {
+        say(`  the question: ${win32(`Each { param($h,$t) $c = New-Object Text.StringBuilder 200; [void][W]::GetClassName($h,$c,200); if ($t -like 'Genie browser*' -and "$c" -notlike 'Chrome_*') { $script:said = "$c, in front: $([W]::SetForegroundWindow($h))" } }; $script:said`)}`);
+        await sleep(600);
+        return;
+    }
+    const q = clients().find((c) => !mine.includes(c.address));
+    say(`  the question: ${q ? `${q.at} ${q.size}, focus ${q.focusHistoryID}` : 'none'}; the windows: ${JSON.stringify(clients().filter((c) => mine.includes(c.address)).map((c) => ({ at: c.at, focus: c.focusHistoryID })))}`);
+    if (!q) return;
+    hypr('dispatch', `hl.dsp.focus({ window = "address:${q.address}" })`);
+    hypr('dispatch', `hl.dsp.window.alter_zorder({ mode = "top", window = "address:${q.address}" })`);
+    await sleep(600);
+    say(`  the keyboard is on: ${hypr('-j', 'activewindow').match(/"address": "([^"]+)"/)?.[1] === q.address ? 'the question' : 'another window'}`);
 }
 function snap(file) {
     if (WIN) {
@@ -200,16 +227,19 @@ try {
     // 1. TWO WINDOWS, TWO MACHINES.
     await fromGenie(undefined);
     const first = await newWindow();
+    seen();
     check(first !== null && await goTo(first, 'tracker.gen', 'Tracker, this computer'), '1-the-first-window-is-on-this-computer', await text());
     let remote = await g.dial(); await g.allow();
     await saysThat(first, (s) => s.rows.includes(THERE), 60_000);
     await click(first.page, '[data-browser-new-window]');
     const second = await newWindow();
     check(second !== null && (await saysThat(second, (s) => s.chosen === HERE && s.tabs.length === 0)) !== null, '2-its-button-opens-another-on-the-same-machine', await text());
+    // As Genie placed it, nothing moved by this row.
+    await sleep(1_200); seen(); snap('0-a-new-window-beside-the-one-that-asked.png');
     check(await choose(second, THERE) && await goTo(second, 'tracker.gen', 'Tracker, the other machine'), '3-the-second-is-on-the-other-machine', await text());
     const one = await says(first);
     check(one.chosen === HERE && titles(one) === 'Tracker, this computer', '4-the-first-did-not-move', await text());
-    await sideBySide(); snap('1-two-windows-two-machines.png');
+    await apart(); snap('1-two-windows-two-machines.png');
 
     // 2. A SWITCH IN ONE IS ITS OWN.
     check(await choose(second, HERE) && (await says(first)).chosen === HERE && titles(await says(second)) === 'Tracker, the other machine', '5-a-switch-keeps-its-tabs', await text());
@@ -237,7 +267,8 @@ try {
     await click(remote, '[data-action="disconnect-host"]');
     const asking = await saysThat(second, (s) => s.tabs.length === 2, 30_000);
     const question = await until(() => onScreen() === before + 1, 20_000);
-    await sleep(1_200); snap('4-one-question-for-both.png');
+    // As it came up first; then with the question in front.
+    await sleep(1_200); snap('4-one-question-as-it-came.png'); await toTheQuestion(); snap('4-one-question-for-both.png');
     check(asking !== null && titles(asking) === 'Payroll | Editor', '9-the-others-closed-the-typed-ones-stay', await text());
     check(question === true, '10-one-question-is-on-the-screen', `${before} before, ${onScreen()} now`);
     check((await says(first)).tabs.length === 2, '11-this-computers-pages-are-left-alone', await text());
@@ -257,10 +288,11 @@ try {
     // 7. DISCONNECT AGAIN, AND CLOSE THEM: the login there has ended.
     await click(remote, '[data-action="disconnect-host"]');
     const twice = await until(() => onScreen() === before + 1, 30_000);
-    await sleep(800);
+    await sleep(800); await toTheQuestion();
     pressKey(WIN ? '{LEFT}' : 'Left'); await sleep(400); snap('6-close-them-chosen.png'); pressKey(WIN ? '{ENTER}' : 'Return');
     const closed = await saysThat(second, (s) => s.tabs.length === 0, 20_000);
     check(twice === true && closed !== null && (await says(first)).tabs.length === 2, '14-asked-again-and-closed-on-the-persons-word', await text());
+    await sleep(900); snap('6b-the-pages-are-gone.png');
     await remote.evaluate('window.close(); true').catch(() => {}); remote.close();
     await until(async () => !(await g.viewer.targets()).some((t) => /remote=relay:/.test(decodeURIComponent(String(t.url)))), 30_000);
     remote = await g.dial(); await g.allow();
