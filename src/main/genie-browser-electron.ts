@@ -16,7 +16,7 @@ import { genCertificateVerifier, type PresentedCertificate } from './browser-tru
 import { GenieBrowserSet, SINGLE, type BrowserShell } from './genie-browser-set.js';
 import { NO_DOOR, type BrowserAnswer, type GenieBrowser, type TabViewEvents, type TabViewPort } from './genie-browser-window.js';
 import { attachPageNavigation } from './page-navigation-electron.js';
-import { hasTypedText, watchTypedText } from './page-typed-text.js';
+import { typedTextOf } from './page-typed-text-frames.js';
 import { bringUp, onceShowable, showWhenReady, type Activation, type ActivationLedger } from '../core/window-activation.js';
 
 /**
@@ -198,14 +198,8 @@ export interface GenieBrowserWindows {
     setNotice(notice: string | null, restart?: boolean): void;
 }
 
-/** The world page-typed-text.ts runs in: not the page's, nor the page navigation's (NAV_WORLD). */
-const TYPED_WORLD = 1002;
-/** A page that has not said by then whether something is typed in it is asked about. */
+/** A page, or a frame in it, that has not said by then whether something is typed in it is asked about. */
 const TYPED_ANSWER_MS = 2_000;
-const within = <T>(ms: number, answer: Promise<T>): Promise<T> => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('the page did not answer')), ms);
-    answer.then(resolve, reject).finally(() => clearTimeout(timer));
-});
 
 const NOT_OURS = { ok: false as const, error: 'this is not the Genie browser window' };
 /** This machine's sites, as a page's id and its session say them. */
@@ -356,7 +350,6 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         // Agents may drive it (browser rebuild step 7): fancy's navigation script, in an isolated world, on every load.
         const detachPage = attachPageNavigation(`window:${key}:${tabId}`, wc);
         hearNewWindowKey(wc, windowKey);
-        wc.on('dom-ready', () => { void wc.executeJavaScriptInIsolatedWorld(TYPED_WORLD, [{ code: `(${watchTypedText})()` }]).catch(() => { /* a page that went away mid-load */ }); });
         view.setVisible(false);
         window.contentView.addChildView(view);
         const history = () => wc.navigationHistory;
@@ -398,7 +391,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
             reload: () => { void routing().catch(() => {}).then(() => { if (!wc.isDestroyed()) wc.reload(); }); },
             setBounds: (bounds) => view.setBounds(bounds),
             setVisible: (visible) => view.setVisible(visible),
-            typedText: () => within(TYPED_ANSWER_MS, wc.executeJavaScriptInIsolatedWorld(TYPED_WORLD, [{ code: `(${hasTypedText})()` }])) as Promise<boolean>,
+            typedText: typedTextOf(wc, TYPED_ANSWER_MS),
             destroy: () => {
                 detachPage();
                 if (!window.isDestroyed()) window.contentView.removeChildView(view);

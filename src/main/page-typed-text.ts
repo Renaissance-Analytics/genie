@@ -1,12 +1,10 @@
 /**
  * WHAT A PERSON TYPED IN A PAGE AND DID NOT SAVE (Tynn #1078), asked before Genie's browser closes the pages of a machine
- * the person left. Both functions run IN THE PAGE, in a world of Genie's own that the page's scripts cannot see
- * (genie-browser-electron.ts sends their source), so each uses nothing from this file. The answer is yes or no: what was
- * typed never leaves the page.
+ * the person left. Both functions run IN THE PAGE and in every frame inside it (page-typed-text-frames.ts sends their
+ * source), so each uses nothing from this file. The answer is yes or no: what was typed never leaves the page.
  *
  * A field counts when it holds something other than what it held as the person came to it, and is still on the page. A page
- * that saves without a new load and leaves the text standing is asked about too: once too often, never once too few. What
- * is typed in a frame of ANOTHER site inside the page is not seen.
+ * that saves without a new load and leaves the text standing is asked about too: once too often, never once too few.
  */
 
 type Field = Element & { readonly value?: string; readonly checked?: boolean; readonly type?: string };
@@ -15,37 +13,41 @@ interface TypedText {
     readonly before: WeakMap<Element, string>;
     readonly touched: Set<Element>;
     readonly text: (field: Element) => string;
+    readonly came: (event: Event) => void;
+    readonly typed: (event: Event) => void;
 }
 type World = typeof globalThis & { genieTypedText?: TypedText };
 
-/** From now on, hear what is typed. Sent on every load. */
+/** From now on, hear what is typed. Sent again on every load: a listener that is there is not added twice. */
 export function watchTypedText(): void {
     const world = globalThis as World;
-    if (world.genieTypedText) return;
-    const seen: TypedText = {
-        before: new WeakMap(),
-        touched: new Set(),
-        text: (element) => {
+    const make = (): TypedText => {
+        const before = new WeakMap<Element, string>();
+        const touched = new Set<Element>();
+        const text = (element: Element): string => {
             const field = element as Field;
             if (field.type === 'checkbox' || field.type === 'radio') return String(field.checked);
             return field.value ?? field.textContent ?? '';
-        },
+        };
+        // A field inside a component of the page: the event names the component, its path the field.
+        const fieldOf = (event: Event): Element | null => {
+            const target = event.composedPath()[0];
+            return target instanceof Element ? target : null;
+        };
+        return {
+            before, touched, text,
+            came: (event) => { const f = fieldOf(event); if (f && !touched.has(f)) before.set(f, text(f)); },
+            typed: (event) => { const f = fieldOf(event); if (f) touched.add(f); },
+        };
     };
-    world.genieTypedText = seen;
-    // A field inside a component of the page: the event names the component, its path the field.
-    const fieldOf = (event: Event): Element | null => {
-        const target = event.composedPath()[0];
-        return target instanceof Element ? target : null;
-    };
-    const hear = (root: Document): void => {
-        root.addEventListener('focusin', (event) => { const f = fieldOf(event); if (f && !seen.touched.has(f)) seen.before.set(f, seen.text(f)); }, true);
-        root.addEventListener('input', (event) => { const f = fieldOf(event); if (f) seen.touched.add(f); }, true);
-    };
-    hear(document);
+    const seen = world.genieTypedText ??= make();
+    document.addEventListener('focusin', seen.came, true);
+    document.addEventListener('input', seen.typed, true);
 }
 
-/** Whether something typed on this page is still there and not what the field held before. */
-export function hasTypedText(): boolean {
+/** Whether something typed on this page is still there and not what the field held before; null = it was never watched. */
+export function hasTypedText(): boolean | null {
     const seen = (globalThis as World).genieTypedText;
-    return seen !== undefined && [...seen.touched].some((field) => field.isConnected && seen.text(field) !== (seen.before.get(field) ?? ''));
+    if (!seen) return null;
+    return [...seen.touched].some((field) => field.isConnected && seen.text(field) !== (seen.before.get(field) ?? ''));
 }
