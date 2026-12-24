@@ -1,18 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { THIS_COMPUTER, type BrowserMachine } from '../src/core/browser-machines.js';
+import { closePagesQuestion, THIS_COMPUTER, type BrowserMachine } from '../src/core/browser-machines.js';
 import { besideWindows, type Rect } from '../src/core/browser-placement.js';
 import { isNewWindowKey } from '../src/core/genie-browser.js';
 import type { Activation } from '../src/core/window-activation.js';
 import { runBrowserLink } from '../src/main/browser-process-link.js';
 import { BrowserService, type BrowserEvent } from '../src/main/browser-service.js';
 import { deviceLinkProtocol } from '../src/main/device-link-protocol.js';
-import { DeviceLinkService, type DeviceLinkEvent, type DeviceSocket } from '../src/main/device-link-service.js';
+import { DeviceLinkService, type ConnectGrant, type DeviceLinkEvent, type DeviceSocket } from '../src/main/device-link-service.js';
 import { GenieBrowserSet } from '../src/main/genie-browser-set.js';
 import type { BrowserSnapshot, TabViewEvents } from '../src/main/genie-browser-window.js';
 import { PopKeypair } from '../src/main/relay-member.js';
 import { RemoteBrowsers } from '../src/main/remote-browsers.js';
+import { mintConnectGrant } from '../src/main/tynn-network.js';
 import { GenieBrowserChrome } from '../src/renderer/components/GenieBrowserChrome.js';
 
 /*
@@ -25,7 +26,9 @@ import { GenieBrowserChrome } from '../src/renderer/components/GenieBrowserChrom
 const STUDIO: BrowserMachine = { key: 'relay:ws_studio', name: 'studio', hosts: ['tracker.gen', 'payroll.gen'], notice: null };
 const ATTIC: BrowserMachine = { key: 'direct:00112233aabbccdd', name: 'attic', hosts: ['tracker.gen'], notice: null };
 
-interface FakeView { readonly id: string; readonly window: string; readonly machine: string; readonly loads: string[]; readonly events: TabViewEvents; destroyed: boolean }
+const settled = () => new Promise((r) => setTimeout(r, 0));
+
+interface FakeView { readonly id: string; readonly window: string; readonly machine: string; readonly loads: string[]; readonly events: TabViewEvents; destroyed: boolean; typed: Promise<boolean> }
 
 function browser(connected: readonly BrowserMachine[] = [STUDIO, ATTIC]) {
     const views: FakeView[] = [];
@@ -33,6 +36,8 @@ function browser(connected: readonly BrowserMachine[] = [STUDIO, ATTIC]) {
     const raised: Array<{ key: string; activation: Activation }> = [];
     const pushed = new Map<string, BrowserSnapshot>();
     const ended: string[] = [];
+    const questions: Array<{ name: string; pages: readonly string[] }> = [];
+    const person = { answer: async (): Promise<boolean> => { throw new Error('nothing was to be asked'); } };
     const set: GenieBrowserSet = new GenieBrowserSet({
         enabledHosts: () => ['tracker.gen', 'docs.gen'],
         endSession: (machine) => { ended.push(machine); },
@@ -40,13 +45,14 @@ function browser(connected: readonly BrowserMachine[] = [STUDIO, ATTIC]) {
             made.push({ key, ...how });
             return {
                 createView: (id, events, _url, machine) => {
-                    const v: FakeView = { id, window: key, machine, loads: [], events, destroyed: false };
+                    const v: FakeView = { id, window: key, machine, loads: [], events, destroyed: false, typed: Promise.resolve(false) };
                     views.push(v);
-                    return { load: (u) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible() {}, destroy() { v.destroyed = true; } };
+                    return { load: (u) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible() {}, typedText: () => v.typed, destroy() { v.destroyed = true; } };
                 },
                 openExternal: () => {},
                 push: (snapshot) => { pushed.set(key, snapshot); },
                 bringUp: (activation) => { raised.push({ key, activation }); },
+                askToClose: (name, pages) => { questions.push({ name, pages }); return person.answer(); },
                 close: () => { set.closed(key); },
             };
         },
@@ -55,7 +61,7 @@ function browser(connected: readonly BrowserMachine[] = [STUDIO, ATTIC]) {
     const key = (n: number): string => made[n]!.key;
     const at = (n: number) => set.browser(key(n))!;
     const now = (n: number) => { const s = at(n).snapshot(); return { machine: s.machine, active: s.active, tabs: s.tabs.map((t) => `${t.machine} ${t.url}`) }; };
-    return { set, views, made, raised, pushed, ended, key, at, now };
+    return Object.assign(person, { set, views, made, raised, pushed, ended, questions, key, at, now });
 }
 
 describe('two windows, two machines', () => {
@@ -281,22 +287,131 @@ describe('a login to another machine', () => {
         expect(t.views.map((v) => v.loads.length)).toEqual([1, 1]);
     });
 
-    it('disconnected, forgotten or removed there: it ends at once, and its pages are loaded again without it; no other machine’s', async () => {
+    it('CONTROL: another machine left, this one’s pages and logins stay', async () => {
         const t = two();
         t.set.open('tracker.gen', 'user-gesture', ATTIC);
-        t.set.machineLeft(STUDIO.key);
-        expect(t.ended).toEqual([STUDIO.key]);
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(t.views.map((v) => v.loads.length)).toEqual([2, 2, 1]);
+        await t.set.machineLeft(ATTIC.key, false);
+        expect(new Set(t.ended)).toEqual(new Set([ATTIC.key]));
+        expect(t.views.map((v) => v.destroyed)).toEqual([false, false, true]);
+        expect(t.questions).toEqual([]);
     });
 
-    it('this computer’s logins are the workspaces’ own: nothing here ends them', () => {
+    it('this computer’s logins are the workspaces’ own: nothing here ends them', async () => {
         const t = browser();
         t.set.open('docs.gen', 'user-gesture');
-        t.set.machineLeft(THIS_COMPUTER);
+        await t.set.machineLeft(THIS_COMPUTER, true);
         t.set.closed(t.key(0));
         expect(t.ended).toEqual([]);
+    });
+});
+
+describe('leaving a machine closes its pages', () => {
+    /** Two of studio's payroll in the first window; its tracker and a page of this computer in the second; attic's in a third. */
+    const three = () => {
+        const t = browser();
+        t.set.open('payroll.gen', 'user-gesture', STUDIO);
+        t.at(0).open('payroll.gen');
+        t.set.newWindow({ from: t.key(0) });
+        t.at(1).navigate('tracker.gen');
+        t.set.open('docs.gen', 'background');
+        t.set.open('tracker.gen', 'user-gesture', ATTIC);
+        t.views[0]!.events.title('Payroll');
+        t.views[2]!.events.title('Tracker');
+        return t;
+    };
+    const open = (t: ReturnType<typeof browser>) => t.views.filter((v) => !v.destroyed).map((v) => `${v.machine} ${v.loads[0]}`);
+    const OTHERS = [`${THIS_COMPUTER} https://docs.gen/`, `${ATTIC.key} https://tracker.gen/`];
+
+    it('the person disconnected, nothing typed is unsaved: every page of it closes in every window, its logins end, nothing is asked', async () => {
+        const t = three();
+        await t.set.machineLeft(STUDIO.key, false);
+        expect(open(t)).toEqual(OTHERS);
+        expect(t.questions).toEqual([]);
+        expect(new Set(t.ended)).toEqual(new Set([STUDIO.key]));
+        // Nothing of it is loaded again.
+        expect(t.views.map((v) => v.loads.length)).toEqual([1, 1, 1, 1, 1]);
+    });
+
+    it('unsaved text in two windows: one question, naming those pages; the others close; “Keep them open” keeps what was typed, not the login', async () => {
+        const t = three();
+        t.views[0]!.typed = Promise.resolve(true);
+        t.views[2]!.typed = Promise.resolve(true);
+        t.answer = async () => false;
+        const raised = t.raised.length;
+        await t.set.machineLeft(STUDIO.key, false);
+        expect(t.questions).toEqual([{ name: 'studio', pages: ['Payroll', 'Tracker'] }]);
+        // The window of the first of them is in front, on that page, so the person sees what is asked about.
+        expect(t.raised.slice(raised)).toEqual([{ key: t.key(0), activation: 'user-gesture' }]);
+        expect(t.now(0).active).toBe('tab-1');
+        expect(t.views.map((v) => v.destroyed)).toEqual([false, true, false, false, false]);
+        expect(t.ended).toEqual([STUDIO.key]);
+    });
+
+    it('“Close them”: they close too', async () => {
+        const t = three();
+        t.views[2]!.typed = Promise.resolve(true);
+        t.answer = async () => { expect(t.views[2]!.destroyed).toBe(false); return true; };
+        await t.set.machineLeft(STUDIO.key, false);
+        expect(t.questions).toEqual([{ name: 'studio', pages: ['Tracker'] }]);
+        expect(open(t)).toEqual(OTHERS);
+        expect(t.ended.at(-1)).toBe(STUDIO.key);
+    });
+
+    it('a page that does not say whether something is typed counts as one with text', async () => {
+        const t = three();
+        t.views[0]!.typed = Promise.reject(new Error('gone'));
+        t.answer = async () => false;
+        await t.set.machineLeft(STUDIO.key, false);
+        expect(t.questions).toEqual([{ name: 'studio', pages: ['Payroll'] }]);
+    });
+
+    it('disconnected and then forgotten while the question is up: it is asked once', async () => {
+        const t = three();
+        t.views[0]!.typed = Promise.resolve(true);
+        let reply: (close: boolean) => void = () => {};
+        t.answer = () => new Promise((done) => { reply = done; });
+        const first = t.set.machineLeft(STUDIO.key, false);
+        await settled();
+        const second = t.set.machineLeft(STUDIO.key, false);
+        await settled();
+        expect(t.questions).toHaveLength(1);
+        reply(true);
+        await Promise.all([first, second]);
+        expect(open(t)).toEqual(OTHERS);
+    });
+
+    it('removed there: every page closes without a question, typed text or not, and at once', () => {
+        const t = three();
+        t.views[0]!.typed = Promise.resolve(true);
+        void t.set.machineLeft(STUDIO.key, true);
+        expect(open(t)).toEqual(OTHERS);
+        expect(t.ended.at(-1)).toBe(STUDIO.key);
+        expect(t.questions).toEqual([]);
+    });
+
+    it('removed there while the question is up: they close, and the answer changes nothing', async () => {
+        const t = three();
+        t.views[0]!.typed = Promise.resolve(true);
+        let reply: (close: boolean) => void = () => {};
+        t.answer = () => new Promise((done) => { reply = done; });
+        const asked = t.set.machineLeft(STUDIO.key, false);
+        await settled();
+        expect(t.questions).toHaveLength(1);
+        void t.set.machineLeft(STUDIO.key, true);
+        expect(open(t)).toEqual(OTHERS);
+        reply(false);
+        await asked;
+        expect(open(t)).toEqual(OTHERS);
+    });
+
+    it('the question’s words: one page, several, and many', () => {
+        expect(closePagesQuestion('studio', ['Payroll'])).toEqual({
+            message: 'Close this page of studio?', detail: 'You are disconnected from studio. What you typed in this page is not saved:\n\nPayroll', buttons: ['Close it', 'Keep it open'],
+        });
+        const many = closePagesQuestion('studio', Array.from({ length: 12 }, (_, i) => `Page ${i + 1}`));
+        expect(many).toMatchObject({ message: 'Close these 12 pages of studio?', buttons: ['Close them', 'Keep them open'] });
+        expect(many.detail).toContain('Page 8\nand 4 more');
+        expect(many.detail).not.toContain('Page 9');
     });
 });
 
@@ -308,7 +423,7 @@ function host() {
     let protocol: ReturnType<typeof deviceLinkProtocol> | null = null;
     const sockets: Array<{ hear: (m: object) => void; drop: () => void }> = [];
     const members: Array<{ hear: (m: object) => void; drop: () => void }> = [];
-    let grant: { ok: true; token: string; relayEndpoint: string; hostPublicKey: string } | { ok: false; reason: string; refusedByTynn?: true } = { ok: true, token: 'g', relayEndpoint: 'wss://relay.example.test', hostPublicKey: 'K' };
+    let grant: ConnectGrant = { ok: true, token: 'g', relayEndpoint: 'wss://relay.example.test', hostPublicKey: 'K' };
     let port = 47000;
     const link: DeviceLinkService = new DeviceLinkService({
         tokens: { tokenFor: async () => ({ kind: 'value', value: 't' }), remember: async () => ({ ok: true }), forget: async () => ({ ok: true }), hosts: async () => [] } as never,
@@ -334,7 +449,7 @@ function host() {
     } as never);
     protocol = deviceLinkProtocol({
         link, openBrowser: async (args) => service.call('open', args, 'genie-host'), remoteVia: () => {}, remoteRefused: () => {},
-        remoteLeft: (key) => { void service.call('remoteLeft', [key], 'genie-host'); },
+        remoteLeft: (key, removed) => { void service.call('remoteLeft', [key, removed], 'genie-host'); },
     });
     const call = (owner: string, method: string, ...args: unknown[]) => protocol!.call(owner, method, args);
     const welcome = { kind: 'welcome', connectionId: 'c', host: 'studio', isOwner: true, capabilities: ['direct-sites@1'] };
@@ -352,6 +467,8 @@ function host() {
     const left = () => toBrowser.filter((e) => e.kind === 'remoteLeft').length;
     return { service, link, toBrowser, call, byAddress, byTynn, left, refuse: (g: typeof grant) => { grant = g; }, key: () => link.machines()[0]!.key };
 }
+/** What this Genie makes of Tynn's answer to an ask for a way in. */
+const tynnAnswers = (status: number, body: object) => mintConnectGrant(async () => ({ ok: false, status, json: async () => body }), 'ws_studio', PopKeypair.generate().publicJwk);
 const URL_A = 'ws://studio.example.test:7421/genie';
 const URL_B = 'ws://attic.example.test:7421/genie';
 
@@ -365,12 +482,12 @@ describe('when a machine is left, as genie-host says it', () => {
         await h.call('w1', 'close', a.channel);
         expect(h.left()).toBe(0);
         await h.call('w1', 'leave', URL_A);
-        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key });
+        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key, removed: false });
         const b = await h.byTynn('w1', 'ws_studio');
         b.welcome();
         await h.call('w1', 'close', b.channel);
         await h.call('w1', 'leave', 'relay:ws_studio');
-        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key: STUDIO.key });
+        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key: STUDIO.key, removed: false });
         expect(h.left()).toBe(2);
     });
 
@@ -410,7 +527,7 @@ describe('when a machine is left, as genie-host says it', () => {
         a.welcome();
         const key = h.key();
         await h.link.call('this genie', 'forget', [URL_A]);
-        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key });
+        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key, removed: false });
         await h.link.call('this genie', 'forget', [URL_B]);
         expect(h.left()).toBe(2);
     });
@@ -422,7 +539,7 @@ describe('when a machine is left, as genie-host says it', () => {
         a.welcome();
         const key = h.key();
         a.hear({ kind: 'refused', reason: 'this device is not paired with studio any more' });
-        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key });
+        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key, removed: true });
         const b = await h.byAddress('w1', URL_A);
         b.hear({ kind: 'refused', reason: 'this device is not paired with studio' });
         expect(h.left()).toBe(2);
@@ -431,15 +548,27 @@ describe('when a machine is left, as genie-host says it', () => {
         expect(h.left()).toBe(2);
     });
 
-    it('Tynn gives no way in any more: said; Tynn not reached is not that', async () => {
+    it('Tynn’s one answer for “signed out” and “not yours any more” ends nothing: it is a drop', async () => {
         const h = host();
         await h.service.call('register', [], 'browser');
+        for (const status of [401, 404, 419]) {
+            h.refuse(await tynnAnswers(status, {}));
+            expect(await h.call('w1', 'openRelay', 'ws_studio')).toMatchObject({ ok: false, stage: 'tynn' });
+        }
         h.refuse({ ok: false, reason: 'Tynn could not be reached' });
         await h.call('w1', 'openRelay', 'ws_studio');
         expect(h.left()).toBe(0);
-        h.refuse({ ok: false, reason: 'Tynn did not give this machine a way in', refusedByTynn: true });
+    });
+
+    it('Tynn’s own word that this person’s access there reaches nothing any more is a removal; another 403 is not', async () => {
+        const h = host();
+        await h.service.call('register', [], 'browser');
+        h.refuse(await tynnAnswers(403, { message: 'no' }));
         await h.call('w1', 'openRelay', 'ws_studio');
-        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key: STUDIO.key });
+        expect(h.left()).toBe(0);
+        h.refuse(await tynnAnswers(403, { error: 'workspace_out_of_scope', message: 'Your access to this workstation no longer includes any of its workspaces.' }));
+        await h.call('w1', 'openRelay', 'ws_studio');
+        expect(h.toBrowser.at(-1)).toEqual({ kind: 'remoteLeft', key: STUDIO.key, removed: true });
     });
 
     it('the browser’s process hands it on, and a new window asked for in Genie', async () => {
@@ -448,13 +577,13 @@ describe('when a machine is left, as genie-host says it', () => {
         const link = runBrowserLink({
             connect: async () => ({ browserCall: async () => ({ facts: { frontDoorPort: 1, caPem: null, hosts: [], workspaceOf: {} }, doorUp: true }), onBrowserEvent: (l) => { hear = l; return () => {}; }, close: () => {} }),
             sleep: async () => {}, facts: () => {}, door: () => {}, quit: () => {}, log: () => {},
-            open: (...args) => { got.push(args); }, remoteLeft: (key) => { got.push(key); },
+            open: (...args) => { got.push(args); }, remoteLeft: (key, removed) => { got.push([key, removed]); },
         });
         await link.linked;
-        hear({ kind: 'remoteLeft', key: STUDIO.key });
+        hear({ kind: 'remoteLeft', key: STUDIO.key, removed: true });
         hear({ kind: 'open', url: null, activation: 'user-gesture', newWindow: true });
         link.stop();
-        expect(got).toEqual([STUDIO.key, [null, 'user-gesture', undefined, undefined, true]]);
+        expect(got).toEqual([[STUDIO.key, true], [null, 'user-gesture', undefined, undefined, true]]);
     });
 
     it('Genie’s ask for a new window reaches the browser, from this computer’s windows and from one on another machine', async () => {
