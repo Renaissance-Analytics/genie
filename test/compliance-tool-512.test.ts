@@ -188,7 +188,7 @@ describe('whose workspace', () => {
             for (const [action, args] of [['runs', {}], ['result', { id: REPORT }], ['applies', {}], ['answer', { answers: { 'Q-CARD-DATA': 'yes' } }]] as const) expect(await g.b(action, { ...args, [name]: 'shop' }), `${action} ${name}`).toMatchObject({ ok: false, isError: true });
         }
         expect(existsSync(at('.ai', 'other'))).toBe(false);
-        expect(Object.keys((COMPLIANCE_TOOL.inputSchema as Answer).properties).sort()).toEqual(['action', 'answers', 'control', 'flow', 'id', 'question', 'search', 'terminalId']);
+        expect(Object.keys((COMPLIANCE_TOOL.inputSchema as Answer).properties).sort()).toEqual(['action', 'answers', 'control', 'controls', 'flow', 'id', 'question', 'questions', 'search', 'terminalId']);
     });
 
     it('nobody\'s session, a workspace that is gone, a flow and an app get nothing', async () => {
@@ -361,6 +361,16 @@ describe('a write that waits', () => {
         expect(g.mails).toEqual([{ to: 'agent-a', text: expect.stringMatching(/saved now/) }]);
     });
 
+    it('given again by its agent while it waits: one mail for both', async () => {
+        publicRepo();
+        const g = run();
+        await g.a('answer', NO);
+        await g.a('answer', NO);
+        expect(g.mails).toEqual([]);
+        await g.press('write');
+        expect(g.mails).toEqual([{ to: 'agent-a', text: expect.stringMatching(/saved now/) }]);
+    });
+
     it('that has to wait again is not over: no mail until it is, then one', async () => {
         publicRepo();
         const g = run();
@@ -401,7 +411,7 @@ describe('a write that waits', () => {
 
     it('that cannot be kept is told at once, and promises no mail', async () => {
         const g = run({ gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) });
-        for (let i = 0; i < 50; i++) await g.a('answer', NO);
+        for (let i = 0; i < 50; i++) await g.host.writeReport('shop', review(), 'agent-a');
         const said = await g.a('answer', NO);
         expect(said.says).toMatch(/this was not kept/);
         expect(said.says).not.toMatch(/mail/);

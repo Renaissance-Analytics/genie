@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ComplianceBridge, ReviewsReply, RunReply } from '../core/compliance-view.js';
+import type { ComplianceBridge, FlowGiven, ReviewsReply, RunReply } from '../core/compliance-view.js';
 import { useInSight } from './kept-tabs.js';
 import { NOT_THERE, saidOf, wordsOf } from './use-compliance.js';
 
@@ -40,7 +40,8 @@ export interface Reviews {
     readonly busy: { readonly flow: string; readonly what: 'run' | 'stop' } | null;
     /** `during`: the run that was going once the host had answered, by its id; null, none was. `over`: the one to stop had ended. */
     readonly refused: { readonly flow: string; readonly what: 'run' | 'stop'; readonly reason: string; readonly over: boolean; readonly during: string | null } | null;
-    readonly run: (flow: string) => void;
+    /** `given`: what the person filled in, for a Flow that needs it. */
+    readonly run: (flow: string, given?: FlowGiven) => void;
     /** `run`: the one that is shown, by its id. The host ends no other. */
     readonly stop: (flow: string, run: string) => void;
 }
@@ -73,7 +74,7 @@ export function useReviews(bridge: ComplianceBridge | undefined, workspaceId: st
     return {
         read, again: useCallback(() => { void again(); }, [again]),
         busy, refused,
-        run: useCallback((flow) => press('run', flow, (host) => host.run(workspaceId, flow)), [press, workspaceId]),
+        run: useCallback((flow, given) => press('run', flow, (host) => (given === undefined ? host.run(workspaceId, flow) : host.run(workspaceId, flow, given))), [press, workspaceId]),
         stop: useCallback((flow, run) => press('stop', flow, (host) => host.stop(workspaceId, run)), [press, workspaceId]),
     };
 }

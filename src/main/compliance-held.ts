@@ -24,6 +24,8 @@ export interface HeldWrite {
     readonly note: string | null;
     /** Whoever else is to know how it ended: the run it is the report of (compliance-runs.ts). */
     readonly settled?: Settled | null;
+    /** Who says it about what: said again, it takes the place of the one before, which would only be written over. */
+    readonly same?: string | null;
     readonly run: () => Promise<WriteOutcome>;
 }
 
@@ -117,11 +119,14 @@ export class ComplianceHeld {
         await this.#save(workspaceId, { told: hold.told, repo: hold.repo, on: day(this.#now()) });
     }
 
-    room(workspaceId: string): boolean { return (this.#waiting.get(workspaceId) ?? []).length < MAX_WAITING; }
+    room(workspaceId: string, write: Pick<HeldWrite, 'key' | 'same'>): boolean { return (this.#waiting.get(workspaceId) ?? []).filter((w) => !isSame(w, write)).length < MAX_WAITING; }
 
-    /** The same question keeps its item; another question is another item. */
+    /** The mail that was promised for the one this takes the place of: it is for this one then. */
+    noteOf(workspaceId: string, write: Pick<HeldWrite, 'key' | 'same'>): string | null { return (this.#waiting.get(workspaceId) ?? []).find((w) => isSame(w, write))?.note ?? null; }
+
+    /** The same question keeps its item; another question is another item. Said again, it waits once, after what came in between. */
     hold(workspaceId: string, write: HeldWrite, why: Hold): void {
-        const waiting = this.#waiting.get(workspaceId) ?? [];
+        const waiting = (this.#waiting.get(workspaceId) ?? []).filter((w) => !isSame(w, write));
         const was = this.#asking.get(workspaceId);
         // A line that helps one of the writes is worth offering.
         const line = why.line ?? (waiting.length > 0 ? was?.line ?? null : null);
@@ -192,4 +197,5 @@ export class ComplianceHeld {
     }
 }
 
+const isSame = (a: Pick<HeldWrite, 'key' | 'same'>, b: Pick<HeldWrite, 'key' | 'same'>): boolean => typeof b.same === 'string' && a.key === b.key && a.same === b.same;
 const idOf = (workspaceId: string, a: { readonly n: number }): string => `${COMPLIANCE_DECK_PREFIX}${workspaceId}:${a.n}`;
