@@ -5,7 +5,7 @@ import { askedWhy, codexDecisionFor, permissionDecisionFor } from '../core/agent
 import { PROGRAM_LOOKUP_VARIABLE } from '../core/program-lookup.js';
 import { listModels, type CodexConfig, type ListModelsOptions, type McpServer, type SessionModelState } from '@particle-academy/prism-acp';
 import { join } from 'node:path';
-import type { InstallableCli } from '../core/claude-start-failure.js';
+import { QUIT_AT_START, type InstallableCli } from '../core/claude-start-failure.js';
 import type { ListProviderModels } from '../core/provider-models.js';
 import type { SessionStore } from '@particle-academy/prism-harness';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
@@ -2262,7 +2262,7 @@ export class SessionHost {
         entry.sayRunning = false;
         if (!up && startRecord && cwd !== undefined && movedFrom) {
             const failed = session.startFailure;
-            this.#moveBack(startRecord, cwd, movedFrom, entry.account, failed === null ? session.failure : failed.cause === 'unknown' && failed.said.length > 0 ? failed.said.join(' ') : failed.words);
+            this.#moveBack(startRecord, cwd, movedFrom, entry.account, failed === null ? session.failure : failed.words === QUIT_AT_START && failed.said.length > 0 ? failed.said.join(' ') : failed.words);
             return;
         }
         const cut = this.#cutByMove.get(agentId);
@@ -2950,6 +2950,12 @@ export class SessionHost {
         entry.session.notice(message);
         this.#emit(agentId);
         return true;
+    }
+
+    /** One line of Genie's in its chat, nothing being wrong (Tynn #1226). It is kept with the conversation, ended run or not. */
+    chatNotice(agentId: AgentId, words: string): void {
+        this.#running.get(agentId)?.session.notice(words, { level: 'info', chat: true });
+        this.#emit(agentId);
     }
 
     /**

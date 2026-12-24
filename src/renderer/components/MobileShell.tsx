@@ -35,7 +35,7 @@ import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
 import { KeptAway, LookOff, OnlyLookLine } from '../only-look.js';
-import { signInThere } from '../start-fix.js';
+import { insteadOnPhone } from '../start-fix.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import { TynnKeyStrip } from './TynnKeyStrip.js';
 import type { RenewTynnKeyAnswer } from '../../core/tynn-key-state.js';
@@ -379,6 +379,8 @@ export interface MobileAgentProps {
     onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
     /** The machine Genie runs on, by name: where a signed-out Claude Code is signed in again (Tynn #1220). */
     hostName?: string | undefined;
+    /** Whether it has full control of that machine (core/full-control.ts): a one-workspace guest's may not change it (Tynn #1226). Absent = it has. */
+    fullControl?: boolean | undefined;
     /** This phone only reads: the reason is shown, with nothing to press. */
     readOnly?: boolean | undefined;
     /** Resume now (Tynn #794): open this agent's provider login at once, while its rate limit holds it. */
@@ -471,7 +473,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, hostName, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -529,11 +531,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     /** Claude Code did not start: the desktop chat's own card, above the composer where it is always in view. */
     const start = coming ? null : detail.session?.failure?.start ?? null;
     const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming?.tone === 'muted' && !detail.refusal ? coming.detail : null;
-    // SIGNED OUT is put right on the machine Genie runs on, whose browser opens the sign-in page: said by its name, never a
-    // button here that could only refuse. Genie brings the agent back once it is signed in.
-    const signInOn = start?.cause === 'signed-out' ? hostName : undefined;
+    // SIGNED OUT is put right on the machine Genie runs on, whose browser opens the sign-in page, and what is that machine's own
+    // takes full control of it: said by its name, never a button here that could only refuse.
+    const instead = start && hostName ? insteadOnPhone(start, hostName, readOnly ? 'look' : fullControl ? 'all' : 'workspace') : undefined;
     // One way to start it: the card's own, and none on a phone that only reads.
-    const startHere = !running && !readOnly && !(panel === 'chat' && start && (onFixStart || signInOn));
+    const startHere = !running && !readOnly && !(panel === 'chat' && start && (onFixStart || instead));
     // Held by its provider's limit (Tynn #794): the same words as every surface, and Resume now.
     const held = limitWords(detail.session?.limit);
     const step = (s: -1 | 0 | 1) => { if (s !== 0) setPanel((p) => panelAfter(p, s)); };
@@ -667,7 +669,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             )}
             {panel === 'chat' && start ? (
                 <section data-mobile-start-failure="" className="max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain border-t border-[var(--danger)] px-4 py-3 [&_button]:min-h-11 [&_button]:px-4 [&_button]:text-sm">
-                    <StartFailureCard key={detail.agent.id} failure={start} onFix={readOnly || signInOn ? undefined : onFixStart} instead={signInOn && !readOnly ? signInThere(signInOn) : undefined} />
+                    <StartFailureCard key={detail.agent.id} failure={start} onFix={readOnly ? undefined : onFixStart} instead={instead} />
                 </section>
             ) : null}
             {panel !== 'agents' && needs.length > 0 ? (
