@@ -42,12 +42,13 @@ const linkFolder = async (file: string, text: string): Promise<string> => {
 };
 
 function keys({ signedIn = true }: { readonly signedIn?: boolean } = {}) {
-    const state = { minted: 0, requests: 0 }, tynn = { signedIn };
+    const state = { minted: 0, requests: 0 }, tynn = { signedIn, slow: null as Promise<void> | null };
     const rows: Array<{ id: string; name: string; external_id: string; status: string; tokens: Array<{ public_id: string; active: boolean }> }> = [];
     const held = new Map<string, string>();
     const account = { status: () => ({ signedIn: tynn.signedIn }), userId: () => 'user-7', savedUserId: () => null,
-        request: async (path: string, init: { method: string; body?: any }) => {
+        request: async (path: string, init: { method: string; body?: any; signal?: AbortSignal }) => {
             state.requests += 1;
+            if (tynn.slow) { await tynn.slow; if (init.signal?.aborted) throw new Error('cut off'); }
             const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
             if (init.method === 'GET') return answer({ project_id: 'project-42', agents: rows });
             if (path.endsWith('/agents')) {
@@ -59,7 +60,7 @@ function keys({ signedIn = true }: { readonly signedIn?: boolean } = {}) {
             const publicId = String(state.minted).padStart(26, '0'); row.tokens.push({ public_id: publicId, active: true });
             return answer({ token: `rpk_${publicId}.${'a'.repeat(64)}`, mcp_url: managed.url, agent: { id: row.id } });
         } };
-    const read = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }],
+    const read = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }], takeOverWaitMs: 150,
         keychain: { probe: async () => ({ ok: true as const }),
             get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; },
             set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; } } });
@@ -154,6 +155,25 @@ describe('Take Over asks for the agent’s own key, and changes nothing its sess
         t.tynn.signedIn = true;
         expect((await t.keys.takeOver(agent)).server).not.toBeNull();
         expect(await t.keys.recovery()).toEqual([agent.id]);
+    });
+
+    it('Tynn is slow: the key it already has is used when the wait ends', async () => {
+        const t = keys(); await linked();
+        const agent = agentOf('claude'), session = await t.start(agent);
+        t.tynn.slow = new Promise(() => {});
+        expect(await t.keys.takeOver(agent)).toEqual({ server: session.servers[0], why: null });
+    });
+
+    it('Tynn is slow and it has none yet: that is said, and the end of the wait cuts nothing off: its session gets the one key', async () => {
+        const t = keys(); await linked();
+        const agent = agentOf('claude');
+        let answer: () => void = () => {};
+        t.tynn.slow = new Promise((done) => { answer = done; });
+        const takeOver = t.keys.takeOver(agent), session = t.start(agent);
+        expect(await takeOver).toEqual({ server: null, why: 'offline' });
+        answer();
+        expect(bearer((await session).servers)[0]).toMatch(/^Bearer rpk_/);
+        expect(t.state.minted).toBe(1);
     });
 
     it('a workspace not linked to Tynn has none, and nothing to say; one whose link cannot be read says so', async () => {
