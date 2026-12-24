@@ -41,11 +41,11 @@ const linkFolder = async (file: string, text: string): Promise<string> => {
     return target;
 };
 
-function keys() {
+function keys({ signedIn = true }: { readonly signedIn?: boolean } = {}) {
     const state = { minted: 0, requests: 0 };
     const rows: Array<{ id: string; name: string; external_id: string; status: string; tokens: Array<{ public_id: string; active: boolean }> }> = [];
     const held = new Map<string, string>();
-    const account = { status: () => ({ signedIn: true }), userId: () => 'user-7', savedUserId: () => null,
+    const account = { status: () => ({ signedIn }), userId: () => 'user-7', savedUserId: () => null,
         request: async (path: string, init: { method: string; body?: any }) => {
             state.requests += 1;
             const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
@@ -72,6 +72,8 @@ const bearer = (servers: readonly McpServer[]) => servers.map((s) => ('headers' 
 const JSON_KINDS: ReadonlyArray<readonly [string, string]> = [
     ['a tynn entry with another URL', json({ ...managed, url: 'https://custom.example/mcp' })],
     ['a stdio tynn entry', json({ command: 'custom-tynn' })],
+    ['the entry an old Genie wrote, with its shared key', json(managed)],
+    ['the entry the Tynn site shows', json({ url: managed.url, headers: managed.headers })],
     ['a tynn entry with an extra header', json({ ...managed, headers: { ...managed.headers, 'X-Custom': 'keep' } })],
     ['invalid JSON', '{not json'],
     ['a list where the servers belong', JSON.stringify({ mcpServers: [] })],
@@ -96,8 +98,19 @@ describe('Claude Code starts with its own Tynn key', () => {
         expect(bearer(got.servers)[0]).toMatch(/^Bearer rpk_/);
         expect(got.note).toBeNull();
         expect(await read(CLAUDE)).toBe(text);
+        expect(JSON.stringify(got).includes(SHARED), 'the key in the file is not the agent’s').toBe(false);
         // The denial by name is for a start with no key: it would take Genie's own server away too.
         expect(mcpPolicyOptions({}, got.servers).disabledMcpServers ?? []).not.toContain('tynn');
+    });
+
+    // WHAT MAKES IT SAFE TO LEAVE AN OLD ENTRY IN ITS FILE: with a key Claude Code takes Genie's whole entry (measured with the real
+    // CLI, test/live/mcp-precedence-1230.live.ts), and with none the name is denied.
+    for (const [kind, text] of JSON_KINDS) it(`without a key, ${kind} in .mcp.json is not used in its place`, async () => {
+        const t = keys({ signedIn: false }); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CLAUDE, text);
+        const got = await t.start(agentOf('claude'));
+        expect(got.servers).toEqual([]); expect(got.note).toMatch(/Tynn unavailable/);
+        expect(mcpPolicyOptions({}, [{ name: 'genie' }, ...got.servers]).disabledMcpServers).toContain('tynn');
+        expect(await read(CLAUDE)).toBe(text);
     });
 
     it('with .mcp.json a link, which is neither followed nor replaced', async () => {
@@ -168,14 +181,16 @@ describe('Codex never gets Genie’s Tynn key beside a tynn entry that is not Ge
     });
 });
 
-describe('the old shared credential still goes, from each file Genie understands', () => {
-    it('from the good files while another cannot be read', async () => {
+describe('only what is provably Genie’s goes', () => {
+    it('its marked block in Codex’s file; an old entry in a JSON file stays byte for byte', async () => {
         const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } }));
-        await put(CLAUDE, json(managed)); await put(CURSOR, '{not json');
+        await put(CLAUDE, json(managed)); await put(CURSOR, json({ url: managed.url, headers: managed.headers }));
         await put(CODEX, `model = "user-model"\n${TYNN_TOML_BEGIN}\n[mcp_servers.tynn]\nurl = "${managed.url}"\nhttp_headers = { Authorization = "Bearer ${SHARED}" }\n${TYNN_TOML_END}\n`);
-        expect((await t.start(agentOf('codex'))).servers.map((s) => s.name)).toEqual(['tynn']);
-        expect(await read(CLAUDE)).not.toContain(SHARED); expect(await read(CODEX)).toBe('model = "user-model"\n');
-        expect(await read(CURSOR)).toBe('{not json');
+        const got = await t.start(agentOf('codex'));
+        expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(JSON.stringify(got).includes(SHARED)).toBe(false);
+        expect(await read(CODEX)).toBe('model = "user-model"\n');
+        expect(await read(CLAUDE) === json(managed)).toBe(true);
+        expect(await read(CURSOR) === json({ url: managed.url, headers: managed.headers })).toBe(true);
     });
 });
 
