@@ -25,6 +25,8 @@ export const HOST_ACTIONS = {
     'agent.stop-turn': progress,
     'agent.resume-limit': answer,
     'agent.account-retry': answer,
+    // Asked again it is "settled already": safe.
+    'agent.tynn-setting': check,
     'accounts.dismiss-offer': answer,
     'flow.open': check,
     'flow.stop': answer,

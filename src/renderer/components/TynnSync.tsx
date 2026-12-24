@@ -1,0 +1,58 @@
+import { Icon, Tooltip } from '@particle-academy/react-fancy';
+import { useState } from 'react';
+import { syncWords, type AgentSyncState, type AgentSyncView, type SyncAnswer, type SyncChoice, type SyncKey, type SyncLine } from '../../core/agent-sync-state.js';
+import { Acts } from '../only-look.js';
+import { HostButton } from './HostButton.js';
+
+/** Whose value it is, or a new list; `seen`: Tynn's value as it stood on the page. */
+export type SettleSync = (choice: SyncChoice | 'anew', key: SyncKey | null, seen: string) => Promise<SyncAnswer>;
+
+const ICON: Partial<Record<AgentSyncState, string>> = { synced: 'cloud', waiting: 'cloud-upload', archived: 'archive' };
+const TONE: Partial<Record<AgentSyncState, string>> = { synced: 'text-[var(--fg-4)]', waiting: 'text-[var(--fg-3)]', archived: 'text-[var(--fg-3)]' };
+
+/** HOW AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), in the bar of its page: an icon, with a few words unless all is well. */
+export function TynnSyncMark({ sync }: { readonly sync: AgentSyncView | undefined }) {
+    if (sync === undefined) return null;
+    const { short, long } = syncWords(sync.state);
+    return (
+        <Tooltip content={long} placement="bottom" className="max-w-xs">
+            <span data-tynn-sync={sync.state} role="img" aria-label={short === '' ? long : `${short}. ${long}`} tabIndex={0} className={`flex shrink-0 items-center gap-1 whitespace-nowrap text-xs ${TONE[sync.state] ?? 'text-[var(--warning)]'}`}>
+                <Icon name={ICON[sync.state] ?? 'cloud-alert'} size="xs" className="shrink-0" />
+                {short}
+            </span>
+        </Tooltip>
+    );
+}
+
+/** Where two differ: each setting with both values and whose is used. A setting that stays here, with why. A list that cannot be read. */
+export function TynnSyncStrip({ agentId, sync, onSettle, className = 'px-5 py-2', touch = '' }: { readonly agentId: string; readonly sync: AgentSyncView | undefined; readonly onSettle?: SettleSync | undefined; readonly className?: string; readonly touch?: string }) {
+    const lines = sync?.lines ?? [], refused = sync?.refused ?? [];
+    if (lines.length === 0 && refused.length === 0 && sync?.state !== 'unreadable') return null;
+    return (
+        <div data-tynn-sync-strip="" className={`flex shrink-0 flex-col gap-2 border-b border-[var(--border-1)] text-xs text-[var(--fg-1)] ${className}`}>
+            {sync?.state === 'unreadable' ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <p className="min-w-0 flex-1 basis-64">{syncWords('unreadable').long}</p>
+                    {onSettle ? <Acts><HostButton action="agent.tynn-setting" of={`${agentId} anew`} size="xs" type="button" color="blue" data-action="sync-anew" className={`whitespace-nowrap ${touch}`} run={() => onSettle('anew', null, '')}>Start a new list</HostButton></Acts> : null}
+                </div>
+            ) : null}
+            {lines.map((line) => <Differs key={line.key} agentId={agentId} line={line} onSettle={onSettle} touch={touch} />)}
+            {refused.map((r) => <p key={r.key} data-sync-stays={r.key} className="min-w-0 break-words"><span className="font-semibold">{r.label}</span> stays on this computer: {r.why}.</p>)}
+        </div>
+    );
+}
+
+function Differs({ agentId, line, onSettle, touch }: { readonly agentId: string; readonly line: SyncLine; readonly onSettle: SettleSync | undefined; readonly touch: string }) {
+    const [busy, setBusy] = useState<SyncChoice | null>(null);
+    const button = (choice: SyncChoice, words: string) => (
+        <HostButton action="agent.tynn-setting" of={`${agentId} ${line.key} ${choice}`} size="xs" type="button" data-action={`sync-${choice}`} aria-label={`${words}: ${line.label}`} disabled={busy !== null && busy !== choice} className={`whitespace-nowrap ${touch}`}
+            run={() => { setBusy(choice); return onSettle!(choice, line.key, line.tynn).finally(() => setBusy(null)); }}>{words}</HostButton>
+    );
+    const value = (whose: string, said: string, used: boolean) => <span className="min-w-0 break-words"><span className="text-[var(--fg-3)]">{whose}{used ? ' (in use now)' : ''}: </span>{said}</span>;
+    return (
+        <div data-sync-line={line.key} className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p className="flex min-w-0 flex-1 basis-64 flex-wrap gap-x-3 gap-y-1"><span className="font-semibold">{line.label}</span>{value('Mine', line.here, line.applied !== true)}{value('Tynn', line.tynn, line.applied === true)}</p>
+            {onSettle ? <Acts><span className="flex shrink-0 gap-2">{button('mine', 'Use mine')}{button('tynn', 'Use Tynn’s')}</span></Acts> : null}
+        </div>
+    );
+}

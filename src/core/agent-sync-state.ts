@@ -38,3 +38,17 @@ export interface SyncedHere {
     readonly autoApprove?: boolean; readonly accessScope?: AgentRecord['accessScope']; readonly skillsOff?: readonly string[]; readonly mcpOff?: readonly string[];
     readonly issueWatch?: AgentRecord['issueWatch']; readonly purpose?: string;
 }
+
+/** The mark's few words (none where all is well), and the whole of it, on hover and for a screen reader. */
+const WORDS: Record<AgentSyncState, readonly [string, string]> = {
+    synced: ['', 'Tynn has this agent’s settings.'],
+    waiting: ['Waiting for Tynn', 'A change made here is kept, and goes to Tynn as soon as it can be reached and you are signed in.'],
+    clash: ['Differs from Tynn', 'Somebody else changed the same setting. Say below whose is used.'],
+    refused: ['Something stays here', 'A setting is not sent to Tynn. It is named below.'],
+    'not-allowed': ['Not changed in Tynn', 'The person signed in here may not change this project’s agents in Tynn. The change is kept here.'],
+    archived: ['Archived in Tynn', 'This agent is archived in Tynn, so its settings stay here until it is restored there.'],
+    gone: ['Not in Tynn', 'Tynn has no such agent, or not for the person signed in here. Its settings stay here.'],
+    'other-account': ['Other Tynn account', 'A change was made under another Tynn account. It goes when that person signs in here again.'],
+    unreadable: ['List unreadable', 'Genie cannot read its list of changes, so nothing is sent to Tynn.'],
+};
+export const syncWords = (state: AgentSyncState): { readonly short: string; readonly long: string } => ({ short: WORDS[state][0], long: WORDS[state][1] });

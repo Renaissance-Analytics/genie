@@ -221,7 +221,7 @@ describe('what is sent', () => {
         await g.set('atlas', { mcpOff: [make()], model: 'opus' });
         expect(remote.config?.model, 'the rest went').toBe('opus');
         expect(remote.config).not.toHaveProperty('mcp_off');
-        expect(g.view()).toMatchObject({ state: 'refused', refused: [{ key: 'mcp_off', why: kind }] });
+        expect(g.view()).toMatchObject({ state: 'refused', refused: [{ key: 'mcp_off', why: `it holds ${kind}` }] });
         expect(JSON.stringify(g.view())).not.toContain(make());
         const asked = t.calls.length;
         await g.set('atlas', { lastUsedAt: 'later' });

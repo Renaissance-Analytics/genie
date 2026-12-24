@@ -293,7 +293,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
 
     const refusedOf = (key: string, e: Entry): SyncRefused[] => pendingKeys(e).flatMap((k): SyncRefused[] => {
         const kind = privateKind(e.seen[k]), refused = note(key).refused.get(k);
-        const why = kind ?? (refused && sameValue(refused.value, e.seen[k]) ? refused.why : null);
+        const why = kind !== null ? `it holds ${kind}` : (refused && sameValue(refused.value, e.seen[k]) ? refused.why : null);
         return why === null ? [] : [{ key: k, label: labelOf(k), why }];
     });
     const mine = (agentId: string): [string, Entry] | null => {
