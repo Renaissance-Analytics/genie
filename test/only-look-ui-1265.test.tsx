@@ -250,6 +250,19 @@ describe('the pieces that read by themselves', () => {
         expect(onAction).toHaveBeenCalledWith({ kind: 'storage.measure', workspaceId: WS });
     });
 
+    it('Files: New, Rename, Duplicate and Delete are in the menus with Control, and not on View', async () => {
+        const files = { ...NO_FILES, create: vi.fn(), rename: vi.fn(), duplicate: vi.fn(), trash: vi.fn() } as unknown as typeof NO_FILES;
+        // The whole panel: a pane of one file has none of them for anybody.
+        const panel = <FilesPanelContainer workspace={{ id: WS, path: '/w/tynn' } as never} files={files} pinned={false} onPin={() => {}} onClose={() => {}} />;
+        const edits = () => (drawn.files as FilesPanelProps).fileActions!.edit;
+        await render(look(null, panel));
+        expect(edits(), 'CONTROL').toBe(true);
+        await render(look(WHY, panel));
+        expect(edits()).toBe(false);
+        await render(look(null, panel));
+        expect(edits()).toBe(true);
+    });
+
     it('Files: read and not edited; what was typed is back when it may act again', async () => {
         const write = vi.fn(async () => ({ ok: true as const, sha: 's2' }));
         const files = { ...NO_FILES, open: async (_w: string, path: string) => ({ ok: true as const, path, text: 'one', sha: 's1' }), write,
@@ -261,7 +274,6 @@ describe('the pieces that read by themselves', () => {
         expect(now().edit!.dirty).toBe(true);
         await render(look(WHY, panel));
         expect(now().edit).toBeUndefined();
-        expect(now().fileActions!.edit).toBe(false);
         expect((now().open as { text: string }).text).toBe('one two');
         expect(at('[data-only-look]')?.textContent).toBe(WHY);
         await render(look(null, panel));
