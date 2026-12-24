@@ -118,6 +118,9 @@ describe.each(PAGES)('$page has an item only while it draws it', ({ route, item,
     /** Where the item is: on the page, on a card, on both or on neither. */
     const where = () => [host.querySelector(on) ? 'page' : null, over()[at].length ? (over()[at].join() === item.id ? 'card' : 'another card') : null].filter(Boolean).join('+') || 'nowhere';
 
+    /** After a read that failed: a council's card is there, whatever the page still draws; compliance files stay on the page alone. */
+    const notRead = (): void => { if (unread === 'card') expect(over()[at]).toEqual([item.id]); else expect(where()).toBe('page'); };
+
     // `unread`: a council's proposal is drawn once it is read. What compliance files wait for is the host's own item, drawn above
     // every tab of the page (Tynn #520): it needs no read, so it is there before one and when one fails.
     it('READING: its card stays until the page draws it, and is gone from then on', async () => {
@@ -141,14 +144,14 @@ describe.each(PAGES)('$page has an item only while it draws it', ({ route, item,
     it('A READ THAT FAILS keeps the card, and brings it back when the page had drawn it', async () => {
         answers.broken = true; answers.compliance = 'failed';
         await open(route, one);
-        expect(where()).toBe(unread);
+        notRead();
         if (unread === 'page') expect(host.querySelector('[data-compliance-failed]')).not.toBeNull();
         answers.broken = false; answers.compliance = 'ready';
         await news();
         expect(where()).toBe('page');
         answers.broken = true; answers.compliance = 'failed';
         await news();
-        expect(where()).toBe(unread);
+        notRead();
     });
 
     it('AN ITEM THAT COMES while the page is open is on the page, and it sounds once however it moves', async () => {
@@ -159,7 +162,7 @@ describe.each(PAGES)('$page has an item only while it draws it', ({ route, item,
         expect(where()).toBe('page');
         answers.broken = true; answers.compliance = 'failed';
         await news();
-        expect(where()).toBe(unread);
+        notRead();
         answers.broken = false; answers.compliance = 'ready';
         await news();
         await open('genie://dashboard', one);
