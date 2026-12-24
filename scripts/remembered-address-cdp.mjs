@@ -283,7 +283,8 @@ try {
     const closed = await (async () => { for (const until = Date.now() + 15_000; Date.now() < until; await sleep(250)) if (!(await targets()).some((t) => t.type === 'page' && String(t.url).includes('remote='))) return true; return false; })();
     const uncovered = await waitFor(main, 'the main window to be in view', () => document.visibilityState === 'visible', 15_000);
     proof.seen.mainWindow = { under: covered, closed, after: await main.evaluate(inView) };
-    say(`the main window: ${JSON.stringify(proof.seen.mainWindow)}`);
+    const mainSeen = JSON.stringify(proof.seen.mainWindow);
+    say(`the main window: ${mainSeen}`);
     if (!closed || !uncovered) throw new Error('the main window is not in view, so nothing pressed there would count');
 
     say('the form in the main window');
