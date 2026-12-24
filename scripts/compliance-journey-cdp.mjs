@@ -275,6 +275,9 @@ try {
     const first = await personRuns('shop', APPLY, FOUND);
     const given = () => Object.entries(answersOf('shop')).map(([id, a]) => `${id} ${a.answer} ${a.by}`).sort().join('; ');
     check(first.run.end === 'answers' && first.was.join() === '+.ai/compliance/profile.json', '1a-which-obligations-apply-writes-the-answers-and-nothing-else', JSON.stringify(first));
+    // The repo's own line keeps the answers out of git: what is there instead is said when it is gone (Tynn #1307).
+    const ignores = readFileSync(join(folders.shop, '.gitignore'), 'utf8');
+    check(ignores.startsWith('.ai/compliance/\n'), '1a2-the-repos-own-ignored-line-is-still-there', JSON.stringify(ignores));
     check(given() === 'Q-CARD-DATA yes agent', '1b-only-what-the-code-shows-is-answered', given());
 
     /** The question window's form, when it is another one than `not`; its driver stays while the window does. */
