@@ -237,6 +237,8 @@ const THREAD_ID = TICKER ? `stub_thread_${process.pid}` : 'stub_thread_0001';
  */
 let threadId = THREAD_ID;
 const TURN_ID = 'stub_turn_0001';
+/** Turns ended by `quiet`: each has an id of its own, as a real Codex's do. prism-acp ends a turn's id once, so a second under the first's never ended. */
+let quietTurns = 0;
 
 let nextId = 1000;
 
@@ -447,9 +449,11 @@ function handle(frame) {
             return;
 
         case 'turn/start': {
-            respond(id, { turn: { id: TURN_ID } });
-
             const command = commandScript();
+            const quiet = command === null && !existsSync(RECORD_SERVERS) && askScript() === null && quietAfterAsk();
+            const turnId = quiet ? `stub_turn_quiet_${++quietTurns}` : TURN_ID;
+            respond(id, { turn: { id: turnId } });
+
             if (command !== null) {
                 setTimeout(() => askForApproval(command), 50);
                 return;
@@ -469,8 +473,8 @@ function handle(frame) {
                 return;
             }
 
-            if (quietAfterAsk()) {
-                send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
+            if (quiet) {
+                send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [], error: null } } });
                 return;
             }
 

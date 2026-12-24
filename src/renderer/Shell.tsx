@@ -41,6 +41,7 @@ import type { ProviderProgramChosen } from './components/ProviderProgramChoice.j
 import { ChatFlyout, type ChatThread } from './components/ChatFlyout.js';
 import { useNow } from './use-now.js';
 import { Dashboard } from './components/Dashboard.js';
+import { DeckRow } from './components/DeckRow.js';
 import { Onboarding } from './components/Onboarding.js';
 import { Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
@@ -53,7 +54,7 @@ import { UpdateWindow } from './components/UpdateWindow.js';
 import { Workspace, type WorkspaceOpsProps } from './components/Workspace.js';
 import { PanelHostContext } from './components/PluginPane.js';
 import { useArtboardWaiting } from './artboard-waiting.js';
-import { rememberGone } from '../core/waiting.js';
+import { rememberGone, withoutGone } from '../core/waiting.js';
 import { answerGoing, useWithLeftAnswers } from './kept-answers.js';
 import { WorkspaceTabs } from './components/WorkspaceTabs.js';
 import { readPlanOpen, writePlanOpen } from '../core/plan-column.js';
@@ -663,6 +664,15 @@ export function Shell({
     useEffect(() => {
         setDeckGone((prev) => rememberGone(rememberGone(prev, deckRefusal, deckItemsNow), deckFormRefusal ?? null, deckItemsNow));
     }, [deckRefusal, deckFormRefusal, deckItemsNow]);
+    // A WINDOW OF ONE WORKSPACE HAS NO DASHBOARD (Tynn #1264): with Control its page draws that workspace's agents' questions, to
+    // be answered there. The agent decides whose one is, never its label; one that left while being written in has only that.
+    const pageQuestions = scoped && !readOnly && remote?.viewOnly !== true
+        ? withoutGone(withLeft ?? NO_DECK_ITEMS, deckGone).filter((item) => {
+            if (item.source !== 'agent-question' || item.agentId === null) return false;
+            const agent = snapshot.agents.find((a) => a.id === item.agentId);
+            return agent ? agent.workspaceId === scoped.workspaceId : item.workspaceId === scoped.workspaceId && !deckItemsNow.some((i) => i.id === item.id);
+        })
+        : NO_DECK_ITEMS;
     const [installAsked, setInstallAsked] = useState(false);
     const askInstall = (): void => {
         setInstallAsked(true);
@@ -1303,6 +1313,13 @@ export function Shell({
                             rows={snapshot.agents}
                             // The workspace dashboard's "waiting on you" (q_09d1f4a0): a row opens its item on the Dashboard, on its agent's row.
                             deckItems={snapshot.deckItems ?? NO_DECK_ITEMS}
+                            questions={pageQuestions.length === 0 ? undefined : {
+                                ids: new Set(pageQuestions.map((item) => item.id)),
+                                rows: pageQuestions.map((item) => (
+                                    <DeckRow key={item.id} item={item} answering={answeringApproval} onAnswer={(it, optionId, note) => onAnswerDeckItem(it, optionId, note)} onOpenItem={openItem} onAnswerForm={onAnswerDeckForm}
+                                        formRefusal={deckRefusal ?? deckFormRefusal ?? null} refusedAnswer={refusedAnswer} focusId={null} focusRef={noticeFocus} now={Date.now()} busy={deckBusy} onDismiss={dismissQuestion} />
+                                )),
+                            }}
                             onOpenDeckItem={scoped ? undefined : (id) => onNavigate(`genie://dashboard?item=${encodeURIComponent(id)}`)}
                             onOpenAgent={onOpenAgent}
                             agentTabs={agentTabsOf(snapshot.agents, parsed.workspaceId)}
