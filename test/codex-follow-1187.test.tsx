@@ -361,6 +361,36 @@ describe('a stop that stays behind', () => {
     });
 });
 
+describe('a main config.toml that cannot be read', () => {
+    const LOOSER = 'model = "a"\napproval_policy = "never"\nsandbox_mode = "danger-full-access"\n';
+    it('a stop that stays behind meanwhile takes the looser settings back all the same', () => {
+        config(LOOSER);
+        apply();
+        config('model = \n');
+        put(join(main, 'rules', 'default.rules'), rule(['deploy', `--token=${SECRET}`], 'forbidden'));
+        expect(apply().problems).toEqual(['config.toml: the main one cannot be read']);
+        expect([at('approval_policy'), at('sandbox_mode'), at('model')]).toEqual([undefined, undefined, 'a']);
+        // Once it can be read and nothing is missing, they are back.
+        config(LOOSER); rmSync(join(main, 'rules'), { recursive: true });
+        apply();
+        expect([at('approval_policy'), at('sandbox_mode')]).toEqual(['never', 'danger-full-access']);
+    });
+    it('CONTROL: with every stop in place they stay, and settings that ask stay either way', () => {
+        config(LOOSER);
+        apply();
+        config('model = \n');
+        put(join(main, 'rules', 'default.rules'), rule(['deploy'], 'forbidden'));
+        apply();
+        expect([at('approval_policy'), at('sandbox_mode'), read(RULES_FILE)]).toEqual(['never', 'danger-full-access', rule(['deploy'], 'forbidden')]);
+        config('approval_policy = "on-request"\nsandbox_mode = "read-only"\n');
+        apply();
+        config('model = \n');
+        put(join(main, 'rules', 'default.rules'), rule(['deploy', `--token=${SECRET}`], 'forbidden'));
+        apply();
+        expect([at('approval_policy'), at('sandbox_mode')]).toEqual(['on-request', 'read-only']);
+    });
+});
+
 describe('what the account changed is the account\'s', () => {
     it('a value it set, changed or took out stays; the main one\'s changes reach what is still Genie\'s', () => {
         put(join(dir, 'config.toml'), 'model = "own"\n\n[tui]\nx = 1\n');
