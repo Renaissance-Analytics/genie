@@ -78,7 +78,7 @@ describe('what Take Over starts on Windows, and with what', () => {
     });
 
     it('wired: genie-host asks it for Take Over', () => {
-        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/launchFor: [(]record[)] => takeOverLaunch[(]record, [{][^}]*lookup: realProgramPorts[(]process[.]env[)]/);
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/launchFor: [(]record, caller[)] => takeOverLaunch[(]record, [{][^}]*lookup: realProgramPorts[(]process[.]env[)]/);
     });
 });
 

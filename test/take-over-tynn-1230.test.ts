@@ -229,7 +229,7 @@ describe('what a Genie that was cut off left', () => {
 describe('the wiring', () => {
     const host = readFileSync('src/main/genie-host.ts', 'utf8');
     it('genie-host gives it the agent’s own key, its own private folder, and one outside the profile', () => {
-        const wired = host.slice(host.indexOf('launchFor: (record) => takeOverLaunch('), host.indexOf('untrustedNow: (record)'));
+        const wired = host.slice(host.indexOf('launchFor: (record, caller) => takeOverLaunch('), host.indexOf('untrustedNow: (record)'));
         expect(wired).toMatch(/tynn: \(agent\) => agentKeys\.takeOver\(agent\)/);
         expect(wired).toMatch(/places: takeOverPlaces\b/);
         expect(wired).toMatch(/restrict: \(folder\) => restrictPrivateDirectories\(\[folder\]\)/);
