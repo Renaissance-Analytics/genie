@@ -148,7 +148,7 @@ function here() {
     });
     protocol = deviceLinkProtocol({
         link, openBrowser: async (args) => { opened.push(args); return null; },
-        remoteVia: (...a) => { vias.push(a); }, remoteRefused: (...a) => { refusals.push(a); },
+        remoteVia: (...a) => { vias.push(a); }, remoteLeft: () => {}, remoteRefused: (...a) => { refusals.push(a); },
     });
     const call = (owner: string, method: string, ...args: unknown[]) => protocol!.call(owner, method, args);
     const last = () => toBrowser.filter((e) => e.kind === 'machines').at(-1) as { machines: BrowserMachine[] } | undefined;

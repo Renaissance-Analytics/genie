@@ -16,6 +16,7 @@
  *   9 it did not work: why, and Retry            10 git has the files already     11 taken out of git
  *   12 "Write anyway" while Genie works on it    13 written anyway
  *   14 on a phone, the card says the folder that is taken out, and that reports go too (Tynn #1207)
+ *   15 on the phone, the workspace's Compliance screen (Tynn #520)
  *
  * Prints a PASS/FAIL line per check, then `### compliance-write=PASS|FAIL`; exits non-zero on FAIL.
  */
@@ -428,6 +429,16 @@ try {
     }), 45_000);
     check(onPhone?.text.includes(FOLDER) === true && onPhone.text.includes(REPORTS) && onPhone.buttons.join('|') === 'Take out of git|Write anyway|Don’t save' && onPhone.whole && !onPhone.wide, '14-the-phone-names-the-folder-and-the-reports-in-full', JSON.stringify(onPhone));
     await shot('14-phone-git-has-a-report-too');
+
+    // Its Compliance screen, as a person gets there: the workspace, then Compliance.
+    const there = (await pressAt('[data-mobile-ws="ledger"]')) && (await pressAt('[data-action="open-compliance"]'));
+    const screen = there ? await until('the Compliance screen on the phone', () => ev(() => {
+        const s = document.querySelector('[data-mobile-compliance]'), tabs = [...(s?.querySelectorAll('[data-compliance-tab]') ?? [])];
+        if (!s?.querySelector('[data-compliance-ready="ledger"]') || tabs.length === 0) return null;
+        return { tabs: tabs.map((t) => t.textContent.trim()), small: tabs.filter((t) => t.getBoundingClientRect().height < 44).length, wide: document.documentElement.scrollWidth > innerWidth };
+    }), 30_000) : null;
+    check(screen?.tabs.join('|') === 'This workspace|Runs|Findings|Guides' && screen.small === 0 && !screen.wide, '15-the-compliance-screen-with-its-tabs', JSON.stringify(screen));
+    await shot('15-phone-the-compliance-screen');
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
 }
