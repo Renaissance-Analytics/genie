@@ -41,7 +41,7 @@ const onAnswerDeckForm = vi.fn(), onOpenAgent = vi.fn(), onNavigate = vi.fn();
 const onFeature = vi.fn(async () => ({ ok: true as const }));
 beforeEach(() => { for (const f of [onAnswerDeckForm, onOpenAgent, onNavigate, onFeature]) f.mockClear(); });
 
-function draw(scope: WindowScope, deckItems: DeckItem[], over: { viewOnly?: boolean; refusal?: { itemId: string; reason: string } } = {}) {
+function draw(scope: WindowScope, deckItems: DeckItem[], over: { viewOnly?: boolean; locked?: boolean; refusal?: { itemId: string; reason: string } } = {}) {
     const snapshot: GenieSnapshot = {
         ...EMPTY_SNAPSHOT, agents: [agent('a_atlas'), agent('a_bolt', 'fancy')], deckItems, workstation: { name: 'alphar', healthy: true },
         workspaces: [{ id: WS, name: 'Tynn', path: '/w/tynn', agentsKnown: true }, { id: 'fancy', name: 'Fancy', path: '/w/fancy', agentsKnown: true }] as GenieSnapshot['workspaces'],
@@ -49,7 +49,7 @@ function draw(scope: WindowScope, deckItems: DeckItem[], over: { viewOnly?: bool
     act(() => root.render(
         <Shell route={workspaceHome(WS)} windowScope={scope} snapshot={snapshot} features={EMPTY_FEATURES} servable={['dashboard', 'agent', 'workspace']} agentDetail={null} agentResolved={false}
             selectedRowId={null} chatThread={null} pinned={null} files={NO_FILES}
-            remote={{ host: 'alphar', driver: null, driving: true, locked: false, onTakeControl: () => {}, onDisconnect: () => {}, ...(over.viewOnly ? { viewOnly: true } : {}) }}
+            remote={{ host: 'alphar', driver: null, driving: over.locked !== true, locked: over.locked === true, onTakeControl: () => {}, onDisconnect: () => {}, ...(over.viewOnly ? { viewOnly: true } : {}) }}
             onNavigate={onNavigate} onOpenAgent={onOpenAgent} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}}
             answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} onAnswerDeckForm={onAnswerDeckForm} deckFormRefusal={over.refusal ?? null} onFeature={onFeature} />));
 }
@@ -101,12 +101,32 @@ describe('a window of one workspace, with Control', () => {
 });
 
 describe('no button that does nothing', () => {
-    it.each([['read-only', READONLY, {}], ['on View', CONTROL, { viewOnly: true }]] as const)('%s: the question is named, cannot be answered, and Open goes to its agent', (_who, scope, over) => {
+    it.each([['read-only', READONLY, {}], ['on View', CONTROL, { viewOnly: true }], ['locked machine', CONTROL, { locked: true }]] as const)('%s: the question is named, cannot be answered, and Open goes to its agent', (_who, scope, over) => {
         draw(scope, [ours], over);
         expect(all('data-deck-item')).toEqual([]);
         expect(at('[data-lane-waiting="q_ours"]')?.textContent).toContain('Title of q_ours');
         pressOn(button('[data-lane-waiting="q_ours"]', 'Open'));
         expect(onOpenAgent).toHaveBeenCalledWith('a_atlas');
+    });
+
+    it('the window says that the machine is locked', () => {
+        draw(CONTROL, [ours], { locked: true });
+        expect(at('[data-remote-badge]')?.textContent).toContain('locked');
+    });
+
+    it('a half-written answer is kept while the machine is locked, and back when it is not (#1250)', () => {
+        draw(CONTROL, [ours]);
+        pressOn(at('[data-question-option="SQLite"]'));
+        const note = at('[data-question-note="0"]') as HTMLTextAreaElement;
+        act(() => note.focus());
+        typeKeys(note, 'half a thou');
+        draw(CONTROL, [ours], { locked: true });
+        expect(all('data-deck-item')).toEqual([]);
+        draw(CONTROL, [ours]);
+        const back = at('[data-question-note="0"]') as HTMLTextAreaElement;
+        expect(back.value).toBe('half a thou');
+        act(() => { back.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+        expect(onAnswerDeckForm.mock.calls.map((c) => c.slice(0, 3))).toEqual([[expect.objectContaining({ id: 'q_ours' }), [['SQLite']], ['half a thou']]]);
     });
 
     it('one with no agent is named, with no button: this window has nowhere to open it', () => {

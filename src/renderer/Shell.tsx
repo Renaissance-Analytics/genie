@@ -673,8 +673,8 @@ export function Shell({
         setDeckGone((prev) => rememberGone(rememberGone(prev, deckRefusal, deckItemsNow), deckFormRefusal ?? null, deckItemsNow));
     }, [deckRefusal, deckFormRefusal, deckItemsNow]);
     // A WINDOW OF ONE WORKSPACE HAS NO DASHBOARD (Tynn #1264): with Control its page draws that workspace's agents' questions, to
-    // be answered there. The agent decides whose one is, never its label; one that left while being written in has only that.
-    const pageQuestions = scoped && !readOnly && remote?.viewOnly !== true
+    // be answered there. The agent decides whose one is, never its label; one that left while being written in has only that. A locked machine takes no answer: named only, as on View.
+    const pageQuestions = scoped && !readOnly && remote?.viewOnly !== true && remote?.locked !== true
         ? withoutGone(withLeft ?? NO_DECK_ITEMS, deckGone).filter((item) => {
             if (item.source !== 'agent-question' || item.agentId === null) return false;
             const agent = snapshot.agents.find((a) => a.id === item.agentId);
