@@ -51,6 +51,6 @@ describe('the wiring', () => {
         const shell = readFileSync('src/renderer/Shell.tsx', 'utf8');
         expect(shell).toMatch(/onOpenFile=\{\(path, line\) => onNavigate\(openFileRoute\(parsed\.workspaceId, path, line\)\)\}/);
         const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { dependencies: Record<string, string> };
-        expect(pkg.dependencies['@particle-academy/fancy-term']).toBe('^0.8.0');
+        expect(pkg.dependencies['@particle-academy/fancy-term']).toBe('0.9.0');
     });
 });
