@@ -22,9 +22,9 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 type Member = { id: string; role: string };
 /** One Tynn project holding a shared `atlas` that another machine registered. */
-function fakeTynn(over: { members?: Member[]; owner?: string; config?: Record<string, unknown>; home?: number } = {}) {
-    const state = { config: { ...(over.config ?? SHARED) } as Record<string, unknown>, up: true, signedIn: true, calls: [] as string[], sent: [] as any[] };
-    const row = () => ({ id: 'remote-1', name: 'atlas', external_id: 'agent_elsewhere', status: 'active', config: state.config, tokens: [] });
+function fakeTynn(over: { members?: Member[]; owner?: string; config?: Record<string, unknown>; home?: number; status?: string } = {}) {
+    const state = { config: { ...(over.config ?? SHARED) } as Record<string, unknown>, up: true, signedIn: true, list: 200, listed: true, calls: [] as string[], sent: [] as any[] };
+    const row = () => ({ id: 'remote-1', name: 'atlas', external_id: 'agent_elsewhere', status: over.status ?? 'active', config: state.config, tokens: [] });
     const answer = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => JSON.parse(JSON.stringify(body)) as unknown });
     const tynn = {
         status: () => ({ signedIn: state.signedIn }), userId: () => 'user-7', savedUserId: () => 'user-7',
@@ -32,7 +32,7 @@ function fakeTynn(over: { members?: Member[]; owner?: string; config?: Record<st
             state.calls.push(`${init.method} ${path}`);
             if (!state.up) throw new Error('unreachable');
             const base = `/api/v1/projects/${PROJECT}`;
-            if (path === `${base}/agents` && init.method === 'GET') return answer(200, { project_id: PROJECT, agents: [row()] });
+            if (path === `${base}/agents` && init.method === 'GET') return answer(state.list, { project_id: PROJECT, agents: state.listed ? [row()] : [] });
             if (path === `${base}/home?section=details`) return answer(over.home ?? 200, { project_id: PROJECT, details: { identity: { owner_type: over.owner ?? 'User' }, members: over.members ?? [{ id: 'user-7', role: 'owner' }, { id: 'user-9', role: 'maintainer' }] } });
             if (path === `${base}/agents/remote-1` && init.method === 'PATCH') { state.sent.push(init.body.config); state.config = init.body.config; return answer(200, { agent: row() }); }
             if (path === '/api/v1/projects/agent-token') { const id = '1'.padStart(26, '0'); return answer(200, { token: `rpk_${id}.${'1'.repeat(64)}`, agent: { id: 'remote-1' }, mcp_url: 'https://tynn.ai/mcp/tynn' }); }
@@ -157,6 +157,19 @@ describe('Tynn’s settings stay as they are when this machine keeps its own', (
         expect(await v.push({ projectId: PROJECT, agent: { ...b, sharedKept: ['autoApprove'] }, tynn: t.tynn })).toBe('failed');
         expect(t.state.sent).toEqual([]);
     });
+
+    // Tynn is there and would take the change: only what it holds now is not known.
+    it.each([['answers its list with an error', { list: 503 }], ['no longer lists the agent', { listed: false }]])('Tynn %s: nothing is sent, and it does not count as sent', async (_name, over) => {
+        const t = fakeTynn();
+        const b = atlas();
+        const v = await bound(t, b);
+        const kept = { projectId: PROJECT, agent: { ...b, sharedKept: ['autoApprove' as const] }, tynn: t.tynn };
+        Object.assign(t.state, over);
+        expect(await v.push(kept)).toBe('failed');
+        expect(t.state.sent).toEqual([]);
+        Object.assign(t.state, { list: 200, listed: true });
+        expect(await v.push(kept)).toBe('sent');
+    });
 });
 
 /** A workspace with `.agents/atlas` and `.agents/bolt`, linked to the project, over the real registry. */
@@ -180,6 +193,12 @@ describe('the mount step', () => {
         const [a, b] = await w.listed();
         expect(a).toMatchObject({ name: 'atlas', shared: { autoApprove: true, accessScope: 'all' } });
         expect(b).not.toHaveProperty('shared');
+    });
+
+    it.each(['suspended', 'archived'])('says nothing about an agent that is %s in Tynn: a first start does not mount that one', async (status) => {
+        const [a] = await (await workspace(fakeTynn({ status }))).listed();
+        expect(a).toMatchObject({ name: 'atlas' });
+        expect(a).not.toHaveProperty('shared');
     });
 
     it('accepted with the mount: the agent has them at once, and its first start asks and changes nothing', async () => {
