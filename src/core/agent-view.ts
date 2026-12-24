@@ -181,8 +181,8 @@ export function turnStopOffered(session: LiveSession | null | undefined): boolea
 }
 
 /** WHICH TURN A STOP IS ABOUT (Tynn #1285): its run and its place in it. A retry that waits after an overload is not the turn it starts. */
-export function turnNamed(_session: LiveSession | null | undefined): string {
-    return '';
+export function turnNamed(session: LiveSession | null | undefined): string {
+    return session ? `${session.startedAt ?? ''}.${session.turnsEnded ?? ''}${session.overloadRetry ? ' waits' : ''}` : '';
 }
 
 export interface HeaderActions {

@@ -3,6 +3,8 @@ import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { isHere } from '../core/toolchain.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
+import { useHostSays } from './components/HostButton.js';
+import type { Theirs } from './working.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
 import { OnPageContext, useDrawnOnPage } from './on-page.js';
@@ -35,7 +37,7 @@ import type { OutsideExchange } from '../core/outside-comms.js';
 import { type SignalAction, earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
 import type { RefusedAnswer } from '../core/sent-answers.js';
 import type { LiveSession } from '../core/roster.js';
-import { turnStopOffered } from '../core/agent-view.js';
+import { turnNamed, turnStopOffered } from '../core/agent-view.js';
 import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view.js';
 import { AgentView, type AgentOpsProps } from './components/AgentView.js';
 import type { ProviderProgramChosen } from './components/ProviderProgramChoice.js';
@@ -179,7 +181,7 @@ export interface ShellProps {
     /** Workspace-level faults (a missing repo) by workspace id, from each workspace's registry; absent = none seen. */
     workspaceFaults?: Readonly<Record<string, WorkspaceFault | null | undefined>> | undefined;
     /** The fault's fix: the host's folder picker and the manifest write. Absent = the registry door. */
-    onLocateRepo?: ((workspaceId: string, repo: string) => unknown) | undefined;
+    onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
     /** "Locate folder" on a workspace whose own folder is not there (host split P7). Absent = the button does nothing. */
     onLocateFolder?: ((workspaceId: string) => void) | undefined;
     /** Which surfaces this build renders. The rail's rows are DERIVED from it, not parallel. */
@@ -685,6 +687,7 @@ function ShellBody({
     const updates = useMemo(() => (readOnly ? { ...NO_UPDATES, state: givenUpdates.state, subscribe: givenUpdates.subscribe } : givenUpdates), [readOnly, givenUpdates]);
     const updaterSays = useUpdateState(updates);
     const updateState = readOnly ? null : updaterSays;
+    useHostSays({ update: updateState ?? undefined });
     // RESTART TO INSTALL (genie#1201): the click shows the restart screen at once, before main has answered; main's
     // `installing` progress fills it in. A refused or failed install brings the window back.
     // A DECK ACTION IS NEVER A SILENT NO-OP (Tynn #600): a refused dismiss is said on its item, "Dismiss all" under the header.
@@ -1548,6 +1551,7 @@ function ShellBody({
                         onDiscardDraft={onDiscardDraft}
                         onResolveQueued={readOnly ? undefined : onResolveQueued}
                         turnStopping={chatSession?.stopAsked}
+                        turnName={turnNamed(chatSession)}
                         onStopTurn={chatTurnStop && chatThread && !readOnly ? () => onCancelTurn?.(chatThread.agentId, 'stop') : undefined}
                         // Interrupt and send (item 21): the same cancel, but an INTERRUPT: what waits is already with the provider and runs next,
                         // so the agent is not held for the person to type again, and Genie's notices still reach it (Tynn #672 part 3).

@@ -712,7 +712,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                             </div>
                         </form></LookOff>
                     ) : null}
-                    {!startHere ? null : <HostButton action="agent.start" of={detail.agent.id} size="xs" type="button" data-action="start-agent" run={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</HostButton>}
+                    {!startHere ? null : <HostButton action="agent.start" of={detail.agent.id} during={detail.session?.startedAt} size="xs" type="button" data-action="start-agent" run={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</HostButton>}
                 </footer>
             ) : null}
         </div>

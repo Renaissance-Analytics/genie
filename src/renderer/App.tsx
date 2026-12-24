@@ -81,6 +81,8 @@ import { hostReconnect, type HostHold } from './host-reconnect.js';
 import { HOST_MIN_BUILD } from '../core/host-version.js';
 import { useSentAnswers } from './use-sent-answers.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
+import { useHostSays } from './components/HostButton.js';
+import type { Theirs } from './working.js';
 import type { AuthRequest } from '../core/remote-protocol.js';
 import type { DeckItem } from '../core/deck.js';
 import { copyText } from './components/CopyText.js';
@@ -999,6 +1001,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
     const { detail, problem: detailProblem } = useAgentDetail(bridge, agentId);
+    useHostSays({ rows: snapshot.agents }, [detail]);
     // The messages from before the rows a phone is sent, a small page at a time (Tynn #1254).
     const older = usePhoneOlder(bridge ?? null, detail);
     // A tool row's whole output, from the host, as the desktop Stream asks for it — one function per agent, so rows keep theirs.
@@ -1567,6 +1570,8 @@ function DesktopApp({ bridge }: AppProps) {
     // every page reached without it showing an empty chat, which reads as a closed one. The flyout's transcript is derived
     // from the same stream the Agent view reads (`core/chat-view.ts`).
     const { detail: chatDetail, problem: chatProblem } = useAgentDetail(resolvedBridge, chatSubject, false);
+    // What was pressed is over once the host shows its outcome, answered or not (Tynn #1285).
+    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
 
     // The selected stream row — the Inspector's subject. Deliberately NOT in the URL: the
     // design says the Inspector is closed on arrival and does not remember being open across
@@ -1659,10 +1664,10 @@ function DesktopApp({ bridge }: AppProps) {
         })).then((entries) => { if (live) setWorkspaceFaults(Object.fromEntries(entries)); });
         return () => { live = false; };
     }, [resolvedBridge, faultKey, faultsTick, localRevision]);
-    const locateRepo = (workspaceId: string, slug: string) => {
+    const locateRepo = (workspaceId: string, slug: string, theirs: Theirs) => {
         // Opens in the envelope: the repo's folder is inside it (Tynn #835).
         const envelope = snapshot.workspaces?.find((w) => w.id === workspaceId)?.path;
-        return pickFolder(`Where is ${slug} now? Pick its folder inside the envelope`, envelope).then(async (path) => {
+        return theirs(pickFolder(`Where is ${slug} now? Pick its folder inside the envelope`, envelope)).then(async (path) => {
             const r = path ? await resolvedBridge?.workspaces.locateRepo(workspaceId, slug, path) : undefined;
             if (r?.ok) setFaultsTick((t) => t + 1);
             return r;
@@ -1732,7 +1737,7 @@ function DesktopApp({ bridge }: AppProps) {
     // THE WINDOW'S ONE PICKER (Tynn #835): every file and folder is chosen over the HOST's disk — the remote machine's
     // when this window drives one — by promise; `null` when cancelled.
     const [pickerAsk, setPickerAsk] = useState<{ opts: Parameters<PickHostPath>[0]; resolve: (picked: string | string[] | null) => void } | null>(null);
-    const pickHostPath: PickHostPath | null = resolvedBridge?.host ? (opts) => new Promise((resolve) => setPickerAsk({ opts: withPickerStart(opts, addStart), resolve })) : null;
+    const pickHostPath: PickHostPath | null = resolvedBridge?.host ? (opts) => new Promise((resolve) => setPickerAsk((open) => { open?.resolve(null); return { opts: withPickerStart(opts, addStart), resolve }; })) : null;
     const pickFolder = (title: string, initialPath?: string): Promise<string | null> =>
         pickHostPath ? pickHostPath({ mode: 'directory', title, ...(initialPath ? { initialPath } : {}) }).then((p) => (typeof p === 'string' ? p : null)) : Promise.resolve(null);
     /*

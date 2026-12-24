@@ -124,6 +124,17 @@ describe('a press the host never answered ends when the host shows its outcome',
         if (!action.startsWith('update.') && action !== 'mcp.retry') expect(pressOver(action, 'b', before, now)).toBe(false);
     });
 
+    it('what one part of the window passes on leaves what another said as it was', async () => {
+        await says(agentSays(`t${n}`, session({})));
+        await draw(<HostButton action="agent.stop" of={`t${n}`} run={() => new Promise(() => {})}>Stop</HostButton>);
+        await press();
+        await says({ update: { phase: 'available' } });
+        await says({ rows: [] });
+        expect(button().disabled).toBe(true);
+        await says(agentSays(`t${n}`, session({ running: false })));
+        expect(button().disabled).toBe(false);
+    });
+
     it('Genie’s own tools serve again: Try again is over', () => {
         expect(pressOver('mcp.retry', '', { mcp: { trying: false } }, { mcp: null })).toBe(true);
     });
@@ -182,6 +193,19 @@ describe('a refusal is said once', () => {
     });
 });
 
+describe('a refusal nobody has put away yet', () => {
+    it('is said by the button that is drawn next, when none was', async () => {
+        const one = <HostButton action="agent.stop" of={`t${n}`} run={() => Promise.resolve({ ok: false, reason: 'Not now.' })}>Stop</HostButton>;
+        await draw(one);
+        await press();
+        await draw(null);
+        expect(refusals()).toHaveLength(0);
+        await draw(one);
+        expect(refusals()).toHaveLength(1);
+        expect(at(refusals()[0]!)).toBe(0);
+    });
+});
+
 describe('where it is wired', () => {
     const read = (file: string) => readFileSync(`src/renderer/${file}`, 'utf8');
     it('both Stops name their turn', () => {
@@ -191,6 +215,7 @@ describe('where it is wired', () => {
     });
     it('the window and the phone pass on what the host says', () => {
         expect(read('App.tsx').match(/useHostSays\(/g)).toHaveLength(2);
+        expect(read('Shell.tsx')).toContain('useHostSays({ update: updateState ?? undefined })');
     });
     it('the folder a repo is in now is the person’s to choose', () => {
         expect(read('App.tsx')).toContain('theirs(pickFolder(`Where is ${slug} now?');

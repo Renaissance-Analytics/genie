@@ -31,9 +31,9 @@ export function turnStopAnswer(answer: unknown): unknown {
  *
  * Hook-free, so a test presses it without a DOM. Only drawn when `turnStopOffered` says the turn CAN be stopped.
  */
-export function TurnStop({ onStop, of, turn: _turn, agentName, stopping, className, iconOnly = false }: { /** The agent whose turn it is. */ of: string; /** Which of its turns (core/agent-view.ts `turnNamed`). */ turn?: string | undefined; onStop: () => unknown; agentName?: string | undefined; /** The host took the stop and the turn has not ended yet. */ stopping?: boolean | undefined; className?: string | undefined; /** In the top bar (TopBar.tsx): the icon, named for a screen reader; no words. */ iconOnly?: boolean }) {
+export function TurnStop({ onStop, of, turn, agentName, stopping, className, iconOnly = false }: { /** The agent whose turn it is. */ of: string; /** Which of its turns (core/agent-view.ts `turnNamed`). */ turn?: string | undefined; onStop: () => unknown; agentName?: string | undefined; /** The host took the stop and the turn has not ended yet. */ stopping?: boolean | undefined; className?: string | undefined; /** In the top bar (TopBar.tsx): the icon, named for a screen reader; no words. */ iconOnly?: boolean }) {
     return (
-        <HostButton action="agent.stop-turn" of={of} size="xs" labelClassName="contents"
+        <HostButton action="agent.stop-turn" of={of} during={turn} size="xs" labelClassName="contents"
             type="button"
             data-action="stop-turn"
             {...(iconOnly ? { 'aria-label': 'Stop this turn' } : {})}
