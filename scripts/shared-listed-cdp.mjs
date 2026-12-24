@@ -90,6 +90,18 @@ async function visit(g) {
     await p.size(1440, 900);
     return { p, id: target.id };
 }
+/**
+ * Windows gives a page that another window covers wholly no presses at all (scripts/remembered-address-cdp.mjs). A small screen is
+ * filled by each window, so the ones over `mine` are moved aside, and `mine` must say it is seen before anything is pressed there.
+ */
+async function uncover(mine, ...over) {
+    if (process.platform !== 'win32') return;
+    const was = await mine.evaluate('document.visibilityState');
+    for (const p of over) await p.evaluate('window.moveTo(260, 180); true');
+    const seen = await until(() => mine.evaluate('document.visibilityState === "visible"'), 15_000);
+    say(`  the window it is pressed in: ${was}, then ${seen ? 'visible' : 'still covered'}`);
+    if (!seen) throw new Error('the main window is covered, so nothing pressed there would count');
+}
 const SHOWN = () => ({
     connecting: document.querySelector('[data-relay-connecting]') !== null, problem: document.querySelector('[data-problem="connect"]')?.textContent ?? null,
     workspaces: [...new Set([...document.querySelectorAll('[data-workspace]')].map((e) => e.getAttribute('data-workspace')))].sort(), text: document.body.innerText,
@@ -116,6 +128,7 @@ try {
     const whole = await until(async () => { const s = await g.host.page.evaluate(SHOWN); return s.workspaces.includes(OTHER) && s.workspaces.includes(WORKSPACE) ? s : null; }, 30_000);
     check(whole !== null, '0-CONTROL-the-other-machine-has-two-workspaces', words(whole ?? await g.host.page.evaluate(SHOWN)));
 
+    await uncover(mine, g.host.page);
     // 1. BEFORE THE LINK.
     const before = await openMenu(mine);
     check(before !== null && before.group === null, '1-CONTROL-not-listed-before-the-link', JSON.stringify(before));
@@ -134,6 +147,7 @@ try {
     await mine.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await mine.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
 
+    await uncover(mine, there.p);
     // 3. ON THE LIST WHILE ITS WINDOW IS OPEN.
     const listed = await openMenu(mine, (s) => s.group !== null);
     check(listed?.group === 'shared' && listed.heading === 'Shared with you' && listed.canOpen && listed.text.includes(HOST_NAME), '3-listed-under-shared-with-you', JSON.stringify(listed ?? await mine.evaluate(MENU, HOST_WORKSTATION)));
@@ -174,6 +188,7 @@ try {
     await there.p.shot(join(OUT, '6-opened-from-the-list.png'));
     check(!(await kept(mine, there.p)).includes(HOST_WORKSTATION), '6e-still-not-remembered');
 
+    await uncover(mine, there.p);
     // 7. THE VISIT IS OVER, WITH THE MENU OPEN.
     const open = await openMenu(mine, (s) => s.group === 'shared');
     check(open !== null, '7-CONTROL-listed-with-the-menu-open');
