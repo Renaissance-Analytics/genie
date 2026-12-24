@@ -117,7 +117,7 @@ describe('Genie’s browser bar on a .gen site offers it too', () => {
     });
 
     const snapshot = (url: string): BrowserSnapshot => ({ notice: null, tabs: [{ id: 't1', url, title: 'Shop', loading: false, canGoBack: false, canGoForward: false, error: null }] as never, active: 't1', presetId: 'fit', presets: [], sites: ['shop.gen'] });
-    const chrome = (url: string) => renderToStaticMarkup(<GenieBrowserChrome snapshot={snapshot(url)} refusal={null} onNavigate={noop} onOpen={noop} onActivate={noop} onClose={noop} onNewTab={noop} onBack={noop} onForward={noop} onReload={noop} onPreset={noop} onSitesMenu={async () => null} onOpenInYourBrowser={async () => ({ ok: true })} />);
+    const chrome = (url: string) => renderToStaticMarkup(<GenieBrowserChrome snapshot={snapshot(url)} refusal={null} onNavigate={noop} onOpen={noop} onActivate={noop} onClose={noop} onNewTab={noop} onBack={noop} onForward={noop} onReload={noop} onPreset={noop} onMachine={noop} onSitesMenu={async () => null} onOpenInYourBrowser={async () => ({ ok: true })} />);
 
     it('the Genie browser’s toolbar, on a .gen tab', () => {
         expect(chrome('https://shop.gen/cart')).toMatch(/data-browser-nav="open-in-your-browser"/);
@@ -125,7 +125,7 @@ describe('Genie’s browser bar on a .gen site offers it too', () => {
 
     it('a site of another machine: this machine’s own browser cannot reach it, so no button (Tynn #1261)', () => {
         const there = { ...snapshot('https://shop.gen/cart'), elsewhere: true as const };
-        expect(renderToStaticMarkup(<GenieBrowserChrome snapshot={there} refusal={null} onNavigate={noop} onOpen={noop} onActivate={noop} onClose={noop} onNewTab={noop} onBack={noop} onForward={noop} onReload={noop} onPreset={noop} onSitesMenu={async () => null} onOpenInYourBrowser={async () => ({ ok: true })} />)).not.toMatch(/open-in-your-browser/);
+        expect(renderToStaticMarkup(<GenieBrowserChrome snapshot={there} refusal={null} onNavigate={noop} onOpen={noop} onActivate={noop} onClose={noop} onNewTab={noop} onBack={noop} onForward={noop} onReload={noop} onPreset={noop} onMachine={noop} onSitesMenu={async () => null} onOpenInYourBrowser={async () => ({ ok: true })} />)).not.toMatch(/open-in-your-browser/);
     });
 
     it('CONTROL: a localhost tab is not a Genie site → no button', () => {

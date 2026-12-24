@@ -1,4 +1,5 @@
 import type { DeviceTokens } from './device-tokens.js';
+import { machineName, machineSites, type BrowserMachine } from '../core/browser-machines.js';
 import { relayWorkstationOf } from '../core/remote-window.js';
 import type { PopKeypair, RelayMemberResult, RelayMemberTransport } from './relay-member.js';
 import type { PopJwk } from './relay-wire.js';
@@ -75,6 +76,8 @@ export interface DeviceLinkServiceOptions {
     readonly relay?: RelayMemberPorts;
     /** The browser's doors to those workstations' `.gen` sites (remote-browsers.ts). */
     readonly browsers?: RemoteBrowsers;
+    /** `machines()` may answer something else now (Tynn #1078). */
+    readonly onMachines?: () => void;
 }
 
 interface RelayChannel {
@@ -82,6 +85,10 @@ interface RelayChannel {
     readonly owner: string;
     readonly workstationId: string;
     readonly transport: RelayMemberTransport;
+    /** That machine's own name, once it let this connection in. */
+    machine: string | null;
+    /** Its sites, as the window on this channel said them (Tynn #1078). */
+    sites: Pick<BrowserMachine, 'hosts' | 'notice'> | null;
     closed: boolean;
 }
 
@@ -181,18 +188,23 @@ export class DeviceLinkService {
         }
         const id = `relay_${++this.#nextRelay}`;
         this.#options.log(`relay open ${workstationId}: open (${id})`);
-        const channel: RelayChannel = { id, owner, workstationId, transport: opened.transport, closed: false };
+        const channel: RelayChannel = { id, owner, workstationId, transport: opened.transport, machine: null, sites: null, closed: false };
         this.#relays.set(id, channel);
-        let welcomed = false;
         opened.transport.onMessage((text) => {
+            const welcome = channel.machine === null ? frameOf(text) : null;
             // The browser's sites go over a connection the host has let in (Tynn #1261).
-            if (!welcomed && frameOf(text)?.kind === 'welcome') { welcomed = true; this.#options.browsers?.letIn(opened.transport); }
+            if (welcome?.kind === 'welcome') {
+                channel.machine = machineName(welcome.host);
+                this.#options.browsers?.letIn(opened.transport);
+                this.#options.onMachines?.();
+            }
             if (!channel.closed) this.#options.send(owner, { type: 'frame', channel: id, text });
         });
         opened.transport.onClose(() => {
             if (channel.closed) return;
             channel.closed = true;
             this.#relays.delete(id);
+            this.#options.onMachines?.();
             this.#options.send(owner, { type: 'closed', channel: id, reason: opened.transport.closedBecause() });
         });
         // A page of its sites still open in the browser loads again on this connection (Tynn #1261).
@@ -204,6 +216,32 @@ export class DeviceLinkService {
     connectedTo(workstationId: string): boolean {
         for (const r of this.#relays.values()) if (r.workstationId === workstationId && !r.closed) return true;
         return false;
+    }
+
+    /** The workstations that let a window here in, each once, with its sites as the last window to say them said (Tynn #1078). */
+    machines(): BrowserMachine[] {
+        const by = new Map<string, BrowserMachine & { said: boolean }>();
+        for (const r of this.#relays.values()) {
+            if (r.closed || r.machine === null || (r.sites === null && by.get(r.workstationId)?.said)) continue;
+            by.set(r.workstationId, { key: `relay:${r.workstationId}`, name: r.machine, hosts: r.sites?.hosts ?? [], notice: r.sites?.notice ?? null, said: r.sites !== null });
+        }
+        return [...by.values()].map(({ said: _said, ...m }) => m);
+    }
+
+    /** The sites of a channel's workstation, for the browser's picker: the word of the window that owns the channel. */
+    browserSites(owner: string, id: string, hosts: unknown, notice: unknown): void {
+        const r = this.#relays.get(id);
+        if (!r || r.owner !== owner || r.closed) return;
+        r.sites = machineSites(hosts, notice);
+        this.#options.onMachines?.();
+    }
+
+    /** The browser's door to a workstation that let a window here in (Tynn #1078); null = none is connected to it. */
+    async doorTo(workstationId: string): Promise<{ port: number; ca: string | null } | null> {
+        const r = [...this.#relays.values()].filter((c) => c.workstationId === workstationId && !c.closed && c.machine !== null).at(-1);
+        if (!r || !this.#options.browsers) return null;
+        const via = await this.#options.browsers.connect(workstationId, r.transport);
+        return { port: via.port(), ca: via.ca() };
     }
 
     /** The browser's door to a relay channel's workstation: its port and that host's CA, as now (Tynn #552). */

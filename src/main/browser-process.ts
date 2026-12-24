@@ -1,6 +1,7 @@
 import { app, safeStorage } from 'electron';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { BrowserMachine } from '../core/browser-machines.js';
 import { doorNotice } from '../core/browser-door.js';
 import { storeRefusal } from '../core/browser-store.js';
 import { BROWSER_LINK_LABEL } from '../core/engine-protocol.js';
@@ -51,6 +52,7 @@ export async function runBrowserProcess(): Promise<void> {
     let hosts: readonly string[] = [];
     let workspaceOf: Readonly<Record<string, string>> = {};
     let siteLabels: Readonly<Record<string, string>> = {};
+    let machines: readonly BrowserMachine[] = [];
     let opened = false;
     // Started and given nothing to open: not a process left behind.
     setTimeout(() => { if (!opened) app.quit(); }, NO_WINDOW_LIMIT_MS).unref?.();
@@ -64,7 +66,7 @@ export async function runBrowserProcess(): Promise<void> {
     });
     watchWorkspaceStores(cookies);
 
-    /** Another workstation's door, per window key: what its session reads live. */
+    /** Another workstation's door, per key: what its session reads live. */
     const remoteDoors = new Map<string, { port: number; ca: string | null }>();
 
     const onFacts = (facts: BrowserFacts): void => {
@@ -74,10 +76,13 @@ export async function runBrowserProcess(): Promise<void> {
         siteLabels = facts.siteLabels ?? {};
         if (windows === null) {
             windows = genieBrowserWindows({ here, preload: join(here, 'browser-preload.cjs'), frontDoorPort: facts.frontDoorPort, caPem: facts.caPem, enabledHosts: () => (locked ? [] : hosts), siteLabels: () => siteLabels, genieHome: home, workspaceOf: (host) => workspaceOf[host] ?? SHARED_STORE, log, onSingleClosed: (panelKey) => { void linkedClient?.browserCall('popBack', [panelKey]).catch(() => {}); },
+                openDoor: async (key) => { const d = await linkedClient?.browserCall('remoteDoor', [key]) as { port: number; ca: string | null } | null | undefined; if (d) remoteDoors.set(key, d); },
+                remotePort: (key) => remoteDoors.get(key)?.port ?? 0, remoteCa: (key) => remoteDoors.get(key)?.ca ?? null,
                 openInYourBrowser: async (host) => { if (!linkedClient) throw new Error('Genie is not running here; start Genie and try again'); return String(await linkedClient.browserCall('openInYourBrowser', [host])); } });
         } else {
             rerouteGenieBrowserSession({ frontDoorPort: facts.frontDoorPort, caPem: facts.caPem, log });
         }
+        windows.machines(machines);
         if (locked) windows.setNotice(storeRefusal(process.platform, process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : null), true);
     };
 
@@ -120,9 +125,10 @@ export async function runBrowserProcess(): Promise<void> {
             if (remote) remoteDoors.set(remote.key, { port: remote.port, ca: remote.ca });
             // Its door is read live: a reconnect moves it, and the host's CA is known only after its first site is asked for.
             // `anchor`: the Genie window that asked, which the browser window opens over (Tynn #739).
-            const answer = windows?.open(url ?? undefined, activation, remote ? { key: remote.key, title: remote.title, machine: remote.machine ?? remote.title, notice: remote.notice ?? null, hosts: remote.hosts, port: () => remoteDoors.get(remote.key)?.port ?? remote.port, ca: () => remoteDoors.get(remote.key)?.ca ?? null } : undefined, anchor);
+            const answer = windows?.open(url ?? undefined, activation, remote ? { key: remote.key, machine: remote.machine ?? remote.title, notice: remote.notice ?? null, hosts: remote.hosts, port: () => remoteDoors.get(remote.key)?.port ?? remote.port, ca: () => remoteDoors.get(remote.key)?.ca ?? null } : undefined, anchor);
             if (answer && !answer.ok) log(`open refused: ${answer.error}`);
         },
+        machines: (now) => { machines = now; windows?.machines(now); },
         remoteVia: (key, port, ca) => { if (remoteDoors.has(key)) { remoteDoors.set(key, { port, ca }); windows?.doorMoved(key); } },
         remoteRefused: (key, host, reason) => { windows?.siteRefused(key, host, reason); },
         openSingle: (panelKey, url) => { opened = true; windows?.openSingle(panelKey, url); },
