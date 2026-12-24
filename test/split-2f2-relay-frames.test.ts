@@ -112,7 +112,7 @@ function fakeLink() {
             browserSites: () => {},
             browserVia: async (owner: string, channel: string) => {
                 calls.push(['browserVia', owner, channel]);
-                return owner === 'conn_7' && channel === 'relay_1' ? { ok: true as const, workstationId: 'ws_alpha', port: 6262, ca: 'CA' } : { ok: false as const, reason: 'This window is not connected to its workstation right now. Reconnect, then open the browser again.' };
+                return owner === 'conn_7' && channel === 'relay_1' ? { ok: true as const, key: 'relay:ws_alpha', port: 6262, ca: 'CA' } : { ok: false as const, reason: 'This window is not connected to its workstation right now. Reconnect, then open the browser again.' };
             },
         },
     };
@@ -181,7 +181,7 @@ describe('genie-host’s side: the caller’s connection owns what it opens', ()
         ]);
         expect(t.p.events({ type: 'closed', channel: 'relay_1', reason: 'gone' })).toEqual([{ type: 'closed', channel: 'relay_1', reason: 'gone' }]);
         expect(t.p.events({ type: 'step', workstationId: 'ws_alpha', step: 'relay' })).toEqual([{ type: 'step', workstationId: 'ws_alpha', step: 'relay' }]);
-        expect(t.p.events({ type: 'via', channel: 'relay_1', workstationId: 'ws_alpha', port: 7000, ca: 'NEW' })).toEqual([]);
+        expect(t.p.events({ type: 'via', channel: 'relay_1', key: 'relay:ws_alpha', port: 7000, ca: 'NEW' })).toEqual([]);
     });
 });
 
@@ -201,7 +201,7 @@ describe('the relay browser: this machine’s Genie browser on the caller’s ow
 
     it('the door moving is the browser’s to hear (remoteVia), keyed by its workstation, on whatever connection it is', () => {
         const t = protocol();
-        t.p.events({ type: 'via', channel: 'relay_2', workstationId: 'ws_alpha', port: 7000, ca: 'NEW' });
+        t.p.events({ type: 'via', channel: 'relay_2', key: 'relay:ws_alpha', port: 7000, ca: 'NEW' });
         expect(t.vias).toEqual([['relay:ws_alpha', 7000, 'NEW']]);
     });
 });

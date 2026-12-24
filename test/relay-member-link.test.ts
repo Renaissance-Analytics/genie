@@ -144,7 +144,7 @@ describe('the relay member, in genie-host', () => {
     it('the browser\'s door to that workstation\'s sites is genie-host\'s: its port, and its CA once a site answered, said to the window', async () => {
         const r = rig();
         const { channel } = await r.service.call('window-1', 'openRelay', ['ws_alpha']) as { channel: string };
-        expect(await r.service.call('window-1', 'browserVia', [channel])).toEqual({ ok: true, workstationId: 'ws_alpha', port: 47001, ca: null });
+        expect(await r.service.call('window-1', 'browserVia', [channel])).toEqual({ ok: true, key: 'relay:ws_alpha', port: 47001, ca: null });
         expect(await r.service.call('window-2', 'browserVia', [channel])).toMatchObject({ ok: false });
     });
 
@@ -177,7 +177,7 @@ describe('the relay member, in genie-host', () => {
         expect(doors.map((d) => d.closed)).toEqual([true]);
         const again = await r.service.call('window-2', 'openRelay', ['ws_alpha']) as { channel: string };
         await new Promise((done) => setTimeout(done, 0));
-        expect(vias()).toEqual([{ type: 'via', channel: again.channel, workstationId: 'ws_alpha', port: 47002, ca: null }]);
+        expect(vias()).toEqual([{ type: 'via', channel: again.channel, key: 'relay:ws_alpha', port: 47002, ca: null }]);
         await doors[1]!.open('app.gen');
         expect(vias().at(-1)).toMatchObject({ port: 47002, ca: 'CA-for-app.gen' });
         // CONTROL: no browser was ever opened on this one, so no door is made for it.
