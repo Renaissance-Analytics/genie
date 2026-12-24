@@ -338,6 +338,54 @@ describe('a review, from Run to its report', () => {
     });
 });
 
+describe('kept while the person is elsewhere (Tynn #1290)', () => {
+    /** What the page asked its host for, by name. */
+    const watched = (g: Reviews) => {
+        const asked: string[] = [], real = bridgeOf(g);
+        const bridge: ComplianceBridge = { ...real, scope: (id) => { asked.push('scope'); return real.scope(id); }, reviews: (id) => { asked.push('reviews'); return real.reviews(id); }, report: (id, r) => { asked.push('report'); return real.report(id, r); }, guides: (id) => { asked.push('guides'); return real.guides(id); }, record: (id, r) => { asked.push('record'); return real.record(id, r); } };
+        return { asked, show: inTheWindow(bridge) };
+    };
+    const focus = () => act(async () => { window.dispatchEvent(new Event('focus')); await new Promise((r) => setTimeout(r, 20)); });
+
+    it('a review that runs and ends meanwhile asks nothing of the host for a page nobody sees; back on it, its report is there', async () => {
+        const g = await genie(), { asked, show } = watched(g);
+        await draw(show('shop'));
+        await until('it is read', () => at('[data-compliance-ready]') !== null);
+        await tab('runs');
+        await draw(show(null));
+        const before = [...asked];
+        await act(async () => { await g.host.runAsPerson('shop', GAP, 'person'); });
+        await until('the prompt', () => g.prompts.length === 1);
+        g.reply('wren', one);
+        await vi.waitFor(async () => { expect((await g.runs.of('shop'))[0]!.end?.kind).toBe('report'); });
+        await focus();
+        expect(asked).toEqual(before);
+        await draw(show('shop'));
+        await until('its report', () => at(`${card()} [data-action="open-report"]`) !== null);
+        expect(at('[data-compliance-tab="runs"]')!.getAttribute('aria-selected')).toBe('true');
+        // CONTROL: seen, it follows what others do and the window coming back into view.
+        const seen = asked.length;
+        await focus();
+        expect(asked.length).toBeGreaterThan(seen);
+    });
+
+    it.each([['findings', 'report', '[data-report]'], ['guides', 'guides', '[data-guide]']] as const)('%s too: nothing out of sight, read again on return, and never blank meanwhile', async (name, what, shown) => {
+        const g = await genie(), { asked, show } = watched(g);
+        await reports([LIST])(g);
+        await draw(show('shop'));
+        await until('it is read', () => at('[data-compliance-ready]') !== null);
+        await tab(name);
+        await until('it is there', () => at(shown) !== null);
+        await draw(show(null));
+        const before = asked.filter((a) => a === what).length;
+        await focus();
+        expect(asked.filter((a) => a === what)).toHaveLength(before);
+        await draw(show('shop'));
+        expect(at(shown)).not.toBeNull();
+        await until('it is read again', () => asked.filter((a) => a === what).length > before);
+    });
+});
+
 describe('what a review found', () => {
     const two = reports(
         [{ id: 'CTRL-GOV-01', state: 'not_seen', text: 'No list' }, { id: 'CTRL-GOV-02', state: 'seen', text: 'One owner' }, { id: 'CTRL-IAM-02', state: 'seen', text: 'MFA' }],
