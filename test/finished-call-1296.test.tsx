@@ -208,8 +208,14 @@ describe('an edit says what is true of it', () => {
             expect([meta('E-start'), meta('A-start')]).toEqual(['applied', 'ok · 4s']);
         });
 
-        it.each<[LiveSession, string[]]>([[session, ['applying', 'running']], [over({ turnState: 'idle' }), ['no answer', 'no answer']]])('the phone’s work panel says the same (%#)', async (now, said) => {
-            const detail = { agent: { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w/alpha' }, session: now, rows: open, comms: [], turns: 1, cost: null, refusal: null } as unknown as AgentDetail;
+        it.each<[string, 'declared' | 'observed' | 'remote', LiveSession | null, string[]]>([
+            ['a turn runs', 'declared', session, ['applying', 'running']],
+            ['the turn is over', 'declared', over({ turnState: 'idle' }), ['no answer', 'no answer']],
+            // Genie has no record of these agents' turns: the row says what the ledger does.
+            ['CONTROL: an agent in its own terminal', 'observed', null, ['applying', 'running']],
+            ['CONTROL: an agent on another workstation', 'remote', null, ['applying', 'running']],
+        ])('the phone’s work panel says the same: %s', async (_name, fidelity, now, said) => {
+            const detail = { agent: { id: 'a1', name: 'atlas', provider: 'claude', fidelity, cwd: '/w/alpha' }, session: now, rows: open, comms: [], turns: 1, cost: null, refusal: null } as unknown as AgentDetail;
             await act(async () => { root.render(<MobileAgent detail={detail} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} needs={[]} answering={null} onAnswer={() => {}} agents={{ rows: [], onOpen: () => {} }} initialPanel="work" />); });
             expect([meta('E-start'), meta('A-start')]).toEqual(said);
         });
