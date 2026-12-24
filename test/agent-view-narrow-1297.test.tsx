@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+import { readdirSync, readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { barFolds, workNarrow } from '../src/core/agent-columns.js';
+import { barFolds, WORK_KEEP, WORK_NARROW_BELOW } from '../src/core/agent-columns.js';
 import type { LiveSession } from '../src/core/roster.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
 import type { LedgerRow, TimedEvent } from '../src/core/stream-view.js';
@@ -16,7 +17,7 @@ import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
  * 268, and at 1440 the work has 400. What is drawn in a narrow work column is a container query, so these read the classes
  * that say it; the real pixels, the 25 letters among them, are measured in the real app (scripts/agent-narrow-cdp.mjs).
  */
-const NARROW = '@max-[380px]/work:';
+const NARROW = `@max-[${WORK_NARROW_BELOW}px]/work:`;
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
@@ -26,8 +27,13 @@ const classes = (selector: string) => (q(selector)?.getAttribute('class') ?? '')
 
 describe('where it starts', () => {
     it('the work is narrow at 1280 and at 1024, never with the 400 px it has at 1440', () => {
-        expect([workNarrow(268), workNarrow(379)]).toEqual([true, true]);
-        expect([workNarrow(380), workNarrow(400), workNarrow(716)]).toEqual([false, false, false]);
+        expect(WORK_NARROW_BELOW).toBeGreaterThan(268);
+        expect(WORK_NARROW_BELOW).toBeLessThanOrEqual(WORK_KEEP);
+        // It is drawn by classes, and a class cannot read a constant: every one of them has this number.
+        const said = readdirSync('src/renderer', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.tsx'))
+            .flatMap((f) => [...readFileSync(`src/renderer/${f}`, 'utf8').matchAll(/@max-[[]([0-9]+)px[]][/]work:/g)].map((m) => Number(m[1])));
+        expect(said.length).toBeGreaterThan(10);
+        expect([...new Set(said)]).toEqual([WORK_NARROW_BELOW]);
     });
 
     it('the bar folds at 1280 and at 1024, never at 1440 or before it is measured', () => {

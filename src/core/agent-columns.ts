@@ -21,7 +21,6 @@ export interface AgentColumns {
 
 /** Narrower than this, the work draws its rows and filters for a narrow column (Tynn #1297). The same number is in their classes. */
 export const WORK_NARROW_BELOW = 380;
-export const workNarrow = (_work: number): boolean => false;
 /** Narrower than this, the bar folds what does not fit into its ⋯ menu (Tynn #1297). The same number is in TopBar's classes. */
 export const BAR_FOLDS_BELOW = 640;
 export const barFolds = (view: number | null): boolean => view !== null && view > 0 && view < BAR_FOLDS_BELOW;
