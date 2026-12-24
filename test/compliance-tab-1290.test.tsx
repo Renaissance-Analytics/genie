@@ -166,8 +166,9 @@ describe('in the App', () => {
 });
 
 describe('a tab that is kept', () => {
+    const drew: string[] = [];
     const draw = (id: string | null, others: readonly string[] = ['shop', 'other']) => act(async () => {
-        root.render(<KeptTabs keep={(one) => others.includes(one)} draw={(one) => <input aria-label={one} defaultValue="" />}>{id === null ? <p>elsewhere</p> : <KeptPlace key={id} id={id} />}</KeptTabs>);
+        root.render(<KeptTabs keep={(one) => others.includes(one)} draw={(one) => { drew.push(one); return <input aria-label={one} defaultValue="" />; }}>{id === null ? <p>elsewhere</p> : <KeptPlace key={id} id={id} />}</KeptTabs>);
     });
     const field = (id: string) => page.querySelector<HTMLInputElement>(`input[aria-label="${id}"]`);
 
@@ -176,6 +177,11 @@ describe('a tab that is kept', () => {
         field('shop')!.value = 'half a sent';
         await draw(null);
         expect(page.querySelector('input')).toBeNull();
+        // Out of sight it is not drawn again with every change of the window.
+        drew.length = 0;
+        await draw(null);
+        await draw(null);
+        expect(drew).toEqual([]);
         await draw('other');
         expect(field('other')!.value).toBe('');
         expect(field('shop')).toBeNull();
