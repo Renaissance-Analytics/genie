@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { quietDesktop } from './launcher-row-lib.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -58,13 +58,13 @@ function standInTailscale() {
         process.env.PATH = `${standIn}${delimiter}${process.env.PATH ?? ''}`;
         return;
     }
-    const exe = 'C:/Program Files/Tailscale/tailscale.exe', source = join(OUT, 'tailscale.cs');
-    // The row runs as the signed-in person, who may write there only when the job, an administrator, made the folder for them.
-    if (existsSync(exe)) throw new Error('refused: this machine has a Tailscale of its own');
-    mkdirSync(dirname(exe), { recursive: true }); standIn = dirname(exe);
+    if (existsSync('C:/Program Files/Tailscale')) throw new Error('refused: this machine has a Tailscale of its own');
+    // Genie looks for the program in Program Files alone, where the person this runs as may not write: both Genies are given this one there (two-genies-relay.mjs).
+    const exe = join(OUT, 'tailscale.exe'), source = join(OUT, 'tailscale.cs');
     writeFileSync(source, `class T { static int Main(string[] a) { if (a.Length == 0 || a[0] != "status") return 1; System.Console.WriteLine(${JSON.stringify(TAILNET)}); return 0; } }`);
-    const made = spawnSync('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', ['/nologo', `/out:${exe.replaceAll('/', String.fromCharCode(92))}`, source], { encoding: 'utf8' });
+    const made = spawnSync('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', ['/nologo', `/out:${exe}`, source], { encoding: 'utf8' });
     if (made.status !== 0) throw new Error(`the stand-in was not made: ${made.stdout} ${made.stderr}`);
+    process.env.STAND_IN_TAILSCALE = exe;
 }
 
 let live = null;
