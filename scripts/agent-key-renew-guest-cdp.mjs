@@ -58,7 +58,8 @@ function answers(method, path, body) {
 const STRIP = () => { const el = document.querySelector('[data-tynn-key]'); return el ? { state: el.getAttribute('data-tynn-key'), text: el.innerText.replace(/\s+/g, ' ').trim(), buttons: [...el.querySelectorAll('button')].map((b) => b.innerText.trim()) } : null; };
 const stripIs = (p, wants) => until(async () => { const s = await p.evaluate(STRIP); return s && wants(s) ? s : null; }, 45_000);
 const GO = (id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; };
-const ASK = (id) => (window.genieTest ?? window.genie).agents.renewTynnKey(id, true).then((r) => JSON.stringify(r), (e) => `threw: ${e?.message ?? e}`);
+// Over the guest's connection: `genieTest` in that window is still the guest's OWN Genie, which has no such agent.
+const ASK = (id) => window.genieTestRemote.bridge.agents.renewTynnKey(id, true).then((r) => JSON.stringify(r), (e) => `threw: ${e?.message ?? e}`);
 const BUTTON = 'Revoke the unused key and make a new one';
 
 try {
@@ -103,7 +104,7 @@ try {
     check(looks?.state === 'unused-key' && looks.text === guest?.text.replace(BUTTON, '').trim(), '3-set-to-view-only-the-line-has-no-button', { set, looks });
     await remote.shot(join(OUT, 'g2-guest-view-only.png'));
     const refused = await remote.evaluate(ASK, ATLAS);
-    check(!refused.includes('"ok":true') && tynn.minted === 1 && tynn.revoked.length === 0, '4-and-the-host-refuses-the-call-itself', refused);
+    check(refused.startsWith('{"ok":false') && refused.includes('to view only') && tynn.minted === 1 && tynn.revoked.length === 0, '4-and-the-host-refuses-the-call-itself', refused);
 
     // CONTROL AGAIN: the click.
     await mode('control');
@@ -114,7 +115,7 @@ try {
     await remote.shot(join(OUT, 'g3-guest-made.png'));
     const said = await remote.evaluate(ASK, ATLAS);
     check(said === '{"ok":true,"made":false}', '7-the-guest-hears-only-the-outcome', said);
-    const all = await remote.evaluate((id) => (window.genieTest ?? window.genie).agentDetail(id).then((d) => JSON.stringify(d) + document.documentElement.innerHTML), ATLAS);
+    const all = await remote.evaluate((id) => window.genieTestRemote.bridge.agentDetail(id).then((d) => JSON.stringify(d) + document.documentElement.innerHTML), ATLAS);
     check(all.includes('atlas') && !/rpk_/.test(all), '8-no-key-value-in-the-guests-window', `${all.length} characters read`);
     say(`the workspace: ${WORKSPACE}`);
 } catch (error) { check(false, 'the-row-threw', error?.stack ?? String(error)); }
