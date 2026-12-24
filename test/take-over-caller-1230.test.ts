@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseCommandLine } from '@particle-academy/fancy-term-host';
+import { ToolDefinition, type JsonObject } from '@particle-academy/prism-mcp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { callerFrom, withCallerDisagreements } from '../src/main/mcp-callers.js';
@@ -68,7 +69,7 @@ describe('the connection and the id a call passes', () => {
     const resolve = (id: string) => NAMES[id] ?? null;
     async function called(terminalId: string | undefined, connection: string | undefined, times = 1) {
         const lines: string[] = [], taken: unknown[] = [];
-        const tool: Registration = { definition: { name: 'lists', description: 'x', inputSchema: { type: 'object' } }, handler: async (args, context) => { const c = callerFrom(args, context.headers ?? {}, resolve); taken.push(typeof c === 'string' ? c : c.agentName); return { text: '' }; } };
+        const tool: Registration = { definition: new ToolDefinition('lists', 'x', { type: 'object', properties: {} } as JsonObject, 'lists'), handler: async (args, context) => { const c = callerFrom(args, context.headers ?? {}, resolve); taken.push(typeof c === 'string' ? c : c.agentName); return { text: '', isError: false }; } };
         const [wrapped] = withCallerDisagreements([tool], resolve, (line) => { lines.push(line); });
         for (let i = 0; i < times; i += 1) await wrapped!.handler(terminalId === undefined ? {} : { terminalId }, { server: 'genie', tool: 'lists', headers: connection === undefined ? {} : { 'genie-session': connection } });
         return { lines, taken };

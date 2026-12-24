@@ -106,6 +106,8 @@ async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: Entr
         tynn: async () => (how === 'key' ? { why: null, server: { type: 'http', name: 'tynn', url: `${base}/own/tynn`, headers: [{ name: 'Authorization', value: `Bearer ${OWN}` }] } } : { server: null, why: 'refused' }),
     });
     if (!launch.ok) { say(`ROW ${label}\n    NOT OPENED: ${launch.reason}`); wrong.push(label); return; }
+    // A folder two rows share still holds what the first one left there: only what this start leaves counts.
+    const there = new Set(holding(home, TOKEN));
     asked = []; turns = 0; seen = null;
     let text = '', exited = false, id = '';
     const offData = terminals.onData((t, data) => { if (id === '' || t === id) text += data; });
@@ -121,7 +123,7 @@ async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: Entr
     offData(); offExit(); await sleep(1500);
     launch.ended();
     const used = [...new Set(asked)].sort();
-    const leaks = [...(text.includes(OWN) || scrollback.includes(OWN) ? ['the terminal’s text'] : []), ...(lines.includes(OWN) || lines.includes(TOKEN) ? ['a command line'] : []), ...holding(ws, OWN).map((f) => `the workspace: ${f}`), ...holding(home, OWN).map((f) => `the CLI’s folder: ${f}`), ...holding(home, TOKEN).map((f) => `the CLI’s folder, Genie’s token: ${f}`)];
+    const leaks = [...(text.includes(OWN) || scrollback.includes(OWN) ? ['the terminal’s text'] : []), ...(lines.includes(OWN) || lines.includes(TOKEN) ? ['a command line'] : []), ...holding(ws, OWN).map((f) => `the workspace: ${f}`), ...holding(home, OWN).map((f) => `the CLI’s folder: ${f}`), ...holding(home, TOKEN).filter((f) => !there.has(f)).map((f) => `the CLI’s folder, Genie’s token: ${f}`)];
     // The gauge: this start's own address is in a command line that was read, so a key in one would be seen.
     const sees = how !== 'key' || lines.includes(`${base}/own/tynn`);
     // Codex shares one background server between the starts in a folder, and it has the variables of whichever start came first (its own

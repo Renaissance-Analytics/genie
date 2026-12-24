@@ -48,7 +48,8 @@ async function open(agents = [row(AGENT, 'atlas')], route = `genie://agent/${AGE
     window.location.hash = `#${route}`;
     await act(async () => { root.render(<App bridge={bridgeWith(agents)} />); });
     // The page asks for its agent first; a busy machine takes longer than a fixed wait.
-    for (const end = Date.now() + 10_000; Date.now() < end && document.querySelector(shown) === null;) await act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
+    for (const end = Date.now() + 4000; Date.now() < end && document.querySelector(shown) === null;) await act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
+    if (document.querySelector(shown) === null) throw new Error(`${shown} never came; at ${window.location.hash}, the screen says: ${(box.textContent ?? '').slice(0, 600)}`);
 }
 const one = (selector: string): HTMLElement => { const found = document.querySelector<HTMLElement>(selector); if (!found) throw new Error(`${selector} is not on the screen`); return found; };
 const press = (selector: string) => act(async () => { one(selector).click(); });

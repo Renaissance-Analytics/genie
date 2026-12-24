@@ -61,12 +61,13 @@ function codexConfig(current: string, block: string): string {
     return `${bom}${next}`;
 }
 
-/** An entry under Genie's name that cannot be Genie's: it starts a program, or it has no address on this machine, which each of Genie's has. */
+/** An entry under Genie's name that cannot be Genie's: it starts a program, or it has no address on this machine nor the name of Genie's own variable for it, one of which each of Genie's has. */
 function anothersEntry(entry: unknown): boolean {
     const table = tableOf(entry);
     if (table === null) return entry !== undefined;
     if (table['command'] !== undefined) return true;
     const url = table['url'];
+    if (url === '${GENIE_MCP_URL}') return false;
     return typeof url !== 'string' || !URL.canParse(url) || !['127.0.0.1', '[::1]', 'localhost'].includes(new URL(url).hostname);
 }
 
