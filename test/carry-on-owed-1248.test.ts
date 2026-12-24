@@ -272,13 +272,18 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
     });
 
     describe('while they are being handed over', () => {
-        /** The second run, on Account 2, there and not told yet: its chat is being read for it until `letGo` (its turns are known, so nothing else reads it). */
+        /** The second run, on Account 2, there and not told yet: its chat is being read for that until `letGo`. */
         const reading = async (options: Parameters<typeof world>[0] = {}) => {
             const w = world(options), id = await w.working();
             let letGo!: () => void, waiting = false;
             const held = new Promise<void>((resolve) => { letGo = resolve; });
             const real = ThreadStore.prototype.activeLinesFromEnd;
-            vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(async function* (this: ThreadStore, key) { if (w.of(id).length === 2) { waiting = true; await held; } yield* real.call(this, key); });
+            vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(function (this: ThreadStore, key) {
+                // The hand-over's read, not the window's of the same file.
+                const handOver = (new Error().stack ?? '').includes('readPromptRows') && w.of(id).length === 2;
+                const lines = real.call(this, key);
+                return (async function* () { if (handOver) { waiting = true; await held; } yield* lines; })();
+            });
             w.switchTo(B);
             await vi.waitFor(() => { expect(w.of(id)).toHaveLength(2); expect(waiting).toBe(true); }, { timeout: 20_000 });
             return { w, id, letGo };
