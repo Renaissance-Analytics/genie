@@ -243,7 +243,8 @@ describe('on the page', () => {
         const gate = new Promise<void>((r) => { go = r; });
         const asked = await page(g, false, async (real, run) => { await gate; return real.stop('shop', run); });
         await until('its run', () => at(STOP) !== null);
-        await click(STOP);
+        // Both before the page is drawn again: the button is not disabled yet.
+        await act(async () => { for (let i = 0; i < 2; i += 1) at(STOP)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); });
         await click(STOP);
         go();
         await until('it is stopped', () => at(`${card} [data-review-ended="stopped"]`) !== null);
