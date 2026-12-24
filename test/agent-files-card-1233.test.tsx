@@ -54,7 +54,10 @@ const rows = () => [...box.querySelectorAll('[data-agent-file]')].map((el) => [e
 describe('the card on a workspace’s Settings', () => {
     it('a file both syncs write has one row, after "Sync now" too (Tynn #1307)', async () => {
         const error = '.gitignore could not be read (EBUSY). Genie left it as it is.';
-        await draw(dataWith([report({ failed: [{ step: 'gitignore', error }] })], { lastSync: { workspaceId: 'orbit', results: [{ id: 'gitignore', label: '.gitignore', ok: false, error }] } }));
+        const now = [report({ source: 'you', failed: [{ step: 'gitignore', error }] })];
+        await draw(dataWith(now));
+        await press();
+        await act(async () => { calls[0]!.settle(dataWith(now, { lastSync: { workspaceId: 'orbit', results: [{ id: 'gitignore', label: '.gitignore', ok: false, error }] } })); });
         expect(rows().map(([, ok, text]) => [ok, text])).toEqual([['false', `.gitignorenot written${error}`]]);
     });
 
