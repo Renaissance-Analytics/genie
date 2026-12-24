@@ -116,6 +116,9 @@ export interface StartHow {
 /** The longest a new chat's first work waits for Genie's record of the earlier one: past it, it goes without. */
 const RECORD_READ_MS = 15_000;
 
+/** The longest an agent's words wait for its chat to be written and read: past it they go without what waited there. */
+const OWED_READ_MS = 30_000;
+
 /** How long a start may go unanswered before the person is told (Tynn #558). A normal start takes about a second. */
 export const START_REPORT_MS = 20_000;
 
@@ -840,6 +843,7 @@ export class SessionHost {
 
     readonly #processTree: ProcessTree | undefined;
     readonly #stopGraceMs: number;
+    readonly #owedReadMs: number;
     /** The sessions' retry timer (an overload's wait); injected by a test, else each session's own `setTimeout`. */
     readonly #retryLater: ((ms: number, fire: () => void) => () => void) | undefined;
     readonly #lifecycle: SessionLifecycle | undefined;
@@ -1007,6 +1011,8 @@ export class SessionHost {
         store?: () => SessionStore;
         /** A graceful stop's grace for a provider that has one (`gracefulEndFor`). Default `STOP_GRACE_MS`. */
         stopGraceMs?: number;
+        /** How long an agent's words to carry on wait for its chat. Default `OWED_READ_MS`; for tests. */
+        owedReadMs?: number;
         /** Every session's retry timer (`AgentSessionOptions.retryLater`); for tests. */
         retryLater?: (ms: number, fire: () => void) => () => void;
         /** Every run's processes and how it ended — the ledger, the log, the Deck. Absent = told to nobody. */
@@ -1053,6 +1059,7 @@ export class SessionHost {
         this.#clock = options.clock ?? (() => Date.now());
         this.#processTree = options.processTree;
         this.#stopGraceMs = options.stopGraceMs ?? STOP_GRACE_MS;
+        this.#owedReadMs = options.owedReadMs ?? OWED_READ_MS;
         this.#retryLater = options.retryLater;
         this.#lifecycle = options.lifecycle;
         this.#startReportMs = options.startReportMs ?? START_REPORT_MS;
@@ -2766,16 +2773,22 @@ export class SessionHost {
         const here = this.#running.get(agentId);
         if (here && here.sayRunning !== true && this.#cutByMove.has(agentId) && (!this.#moving.has(agentId) || this.#moveStarted.has(agentId))) this.#oweCut(agentId);
         const waited = async (): Promise<number> => {
-            // This agent's rows only: no other agent writes to its chat.
-            await this.settled(agentId);
-            const entry = this.#running.get(agentId);
-            if (!entry || !entry.session.running) return 0;
-            let rows: HistoryRow[];
-            try { ({ rows } = await againWhenHeld(() => readPromptRows(this.#store(), agentId))); }
+            let late: ReturnType<typeof setTimeout> | undefined;
+            const tooLate = new Promise<never>((_, reject) => { late = setTimeout(() => { reject(new Error('it did not answer')); }, this.#owedReadMs); });
+            const read = async (): Promise<{ entry: Running; rows: HistoryRow[] } | null> => {
+                // This agent's rows only: no other agent writes to its chat.
+                await this.settled(agentId);
+                const entry = this.#running.get(agentId);
+                return entry?.session.running ? { entry, ...await againWhenHeld(() => readPromptRows(this.#store(), agentId)) } : null;
+            };
+            let got: { entry: Running; rows: HistoryRow[] } | null;
+            try { got = await Promise.race([read(), tooLate]); }
             catch (error) {
-                if (this.#running.get(agentId) === entry) entry.session.notice(`Genie could not read this chat (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))}), so a message that waited here may not have been sent. Press Restart to send it.`, { chat: true });
+                this.#running.get(agentId)?.session.notice(`Genie could not read this chat (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))}), so a message that waited here may not have been sent. Press Restart to send it.`, { chat: true });
                 return 0;
-            }
+            } finally { clearTimeout(late); }
+            if (got === null) return 0;
+            const { entry, rows } = got;
             // The run may have been stopped or replaced while the record was read: deliver only into the one asked for.
             if (this.#running.get(agentId) !== entry || !entry.session.running) return 0;
             const states = promptDeliveries(rows);

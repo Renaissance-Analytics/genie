@@ -41,7 +41,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world() {
+    function world(options: { owedReadMs?: number } = {}) {
         const state = { active: A, failOn: [] as string[], refuse: false, silent: false };
         const runs: Run[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
@@ -68,7 +68,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             };
             return driver;
         };
-        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => state.active, threadInAccount: () => 'present' });
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => state.active, threadInAccount: () => 'present', ...options });
         hosts.push(host);
         const records = new Map<AgentId, AgentRecord>();
         const start = (name = 'atlas'): AgentId => {
@@ -232,8 +232,8 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
 
     describe('while they are being handed over', () => {
         /** The second run, on Account 2, there and not told yet: its chat is being read until `letGo`. */
-        const reading = async () => {
-            const w = world(), id = await w.working();
+        const reading = async (options: { owedReadMs?: number } = {}) => {
+            const w = world(options), id = await w.working();
             let letGo!: () => void, waiting = false;
             const held = new Promise<void>((resolve) => { letGo = resolve; });
             const real = ThreadStore.prototype.activeLinesFromEnd;
@@ -241,6 +241,20 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             w.switchTo(B);
             await vi.waitFor(() => { expect(w.of(id)).toHaveLength(2); expect(waiting).toBe(true); }, { timeout: 20_000 });
             return { w, id, letGo };
+        };
+        /** What counts in the end: where the agent is, that a run alive to act on them was told once, and that nothing is owed or said to be. */
+        const outcome = async (w: World, id: AgentId, on: AccountRecord) => {
+            await w.host.moved();
+            await w.host.settled();
+            const before = w.of(id).length;
+            await w.host.deliverOwed(id);
+            expect(w.of(id)).toHaveLength(before);
+            expect(w.host.probe(id)?.running).toBe(true);
+            expect(w.last(id).account).toBe(on.label);
+            expect(times(w.last(id))).toBe(1);
+            expect(count(w.told(id), 'carry on from where you left off')).toBe(1);
+            expect(w.host.queuedPromptIds(id)).toEqual([]);
+            expect(w.host.refusals.has(id)).toBe(false);
         };
         const times = (run: Run | undefined) => count(run?.prompts.join('\n') ?? '', 'carry on from where you left off');
 
@@ -250,8 +264,8 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             letGo();
             // The second run is about to end, so the words wait for the third, as anything sent after a switch does.
             await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 20_000 });
-            await w.host.moved();
-            expect(w.of(id).map((run) => [run.account, times(run)])).toEqual([[A.label, 0], [B.label, 0], [A.label, 1]]);
+            await outcome(w, id, A);
+            expect(w.notices(id)).not.toMatch(/not told to carry on|could not read/);
         });
 
         it('the person restarts the agent: the run that is there then gets them, once', async () => {
@@ -260,8 +274,15 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             await vi.waitFor(() => { expect(w.of(id)).toHaveLength(3); }, { timeout: 10_000 });
             letGo();
             await restarted;
-            await w.host.moved();
-            expect(w.of(id).map((run) => [run.account, times(run)])).toEqual([[A.label, 0], [B.label, 0], [B.label, 1]]);
+            await outcome(w, id, B);
+            expect(w.notices(id)).not.toMatch(/not told to carry on|could not read/);
+        });
+
+        it('a chat that never answers holds neither a Restart nor the words for ever', async () => {
+            const { w, id } = await reading({ owedReadMs: 500 });
+            await w.restart(id);
+            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 5_000 });
+            await outcome(w, id, B);
         });
 
         it('the person restarts it while the CLI has not answered on the new account: it starts, and is told, once', async () => {
@@ -272,8 +293,8 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             w.state.silent = false;
             await w.restart(id);
             expect(w.host.probe(id)?.running).toBe(true);
-            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 10_000 });
-            expect(w.of(id).map((run) => [run.account, times(run)])).toEqual([[A.label, 0], [B.label, 0], [B.label, 1]]);
+            await outcome(w, id, B);
+            expect(w.notices(id)).not.toMatch(/not told to carry on|could not read/);
         });
     });
 });
