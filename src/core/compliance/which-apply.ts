@@ -2,6 +2,7 @@ import type { Question } from '../attention.js';
 import { OBLIGATIONS } from './content/obligations.js';
 import { isPlace } from './profile.js';
 import { findingOf, plain } from './report.js';
+import { isProse } from './review-steps.js';
 import type { DecidingQuestion, Obligation, ObligationNature } from './types.js';
 
 /**
@@ -35,11 +36,6 @@ With nothing found: {"found": []}
 
 ${QUESTIONS.map(({ question }) => `- ${question.id}: ${question.ask}`).join('\n')}`;
 
-/** The review's answer, also with a fence or a word around it. Throws when there is none. */
-export function readReply(reply: string): unknown {
-    return JSON.parse(reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1)) as unknown;
-}
-
 /** What the repo shows about one question. */
 export interface About {
     readonly id: string;
@@ -52,11 +48,6 @@ export interface About {
 const MAX = { found: 200, seen: 5, told: 2 } as const;
 const SHOWS: readonly unknown[] = ['yes', 'no', 'unclear'];
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** A file that is written for people, or by agents about the work. What it says is a claim. */
-const PROSE = /(?:^|\/)\.(?:ai|agents|claude)\/|(?:\.(?:md|mdx|markdown|rst|txt|adoc|org|pdf|docx?)|(?:^|\/)(?:readme|licen[cs]e|notice|changelog|authors|contributing|security|agents|claude)(?:\.[a-z]+)?)$/i;
-/** The file in "src/file.ts:12", with `/` on every system. */
-export const fileOf = (where: string): string => where.replace(/[\x5c]/g, '/').replace(/:\d+(?:[-:]\d+)*$/, '');
 
 /** What a caller gave as findings. What cannot be used is counted, and its question goes to the person like any other. */
 export function foundIn(given: unknown): { readonly about: readonly About[]; readonly unused: number } | null {
@@ -75,7 +66,7 @@ export function foundIn(given: unknown): { readonly about: readonly About[]; rea
             if (where === undefined || (item as Record<string, unknown>).quotes !== undefined) continue;
             const place = where.replace(/[\x5c]/g, '/');
             // Only what can be written down beside the answer: a yes without its reason is no answer.
-            if (isPlace(place) && !PROSE.test(fileOf(place))) rests_on.push(place);
+            if (isPlace(place) && !isProse(place)) rests_on.push(place);
         }
         about.set(id, { id, rests_on: one.shows === 'yes' ? rests_on : [], told: told.slice(0, MAX.told).join('; ') });
     }

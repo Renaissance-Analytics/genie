@@ -934,7 +934,7 @@ function ShellBody({
                 flows={flowsLive.length > 0 || flowsEnded.length > 0 ? { live: flowsLive, ended: flowsEnded, now: Date.now(), workspaceId: scoped ? scoped.workspaceId : null, ...(readOnly ? {} : { onOpen: (flowId: string) => { void onFeature({ kind: 'flows.openEditor', flowId }); }, onStop: (flowId: string) => { void onFeature({ kind: 'flows.stop', flowId }); } }) } : undefined}
                 // CONNECT TO ANOTHER MACHINE among the same icons (genie#1278 C1; Genie 1's Hosts button): not in a window that
                 // already shows another machine (Genie 1 hid it in a host window). Every machine has it, whatever its role (Tynn #423).
-                connect={remote || scoped || !remoteConnect ? undefined : { workstations: remoteConnect.tynnWorkstations ?? null, onOpenWorkstation: remoteConnect.onOpenWorkstation, onOpenLink: remoteConnect.onOpenLink, onRefresh: remoteConnect.onRefresh, refresh: remoteConnect.refresh, onOpenOther: onOpenConnectOther }}
+                connect={remote || scoped || !remoteConnect ? undefined : { workstations: remoteConnect.tynnWorkstations ?? null, onOpenWorkstation: remoteConnect.onOpenWorkstation, onOpenLink: remoteConnect.onOpenLink, onRefresh: remoteConnect.onRefresh, onRecheck: remoteConnect.onRecheck, refresh: remoteConnect.refresh, onOpenOther: onOpenConnectOther }}
                 // THE GAPP STORE (GApps D5, Tynn #468): the GApps icon opens it, over the host's book (V7) in a local window.
                 gapps={scoped || readOnly ? undefined : gappStore}
                 // DO NOT DISTURB (Tynn #655): Settings → General's own setting, read from this window's host snapshot and

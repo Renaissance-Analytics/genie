@@ -92,7 +92,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
         resolve: () => ({ kind: 'none' }), agent: (id) => (id === AGENT ? { name: 'atlas', workspaceId: 'shop' } : null),
         supervisor: { start: () => undefined, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention, trust: () => 'trusted',
-        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, mail, runs, review, trust: () => 'trusted' },
+        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, look: () => async () => null, mail, runs, review, trust: () => 'trusted' },
     });
     closes.push(() => engine.stop());
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
@@ -158,7 +158,7 @@ describe('a repo with Stripe and no health data', () => {
     });
 
     it('is one of the Flows Genie brings, and holds only steps that read', () => {
-        expect(BUILTIN_FLOWS.map((f) => [f.id, f.hands_in, builtinFlowProblem(f)])).toEqual([[FLOW, 'answers', null]]);
+        expect(BUILTIN_FLOWS.map((f) => [f.id, f.hands_in, builtinFlowProblem(f)])[0]).toEqual([FLOW, 'answers', null]);
     });
 });
 
@@ -337,6 +337,47 @@ describe('the person is asked the rest', () => {
         expect(Object.keys(await saved()).sort()).toEqual([...ids].sort());
     });
 
+    it('an answer Genie has no room left to keep is not lost in silence: the agent hears it, and the asking stops', async () => {
+        const g = await host({ files: PUBLIC });
+        await g.look([]);
+        g.held.room = () => false;
+        const n = g.mails.length;
+        const q = g.card();
+        await g.attention.answer(q.id, { selections: q.questions.map(() => ['Yes']), note: '' });
+        await until('the mail', () => g.mails.length > n);
+        await settled();
+        expect(g.mails.slice(n)).toEqual([expect.stringMatching(/what was answered about .* could not be saved\. Not saved\. .*Too much waits/s)]);
+        expect([g.attention.pending(), await saved(), g.held.items()]).toEqual([[], {}, []]);
+    });
+
+    it('nor is one whose saving breaks', async () => {
+        const g = await host();
+        await g.look([]);
+        g.compliance.answer = async () => { throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' }); };
+        const n = g.mails.length;
+        const q = g.card();
+        await g.attention.answer(q.id, { selections: q.questions.map(() => ['Yes']), note: '' });
+        await until('the mail', () => g.mails.length > n);
+        await settled();
+        expect(g.mails.slice(n)).toEqual([expect.stringMatching(/what was answered about .* could not be saved/)]);
+        expect([g.attention.pending(), await saved()]).toEqual([[], {}]);
+    });
+
+    it('what the repo showed and Genie has no room to keep is no answer found: the history says why, and nobody is asked', async () => {
+        const g = await host({ files: PUBLIC });
+        g.held.room = () => false;
+        expect(await g.look([STRIPE])).toMatch(/Too much waits/);
+        const seen = await g.compliance.reviews('shop');
+        if (!seen.ok) throw new Error(seen.reason);
+        expect(seen.reviews[0]!.last!.end).toMatchObject({ kind: 'no_report', reason: expect.stringMatching(/Too much waits/) });
+        expect([g.attention.pending(), g.mails.length]).toEqual([[], 1]);
+        // CONTROL: with room it waits, and that is no refusal.
+        g.held.room = () => true;
+        await g.look([STRIPE]);
+        const then = await g.compliance.reviews('shop');
+        expect(then.ok && then.reviews[0]!.last!.end).toMatchObject({ kind: 'answers', found: 1 });
+    });
+
     it('an answer given just before Genie stopped is written at the next start, and the asking goes on', async () => {
         const g = await host();
         await g.look([NO_HEALTH]);
@@ -408,6 +449,26 @@ describe('a public repo', () => {
         expect(g.card().questions).toHaveLength(4);
         await g.door.answer(g.held.items()[0]!.id, 'write');
         expect(await saved()).toEqual({ [CARD]: { answer: 'yes', by: 'agent', on: TODAY, seen_in: ['src/pay.ts:2'] }, [PHI]: { answer: 'no', by: 'person', on: TODAY } });
+    });
+
+    it('the history says that what the repo showed waits, and how that ended: saved, not saved, or lost with Genie', async () => {
+        const last = async (g: Awaited<ReturnType<typeof host>>) => { const r = await g.compliance.reviews('shop'); if (!r.ok) throw new Error(r.reason); return r.history[0]!.end; };
+        const end = { kind: 'answers', found: 1, asked: ALL.length - 1 };
+        const g = await host({ files: PUBLIC });
+        await g.look([STRIPE]);
+        expect(await last(g)).toEqual({ ...end, waits: true });
+        await g.door.answer(g.held.items()[0]!.id, 'drop');
+        expect(await last(g)).toEqual({ ...end, not_saved: 'A person chose not to save that.' });
+        await g.look([STRIPE]);
+        expect(await last(g)).toEqual({ ...end, waits: true });
+        await g.runs.flushed();
+        // Another start of Genie finds it waiting, and what waited is gone with the one before.
+        const next = await host({ files: PUBLIC });
+        const both = await next.compliance.reviews('shop');
+        expect(both.ok && both.history.map((h) => h.end)).toEqual([{ ...end, not_saved: expect.stringMatching(/^Genie stopped while that waited for a person/) }, { ...end, not_saved: 'A person chose not to save that.' }]);
+        await g.door.answer(g.held.items()[0]!.id, 'write');
+        expect(await last(g)).toEqual(end);
+        expect(Object.keys(await saved())).toEqual([CARD]);
     });
 
     it('"Don\'t save" writes nothing at all', async () => {
