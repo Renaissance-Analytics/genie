@@ -41,8 +41,18 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { owedReadMs?: number } = {}) {
-        const state = { active: A, failOn: [] as string[], refuse: false, silent: false };
+    /** The limit on a read of the chat, which is over when the test says so and not before, however slow the machine is. */
+    function limit() {
+        const waiting = new Set<() => void>(), asked: number[] = [];
+        return {
+            asked,
+            readLater: (ms: number, fire: () => void) => { asked.push(ms); waiting.add(fire); return () => { waiting.delete(fire); }; },
+            over: () => { for (const fire of [...waiting]) fire(); },
+        };
+    }
+
+    function world(options: Pick<ReturnType<typeof limit>, 'readLater'> | Record<string, never> = {}) {
+        const state = { active: A, failOn: [] as string[], refuse: false, silent: false, answer: () => {} };
         const runs: Run[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
         const tree: ProcessTree = {
@@ -64,15 +74,15 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
                 cancel: () => Promise.resolve(),
                 kill: () => { running = false; processes = processes.filter((p) => p.pid !== pid); },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
-                ...(silent ? { modelState: () => new Promise<never>(() => undefined) } : {}),
+                ...(silent ? { modelState: () => new Promise<never>((_, no) => { state.answer = () => { no(new Error('it ended')); }; }) } : {}),
             };
             return driver;
         };
         const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => state.active, threadInAccount: () => 'present', ...options });
         hosts.push(host);
         const records = new Map<AgentId, AgentRecord>();
-        const start = (name = 'atlas'): AgentId => {
-            const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name }), threadId: THREAD, permissions: 'ask' };
+        const start = (name = 'atlas', known?: AgentRecord): AgentId => {
+            const record: AgentRecord = known ?? { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name }), threadId: THREAD, permissions: 'ask', lastTurn: 1 };
             records.set(record.id, record);
             expect(host.start(record, dir)).toEqual({ ok: true });
             return record.id;
@@ -97,7 +107,7 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             await host.settled();
             return id;
         };
-        return { state, host, runs, start, switchTo, restart, of, last, told, notices, working };
+        return { state, host, records, runs, start, switchTo, restart, of, last, told, notices, working };
     }
     type World = ReturnType<typeof world>;
 
@@ -230,14 +240,70 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off');
     });
 
+    it('a move that could not go back either, and Genie closes before the Restart: the next Genie has the words, once', async () => {
+        const w = world(), id = await w.working();
+        w.state.failOn = [A.label, B.label];
+        w.switchTo(B);
+        await vi.waitFor(() => { expect(w.of(id)).toHaveLength(3); }, { timeout: 20_000 });
+        await w.host.moved();
+        w.host.stopAll();
+        await w.host.drained(0);
+        await w.host.settled();
+        expect(count(w.told(id), 'carry on from where you left off')).toBe(0);
+        // Another Genie on the same data: all it knows of the first is what that one wrote down.
+        const next = world();
+        next.start('atlas', w.records.get(id)!);
+        await next.host.deliverOwed(id);
+        expect(count(next.last(id).prompts.join('\n'), 'carry on from where you left off')).toBe(1);
+        await next.host.settled();
+        await next.restart(id);
+        expect(count(next.told(id), 'carry on from where you left off')).toBe(1);
+    });
+
+    describe('what stands before them in the agent\'s line', () => {
+        const LINE = [
+            { what: 'the person sends a message that waited', ask: (w: World, id: AgentId): Promise<unknown> => w.host.resolvePrompt(id, 'a-message', 'send') },
+            { what: 'a flow keeps a message for later', ask: (w: World, id: AgentId): Promise<unknown> => w.host.keepFlowPrompt(id, 'the flow asks', 'nightly') },
+        ];
+        it.each(LINE)('$what, and the chat never answers: a Restart still tells the agent to carry on', async ({ ask }) => {
+            const { readLater, over } = limit();
+            const w = world({ readLater }), id = await w.working();
+            let asked = 0;
+            vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(async function* () { asked += 1; await new Promise<never>(() => undefined); yield []; });
+            const before = ask(w, id).then(() => 'answered', () => 'refused');
+            await vi.waitFor(() => { expect(asked).toBeGreaterThan(0); }, { timeout: 10_000 });
+            void w.restart(id, RESUME_AFTER_USER_RESTART);
+            await vi.waitFor(() => { over(); expect(w.of(id)).toHaveLength(2); expect(count(w.last(id).prompts.join('\n'), RESUME_AFTER_USER_RESTART)).toBe(1); }, { timeout: 15_000 });
+            expect(await before).toBe('refused');
+        });
+
+        it.each(LINE)('$what, and another agent\'s chat is not being written: it is not waited for', async ({ ask }) => {
+            const w = world(), id = await w.working(), other = w.start('birch');
+            let letGo!: () => void;
+            const held = new Promise<void>((resolve) => { letGo = resolve; });
+            const real = ThreadStore.prototype.appendLog;
+            vi.spyOn(ThreadStore.prototype, 'appendLog').mockImplementation(async function (this: ThreadStore, key, entries) { if (key.includes(other)) await held; return real.call(this, key, entries); });
+            w.host.prompt(other, 'more', 'you');
+            let answered = false;
+            const asked = ask(w, id).then(() => { answered = true; });
+            try { await vi.waitFor(() => { expect(answered).toBe(true); }, { timeout: 15_000 }); } finally { letGo(); }
+            await asked;
+        });
+    });
+
     describe('while they are being handed over', () => {
-        /** The second run, on Account 2, there and not told yet: its chat is being read until `letGo`. */
-        const reading = async (options: { owedReadMs?: number } = {}) => {
+        /** The second run, on Account 2, there and not told yet: its chat is being read for that until `letGo`. */
+        const reading = async (options: Parameters<typeof world>[0] = {}) => {
             const w = world(options), id = await w.working();
             let letGo!: () => void, waiting = false;
             const held = new Promise<void>((resolve) => { letGo = resolve; });
             const real = ThreadStore.prototype.activeLinesFromEnd;
-            vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(async function* (this: ThreadStore, key) { if (w.of(id).length === 2) { waiting = true; await held; } yield* real.call(this, key); });
+            vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(function (this: ThreadStore, key) {
+                // The hand-over's read, not the window's of the same file.
+                const handOver = (new Error().stack ?? '').includes('readPromptRows') && w.of(id).length === 2;
+                const lines = real.call(this, key);
+                return (async function* () { if (handOver) { waiting = true; await held; } yield* lines; })();
+            });
             w.switchTo(B);
             await vi.waitFor(() => { expect(w.of(id)).toHaveLength(2); expect(waiting).toBe(true); }, { timeout: 20_000 });
             return { w, id, letGo };
@@ -279,9 +345,16 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         });
 
         it('a chat that never answers holds neither a Restart nor the words for ever', async () => {
-            const { w, id } = await reading({ owedReadMs: 500 });
-            await w.restart(id);
-            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 5_000 });
+            const { readLater, over, asked } = limit();
+            const { w, id } = await reading({ readLater });
+            const restarted = w.restart(id);
+            await vi.waitFor(() => { expect(w.of(id)).toHaveLength(3); }, { timeout: 10_000 });
+            // The read never ends, so until its limit is over nobody has the words.
+            expect(count(w.told(id), 'carry on from where you left off')).toBe(0);
+            expect(asked).toContain(30_000);
+            over();
+            await restarted;
+            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 10_000 });
             await outcome(w, id, B);
         });
 
@@ -293,6 +366,8 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             w.state.silent = false;
             await w.restart(id);
             expect(w.host.probe(id)?.running).toBe(true);
+            await vi.waitFor(() => { expect(times(w.of(id)[2])).toBe(1); }, { timeout: 10_000 });
+            w.state.answer();
             await outcome(w, id, B);
             expect(w.notices(id)).not.toMatch(/not told to carry on|could not read/);
         });
