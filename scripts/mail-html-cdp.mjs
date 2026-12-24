@@ -1,17 +1,24 @@
 #!/usr/bin/env node
 /**
- * A MAIL WITH HTML IS READ AS IT LOOKS (Tynn #1247), in the real app with a real Docker and a real Mailpit. CI/test VM only.
+ * A MAIL WITH HTML IS READ AS IT LOOKS (Tynn #1247), in the real app with a real Mailpit. CI/test VM only.
  *
- *   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/mail-html-cdp.mjs [out-dir]      (the `mail-html` row)
+ *   Linux, with a real Docker:   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/mail-html-cdp.mjs [out-dir]
+ *   Windows, whose test machines have none: MAIL_HTML_MAILPIT=<mailpit.exe> node scripts/mail-html-cdp.mjs [out-dir]
+ *                                                                                                (the `mail-html` row of each)
  *
  * The mail sent here tries everything: scripts, handlers, a frame, a refresh, a form, style sheets, pictures and a video, each
  * pointing at a server of this row's own that counts what reaches it. Nothing may, from opening it to pressing Show pictures.
  *  - it is drawn as it looks, with the picture that came in it; its text is one press away;
  *  - a click on its link goes to the person's browser, and nowhere before the click (shell.openExternal is a stand-in that notes it);
  *  - Show pictures brings the one from the public internet, not the one that is on this machine, and says so;
- *  - opened again, its pictures are off; a mail that is one picture is not empty any more.
+ *  - opened again, its pictures are off; a mail that is one picture is not empty any more; one whose pictures are all over plain
+ *    http says they could not be loaded, with nothing to press;
+ *  - at 1280 px with the chat open the mail has the page to itself, and Back, by a real click, leads to the list; on a wide window
+ *    the two stand side by side.
  *
- * STAND-IN: the Mailpit image, the same manifest from GHCR under the name Genie asks for. One picture of each state.
+ * STAND-INS. Linux: the Mailpit image, the same manifest from GHCR under the name Genie asks for. Windows: Mailpit's own Windows
+ * build of that version, started by this row, with the record in services.json that Genie would have made for its container, so
+ * making the container is NOT proven there. One picture of each state.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -25,11 +32,13 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+const WIN = process.platform === 'win32', MAILPIT = process.env.MAIL_HTML_MAILPIT ?? '';
 // Ports of this row's own (test/ci-debug-ports-unique.test.ts: no other row's).
 const PORT = 9455, INSPECT = 9456, started = Date.now(), sessions = [], checks = [];
 const OUT = resolve(process.argv[2] ?? 'ci-out/mail-html');
 const SAME_IMAGE = 'ghcr.io/axllent/mailpit@sha256:d5ecbb067db3705fa953d79e1b7f81ef84038df67aba6c52825d8c02a1ea748a'; // test/mailpit-measure/mailpit-image.ts
 const IMAGE = 'axllent/mailpit:v1.30', OWN = 'genie-shared-mailpit-1.30';
+const NATIVE_SMTP = 31028, NATIVE_UI = 31029; // Windows' own Mailpit
 const COUNTER = 31027, PUBLIC = 'https://raw.githubusercontent.com/Renaissance-Analytics/genie/main/public/mobile/icon-192.png', LINK = 'https://example.test/confirm?code=4821&from=mail';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
@@ -88,7 +97,7 @@ class Cdp {
     }
 }
 
-let app, page, main, root, hostRecord, failure = null, code = 1, dockerMine = false;
+let app, page, main, root, hostRecord, mailpit, failure = null, code = 1, dockerMine = false;
 const proof = { checks }, reached = [];
 const counter = createServer((req, res) => { reached.push(req.url); res.setHeader('content-type', 'image/png'); res.end(readFileSync('public/mobile/icon-192.png')); });
 const HERE = `http://127.0.0.1:${COUNTER}`;
@@ -117,14 +126,17 @@ async function endGenie() {
 }
 try {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and uses Docker, and runs only on CI or a test machine'); process.exit(2); }
-    if (process.platform !== 'linux') { console.error('refused: Linux test VMs only (it needs their Docker)'); process.exit(2); }
+    if (!WIN && process.platform !== 'linux') { console.error('refused: Linux or Windows test VMs only'); process.exit(2); }
+    if (WIN && !existsSync(MAILPIT)) { console.error('refused: on Windows, MAIL_HTML_MAILPIT names the mailpit.exe to run'); process.exit(2); }
     demand(existsSync('dist/main/entry.js'), 'run from a built checkout');
     for (const port of [PORT, INSPECT]) demand(!(await targets(port).then(() => true, (e) => e.name === 'TimeoutError')), `debugger port ${port} occupied; no app touched`);
-    demand(docker('version').ok, 'Docker does not answer');
-    demand(!docker('container', 'inspect', OWN).ok, `a container named ${OWN} is already here; nothing was touched`);
-    dockerMine = true;
-    const pulled = docker('pull', SAME_IMAGE); demand(pulled.ok, `the Mailpit image did not come from GHCR: ${pulled.out.slice(-300)}`);
-    demand(docker('tag', SAME_IMAGE, IMAGE).ok, 'the Mailpit image could not be named');
+    if (!WIN) {
+        demand(docker('version').ok, 'Docker does not answer');
+        demand(!docker('container', 'inspect', OWN).ok, `a container named ${OWN} is already here; nothing was touched`);
+        dockerMine = true;
+        const pulled = docker('pull', SAME_IMAGE); demand(pulled.ok, `the Mailpit image did not come from GHCR: ${pulled.out.slice(-300)}`);
+        demand(docker('tag', SAME_IMAGE, IMAGE).ok, 'the Mailpit image could not be named');
+    }
     await new Promise((ok, no) => { counter.on('error', no); counter.listen(COUNTER, '127.0.0.1', ok); });
     await fetch(`${HERE}/control`);
     check('0', reached.length === 1 && reached[0] === '/control', 'CONTROL: what asks this row’s server is counted', reached);
@@ -132,19 +144,27 @@ try {
     root = mkdtempSync(join(tmpdir(), 'genie-mail-html-1247-'));
     const workspace = join(root, 'workspace'), runtime = join(root, '.genie', 'runtime');
     mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
-    const env = { ...process.env, HOME: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1' };
-    execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000 });
-    const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`, '--no-sandbox'];
-    if (['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
+    const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1' };
+    execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 30_000 });
+    if (WIN) {
+        mailpit = spawn(MAILPIT, ['--listen', `127.0.0.1:${NATIVE_UI}`, '--smtp', `127.0.0.1:${NATIVE_SMTP}`, '--database', join(root, 'mailpit.db')], { stdio: 'ignore', windowsHide: true });
+        mailpit.on('error', (e) => console.error(`Mailpit did not start: ${e.message}`));
+        await until('the Windows Mailpit', async () => (await fetch(`http://127.0.0.1:${NATIVE_UI}/api/v1/info`, { signal: AbortSignal.timeout(2000) })).ok, 30_000);
+        const record = { id: 'svc_mail_html', engine: 'mailpit', version: '1.30', scope: { kind: 'shared' }, publishedPort: NATIVE_SMTP, credentials: {}, slices: {}, publishedPorts: { mailpit: NATIVE_SMTP, ui: NATIVE_UI } };
+        writeFileSync(join(runtime, 'services.json'), JSON.stringify({ instances: [record] }, null, 2), { mode: 0o600 });
+    }
+    const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`, ...(WIN ? [] : ['--no-sandbox'])];
+    if (!WIN && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
     const fd = openSync(join(OUT, 'electron.log'), 'a');
-    app = spawn(resolve('node_modules/electron/dist/electron'), args, { env, detached: true, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(`the app did not start: ${e.message}`));
+    app = spawn(resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron'), args, { env, detached: !WIN, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(`the app did not start: ${e.message}`));
     page = await Cdp.connect((await until('the main window', async () => mainWindow(await targets(PORT)), 240_000)).webSocketDebuggerUrl);
     main = await Cdp.connect((await until('the main inspector', async () => (await targets(INSPECT))[0], 30_000)).webSocketDebuggerUrl);
     await waitForPageProbe(page);
     await until('the page connection', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60_000);
     hostRecord = await until("this start's host", () => { const r = json(join(runtime, 'host.json')); return r?.startedAt >= started ? r : null; }, 30_000);
     await page.send('Page.enable');
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+    const windowIs = (width) => page.send('Emulation.setDeviceMetricsOverride', { width, height: 860, deviceScaleFactor: 1, mobile: false });
+    await windowIs(1280);
     await closeWhatsNew((expression) => page.evaluate(expression));
     // Where a link goes: noted, not opened.
     await main.evaluate("(() => { const { shell } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); globalThis.__went = []; shell.openExternal = async (url) => { globalThis.__went.push(url); }; return true; })()");
@@ -171,6 +191,18 @@ try {
     });
     const read = async (so, ms = 20_000) => (await wait(async () => { const r = await reading(); return r && so(r) ? r : null; }, ms, 100)) ?? { never: await reading() };
     const press = (sel) => page.evaluate((s) => { document.querySelector(s).click(); return true; }, sel);
+    /** Which of the two is on the page, and how wide: the Inbox, the list, the open mail, the frame it is drawn in. */
+    const sides = () => page.evaluate(() => {
+        const width = (sel) => Math.round(document.querySelector(sel)?.getBoundingClientRect().width ?? 0);
+        const b = document.querySelector('[data-mail-back]')?.getBoundingClientRect();
+        return { inbox: width('[data-person-inbox]'), list: width('[data-mail-list]'), mail: width('[data-mail-reading]'), frame: width('iframe[data-mail-html]'), back: b && b.width > 0 ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null };
+    });
+    const clickAt = async (at) => {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+        for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+    };
+    /** Back to the list as the person goes: a real click on the button. Answers what is there then. */
+    const back = async () => { const { back: at } = await sides(); demand(at, 'no Back button to click'); await clickAt(at); await wait(async () => (await sides()).list > 0, 10_000); return { ...(await sides()), open: (await reading()) !== null }; };
     const openMail = async (subject) => {
         await until(`the mail ${subject}`, () => page.evaluate((t) => { const row = [...document.querySelectorAll('[data-mail-item]')].find((i) => i.textContent.includes(t)); if (!row) return false; row.click(); return true; }, subject), 30_000);
     };
@@ -181,6 +213,7 @@ try {
     const logo = readFileSync('public/mobile/apple-touch-icon.png');
     await sendMail(mine.publishedPort, 'One picture', [['text/html; charset=utf-8', '<div style="text-align:center"><img src="cid:logo@shop" width="180"></div>'], ['image/png', logo, 'logo@shop']]);
     await sendMail(mine.publishedPort, 'Your order', [['text/html; charset=utf-8', HOSTILE], ['image/png', logo, 'logo@shop']]);
+    await sendMail(mine.publishedPort, 'Old pictures', [['text/html; charset=utf-8', `<p>Our summer sale</p><img src="${HERE}/old-1.png" alt="A coat" width="96" height="96"><img src="${HERE}/old-2.png" alt="A hat" width="96" height="96">`]]);
 
     // 1. OPENED: as it looks, and nothing reached.
     const title = await page.evaluate('document.title');
@@ -188,6 +221,8 @@ try {
     const opened = await read((r) => r.box !== null);
     await sleep(3000); await shot('1-as-it-looks');
     check('1', opened.sandbox === 'allow-popups' && opened.box?.height >= 256, 'it is drawn in a frame that runs no script', { sandbox: opened.sandbox, box: opened.box });
+    const narrow = await sides();
+    check('1b', narrow.list === 0 && narrow.back !== null && narrow.mail === narrow.inbox && narrow.frame >= 500, 'at 1280 px with the chat open the mail has the page to itself, with a way back', narrow);
     check('2', JSON.stringify(opened.pictures?.slice(0, 3)) === JSON.stringify([['The shop', true], ['From the internet', false], ['From this machine', false]]) && opened.bar === 'off', 'the picture in the mail is drawn, the remote ones are off, and that is said', { pictures: opened.pictures, bar: opened.barWords });
     check('2b', /Confirm your address/.test(opened.drawn) && /Thank you for your order.*Your code is.*4821/.test(opened.drawn) && !/Image|SCRIPT RAN/.test(opened.drawn), 'all its words are drawn, those after a script in an SVG too, and no script is among them', opened.drawn);
     check('3', reached.length === 1, 'nothing the mail names was reached by opening it', reached.slice(1));
@@ -196,8 +231,7 @@ try {
     // 2. ITS LINK, by a real click in the frame.
     const at = { x: opened.box.x + opened.box.width / 2, y: opened.box.y + 26 };
     const windows = async () => (await targets(PORT)).filter((t) => t.type === 'page').length, before = await windows();
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
-    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+    await clickAt(at);
     await wait(async () => (await went()).length > 0, 10_000);
     await sleep(500);
     check('5', JSON.stringify(await went()) === JSON.stringify([LINK]) && (await windows()) === before && (await reading())?.box !== null, 'a click on its link goes to the person’s browser, once; no window opens and the mail stays', { went: await went(), windows: [before, await windows()] });
@@ -218,14 +252,35 @@ try {
     check('8', /2 pictures could not be loaded/.test(shown.barWords ?? ''), 'what did not come is said', shown.barWords);
     check('9', reached.length === 1, 'still nothing on this machine was reached', reached.slice(1));
 
-    // 5. ANOTHER MAIL, and this one again: nothing remembered.
+    // 5. BACK, by a real click; then another mail, and this one again: nothing remembered.
+    const listed = await back();
+    await sleep(300); await shot('4-back-to-the-list');
+    check('9b', !listed.open && listed.mail === 0 && listed.list === listed.inbox && (await page.evaluate(() => document.querySelectorAll('[data-mail-item]').length)) === 3, 'Back leads to the list, which has the page to itself', listed);
     await openMail('One picture');
     const one = await read((r) => r.pictures?.length === 1);
-    await sleep(500); await shot('4-a-mail-that-is-one-picture');
+    await sleep(500); await shot('5-a-mail-that-is-one-picture');
     check('10', one.pictures?.[0]?.[1] === true && one.bar === null && !/no text version/.test(one.words), 'a mail that is one picture shows it, and has nothing to load', one);
+    await back();
+    await openMail('Old pictures');
+    const old = await read((r) => r.pictures?.length === 2);
+    await sleep(500); await shot('6-only-pictures-over-http');
+    check('10b', old.barWords === '2 pictures could not be loaded.' && !(await page.evaluate(() => Boolean(document.querySelector('[data-action="mail-pictures"]')))), 'pictures over plain http are said to be missing, with nothing to press', { bar: old.barWords, never: old.never });
+    await back();
     await openMail('Your order');
     const again = await read((r) => r.pictures?.length > 2);
     check('11', again.bar === 'off' && again.pictures?.[1]?.[1] === false, 'opened again, its pictures are off', { bar: again.bar, pictures: again.pictures });
+
+    // 6. A WIDE WINDOW: the list and the mail side by side.
+    await windowIs(1920);
+    await wait(async () => (await sides()).list > 0, 10_000);
+    await sleep(500); await shot('7-wide-side-by-side');
+    const wide = await sides();
+    check('11b', wide.list > 0 && wide.list <= 380 && wide.back === null && wide.frame >= 590 && Math.abs(wide.list + wide.mail - wide.inbox) <= 1, 'on a wide window the list and the mail stand side by side, the mail with room to be read', wide);
+    await openMail('Old pictures');
+    await read((r) => r.pictures?.length === 2);
+    await sleep(500); await shot('8-wide-another-mail');
+    const other = await sides();
+    check('11c', other.list === wide.list && other.mail === wide.mail, 'another mail opens beside the list, which stays', other);
     check('12', reached.length === 1 && (await went()).length === 1, 'at the end: one link pressed, one page opened, nothing reached', { reached: reached.slice(1), went: await went() });
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) { failure = e.stack ?? String(e); console.error(failure); try { if (page) { const s = await page.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, '99-failed.png'), Buffer.from(s.data, 'base64')); } } catch { /* no window */ } }
@@ -233,6 +288,7 @@ finally {
     await endGenie();
     counter.close(); counter.closeAllConnections();
     if (root && code !== 0) { try { for (const line of readFileSync(join(root, '.genie', 'logs', 'genie-host.log'), 'utf8').split('\n').slice(-60)) console.log(line.slice(0, 240)); } catch { /* no host log */ } }
+    if (mailpit && mailpit.exitCode === null) mailpit.kill();
     if (dockerMine) { docker('rm', '-f', '-v', OWN); docker('volume', 'rm', `${OWN}-data`); }
     const head = (() => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: 'pipe' }).trim(); } catch { return null; } })();
     mkdirSync(OUT, { recursive: true });

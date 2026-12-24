@@ -10,7 +10,7 @@ import { formatElapsed } from '../toolchain-view.js';
  * mailpit!!! Not a fucking user directed AgentInbox"). What Genie's hosted Mailpit caught, every workspace's, newest
  * first, read by the host (main/feature-mail.ts) and asked for through the window's feature path.
  *
- *  - a message opens BESIDE the list, whose rows do not move (the unread mark keeps its slot when it goes); opening it reads
+ *  - a message opens beside the list or in its place, and the list's rows do not move (the unread mark keeps its slot when it goes); opening it reads
  *    it through the host, and Mailpit marks it read;
  *  - a mail with HTML opens as it looks (Tynn #1247), in a frame that runs no script and has no part in this page
  *    (renderer/mail-html.ts), with its text one press away; its remote pictures come when the person asks, each time anew, and a
@@ -18,13 +18,14 @@ import { formatElapsed } from '../toolchain-view.js';
  *  - nothing here is the AgentInbox: no agent mail, and no Reply into it. An agent answers the person in its chat.
  *
  * IT IS A PAGE (Tynn #1258; the owner, 2026-12-23: "the Genie Inbox should not be a flyout, it should be a page like everything
- * else"), with the open mail in its address (core/person-inbox.ts `mailRoute`). List and mail stand beside each other where the page
- * is wide enough for both, which it is at 1280 with the chat beside it; narrower, the mail takes the list's place, with a way back.
+ * else"), with the open mail in its address (core/person-inbox.ts `mailRoute`). List and mail stand beside each other only
+ * where that leaves the mail about 600 px (Tynn #1247): from 1020 px of the page's own width, 380 of them the list's. Narrower, as at
+ * 1280 with the chat open, the mail takes the list's place, with a way back.
  */
 export interface GenieMailPageViewProps {
     /** `null` = being read. */
     list: GenieMailList | null;
-    /** The mail open beside the list; `null` = none. */
+    /** The open mail; `null` = none. */
     openId: string | null;
     /** The open message, once the host answered; `null` while it is read. */
     message: GenieMailMessage | null;
@@ -106,11 +107,14 @@ function MailLook({ message, html, pictures }: { message: GenieMailMessage; html
     const { doc, remote } = useMemo(() => mailDocument(html, { inline: message.inline, pictures: came }), [html, message.inline, came]);
     const live = useRef(true);
     useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+    // Only https is ever fetched (main/mail-pictures.ts): asking for the others again could bring nothing.
+    const able = remote.filter((url) => /^https:/i.test(url));
+    const missing = state === 'answered' || able.length === 0;
     const press = (): void => {
         if (!pictures) return;
         setState('asked');
         setProblem(null);
-        pictures(message.id, remote).then((got) => { if (live.current) setCame((c) => ({ ...c, ...got })); }, (error: unknown) => { if (live.current) setProblem(why(error)); })
+        pictures(message.id, able).then((got) => { if (live.current) setCame((c) => ({ ...c, ...got })); }, (error: unknown) => { if (live.current) setProblem(why(error)); })
             .finally(() => { if (live.current) setState('answered'); });
     };
     return (
@@ -118,8 +122,8 @@ function MailLook({ message, html, pictures }: { message: GenieMailMessage; html
             {remote.length > 0 ? (
                 <div data-mail-pictures={state} className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--fg-3)]">
                     <Icon name="image-off" size="sm" className="shrink-0" />
-                    <span className="min-w-0 break-words">{problem ?? (state === 'answered' ? `${remote.length === 1 ? '1 picture' : `${remote.length} pictures`} could not be loaded.` : 'Pictures from the internet are not loaded.')}</span>
-                    {pictures ? <Button type="button" size="xs" color="blue" icon={state === 'answered' ? 'rotate-cw' : 'image'} loading={state === 'asked'} disabled={state === 'asked'} data-action="mail-pictures" onClick={press}>{state === 'answered' ? 'Try again' : 'Show pictures'}</Button> : null}
+                    <span className="min-w-0 break-words">{problem ?? (missing ? `${remote.length === 1 ? '1 picture' : `${remote.length} pictures`} could not be loaded.` : 'Pictures from the internet are not loaded.')}</span>
+                    {pictures && able.length > 0 ? <Button type="button" size="xs" color="blue" icon={state === 'answered' ? 'rotate-cw' : 'image'} loading={state === 'asked'} disabled={state === 'asked'} data-action="mail-pictures" onClick={press}>{state === 'answered' ? 'Try again' : 'Show pictures'}</Button> : null}
                 </div>
             ) : null}
             {/* No script and no part in this page. `allow-popups` lets a link ask for a window, which main opens in the person's browser (main/external-links.ts). */}
@@ -202,7 +206,7 @@ function Reading({ id, item, message, problem, now, onBack, pictures }: { pictur
     return (
         <>
             <div className="flex shrink-0 items-start gap-2 px-5 pt-4">
-                <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-mail-back="" aria-label="Back to the list" title="Back to the list" onClick={onBack} className="@[500px]:hidden" />
+                <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-mail-back="" aria-label="Back to the list" title="Back to the list" onClick={onBack} className="@[1020px]:hidden" />
                 <h2 className="min-w-0 flex-1 break-words text-[15px] font-semibold text-[var(--fg-1)]">{known ? known.subject || '(no subject)' : null}</h2>
                 {known && Number.isFinite(known.at) ? <span className="shrink-0 pt-0.5 font-mono text-[11px] text-[var(--fg-4)]">{ago(known.at, now)}</span> : null}
             </div>
@@ -241,12 +245,12 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
             </div>
             {whole !== null ? <div className="min-h-0 flex-1 overflow-y-auto pb-[var(--toast-clear,0px)]">{whole}</div> : (
                 <div className="flex min-h-0 flex-1">
-                    <div data-mail-list="" className={`${p.openId === null ? 'flex' : 'hidden @[500px]:flex'} min-h-0 w-full min-w-0 flex-col border-[var(--border-1)] @[500px]:w-[40%] @[500px]:max-w-[380px] @[500px]:shrink-0 @[500px]:border-r`}>
+                    <div data-mail-list="" className={`${p.openId === null ? 'flex' : 'hidden @[1020px]:flex'} min-h-0 w-full min-w-0 flex-col border-[var(--border-1)] @[1020px]:w-[40%] @[1020px]:max-w-[380px] @[1020px]:shrink-0 @[1020px]:border-r`}>
                         <ul className="min-h-0 flex-1 overflow-y-auto pb-[var(--toast-clear,0px)]">
                             {items.map((item) => <li key={item.id}><Row item={item} open={item.id === p.openId} now={p.now} onOpen={p.onOpen} /></li>)}
                         </ul>
                     </div>
-                    <div key={p.openId ?? ''} data-mail-reading={p.openId ?? ''} className={`${p.openId === null ? 'hidden @[500px]:flex' : 'flex'} min-h-0 min-w-0 flex-1 flex-col`}>
+                    <div key={p.openId ?? ''} data-mail-reading={p.openId ?? ''} className={`${p.openId === null ? 'hidden @[1020px]:flex' : 'flex'} min-h-0 min-w-0 flex-1 flex-col`}>
                         {p.openId === null
                             ? <p className="px-5 py-10 text-center text-[13px] text-[var(--fg-4)]">Choose a mail to read it.</p>
                             : <Reading id={p.openId} item={items.find((i) => i.id === p.openId) ?? null} message={p.message} problem={p.messageProblem} now={p.now} onBack={() => p.onOpen(null)} pictures={p.pictures} />}
