@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addressOf, routeOfAddress, type AddressContext } from '../src/core/address.js';
-import { complianceDoor } from '../src/core/compliance-view.js';
+import { complianceLink } from '../src/core/compliance-view.js';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import { railSurfacesFor, type Surface } from '../src/core/rail-view.js';
 import { formatRoute, parseRoute } from '../src/core/route.js';
@@ -83,15 +83,15 @@ describe('its links', () => {
     it('one that names no workspace: the one last visited, else the first; a hibernated one is none of them', () => {
         const list = [{ id: 'sleepy', asleep: true }, { id: 'shop' }, { id: 'other' }];
         const tab = (id: string) => `genie://workspace/${id}?view=compliance`;
-        expect(complianceDoor('genie://compliance', 'other', list)).toBe(tab('other'));
-        expect(complianceDoor('genie://compliance', null, list)).toBe(tab('shop'));
-        expect(complianceDoor('genie://compliance', 'sleepy', list)).toBe(tab('shop'));
-        expect(complianceDoor('genie://compliance?chat=a1', 'other', list)).toBe(`${tab('other')}&chat=a1`);
+        expect(complianceLink('genie://compliance', 'other', list)).toBe(tab('other'));
+        expect(complianceLink('genie://compliance', null, list)).toBe(tab('shop'));
+        expect(complianceLink('genie://compliance', 'sleepy', list)).toBe(tab('shop'));
+        expect(complianceLink('genie://compliance?chat=a1', 'other', list)).toBe(`${tab('other')}&chat=a1`);
         // No workspace at all: the Dashboard, which offers to add one. Not read yet: it waits.
-        expect(parseRoute(complianceDoor('genie://compliance', null, []))).toMatchObject({ surface: 'dashboard' });
-        expect(complianceDoor('genie://compliance', null, null)).toBe('genie://compliance');
+        expect(parseRoute(complianceLink('genie://compliance', null, []))).toMatchObject({ surface: 'dashboard' });
+        expect(complianceLink('genie://compliance', null, null)).toBe('genie://compliance');
         // CONTROL: any other page is left as it is.
-        for (const route of ['genie://dashboard', 'genie://workspace/shop', 'genie://compliance?workspace=shop']) expect(complianceDoor(route, 'other', list)).toBe(route);
+        for (const route of ['genie://dashboard', 'genie://workspace/shop', 'genie://compliance?workspace=shop']) expect(complianceLink(route, 'other', list)).toBe(route);
     });
 });
 
@@ -141,6 +141,7 @@ describe('in the App', () => {
             await go('genie://workspace/ws_other');
             await go(between);
             await go('genie://compliance');
+            await go(hash());
             expect(hash(), between).toBe('genie://desk/ws-other/compliance');
             expect(selected(), between).toBe('compliance');
         }
@@ -150,7 +151,7 @@ describe('in the App', () => {
         const w = await open('genie://workspace/ws_other');
         await w.listed();
         await go('genie://settings');
-        await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })); });
+        await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })); });
         const command = [...document.querySelectorAll<HTMLElement>('[data-command-item="action:go-compliance"]')].at(0);
         expect(command?.textContent).toBe('Open Compliance');
         await act(async () => { command!.click(); });

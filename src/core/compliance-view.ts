@@ -101,7 +101,7 @@ export function nextQuestion(questions: readonly AskedQuestion[], skipped: Reado
  * in last, else of the first; a hibernated one is in no list. With no workspace it is the Dashboard, which offers to add one.
  * Any other page is left as it is, and so is this one while the workspaces are not read (`null`).
  */
-export function complianceDoor(route: string, last: string | null, workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | null): string {
+export function complianceLink(route: string, last: string | null, workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | null): string {
     const asked = parseRoute(route);
     if (asked.surface !== 'compliance' || workspaces === null) return route;
     const awake = workspaces.filter((w) => w.asleep !== true);

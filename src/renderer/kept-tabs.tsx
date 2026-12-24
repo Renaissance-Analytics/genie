@@ -60,7 +60,8 @@ export function KeptTabs({ keep, draw, children }: { readonly keep: (id: string)
         };
     }, []);
     const live = [...kept.current.values()].filter((one) => one.id === shown || keep(one.id));
-    useEffect(() => { for (const id of [...kept.current.keys()]) if (!live.some((one) => one.id === id)) kept.current.delete(id); });
+    // One that is in its place was put there after this draw, which knows nothing of it; the next one draws it.
+    useEffect(() => { for (const one of [...kept.current.values()]) if (!live.includes(one) && !one.box.parentNode) kept.current.delete(one.id); });
     return (
         <PlaceContext.Provider value={put}>
             {children}

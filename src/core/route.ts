@@ -123,7 +123,7 @@ export type Route =
     | ({ surface: 'hosting'; tab?: HostingTab; commandRun?: { processId: string; workspaceId: string } } & Common)
     /**
      * A LINK TO COMPLIANCE THAT NAMES NO WORKSPACE. Compliance is a tab of every workspace (Tynn #1290), so this is no page: the
-     * window opens the tab of the workspace the person is in, or was in last (compliance-view.ts `complianceDoor`).
+     * window opens the tab of the workspace the person is in, or was in last (compliance-view.ts `complianceLink`).
      */
     | ({ surface: 'compliance' } & Common)
     /** Genie 1's sidebar (core/settings-nav.ts): the page shown; `null` = none asked for (General). */

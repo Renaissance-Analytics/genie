@@ -127,7 +127,7 @@ import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './k
 import { deviceAnswers } from './kept-answers-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
-import { complianceDoor, waitingHere } from '../core/compliance-view.js';
+import { complianceLink, waitingHere } from '../core/compliance-view.js';
 import type { Surface } from '../core/rail-view.js';
 import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
 import type { ChatThread } from './components/ChatFlyout.js';
@@ -1303,15 +1303,13 @@ function DesktopApp({ bridge }: AppProps) {
     const windowScope = windowScopeOf(remote.state);
     // Not readable yet (no snapshot): an old internal route is used as it is; an address waits on the Dashboard.
     const askedRoute = routeFor(address, addressContext);
+    const route = routeInScope(askedRoute, windowScope, snapshot.agents);
     // The workspace the person is in, or was in last: a link to Compliance that names none opens its tab (Tynn #1290).
     const lastWorkspace = useRef<string | null>(null);
-    const throughDoor = (asked: string): string => complianceDoor(asked, lastWorkspace.current, snapshot.workspaces?.filter((w) => !snapshot.hibernatedWorkspaces?.some((h) => h.id === w.id)) ?? null);
-    /** The page a route is in this window. */
-    const pageOf = (asked: string): string => throughDoor(routeInScope(asked, windowScope, snapshot.agents));
-    const route = pageOf(askedRoute);
+    const throughLink = (asked: string): string => complianceLink(asked, lastWorkspace.current, snapshot.workspaces?.filter((w) => !snapshot.hibernatedWorkspaces?.some((h) => h.id === w.id)) ?? null);
     const inWorkspace = routeWorkspace(route, snapshot.agents);
     useEffect(() => { if (snapshot.workspaces?.some((w) => w.id === inWorkspace)) lastWorkspace.current = inWorkspace; }, [inWorkspace, snapshot.workspaces]);
-    useAddressInScope(address, pageOf, addressContext);
+    useAddressInScope(address, (asked) => throughLink(routeInScope(asked, windowScope, snapshot.agents)), addressContext);
     /*
      * WHERE AN AGENT ACTED (genie#1265; the owner, 2026-10-27): an agent's file, tab or site never moves this window — its
      * workspace is marked, and the rail row (and the Dashboard's header) pulses until the person ARRIVES there; the arrival
@@ -1323,7 +1321,7 @@ function DesktopApp({ bridge }: AppProps) {
     pulsesRef.current = pulses;
     useEffect(() => resolvedBridge?.onWorkspacePulse?.((p) => setPulses((s) => pulse(s, p))), [resolvedBridge]);
     /** The page the window is at now, which it may not have drawn yet (Tynn #1267). */
-    const routeAt = (at: string): string => pageOf(routeFor(at, addressContext));
+    const routeAt = (at: string): string => routeInScope(routeFor(at, addressContext), windowScope, snapshot.agents);
     // The arrival is at the page the window is at: one asked for since this one was drawn is where the person is, and what waits here
     // waits on.
     const arriveNow = (): void => {
@@ -1339,7 +1337,7 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => { arriveNow(); }, [route]);
     // Clicking the row of the workspace already on screen moves no hash, and is an arrival all the same.
     const navigate = (asked: string): void => {
-        const next = throughDoor(asked);
+        const next = throughLink(asked);
         if (next !== routeAt(currentAddress(address))) writeAddress(addressContext ? addressOf(next, addressContext) : next);
         if (next === route) arriveNow();
     };
@@ -2368,7 +2366,7 @@ function DesktopApp({ bridge }: AppProps) {
     if (currentFlow) lastFlowOwner.current = { id: currentFlow.id, workspaceId: currentFlow.workspaceId };
     const flowWorkspaceId = parsed.surface === 'flow' ? parsed.workspaceId ?? (lastFlowOwner.current?.id === parsed.flowId ? lastFlowOwner.current.workspaceId : null) : null;
     useEffect(() => {
-        // A link to Compliance that names no workspace is no page, and waits for the workspaces (`pageOf`).
+        // A link to Compliance that names no workspace is no page, and waits for the workspaces (`throughLink`).
         const stays = (s: Surface): boolean => s === 'compliance' || SERVABLE.includes(s);
         if (!stays(surface)) replaceAddress((at) => (stays(parseRoute(routeAt(at)).surface) ? null : DEFAULT_ROUTE), address);
     }, [surface]);
