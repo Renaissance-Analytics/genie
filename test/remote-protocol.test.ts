@@ -160,7 +160,9 @@ describe('the capability table', () => {
         // 207 before them, with Compliance (Tynn #510): `compliance.scope` and `compliance.record` (reads) and `compliance.answer` (a
         // write), workspace-scoped: a share-link guest reaches its own workspace's, as its files and settings.
         // 218 with its reviews (Tynn #520): `compliance.reviews`, `.report` and `.guides` (reads), `.run` and `.stop` (writes).
-        expect(REMOTE_METHODS.length).toBe(218);
+        // 219 with `deviceLink.leave` (the person disconnected from a machine: its sites' logins here end, Tynn #1078): local.
+        expect(capabilityOf('deviceLink.leave')).toBe('local');
+        expect(REMOTE_METHODS.length).toBe(219);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);
