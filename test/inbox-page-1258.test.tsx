@@ -223,16 +223,20 @@ describe('how it is laid out', () => {
         return el;
     };
 
-    it('by the page’s own width: list and mail beside each other, and on a narrow one the list, then the mail', () => {
+    it('by the page’s own width: list and mail beside each other where the mail gets about 600 px, and on a narrower one the list, then the mail', () => {
         const none = view(), open = view({ openId: 'm4', message: mail('m4') });
         expect(none.querySelector('[data-surface="mail"]')!.className).toContain('@container');
         const parts = (el: HTMLElement) => ['[data-mail-list]', '[data-mail-reading]'].map((sel) => el.querySelector(sel)!.className.split(' '));
         const [list, reading] = parts(none), [listOpen, readingOpen] = parts(open);
         expect([list!.includes('hidden'), reading!.includes('hidden')]).toEqual([false, true]);
         expect([listOpen!.includes('hidden'), readingOpen!.includes('hidden')]).toEqual([true, false]);
-        // Wide enough for both: whichever is hidden on a narrow page shows.
-        for (const c of [reading!, listOpen!]) expect(c).toContain('@[500px]:flex');
-        expect(open.querySelector('[data-mail-back]')!.className).toContain('@[500px]:hidden');
+        // Wide enough for both (Tynn #1247: 1020 px, the list's 380 and about 600 for the mail): whichever is hidden on a narrow page shows.
+        for (const c of [reading!, listOpen!]) expect(c).toContain('@[1020px]:flex');
+        expect(open.querySelector('[data-mail-back]')!.className).toContain('@[1020px]:hidden');
+        for (const c of ['w-[40%]', 'max-w-[380px]', 'shrink-0', 'border-r']) for (const l of [list!, listOpen!]) expect(l).toContain(`@[1020px]:${c}`);
+        // All of it changes at that one width: at any other, one part would show without the other.
+        const marks = [none, open].flatMap((el) => [...el.innerHTML.matchAll(/@\[\d+px\]/g)].map((m) => m[0]));
+        expect([...new Set(marks)]).toEqual(['@[1020px]']);
     });
 
     it('the open mail says what it is about and when, with its text escaped and its files', () => {

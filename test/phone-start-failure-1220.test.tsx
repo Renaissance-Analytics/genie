@@ -141,6 +141,6 @@ describe('what the phone’s button does', () => {
         const page = /<MobileAgent\s[^]*?\n {12}\/>/.exec(readFileSync('src/renderer/App.tsx', 'utf8'))?.[0] ?? '';
         expect(page).toContain('onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}');
         expect(page).toContain('hostName={host}');
-        expect(page).toContain('readOnly={remote.state?.readonly === true || remote.state?.viewOnly === true}');
+        expect(page).toContain('readOnly={look !== null}');
     });
 });

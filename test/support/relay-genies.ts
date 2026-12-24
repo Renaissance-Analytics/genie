@@ -74,7 +74,7 @@ export interface Genies {
 }
 
 /** `protocol`: what the host says it can do; a host of beta.69 is one that does not say what this release added. */
-export async function genies(input: { agents: readonly FakeAgent[]; protocol?: ProtocolOffer }): Promise<Genies> {
+export async function genies(input: { agents: readonly FakeAgent[]; protocol?: ProtocolOffer; /** What the host answers `features.act`. */ act?: (action: unknown) => unknown }): Promise<Genies> {
     const dir = mkdtempSync(join(tmpdir(), 'genie-relay-genies-'));
     const relay = fakeRelay(verifyHost);
     const link = relayHostLink({
@@ -125,6 +125,7 @@ export async function genies(input: { agents: readonly FakeAgent[]; protocol?: P
             reads.push(method);
             if (method === 'snapshot') return g.snapshot();
             if (method === 'agentDetail') return g.detail(String(args[0]));
+            if (method === 'features.act' && input.act) return input.act(args[0]);
             return { ok: true };
         },
         onEvent: (listener, options) => {

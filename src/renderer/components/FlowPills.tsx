@@ -10,8 +10,8 @@ export interface FlowPillsProps {
     readonly now: number;
     /** A workspace-share window: only this workspace's flows. `null` = every flow. */
     readonly workspaceId?: string | null | undefined;
-    /** Opens the flow (and its run). */
-    readonly onOpen: (flowId: string) => void;
+    /** Opens the flow (and its run). Absent = the pill only says what runs (Tynn #1265). */
+    readonly onOpen?: ((flowId: string) => void) | undefined;
     /** Stops the flow's run (Tynn #833). Absent = no Stop is offered. */
     readonly onStop?: ((flowId: string) => void) | undefined;
 }
@@ -50,9 +50,20 @@ function StateIcon({ state }: { state: FlowPill['state'] }) {
     return <span className="text-[var(--warning)]"><Icon name="pause" size="xs" /></span>;
 }
 
+const PILL = 'flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-l-[3px] border-[var(--border-1)] border-l-[var(--ws,var(--border-2))] bg-[var(--bg-1)] px-2 py-0 text-[11px] text-[var(--fg-2)]';
+
 /** One pill: the flow's name, its state's icon, the workspace colour as the edge. A button that opens the flow. */
-function Pill({ pill, onOpen, row }: { pill: FlowPill; onOpen: (flowId: string) => void; row?: boolean }) {
+function Pill({ pill, onOpen, row }: { pill: FlowPill; onOpen?: ((flowId: string) => void) | undefined; row?: boolean }) {
     const color = useWorkspaceColor(pill.workspaceId);
+    if (!onOpen) {
+        return (
+            <span data-flow-pill={pill.flowId} data-flow-state={pill.state} {...(color ? { 'data-workspace-color': color } : {})} style={wsStyle(color)} title={`${pill.name} · ${wordsOf(pill)}`}
+                className={`${PILL} ${row ? 'w-full' : 'max-w-32'}`}>
+                <StateIcon state={pill.state} />
+                <span className="truncate">{pill.name}</span>
+            </span>
+        );
+    }
     return (
         <Button
             size="xs"
@@ -110,7 +121,7 @@ export function FlowPills({ live, ended, now, workspaceId, onOpen, onStop }: Flo
                     <Popover.Content role="dialog" aria-label="More running flows" className="flex w-56 flex-col gap-1 border-[var(--border-1)] bg-[var(--surface-raised)] p-2 text-[var(--fg-1)]">
                         {more.map((p) => (
                             <span key={p.flowId} className="flex items-center gap-1">
-                                <Pill pill={p} onOpen={(id) => { setOpen(false); onOpen(id); }} row />
+                                <Pill pill={p} onOpen={onOpen ? (id) => { setOpen(false); onOpen(id); } : undefined} row />
                                 {onStop ? <StopFlowButton pill={p} onStop={onStop} /> : null}
                             </span>
                         ))}

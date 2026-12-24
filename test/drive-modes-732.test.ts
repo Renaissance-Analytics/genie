@@ -219,6 +219,8 @@ describe('features-host: a mode is set from this machine\'s own window only (Tyn
     it('a call from another connection is refused, in words', async () => {
         expect(await f.invoke({ kind: 'remote.setMode', label: 'wren', mode: 'control' }, { ...CALLER_A, origin: 'relay' }))
             .toMatchObject({ ok: false, reason: expect.stringContaining('own screen') });
+        expect(await f.invoke({ kind: 'remote.setAgentMail', id: 'c1', on: true }, { ...CALLER_A, origin: 'relay' }), 'nor agent mail (Tynn #1268)')
+            .toMatchObject({ ok: false, reason: expect.stringContaining('own screen') });
     });
 });
 

@@ -423,15 +423,22 @@ try {
     await shot(main, '05-deck-withdrawn-while-typing');
     // EMPTIED TO WRITE IT ANEW, it is still the person's to close.
     const REGION_NOTE = `${REGION_ROW} [data-question-note="0"]`;
+    const noteTop = () => main.evaluate((sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top), REGION_NOTE);
+    const topWritten = await noteTop();
     await main.evaluate((sel) => { document.querySelector(sel).select(); return true; }, REGION_NOTE);
     await press(main, { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
     await sleep(500);
     const emptied = proof.seen.emptied = await seen(main, REGION_ROW);
     check('22b. the note emptied: the question is still there, saying so, with the cursor in it', emptied.shown && emptied.text === '' && emptied.left !== null && await main.evaluate((sel) => document.activeElement === document.querySelector(sel), REGION_NOTE), emptied);
+    // IT SAYS WHAT IS TRUE (Tynn #1266): nothing is written now, so nothing that was is "still here"; and the note stays where it is.
+    const topEmptied = await noteTop();
+    check('22b2. emptied, it no longer says that what was written is still here, and the note did not move', /no longer asked/.test(emptied.left ?? '') && !/What you wrote/.test(emptied.left ?? '') && /It stays until you close it\.$/.test(emptied.left ?? '') && topEmptied === topWritten, { says: emptied.left, topWritten, topEmptied });
     await shot(main, '05b-deck-withdrawn-emptied');
     await type(main, 'the east one');
     const anew = proof.seen.anew = await seen(main, REGION_ROW);
     check('22c. and what is typed next is kept', anew.text === 'the east one', anew);
+    check('22c2. and it says again that what was written is still here', /What you wrote is still here\.$/.test(anew.left ?? ''), anew.left);
+    await shot(main, '05c-deck-withdrawn-written-anew');
     check('23. Close takes a click', await click(main, `${REGION_ROW} [data-action="question-let-go"]`));
     check('24. and only then it leaves', await waitOn(main, 'the row to go', [(sel) => !document.querySelector(sel), REGION_ROW], 10_000));
 

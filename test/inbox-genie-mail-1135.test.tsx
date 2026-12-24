@@ -18,7 +18,7 @@ import { fullMessage, INBOXES, NAMES, settle, SUMMARIES } from './inbox-genie-ma
  *
  * Held here:
  *  1. the sidebar's Inbox lists what Genie's hosted Mailpit caught (every workspace's Genie Mail), newest first, with
- *     Mailpit's unread count; a message opens beside it as TEXT — its HTML never leaves the host;
+ *     Mailpit's unread count; a message opens beside it, its HTML drawn apart from Genie (Tynn #1247, mail-html-1247.test.tsx);
  *  2. agent mail addressed to the person never appears in it;
  *  3. `agentinbox send` to the person (`human`, `you`) is refused at the host, telling the agent to answer in its own
  *     chat or ask with ForceTheQuestion; a ForceTheQuestion answer still reaches the asking agent's inbox (CONTROL);

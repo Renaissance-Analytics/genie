@@ -33,12 +33,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { callFunction } from './cdp-call.mjs';
+import { codeLiteral } from './code-literal.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve('ci-out/usage-on-switch-1084'), PORT = 9391, INSPECT = 9392, sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
-const q = (s) => JSON.stringify(s);
+const q = codeLiteral;
 function check(id, ok, label, detail) {
     checks.push({ id, ok: Boolean(ok), label, detail });
     console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${label}${detail === undefined ? '' : ` :: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`}`);

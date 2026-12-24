@@ -6,6 +6,7 @@ import type { DeckLine } from '../../core/deck.js';
 import { visibleApprovalText, type ApprovalTextPart } from '../../core/approval-text.js';
 import { foldApproval, type ApprovalBlock } from '../../core/fold-approval.js';
 import { isAlertUrl } from '../../core/security-notices.js';
+import { useOnlyLook } from '../only-look.js';
 
 /**
  * A PARKED APPROVAL — the one thing on screen that an agent is genuinely blocked on.
@@ -103,7 +104,10 @@ export function ApprovalCard(props: ApprovalCardProps) {
             (error: unknown) => { setTrust({ failed: error instanceof Error ? error.message : String(error) }); },
         );
     };
-    return <ApprovalCardView {...props} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={setWhole} />;
+    // One that may only look reads what is asked (Tynn #1265): no answer, no note, no trust step (an alert's page opens on this machine). A note begun is still there after.
+    const looking = useOnlyLook() !== null;
+    const shown = looking ? { ...props, approval: { ...props.approval, options: props.approval.options.filter((o) => isAlertUrl(o.link)) }, noNote: true, onTrustWorkspace: undefined, refusal: null } : props;
+    return <ApprovalCardView {...shown} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={setWhole} />;
 }
 
 /** All of an approval's text (core/approval-text.ts). The toast draws this too. */
@@ -248,10 +252,11 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
  * agent looks idle and is in fact waiting on them.
  */
 export function ApprovalMarker({ where }: { where: string }) {
+    const looking = useOnlyLook() !== null;
     return (
         <div data-approval-marker className="m-3 flex items-center gap-2 rounded-md border border-[var(--border-1)] px-3 py-1.5 text-xs text-[var(--warning)]">
             <Icon name="circle-help" size="xs" className="shrink-0" />
-            This agent is waiting on a decision — answer it in {where}.
+            {looking ? 'This agent is waiting on a decision.' : `This agent is waiting on a decision — answer it in ${where}.`}
         </div>
     );
 }

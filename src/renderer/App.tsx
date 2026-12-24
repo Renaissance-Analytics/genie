@@ -1,4 +1,5 @@
 import { AgentDetailCache, chatSubscriptionId } from './agent-detail.js';
+import type { AskAgentMail } from './components/AgentMailButton.js';
 import { CommandWindow } from './components/CommandWindow.js';
 import { FlowEditorWindow } from './components/FlowEditorWindow.js';
 import { WhatsNewWindow } from './components/WhatsNewWindow.js';
@@ -30,8 +31,8 @@ import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute,
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
 import { parseTabs } from '../core/workspace-tabs.js';
-import { addressOf, rehomeAddress, type AddressContext } from '../core/address.js';
-import { routeFor, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
+import { addressOf, type AddressContext } from '../core/address.js';
+import { currentAddress, replaceAddress, routeFor, useAddressBack, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
 import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
@@ -92,6 +93,8 @@ import { withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { shareDoor } from './share-door.js';
+import { onlyLook, onlyLookWords } from '../core/only-look.js';
+import { OnlyLookProvider, useOnlyLook } from './only-look.js';
 import { HostPathPicker, HostPathPickerContext, type PickHostPath } from './components/HostPathPicker.js';
 import { AddWorkspaceModal } from './components/AddWorkspaceModal.js';
 import { AddWorkspaceWizard, type SourceReadView } from './components/AddWorkspaceWizard.js';
@@ -181,7 +184,7 @@ function useRoute(): [string, (route: string) => void] {
         const onHash = () => setRoute(window.location.hash.slice(1) || DEFAULT_ROUTE);
         window.addEventListener('hashchange', onHash);
         // Seed the address on first load so the bar and the view agree from the first paint.
-        if (!window.location.hash) window.location.replace(`#${DEFAULT_ROUTE}`);
+        replaceAddress((at) => at || DEFAULT_ROUTE, '');
         return () => window.removeEventListener('hashchange', onHash);
     }, []);
 
@@ -358,9 +361,9 @@ export function useAgentDetail(
                     // Every detail LANDS through the cache (Tynn #659): one whose rows are still pending shows this agent's kept rows.
                     if (id !== null) off = bridge.subscribeAgent(id, (next) => { if (!live) return; const shown = detailCache.land(agentId, next); pushed(() => setState((s) => ({ detail: shown, resolved: true, ...(s.problem ? { problem: s.problem } : {}) }))); }, (reason) => { if (live) said(reason); });
                     // Reached by name (the rail's `genie` row): settle on the id, so the live channel and every
-                    // link key correctly. `replace`, so Back still leaves the agent rather than bouncing here.
-                    const canonical = detail && settle ? canonicalAgentRoute(window.location.hash.slice(1) || '', detail.agent.id) : null;
-                    if (canonical) { window.location.replace(`#${canonical}`); return; }
+                    // link key correctly. `replace`, so Back still leaves the agent rather than bouncing here. Only the address
+                    // that asked for this agent: another one may have been asked for while it was read (Tynn #1267).
+                    if (detail && settle && replaceAddress((at) => canonicalAgentRoute(at, agentId, detail.agent.id), '')) return;
                     setState({ detail: detailCache.land(agentId, detail), resolved: true });
                     refused.delete(refusedHere);
                     for (const other of [...refused]) if (other.agentId === agentId || other.agentId === detail?.agent.id) { refused.delete(other); other.again(); }
@@ -399,9 +402,11 @@ function ownWindowBridge(): GenieBridge | undefined {
  * DRIVING ANOTHER MACHINE (§6.8). One client at a time; its bridge replaces the local one while
  * connected; the token a PIN pairing mints is remembered per host in this device's own storage.
  */
-function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; connect: (input: { host: string; pin: string; label: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null } {
+function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; connect: (input: { host: string; pin: string; label: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
     const [client, setClient] = useState<RemoteClient | null>(null);
     const [state, setState] = useState<RemoteState | null>(null);
+    // The channel of the workstation this window visits, whose agent mail is the channel's (Tynn #1268); null = none, or a device paired by PIN.
+    const [visiting, setVisiting] = useState<string | null>(null);
     // THE HOST DIALS OTHER MACHINES AND HOLDS THEIR TOKENS (P3.4 cut e): this window has a channel, and the addresses that are paired.
     const local = ownWindowBridge();
     const link = local?.deviceLink;
@@ -492,6 +497,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
             const url = remoteUrl(host);
             if (!url.ok) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: url.reason })); return Promise.resolve(false); }
             client?.close();
+            setVisiting(null);
             const workstationId = relayWorkstationOf(url.url);
             if (workstationId !== null) {
                 if (!net) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: 'Tynn workstations open from Genie on a desktop' })); return Promise.resolve(false); }
@@ -513,6 +519,8 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     setClient(next);
                     setState(next.state());
                     return next.ready.then((r) => {
+                        // Only once it let this window in: before that there is nothing to ask.
+                        if (r.ok && !companionTicket.current) setVisiting(opened.channel);
                         if (r.ok && hosts) { hosts.noteConnected(url.url, next.state().host, Date.now()); setKnown(hosts.list()); }
                         if (!r.ok && r.skew) {
                             hostSkewed(r.skew.build, r.reason);
@@ -713,13 +721,15 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         hostRedial.dropped();
     }, [state?.connected]); // eslint-disable-line react-hooks/exhaustive-deps
     // A share-link guest waiting for the machine's person to let it in says so (Tynn #731).
+    // One function per connection: the button starts over with each (AgentMailButton).
+    const agentMail = useMemo<AskAgentMail | undefined>(() => (visiting !== null && net?.agentMail ? (change) => net.agentMail!(visiting, change) : undefined), [visiting]); // eslint-disable-line react-hooks/exhaustive-deps
     const shownRelayConnect: RelayConnect = hostHold === 'restarting' ? { kind: 'reconnecting' } : hostHold === 'skew' && skewView ? skewView : withAsking(relayConnect, state?.pairing);
     return {
         client,
         state,
         remembered,
         connect: connectWith,
-        disconnect: () => { leaving.current = true; hostRedial.cancel(); client?.close(); setClient(null); setState(null); },
+        disconnect: () => { leaving.current = true; hostRedial.cancel(); client?.close(); setClient(null); setState(null); setVisiting(null); },
         known,
         bound,
         // The link dropped (Genie 1's remote.reconnect): the same host again, with the token this device holds.
@@ -739,6 +749,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         // The machine this window drives, for its Take Over windows (Tynn #529 part A).
         url: last.current?.url ?? bound,
         clearRefusal: () => client?.clearRefusal(),
+        agentMail,
     };
 }
 
@@ -985,6 +996,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     if (!bridge) return <MobileConnecting host={window.location.hostname} />;
     const reconnecting = remote.phase === 'reconnecting';
     const host = remote.state?.host ?? window.location.host;
+    // What a phone that may only look says on every page (Tynn #1265).
+    const look = onlyLook(remote.state);
+    const lookWords = look === null ? null : onlyLookWords(look, host);
     const answer = (item: DeckItem, optionId: string, answerNote?: string): void => {
         setNote(null);
         const route = deckAnswerRoute(item, optionId, answerNote ?? '');
@@ -1031,6 +1045,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // Back is the browser's back.
     if (agentId !== null) {
         return (
+            <OnlyLookProvider reason={lookWords}>
             <MobileAgent
                 key={agentId}
                 detail={detail}
@@ -1073,30 +1088,32 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onStart={() => { void bridge.agents.restart(agentId, 'graceful'); }}
                 onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
                 hostName={host}
-                readOnly={remote.state?.readonly === true || remote.state?.viewOnly === true}
+                readOnly={look !== null}
                 onResumeLimit={() => { void bridge!.resumeLimit(agentId); }}
             />
+            </OnlyLookProvider>
         );
     }
     if (view.kind === 'councils') {
-        return <MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onAsk={(id) => { councilAsk.ask(id); go({ kind: 'agent', agentId: id }); }} onLeave={() => go({ kind: 'home', workspaceId: null })} />;
+        return <OnlyLookProvider reason={lookWords}><MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onAsk={(id) => { councilAsk.ask(id); go({ kind: 'agent', agentId: id }); }} onLeave={() => go({ kind: 'home', workspaceId: null })} /></OnlyLookProvider>;
     }
     if (view.kind === 'compliance') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
-        const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : null;
+        const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : look === 'locked' ? 'This machine is locked.' : null;
         return (
-            <MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
+            <OnlyLookProvider reason={lookWords}><MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
                 <ComplianceBody bridge={bridge.compliance} workspaceId={view.workspaceId} readOnly={only} touch onOpenFile={(path) => go({ kind: 'files', workspaceId: view.workspaceId, path, file: true })}
                     waiting={waitingHere(snapshot.deckItems, view.workspaceId)}
                     onAnswerWaiting={remote.state && hasFullControl(remote.state) ? (item, optionId) => answerWaiting(bridge.features, item, optionId) : undefined} />
-            </MobileCompliance>
+            </MobileCompliance></OnlyLookProvider>
         );
     }
     if (view.kind === 'files') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
-        return <MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} />;
+        return <OnlyLookProvider reason={lookWords}><MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} /></OnlyLookProvider>;
     }
     return (
+        <OnlyLookProvider reason={lookWords}>
         <MobileShell
             host={host}
             locked={remote.state?.locked ?? false}
@@ -1121,6 +1138,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onOpen: agentList.onOpen,
             }}
         />
+        </OnlyLookProvider>
     );
 }
 
@@ -1132,6 +1150,7 @@ function MobileFilesScreen({ bridge, workspaceId, workspaceName, path, file, go 
     const [uploading, setUploading] = useState<string | false>(false);
     const [outcome, setOutcome] = useState<string | null>(null);
     const [reload, setReload] = useState(0);
+    const looking = useOnlyLook() !== null;
     const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 
     useEffect(() => {
@@ -1186,7 +1205,7 @@ function MobileFilesScreen({ bridge, workspaceId, workspaceName, path, file, go 
             onOpen={(entry) => go(entry.type === 'folder' ? { kind: 'files', workspaceId, path: entry.id } : { kind: 'files', workspaceId, path: entry.id, file: true })}
             uploading={uploading}
             outcome={outcome}
-            onUpload={(files) => {
+            onUpload={looking ? undefined : (files) => {
                 const upload = bridge.files.upload;
                 if (!upload) { setOutcome('This host does not take uploads.'); return; }
                 setOutcome(null);
@@ -1212,6 +1231,9 @@ function DesktopApp({ bridge }: AppProps) {
     // works in internal routes. Derived on every render, so an address resolves as soon as the snapshot can name it.
     const [address, writeAddress] = useRoute();
     const remote = useRemote();
+    // This window may only look at the machine it shows (Tynn #1265): the pages take it from Shell, what is over them from here.
+    const look = onlyLook(remote.state);
+    const lookWords = look === null ? null : onlyLookWords(look, remote.state?.host ?? null);
     useEffect(() => { probeRemote(remote.client); }, [remote.client]);
     // A REMOTE WINDOW ASKED TO RECONNECT (genie#1278, M0 finding 2): its connection dropped and the person pressed Open, so
     // main asks it to connect again — with a grant minted now, under the account signed in now — instead of only focusing.
@@ -1292,33 +1314,31 @@ function DesktopApp({ bridge }: AppProps) {
     const pulsesRef = useRef(pulses);
     pulsesRef.current = pulses;
     useEffect(() => resolvedBridge?.onWorkspacePulse?.((p) => setPulses((s) => pulse(s, p))), [resolvedBridge]);
-    const arriveAt = (at: string): void => {
-        const arrived = arrive(pulsesRef.current, at);
-        if (arrived.pulses === pulsesRef.current) return;
-        pulsesRef.current = arrived.pulses;
-        setPulses(arrived.pulses);
+    /** The page the window is at now, which it may not have drawn yet (Tynn #1267). */
+    const routeAt = (at: string): string => routeInScope(routeFor(at, addressContext), windowScope, snapshot.agents);
+    // The arrival is at the page the window is at: one asked for since this one was drawn is where the person is, and what waits here
+    // waits on.
+    const arriveNow = (): void => {
         // Replaced, not pushed: the person's own navigation is the history entry; this only fills in what waited there.
-        if (arrived.show !== null) window.location.replace(`#${addressContext ? addressOf(arrived.show, addressContext) : arrived.show}`);
+        replaceAddress((at) => {
+            const arrived = arrive(pulsesRef.current, routeAt(at));
+            if (arrived.pulses === pulsesRef.current) return null;
+            pulsesRef.current = arrived.pulses;
+            setPulses(arrived.pulses);
+            return arrived.show === null ? null : addressContext ? addressOf(arrived.show, addressContext) : arrived.show;
+        }, address);
     };
-    useEffect(() => { arriveAt(route); }, [route]);
+    useEffect(() => { arriveNow(); }, [route]);
     // Clicking the row of the workspace already on screen moves no hash, and is an arrival all the same.
-    const navigate = (next: string): void => { if (next === route) { arriveAt(next); return; } writeAddress(addressContext ? addressOf(next, addressContext) : next); };
+    const navigate = (next: string): void => {
+        if (next !== routeAt(currentAddress(address))) writeAddress(addressContext ? addressOf(next, addressContext) : next);
+        if (next === route) arriveNow();
+    };
     // An OLD address (genie://workspace/<id>?chat=…, a link, a host navigation) is rewritten in place to the new form.
     const shownAddress = addressContext ? addressOf(route, addressContext) : address;
     useAddressQualifier(address, shownAddress, addressContext);
-    // LEAVING A REMOTE HOST (the two-VM proof, 2026-10-20): the address named that machine; once this window's own snapshot
-    // names this one, the same page comes back here — Disconnect on the host's Remote access lands on this machine's Remote
-    // access (the host it left is listed there), not the Dashboard. Not in a window BOUND to a host: it waits for its host.
-    const leftHost = useRef<string | null>(null);
-    useEffect(() => {
-        if (remote.state?.connected && remote.state.host) { leftHost.current = remote.state.host; return; }
-        const from = leftHost.current;
-        const here = snapshot.workstation?.name;
-        if (remote.bound || from === null || !here || here.toLowerCase() === from.toLowerCase()) return;
-        leftHost.current = null;
-        const next = rehomeAddress(address, from, here);
-        if (next !== address) window.location.replace(`#${next}`);
-    }, [remote.state?.connected, remote.state?.host, remote.bound, snapshot.workstation?.name, address]);
+    // Leaving a remote host: the same page, on this machine.
+    useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
     const [features, setFeatures] = useFeatures(resolvedBridge);
     // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
     const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
@@ -2316,14 +2336,14 @@ function DesktopApp({ bridge }: AppProps) {
             if (action === 'ftq-nudge') {
                 e.preventDefault();
                 e.stopPropagation();
-                sendToAgentInFront(FTQ_NUDGE_TEXT);
+                if (look === null) sendToAgentInFront(FTQ_NUDGE_TEXT);
                 return;
             }
             const prompt = promptForPress(savedPrompts, press, promptPlatform);
             if (!prompt) return;
             e.preventDefault();
             e.stopPropagation();
-            sendSavedPrompt(prompt);
+            if (look === null) sendSavedPrompt(prompt);
         };
         window.addEventListener('keydown', onKey, true);
         return () => window.removeEventListener('keydown', onKey, true);
@@ -2339,7 +2359,7 @@ function DesktopApp({ bridge }: AppProps) {
     if (currentFlow) lastFlowOwner.current = { id: currentFlow.id, workspaceId: currentFlow.workspaceId };
     const flowWorkspaceId = parsed.surface === 'flow' ? parsed.workspaceId ?? (lastFlowOwner.current?.id === parsed.flowId ? lastFlowOwner.current.workspaceId : null) : null;
     useEffect(() => {
-        if (!SERVABLE.includes(surface)) window.location.replace(`#${DEFAULT_ROUTE}`);
+        if (!SERVABLE.includes(surface)) replaceAddress((at) => (SERVABLE.includes(parseRoute(routeAt(at)).surface) ? null : DEFAULT_ROUTE), address);
     }, [surface]);
 
     // A TAKE OVER WINDOW renders the terminal and nothing else: no rail, no bar, no Deck. The
@@ -2369,7 +2389,7 @@ function DesktopApp({ bridge }: AppProps) {
     // THE FLOW EDITOR IN ITS OWN WINDOW (genie#1204, Genie 1's genie#505): fancy-flow's canvas and nothing else.
     if (parsed.surface === 'flow') {
         return (
-            <FlowEditorWindow
+            <OnlyLookProvider reason={lookWords}><FlowEditorWindow
                 flowId={parsed.flowId}
                 workspaceId={parsed.workspaceId}
                 run={parsed.run ?? null}
@@ -2377,8 +2397,8 @@ function DesktopApp({ bridge }: AppProps) {
                 data={features}
                 workspaces={snapshot.workspaces ?? []}
                 act={(action) => (resolvedBridge ? resolvedBridge.features.act(action) : Promise.reject(new Error('This runs inside Genie.')))}
-                onSaved={(id) => window.location.replace(`#genie://flow/${encodeURIComponent(id)}`)}
-            />
+                onSaved={(id) => replaceAddress((at) => (parseRoute(routeAt(at)).surface === 'flow' ? `genie://flow/${encodeURIComponent(id)}` : null), address)}
+            /></OnlyLookProvider>
         );
     }
     // THE FILE PANEL IN ITS OWN WINDOW (§4.3): the panel and nothing else; closing the window docks it back.
@@ -2386,7 +2406,7 @@ function DesktopApp({ bridge }: AppProps) {
         const ws = snapshot.workspaces?.find((w) => w.id === parsed.workspaceId && !w.asleep) ?? null;
         return (
             <PluginEditorsContext.Provider value={pluginEditors}>
-            <FilesWindow
+            <OnlyLookProvider reason={lookWords}><FilesWindow
                 workspace={ws}
                 hibernated={hiddenWorkspaceIds.has(parsed.workspaceId)}
                 loading={snapshot.workspaces === null}
@@ -2394,7 +2414,7 @@ function DesktopApp({ bridge }: AppProps) {
                 onBringBack={() => window.close()}
                 onPause={(agent: string, path: string, why?: 'conflict') => tellAgent(agent, why === 'conflict' ? conflictMessage(path) : pauseMessage(path))}
                 onResume={(agent, path) => tellAgent(agent, resumeMessage(path))}
-            />
+            /></OnlyLookProvider>
             </PluginEditorsContext.Provider>
         );
     }
@@ -2409,12 +2429,12 @@ function DesktopApp({ bridge }: AppProps) {
         { id: 'go-hosting', label: 'Open Hosting', run: () => navigate('genie://hosting') },
         { id: 'go-compliance', label: 'Open Compliance', run: () => navigate('genie://compliance') },
         { id: 'go-settings', label: 'Open Settings', run: () => navigate('genie://settings') },
-        { id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() },
+        ...(look === null ? [{ id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() }] : []),
         // genie#1278 C1: paste a share link, or find my workstations — for the role Tynn gave this machine (the same in either Tynn role).
         ...connectPaletteActions(features.remote?.tynnWorkstation?.role ?? null).map((a) => ({ id: a.id, label: a.label, run: () => setConnectDialog(a.id === OPEN_SHARE_LINK_ACTION.id ? 'link' : 'workstations') })),
     ];
     const paletteItems: CommandItem[] = [
-        ...promptPaletteItems(savedPrompts, promptPlatform),
+        ...(look === null ? promptPaletteItems(savedPrompts, promptPlatform) : []),
         ...paletteActions.map((a) => ({ id: a.id, category: 'action' as const, label: a.label })),
         ...(snapshot.workspaces ?? []).map((w) => ({ id: w.id, category: 'workspace' as const, label: w.name ?? w.id, hint: w.path })),
         ...snapshot.agents.map((a) => {
@@ -2478,6 +2498,7 @@ function DesktopApp({ bridge }: AppProps) {
         onSeeAll: () => activityLog.see({ all: true }),
     };
     return (
+        <OnlyLookProvider reason={lookWords}>
         <HostPathPickerContext.Provider value={pickHostPath}>
         <PluginEditorsContext.Provider value={pluginEditors}>
         <PanelHostContext.Provider value={panelHost}>
@@ -2521,10 +2542,12 @@ function DesktopApp({ bridge }: AppProps) {
             onShareWorkstation={shares ? () => { setShare({ workspaceId: null, name: remote.state?.host ?? snapshot.workstation?.name ?? 'this workstation', links: null, minted: null, problem: null, busy: false }); readShares(null); } : undefined}
             remote={remote.state?.connected && remote.state.host ? {
                 host: remote.state.host, driver: remote.state.driver, driving: remote.state.driving, locked: remote.state.locked,
-                viewOnly: remote.state.viewOnly === true,
+                viewOnly: remote.state.viewOnly === true, readonly: remote.state.readonly === true, isOwner: remote.state.isOwner,
                 lostTo: remote.state.batonLostTo ?? null, onTakeControl: () => { void remote.takeControl(); },
                 // Disconnect is the host badge's (Tynn #640), no longer Settings → Remote access.
                 onDisconnect: remote.disconnect,
+                // The visitor's agents and the ones there (Tynn #1268); never for the owner's own machine.
+                ...(remote.agentMail && !remote.state.isOwner ? { agentMail: remote.agentMail } : {}),
                 // The host's menu and the prompt (Tynn #1108): with full control only; the host refuses its update to anyone else.
                 ...(hasFullControl(remote.state) ? {
                     update: { behind: remote.hostUpdate.behind, hostBuild: remote.state.hostBuild ?? null, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start },
@@ -2801,7 +2824,7 @@ function DesktopApp({ bridge }: AppProps) {
         {/* The host's password prompt for an elevated step clicked here (Tynn #973): over every page and modal. */}
         <ElevationPrompt elevation={resolvedBridge?.elevation} />
         {/* What's New, once per version (Tynn #762): closing records the version as seen. */}
-        {features.whatsNew && windowScope.kind === 'workstation' ? (
+        {features.whatsNew && look === null && windowScope.kind === 'workstation' ? (
             <WhatsNewWindow
                 whatsNew={features.whatsNew}
                 onClose={() => featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version }, 'What’s new was not recorded as seen')}
@@ -2944,5 +2967,6 @@ function DesktopApp({ bridge }: AppProps) {
         </PanelHostContext.Provider>
         </PluginEditorsContext.Provider>
         </HostPathPickerContext.Provider>
+        </OnlyLookProvider>
     );
 }

@@ -28,18 +28,20 @@ export interface DesignedTabProps {
     readonly onClear: (cell: number) => void;
     readonly onRename: (name: string) => void;
     readonly onRemove: () => void;
+    /** It may only look (Tynn #1265): the tab as it is, with nothing to design. */
+    readonly looking?: boolean | undefined;
     /** What a smaller grid could not keep, said where it happened. */
     readonly notice?: string | null | undefined;
 }
 
-export function DesignedTab({ tab, renderPanel, onLayout, onPlace, onClear, onRename, onRemove, notice }: DesignedTabProps) {
+export function DesignedTab({ tab, renderPanel, onLayout, onPlace, onClear, onRename, onRemove, notice, looking = false }: DesignedTabProps) {
     const layout = LAYOUTS.find((l) => l.id === tab.layout) ?? LAYOUTS[0]!;
     const [naming, setNaming] = useState<string | null>(null);
     const areas = areaNames(layout.areas);
     return (
         <div data-designed-tab={tab.id} className="flex min-h-0 flex-1 flex-col">
             <div data-designer-bar="" className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 text-[12px]">
-                {naming === null ? (
+                {looking ? <span className="font-medium">{tab.name}</span> : naming === null ? (
                     <Button variant="ghost" size="xs" iconTrailing="pencil" type="button" data-action="rename-tab" title="Rename this tab" onClick={() => setNaming(tab.name)} className="font-medium">{tab.name}</Button>
                 ) : (
                     <input
@@ -52,7 +54,7 @@ export function DesignedTab({ tab, renderPanel, onLayout, onPlace, onClear, onRe
                         className="rounded border border-[var(--border-1)] bg-transparent px-1.5 py-0.5"
                     />
                 )}
-                <span className="text-[var(--fg-4)]">·</span>
+                {looking ? null : <><span className="text-[var(--fg-4)]">·</span>
                 <span className="text-[var(--fg-3)]">Layout</span>
                 <div className="flex items-center gap-0.5">
                     {LAYOUTS.map((l) => (
@@ -74,7 +76,7 @@ export function DesignedTab({ tab, renderPanel, onLayout, onPlace, onClear, onRe
                     ))}
                 </div>
                 {notice ? <span data-designer-notice="" className="text-[var(--warning)]">{notice}</span> : null}
-                <Button variant="ghost" size="xs" type="button" data-action="remove-tab" onClick={onRemove} title="Remove this tab (its panels go with it; nothing they show is touched)" className="ml-auto rounded-md px-2 py-0.5 text-[var(--fg-3)] hover:bg-[var(--bg-2)]">Remove tab</Button>
+                <Button variant="ghost" size="xs" type="button" data-action="remove-tab" onClick={onRemove} title="Remove this tab (its panels go with it; nothing they show is touched)" className="ml-auto rounded-md px-2 py-0.5 text-[var(--fg-3)] hover:bg-[var(--bg-2)]">Remove tab</Button></>}
             </div>
             <div
                 data-layout={tab.layout}
@@ -87,7 +89,7 @@ export function DesignedTab({ tab, renderPanel, onLayout, onPlace, onClear, onRe
                         <div key={i} data-cell={i} className="flex min-h-0 min-w-0 flex-col bg-[var(--bg-0)]" style={area ? { gridArea: area } : undefined}>
                             {cell === null ? (
                                 <div data-empty-cell="" className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-[12px] text-[var(--fg-3)]">
-                                    <span>Add a panel</span>
+                                    {looking ? <span>Empty</span> : <><span>Add a panel</span>
                                     <div className="flex flex-wrap justify-center gap-1.5">
                                         {PANEL_KINDS.map((k) => (
                                             <Button size="xs" labelClassName="contents" key={k} type="button" data-add-panel={k} onClick={() => onPlace(i, { kind: k, ref: null })} className="flex items-center gap-1.5 rounded-md border border-[var(--border-1)] px-2 py-1 hover:bg-[var(--bg-2)]">
@@ -95,14 +97,14 @@ export function DesignedTab({ tab, renderPanel, onLayout, onPlace, onClear, onRe
                                                 {KIND_LABEL[k]}
                                             </Button>
                                         ))}
-                                    </div>
+                                    </div></>}
                                 </div>
                             ) : (
                                 <>
                                     <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-2 text-[11px] text-[var(--fg-3)]">
                                         <Icon name={KIND_ICON[cell.kind]} size="xs" />
                                         <span>{KIND_LABEL[cell.kind]}{cell.ref ? ` · ${cell.ref}` : ''}</span>
-                                        <Button variant="ghost" size="xs" type="button" data-action="clear-cell" aria-label="Remove this panel" title="Remove this panel" onClick={() => onClear(i)} className="ml-auto rounded px-1 hover:bg-[var(--bg-2)]">✕</Button>
+                                        {looking ? null : <Button variant="ghost" size="xs" type="button" data-action="clear-cell" aria-label="Remove this panel" title="Remove this panel" onClick={() => onClear(i)} className="ml-auto rounded px-1 hover:bg-[var(--bg-2)]">✕</Button>}
                                     </div>
                                     <div data-panel={cell.kind} className="flex min-h-0 flex-1 flex-col overflow-auto">{renderPanel(cell)}</div>
                                 </>
