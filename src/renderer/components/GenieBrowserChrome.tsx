@@ -24,6 +24,8 @@ export interface GenieBrowserChromeProps {
     readonly onActivate: (id: string) => void;
     readonly onClose: (id: string) => void;
     readonly onNewTab: () => void;
+    /** Another window, beside this one, on the same machine (Tynn #1078). */
+    readonly onNewWindow?: () => void;
     readonly onBack: () => void;
     readonly onForward: () => void;
     readonly onReload: () => void;
@@ -65,6 +67,12 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                 {s.handedOff
                     ? <span data-browser-handed-off="" role="status" className="truncate text-[var(--fg-2)]"><Icon name="external-link" size="xs" className="mr-1 inline" />{s.handedOff} opened in your browser</span>
                     : <span className="truncate text-[var(--fg-3)]">dev sites only</span>}
+                {p.onNewWindow ? (
+                    <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-new-window="" title={`New window (${p.isMac ? 'Cmd' : 'Ctrl'}+N)`} className={`ml-auto flex items-center gap-1 ${chromeButton}`} style={noDrag} onClick={p.onNewWindow}>
+                        <Icon name="app-window" size="xs" />
+                        New window
+                    </Button>
+                ) : null}
             </div>
 
             <div data-browser-tabs="" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border-1)] px-2 py-1">

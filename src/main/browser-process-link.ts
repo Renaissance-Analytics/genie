@@ -20,13 +20,15 @@ export interface BrowserLinkPorts {
     facts(facts: BrowserFacts): void;
     door(up: boolean): void;
     /** `anchor`: the Genie window that asked, where the browser window opens (Tynn #739). */
-    open(url: string | null, activation: BrowserActivation, remote?: BrowserRemote, anchor?: BrowserAnchor): void;
+    open(url: string | null, activation: BrowserActivation, remote?: BrowserRemote, anchor?: BrowserAnchor, newWindow?: boolean): void;
     /** The workstations connected now (Tynn #1078). */
     machines?(connected: readonly BrowserMachine[]): void;
     /** Another workstation's door moved, or learned its CA. */
     remoteVia?(key: string, port: number, ca: string | null): void;
     /** Another workstation did not open a site, and why (Tynn #1261). */
     remoteRefused?(key: string, host: string, reason: string): void;
+    /** The person left another machine, or this device was removed there (Tynn #1078). */
+    remoteLeft?(key: string): void;
     openSingle?(panelKey: string, url: string): void;
     closeSingle?(panelKey: string): void;
     /** A call into a page, from the `pages` tool. */
@@ -65,10 +67,12 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
         else if (event.kind === 'pageCall') { if (client) ports.pageCall?.(event, client); }
         else if (event.kind === 'machines') ports.machines?.(event.machines);
         else if (event.kind === 'remoteRefused') ports.remoteRefused?.(event.key, event.host, event.reason);
+        else if (event.kind === 'remoteLeft') ports.remoteLeft?.(event.key);
         else if (event.kind === 'remoteVia') ports.remoteVia?.(event.key, event.port, event.ca);
         else {
             const open = (): void => {
-                if (event.anchor) ports.open(event.url, event.activation, event.remote, event.anchor);
+                if (event.newWindow) ports.open(event.url, event.activation, event.remote, event.anchor, true);
+                else if (event.anchor) ports.open(event.url, event.activation, event.remote, event.anchor);
                 else if (event.remote) ports.open(event.url, event.activation, event.remote);
                 else ports.open(event.url, event.activation);
             };

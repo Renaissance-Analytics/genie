@@ -133,6 +133,7 @@ type Result = { ok: true; value: unknown } | { ok: false; reason: string; code?:
 export interface BrowseAbout {
     readonly machine?: string;
     readonly notice?: string;
+    readonly newWindow?: boolean;
 }
 
 /**
@@ -579,6 +580,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             hosts: () => read('deviceLink.hosts'),
             forget: (url) => read('deviceLink.forget', ownerText(url)),
             adopt: (url, token) => read('deviceLink.adopt', ownerText(url), ownerText(token)),
+            leave: (url) => devices.leave(url),
         },
         tynnNetwork: {
             open: (workstationId) => devices.openRelay(workstationId),
@@ -896,10 +898,10 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         // The HOST's sites in Genie's browser: its site names read from the host, the window opened by main for this connection.
         ...(options.browse ? {
             browserWindow: {
-                open: async (address?: string) => {
+                open: async (address?: string, _hosts?: readonly string[], newWindow = false) => {
                     const browse = options.browse!;
                     let hosts: string[] = [];
-                    const about = state.host ? { machine: state.host } : {};
+                    const about = { ...(state.host ? { machine: state.host } : {}), ...(newWindow ? { newWindow } : {}) };
                     if (!hasFullControl(state)) {
                         // A share link's guest (Tynn #1261): the sites it opens, and why it opens none.
                         const shared = await readSharedSites().catch(() => null);

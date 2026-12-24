@@ -87,6 +87,9 @@ export interface GenieBrowserPorts {
     readonly openExternal?: (url: string) => void;
 }
 
+/** Another machine, as one window knows it. */
+export type ShownMachine = BrowserMachine & { readonly connected: boolean };
+
 export type BrowserAnswer = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
 /** A URL's host, lower-cased; `null` when it is not a URL. */
@@ -113,7 +116,7 @@ export class GenieBrowser {
     #presetId = 'fit';
     /** The machine chosen, and the others known: connected, or gone with a tab still open (Tynn #1078). */
     #chosen: string = THIS_COMPUTER;
-    readonly #others = new Map<string, BrowserMachine & { readonly connected: boolean }>();
+    readonly #others = new Map<string, ShownMachine>();
     /** Why another machine did not open a site, by machine and host, and when it said so (Tynn #1261). */
     readonly #refusals = new Map<string, { readonly words: string; readonly at: number }>();
     /** The tabs whose load failed, with the address that did; and when each tab's load began. */
@@ -134,9 +137,36 @@ export class GenieBrowser {
     }
 
     /** One of them, as the window that opens its site says it. */
-    seeMachine(machine: BrowserMachine): void {
-        this.#others.set(machine.key, { ...machine, connected: true });
-        this.#push();
+    seeMachine({ key, name, hosts, notice }: BrowserMachine, connected = true): void {
+        this.#others.set(key, { key, name, hosts, notice, connected });
+        // Kept through this push: the window goes on to choose it, or to open its site.
+        this.#ports.push(this.snapshot());
+    }
+
+    /** The other machine this window shows; null = this computer. */
+    chosenMachine(): ShownMachine | null {
+        return this.#others.get(this.#chosen) ?? null;
+    }
+
+    /** That machine is the one chosen here. */
+    shows(machine: string): boolean {
+        return this.#chosen === machine;
+    }
+
+    /** It is chosen here, or a tab of it is open. */
+    uses(machine: string): boolean {
+        return this.shows(machine) || this.#state.tabs.some((t) => t.machine === machine);
+    }
+
+    /** A tab here is on that site of that machine. */
+    hasSite(input: string, machine: string): boolean {
+        const nav = this.#target(input, machine);
+        return 'url' in nav && this.#state.tabs.some((t) => t.machine === machine && hostOf(t.url) === hostOf(nav.url));
+    }
+
+    /** Every tab of that machine, from the start of the page it is on. */
+    loadAgain(machine: string): void {
+        for (const t of this.#state.tabs) if (t.machine === machine) this.#views.get(t.id)?.load(t.url);
     }
 
     /** The picker: that machine's sites from here on, on the welcome page. The open tabs stay on theirs. */
@@ -313,7 +343,8 @@ export class GenieBrowser {
         const id = this.#ports.newTabId();
         const view = this.#ports.createView(id, this.#events(id, machine), url, machine);
         this.#views.set(id, view);
-        this.#apply({ kind: 'open', id, url, machine, background });
+        // Behind another machine's welcome page too: the picker stays where the person has it (Tynn #1078).
+        this.#apply({ kind: 'open', id, url, machine, background, ...(background && machine !== this.#chosen ? { behind: true } : {}) });
         // A tab made behind the active one is hidden now: the active tab did not change, so #apply laid nothing out.
         if (this.#state.active !== id) this.#layout();
         view.load(url);

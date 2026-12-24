@@ -21,6 +21,8 @@ interface BrowserBridge {
     /** A site chip: that site's tab, shown — or a new one (genie#1196). */
     showSite(address: string): Promise<Answer>;
     newTab(): Promise<Answer>;
+    /** Another window of the browser, beside this one (Tynn #1078). */
+    newWindow(): Promise<void>;
     activate(id: string): Promise<void>;
     close(id: string): Promise<void>;
     back(): Promise<void>;
@@ -84,6 +86,7 @@ function Browser({ bridge }: { bridge: BrowserBridge }) {
             onNavigate={(address) => answer(bridge.navigate(address))}
             onOpen={(address) => answer(bridge.showSite(address))}
             onNewTab={() => answer(bridge.newTab())}
+            onNewWindow={() => void bridge.newWindow()}
             onActivate={(id) => { setRefusal(null); void bridge.activate(id); }}
             onClose={(id) => void bridge.close(id)}
             onBack={() => void bridge.back()}

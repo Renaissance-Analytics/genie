@@ -174,7 +174,7 @@ describe('the window’s Electron wiring (source)', () => {
     it('a fresh window with no address opens on the welcome page, never the first site', () => {
         expect(count(win, /initialGenUrl\(/g)).toBe(0);
         expect(win).toMatch(/return set\.open\(address \?\? null, activation, /);
-        expect(source('../src/main/genie-browser-set.ts')).toMatch(/if \(address === null\) return remote \? entry\.browser\.choose\(remote\.key\) : \{ ok: true \};/);
+        expect(source('../src/main/genie-browser-set.ts')).toMatch(/if \(address === null\) return \{ ok: true \};/);
     });
 
     it('the session lets a dev server’s loopback traffic through: isAllowedBrowserRequest', () => {

@@ -835,6 +835,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'deviceLink.openRelay':
             case 'deviceLink.send':
             case 'deviceLink.close':
+            case 'deviceLink.leave':
             case 'deviceLink.openBrowser':
             case 'deviceLink.browserSites':
             case 'deviceLink.agentMail':

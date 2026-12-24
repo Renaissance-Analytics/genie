@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('genieBrowser', {
     open: (address: string) => ipcRenderer.invoke('browser-window:open', address),
     showSite: (address: string) => ipcRenderer.invoke('browser-window:show-site', address),
     newTab: () => ipcRenderer.invoke('browser-window:new-tab'),
+    newWindow: () => ipcRenderer.invoke('browser-window:new-window'),
     activate: (id: string) => ipcRenderer.invoke('browser-window:activate', id),
     close: (id: string) => ipcRenderer.invoke('browser-window:close', id),
     back: () => ipcRenderer.invoke('browser-window:back'),

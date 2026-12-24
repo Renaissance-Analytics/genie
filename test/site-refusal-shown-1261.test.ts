@@ -43,6 +43,7 @@ function chain(answer: () => SiteOpen) {
         link: service,
         openBrowser: (args) => browserService.call('open', args, 'genie-host'),
         remoteVia: (...args) => { void browserService.call('remoteVia', args, 'genie-host'); },
+        remoteLeft: () => {},
         remoteRefused: (...args) => { void browserService.call('remoteRefused', args, 'genie-host'); },
     });
     return {

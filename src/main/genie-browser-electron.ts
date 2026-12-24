@@ -1,7 +1,7 @@
-import { BrowserWindow, Menu, WebContentsView, app, ipcMain, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type Session } from 'electron';
+import { BrowserWindow, Menu, WebContentsView, app, ipcMain, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type Session, type WebContents } from 'electron';
 import { siteRefusalWords } from '../core/shared-sites.js';
 import { THIS_COMPUTER, type BrowserMachine } from '../core/browser-machines.js';
-import { browserWindowBounds, browserWindowMove, type Rect } from '../core/browser-placement.js';
+import { besideWindows, browserWindowBounds, browserWindowMove, type Rect } from '../core/browser-placement.js';
 import { menuAnchor, sitesMenuItems } from '../core/browser-sites.js';
 import { loadWindowPage } from './window-pages.js';
 import { mkdirSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { browserStorePath, storeRefusal, type BrowserStoreSide } from '../core/browser-store.js';
 import type { SyncedCookie } from '../core/cookie-sync.js';
 import { certificateVerdict, genProxyConfig } from '../core/browser-origins.js';
-import { browserTarget, isAllowedBrowserRequest } from '../core/genie-browser.js';
+import { browserTarget, isAllowedBrowserRequest, isNewWindowKey } from '../core/genie-browser.js';
 import { browserWindowOptions, overlayColorsOk, TITLE_BAR_HEIGHT } from '../core/window.js';
 import { genieWindowIcon } from './app-identity.js';
 import { genCertificateVerifier, type PresentedCertificate } from './browser-trust.js';
@@ -23,8 +23,9 @@ import { bringUp, onceShowable, showWhenReady, type Activation, type ActivationL
  * decidable is in genie-browser-window.ts and core/genie-browser.ts (tested); this file only touches Electron, and its
  * load-bearing lines are source-checked (test/genie-browser-electron-wiring.test.ts):
  *
- * - ONE window, for this machine's sites and those of each Tynn workstation a window here is connected to (Tynn #1078:
- *   its picker says which; it was a window per workstation, step 4), and one for each panel's site on its own —
+ * - as many windows as the person opens, each on this machine's sites or those of a machine a window here is connected to
+ *   (Tynn #1078: its picker says which; genie-browser-set.ts says which window an open goes to), and one for each
+ *   panel's site on its own —
  *   1200 x 820 (cut to the display's work area), its title bar hidden, placed over the Genie window that asked, on its
  *   display, else on the display under the cursor (Tynn #739: Electron's default is the PRIMARY display's centre); the
  *   chrome (browser.html, its own preload) owns the top, the native buttons drawn over it on Windows and Linux;
@@ -176,11 +177,11 @@ export interface RemoteBrowsing {
 export interface GenieBrowserWindows {
     /**
      * Bring the window up — made if it is not open — with `address` in a new tab; no address: the first site, once.
-     * `remote`: another workstation's site, in a tab of its own (Tynn #1078). `activation` (genie#1235): the person's click
+     * `remote`: another workstation's site, in a window that shows that machine; `newWindow`: in a new one (Tynn #1078). `activation` (genie#1235): the person's click
      * brings the window up and focuses it; anything else (an agent's `sites open`, a page's window.open) opens it
      * inactive, or flashes an open one — never takes the keyboard.
      */
-    open(address: string | undefined, activation: Activation, remote?: RemoteBrowsing, anchor?: Rect): { ok: true } | { ok: false; error: string };
+    open(address: string | undefined, activation: Activation, remote?: RemoteBrowsing, anchor?: Rect, newWindow?: boolean): { ok: true } | { ok: false; error: string };
     /** A panel's site alone in its own window (the owner: "a single site ux"), with the browser's store. */
     openSingle(panelKey: string, url: string): void;
     closeSingle(panelKey: string): void;
@@ -188,6 +189,8 @@ export interface GenieBrowserWindows {
     machines(connected: readonly BrowserMachine[]): void;
     /** Another workstation did not open a site, and why (Tynn #1261): its tab says so, in place of the engine's error. */
     siteRefused(key: string, host: string, reason: string): void;
+    /** The person left another machine, or this device was removed there (Tynn #1078): its logins end. */
+    machineLeft(key: string): void;
     /** The door to another workstation moved (a reconnect): its session is routed to the new one. */
     doorMoved(key: string): void;
     /** One line for this machine's window, shown now and in any made later. `restart`: with the way out beside it. */
@@ -195,16 +198,16 @@ export interface GenieBrowserWindows {
 }
 
 const NOT_OURS = { ok: false as const, error: 'this is not the Genie browser window' };
-/** This machine's own browser window's key. */
+/** This machine's sites, as a page's id and its session say them. */
 const LOCAL = 'local';
 
 export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBrowserWindows {
     const log = options.log ?? ((line: string) => console.log(line));
-    /** The open windows: `local`, the browser's one, and one per panel's own site. */
+    /** The open windows, by the key genie-browser-set.ts gave them: the browser's, and one per panel's own site. */
     const windows = new Map<string, BrowserWindow>();
     /** Each remote key's latest state (a reconnect replaces it; its session reads it live). */
     const remotes = new Map<string, RemoteBrowsing>();
-    const remoteSessions = new Map<string, { ses: Session; port: number; routed: Promise<void> }>();
+    const remoteSessions = new Map<string, { ses: Session; port: number; routed: Promise<void>; /** Its logins being cleared: no page loads before that is done. */ ending: Promise<void> }>();
 
     const keyOf = (event: IpcMainInvokeEvent): string | null => [...windows].find(([, w]) => !w.isDestroyed() && event.sender === w.webContents)?.[0] ?? null;
     const windowOf = (event: IpcMainInvokeEvent): BrowserWindow | null => windows.get(keyOf(event) ?? '') ?? null;
@@ -220,6 +223,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
     // A site chip: that site's tab, shown — or a new one (genie#1196).
     ipcMain.handle('browser-window:show-site', (event, address: unknown) => brain(event)?.showSite(String(address ?? '')) ?? NOT_OURS);
     ipcMain.handle('browser-window:new-tab', (event) => brain(event)?.newTab() ?? NOT_OURS);
+    ipcMain.handle('browser-window:new-window', (event) => brain(event) && openAnother(keyOf(event)));
     ipcMain.handle('browser-window:activate', (event, id: unknown) => brain(event)?.activate(String(id)));
     ipcMain.handle('browser-window:close', (event, id: unknown) => brain(event)?.close(String(id)));
     ipcMain.handle('browser-window:back', (event) => brain(event)?.back());
@@ -282,13 +286,14 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         if (!s) {
             const ses = session.fromPartition(`genie-browser:${key}`);
             guardSession(ses, () => remotes.get(key)?.ca() ?? null);
-            s = { ses, port: 0, routed: Promise.resolve() };
+            s = { ses, port: 0, routed: Promise.resolve(), ending: Promise.resolve() };
             remoteSessions.set(key, s);
         }
         const live = s;
         return {
             ses: live.ses,
             routed: async () => {
+                await live.ending;
                 const remote = remotes.get(key);
                 if (remote && remote.port() === 0) await options.openDoor?.(key);
                 if (remote && remote.port() === 0) throw new Error(`no door to ${remote.machine}`);
@@ -299,6 +304,22 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
                 return live.routed;
             },
         };
+    };
+    /** Its logins, and whatever else its pages kept, are gone; the next page of it starts as a stranger there. */
+    const endSession = (key: string): void => {
+        const s = remoteSessions.get(key);
+        if (!s) return;
+        s.ending = Promise.all([s.ses.clearStorageData(), s.ses.clearCache(), s.ses.clearAuthCache(), s.ses.closeAllConnections()])
+            .then(() => {}, (error: unknown) => log(`what the pages of ${key} kept could not be cleared: ${String(error)}`));
+    };
+    /** New window, asked for in the window `key`: the button in its header, or the key. A panel's own window has neither. */
+    const openAnother = (key: string | null): void => { if (key !== null && !key.startsWith(SINGLE)) set.newWindow({ from: key }); };
+    const hearNewWindowKey = (contents: WebContents, key: string): void => {
+        contents.on('before-input-event', (event, input) => {
+            if (key.startsWith(SINGLE) || !isNewWindowKey(input, process.platform)) return;
+            event.preventDefault();
+            openAnother(key);
+        });
     };
     const hostOfUrl = (url: string): string => { try { return new URL(url).hostname.toLowerCase(); } catch { return ''; } };
     /** Which store a local tab on this address uses; null when the caller names no workspaces (one shared session). */
@@ -317,13 +338,14 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         return { ses, routed: () => sharedSession!.routed };
     };
 
-    /** `key`: the window's own (this machine's sites), or the workstation the tab was opened on. */
-    const createView = (window: BrowserWindow, key: string, tabId: string, events: TabViewEvents, url: string): TabViewPort => {
+    /** `key`: this machine's sites (`local`, or the panel's), or the workstation the tab was opened on. */
+    const createView = (window: BrowserWindow, windowKey: string, key: string, tabId: string, events: TabViewEvents, url: string): TabViewPort => {
         const { ses, routed: routing } = sessionFor(key, url);
         const view = new WebContentsView({ webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: false } });
         const wc = view.webContents;
         // Agents may drive it (browser rebuild step 7): fancy's navigation script, in an isolated world, on every load.
         const detachPage = attachPageNavigation(`window:${key}:${tabId}`, wc);
+        hearNewWindowKey(wc, windowKey);
         view.setVisible(false);
         window.contentView.addChildView(view);
         const history = () => wc.navigationHistory;
@@ -388,10 +410,17 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         if (move) win.setBounds(move);
     };
 
-    const makeWindow = (key: string, { activation, anchor }: { readonly activation: Activation; readonly anchor?: Rect }): BrowserShell => {
+    /** A new window's bounds: its own place, or that of the window it was asked for in, beside the ones that are open. */
+    const placeNew = (anchor: Rect | undefined, beside: string | undefined): Rect => {
+        const own = [...windows].filter(([key, w]) => !key.startsWith(SINGLE) && !w.isDestroyed());
+        const at = own.find(([key]) => key === beside)?.[1].getNormalBounds() ?? placeFresh(anchor);
+        return besideWindows(at, own.map(([, w]) => w.getNormalBounds()), screen.getDisplayMatching(at).workArea);
+    };
+
+    const makeWindow = (key: string, { activation, anchor, beside }: { readonly activation: Activation; readonly anchor?: Rect; readonly beside?: string }): BrowserShell => {
         const window = new BrowserWindow({
             ...browserWindowOptions(process.platform),
-            ...placeFresh(anchor),
+            ...placeNew(anchor, beside),
             ...genieWindowIcon(options.here),
             title: 'Genie browser',
             backgroundColor: '#0a0a0c',
@@ -406,6 +435,8 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         });
         window.webContents.on('will-navigate', (event) => event.preventDefault());
         onceShowable(window, process.platform, () => showWhenReady(window, { activation, reason: `Genie browser (${key})`, label: 'browser', ...(options.ledger ? { ledger: options.ledger } : {}) }));
+        window.on('focus', () => set.focused(key));
+        hearNewWindowKey(window.webContents, key);
         window.on('closed', () => {
             if (windows.get(key) === window) windows.delete(key);
             set.closed(key);
@@ -413,7 +444,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         });
         void loadWindowPage(window.webContents, 'browser', key.startsWith(SINGLE) ? { search: 'single=1' } : undefined).catch((error: unknown) => console.error(`[window-pages] ${String(error)}`));
         return {
-            createView: (id, events, url, machine) => createView(window, machine === THIS_COMPUTER ? key : machine, id, events, url),
+            createView: (id, events, url, machine) => createView(window, key, machine !== THIS_COMPUTER ? machine : key.startsWith(SINGLE) ? key : LOCAL, id, events, url),
             push: (snapshot) => { if (!window.isDestroyed()) window.webContents.send('browser-window:state', snapshot); },
             // Off the dev sites (Tynn #741): the person's own browser, http(s) only.
             openExternal: (url) => { if (/^https?:/i.test(url)) void shell.openExternal(url).catch(() => {}); },
@@ -425,13 +456,14 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
         };
     };
 
-    const set = new GenieBrowserSet({ enabledHosts: options.enabledHosts, ...(options.siteLabels ? { siteLabels: options.siteLabels } : {}), storeOf, makeWindow });
+    const set = new GenieBrowserSet({ enabledHosts: options.enabledHosts, ...(options.siteLabels ? { siteLabels: options.siteLabels } : {}), storeOf, makeWindow, endSession });
     return {
         setNotice: (next, restart = false) => set.setNotice(next, restart),
         machines(next) {
             for (const m of next) remotes.set(m.key, { key: m.key, machine: m.name, notice: m.notice, hosts: m.hosts, port: () => options.remotePort?.(m.key) ?? 0, ca: () => options.remoteCa?.(m.key) ?? null });
             set.machines(next);
         },
+        machineLeft: (key) => set.machineLeft(key),
         doorMoved(key) {
             if (remotes.has(key)) void remoteSession(key).routed().catch((error: unknown) => log(`the door to ${key} could not be followed: ${String(error)}`));
         },
@@ -444,9 +476,9 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
             if (!answer.ok) log(`a site's own window was refused: ${answer.error}`);
         },
         closeSingle: (panelKey) => set.closeSingle(panelKey),
-        open: (address, activation, remote, anchor) => {
+        open: (address, activation, remote, anchor, newWindow) => {
             if (remote) remotes.set(remote.key, remote);
-            return set.open(address ?? null, activation, remote ? { key: remote.key, name: remote.machine, hosts: remote.hosts, notice: remote.notice } : undefined, anchor);
+            return set.open(address ?? null, activation, remote ? { key: remote.key, name: remote.machine, hosts: remote.hosts, notice: remote.notice } : undefined, anchor, newWindow);
         },
     };
 }

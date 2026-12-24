@@ -1,12 +1,19 @@
 import { THIS_COMPUTER, type BrowserMachine } from '../core/browser-machines.js';
 import type { Rect } from '../core/browser-placement.js';
 import type { Activation } from '../core/window-activation.js';
-import { GenieBrowser, type BrowserAnswer, type BrowserSnapshot, type GenieBrowserPorts } from './genie-browser-window.js';
+import { GenieBrowser, type BrowserAnswer, type BrowserSnapshot, type GenieBrowserPorts, type ShownMachine } from './genie-browser-window.js';
 
 /**
- * THE GENIE BROWSER'S WINDOWS, as one set (Tynn #1078): which window an open goes to, and what every window is told. A
- * window's own tabs are its brain's (genie-browser-window.ts); its Electron half is a {@link BrowserShell}
- * (genie-browser-electron.ts). Tested with fakes (test/browser-windows-1078.test.ts).
+ * THE GENIE BROWSER'S WINDOWS, as one set (Tynn #1078): which window an open goes to, what every window is told, and how
+ * long a login to another machine lasts. A window's own tabs are its brain's (genie-browser-window.ts); its Electron half
+ * is a {@link BrowserShell} (genie-browser-electron.ts). Tested with fakes (test/browser-windows-1078.test.tsx).
+ *
+ * WHICH WINDOW. The one that has the site open on that machine; else, for a person's click, the last used one that shows
+ * that machine, or a new one on it: a person's window is never switched to another machine by itself. An agent's site
+ * opens behind, in the last used window that shows its machine or else the last used one, and never in a new window.
+ *
+ * A LOGIN TO ANOTHER MACHINE ends when no window shows that machine and no tab of it is open, or when the person leaves it
+ * ({@link machineLeft}). A connection that drops ends nothing: it may be back.
  */
 
 /** One window, as Electron holds it. */
@@ -18,13 +25,16 @@ export interface BrowserShell extends Pick<GenieBrowserPorts, 'createView' | 'op
 }
 
 export interface BrowserSetPorts extends Pick<GenieBrowserPorts, 'enabledHosts' | 'siteLabels' | 'storeOf'> {
-    makeWindow(key: string, how: { readonly activation: Activation; readonly anchor?: Rect }): BrowserShell;
+    /** `beside`: the browser window it was asked for in; `anchor`: the Genie window. */
+    makeWindow(key: string, how: { readonly activation: Activation; readonly anchor?: Rect; readonly beside?: string }): BrowserShell;
+    /** The logins to that machine, and everything else its pages kept, are gone. */
+    endSession(machine: string): void;
 }
 
 /** A panel's site alone in its own window: this machine's sites, keyed by the panel. */
 export const SINGLE = 'single:';
-/** The browser's one window. */
-const LOCAL = 'local';
+/** Each of the browser's own windows. */
+const WINDOW = 'browser:';
 
 interface Entry {
     readonly shell: BrowserShell;
@@ -35,6 +45,11 @@ export class GenieBrowserSet {
     readonly #ports: BrowserSetPorts;
     readonly #windows = new Map<string, Entry>();
     #tabs = 0;
+    #made = 0;
+    /** The browser's own windows, the last used at the end. */
+    #used: string[] = [];
+    /** The other machines a page was opened on here: each has a session. */
+    readonly #sessions = new Set<string>();
     #connected: readonly BrowserMachine[] = [];
     #notice: string | null = null;
     #noticeRestart = false;
@@ -57,12 +72,25 @@ export class GenieBrowserSet {
     /** The machines connected now. */
     machines(connected: readonly BrowserMachine[]): void {
         this.#connected = connected;
-        this.#windows.get(LOCAL)?.browser.setMachines(connected);
+        for (const { browser } of this.#own()) browser.setMachines(connected);
     }
 
     /** `machine` did not open `host`: its tabs say `words`. */
     siteRefused(machine: string, host: string, words: string): void {
-        this.#windows.get(LOCAL)?.browser.refused(host, words, machine);
+        for (const { browser } of this.#own()) browser.refused(host, words, machine);
+    }
+
+    /** The person disconnected from it or forgot it, or this device was removed there: its logins end now. */
+    machineLeft(machine: string): void {
+        if (!this.#sessions.has(machine)) return;
+        this.#ports.endSession(machine);
+        // A page that is up still holds what it had: loaded again, it is what that machine shows a stranger.
+        for (const { browser } of this.#own()) browser.loadAgain(machine);
+    }
+
+    /** That window has the keyboard. */
+    focused(key: string): void {
+        if (this.#used.includes(key)) this.#used = [...this.#used.filter((k) => k !== key), key];
     }
 
     /** A window is gone. */
@@ -70,20 +98,32 @@ export class GenieBrowserSet {
         const entry = this.#windows.get(key);
         if (!entry) return;
         this.#windows.delete(key);
+        this.#used = this.#used.filter((k) => k !== key);
         entry.browser.closeAll();
+        this.#endUnused();
     }
 
-    /** `address` (none: the browser itself) of `remote`, or of this computer. */
-    open(address: string | null, activation: Activation, remote?: BrowserMachine, anchor?: Rect): BrowserAnswer {
-        let entry = this.#windows.get(LOCAL);
-        if (entry) entry.shell.bringUp(activation, anchor);
-        else entry = this.#make(LOCAL, activation, anchor);
-        if (remote) entry.browser.seeMachine(remote);
-        // No address: the welcome page (Tynn #740), a fresh window's first view, never the first site served.
-        if (address === null) return remote ? entry.browser.choose(remote.key) : { ok: true };
+    /**
+     * `address` of `remote`, or of this computer. No address: the browser itself, the last used window as it is; with
+     * `remote`, the one that shows that machine. `newWindow`: a new one, whatever is open.
+     */
+    open(address: string | null, activation: Activation, remote?: BrowserMachine, anchor?: Rect, newWindow = false): BrowserAnswer {
+        const machine = remote?.key ?? THIS_COMPUTER;
+        if (remote) for (const { browser } of this.#own()) browser.seeMachine(remote);
+        const found = newWindow ? undefined : this.#windowFor(address, activation, machine, remote !== undefined);
+        if (found) found.shell.bringUp(activation, anchor);
+        const { browser } = found ?? this.#makeOn(machine, remote ? { ...remote, connected: true } : null, { activation, ...(anchor ? { anchor } : {}) });
+        // No address: the page that window is on, which in a fresh one is the welcome page (Tynn #740), never the first site served.
+        if (address === null) return { ok: true };
         // A site opened from Genie shows its tab when one is open (genie#1196): never a second tab on the same site.
         // Who asked decides the tab too (genie#1265): an agent's site waits in a tab behind the person's.
-        return entry.browser.showSite(address, activation, remote?.key ?? THIS_COMPUTER);
+        return browser.showSite(address, activation, machine);
+    }
+
+    /** A new window asked for in the window `from`: beside it, on the machine it shows. */
+    newWindow({ from }: { readonly from: string }): void {
+        const asked = this.#windows.get(from)?.browser.chosenMachine() ?? null;
+        this.#makeOn(asked?.key ?? THIS_COMPUTER, asked, { activation: 'user-gesture', beside: from });
     }
 
     /** A panel's site alone in its own window (the owner: "a single site ux"). */
@@ -91,7 +131,7 @@ export class GenieBrowserSet {
         const key = `${SINGLE}${panelKey}`;
         let entry = this.#windows.get(key);
         if (entry) entry.shell.bringUp('user-gesture');
-        else entry = this.#make(key, 'user-gesture');
+        else entry = this.#make(key, { activation: 'user-gesture' });
         return entry.browser.showSite(url, 'user-gesture');
     }
 
@@ -99,22 +139,56 @@ export class GenieBrowserSet {
         this.#windows.get(`${SINGLE}${panelKey}`)?.shell.close();
     }
 
-    #make(key: string, activation: Activation, anchor?: Rect): Entry {
-        const shell = this.#ports.makeWindow(key, { activation, ...(anchor ? { anchor } : {}) });
+    /** The browser's own windows, the last used first. */
+    #own(): Entry[] {
+        return this.#used.map((key) => this.#windows.get(key)!).reverse();
+    }
+
+    #windowFor(address: string | null, activation: Activation, machine: string, named: boolean): Entry | undefined {
+        const own = this.#own();
+        if (address === null && !named) return own[0];
+        return (address === null ? undefined : own.find((w) => w.browser.hasSite(address, machine)))
+            ?? own.find((w) => w.browser.shows(machine))
+            ?? (activation === 'background' ? own[0] : undefined);
+    }
+
+    #makeOn(machine: string, other: ShownMachine | null, how: Parameters<BrowserSetPorts['makeWindow']>[1]): Entry {
+        const entry = this.#make(`${WINDOW}${++this.#made}`, how);
+        if (other) entry.browser.seeMachine(other, other.connected);
+        if (machine !== THIS_COMPUTER) entry.browser.choose(machine);
+        return entry;
+    }
+
+    /** A machine no window shows any more, with no tab of it open, has its session ended. */
+    #endUnused(): void {
+        for (const machine of [...this.#sessions]) {
+            if (this.#own().some(({ browser }) => browser.uses(machine))) continue;
+            this.#sessions.delete(machine);
+            this.#ports.endSession(machine);
+        }
+    }
+
+    #make(key: string, how: Parameters<BrowserSetPorts['makeWindow']>[1]): Entry {
+        const shell = this.#ports.makeWindow(key, how);
         const browser = new GenieBrowser({
             enabledHosts: this.#ports.enabledHosts,
             ...(this.#ports.siteLabels ? { siteLabels: this.#ports.siteLabels } : {}),
             ...(this.#ports.storeOf ? { storeOf: this.#ports.storeOf } : {}),
             // One count for every window: an agent's page id names one tab.
             newTabId: () => `tab-${++this.#tabs}`,
-            createView: shell.createView,
+            createView: (id, events, url, machine) => {
+                if (machine !== THIS_COMPUTER) this.#sessions.add(machine);
+                return shell.createView(id, events, url, machine);
+            },
             ...(shell.openExternal ? { openExternal: shell.openExternal } : {}),
-            push: (snapshot) => shell.push(snapshot),
+            push: (snapshot) => { shell.push(snapshot); this.#endUnused(); },
         });
         const entry = { shell, browser };
         this.#windows.set(key, entry);
         browser.setNotice(this.#notice, this.#noticeRestart);
-        if (!key.startsWith(SINGLE)) browser.setMachines(this.#connected);
+        if (key.startsWith(SINGLE)) return entry;
+        this.#used.push(key);
+        browser.setMachines(this.#connected);
         return entry;
     }
 }

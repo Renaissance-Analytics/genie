@@ -77,7 +77,7 @@ describe('the paths an agent or a job can reach are BACKGROUND', () => {
         expect(browser).toMatch(/onceShowable\(window, process\.platform, \(\) => showWhenReady\(window, \{ activation, /);
         expect(browser).toMatch(/bringUp\(window, \{ activation: how, /);
         // The caller says which: `open(address, activation, remote)` has no default to fall back on.
-        expect(browser).toMatch(/open\(address: string \| undefined, activation: Activation, remote\?: RemoteBrowsing, anchor\?: Rect\)/);
+        expect(browser).toMatch(/open\(address: string \| undefined, activation: Activation, remote\?: RemoteBrowsing, anchor\?: Rect, newWindow\?: boolean\)/);
     });
 });
 

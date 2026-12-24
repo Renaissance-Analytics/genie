@@ -296,6 +296,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
                 hosts: () => ownerRead(b => b.deviceLink.hosts()),
                 forget: (url) => ownerRead(b => b.deviceLink.forget(url)),
                 adopt: (url, token) => ownerRead(b => b.deviceLink.adopt(url, token)),
+                leave: (url) => { void ownerRead(async b => { b.deviceLink.leave?.(url); }).catch(() => {}); },
             },
             tynnNetwork: {
                 // A channel to another machine (Tynn #941, 2f-2), on this session; its frames, closes and steps are heard here.

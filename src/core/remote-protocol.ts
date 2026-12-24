@@ -243,6 +243,8 @@ export const REMOTE_METHODS = [
     'deviceLink.openRelay',
     'deviceLink.send',
     'deviceLink.close',
+    // The person disconnected from the machine at that address: its sites' logins here end (Tynn #1078).
+    'deviceLink.leave',
     'deviceLink.openBrowser',
     // The sites of the machine that channel reaches, for the browser's workstation picker (Tynn #1078).
     'deviceLink.browserSites',
@@ -517,6 +519,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'deviceLink.openRelay': 'local',
     'deviceLink.send': 'local',
     'deviceLink.close': 'local',
+    'deviceLink.leave': 'local',
     'deviceLink.openBrowser': 'local',
     'deviceLink.browserSites': 'local',
     'deviceLink.agentMail': 'local',

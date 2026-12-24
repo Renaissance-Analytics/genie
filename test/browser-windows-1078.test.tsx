@@ -526,7 +526,7 @@ describe('the wiring (source)', () => {
 
     it('the last used window is the one that last had the keyboard; the key is heard in the header and in every page', () => {
         expect(win).toMatch(/window\.on\('focus', \(\) => set\.focused\(key\)\)/);
-        expect(win.match(/hearNewWindowKey\((?:window\.webContents|wc), key\)/g)).toEqual(['hearNewWindowKey(wc, key)', 'hearNewWindowKey(window.webContents, key)']);
+        expect(win.match(/hearNewWindowKey\((?:window\.webContents, key|wc, windowKey)\)/g)).toEqual(['hearNewWindowKey(wc, windowKey)', 'hearNewWindowKey(window.webContents, key)']);
         expect(win).toMatch(/'browser-window:new-window', \(event\) => brain\(event\) && openAnother\(keyOf\(event\)\)/);
     });
 
