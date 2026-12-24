@@ -12,7 +12,7 @@ import type { DriverEvents } from '../src/core/session.js';
 import { codexConfigFiles, codexFileProblem, codexGiven } from '../src/main/codex-server-names.js';
 import { configSyncTargets, type SyncFs } from '../src/main/config-sync-targets.js';
 import { mcpPolicyOptions, SessionHost, type DriverFor } from '../src/main/session-host.js';
-import { takeOverLaunch } from '../src/main/take-over-launch.js';
+import { codexKeepsTo, takeOverLaunch } from '../src/main/take-over-launch.js';
 
 /**
  * CODEX GETS GENIE'S SERVERS UNDER A NAME NONE OF ITS FILES HAS (Tynn #1230). Codex merges a server it is handed into its own file's
@@ -197,19 +197,33 @@ describe('a Codex Take Over', () => {
     it('has the agent’s own Tynn: the address and the variable’s name on its command line, the key only in that variable', async () => {
         const t = await open();
         expect(t.command).toBe('codex');
-        expect(t.set).toEqual(['mcp_servers.tynn.url=https://tynn.example/mcp/tynn', 'mcp_servers.tynn.bearer_token_env_var=GENIE_TYNN_KEY']);
+        expect(t.set).toEqual(['mcp_servers.tynn.url=https://tynn.example/mcp/tynn', 'mcp_servers.tynn.bearer_token_env_var=GENIE_TYNN_KEY', ...codexKeepsTo('GENIE_TYNN_KEY')]);
         expect(t.got.command).not.toContain(KEY); expect(t.got.env).toEqual({ GENIE_TYNN_KEY: KEY });
     });
 
     it('beside a tynn entry in its files: that one off, Genie’s own under the name its session has', async () => {
         put(workspaceFile(), '[mcp_servers.tynn]\nurl = "https://custom.example/mcp"\n');
-        expect((await open()).set).toEqual(['mcp_servers.tynn.enabled=false', 'mcp_servers.tynn-own.url=https://tynn.example/mcp/tynn', 'mcp_servers.tynn-own.bearer_token_env_var=GENIE_TYNN_KEY']);
+        expect((await open()).set).toEqual(['mcp_servers.tynn.enabled=false', 'mcp_servers.tynn.url=http://127.0.0.1:1', 'mcp_servers.tynn-own.url=https://tynn.example/mcp/tynn', 'mcp_servers.tynn-own.bearer_token_env_var=GENIE_TYNN_KEY', ...codexKeepsTo('GENIE_TYNN_KEY')]);
+    });
+
+    // Codex 0.180.0 ends at once on a `-c` entry of only "off", whatever its files hold (measured, test/live/take-over-codex-1230.live.ts).
+    for (const [kind, text] of ENTRIES('tynn')) it(`an entry that is off is still a whole one to Codex, with nothing of the file’s in it: ${kind}`, async () => {
+        put(workspaceFile(), text);
+        const said = (await open()).set.filter((value) => value.startsWith('mcp_servers.tynn.'));
+        expect(said).toEqual(['mcp_servers.tynn.enabled=false', /command =/.test(text) ? 'mcp_servers.tynn.command=off' : 'mcp_servers.tynn.url=http://127.0.0.1:1']);
+    });
+
+    it('the agent’s key stays with Genie: the variable is Codex’s alone, and the person’s own settings for it are not replaced', async () => {
+        expect(codexKeepsTo('GENIE_TYNN_KEY')).toEqual(['features.shell_snapshot=false', 'shell_environment_policy.set.GENIE_TYNN_KEY=']);
+        expect(codexKeepsTo()).toEqual([]);
+        // A whole list or table would take the place of the one in the person's file.
+        expect((await open()).set.filter((value) => /^shell_environment_policy(?!\.set\.GENIE_[A-Z_]+=$)/.test(value))).toEqual([]);
     });
 
     it('with no key: the file’s entry is off all the same, no variable is set, and its window says why', async () => {
         put(workspaceFile(), '[mcp_servers.tynn]\nurl = "https://custom.example/mcp"\n');
         const t = await open('offline');
-        expect(t.set).toEqual(['mcp_servers.tynn.enabled=false']); expect(t.got.env).toBeUndefined(); expect(t.got.noTynn).toBe('offline');
+        expect(t.set).toEqual(['mcp_servers.tynn.enabled=false', 'mcp_servers.tynn.url=http://127.0.0.1:1']); expect(t.got.env).toBeUndefined(); expect(t.got.noTynn).toBe('offline');
     });
 
     it('with no key and no such entry nothing is said to Codex: an entry of only “off” would stop it', async () => {

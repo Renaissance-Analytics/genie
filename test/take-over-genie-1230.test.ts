@@ -8,7 +8,7 @@ import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { codexConfigFiles } from '../src/main/codex-server-names.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { TakeOverHost } from '../src/main/take-over-host.js';
-import { takeOverLaunch } from '../src/main/take-over-launch.js';
+import { codexKeepsTo, takeOverLaunch } from '../src/main/take-over-launch.js';
 import { TerminalHost, type PtyPort, type PtySpawnOptions } from '../src/main/terminal-host.js';
 import { writeWorkspaceConfig } from '../src/main/workspace-config-sync.js';
 
@@ -81,8 +81,8 @@ describe('beside a genie entry of the person’s own', () => {
         await entry('codex', text);
         expect(await handedTo('codex')).toEqual([{ ...GENIE, name: 'genie-own' }]);
         expect((await opened('codex')).set).toEqual([
-            'mcp_servers.genie.enabled=false', `mcp_servers.genie-own.url=${URL}`, 'mcp_servers.genie-own.bearer_token_env_var=GENIE_MCP_TOKEN',
-            'mcp_servers.tynn.url=https://tynn.example/mcp/tynn', 'mcp_servers.tynn.bearer_token_env_var=GENIE_TYNN_KEY',
+            'mcp_servers.genie.enabled=false', /command =/.test(text) ? 'mcp_servers.genie.command=off' : 'mcp_servers.genie.url=http://127.0.0.1:1', `mcp_servers.genie-own.url=${URL}`, 'mcp_servers.genie-own.bearer_token_env_var=GENIE_MCP_TOKEN',
+            'mcp_servers.tynn.url=https://tynn.example/mcp/tynn', 'mcp_servers.tynn.bearer_token_env_var=GENIE_TYNN_KEY', ...codexKeepsTo('GENIE_MCP_TOKEN', 'GENIE_TYNN_KEY'),
         ]);
     });
 });
@@ -95,7 +95,7 @@ describe('a Take Over is always handed Genie’s server', () => {
     });
 
     it('Codex: with no such entry and no key, under its own name', async () => {
-        expect((await opened('codex', false)).set).toEqual([`mcp_servers.genie.url=${URL}`, 'mcp_servers.genie.bearer_token_env_var=GENIE_MCP_TOKEN']);
+        expect((await opened('codex', false)).set).toEqual([`mcp_servers.genie.url=${URL}`, 'mcp_servers.genie.bearer_token_env_var=GENIE_MCP_TOKEN', ...codexKeepsTo('GENIE_MCP_TOKEN')]);
     });
 
     it('CONTROL: Genie’s server is not listening: none is named', async () => {
