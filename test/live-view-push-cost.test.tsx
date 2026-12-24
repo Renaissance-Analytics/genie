@@ -33,8 +33,10 @@ describe('a Stream row’s time', () => {
         const html = renderToStaticMarkup(<Stream rows={Array.from({ length: 300 }, (_, i) => tool(i))} lanes={null} at={null} selectedId={null} onSelect={() => {}} />);
         expect(perRow).not.toHaveBeenCalled();
         perRow.mockRestore();
-        // The same words as before: the viewer's own locale, 24-hour, with seconds.
-        expect(html).toContain(`>${new Date(at0).toLocaleTimeString(undefined, { hour12: false })}<`);
+        // The same words as before: the viewer's own locale, 24-hour, with seconds (in a part of their own, #1297).
+        const first = html.slice(html.indexOf('data-time=""')).replace(/^[^>]*>/, '').replace(/<[^>]*>/g, '');
+        const time = new Date(at0).toLocaleTimeString(undefined, { hour12: false });
+        expect(first.slice(0, time.length)).toBe(time);
     });
 });
 
