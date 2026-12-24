@@ -228,6 +228,7 @@ import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
+import { ComplianceRuns } from './compliance-runs.js';
 import { codexServersOf, reviewDriverFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
@@ -1602,7 +1603,10 @@ async function main(): Promise<void> {
     // An agent whose write waited gets one mail by how it ended (Tynn #512), the way the person's answer to its question does.
     const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: async (agentId, text) => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); }, log: say });
     const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
-    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins() });
+    const complianceRuns = new ComplianceRuns({ file: join(home, 'compliance-runs.json'), log: say });
+    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins(), runs: complianceRuns,
+        // A review a person starts goes to the workspace's agent: its default, else its first.
+        agentFor: (workspaceId) => { const id = hostRegistry.defaultAgentOf(workspaceId); const agent = id === null ? undefined : hostRegistry.find(id); return agent ? { id: agent.id, name: agent.name } : null; } });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
         hostName: hostname(),
@@ -1635,6 +1639,8 @@ async function main(): Promise<void> {
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
+            // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
+            complianceRuns,
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
             takeOverEnded: (terminalId) => { takeOverService.ended(terminalId); logins?.cancel(terminalId); hostScratchTerminals.windowClosed(terminalId); },
             // Every remote method and event, window or not (host-alone-api.ts; Tynn #898: none is sent to a window).
@@ -3416,7 +3422,7 @@ async function main(): Promise<void> {
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
                 // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
-                builtins: { report: (workspaceId, given, agentId) => compliance.writeReport(workspaceId, given, agentId), mail: complianceMail, review: reviews, trust: hostUnarmedTrust },
+                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), mail: complianceMail, runs: complianceRuns, review: reviews, trust: hostUnarmedTrust },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];

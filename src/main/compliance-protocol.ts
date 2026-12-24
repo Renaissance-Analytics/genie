@@ -2,13 +2,14 @@ import { COMPLIANCE_METHODS, RESTRICTED_CALL_CONTEXT, type CallContext, type Com
 import type { ComplianceHost } from './compliance-host.js';
 
 /**
- * COMPLIANCE ON THE ONE PROTOCOL (Tynn #510), for every client. All three are workspace-scoped, so a share-link guest
+ * COMPLIANCE ON THE ONE PROTOCOL (Tynn #510), for every client. All of it is workspace-scoped, so a share-link guest
  * reaches the workspace it was given and no other. Reading is a `read`: that guest can read the same files anyway.
- * Answering is a `write`, as the workspace's Settings are: a read-only or view-only person does not, and from another
- * machine it takes the baton.
+ * Answering, and starting or stopping a review (Tynn #520), is a `write`, as the workspace's Settings are: a read-only or
+ * view-only person does not, and from another machine it takes the baton.
  */
-export type CompliancePort = Pick<ComplianceHost, 'scope' | 'record' | 'answer'>;
+export type CompliancePort = Pick<ComplianceHost, 'scope' | 'record' | 'answer' | 'reviews' | 'report' | 'guides' | 'runAsPerson' | 'stop'>;
 
+const ONLY_READS = { ok: false, reason: 'This link only reads.' } as const;
 const NOT_READY = { ok: false, reason: 'Compliance is not ready on this host yet.' } as const;
 
 export function isComplianceMethod(method: string): method is ComplianceMethod {
@@ -21,6 +22,7 @@ export async function answerCompliance(port: CompliancePort | undefined, method:
     const [workspaceId, what] = args;
     if (typeof workspaceId !== 'string' || workspaceId === '') return { ok: false, reason: 'Name a workspace.' };
     if (context.workspaceId !== null && context.workspaceId !== workspaceId) return { ok: false, reason: 'That is not the workspace this link shares.' };
+    const id = typeof what === 'string' ? what : '';
     // Whoever is at a client is a person, and one the owner let in is a guest: the host's word (CallContext), never the client's.
     // An agent comes through its tool.
     const you = context.isOwner ? 'person' : 'guest';
@@ -30,9 +32,19 @@ export async function answerCompliance(port: CompliancePort | undefined, method:
             return found.ok ? { ...found, you } : found;
         }
         case 'compliance.record':
-            return port.record(workspaceId, typeof what === 'string' ? what : '');
+            return port.record(workspaceId, id);
+        case 'compliance.reviews':
+            return port.reviews(workspaceId);
+        case 'compliance.report':
+            return port.report(workspaceId, id);
+        case 'compliance.guides':
+            return port.guides(workspaceId);
+        case 'compliance.run':
+            return context.readonly ? ONLY_READS : port.runAsPerson(workspaceId, id, you);
+        case 'compliance.stop':
+            return context.readonly ? ONLY_READS : port.stop(workspaceId, id);
         case 'compliance.answer':
-            return context.readonly ? { ok: false, reason: 'This link only reads.' } : port.answer(workspaceId, what, you);
+            return context.readonly ? ONLY_READS : port.answer(workspaceId, what, you);
     }
 }
 

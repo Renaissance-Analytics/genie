@@ -19,6 +19,7 @@ import { ComplianceBody } from '../src/renderer/components/CompliancePage.js';
 import { answerWaiting } from '../src/renderer/deck-answer.js';
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { Shell } from '../src/renderer/Shell.js';
+import { complianceBridge } from './support/compliance-bridge.js';
 
 /*
  * TYNN #519: THE WARNING ON THE PAGE. An answer git would commit to a repo that is public, or not known to be private,
@@ -47,7 +48,8 @@ beforeEach(async () => {
     held = new ComplianceHeld({ file: join(dir, 'choices.json'), workspaceName: () => 'Shop' });
     door = new ComplianceFiles({ held, isPrivate: async () => isPrivate });
     const host = new ComplianceHost({ folderOf: (id) => (id === 'shop' ? folder : null), files: door, today: () => '2026-12-23' });
-    bridge = { scope: kept((id) => host.scope(id)), record: kept((id, what) => host.record(id, what)), answer: kept((id, given) => host.answer(id, given, 'person')) };
+    const whole = complianceBridge(host);
+    bridge = { ...whole, scope: kept(whole.scope), record: kept(whole.record), answer: kept(whole.answer) };
     box = document.createElement('div'); document.body.append(box); root = null;
 });
 afterEach(async () => { await act(async () => { root?.unmount(); }); root = null; box.remove(); for (const one of asked.splice(0)) await one; await rm(dir, { recursive: true, force: true }); });
@@ -318,6 +320,17 @@ describe('what the person chooses, Genie does', () => {
     });
 });
 
+/** The window with what waits at the host now, on the page of `route`. */
+const theWindow = () => {
+    const snapshot: GenieSnapshot = { ...EMPTY_SNAPSHOT, agents: [], deckItems: held.items(), workstation: { name: 'alphar', healthy: true }, workspaces: [{ id: 'shop', name: 'Shop', path: '/w/shop', agentsKnown: true }, { id: 'other', name: 'Other', path: '/w/other', agentsKnown: true }] };
+    return (route: string) => (
+        <Shell route={route} snapshot={snapshot} servable={SERVABLE} agentDetail={null} agentResolved={false} selectedRowId={null} chatThread={null} pinned={null} features={EMPTY_FEATURES} compliance={bridge} onAnswerCompliance={press}
+            onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null}
+            onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} onFeature={() => {}} />
+    );
+};
+const toast = () => at('[data-notice-toast^="genie:compliance:"]');
+
 describe('who may choose', () => {
     it('a guest, and who only reads, see what waits and get no button', async () => {
         await page();
@@ -334,13 +347,7 @@ describe('who may choose', () => {
 
     it('the window gives it the host\'s item, and shows that item in one place: on the page, or in a toast elsewhere', async () => {
         await bridge.answer('shop', { 'Q-CARD-DATA': 'no' });
-        const snapshot: GenieSnapshot = { ...EMPTY_SNAPSHOT, agents: [], deckItems: held.items(), workstation: { name: 'alphar', healthy: true }, workspaces: [{ id: 'shop', name: 'Shop', path: '/w/shop', agentsKnown: true }, { id: 'other', name: 'Other', path: '/w/other', agentsKnown: true }] };
-        const shell = (route: string) => (
-            <Shell route={route} snapshot={snapshot} servable={SERVABLE} agentDetail={null} agentResolved={false} selectedRowId={null} chatThread={null} pinned={null} features={EMPTY_FEATURES} compliance={bridge} onAnswerCompliance={press}
-                onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null}
-                onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} onFeature={() => {}} />
-        );
-        const toast = () => at('[data-notice-toast^="genie:compliance:"]');
+        const shell = theWindow();
         await draw(shell('genie://compliance?workspace=shop'));
         await until('the warning', () => warning() !== null);
         expect(options()).toHaveLength(3);
@@ -350,6 +357,17 @@ describe('who may choose', () => {
         expect(warning()).toBeNull();
         await draw(shell('genie://dashboard'));
         expect(toast()).not.toBeNull();
+    });
+
+    it('on every tab of the page: what waits stays there, with its buttons, and no toast says it a second time', async () => {
+        await bridge.answer('shop', { 'Q-CARD-DATA': 'no' });
+        await draw(theWindow()('genie://compliance?workspace=shop'));
+        await until('the warning', () => warning() !== null);
+        for (const name of ['runs', 'findings', 'guides', 'workspace']) {
+            await click(`[data-compliance-tab="${name}"]`);
+            expect(at(`[data-compliance-tab="${name}"]`)!.getAttribute('aria-selected'), name).toBe('true');
+            expect([box.querySelectorAll('[data-compliance-waiting]').length, options().length, toast()], name).toEqual([1, 3, null]);
+        }
     });
 
     it('the window and the phone give the answer to whoever has full control of the host only', () => {

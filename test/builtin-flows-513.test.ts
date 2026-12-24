@@ -15,6 +15,7 @@ import { ComplianceFiles, type ComplianceFilePorts } from '../src/main/complianc
 import { ComplianceHeld } from '../src/main/compliance-held.js';
 import { ComplianceHost } from '../src/main/compliance-host.js';
 import { HeldMail } from '../src/main/compliance-mail.js';
+import { ComplianceRuns } from '../src/main/compliance-runs.js';
 import { FlowStore, type Actor } from '../src/main/flow-store.js';
 import { startFlowsEngine, type FlowsEngine } from '../src/main/flows-engine.js';
 import { ensureFlowToolKinds } from '../src/main/flow-tools.js';
@@ -123,7 +124,7 @@ async function run(over: { files?: Partial<ComplianceFilePorts>; trust?: 'truste
         supervisor: { start: (spec: unknown) => { commands.push(spec); }, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never,
         trust: verdicts.armed,
-        builtins: { report: (ws, given, agentId) => host.writeReport(ws, given, agentId), mail, review, trust: verdicts.unarmed },
+        builtins: { report: (ws, given, agentId) => host.writeReport(ws, given, agentId), mail, runs: new ComplianceRuns(), review, trust: verdicts.unarmed },
     });
     engines.push(engine);
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
@@ -456,7 +457,7 @@ describe('what one may be', () => {
     it('none ships yet, and every one that does will be held to this; the tool says there are none', async () => {
         const real = await vi.importActual<typeof import('../src/core/builtin-flows.js')>('../src/core/builtin-flows.js');
         expect(real.BUILTIN_FLOWS.map((f) => [f.id, builtinFlowProblem(f)])).toEqual([]);
-        const host = new ComplianceHost({ folderOf: () => join(dir, 'shop'), today: () => TODAY, flows: () => ({ list: () => [], start: async () => ({ ok: false, reason: 'no' }) }) });
+        const host = new ComplianceHost({ folderOf: () => join(dir, 'shop'), today: () => TODAY, flows: () => ({ list: () => [], start: async () => ({ ok: false, reason: 'no' }), stop: () => ({ ok: false, reason: 'no' }) }) });
         const opening = new ComplianceHost({ folderOf: () => join(dir, 'shop'), today: () => TODAY });
         const say = async (compliance: ComplianceHost) => JSON.parse((await complianceTools({ resolveCaller: () => ({ agentId: 'x' as AgentId, agentName: 'x', workspaceId: 'shop', workspacePath: dir }), compliance })[0]!.handler({ action: 'flows' } as never, { server: 'genie', tool: 'compliance', headers: { 'genie-session': 'x' } })).text) as Answer;
         expect(await say(host)).toMatchObject({ ok: true, flows: [], says: expect.stringMatching(/no review Flow yet/) });

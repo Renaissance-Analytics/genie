@@ -40,10 +40,10 @@ export interface Compliance {
     readonly record: (id: string) => Promise<RecordReply>;
 }
 
-const NOT_THERE = 'Compliance is not here yet. Update Genie on that machine.';
+export const NOT_THERE = 'Compliance is not here yet. Update Genie on that machine.';
 /** An older Genie's own words for a method it does not have (remote-protocol.ts), which name no way forward. */
-const saidOf = (reason: string): string => (/is not a bridge method/.test(reason) ? NOT_THERE : reason);
-const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+export const saidOf = (reason: string): string => (/is not a bridge method/.test(reason) ? NOT_THERE : reason);
+export const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId: string): Compliance {
     const [reading, setReading] = useState<ComplianceReading>(bridge ? { state: 'reading' } : { state: 'failed', reason: NOT_THERE });

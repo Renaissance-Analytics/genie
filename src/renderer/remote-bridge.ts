@@ -1,4 +1,4 @@
-import type { AnswerReply, RecordReply, ScopeReply } from '../core/compliance-view.js';
+import type { AnswerReply, GuidesReply, RecordReply, ReportReply, ReviewsReply, RunReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
 import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
 import { hasFullControl } from '../core/full-control.js';
@@ -10,7 +10,7 @@ import type { RepoListing } from '../core/github.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
-import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
+import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
@@ -665,6 +665,12 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             scope: (id) => answer<ScopeReply>('compliance.scope', id),
             record: (id, what) => answer<RecordReply>('compliance.record', id, what),
             answer: (id, given) => answer<AnswerReply>('compliance.answer', id, given),
+            reviews: (id) => answer<ReviewsReply>('compliance.reviews', id),
+            report: (id, report) => answer<ReportReply>('compliance.report', id, report),
+            guides: (id) => answer<GuidesReply>('compliance.guides', id),
+            run: (id, flow) => answer<RunReply>('compliance.run', id, flow),
+            stop: (id, flow) => answer<RunReply>('compliance.stop', id, flow),
+            onRuns: (listener) => on(local ? LOCAL_EVENTS.compliance : COMPLIANCE_EVENT, (p) => { listener((p as ComplianceEvent).workspaceId); }),
         },
         ...(local ? {
             accountRetry: (agentId: string) => answer<{ ok: true } | { ok: false; reason: string }>('accountRetry', agentId),

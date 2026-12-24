@@ -29,7 +29,7 @@ export type AnsweredBy = 'person' | 'guest' | 'agent';
 
 /** Whose answer replaces whose: a higher or the same one's. Nobody but the person changes what the person answered. */
 const RANK: Readonly<Record<AnsweredBy, number>> = { agent: 0, guest: 1, person: 2 };
-const isAnsweredBy = (v: unknown): v is AnsweredBy => typeof v === 'string' && Object.hasOwn(RANK, v);
+export const isAnsweredBy = (v: unknown): v is AnsweredBy => typeof v === 'string' && Object.hasOwn(RANK, v);
 
 export interface ProfileAnswer {
     readonly answer: YesNo;

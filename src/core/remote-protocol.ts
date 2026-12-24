@@ -61,10 +61,11 @@ export const COUNCILS_METHODS = ['councils.overview', 'councils.proposal', 'coun
 export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
 
 /**
- * COMPLIANCE (Tynn #510): what concerns one workspace, one record of it, and answering its questions. The host reads and
+ * COMPLIANCE (Tynn #510): what concerns one workspace, one record of it, and answering its questions; its reviews, a report
+ * and the guides, and running and stopping a review (Tynn #520). The host reads and
  * writes the workspace's own profile (main/compliance-protocol.ts).
  */
-export const COMPLIANCE_METHODS = ['compliance.scope', 'compliance.record', 'compliance.answer'] as const;
+export const COMPLIANCE_METHODS = ['compliance.scope', 'compliance.record', 'compliance.answer', 'compliance.reviews', 'compliance.report', 'compliance.guides', 'compliance.run', 'compliance.stop'] as const;
 export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
 
 export const REMOTE_METHODS = [
@@ -329,13 +330,19 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     // That genie-host's activity log changed (Tynn #1139): every window of this machine reads it again.
     activityLog: 'local-activity-log',
     // That something of the councils changed (Tynn #867): every window of this machine reads them again.
-    councils: 'local-councils' } as const;
+    councils: 'local-councils',
+    // That a review of a workspace started, went on or ended (Tynn #520): the window that shows it reads it again.
+    compliance: 'local-compliance' } as const;
 
 /** That genie-host's activity log changed (Tynn #1139), to another machine's window: it reads it again. A signal, no rows. */
 export const ACTIVITY_LOG_EVENT = 'activity-log';
 
 /** That something of the councils changed (Tynn #867), to another machine's window or a phone: it reads them again. A signal, no rows. */
 export const COUNCILS_EVENT = 'councils';
+
+/** That a review of `workspaceId` started, went on or ended (Tynn #520), to another machine's window or a phone. A signal: what is so now is read. */
+export const COMPLIANCE_EVENT = 'compliance';
+export interface ComplianceEvent { readonly workspaceId: string }
 
 /** What another window on an agent is typing (Tynn #730), to a remote connection; this machine's windows hear LOCAL_EVENTS.typing. */
 export const TYPING_EVENT = 'agent-typing';
@@ -556,6 +563,12 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'compliance.scope': 'read',
     'compliance.record': 'read',
     'compliance.answer': 'write',
+    // Its reviews (Tynn #520): what ran and what it found is a read, starting and stopping one a write.
+    'compliance.reviews': 'read',
+    'compliance.report': 'read',
+    'compliance.guides': 'read',
+    'compliance.run': 'write',
+    'compliance.stop': 'write',
 };
 
 /**

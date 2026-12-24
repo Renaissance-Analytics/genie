@@ -17,6 +17,7 @@ import { ComplianceHost } from '../src/main/compliance-host.js';
 import { complianceOwnAnswers } from '../src/main/compliance-protocol.js';
 import { COMPLIANCE_TOOL, complianceTools } from '../src/main/mcp-tools-compliance.js';
 import { ComplianceBody } from '../src/renderer/components/CompliancePage.js';
+import { complianceBridge } from './support/compliance-bridge.js';
 
 /* TYNN #1198: AN ANSWER SAYS WHETHER THE OWNER, A GUEST OR AN AGENT GAVE IT, and that is what was written down, never proof. */
 
@@ -32,10 +33,7 @@ const host = (ports: Partial<ComplianceFilePorts> = {}) => new ComplianceHost({ 
 const caller = (isOwner: boolean, over: Partial<CallContext> = {}): CallContext => ({ connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId: isOwner ? null : 'shop', readonly: false, label: 'pat at example.com', ...over });
 const OWNER = caller(true), GUEST = caller(false);
 /** The page's bridge, through the protocol's own answers: who it is comes from the context and nowhere else. */
-const bridgeAs = (context: CallContext, h = host()): ComplianceBridge => {
-    const own = complianceOwnAnswers(h) as Record<string, (args: unknown[], context?: CallContext) => Promise<never>>;
-    return { scope: (id) => own['compliance.scope']!([id], context), record: (id, what) => own['compliance.record']!([id, what], context), answer: (id, given) => own['compliance.answer']!([id, given], context) };
-};
+const bridgeAs = (context: CallContext, h = host()): ComplianceBridge => complianceBridge(h, undefined, context);
 
 beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -134,9 +132,9 @@ const click = async (el: HTMLElement | null, detail = 1) => {
     if (!el) throw new Error(`nothing to click. The page says: ${box.textContent?.slice(0, 600)}`);
     await act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail })); });
 };
-const page = async (context: CallContext, readOnly: string | null = null) => {
+const page = async (context: CallContext, readOnly: string | null = null, bridge = bridgeAs(context)) => {
     await act(async () => { root?.unmount(); }); root = createRoot(box);
-    await act(async () => { root!.render(<ComplianceBody bridge={bridgeAs(context)} workspaceId="shop" readOnly={readOnly} />); });
+    await act(async () => { root!.render(<ComplianceBody bridge={bridge} workspaceId="shop" readOnly={readOnly} />); });
     await until('the page is read', () => at('[data-compliance-ready]') !== null);
 };
 const row = (id: string) => at(`[data-obligation="${id}"]`)!;
@@ -160,12 +158,15 @@ describe('on the page, the owner', () => {
 
     it('changes it in one click; the second click of a double click does nothing', async () => {
         await put({ [Q]: ['no', 'guest'] });
-        await page(OWNER);
+        // What the page asks the host to save, at the click itself: the file only shows it later.
+        const real = bridgeAs(OWNER), asked: unknown[] = [];
+        await page(OWNER, null, { ...real, answer: (workspaceId, answers) => { asked.push(answers); return real.answer(workspaceId, answers); } });
         const change = () => at('[data-action="change-answer"]', row('OBL-PCI-DSS'));
         expect(change()!.textContent).toBe('Change to Yes');
         await click(change(), 2);
-        expect((await saved())[Q]!.by).toBe('guest');
+        expect(asked).toEqual([]);
         await click(change());
+        expect(asked).toEqual([{ [Q]: 'yes' }]);
         await until('it applies', () => row('OBL-PCI-DSS').getAttribute('data-standing') === 'applies');
         expect((await saved())[Q]).toEqual({ answer: 'yes', by: 'person', on: TODAY });
     });

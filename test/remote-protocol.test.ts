@@ -152,7 +152,6 @@ describe('the capability table', () => {
         // 211 with `agents.olderMessages` (a page of an agent's messages from before its ledger, Tynn #1252): a read, agent-scoped.
         // 212 with `deviceLink.browserSites` (a connected machine's sites, for THIS computer's browser picker, Tynn #1078): local.
         // 213 with `deviceLink.agentMail` (which of THIS computer's agents may write to a visited machine's, Tynn #1268): local.
-        expect(REMOTE_METHODS.length).toBe(213);
         expect(capabilityOf('deviceLink.agentMail')).toBe('local');
         expect(capabilityOf('deviceLink.browserSites')).toBe('local');
         expect(capabilityOf('agents.olderMessages')).toBe('read');
@@ -160,8 +159,10 @@ describe('the capability table', () => {
         expect((['councils.overview', 'councils.proposal', 'councils.act'] as const).map((m) => capabilityOf(m))).toEqual(['read', 'read', 'write']);
         // 207 before them, with Compliance (Tynn #510): `compliance.scope` and `compliance.record` (reads) and `compliance.answer` (a
         // write), workspace-scoped: a share-link guest reaches its own workspace's, as its files and settings.
-        for (const m of ['compliance.scope', 'compliance.record', 'compliance.answer'] as const) {
-            expect(capabilityOf(m)).toBe(m === 'compliance.answer' ? 'write' : 'read');
+        // 218 with its reviews (Tynn #520): `compliance.reviews`, `.report` and `.guides` (reads), `.run` and `.stop` (writes).
+        expect(REMOTE_METHODS.length).toBe(218);
+        for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
+            expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);
         }
         expect(capabilityOf('workspaces.moveCancel')).toBe('write');
