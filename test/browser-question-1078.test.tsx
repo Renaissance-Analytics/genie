@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BrowserSnapshot } from '../src/main/genie-browser-window.js';
+import type { BrowserQuestion, BrowserSnapshot } from '../src/main/genie-browser-window.js';
 import { GenieBrowserChrome } from '../src/renderer/components/GenieBrowserChrome.js';
 
 /*
@@ -10,14 +10,14 @@ import { GenieBrowserChrome } from '../src/renderer/components/GenieBrowserChrom
  * window on Hyprland, where nobody could see it. Drawn here it cannot. Escape, Enter and a click beside it keep the pages.
  */
 
-const snapshot = (question: BrowserSnapshot['question']): BrowserSnapshot => ({ notice: null, tabs: [], active: null, presetId: 'fit', presets: [], sites: [], question });
+const snapshot = (question: BrowserQuestion | null): BrowserSnapshot => ({ notice: null, tabs: [], active: null, presetId: 'fit', presets: [], sites: [], question });
 const nothing = () => {};
 
 describe('the question in the browser window', () => {
     let root: Root;
     let box: HTMLElement;
     const answered = vi.fn<(id: number, close: boolean) => void>();
-    const show = async (question: BrowserSnapshot['question']) => {
+    const show = async (question: BrowserQuestion | null) => {
         await act(async () => { root.render(<GenieBrowserChrome snapshot={snapshot(question)} refusal={null} onNavigate={nothing} onOpen={nothing} onActivate={nothing} onClose={nothing} onNewTab={nothing} onBack={nothing} onForward={nothing} onReload={nothing} onPreset={nothing} onMachine={nothing} onSitesMenu={async () => null} onAnswer={answered} />); });
         // The effects run as `act` ends; the keyboard moves just after them.
         await act(async () => { await new Promise((r) => setTimeout(r, 5)); });

@@ -28,7 +28,7 @@ function Answers({ buttons, onClose, onKeep }: { buttons: readonly [string, stri
     const row = useRef<HTMLDivElement | null>(null);
     // The dialog then puts the keyboard on its first button, the header's. After it, so that Enter says what it does.
     useEffect(() => {
-        const after = setTimeout(() => { row.current?.querySelector<HTMLButtonElement>('[data-browser-answer="keep"]')?.focus(); }, 0);
+        const after = setTimeout(() => { row.current?.querySelector<HTMLButtonElement>('[data-browser-answer="keep"]')?.focus({ preventScroll: true }); }, 0);
         return () => clearTimeout(after);
     }, []);
     return (
