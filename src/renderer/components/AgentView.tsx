@@ -45,6 +45,7 @@ import type { DeletePlan, ProviderSwitchState } from '../../core/agent-ops.js';
 import type { Diagnosis, Repair } from '../../core/workspace-model.js';
 import { approvalPlacement, approvalPolicySentence, budgetFor, parkedDivider, planFor, statePill, tabsFor } from '../../core/agent-view.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
+import { LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { comingStatus, type Fidelity } from '../../core/dashboard-view.js';
 import type { ComingAgent } from '../../core/restore-states.js';
 import { inspectorFor } from '../../core/inspector.js';
@@ -509,7 +510,9 @@ function AgentViewBody({
     const silent = useSilentCall(agent.fidelity === 'declared' ? session?.call : null, session?.lastEventAt, clock);
     const silentEntry = silent ? { call: silent, onStop: onStopToolCall ? () => onStopToolCall(agent.id, silent.toolCallId) : undefined } : null;
     // "Stop agent" is offered while the session is up and there is something to end it with.
-    const menu = ops ? agentOpsMenu(agent, undefined, { running: session?.running === true && onStop !== undefined }) : [];
+    // One that may only look (Tynn #1265) is given `ops` for the settings it reads: none of the operations, and the settings are off.
+    const looking = useOnlyLook() !== null;
+    const menu = ops && !looking ? agentOpsMenu(agent, undefined, { running: session?.running === true && onStop !== undefined }) : [];
     const act = (id: string) => {
         if (!ops) return;
         if (id === 'stop-agent') onStop?.(agent.id);
@@ -955,7 +958,7 @@ function AgentViewBody({
                     {ops.diagnosis.repair ? <span> · repair: {REPAIR_LABEL(ops.diagnosis.repair)}</span> : null}
                 </p>
             ) : null}
-            {ops?.deletePreview ? (
+            {ops?.deletePreview && !looking ? (
                 <form
                     data-delete-confirm={ops.deletePreview.outcome}
                     className="shrink-0 border-b border-[var(--warning)] bg-[var(--bg-1)] px-5 py-3 text-xs"
@@ -1028,7 +1031,7 @@ function AgentViewBody({
             {active === 'stream' ? (
                 <div data-view-notices="" className="max-h-[60%] shrink-0 overflow-y-auto border-b border-[var(--border-1)] empty:hidden">
                     {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
-                        : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
+                        : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram && !looking ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
                     {/* THE ERROR CARD (the board): the turn did not finish, and nothing after the break was received. */}
                     {session?.failure?.start ? (
                         <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
@@ -1274,6 +1277,8 @@ function AgentViewBody({
 
                                 {shown ? (
                                     <div className="min-h-0 flex-1 overflow-y-auto">
+                                        <OnlyLookLine className="mx-auto max-w-[820px] px-5 pt-3" />
+                                        <LookOff>
                                         <div data-settings-section={shown} className="mx-auto max-w-[820px] px-5 py-3">
                                             {/* ── GENERAL: provider and model first (the owner's first ask), mode, run controls; Remove at the foot. */}
                                             {ops && has.has('provider') ? (
@@ -1542,6 +1547,7 @@ function AgentViewBody({
                                                 <SkillsAndCommands extensions={session?.extensions ?? { commands: [], plugins: null, subagents: null }} provider={agent.provider} agentName={agent.name} skillsOff={ops?.skillsOff} onSetSkill={ops?.onSetSkill} />
                                             ) : null}
                                         </div>
+                                        </LookOff>
                                     </div>
                                 ) : null}
                             </div>

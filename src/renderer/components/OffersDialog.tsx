@@ -2,6 +2,7 @@ import { Button, Modal } from '@particle-academy/react-fancy';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CloneOffer } from '../../core/clone-offers.js';
 import { offersDialogView, type OffersDialogView } from '../../core/offers-dialog-view.js';
+import { LookOff, OnlyLookLine } from '../only-look.js';
 
 /**
  * THE OFFERS (Tynn #756, the offers UI): what a clone's repo brings that this machine does not have yet, each with what the repo
@@ -52,7 +53,7 @@ export function OffersView({ workspaceName, view, onApply, onTrust, onClose }: O
                     {row.note ? <p data-offer-note="" className={muted}>{row.note}</p> : null}
                     {row.change === 'new' && !row.needsTrust ? (
                         <div className="flex justify-end">
-                            <Button size="xs" type="button" data-action="apply-offer" disabled={!row.canApply} loading={row.busy} onClick={() => onApply(row.id)}>Apply</Button>
+                            <LookOff><Button size="xs" type="button" data-action="apply-offer" disabled={!row.canApply} loading={row.busy} onClick={() => onApply(row.id)}>Apply</Button></LookOff>
                         </div>
                     ) : null}
                 </div>
@@ -60,9 +61,10 @@ export function OffersView({ workspaceName, view, onApply, onTrust, onClose }: O
             {needsTrust ? (
                 <div data-offers-trust="" className="flex flex-col gap-1.5">
                     <p className={muted}>Some of these run commands, so they wait until you trust this workspace. Once you do, it stays trusted until you untrust it.</p>
-                    <div><Button size="xs" type="button" icon="shield-check" data-action="trust-workspace" onClick={onTrust}>Trust this workspace</Button></div>
+                    <LookOff><div><Button size="xs" type="button" icon="shield-check" data-action="trust-workspace" onClick={onTrust}>Trust this workspace</Button></div></LookOff>
                 </div>
             ) : null}
+            <OnlyLookLine />
             <div className="flex justify-end">
                 <Button size="xs" type="button" data-action="offers-close" onClick={onClose}>Close</Button>
             </div>

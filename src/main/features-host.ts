@@ -258,6 +258,9 @@ export class HostFeatures {
         if (action.kind === 'remote.setMode' && context.origin !== 'local-window') {
             throw new Error('who may change things here is set on this machine’s own screen, never from another device');
         }
+        if (action.kind === 'remote.setAgentMail' && context.origin !== 'local-window') {
+            throw new Error('whose agents may write here is set on this machine’s own screen, never from another device');
+        }
         const machine = this.ports.machine?.effectsFor?.(context) ?? this.ports.machine?.effects;
         const tc = machine?.toolchain;
         // This caller's elevation (Tynn #973): an elevated install or update asks THIS connection for the password.
@@ -331,7 +334,7 @@ export class HostFeatures {
         this.#check(context);
         // These are replies to the action that requested them, never the next read or a broadcast.
         const { inboxThread: _thread, inboxSearch: _search, servedAttachment: _attachment,
-            servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailMessage: _mailMessage, ...retained } = next;
+            servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailMessage: _mailMessage, mailPictures: _mailPictures, ...retained } = next;
         // A completed business operation may answer, but can never recreate a view released while it waited.
         if (caller.live) caller.state = retained;
         // Knowledge and the file-health report have no store change signal. Other owned stores invalidate themselves.
@@ -341,7 +344,7 @@ export class HostFeatures {
 
     /** THE SIDEBAR INBOX (Tynn #1135): Genie Mail's list and one message, answered to the action that asked. */
     async #applyMail(action: FeatureAction, next: FeatureState, context: CallContext): Promise<boolean> {
-        if (action.kind !== 'mail.list' && action.kind !== 'mail.read' && action.kind !== 'mail.setUp') return false;
+        if (action.kind !== 'mail.list' && action.kind !== 'mail.read' && action.kind !== 'mail.pictures' && action.kind !== 'mail.setUp') return false;
         if (!this.#mail) throw new Error('this Genie has no Genie Mail (doctor mode runs none); nothing was read');
         // Making and starting an engine on this machine takes full control of it; anyone else is answered with how it stands (Tynn #1242).
         const setUp = hasFullControl(context);
@@ -349,6 +352,7 @@ export class HostFeatures {
             if (!setUp) throw new Error('only someone with full control of this machine sets Genie Mail up');
             await this.#mail.setUp();
         } else if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp });
+        else if (action.kind === 'mail.pictures') next.mailPictures = await this.#mail.pictures(action.id, action.urls);
         else next.mailMessage = await this.#mail.read(action.id);
         return true;
     }
@@ -515,7 +519,7 @@ export class HostFeatures {
             toolchainUpdating: [...this.#work.values()].at(-1) ?? null,
             toolchainCheckRun: [...this.#checkRuns.values()].at(-1) ?? state.toolchainCheckRun ?? null });
         const browser = context ? this.#presentation(context)?.browser?.snapshot() : undefined;
-        const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailMessage ? { message: state.mailMessage } : {}) } : null;
+        const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailMessage ? { message: state.mailMessage } : {}), ...(state.mailPictures ? { pictures: state.mailPictures } : {}) } : null;
         return { seq, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
     }
 }

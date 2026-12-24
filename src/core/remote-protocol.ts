@@ -1,4 +1,5 @@
 import { CROSS_STATION_METHODS } from './cross-station.js';
+import { GUEST_MAIL_METHODS } from './guest-mail.js';
 import { BLOB_METHODS } from './local-blobs.js';
 import { LOCAL_TERMINAL_METHODS, type LocalTerminalMethod } from './local-terminals.js';
 import { LOCAL_CONTENT_METHODS } from './local-content.js';
@@ -245,6 +246,8 @@ export const REMOTE_METHODS = [
     'deviceLink.openBrowser',
     // The sites of the machine that channel reaches, for the browser's workstation picker (Tynn #1078).
     'deviceLink.browserSites',
+    // Which of this computer's agents may write to those of the machine that channel visits (Tynn #1268).
+    'deviceLink.agentMail',
     // WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b): main's one-time unsealer hands each old copy to genie-host, which keeps
     // it in its own keychain (`phase: 'adopt'`), and is told which old copies main then deleted (`phase: 'removed'`).
     'keychain.adoptLegacy',
@@ -281,13 +284,14 @@ export type RemoteMethod = (typeof REMOTE_METHODS)[number];
  * workstations, said by one host to another. Taken only from the owner's own workstation (the grant's `src_ws`), never
  * on the baton.
  */
+/** `guestmail.*` (Tynn #1268, core/guest-mail.ts): mail from the agents of a share link's guest, said by their Genie. */
 /** `sites.shared` (Tynn #1261): the sites of what a share link shares, for its guest's window (core/shared-sites.ts). A read. */
 /**
  * `host.version` and `host.update` (Tynn #894): the host's version and window, read at any time, and the client's request
  * that the host update. The two calls a connection outside the support window may still make; neither takes the baton.
  */
 /** `answer.part` (Tynn #1260): one part of an answer to THIS connection that was larger than a frame (core/answer-parts.ts). */
-export const CONTROL_METHODS = ['baton.take', 'baton.release', 'baton.status', 'baton.watch', 'deck.watch', 'summary.watch', 'remote.watch', 'settings.watch', 'registry.watch', 'registry.read', 'frontdoor.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'sites.shared', 'agent.watch', 'agent.unwatch', 'answer.part', 'activity.watch', 'activity.unwatch', 'upload.begin', 'upload.chunk', 'upload.abort', ...BLOB_METHODS, ...LOCAL_CONTENT_METHODS, ...FILES_WATCH_METHODS, ...TYNN_WATCH_METHODS, ...CROSS_STATION_METHODS] as const;
+export const CONTROL_METHODS = ['baton.take', 'baton.release', 'baton.status', 'baton.watch', 'deck.watch', 'summary.watch', 'remote.watch', 'settings.watch', 'registry.watch', 'registry.read', 'frontdoor.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'sites.shared', ...GUEST_MAIL_METHODS, 'agent.watch', 'agent.unwatch', 'answer.part', 'activity.watch', 'activity.unwatch', 'upload.begin', 'upload.chunk', 'upload.abort', ...BLOB_METHODS, ...LOCAL_CONTENT_METHODS, ...FILES_WATCH_METHODS, ...TYNN_WATCH_METHODS, ...CROSS_STATION_METHODS] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 
 /** Moved native pushes have separate local channels; existing remote subscriptions keep their channels. */
@@ -515,6 +519,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'deviceLink.close': 'local',
     'deviceLink.openBrowser': 'local',
     'deviceLink.browserSites': 'local',
+    'deviceLink.agentMail': 'local',
     'keychain.adoptLegacy': 'local',
     'approvals.gate': 'local',
     'window.view': 'local',
@@ -603,6 +608,8 @@ export interface PreAuth {
      * the owner's own grant. What a host takes agent mail by (core/cross-station.ts `deliveryAdmission`). Absent otherwise.
      */
     readonly station?: string;
+    /** WHICH PERSON a guest is (Tynn #1268): `guest-<hash>` of the account their grant names. Absent for the owner. */
+    readonly guest?: string;
     /** Only with `kind: 'local'`: which window the door admitted. Absent = not known to be this machine's own (Tynn #578). */
     readonly window?: 'main' | 'remote';
 }
@@ -802,6 +809,11 @@ export interface ServerConnection extends ClientTransport {
     readonly remoteAddress: string;
     /** Set by the admitting transport. A local proof accepts only `local`; a relay proof accepts only `relay`. */
     readonly preAuth?: PreAuth;
+    /**
+     * ASK AGAIN whether what admitted this connection still holds (Tynn #1268): null = it does, else why not, and the
+     * connection has ended. Absent = this transport cannot ask, so what needs it is refused.
+     */
+    readonly recheck?: () => Promise<string | null>;
     /** The most one frame's text may be, when this transport takes less than REMOTE_FRAME_MAX_BYTES (the Tynn relay, sealed). */
     readonly maxFrameBytes?: number;
 }
