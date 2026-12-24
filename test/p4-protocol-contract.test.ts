@@ -91,6 +91,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'councils.overview': [], 'councils.proposal': ['ui-kit', 'UI-0001'], 'councils.act': [{ kind: 'check' }],
     // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
     'compliance.scope': ['work'], 'compliance.record': ['work', 'OBL-SOC2'], 'compliance.answer': ['work', { 'Q-SOC2-ASKED': 'yes' }],
+    'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'run-1'],
     'inbox.sendFile': ['agent_a', 'hello', 'sample.txt', 'b2s='],
     'files.children': ['work', ''], 'files.open': ['work', 'missing.txt'],
     'files.readMedia': ['work', 'missing.png'], 'files.upload': ['work', '', null],
@@ -115,7 +116,7 @@ Object.assign(ROWS, {
     'appInbox.state': ['work'], 'appInbox.createKey': ['work', 'fixture'], 'appInbox.revokeKey': ['work', 'key_fixture'],
     'appInbox.source': ['work', 'allow', 'site', 'site_fixture'],
     'deviceLink.hosts': [], 'deviceLink.forget': ['wss://example.test/genie'], 'deviceLink.adopt': ['wss://example.test/genie', 'synthetic-token'],
-    'tynnNetwork.workstations': [], 'tynnNetwork.classifyLink': ['https://tynn.example/invites/accept/tok_fixture'], 'crashReport.draft': [], 'crashReport.send': ['the report', 'my notes'], 'providers.chooseProgram': ['claude', 'C:\\fixture\\claude.exe'], 'terminals.scratch': ['work'], 'questions.files': ['q_1', ['a.md']], 'questions.file': ['q_1', 'a.md'], 'questions.visuals': ['q_1'], 'questions.visualPart': ['q_1', 'a', 'src', 0], 'files.openExternal': ['work', 'a.txt'], 'files.reveal': ['work', 'a.txt'], 'deviceLink.open': ['wss://example.test/genie'], 'deviceLink.openRelay': ['ws_fixture'], 'deviceLink.send': ['device_1', 'x', false], 'deviceLink.close': ['device_1'], 'deviceLink.openBrowser': ['relay_1', null, [], {}], 'deviceLink.agentMail': ['relay_1'], 'deviceLink.browserSites': ['relay_1', [], { notice: null }],
+    'tynnNetwork.workstations': [], 'tynnNetwork.classifyLink': ['https://tynn.example/invites/accept/tok_fixture'], 'crashReport.draft': [], 'crashReport.send': ['the report', 'my notes'], 'providers.chooseProgram': ['claude', 'C:\\fixture\\claude.exe'], 'terminals.scratch': ['work'], 'questions.files': ['q_1', ['a.md']], 'questions.file': ['q_1', 'a.md'], 'questions.visuals': ['q_1'], 'questions.visualPart': ['q_1', 'a', 'src', 0], 'files.openExternal': ['work', 'a.txt'], 'files.reveal': ['work', 'a.txt'], 'deviceLink.open': ['wss://example.test/genie'], 'deviceLink.openRelay': ['ws_fixture'], 'deviceLink.send': ['device_1', 'x', false], 'deviceLink.close': ['device_1'], 'deviceLink.leave': ['wss://other.example.test/genie'], 'deviceLink.openBrowser': ['relay_1', null, [], {}], 'deviceLink.agentMail': ['relay_1'], 'deviceLink.browserSites': ['relay_1', [], { notice: null }],
     'tynnNetwork.shares.list': [null], 'tynnNetwork.shares.mint': [{ workspaceId: null, capability: 'readonly', expiresInDays: 7 }], 'tynnNetwork.shares.revoke': ['share_fixture'],
     // Tynn #959 (2g-3b): no value in the row; this host has no adopter and no Tynn account, and says so the same both ways.
     'keychain.adoptLegacy': [{ phase: 'removed', names: [] }], 'tynn.recheck': [],

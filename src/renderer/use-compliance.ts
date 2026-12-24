@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { YesNo } from '../core/compliance/profile.js';
 import type { ComplianceBridge, RecordReply } from '../core/compliance-view.js';
 import type { ComplianceScope } from '../core/compliance/scope.js';
-import { useShown } from './kept-tabs.js';
+import { useInSight } from './kept-tabs.js';
 
 /**
  * ONE WORKSPACE'S COMPLIANCE, FROM ITS HOST (Tynn #518). The page keeps no answer of its own: it asks the host, and after a
@@ -40,10 +40,10 @@ export interface Compliance {
     readonly record: (id: string) => Promise<RecordReply>;
 }
 
-const NOT_THERE = 'Compliance is not here yet. Update Genie on that machine.';
+export const NOT_THERE = 'Compliance is not here yet. Update Genie on that machine.';
 /** An older Genie's own words for a method it does not have (remote-protocol.ts), which name no way forward. */
-const saidOf = (reason: string): string => (/is not a bridge method/.test(reason) ? NOT_THERE : reason);
-const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+export const saidOf = (reason: string): string => (/is not a bridge method/.test(reason) ? NOT_THERE : reason);
+export const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId: string): Compliance {
     const [reading, setReading] = useState<ComplianceReading>(bridge ? { state: 'reading' } : { state: 'failed', reason: NOT_THERE });
@@ -52,8 +52,6 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
     /** What is on screen now. An answer to an older question (another workspace, an earlier read) is dropped. */
     const turn = useRef(0);
     const busy = useRef(false);
-    const shown = useShown();
-    const inSight = useRef(shown);
 
     const read = useCallback(async (): Promise<void> => {
         const mine = ++turn.current;
@@ -61,6 +59,7 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         const got = await bridge.scope(workspaceId).catch((error: unknown) => ({ ok: false as const, reason: wordsOf(error) }));
         if (turn.current === mine) setReading(got.ok ? { state: 'ready', scope: got.scope, you: got.you } : { state: 'failed', reason: saidOf(got.reason) });
     }, [bridge, workspaceId]);
+    const inSight = useInSight(() => { if (!busy.current) void read(); });
 
     useEffect(() => {
         setReading({ state: 'reading' });
@@ -72,11 +71,6 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         window.addEventListener('focus', again);
         return () => { turn.current += 1; window.removeEventListener('focus', again); };
     }, [read]);
-    useEffect(() => {
-        const back = shown && !inSight.current;
-        inSight.current = shown;
-        if (back && !busy.current) void read();
-    }, [shown, read]);
 
     const answer = useCallback((what: Answering): void => {
         if (!bridge || busy.current) return;

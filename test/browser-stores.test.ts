@@ -19,7 +19,7 @@ function harness(storeOf: (url: string) => string | null) {
         createView: (id, _events, url) => {
             const entry = { id, url, loads: [] as string[] };
             made.push(entry);
-            const view: TabViewPort = { load(u) { entry.loads.push(u); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible() {}, destroy() {} };
+            const view: TabViewPort = { load(u) { entry.loads.push(u); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible() {}, typedText: async () => false, destroy() {} };
             return view;
         },
         push: () => {},

@@ -21,6 +21,8 @@ interface BrowserBridge {
     /** A site chip: that site's tab, shown — or a new one (genie#1196). */
     showSite(address: string): Promise<Answer>;
     newTab(): Promise<Answer>;
+    /** Another window of the browser, beside this one (Tynn #1078). */
+    newWindow(): Promise<void>;
     activate(id: string): Promise<void>;
     close(id: string): Promise<void>;
     back(): Promise<void>;
@@ -29,6 +31,8 @@ interface BrowserBridge {
     setPreset(id: string): Promise<void>;
     /** The workstation picker (Tynn #1078). */
     chooseMachine(key: string): Promise<Answer>;
+    /** The question about unsaved text: close those pages, or keep them. */
+    answer(id: number, close: boolean): Promise<void>;
     /** The sites row's "»": a native menu over the page (Tynn #900); the host picked, or null when dismissed. */
     sitesMenu(hosts: readonly string[], at: { x: number; y: number }): Promise<string | null>;
     popBack(): Promise<void>;
@@ -84,6 +88,7 @@ function Browser({ bridge }: { bridge: BrowserBridge }) {
             onNavigate={(address) => answer(bridge.navigate(address))}
             onOpen={(address) => answer(bridge.showSite(address))}
             onNewTab={() => answer(bridge.newTab())}
+            onNewWindow={() => void bridge.newWindow()}
             onActivate={(id) => { setRefusal(null); void bridge.activate(id); }}
             onClose={(id) => void bridge.close(id)}
             onBack={() => void bridge.back()}
@@ -93,6 +98,7 @@ function Browser({ bridge }: { bridge: BrowserBridge }) {
             onMachine={(key) => answer(bridge.chooseMachine(key))}
             onSitesMenu={(hosts, at) => bridge.sitesMenu(hosts, at)}
             onRestart={() => void bridge.restart()}
+            onAnswer={(id, close) => void bridge.answer(id, close)}
             {...(bridge.openInYourBrowser ? { onOpenInYourBrowser: (host: string) => { const call = bridge.openInYourBrowser!(host); answer(call); return call; } } : {})}
         />
     );

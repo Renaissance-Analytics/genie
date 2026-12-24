@@ -745,7 +745,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         state,
         remembered,
         connect: connectWith,
-        disconnect: () => { leaving.current = true; hostRedial.cancel(); client?.close(); setClient(null); setState(null); setVisiting(null); },
+        disconnect: () => { const left = last.current?.url ?? bound; leaving.current = true; hostRedial.cancel(); client?.close(); if (left !== null) link?.leave?.(left); setClient(null); setState(null); setVisiting(null); },
         known,
         bound,
         boundEntered: bound === null ? null : hosts?.entered(bound) ?? bound,
@@ -2456,6 +2456,8 @@ function DesktopApp({ bridge }: AppProps) {
         { id: 'go-hosting', label: 'Open Hosting', run: () => navigate('genie://hosting') },
         { id: 'go-compliance', label: 'Open Compliance', run: () => navigate('genie://compliance') },
         { id: 'go-settings', label: 'Open Settings', run: () => navigate('genie://settings') },
+        // Another window of Genie's browser, on the machine this window shows (Tynn #1078).
+        ...(resolvedBridge?.browserWindow ? [{ id: 'new-browser-window', label: 'New browser window', run: () => { void resolvedBridge.browserWindow?.open(undefined, undefined, true); } }] : []),
         ...(look === null ? [{ id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() }] : []),
         // genie#1278 C1: paste a share link, or find my workstations — for the role Tynn gave this machine (the same in either Tynn role).
         ...connectPaletteActions(features.remote?.tynnWorkstation?.role ?? null).map((a) => ({ id: a.id, label: a.label, run: () => setConnectDialog(a.id === OPEN_SHARE_LINK_ACTION.id ? 'link' : 'workstations') })),
