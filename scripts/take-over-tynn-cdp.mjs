@@ -272,7 +272,7 @@ try {
     const without = await until(45_000, async () => (await takeOverTargets())[0] ?? null);
     check('1e. the window opens after the wait, and not before', without !== null && Date.now() - began > 15_000, { seconds: Math.round((Date.now() - began) / 1000) });
     const ran = await until(15_000, () => started()[0] ?? null);
-    check('1f. Claude Code runs once, with the name tynn denied and no server given', started().length === 1 && ran.denied.includes('tynn') && ran.servers === null, { runs: started().length, denied: ran?.denied });
+    check('1f. Claude Code runs once, with the name tynn denied and only Genie’s own server given', started().length === 1 && ran.denied.includes('tynn') && Object.keys(ran.servers ?? {}).join() === 'genie', { runs: started().length, denied: ran?.denied, given: Object.keys(ran?.servers ?? {}) });
     const tui = await Cdp.connect(without.webSocketDebuggerUrl);
     const line = await until(15_000, () => tui.evaluate('document.querySelector("[data-take-over-no-tynn]")?.textContent ?? null'));
     check('1g. the window says it has no Tynn, and why, in one line', line?.includes('no Tynn in this window') && line.includes('Tynn did not answer'), line);
