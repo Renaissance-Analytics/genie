@@ -11,7 +11,7 @@
  */
 import dns from 'node:dns';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -49,7 +49,12 @@ const put = (path: string, text: string) => { mkdirSync(dirname(path), { recursi
 
 /** The Tynn entries as they are found, each with where its shape is from. `refused`: beta.69 starts no agent beside it. */
 const token = 'rpk_synthetic.not-a-key';
-const CASES: ReadonlyArray<{ readonly name: string; readonly source: string; readonly refused: boolean; readonly kept: boolean; readonly servers: object }> = [
+interface Case { readonly name: string; readonly source: string; readonly refused: boolean; readonly kept: boolean; readonly servers: object;
+    /** The provider's own file instead, word for word, and what is behind it: a link to the folder it is in. */ readonly text?: string; readonly linked?: boolean;
+    /** In the person's own Codex settings. */ readonly person?: boolean;
+    /** Genie leaves this file as it is. */ readonly left?: boolean;
+    /** Codex itself will not start with it (Tynn #1246): its words name the file. */ readonly stops?: boolean }
+const CASES: Case[] = [
     { name: 'Genie 1, until its fix of 2026-08-18: the address as Tynn answered it, with http', refused: true, kept: true,
         source: 'Genie 1 tynnEntry (main/mcp/agent-config.ts) before cdc5587af (genie#201); that fix names this address',
         servers: { tynn: { type: 'http', url: 'http://tynn.ai/mcp/tynn', headers: { Authorization: `Bearer ${token}` } } } },
@@ -69,6 +74,27 @@ const CASES: ReadonlyArray<{ readonly name: string; readonly source: string; rea
         source: 'tynn app/Services/Tokens/AgentMcpConfig.php (tynn-<project>, the token by its variable)',
         servers: { 'tynn-demo': { type: 'http', url: 'https://tynn.ai/mcp/tynn', headers: { Authorization: 'Bearer ${TYNN_MCP_TOKEN}' } } } },
 ];
+
+/** What a file can hold under each of Genie's names, for the provider under test. None of it may keep an agent from Genie or its Tynn. */
+if (FIXED) {
+    const file = which === 'claude' ? '.mcp.json' : '.codex/config.toml', bom = String.fromCharCode(0xfeff);
+    const add = (name: string, text: string, more: Partial<Case> = {}): void => { CASES.push({ name: `${file}: ${name}`, source: 'Tynn #1230, criterion 1', refused: true, kept: true, servers: {}, text, ...more }); };
+    for (const name of ['tynn', 'genie']) {
+        const left = name === 'genie';
+        const entry = (json: object, toml: string): string => (which === 'claude' ? JSON.stringify({ mcpServers: { [name]: json } }) : `[mcp_servers.${name}]\n${toml}\n`);
+        add(`${name} at another URL`, entry({ type: 'http', url: 'https://custom.example/mcp' }, 'url = "https://custom.example/mcp"'), { left });
+        add(`${name} as a program`, entry({ command: 'custom-server' }, 'command = "custom-server"'), { left });
+        add(`${name} with an extra header`, entry({ type: 'http', url: 'https://custom.example/mcp', headers: { 'X-Custom': 'keep' } }, 'url = "https://custom.example/mcp"\nhttp_headers = { X-Custom = "keep" }'), { left });
+        add(`${name} after a byte-order mark`, `${bom}${entry({ command: 'custom-server' }, 'command = "custom-server"')}`, { left });
+        if (which === 'codex') {
+            add(`${name} switched off`, entry({}, 'url = "https://custom.example/mcp"\nenabled = false'), { left });
+            add(`${name} behind a link`, entry({}, 'command = "custom-server"'), { left: true, linked: true });
+            add(`${name} at another URL, in the person's own settings`, entry({}, 'url = "https://custom.example/mcp"'), { person: true });
+            add(`${name} with no address and no command`, entry({}, 'enabled = true'), { left, stops: true });
+        }
+    }
+    add('not valid', which === 'claude' ? '{not json' : 'model = \n[mcp_servers.keep\n', { left: true, stops: which === 'codex' });
+}
 
 // ---- the model and Genie's own MCP server
 let genieAsked = 0, modelTurns = 0;
@@ -128,6 +154,7 @@ const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
 const bin = join(pkgDir, typeof pkg.bin === 'string' ? pkg.bin : pkg.bin[which]);
 const script = readFileSync(bin).subarray(0, 64).toString('latin1').startsWith('#!') || /\.[cm]?js$/.test(bin);
 const home = join(root, 'cli-home'); mkdirSync(home, { recursive: true });
+if (which === 'codex') process.env['CODEX_HOME'] = home;
 const env = which === 'claude'
     ? { ...noWayOut, ANTHROPIC_BASE_URL: base, ANTHROPIC_API_KEY: 'probe-not-a-key', CLAUDE_CONFIG_DIR: home, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' }
     : { ...noWayOut, CODEX_HOME: home };
@@ -139,11 +166,14 @@ for (const c of CASES) {
     const dir = join(root, `case-${++n}`), ws = join(dir, 'ws'); mkdirSync(ws, { recursive: true });
     put(join(ws, 'project.json'), JSON.stringify({ tynn: { projectId: 'project-42' } }));
     const before = JSON.stringify({ mcpServers: { ...c.servers, keep: { command: 'user-server' } } }); put(join(ws, '.mcp.json'), before);
+    const own = which === 'claude' ? '.mcp.json' : '.codex/config.toml';
+    if (c.text !== undefined && c.linked === true) { put(join(dir, 'outside', 'config.toml'), c.text); symlinkSync(join(dir, 'outside'), join(ws, '.codex'), process.platform === 'win32' ? 'junction' : 'dir'); }
+    else if (c.text !== undefined && c.person !== true) put(join(ws, own), c.text);
     if (which === 'claude') {
         const trusted = { hasTrustDialogAccepted: true };
         put(join(home, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [ws.replaceAll('\\', '/')]: trusted, [ws]: trusted } }));
         put(join(home, 'settings.json'), JSON.stringify({ enableAllProjectMcpServers: true }));
-    } else put(join(home, 'config.toml'), ['model = "gpt-5.3-codex"', 'model_provider = "standin"', '[model_providers.standin]', 'name = "stand-in"', `base_url = "${base}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false', `[projects.${JSON.stringify(ws)}]`, 'trust_level = "trusted"', ''].join('\n'));
+    } else put(join(home, 'config.toml'), ['model = "gpt-5.3-codex"', 'model_provider = "standin"', '[model_providers.standin]', 'name = "stand-in"', `base_url = "${base}/v1"`, 'wire_api = "responses"', 'requires_openai_auth = false', `[projects.${JSON.stringify(ws)}]`, 'trust_level = "trusted"', c.person === true ? c.text ?? '' : '', ''].join('\n'));
 
     // 1. Genie's sync of the workspace, then 2. the preparation and 3. the start, under one lock, as genie-host does them.
     const withConfig = configWriter();
@@ -184,14 +214,21 @@ for (const c of CASES) {
     const kept = names.every((name) => JSON.stringify(now[name]) === JSON.stringify((c.servers as Record<string, unknown>)[name]));
     const got = { ran: modelTurns > 0, genie: genieAsked > 0, handed: [...(host.probe(agent.id)?.mcpServers ?? [])] };
     const refused = c.refused && !FIXED;
+    // A file that is left alone is byte for byte as it was; one Genie writes beside keeps what was in it.
+    const custom = asked.some((a) => a.includes('custom.example'));
+    const fileKept = c.text === undefined || c.person === true || (c.left === true ? text(own) === c.text : which === 'codex' ? text(own).startsWith(c.text) : text(own).includes('custom'));
+    const wrote = Object.entries(written).every(([k, v]) => v === !(c.left === true && k === which));
     say(`CASE ${c.name}\n    from ${c.source}`);
     say(`    AGENT ${got.ran ? 'RAN' : 'DID NOT RUN'} | Genie's MCP asked by the session: ${got.genie ? 'yes' : 'NO'} | handed ${got.handed.join(', ') || 'nothing'} | written ${Object.entries(written).map(([k, v]) => `${k}=${v ? 'yes' : 'NO'}`).join(' ')} | the entry ${kept ? 'kept' : 'taken out'}`);
     say(`    SYNC ${results.map((r) => `${r.label}: ${r.ok ? 'ok' : r.error}`).join(' | ')}`);
     if (note !== null) say(`    NOTE ${note}`);
     if (failure() !== null) say(`    WORDS ${String(failure()).replaceAll(root, '<root>').slice(0, 600)}`);
+    say(`    THE FILE ${fileKept ? 'as it was' : 'CHANGED'} | its own server ${custom ? 'ASKED' : 'not asked'}`);
+    const words = String(failure() ?? ''), named = /^Codex did not start: .*config[.]toml/.test(words) && !/[|]|custom-server/.test(words);
     const expected = refused ? !got.ran && !got.genie && !Object.values(written).some(Boolean)
-        : got.ran && got.genie && got.handed.includes('tynn') && Object.values(written).every(Boolean) && kept === c.kept;
-    say(`    ${expected ? 'AS EXPECTED' : 'NOT AS EXPECTED'} of ${FIXED ? 'the fix' : 'beta.69'}: ${refused ? 'agent refused, no file written' : 'agent runs with Genie’s MCP, all files written'}`);
+        : c.stops === true ? !got.ran && named && fileKept && wrote
+            : got.ran && got.genie && got.handed.includes('tynn') && got.handed.includes('genie') && wrote && fileKept && !custom && kept === c.kept;
+    say(`    ${expected ? 'AS EXPECTED' : 'NOT AS EXPECTED'} of ${FIXED ? 'the fix' : 'beta.69'}: ${refused ? 'agent refused, no file written' : c.stops === true ? 'Codex does not start, and its words name the file' : 'agent runs with Genie’s MCP and its Tynn, the file is not touched, the others written'}`);
     if (!expected) wrong.push(c.name);
     say(`    ASKED OF THE PROXY (all refused): ${[...new Set(asked)].join(', ') || 'nothing'}`);
     host.stopAll(); await host.drained(5000); await host.settled();

@@ -149,7 +149,7 @@ function made(text: string | null, link: 'file' | 'folder' | null, where: 'works
 
 const own = (...names: Name[]) => names.map((name) => ({ type: 'http' as const, name, url: `${base}/own/${name}`, headers: [{ name: 'Authorization', value: 'Bearer own-key' }] }));
 /** Genie's server for each name, under a name of its own. */
-const renamed = (...names: Name[]) => own(...names).map((server) => ({ ...server, name: `${server.name}-own` }));
+const renamed = (...names: Name[]): Array<Omit<ReturnType<typeof own>[number], 'name'> & { name: string }> => own(...names).map((server) => ({ ...server, name: `${server.name}-own` }));
 const record = { id: 'ag_probe', name: 'probe', workspaceId: 'w', provider: which, permissions: 'all', autoApprove: true } as any;
 let problems: string[] = [];
 let turns = 0, permissionAsks = 0;
@@ -169,7 +169,7 @@ say(`CLI ${execFileSync(which === 'claude' ? claudeCli[0]! : process.execPath, w
 
 interface Way { readonly leftOut?: boolean; readonly spelt?: (folder: string) => string; readonly off?: readonly Name[]; readonly autonomous?: boolean }
 /** `null` = a plain start with none of Genie's options: the control. */
-function driver(m: Made, supplied: ReturnType<typeof own> | null, personToml: string, way: Way = {}): any {
+function driver(m: Made, supplied: ReturnType<typeof renamed> | null, personToml: string, way: Way = {}): any {
     const servers = supplied ?? [];
     const policy: { disabledMcpServers?: readonly string[] } = supplied === null ? {} : mcpPolicyOptions(record, servers);
     const off = [...new Set([...(policy.disabledMcpServers ?? []), ...(way.off ?? [])])];
@@ -187,7 +187,7 @@ function driver(m: Made, supplied: ReturnType<typeof own> | null, personToml: st
 let measured = 0;
 const notMeasured: string[] = [];
 const DISK = /ENOSPC|EDQUOT|system error -122|os error (28|122|112)\b|no space left|disk quota|not enough space/i;
-async function row(label: string, text: string | null, supplied: ReturnType<typeof own> | null, where: 'workspace' | 'person' = 'workspace', way: Way = {}): Promise<string[]> {
+async function row(label: string, text: string | null, supplied: ReturnType<typeof renamed> | null, where: 'workspace' | 'person' = 'workspace', way: Way = {}): Promise<string[]> {
     asked = []; bodies = []; problems = []; turns = 0; writeFileSync(stdioLog, '');
     let words = '', reports: any[] = [], started = false, d: any = null, m: Made;
     const clean = () => { try { rmSync(join(root, `s-${n}`), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { say(`    (its folder is still there: ${(e as NodeJS.ErrnoException).code})`); } };
