@@ -67,7 +67,7 @@ import { HangWatchdog } from './hang-watchdog.js';
 import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
-import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
+import { claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
 import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive } from './claude-accounts-live.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
@@ -361,6 +361,7 @@ import { setThreadStoreSlowLog } from '../core/thread-store.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
 import { providerChoiceFile, setProviderChoiceFile } from './provider-choice.js';
 import { hostProviderPrograms } from './host-provider-programs.js';
+import { terminalCommand } from '../core/provider-program.js';
 import { ScratchTerminals, scratchTerminalFor } from './scratch-terminal.js';
 import { hostQuestionReads } from './host-question-reads.js';
 import { hostShellFor } from './host-shell.js';
@@ -967,7 +968,7 @@ async function main(): Promise<void> {
     });
     const ownTakeOver: Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> = {
         takeOver: async (args, context) => {
-            const started = takeOverService.start(args[0]);
+            const started = await takeOverService.open(args[0]);
             if (started.ok) {
                 openCallersTerminalWindow(terminalWindowPorts, context, takeOverRouteOf(started.terminalId), {
                     startedHere: started.started === true,
@@ -981,7 +982,8 @@ async function main(): Promise<void> {
         host: takeOverHost,
         find: (id) => hostRegistry.find(id),
         workspacePath: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? null,
-        tuiFor: (record) => providerBinary(record.provider) ?? record.provider,
+        tuiFor: (record) => terminalCommand(record.provider, providerBinary(record.provider), realProgramPorts(process.env)),
+        startRefusal: (id) => terminalHost.startRefusal(id),
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).

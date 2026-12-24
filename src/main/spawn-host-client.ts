@@ -109,6 +109,7 @@ export class SpawnHostClient {
     readonly #data = new Set<(id: string, data: string, position?: TerminalDataPosition) => void>();
     readonly #exit = new Set<(id: string, code: number, position?: TerminalPosition) => void>();
     readonly #pid = new Set<(id: string, pid: number, shell?: string) => void>();
+    readonly #refused = new Set<(id: string, reason: string) => void>();
     readonly #cwd = new Set<(id: string, cwd: string) => void>();
     /** Over a link: whether it is up now (calls and ptys fail, said, while it is not). */
     #linkUp = false;
@@ -371,6 +372,7 @@ export class SpawnHostClient {
             onData: (l) => { this.#data.add(l); return () => this.#data.delete(l); },
             onExit: (l) => { this.#exit.add(l); return () => this.#exit.delete(l); },
             onPid: (l) => { this.#pid.add(l); return () => this.#pid.delete(l); },
+            onRefused: (l) => { this.#refused.add(l); return () => this.#refused.delete(l); },
             onCwd: (l) => { this.#cwd.add(l); return () => this.#cwd.delete(l); },
         };
     }
@@ -503,6 +505,7 @@ export class SpawnHostClient {
             case 'pty.exit': {
                 if (!this.#ptys.delete(id)) return;
                 const position = terminalPosition(payload), code = typeof payload['code'] === 'number' ? payload['code'] : -1;
+                if (typeof payload['refused'] === 'string') for (const l of this.#refused) l(id, payload['refused']);
                 for (const l of this.#exit) { if (position) l(id, code, position); else l(id, code); }
                 return;
             }
