@@ -1,4 +1,5 @@
 import { hasFullControl } from '../../core/full-control.js';
+import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import { HostButton } from './HostButton.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
 import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
@@ -2167,13 +2168,15 @@ function PrimaryWorkspaceRow({ value, onAction }: { value: string | null; onActi
         });
     };
     return (
-        <div data-primary-workspace="" className="flex items-center gap-4 py-2.5">
-            <div className="flex-1">
+        <div data-primary-workspace="" className={`${SETTING_ROW} gap-x-4 py-2.5`}>
+            <div className={SETTING_WORDS}>
                 <div className="text-sm font-medium">Primary workspace</div>
                 <div className="text-xs text-[var(--fg-3)]">Default destination for NEW projects created from Genie. Existing projects can live anywhere — this is a default, not a constraint.</div>
             </div>
-            <input readOnly value={value ?? ''} placeholder="No primary workspace chosen" className="w-64 rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 py-1 font-mono text-xs" />
+            <div className="ml-auto flex max-w-full items-center gap-4">
+            <input readOnly value={value ?? ''} placeholder="No primary workspace chosen" className="w-64 min-w-0 rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 py-1 font-mono text-xs" />
             {pickHostPath ? <Button size="xs" type="button" data-action="browse-primary-workspace" onClick={browse} className="rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]">Browse</Button> : null}
+            </div>
         </div>
     );
 }
@@ -2227,12 +2230,12 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
     const [q, setQ] = useState(query ?? '');
     const results = q.trim() ? searchSettings(q.trim()).filter((def) => sectionOf(def.key) !== null) : null;
     const row = (def: SettingDef) => (
-        <li key={def.key} data-setting={def.key} className="flex items-center gap-4 py-2.5">
-            <div className="min-w-0 flex-1">
+        <li key={def.key} data-setting={def.key} className={`${SETTING_ROW} gap-x-4 py-2.5`}>
+            <div className={SETTING_WORDS}>
                 <div className="text-sm font-medium">{def.label}</div>
                 <div className="text-xs text-[var(--fg-3)]">{def.description}</div>
             </div>
-            <div data-setting-control="" className="flex w-64 shrink-0 items-center justify-end gap-2">
+            <div data-setting-control="" className={SETTING_CONTROL}>
                 <SettingControl def={def} value={values === null ? null : values[def.key] ?? def.default} onAction={onAction} customPath={values?.[`${def.key}_custom`]} />
             </div>
         </li>
@@ -2289,12 +2292,12 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                                 {results.map((def) => {
                                     const at = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === sectionOf(def.key));
                                     return (
-                                        <li key={def.key} data-setting={def.key} data-setting-section={at?.id} className="flex items-center gap-4 py-2.5">
-                                            <div className="min-w-0 flex-1">
+                                        <li key={def.key} data-setting={def.key} data-setting-section={at?.id} className={`${SETTING_ROW} gap-x-4 py-2.5`}>
+                                            <div className={SETTING_WORDS}>
                                                 <div className="flex items-center gap-2 text-sm font-medium">{def.label}{at ? <Badge variant="soft" size="sm">{at.label}</Badge> : null}</div>
                                                 <div className="text-xs text-[var(--fg-3)]">{def.description}</div>
                                             </div>
-                                            <div data-setting-control="" className="flex w-64 shrink-0 items-center justify-end gap-2">
+                                            <div data-setting-control="" className={SETTING_CONTROL}>
                                                 <SettingControl def={def} value={values === null ? null : values[def.key] ?? def.default} onAction={onAction} customPath={values?.[`${def.key}_custom`]} />
                                             </div>
                                         </li>

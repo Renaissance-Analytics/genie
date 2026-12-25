@@ -33,7 +33,15 @@ export function useNarrowParts(rail: boolean, chatInUse: () => boolean): { parts
         if (focus === null) return;
         for (const selector of focus.selectors.split(', ')) {
             const el = document.querySelector<HTMLElement>(selector);
-            if (el) { el.focus({ preventScroll: true }); return; }
+            if (!el) continue;
+            el.focus({ preventScroll: true });
+            // Words kept in the chat's box: the caret goes after them, where the person goes on.
+            if (el.getAttribute('role') === 'textbox') {
+                const at = window.getSelection();
+                at?.selectAllChildren(el);
+                at?.collapseToEnd();
+            }
+            return;
         }
     }, [focus]);
     const { over, sidebarFolded, chatFolded } = parts;

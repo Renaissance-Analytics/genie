@@ -1110,7 +1110,7 @@ function ShellBody({
                 />
                 </ErrorBoundary>
                 {/* A press beside the open sidebar closes it, over a hosted site too: a press inside one never reaches this window. */}
-                {over === 'sidebar' ? <div data-narrow-cover="" aria-hidden="true" onClick={closeFolded} className="absolute inset-y-0 left-12 z-20" style={{ right: narrow.parts.chatFolded ? CHAT_FOLDED : chatDockDrawn }} /> : null}
+                {over === 'sidebar' ? <Button data-narrow-cover="" variant="ghost" labelClassName="contents" type="button" tabIndex={-1} aria-hidden="true" onMouseDown={(e) => e.preventDefault()} onClick={closeFolded} className="absolute inset-y-0 left-12 z-20 h-auto cursor-default rounded-none p-0 hover:bg-transparent active:bg-transparent" style={{ width: `calc(100% - 3rem - ${narrow.parts.chatFolded ? CHAT_FOLDED : chatDockDrawn}px)` }} /> : null}
                 {/* "Pair this device?" — on every page, never focused (q_8c07b142). A remote window's snapshot carries none. */}
                 <ErrorBoundary surface="Pair prompt">
                 <PairPrompt
