@@ -23,7 +23,10 @@ export function useTabPastChat(over: boolean): void {
             if (seen(at)) return;
             const stops = [...document.querySelectorAll<HTMLElement>(STOPS)].filter((el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && !el.closest('[inert]') && (el.checkVisibility?.({ visibilityProperty: true }) ?? true));
             const rest = way === 1 ? stops.slice(stops.indexOf(at) + 1) : stops.slice(0, stops.indexOf(at)).reverse();
-            rest.find((el) => !page.contains(el) || seen(el))?.focus();
+            const to = rest.find((el) => !page.contains(el) || seen(el));
+            // The window itself never scrolls; the list the control stands in does, when it is scrolled out of view there.
+            to?.focus({ preventScroll: true });
+            to?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         };
         document.addEventListener('keydown', key, true);
         document.addEventListener('keyup', ended, true);

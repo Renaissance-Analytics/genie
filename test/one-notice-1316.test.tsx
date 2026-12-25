@@ -46,7 +46,7 @@ function Window({ items, dnd, chat, page, talk }: Shown) {
             chatThread={chat} chatSession={chat ? talk : null} pinned={null} files={NO_FILES} alertToasts={alertToasts} onDismissAlert={dismissAlert}
             features={{ ...EMPTY_FEATURES, settings: { ...EMPTY_FEATURES.settings, values: { do_not_disturb: dnd } } }}
             onNavigate={nothing} onOpenAgent={nothing} onChatAgent={nothing} onAddAgent={nothing} onAddWorkspace={nothing} onOpenPalette={nothing} onSelectRow={nothing} onSend={nothing}
-            onToggleFilesPin={nothing} onCloseChat={nothing} answeringApproval={answering} onAnswerApproval={(agentId, optionId, _note, approval) => { answered.push(optionId); setAnswering({ agentId, key: approvalKey(approval), optionId }); }} onAnswerDeckItem={nothing} />
+            onToggleFilesPin={nothing} onCloseChat={nothing} answeringApproval={answering} onAnswerApproval={(agentId, optionId, _note, approval) => { answered.push(optionId); setAnswering({ agentId, key: approvalKey(approval ?? null), optionId }); }} onAnswerDeckItem={nothing} />
     );
 }
 interface Shown { items: DeckItem[]; dnd: boolean; chat: ChatThread | null; page: AgentDetail | null; talk: ShellProps['chatSession'] }
