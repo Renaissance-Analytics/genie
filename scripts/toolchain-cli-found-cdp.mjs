@@ -458,8 +458,10 @@ try {
     // THE PRESS DOES THE WORK, NOT THE PAGE'S OWN CHECK (it asks as it opens): once that is over the program is put right, and it
     // writes down when it is started and how. For 5 s nobody asks its version and the card stays as it was; the first such question comes
     // after the press. Genie starts it for other things too (who is signed in to it), which say nothing of what is installed.
+    // Its own check goes through every tool that was not there, one at a time, and shows nothing of it: it gets 20 s, and one that is
+    // still going then asks for the version in those 5 s, which fails here.
     const now = '[data-tool-card="codex"] [data-action="toolchain-check-again"]';
-    await sleep(1_500);
+    await sleep(20_000);
     const free = await waitFor(cdp, idle, 60_000) && await waitFor(cdp, [(sel) => Boolean(document.querySelector(`${sel}:not([disabled]):not([aria-busy="true"])`)), now], 60_000);
     const startsAt = join(root, 'codex-starts.txt');
     const started = () => { try { return readFileSync(startsAt, 'utf8').split(String.fromCharCode(10)).filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
