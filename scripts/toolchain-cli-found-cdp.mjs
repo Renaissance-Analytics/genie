@@ -29,7 +29,7 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -449,7 +449,7 @@ try {
     const codexNow = await row('codex');
     check(inProviders && /Check now/.test(codexNow) && !/not installed|Install/.test(codexNow), '6d-so-does-the-providers-page', codexNow);
     await part(cdp, '[data-provider="codex"]', '14-providers-could-not-check');
-    rmSync(barred, { force: true, recursive: false });
+    unlinkSync(barred);
     program(broken, 'codex', `setTimeout(() => console.log('codex-cli 0.180.0'), 6_000);`);
     await goTo('#genie://settings/toolchain');
     const now = '[data-tool-card="codex"] [data-action="toolchain-check-again"]';
