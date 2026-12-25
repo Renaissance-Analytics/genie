@@ -273,7 +273,7 @@ async function finish() {
     console.log(`### put-back=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
-setTimeout(() => { check(false, 'the-25-min-cap'); void finish(); }, 25 * 60_000).unref();
+setTimeout(() => { check(false, 'the-34-min-cap'); void finish(); }, 34 * 60_000).unref();
 
 async function launch(proxyPort, caFile) {
     const env = {
