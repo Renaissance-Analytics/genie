@@ -1,6 +1,7 @@
-import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BOARD_DIR, BOARD_INDEX, parseBoard, versionsOf, type BoardPost } from '../core/artboard.js';
+import { BOARD_DIR, versionsOf, type BoardPost } from '../core/artboard.js';
+import { changeBoardIndex, readBoardIndex } from './artboard-index.js';
 
 /**
  * ARTBOARD ITEMS IN .trash (genie#847). A Clear moves items off the board into ONE .trash entry (main/trash-entry.ts): its
@@ -10,19 +11,14 @@ import { BOARD_DIR, BOARD_INDEX, parseBoard, versionsOf, type BoardPost } from '
 
 const isPresent = async (p: string): Promise<boolean> => { try { await lstat(p); return true; } catch { return false; } };
 
-/** The posts on a board index, `[]` when there is none. */
-export async function boardIndexPosts(boardDir: string): Promise<BoardPost[]> {
-    try { return parseBoard(await readFile(join(boardDir, BOARD_INDEX), 'utf8')); } catch { return []; }
-}
-
 /** Every distinct file an item's versions name (bare names: parseBoard refuses any other). */
 export function postFiles(post: BoardPost): string[] {
     return [...new Set(versionsOf(post).map((v) => v.file))];
 }
 
-/** The posts a cleared payload holds. */
+/** The posts a cleared payload holds; none that can be read is none. */
 export async function artboardPayloadPosts(payload: string): Promise<BoardPost[]> {
-    return boardIndexPosts(payload);
+    return readBoardIndex(payload).catch(() => []);
 }
 
 /**
@@ -40,7 +36,8 @@ export async function restoreArtboardPayload(rootReal: string, payload: string):
     } catch {
         await mkdir(dir);
     }
-    const board = await boardIndexPosts(dir);
+    let board: BoardPost[];
+    try { board = await readBoardIndex(dir); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
     const again = posts.find((p) => board.some((b) => b.id === p.id));
     if (again) return { ok: false, reason: `"${again.title}" (${again.id}) is already on the board again: delete it there first, then restore.` };
     const files: string[] = [];
@@ -49,7 +46,7 @@ export async function restoreArtboardPayload(rootReal: string, payload: string):
     const moved: string[] = [];
     try {
         for (const f of files) { await rename(join(payload, f), join(dir, f)); moved.push(f); }
-        await writeFile(join(dir, BOARD_INDEX), JSON.stringify({ posts: [...board, ...posts] }, null, 2));
+        await changeBoardIndex(rootReal, (now) => [...now, ...posts]);
     } catch (error) {
         for (const f of moved) await rename(join(dir, f), join(payload, f)).catch(() => undefined);
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };

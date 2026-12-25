@@ -37,7 +37,7 @@ describe('the record of a sync', () => {
 
     it('a file both syncs write is one file: not written by either, it is said once (Tynn #1307)', async () => {
         const health = new AgentFilesHealth();
-        const error = '.gitignore could not be read (EBUSY). Genie left it as it is.';
+        const error = '.gitignore could not be read because another program is using it. Genie left it as it is.';
         await health.run(W, [{ step: 'gitignore', run: async () => { throw new Error(error); } }], 1_000);
         health.config(W, [{ label: '.gitignore', ok: false, error }, { label: 'Codex', ok: false, error: 'EBUSY' }], 2_000);
         expect(health.list()[0]!.failed).toEqual([{ step: 'gitignore', error }, { step: 'Codex', error: 'EBUSY' }]);

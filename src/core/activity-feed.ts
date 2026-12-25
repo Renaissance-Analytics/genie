@@ -1,3 +1,4 @@
+import { callsNow, lastTurnAt, openCallState, type OpenCallState } from './call-state.js';
 import type { LiveSession } from './roster.js';
 import { wholeReplies } from './whole-replies.js';
 import { editCountsFor, editLineCounts, joinToolCalls, ledgerRow, type TimedEvent } from './stream-view.js';
@@ -43,8 +44,8 @@ export interface FeedItem {
     /** An edit's line counts, from a real diff only; a zero side is `null`, never `+0`. */
     plus: number | null;
     minus: number | null;
-    /** A call still running, or one that failed; `null` = done, or not reported. */
-    status: 'running' | 'failed' | null;
+    /** A call without an end: where it stands (core/call-state.ts); or one that failed. `null` = done, or not reported. */
+    status: OpenCallState | 'failed' | null;
 }
 
 /** Rows that arrived in one minute: `minute` is the epoch minute (`floor(at / 60000)`), so a feed slides with the clock. */
@@ -94,7 +95,7 @@ function commandOf(rawInput: unknown): string | null {
     return typeof c === 'string' && c.trim() !== '' ? c.replace(/\s+/g, ' ').trim() : null;
 }
 
-function itemOf(row: TimedEvent): FeedItem | null {
+function itemOf(row: TimedEvent, open: OpenCallState | undefined): FeedItem | null {
     const e = row.event;
     const base = { id: row.id, at: row.at, by: null, plus: null, minus: null, status: null } as const;
     switch (e.kind) {
@@ -105,7 +106,7 @@ function itemOf(row: TimedEvent): FeedItem | null {
             return { ...base, kind: 'prompt', text, by: e.speaker === 'you' ? 'you' : e.peerName ?? 'peer' };
         }
         case 'tool': {
-            const status = e.status === 'failed' ? 'failed' : e.status === 'pending' || e.status === 'in_progress' ? 'running' : null;
+            const status = e.status === 'failed' ? 'failed' : open ?? null;
             if (e.toolKind === 'edit') {
                 const diff = e.edits !== undefined ? editCountsFor(e) : diffOf(e.rawInput);
                 const line = ledgerRow(row, diff ? { diff } : {});
@@ -192,14 +193,15 @@ export function activityFeed(input: { agentId: string; rows: readonly TimedEvent
             const e = r.event;
             if (e.kind === 'tool' && e.toolCallId !== '') {
                 if (!seenCalls.has(e.toolCallId)) { seenCalls.add(e.toolCallId); itemRows += 1; }
-            } else if (itemOf(r) !== null) itemRows += 1;
+            } else if (itemOf(r, undefined) !== null) itemRows += 1;
         } else if (minute !== null && minute < cutoff) break;
     }
 
     const items: FeedItem[] = [];
+    const calls = callsNow(input.session), turnAt = lastTurnAt(rows);
     const joined = joinToolCalls(wholeReplies(rows.slice(start)));
     for (let i = joined.length - 1; i >= 0 && items.length < FEED_ITEMS; i -= 1) {
-        const item = itemOf(joined[i]!);
+        const item = itemOf(joined[i]!, openCallState(joined[i]!, calls, turnAt));
         if (item) items.push(item);
     }
 

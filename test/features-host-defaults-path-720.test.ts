@@ -68,7 +68,7 @@ describe('host machine PATH uses the real planner over inert OS ports (Tynn #720
         await scan(); f.io.readOnly = true; const data = await pathAction(true);
         expect(f.writes).toEqual([]); expect(f.text).toEqual(f.originalText);
         expect(data.toolchain?.machinePath?.applied).toBe(false);
-        expect(data.toolchain?.refusals).toEqual([{ tool: 'machine-path', reason: `${join(f.home, '.profile')} could not be written (fixture startup file is read only)` }]);
+        expect(data.toolchain?.refusals).toEqual([{ tool: 'machine-path', reason: `${join(f.home, '.profile')} could not be written` }]);
     });
     it('Windows PATH without consent allows status reads but never writes the registry', async () => {
         f.pathPlatform('win32'); await scan(); const data = await pathAction(true, false);

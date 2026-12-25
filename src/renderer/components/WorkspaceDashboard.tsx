@@ -167,6 +167,8 @@ function Lane({ lane, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane: DashL
                         {item.plus !== null ? <span className="shrink-0 font-mono text-[11px] text-[var(--success)]">+{item.plus}</span> : null}
                         {item.minus !== null ? <span className="shrink-0 font-mono text-[11px] text-[var(--danger)]">−{item.minus}</span> : null}
                         {item.status === 'running' ? <Badge size="sm" color="amber" variant="soft">running</Badge> : null}
+                        {item.status === 'approval' ? <Badge size="sm" color="amber" variant="soft">needs approval</Badge> : null}
+                        {item.status === 'no-answer' ? <Badge size="sm" color="zinc" variant="soft">no answer</Badge> : null}
                         {item.status === 'failed' ? <Badge size="sm" color="red" variant="soft">failed</Badge> : null}
                     </li>
                 ))}

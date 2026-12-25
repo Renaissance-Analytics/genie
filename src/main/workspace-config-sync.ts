@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { configSync, type SyncResult } from '../core/integrations.js';
 import { writeAgentGitignore } from './agent-gitignore.js';
 import { configSyncTargets, type SyncFlags } from './config-sync-targets.js';
-import { ConfigFileError } from './agent-config-files.js';
+import { configFile } from './agent-config-files.js';
 import { AGENT_MCP_FILES, nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
 
 /**
@@ -39,13 +39,15 @@ export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: W
         // Only a missing file is empty: one that cannot be opened is not written over.
         read: async (p: string) => {
             if (mcpFiles.has(p)) return own.read(p);
-            try { return await readFile(p, 'utf8'); }
-            catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw new ConfigFileError('unavailable'); }
+            return configFile('read', p, async () => {
+                try { return await readFile(p, 'utf8'); }
+                catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+            });
         },
         write: async (p: string, text: string) => {
-            try { await mkdir(dirname(p), { recursive: true }); } catch { throw new ConfigFileError('unavailable'); }
+            await configFile('written', p, () => mkdir(dirname(p), { recursive: true }));
             if (mcpFiles.has(p)) return own.write(p, text);
-            try { await writeFile(p, text, 'utf8'); } catch { throw new ConfigFileError('unavailable'); }
+            await configFile('written', p, () => writeFile(p, text, 'utf8'));
         },
         remove: async (p: string) => { try { await unlink(p); } catch { /* not there: nothing to remove */ } },
         list: async (d: string) => { try { return await readdir(d); } catch { return []; } },

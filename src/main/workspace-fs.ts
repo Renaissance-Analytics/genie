@@ -1,5 +1,7 @@
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { gitCommit, gitFirstCommit, gitInit } from './git-ports.js';
+import { readPersonsJson, writePersonsJson } from './persons-json.js';
 import type { WorkspaceOpsPorts } from './workspace-ops-host.js';
 
 /**
@@ -12,9 +14,11 @@ export function nodeWorkspaceFs(): Omit<WorkspaceOpsPorts['fs'], 'gitClone' | 'g
     return {
         exists: async (p) => { try { return (await stat(p)).isDirectory(); } catch { return false; } },
         entries: (p) => readdir(p),
-        readJson: async (p) => { try { return JSON.parse(await readFile(p, 'utf8')) as unknown; } catch { return null; } },
-        writeJson: (p, value) => writeFile(p, `${JSON.stringify(value, null, 2)}\n`, 'utf8'),
-        writeText: (p, text) => writeFile(p, text, 'utf8'),
+        // `project.json` lies directly in the workspace.
+        readJson: readPersonsJson,
+        writeJson: (p, value, was) => writePersonsJson(dirname(p), p, value, was),
+        // Only ever the first files of a new workspace: one that is there already is not written over.
+        writeText: (p, text) => writeFile(p, text, { encoding: 'utf8', flag: 'wx' }),
         mkdir: (p) => mkdir(p, { recursive: true }).then(() => {}),
         gitInit,
         gitFirstCommit,

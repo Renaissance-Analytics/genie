@@ -1,6 +1,7 @@
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { parse } from 'smol-toml';
+import { saidInWords } from './persons-file.js';
 
 /**
  * READING A FILE A PERSON OWNS TOO (Tynn #1230): the MCP files of a workspace hold their servers beside Genie's. A file Genie
@@ -23,10 +24,12 @@ const WORDS: Record<ConfigFileProblem, string> = {
     unavailable: 'It could not be opened or saved.',
 };
 
-/** Fixed words only: a parser's error quotes the file, and the file can hold a credential. */
+/** Fixed words only: a parser's error quotes the file, and the file can hold a credential. `why`: the system's, in words (persons-file.ts). */
 export class ConfigFileError extends Error {
-    constructor(readonly problem: ConfigFileProblem) { super(WORDS[problem]); }
+    constructor(readonly problem: ConfigFileProblem, why?: string) { super(why === undefined ? WORDS[problem] : `It ${why}.`); }
 }
+/** Reads or writes the file at `path`: what the system refuses is said with why (Tynn #1308). */
+export const configFile = <T>(done: 'read' | 'written', path: string, run: () => Promise<T>): Promise<T> => saidInWords(done, path, run, (why) => new ConfigFileError('unavailable', why));
 
 export type Table = Record<string, unknown>;
 export const tableOf = (value: unknown): Table | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Table : null);
@@ -70,15 +73,12 @@ export function nodeConfigFs(workspacePath: string): { read(path: string): Promi
         if (resolve(dirname(path)) !== resolve(workspacePath)) await inspect(dirname(path), true);
         await inspect(path, false);
     };
-    const settled = async <T>(run: () => Promise<T>): Promise<T> => {
-        try { return await run(); } catch (error) { throw error instanceof ConfigFileError ? error : new ConfigFileError('unavailable'); }
-    };
     return {
-        read: (path) => settled(async () => {
+        read: (path) => configFile('read', path, async () => {
             await check(path);
             try { return await readFile(path, 'utf8'); }
             catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
         }),
-        write: (path, text) => settled(async () => { await check(path); await writeFile(path, text, 'utf8'); }),
+        write: (path, text) => configFile('written', path, async () => { await check(path); await writeFile(path, text, 'utf8'); }),
     };
 }

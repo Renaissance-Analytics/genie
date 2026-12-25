@@ -55,6 +55,7 @@ const COUNCILS = {
 } as CouncilsBridge;
 const COMPLIANCE = {
     scope: async () => { await answers.hold; return answers.compliance === 'failed' ? { ok: false, reason: 'The folder cannot be read.' } : { ok: true, scope: { profile: { state: 'not_known', reason: 'It does not read.' }, obligations: [], work: [] } }; },
+    onRuns: () => () => {},
 } as unknown as ComplianceBridge;
 /** The host has something new; the compliance page asks when the window comes back into view. */
 const news = () => act(async () => { for (const l of told) l(); window.dispatchEvent(new Event('focus')); });

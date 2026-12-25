@@ -48,6 +48,8 @@ vi.mock('node:fs/promises', async (original) => {
 
 const MINE = 'secret.key\nbuild/\n';
 const HELD = ['EBUSY', 'EPERM', 'EACCES'];
+/** What the person reads of a file that could not be read: why in words, never the code (Tynn #1308). */
+const couldNot = (file: string, code: string) => `${file} could not be read because ${code === 'EBUSY' ? 'another program is using it' : 'Genie is not allowed to read it'}. Genie left it as it is.`;
 let ws: string, dir: string, health: AgentFilesHealth;
 const at = (path: string) => `${ws.split('\\').join('/')}/${path}`;
 const text = (path: string) => readFileSync(at(path), 'utf8');
@@ -90,8 +92,7 @@ describe('.gitignore', () => {
             hook.fail.set(at('.gitignore'), code);
             await docs();
             expect(text('.gitignore')).toBe(MINE);
-            expect(failed().gitignore).toContain('.gitignore');
-            expect(failed().gitignore).toContain(code);
+            expect(failed().gitignore).toBe(couldNot('.gitignore', code));
             expect([existsSync(at('.agents/_genie/shared.md')), text('CLAUDE.md').includes('@RULES.md')]).toEqual([true, true]);
         });
 
@@ -102,15 +103,17 @@ describe('.gitignore', () => {
             hook.fail.set(at('.gitignore'), code);
             await docs(false);
             expect(text('.gitignore')).toBe(`${MINE}${GENIE_IGNORES.join('\n')}\n`);
-            expect(failed().dirty).toContain(code);
+            expect(failed().dirty).toBe(couldNot('.gitignore', code));
             expect(existsSync(at('.ai/_dirty'))).toBe(false);
         });
 
         it(`held (${code}) for the other two that add a line: untouched and named`, async () => {
             put('.gitignore', MINE);
             hook.fail.set(at('.gitignore'), code);
-            expect((await config()).filter((r) => !r.ok).map((r) => r.id)).toEqual(['gitignore']);
-            expect(await pressIgnore()).toContain(code);
+            expect((await config()).filter((r) => !r.ok).map((r) => [r.id, r.error])).toEqual([['gitignore', couldNot('.gitignore', code)]]);
+            const said = await pressIgnore();
+            expect(said).toContain(couldNot('it', code).split('.')[0]);
+            expect(said).not.toContain(code);
             expect(text('.gitignore')).toBe(MINE);
         });
     }
@@ -233,8 +236,7 @@ describe('the person\'s instructions', () => {
                 hook.fail.set(at(file), code);
                 await docs();
                 expect(text(file)).toBe(THEIRS);
-                expect(failed().routers).toContain(file);
-                expect(failed().routers).toContain(code);
+                expect(failed().routers).toBe(couldNot(file, code));
                 expect([existsSync(at('.claude/skills/genie/SKILL.md')), text('.gitignore').includes('.mcp.json')]).toEqual([true, true]);
             });
         }
@@ -290,7 +292,7 @@ describe('an old Genie skill that goes', () => {
             hook.fail.set(at(`${OLD}/SKILL.md`), code);
             await docs();
             expect(text(`${OLD}/SKILL.md`)).toBe('with a note of mine\n');
-            expect(failed().skills).toContain(code);
+            expect(failed().skills).toBe(couldNot('SKILL.md', code).replace(' Genie left it as it is.', ''));
         });
     }
 

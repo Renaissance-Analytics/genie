@@ -26,8 +26,22 @@ export interface Alert {
 
 export interface AlertSnapshot {
     readonly deckItems: readonly DeckItem[] | null;
-    readonly agents: readonly { id: string; name: string; workspaceId: string; state: string; reason: string | null; handoff?: { text: string; at: number } | null | undefined }[];
+    readonly agents: readonly AlertAgent[];
 }
+
+export interface AlertAgent {
+    id: string; name: string; workspaceId: string; state: string; reason: string | null;
+    /** Why it broke is known a moment later (Tynn #1226): it is told then, with that. */
+    reasonComing?: true | undefined;
+    handoff?: { text: string; at: number } | null | undefined;
+}
+
+/** What the alerts read of each row: for the toast of every window and for genie-host's Activity alike. */
+export const alertAgents = (rows: readonly AlertAgent[]): AlertAgent[] => rows.map((a) => ({
+    id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, ...(a.reasonComing ? { reasonComing: true as const } : {}), handoff: a.handoff ?? null,
+}));
+/** Broken, and with its reason: one alert, at the first snapshot that has both. */
+const isTold = (a: AlertAgent): boolean => a.state === 'broken' && a.reasonComing !== true;
 
 function kindOf(item: DeckItem): AlertKind | null {
     if (isTynnAnswerAgain(item.id) || isCouncilAnswerAgain(item.id)) return null;
@@ -66,9 +80,9 @@ export function alertsBetween(prev: AlertSnapshot | null, next: AlertSnapshot): 
         const genies = kind === 'genieneeds' && item.source === 'genie' && item.agentId === null;
         alerts.push({ kind, workspace: genies ? '__genie__' : item.workspaceId ?? '—', agent: genies ? 'Genie' : item.agentName ?? item.agentId ?? '—', agentId: item.agentId, detail: item.title, deckId: item.id });
     }
-    const wasBroken = new Set(prev.agents.filter((a) => a.state === 'broken').map((a) => a.id));
+    const wasBroken = new Set(prev.agents.filter(isTold).map((a) => a.id));
     for (const a of next.agents) {
-        if (a.state === 'broken' && !wasBroken.has(a.id)) alerts.push({ kind: 'broken', workspace: a.workspaceId, agent: a.name, agentId: a.id, detail: a.reason ?? 'broken' });
+        if (isTold(a) && !wasBroken.has(a.id)) alerts.push({ kind: 'broken', workspace: a.workspaceId, agent: a.name, agentId: a.id, detail: a.reason ?? 'broken' });
     }
     return alerts;
 }

@@ -243,7 +243,8 @@ export function scanSource(source: string, file: string): Finding[] {
         const className = cls.strings.join(' ');
         const classes = new Set(className.split(/\s+/).filter(Boolean));
         const hasClick = [...CLICK_ATTRS].some((a) => attrs.has(a));
-        const hasPointerHandler = [...POINTER_HANDLERS].some((a) => attrs.has(a));
+        // HostButton takes its press as `run` and always hands it to the Button inside (its props leave no room for an onClick).
+        const hasPointerHandler = [...POINTER_HANDLERS].some((a) => attrs.has(a)) || (tag === 'HostButton' && attrs.has('run'));
         const label = textOf(el) || literal(attrs.get('aria-label')) || literal(attrs.get('title'));
         const base = {
             file,

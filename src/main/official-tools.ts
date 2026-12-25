@@ -1,9 +1,10 @@
 import { Agent as SlideAgent } from '@particle-academy/dark-slide';
 import { Agent as SheetAgent } from '@particle-academy/holy-sheet';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { BOARD_DIR, BOARD_INDEX, addPost, addReply, artboardItemRoute, nextVersionNumber, parseBoard, postStatus, questionOutcomeWords, trailOf, versionFile, type BoardPost, type PostKind } from '../core/artboard.js';
+import { BOARD_DIR, BOARD_INDEX, addPost, addReply, artboardItemRoute, nextVersionNumber, postStatus, questionOutcomeWords, trailOf, versionFile, type BoardPost, type PostKind } from '../core/artboard.js';
 import { bridgeAccess, type PluginManifest } from '../core/plugins.js';
+import { changeBoardIndex, readBoardIndex } from './artboard-index.js';
 import type { RunResult } from './plugin-runner.js';
 
 /**
@@ -121,9 +122,7 @@ async function createWorkbook(input: OfficialToolInput): Promise<RunResult> {
 
 // --- ArtBoard --------------------------------------------------------------------------------------------------------
 
-async function readBoardFile(root: string): Promise<BoardPost[]> {
-    try { return parseBoard(await readFile(join(root, BOARD_DIR, BOARD_INDEX), 'utf8')); } catch { return []; }
-}
+const readBoardFile = (root: string): Promise<BoardPost[]> => readBoardIndex(join(root, BOARD_DIR));
 
 const DOCUMENT_EXTENSION = { markdown: '.md', pdf: '.pdf' } as const;
 
@@ -193,11 +192,14 @@ async function postToBoard(input: OfficialToolInput): Promise<RunResult> {
     const width = typeof args.width === 'number' && Number.isInteger(args.width) && args.width >= 1 && args.width <= 10_000 ? args.width : undefined;
     const height = typeof args.height === 'number' && Number.isInteger(args.height) && args.height >= 1 && args.height <= 10_000 ? args.height : undefined;
     const entry: BoardPost = { id, title, kind, file, createdAt: at, agentId: input.caller.agentId, agentName: input.caller.agentName, askVerdict, ...(str(args.note) ? { note: str(args.note) } : {}), ...(kind === 'html' && width ? { width } : {}), ...(kind === 'html' && height ? { height } : {}) };
-    let board = addPost(existing, entry);
     // What the agent did about the last comment, on the record beside it.
-    if (str(args.reply)) board = addReply(board, id, { text: str(args.reply), at, agentId: input.caller.agentId, agentName: input.caller.agentName });
-    const w = await write(input, `${BOARD_DIR}/${BOARD_INDEX}`, JSON.stringify({ posts: board }, null, 2));
-    if (!w.ok) return refuse(w.reason);
+    const reply = str(args.reply);
+    const index = guarded(input, `${BOARD_DIR}/${BOARD_INDEX}`);
+    if (!index.ok) return refuse(index.reason);
+    await changeBoardIndex(root, (now) => {
+        const board = addPost([...now], entry);
+        return reply ? addReply(board, id, { text: reply, at, agentId: input.caller.agentId, agentName: input.caller.agentName }) : board;
+    });
     const link = artboardItemRoute(input.caller.workspaceId, id);
     const versionNote = n > 1 ? ` as version ${n} of ${id} (the earlier versions and their verdicts stay on its trail)` : ` as ${id}`;
     return {

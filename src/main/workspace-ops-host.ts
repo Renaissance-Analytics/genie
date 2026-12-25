@@ -1,9 +1,10 @@
-import { basename, join } from 'node:path';
+import { basename, join, normalize } from 'node:path';
 import type { AgentRecord } from '../core/identity.js';
 import type { LiveSession } from '../core/roster.js';
 import { classifyFolder, gitAddPlan, hibernate, planAdd, repoFolderName, stampSchema, SCHEMA_REVISION, type FolderKind, type GitAddPlan, type PlanStep } from '../core/workspace-model.js';
 import { ENVELOPE_DIRS, ENVELOPE_GITIGNORE, envelopeReadme, envelopeRules, firstCommitMessage, newWorkspaceProblem, workspaceFolderName } from '../core/add-workspace.js';
 import { withAgentIgnores } from './agent-gitignore.js';
+import { AlreadyThere, LeftAlone, leftAsItIs } from './persons-file.js';
 import { routerText } from './agent-routers.js';
 import { DEFAULT_ENV_FILE, envFileName } from '../core/dotenv.js';
 import { parseTynnOwner, parseTynnProject, tynnAddPlan, tynnEnvelopePath, tynnLink, type TynnAddPlan, type TynnLink, type TynnOwner, type TynnProject } from '../core/tynn.js';
@@ -29,9 +30,12 @@ export interface WorkspaceOpsPorts {
     fs: {
         exists(path: string): Promise<boolean>;
         entries(path: string): Promise<string[]>;
+        /** The JSON object in it; null: there is no such file. One that cannot be read is thrown (persons-file.ts LeftAlone), never null (Tynn #1308). */
         readJson(path: string): Promise<unknown | null>;
-        writeJson(path: string, value: unknown): Promise<void>;
+        /** `was`: what `readJson` gave, null for none. Written only while the file still says that, else it is thrown. Absent: a copy of Genie's own. */
+        writeJson(path: string, value: unknown, was?: object | null): Promise<void>;
         mkdir(path: string): Promise<void>;
+        /** A new file; one that is there is thrown (EEXIST). */
         writeText(path: string, text: string): Promise<void>;
         gitInit(path: string): Promise<void>;
         /** `git init` on `main`, everything staged, one commit (git-ports.ts); rejects with git's own words. */
@@ -144,6 +148,8 @@ export async function previewAddWorkspace(ports: WorkspaceOpsPorts, path: string
     }
 }
 
+const notAdded = (why: string): string => `${why} The folder was not added; you can try again.`;
+
 const SCHEMA_URL = `https://raw.githubusercontent.com/Civicognita/shared-schemas/v${SCHEMA_REVISION}/schemas/workspace/project.schema.json`;
 
 function freshManifest(path: string, kind: FolderKind): Record<string, unknown> {
@@ -161,18 +167,20 @@ function freshManifest(path: string, kind: FolderKind): Record<string, unknown> 
 
 /**
  * An existing envelope's manifest, stamped with this Genie's schema ONLY when it declares an older one (a backup kept);
- * a current one is not written at all, and a newer one is refused untouched.
+ * a current one is not written at all, and a newer one, or one that cannot be read, is refused untouched.
  */
 export async function stampExisting(ports: WorkspaceOpsPorts, path: string): Promise<{ ok: true; stamped: { from: string | null; backup: string } | null } | Refusal> {
     const manifestPath = join(path, 'project.json');
-    const current = await ports.fs.readJson(manifestPath);
-    const manifest = typeof current === 'object' && current !== null ? (current as Record<string, unknown>) : {};
-    const stamp = stampSchema(manifest, SCHEMA_REVISION);
-    if (!stamp.ok) return stamp;
-    if (!stamp.backup) return { ok: true, stamped: null };
-    await ports.fs.writeJson(join(path, stamp.backup), manifest);
-    await ports.fs.writeJson(manifestPath, stamp.manifest);
-    return { ok: true, stamped: { from: stamp.from, backup: stamp.backup } };
+    try {
+        const manifest = await ports.fs.readJson(manifestPath);
+        if (!isRecord(manifest)) return { ok: false, reason: `${path} has no project.json; it is not a workspace yet` };
+        const stamp = stampSchema(manifest, SCHEMA_REVISION);
+        if (!stamp.ok) return stamp;
+        if (!stamp.backup) return { ok: true, stamped: null };
+        await ports.fs.writeJson(join(path, stamp.backup), manifest);
+        await ports.fs.writeJson(manifestPath, stamp.manifest, manifest);
+        return { ok: true, stamped: { from: stamp.from, backup: stamp.backup } };
+    } catch (error) { return leftAsItIs(error, notAdded); }
 }
 
 /** An existing envelope's id, as New's and Tynn's are: its folder without `.agi`. */
@@ -191,15 +199,17 @@ export async function addWorkspace(ports: WorkspaceOpsPorts, path: string, overl
         const stamp = await stampExisting(ports, path);
         if (!stamp.ok) return stamp;
         stamped = stamp.stamped;
-    } else {
+    } else try {
         // A project.json already here is the folder's: what it says stays. Read before anything is made, so a refusal touches nothing.
         let kept: Record<string, unknown> = {};
+        let was: Record<string, unknown> | null = null;
         const keeps = preview.steps.some((step) => step.action === KEEPS_MANIFEST);
         if (keeps) {
             const current = await ports.fs.readJson(manifestPath);
-            if (typeof current !== 'object' || current === null || Array.isArray(current)) return { ok: false, reason: `project.json in ${path} isn't a JSON object Genie can read, so Genie won't replace it. Fix it or move it, then add the folder again.` };
-            const stamp = stampSchema(current as Record<string, unknown>, SCHEMA_REVISION);
+            if (!isRecord(current)) return { ok: false, reason: notAdded(`project.json in ${path} is not a JSON object. Genie left it as it is.`) };
+            const stamp = stampSchema(current, SCHEMA_REVISION);
             if (!stamp.ok) return stamp;
+            was = current;
             await ports.fs.writeJson(join(path, 'project.json.pre-add.bak'), current);
             kept = stamp.manifest;
         }
@@ -208,9 +218,9 @@ export async function addWorkspace(ports: WorkspaceOpsPorts, path: string, overl
         await ports.fs.mkdir(join(path, 'sandbox'));
         await ports.fs.mkdir(join(path, '.trash'));
         // The source may say more than the folder does (§6.1 from Tynn: the project name, its vision, the `tynn` link).
-        await ports.fs.writeJson(manifestPath, { ...freshManifest(path, preview.kind), ...kept, ...(overlay ?? {}) });
+        await ports.fs.writeJson(manifestPath, { ...freshManifest(path, preview.kind), ...kept, ...(overlay ?? {}) }, was);
         if (preview.kind === 'empty') await ports.fs.gitInit(path);
-    }
+    } catch (error) { return leftAsItIs(error, notAdded); }
 
     // The id the preview checked is free (see `alreadyNamed`).
 
@@ -361,7 +371,8 @@ export async function listTynnProjects(ports: WorkspaceOpsPorts): Promise<{ ok: 
     const listed = new Set(projects.map((p) => p.id));
     const added: Record<string, string> = {};
     for (const w of ports.registry.list()) {
-        const projectId = linkedProjectId(await ports.fs.readJson(join(w.path, 'project.json')));
+        // One that cannot be read now says nothing about its project; it does not hide the list.
+        const projectId = linkedProjectId(await ports.fs.readJson(join(w.path, 'project.json')).catch(() => null));
         if (projectId !== null && listed.has(projectId) && !(projectId in added)) added[projectId] = w.id;
     }
     return { ok: true, host: ports.tynn.host, projects, added };
@@ -402,9 +413,11 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
         } catch (error) {
             return { ok: false, reason: `git clone failed: ${why(error)}` };
         }
-        const current = await ports.fs.readJson(manifestPath);
-        if (!isRecord(current)) await ports.fs.writeJson(manifestPath, { ...freshManifest(path, 'empty'), ...plan.manifest });
-        else if (!sameLink(current.tynn, plan.manifest.tynn)) await ports.fs.writeJson(manifestPath, { ...current, tynn: plan.manifest.tynn });
+        try {
+            const current = await ports.fs.readJson(manifestPath);
+            if (!isRecord(current)) await ports.fs.writeJson(manifestPath, { ...freshManifest(path, 'empty'), ...plan.manifest }, null);
+            else if (!sameLink(current.tynn, plan.manifest.tynn)) await ports.fs.writeJson(manifestPath, { ...current, tynn: plan.manifest.tynn }, current);
+        } catch (error) { return leftAsItIs(error, (why) => `Genie cloned it into ${normalize(path)} and did not add it: ${why} To try again, use Open existing folder on it.`); }
         await ports.registry.addWorkspace({ id, path, envFile: registeredEnvFile(ports) });
         return { ok: true, id, kind: plan.kind, stamped: null };
     }
@@ -414,7 +427,7 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
     const problem = await scaffoldEnvelope(ports, path, folder, { ...plan.manifest });
     if (problem) return { ok: false, reason: problem };
 
-    if (content.kind === 'repos') {
+    if (content.kind === 'repos') try {
         // The manifest as the first commit has it; each repo is added to it as git adds the submodule.
         const written = await ports.fs.readJson(manifestPath);
         let manifest: Record<string, unknown> = isRecord(written) ? written : { ...freshManifest(path, 'empty'), ...plan.manifest };
@@ -431,14 +444,14 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
             const repos = (added.manifest.repos as Array<Record<string, unknown>>).map((r) => (r.slug === added.slug && branch ? { ...r, branch } : r));
             manifest = { ...added.manifest, repos };
         }
-        await ports.fs.writeJson(manifestPath, manifest);
+        await ports.fs.writeJson(manifestPath, manifest, isRecord(written) ? written : null);
         const n = content.repos.length;
         try {
             await ports.fs.gitCommit(path, `Add ${n} ${n === 1 ? 'repository' : 'repositories'} from Tynn project ${plan.project.name} as submodules`);
         } catch (error) {
             return { ok: false, reason: `Genie added the repositories to ${path}, but git could not commit them: ${why(error)}` };
         }
-    }
+    } catch (error) { return leftAsItIs(error, (said) => `Genie made ${normalize(path)}, but did not record its repositories: ${said}`); }
 
     await ports.registry.addWorkspace({ id, path, envFile: registeredEnvFile(ports) });
     return { ok: true, id, kind: 'empty', stamped: null };
@@ -550,11 +563,27 @@ export async function makeNewEnvelope(ports: WorkspaceOpsPorts, name: string, pa
  */
 async function scaffoldEnvelope(ports: WorkspaceOpsPorts, target: string, folder: string, manifest: { name: string } & Record<string, unknown>): Promise<string | null> {
     const title = manifest.name;
+    try { await scaffoldFiles(ports, target, folder, title, manifest); } catch (error) {
+        // The folder could not be looked at, or somebody else put something in it: what is there stays.
+        if (error instanceof AlreadyThere || (error as NodeJS.ErrnoException).code === 'EEXIST') return `${target} is not empty. Choose another name or folder, or use Open existing folder on it.`;
+        if (error instanceof LeftAlone) return `Genie could not make the workspace in ${target}: ${error.message}`;
+        throw error;
+    }
+    try {
+        await ports.fs.gitFirstCommit(target, firstCommitMessage(folder));
+    } catch (error) {
+        return `Genie made ${target}, but git could not make its first commit: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    return null;
+}
+
+/** The files of `scaffoldEnvelope`. Each is new: one that is there already is thrown, not written over. */
+async function scaffoldFiles(ports: WorkspaceOpsPorts, target: string, folder: string, title: string, manifest: Record<string, unknown>): Promise<void> {
+    await ports.fs.writeJson(join(target, 'project.json'), { ...freshManifest(target, 'empty'), ...manifest }, null);
     for (const d of ENVELOPE_DIRS) {
         await ports.fs.mkdir(join(target, d));
         await ports.fs.writeText(join(target, d, '.gitkeep'), '');
     }
-    await ports.fs.writeJson(join(target, 'project.json'), { ...freshManifest(target, 'empty'), ...manifest });
     // Genie 1's ignores, then the lines Genie's agent-file sync adds (the files carrying its MCP token), so the token can
     // never be committed and the first sync has nothing left to append.
     await ports.fs.writeText(join(target, '.gitignore'), withAgentIgnores(ENVELOPE_GITIGNORE));
@@ -565,12 +594,6 @@ async function scaffoldEnvelope(ports: WorkspaceOpsPorts, target: string, folder
     const has = { readme: true, operator: false };
     await ports.fs.writeText(join(target, 'AGENTS.md'), routerText('codex', has));
     await ports.fs.writeText(join(target, 'CLAUDE.md'), routerText('claude', has));
-    try {
-        await ports.fs.gitFirstCommit(target, firstCommitMessage(folder));
-    } catch (error) {
-        return `Genie made ${target}, but git could not make its first commit: ${error instanceof Error ? error.message : String(error)}`;
-    }
-    return null;
 }
 
 

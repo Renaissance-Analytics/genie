@@ -596,6 +596,33 @@ describe('the page and the host', () => {
         await until('it shows', () => /lark/.test(at(`${card()} [data-review-running]`)?.textContent ?? ''));
     });
 
+    it('answers a review brought while another part was open are there when the person opens "This workspace" again', async () => {
+        const g = await genie();
+        await runs(g);
+        expect(await g.host.answer('shop', { 'Q-SOC2-ASKED': 'yes' }, 'agent')).toMatchObject({ ok: true });
+        await tab('workspace');
+        await until('what it decided', () => at('[data-compliance-group="applies"] [data-obligation="OBL-SOC2"]') !== null);
+    });
+
+    it('on "This workspace" they show as the review goes on, and a review of another workspace asks nothing here', async () => {
+        const g = await genie(), b = bridgeOf(g);
+        let asked = 0;
+        await page(g, { bridge: { ...b, scope: (id) => { asked += 1; return b.scope(id); } } });
+        const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+        expect(await g.host.answer('shop', { 'Q-SOC2-ASKED': 'yes' }, 'agent')).toMatchObject({ ok: true });
+        await act(async () => { await g.host.run('other', GAP, { id: 'agent-finch', name: 'finch' }); });
+        await settle();
+        expect(asked).toBe(1);
+        await act(async () => { await g.host.run('shop', GAP, { id: 'agent-lark', name: 'lark' }); });
+        await until('what it decided', () => at('[data-compliance-group="applies"] [data-obligation="OBL-SOC2"]') !== null);
+        await settle();
+        await tab('guides');
+        const before = asked;
+        await act(async () => { g.reply('lark', one); });
+        await settle();
+        expect(asked, 'on another part nothing is asked for this one').toBe(before);
+    });
+
     it('it reads nothing it does not show: the runs once their tab is open, and not on a timer', async () => {
         const g = await genie();
         const asked: string[] = [];

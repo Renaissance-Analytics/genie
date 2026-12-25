@@ -1,3 +1,4 @@
+import { lastTurnAt, openCallState, type CallsNow } from './call-state.js';
 import { confine } from './files-panel.js';
 import type { LiveSession } from './roster.js';
 import type { StreamEvent } from './stream-event.js';
@@ -94,12 +95,16 @@ function pathOf(event: Extract<StreamEvent, { kind: 'tool' }>, root: string): st
     return confined === null || confined === '' ? null : confined;
 }
 
-/** The one walk over the rows. `null` without a turn marker. */
-export function turnsOf(rows: readonly TimedEvent[], root: string | null): TurnsWalk | null {
+/**
+ * The one walk over the rows. `null` without a turn marker. `calls`: what the session says of calls without an end; an edit
+ * that got no answer is then not counted (Tynn #1298). Absent = as the ledger says, every one.
+ */
+export function turnsOf(rows: readonly TimedEvent[], root: string | null, calls?: CallsNow): TurnsWalk | null {
     if (!rows.some((r) => r.event.kind === 'turn')) return null;
 
     const ordered: Array<{ kind: 'turn'; turn: Turn } | { kind: 'compacted'; rowId: string; meta: string }> = [];
     let current: Turn | null = null;
+    const turnAt = calls ? lastTurnAt(rows) : null;
     const files = new Map<string, FileTouched>();
 
     for (const row of rows) {
@@ -121,6 +126,7 @@ export function turnsOf(rows: readonly TimedEvent[], root: string | null): Turns
         if (e.kind === 'message' && e.speaker === 'peer' && e.peerName) current.peers.add(e.peerName);
         if (e.kind === 'tool') {
             if (e.toolKind === 'edit') {
+                if (calls && openCallState(row, calls, turnAt) === 'no-answer') continue;
                 current.edits += 1;
                 if (root !== null) {
                     const path = pathOf(e, root);
@@ -157,8 +163,8 @@ export function turnsOf(rows: readonly TimedEvent[], root: string | null): Turns
     return { ordered, turns, deltas, files: sortedFiles };
 }
 
-export function agentIndex(rows: readonly TimedEvent[], session: LiveSession | null, root: string | null, selectedRowId: string | null): readonly IndexSection[] | null {
-    const walked = turnsOf(rows, root);
+export function agentIndex(rows: readonly TimedEvent[], session: LiveSession | null, root: string | null, selectedRowId: string | null, calls?: CallsNow): readonly IndexSection[] | null {
+    const walked = turnsOf(rows, root, calls);
     if (walked === null) return null;
     const { ordered, turns, deltas, files } = walked;
     const latest = turns.at(-1)!;

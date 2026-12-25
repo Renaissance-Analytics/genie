@@ -762,9 +762,9 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
         ]),
     ];
     // S7: the in-app browser opens https://<name>.gen through this door's CONNECT tunnel, terminated with Genie's leaf.
-    // The CA is opened on first need — the external front door's start, or the browser's first .gen page — and once.
+    // The CA is opened on first need — the external front door's start, or the browser's first .gen page — and once it could be.
     let genCaOpened: ReturnType<typeof openGenCa> | null = null;
-    const genCa = () => (genCaOpened ??= openGenCa({ caDir: join(runtimeDir(input.userData), 'gen-ca'), v1CaDirs: input.v1CaDirs ?? [], issuer: input.certIssuer, now }));
+    const genCa = () => (genCaOpened?.ca ? genCaOpened : genCaOpened = openGenCa({ caDir: join(runtimeDir(input.userData), 'gen-ca'), v1CaDirs: input.v1CaDirs ?? [], issuer: input.certIssuer, now }));
     let leafContexts: GenLeafContexts | null = null;
     const frontDoor = new GenRouterServer(routes, {
         tls: (host) => {

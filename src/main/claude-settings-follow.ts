@@ -444,7 +444,10 @@ export function applyClaudeFollow(input: { readonly main: string; readonly dir: 
     file('CLAUDE.md', () => (parts.includes('instructions') && lstatSync(join(main, 'CLAUDE.md'), { throwIfNoEntry: false }) ? importLine(resolve(main, 'CLAUDE.md')) : null), importLine(resolve(main, 'CLAUDE.md')));
     file('keybindings.json', () => {
         if (!parts.includes('look')) return null;
-        const keys = shortcutsOf(readObject(join(main, 'keybindings.json')) ?? {});
+        const found = readObject(join(main, 'keybindings.json'));
+        // Not "there are none": what the account was given stays.
+        if (found === null) throw new Error('the main one could not be read');
+        const keys = shortcutsOf(found);
         return keys && `${JSON.stringify(keys, null, 2)}\n`;
     });
     const unchanged: Pick<Note, 'values' | 'lists' | 'removed' | 'both'> = { values: last.values, lists: last.lists, removed: last.removed, both: last.both };

@@ -471,6 +471,18 @@ describe('a public repo', () => {
         expect(Object.keys(await saved())).toEqual([CARD]);
     });
 
+    it('a run whose finding a later run made too says so: only the later one still waits', async () => {
+        const ends = async (g: Awaited<ReturnType<typeof host>>) => { const r = await g.compliance.reviews('shop'); if (!r.ok) throw new Error(r.reason); return r.history.map((h) => h.end); };
+        const end = { kind: 'answers', found: 1, asked: ALL.length - 1 };
+        const replaced = { ...end, not_saved: 'A later run shows the same, and that one took its place.' };
+        const g = await host({ files: PUBLIC });
+        await g.look([STRIPE]);
+        await g.look([STRIPE]);
+        expect(await ends(g)).toEqual([{ ...end, waits: true }, replaced]);
+        await g.door.answer(g.held.items()[0]!.id, 'write');
+        expect(await ends(g)).toEqual([end, replaced]);
+    });
+
     it('"Don\'t save" writes nothing at all', async () => {
         const g = await host({ files: PUBLIC });
         await g.look([STRIPE]);

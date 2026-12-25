@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, readFileSync } from 'node:fs';
 import { access, chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
@@ -26,6 +26,17 @@ export class ChangedMeanwhile extends LeftAlone {
     constructor(file: string) { super(file, 'kept changing while Genie looked at it'); }
 }
 
+/** Genie was to make it, and there is one. */
+export class AlreadyThere extends LeftAlone {
+    constructor(file: string) { super(file, 'is there already'); }
+}
+
+/** It was left alone: the refusal the person reads (Tynn #1308), in `words` around why. Anything else is thrown on. */
+export function leftAsItIs(error: unknown, words: (why: string) => string = (why) => why): { ok: false; reason: string } {
+    if (error instanceof LeftAlone) return { ok: false, reason: words(error.message) };
+    throw error;
+}
+
 /** How often a change is made again on what somebody else just wrote. */
 export const CHANGE_TRIES = 5;
 /** A file another program holds for a moment, on Windows (atomic-rename.ts): tried again this much later each time. */
@@ -35,16 +46,47 @@ const HELD = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? 'an error';
 const isGone = (error: unknown): boolean => codeOf(error) === 'ENOENT';
 
-async function bytesOf(path: string): Promise<Buffer | null> {
+/** WHY IT COULD NOT BE READ OR WRITTEN, IN THE PERSON'S WORDS (Tynn #1308), after the file's name. The code is for the log only (`couldNotBe`). */
+export function whyNot(done: 'read' | 'written', error: unknown, platform: NodeJS.Platform = process.platform): string {
+    const code = codeOf(error);
+    // Windows answers these when a file is moved over one that another program holds.
+    const held = platform === 'win32' && (code === 'EPERM' || code === 'EACCES') && (error as NodeJS.ErrnoException).syscall === 'rename';
+    const why = held || code === 'EBUSY' || code === 'ETXTBSY' ? 'another program is using it'
+        : code === 'EPERM' || code === 'EACCES' ? `Genie is not allowed to ${done === 'read' ? 'read' : 'write'} it`
+        : code === 'ENOSPC' || code === 'EDQUOT' ? 'the disk is full'
+        : code === 'EROFS' ? 'the disk is read-only'
+        : null;
+    return `could not be ${done}${why === null ? '' : ` because ${why}`}`;
+}
+
+/** What the log said last of a file that could not be read or written: said again once that has changed, not at every try. */
+const logged = new Map<string, string>();
+/** `whyNot`, with the code in the log. */
+export function couldNotBe(done: 'read' | 'written', path: string, error: unknown): string {
+    const line = `[persons-file] ${path} could not be ${done}: ${codeOf(error)}`;
+    if (logged.get(path) !== line) { logged.set(path, line); console.error(line); }
+    return whyNot(done, error);
+}
+
+/** A file of Genie's own, read or written as `run` does it: an error of the system's is thrown as its name and why, the code in the log. */
+export async function saidInWords<T>(done: 'read' | 'written', path: string, run: () => Promise<T>, words = (why: string): Error => new Error(`${basename(path)} ${why}.`)): Promise<T> {
+    try { const got = await run(); logged.delete(path); return got; } catch (error) {
+        if (typeof (error as NodeJS.ErrnoException | null)?.code !== 'string') throw error;
+        throw words(couldNotBe(done, path, error));
+    }
+}
+
+/** Its bytes; null: there is none. Thrown (LeftAlone) when it cannot be read. */
+export async function bytesOf(path: string): Promise<Buffer | null> {
     for (let attempt = 0; ; attempt += 1) {
-        try { return await readFile(path); } catch (error) {
+        try { const bytes = await readFile(path); logged.delete(path); return bytes; } catch (error) {
             const code = codeOf(error);
             if (code === 'ENOENT') return null;
             if (process.platform === 'win32' && HELD.has(code) && attempt < HELD_DELAYS_MS.length && !(await stat(path).then((s) => s.isDirectory(), () => false))) {
                 await new Promise<void>((done) => { setTimeout(done, HELD_DELAYS_MS[attempt]!); });
                 continue;
             }
-            throw new LeftAlone(path, code === 'EISDIR' || await stat(path).then((s) => s.isDirectory(), () => false) ? 'is not a file' : `could not be read (${code})`);
+            throw new LeftAlone(path, code === 'EISDIR' || await stat(path).then((s) => s.isDirectory(), () => false) ? 'is not a file' : couldNotBe('read', path, error));
         }
     }
 }
@@ -65,12 +107,22 @@ export async function readPersonsFile(path: string): Promise<Seen> {
     return { bytes, text: bytes === null ? null : textOf(path, bytes) };
 }
 
+/** Its text, for a caller that cannot wait: one that is held is not tried again. */
+export function readPersonsFileSync(path: string): string | null {
+    let bytes: Buffer;
+    try { bytes = readFileSync(path); logged.delete(path); } catch (error) {
+        if (isGone(error)) return null;
+        throw new LeftAlone(path, codeOf(error) === 'EISDIR' ? 'is not a file' : couldNotBe('read', path, error));
+    }
+    return textOf(path, bytes);
+}
+
 /** Where it really is: a link inside the workspace is followed, so it stays a link; one that leads out is not. */
 async function realTarget(root: string, path: string): Promise<string> {
     let inside: string;
     try { inside = confinePathSync(root, relative(root, path), 'it was not touched'); } catch { throw new LeftAlone(path, 'leads out of the workspace'); }
     try { return await realpath(inside); } catch (error) {
-        if (!isGone(error)) throw new LeftAlone(path, `could not be read (${codeOf(error)})`);
+        if (!isGone(error)) throw new LeftAlone(path, couldNotBe('read', path, error));
         return join(await realpath(dirname(inside)).catch(() => dirname(inside)), basename(inside));
     }
 }
@@ -99,16 +151,17 @@ async function replaceWhole(target: string, seen: Seen, text: string): Promise<v
         // Moving a file over it would not ask: read-only is the person's word.
         await access(target, constants.W_OK).catch(() => { throw new LeftAlone(target, 'is read-only'); });
         mode = is.mode & 0o7777;
-    } else await mkdir(dirname(target), { recursive: true });
+    }
     const temp = `${target}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
     try {
+        if (seen.bytes === null) await mkdir(dirname(target), { recursive: true });
         await writeFile(temp, text, { encoding: 'utf8', flag: 'wx' });
         if (mode !== null) await chmod(temp, mode);
         // Asked before each try: on Windows a held file is waited for, and it may be the person saving it.
         await renameOver(temp, target, { rename: async (from, to) => { if (!(await still())) throw new ChangedMeanwhile(target); await rename(from, to); } });
     } catch (error) {
         await rm(temp, { force: true }).catch(() => undefined);
-        throw error instanceof LeftAlone ? error : new LeftAlone(target, `could not be written (${codeOf(error)})`);
+        throw error instanceof LeftAlone ? error : new LeftAlone(target, couldNotBe('written', target, error));
     }
 }
 

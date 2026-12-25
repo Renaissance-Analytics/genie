@@ -1,7 +1,8 @@
 import { renameOver } from '../core/atomic-rename.js';
-import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 import { insideOrRoot } from './workspace-confine.js';
+import { readPersonsFile } from './persons-file.js';
 import { nodeSaveFolders, type SaveFolders } from './workspace-save-folders.js';
 import { editedSiteEntry, firstStartWords, formatLike, parseTrustBook, readEnvelopeSites, siteEntryFor, siteKeyFor, siteRunFingerprint, withSiteEntry, type ServableSite, type TrustBook } from '../core/envelope-sites.js';
 import type { CreateSiteInput, SiteInfo, SiteManager } from './site-manager.js';
@@ -61,14 +62,8 @@ let tmpCounter = 0;
 export function nodeEnvelopeFs(): EnvelopeSitesPorts['fs'] & SaveFolders {
     return {
         ...nodeSaveFolders(),
-        readText: async (path) => {
-            try {
-                return await readFile(path, 'utf8');
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-                throw error;
-            }
-        },
+        // The person's files (project.json, .env, AGENT.md): one that is no UTF-8 text would be written back with its letters broken.
+        readText: async (path) => (await readPersonsFile(path)).text,
         writeTextAtomic: async (path, text) => {
             const tmp = `${path}.${process.pid}.${++tmpCounter}.tmp`;
             await writeFile(tmp, text, 'utf8');

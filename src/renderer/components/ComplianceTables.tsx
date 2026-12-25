@@ -62,7 +62,7 @@ function PlanForm({ bridge, workspaceId, drafts, flow, touch, ...run }: FormProp
     const list = (work: readonly WorkStanding[]) => work.map(({ id, title }) => {
         const on = draft.chosen.includes(id);
         return (
-            <div key={id} data-form-control={id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${touch ? 'min-h-11' : 'min-h-8'}`}>
+            <div key={id} data-form-control={id} className={`flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 ${touch ? 'min-h-11' : 'min-h-8'}`}>
                 <Checkbox size={touch ? 'xl' : 'md'} checked={on} label={title} onCheckedChange={(checked) => pick(id, checked)} className={`min-w-48 flex-1 items-center ${touch ? '[&_label]:py-3' : ''}`} />
                 {on ? <Input size={touch ? 'md' : 'sm'} data-form-owner={id} aria-label={`Who has it in hand: ${title}`} placeholder="Who has it in hand?" maxLength={80} autoComplete="off" value={draft.owners[id] ?? ''} onValueChange={(name) => change((now) => ({ ...now, owners: { ...now.owners, [id]: name } }))} className={touch ? '' : 'max-w-56'} /> : null}
             </div>

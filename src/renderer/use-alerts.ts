@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { slugsFor } from '../core/address.js';
-import { alertsBetween, finishAlerts, type Alert, type AlertSnapshot } from '../core/alert-diff.js';
+import { alertAgents, alertsBetween, finishAlerts, type Alert, type AlertSnapshot } from '../core/alert-diff.js';
 import { alertDelivery, alertSound, toastFor } from '../core/alerts.js';
 import { COUNCIL_DECK_PREFIX } from '../core/council-deck.js';
 import { alertVolume } from '../core/sound-volume.js';
@@ -42,7 +42,7 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
         show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}), ...(alert.kind === 'broken' && alert.agentId ? { brokenAgent: alert.agentId } : {}) });
     };
     useEffect(() => {
-        const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: snapshot.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) };
+        const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: alertAgents(snapshot.agents) };
         // A finish is read from the rows against the ref, so it does not wait on the Deck having been read.
         const finishes = finishAlerts(handoffsSeen.current, next.agents);
         handoffsSeen.current = finishes.seen;

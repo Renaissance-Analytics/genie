@@ -22,7 +22,7 @@ const CALLS = [
 ];
 
 const CUT = [
-    { id: 'toolu_4', name: 'Edit', input: { file_path: join(process.cwd(), 'notes.md'), old_string: 'two', new_string: 'three' } },
+    { id: 'toolu_4', name: 'Edit', input: { file_path: join(process.cwd(), 'plan.md'), old_string: 'two', new_string: 'three' } },
     { id: 'toolu_5', name: 'Bash', input: { command: 'npm test' } },
 ];
 

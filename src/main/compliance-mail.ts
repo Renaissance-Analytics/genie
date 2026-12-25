@@ -77,6 +77,16 @@ export class HeldMail {
         });
     }
 
+    /** What a promise is about is less now; `what` null: another mail tells it, so none comes for this one. */
+    isAbout(id: string | null, what: string | null): Promise<void> {
+        return this.#inTurn(async () => {
+            const promises = await this.#read(), promised = id === null ? undefined : promises.get(id);
+            if (id === null || !promised || promised.what === what) return;
+            if (what === null) promises.delete(id); else promises.set(id, { ...promised, what });
+            await this.#save().catch((error: unknown) => this.#failed('change a promise', error));
+        });
+    }
+
     /** At the host's start: whatever an earlier run promised went with it. */
     tellLost(): Promise<void> {
         return this.#inTurn(async () => {
