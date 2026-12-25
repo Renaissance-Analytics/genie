@@ -851,6 +851,7 @@ if (!approvalEnabled) {
         // ANSWER IT. The provider is blocked on one promise, so this is the whole round trip:
         // click → bridge → host → session → driver → the stub, which logs the decision it got.
         const first = parsedOptions[0]?.id;
+        await waitFor(cdp, `document.querySelector('[data-approval-option="${first}"]')?.disabled === false`, 'its buttons to take a press');
         await cdp.evaluate(`document.querySelector('[data-approval-option="${first}"]').click(); true`);
 
         const cleared = await waitFor(

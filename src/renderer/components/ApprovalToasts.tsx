@@ -3,7 +3,7 @@ import { useEffect, useReducer } from 'react';
 import { personLine } from '../../core/person-text.js';
 import { readsOnPage } from '../../core/council-deck.js';
 import { isCouncilRoute } from '../../core/council-page.js';
-import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
+import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
 import type { DeckItem } from '../../core/deck.js';
 import { EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
@@ -85,6 +85,8 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
                 key={item.request}
                 flat
                 compact
+                growsUp
+                heldAs={heldAs(item)}
                 noNote={item.noNote}
                 noteHint={item.noteHint}
                 approval={{ question: personLine(item.title), options, why: whyBesides(item, refused) }}

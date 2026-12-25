@@ -17,7 +17,7 @@ import {
     staleLabel,
     type DeckItem,
 } from '../../core/deck.js';
-import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
+import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import { MaximizeButton, usePreviewFull } from './PreviewFull.js';
 import { previewFullClass } from '../../core/preview-full.js';
@@ -203,7 +203,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 <ApprovalMarker where="the toast at the bottom left" />
             ) : null}
             {item.answer.kind === 'inline' && item.source === 'agent-question' && (looking || !toastIds?.has(item.id)) ? (
-                <ApprovalCard key={item.request} compact noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
+                <ApprovalCard key={item.request} compact heldAs={heldAs(item)} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
             {/*
