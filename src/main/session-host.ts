@@ -2563,7 +2563,7 @@ export class SessionHost {
      * session checks the id, because the renderer is not trusted to send back a valid one. The reason is for the card:
      * a bare `false` reached the console only, and a refused press looked like a dead button (the owner, 2026-10-22).
      */
-    answerApproval(agentId: AgentId, optionId: string, note = ''): { ok: true } | { ok: false; reason: string } {
+    answerApproval(agentId: AgentId, optionId: string, note = '', _request?: string | null): { ok: true } | { ok: false; reason: string } {
         const entry = this.#running.get(agentId);
         if (!entry) return { ok: false, reason: 'this agent is not running' };
         const parked = entry.session.pendingApproval;
