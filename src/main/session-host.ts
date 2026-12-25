@@ -1,3 +1,4 @@
+import { asksElse, type ApprovalAnswered } from '../core/approval-answering.js';
 import { isOsAgent } from '../core/os-agent.js';
 import type { Liveness, StalledReason } from '../core/hung-call.js';
 import { type AccountRecord, type ProviderAccountHome } from '../core/accounts.js';
@@ -2562,12 +2563,16 @@ export class SessionHost {
      * Refuses, WITH THE REASON, when the agent is not running, nothing is parked, or the id was not offered — the
      * session checks the id, because the renderer is not trusted to send back a valid one. The reason is for the card:
      * a bare `false` reached the console only, and a refused press looked like a dead button (the owner, 2026-10-22).
+     *
+     * `request`: the one the answer was shown for (Tynn #1332). It answers that one only. A client from before it names none,
+     * and is answered as it always was.
      */
-    answerApproval(agentId: AgentId, optionId: string, note = '', _request?: string | null): { ok: true } | { ok: false; reason: string } {
+    answerApproval(agentId: AgentId, optionId: string, note = '', request?: string | null): ApprovalAnswered {
         const entry = this.#running.get(agentId);
         if (!entry) return { ok: false, reason: 'this agent is not running' };
         const parked = entry.session.pendingApproval;
         if (!parked) return { ok: false, reason: NOTHING_PARKED };
+        if (request && request !== parked.request) return { ok: false, reason: asksElse(parked.question), ...(parked.request ? { waiting: parked.request } : {}) };
         if (!parked.options.some((o) => o.id === optionId)) return { ok: false, reason: `“${optionId}” is not one of the options this request offered` };
 
         // The person's note, when there is one, reaches the agent after the answer (AgentSession.answerApproval, item 16).

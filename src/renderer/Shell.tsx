@@ -244,7 +244,7 @@ export interface ShellProps {
      * `answering` from this, so only the approval being answered refuses a second press; a window-wide string disabled
      * every approval after the first for the life of the window (the owner, 2026-10-22).
      */
-    answeringApproval: ApprovalAnswering | null;
+    answeringApproval: readonly ApprovalAnswering[] | null;
     /** The host's last refusal, said on the card of the approval it refused. */
     approvalRefusal?: ApprovalRefusal | null | undefined;
     /**
@@ -252,7 +252,7 @@ export interface ShellProps {
      * follows the view; it used to be answered with the route's agent, so on a workspace page a chat approval went nowhere).
      * `note`: the person's words with the answer (beta.33 item 16).
      */
-    onAnswerApproval: (agentId: string, optionId: string, note?: string, approval?: Approval | null) => void;
+    onAnswerApproval: (agentId: string, optionId: string, note: string | undefined, approval: Approval | null) => void;
     /** Answering from the DECK names its agent, because the route is not on that agent. */
     /** Genie's own alert toasts (genie#1211), drawn in the same bottom-left column as the approvals, above them (Tynn #730). */
     alertToasts?: readonly AlertToast[] | undefined;
@@ -1506,6 +1506,7 @@ function ShellBody({
                     view={toasts.view}
                     onAnswer={(item, optionId, note) => onAnswerDeckItem(item, optionId, note)}
                     refusedAnswer={refusedAnswer}
+                    answering={answeringApproval}
                     onExpand={toasts.expand}
                     onOpenAgent={openItem}
                     workspaces={snapshot.workspaces}

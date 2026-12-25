@@ -1111,6 +1111,7 @@ function AgentViewBody({
                     {/* The question it stopped at. The bar does not scroll with the ledger, so it is never parked out of sight. */}
                     {approval && placement === 'stream' ? (
                         <ApprovalCard
+                            key={approval.request}
                             approval={approval}
                             answering={answeringApproval ?? null}
                             refusal={approvalRefusal ?? null}
