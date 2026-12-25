@@ -144,7 +144,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
             }
         }
         for (const [key, e] of Object.entries(list)) if (!here.has(e.agentId) && ports.registered(e.agentId) === false) { delete list[key]; notes.delete(key); }
-        for (const id of [...looked.keys()]) if (!here.has(id)) { looked.delete(id); bound.delete(id); shown.delete(id); }
+        for (const id of [...bound.keys()]) if (!here.has(id)) { looked.delete(id); bound.delete(id); shown.delete(id); }
         return changed;
     };
 
@@ -190,7 +190,9 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 if (remote.status === 'archived') { n.outcome = 'archived'; return true; }
                 const agent = ports.agents().find((a) => a.id === e.agentId);
                 if (!agent) return true;
-                // As it is now: Tynn's answer took a moment, and the person may have set something in it.
+                // As it is now: Tynn's answer took a moment, and the person may have set something in it. The next look reads the
+                // record anew, whatever it was at the last one: a narrower value may go on it here, and be set back at once.
+                looked.delete(e.agentId);
                 const { next, narrower } = reconciled(observed(e, valuesOf(agent, (e.seen.purpose ?? null) as string | null), keptOf(agent), true), heldValues(remote), agent);
                 set(next);
                 if (narrower) {
@@ -353,6 +355,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
             const done: SyncAnswer = put === null ? { ok: true } : put === 'empty' ? { ok: false, reason: NEVER_EMPTY } : await apply(put);
             // Refused: the difference stays, so what is here is not sent as if it had been chosen.
             entries![id] = done.ok && !settled ? { ...e, ...chosen(e, key, choice) } : e;
+            looked.delete(agent.id);
             await pass('write', new Set([...changed, ...(done.ok && choice === 'mine' ? [id] : [])]));
             return done;
         }),

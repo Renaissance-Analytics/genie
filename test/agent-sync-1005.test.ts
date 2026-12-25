@@ -524,6 +524,13 @@ describe('an ordinary difference, and the person sets it again', () => {
         expect(t.patches()).toHaveLength(sent);
         expect(g.view()).toEqual({ state: 'synced' });
     });
+    it('set back right after “Use Tynn’s”, before Genie looked: that is the newest choice, and it goes', async () => {
+        const { g, remote } = await begin();
+        const set = (model: string) => { g.roster[0] = { ...g.roster[0]!, model }; };
+        expect(await g.sync.resolve(g.roster[0]!, 'model', 'tynn', 'sonnet', async () => { set('sonnet'); set('opus'); return { ok: true }; })).toEqual({ ok: true });
+        expect([g.roster[0]?.model, remote.config?.model]).toEqual(['opus', 'opus']);
+        expect(g.view()).toEqual({ state: 'synced' });
+    });
     it('another setting changed in that same moment still goes', async () => {
         const { g, remote } = await begin();
         g.roster[0] = { ...g.roster[0]!, mode: 'automated' };
