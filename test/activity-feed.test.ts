@@ -55,7 +55,7 @@ describe('the live feed — its real session events, newest first', () => {
         const running = feed([
             at(2, tool({ toolCallId: 'c1', status: 'pending', rawInput: { command: 'npm ci' } })),
             at(1, tool({ toolCallId: 'c1', name: null, status: 'in_progress', toolKind: null, rawInput: null })),
-        ]).items;
+        ], { ...idle, turnState: 'working' }).items;
         expect(running).toHaveLength(1);
         expect(running[0]).toMatchObject({ kind: 'command', text: 'npm ci', status: 'running' });
         const failed = feed([

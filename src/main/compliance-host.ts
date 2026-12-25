@@ -195,8 +195,8 @@ export class ComplianceHost {
         if (folder === null) return NO_WORKSPACE;
         const changes = profileChangesOf(given, questionsOf(this.#shown()));
         if (changes === null) return { ok: false, reason: 'Each answer names a question there is, with yes, no, or null to take it back.' };
-        return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (found) => withAnswers(profileOf(found), changes, by, this.#today()),
-            agentId === null ? null : { agentId, what: `your answers to ${[...changes.keys()].join(', ')}` }, { same: JSON.stringify([by, agentId, [...changes.keys()].sort()]) });
+        return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (found, about) => withAnswers(profileOf(found), new Map([...changes].filter(([id]) => about.includes(id))), by, this.#today()),
+            { by: JSON.stringify([by, agentId]), about: [...changes.keys()], words: (ids) => `your answers to ${ids.join(', ')}` }, agentId);
     }
 
     /**
@@ -208,10 +208,11 @@ export class ComplianceHost {
         if (folder === null) return NO_WORKSPACE;
         const ids = [...found.keys()], questions = questionsOf(this.#shown());
         if (!ids.every((id) => questions.has(id))) return { ok: false, reason: 'Each answer names a question there is. Nothing was saved.' };
-        return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (text) => {
-            const profile = profileOf(text), open = ids.filter((id) => profile.state !== 'known' || !profile.answers.has(id));
+        // `review`: apart from what the agent itself answers, which this never takes the place of.
+        return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (text, about) => {
+            const profile = profileOf(text), open = about.filter((id) => profile.state !== 'known' || !profile.answers.has(id));
             return withAnswers(profile, new Map(open.map((id) => [id, 'yes'] as const)), 'agent', this.#today(), found);
-        }, agentId === null ? null : { agentId, what: `what the repo shows about ${ids.join(', ')}` }, { settled });
+        }, { by: JSON.stringify(['review', agentId]), about: ids, words: (left) => `what the repo shows about ${left.join(', ')}` }, agentId, settled);
     }
 
     /**

@@ -1,7 +1,8 @@
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AGENT_NAME } from '../core/agent-adoption.js';
 import { renameOver } from '../core/atomic-rename.js';
+import { readPersonsFile } from './persons-file.js';
 import { agentConfigWrite, frontmatterMove, type AgentConfig } from '../core/agent-config.js';
 
 /**
@@ -36,14 +37,8 @@ let tmpCounter = 0;
 export function nodeAgentConfigFs(): AgentConfigFs {
     return {
         listDirs: async (dir) => (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name),
-        readText: async (path) => {
-            try {
-                return await readFile(path, 'utf8');
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-                throw error;
-            }
-        },
+        // The person's files (project.json, .env, AGENT.md): one that is no UTF-8 text would be written back with its letters broken.
+        readText: async (path) => (await readPersonsFile(path)).text,
         writeTextAtomic: async (path, text) => {
             const tmp = `${path}.${process.pid}.${++tmpCounter}.tmp`;
             await writeFile(tmp, text, 'utf8');
