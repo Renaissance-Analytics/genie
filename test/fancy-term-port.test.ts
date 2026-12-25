@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fancyTermPort, type HostBackend } from '../src/main/fancy-term-port.js';
 import { TerminalHost } from '../src/main/terminal-host.js';
 
@@ -253,6 +253,9 @@ describe('a spawn the engine could not make', () => {
 });
 
 describe('environment for a supervised process', () => {
+    beforeEach(() => { vi.stubEnv('CODEX_EXEC_SERVER_URL', undefined); });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
     it('passes an env map through to the engine, and passes NOTHING when none is given', () => {
         // A background process or a site's server needs the service env (§6.6); a plain shell
         // must not get an empty env object that the engine could read as "replace the user's".
@@ -261,8 +264,8 @@ describe('environment for a supervised process', () => {
         port.open({ cwd: '/repo', command: 'php artisan queue:work', env: { APP_ENV: 'local' } });
         port.open({ cwd: '/repo' });
         expect(f.created[0]).toMatchObject({ env: { APP_ENV: 'local' } });
-        // Every terminal carries GENIE_TERMINAL_ID (§6.9); a plain shell gets THAT and nothing else — the engine merges it over the user's environment.
-        expect(f.created[1]!.env).toEqual({ GENIE_TERMINAL_ID: (f.created[1] as { id: string }).id });
+        // Every terminal carries GENIE_TERMINAL_ID (§6.9) and Codex's blank variable (terminal-env-contract.test.ts); a plain shell gets THOSE and nothing else — the engine merges them over the user's environment.
+        expect(f.created[1]!.env).toEqual({ GENIE_TERMINAL_ID: (f.created[1] as { id: string }).id, CODEX_EXEC_SERVER_URL: ' ' });
     });
 });
 

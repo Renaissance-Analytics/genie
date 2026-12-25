@@ -3,6 +3,7 @@ import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import { HostButton } from './HostButton.js';
 import { WhoHasAccess } from './WhoHasAccess.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
+import { NoToolScan, useToolScan, type ToolScan } from './ToolScan.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
 import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
 import { useHostPathPicker } from './HostPathPicker.js';
@@ -26,7 +27,7 @@ import { PairGuide } from './PairGuide.js';
 import { isHere, toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
-import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, cliFix, copiesWords, formatElapsed, installNote, langView, looksOnOpen, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
+import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, checkNow, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, navGroupsFor, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
@@ -1354,17 +1355,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         const tick = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(tick);
     }, [running]);
-    const looking = useOnlyLook() !== null;
-    // First run: the surface has never been scanned — scan once on open instead of drawing skeletons until a click.
-    const asked = useRef(false);
-    useEffect(() => {
-        // Open with a scan six hours old and it reads the newest versions again by itself (Tynn #1241); the host has the last word.
-        // With one that is newer, the host looks only for what was not there.
-        if (!looking && !asked.current && looksOnOpen(tc, Date.now())) {
-            asked.current = true;
-            onAction({ kind: 'toolchain.check' });
-        }
-    }, [tc, onAction, looking]);
+    const scan = useToolScan(tc, onAction);
     const servicesWaiting = (data.services?.instances ?? []).filter((s) => s.status === 'docker-not-running').length;
     const groups = tc ? toolchainCards(tc) : [];
     const problems = tc ? toolchainProblems(tc, servicesWaiting) : [];
@@ -1422,7 +1413,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                 </div>
             </div>
             {tc === null ? (
-                <Skeletons rows={6} />
+                <NoToolScan scan={scan}><Skeletons rows={6} /></NoToolScan>
             ) : (
                 // ONE LAYOUT AT EVERY WIDTH (Tynn #1062): measured on the space the page really has (a container query, not
                 // the window's width, which the chat and the Settings menu share). With room, the chosen tool's panel sits
@@ -1517,7 +1508,9 @@ export function ProblemsStrip({ problems, busy, onAction, onOpen }: { problems: 
                     </div>
                     <span className="ml-auto flex shrink-0 items-center gap-2">
                         {p.note ? <AsksPassword data-problem-note={p.key} /> : null}
-                        {p.action ? (
+                        {p.action?.kind === 'toolchain.checkUpdates' ? (
+                            <HostButton type="button" size="sm" color="red" action="toolchain.check" of={p.key} data-problem-action={p.key} disabled={busy} run={() => onAction(p.action!)}>{p.label}</HostButton>
+                        ) : p.action ? (
                             <Button type="button" size="sm" color="red" data-problem-action={p.key} disabled={busy} onClick={() => onAction(p.action!)}>{p.label}</Button>
                         ) : (
                             <Button type="button" size="sm" variant="ghost" data-problem-action={p.key} onClick={() => onOpen(p.card)}>{p.label}</Button>
@@ -1634,7 +1627,7 @@ function InUse({ card }: { card: ToolCard }) {
 
 /** A card's status in its corner: an icon, named for a screen reader and on hover. Quiet and missing cards have none. */
 function CardStatus({ card }: { card: ToolCard }) {
-    const word = card.tool?.signedOut ? 'Not signed in' : card.tool ? cliFix(card.tool, undefined)?.word ?? toneLabel(card.tool.tone, card.tool.noFixes) : null;
+    const word = card.tool?.unchecked ? noVersionWord(card) : card.tool?.signedOut ? 'Not signed in' : card.tool ? cliFix(card.tool, undefined)?.word ?? toneLabel(card.tool.tone, card.tool.noFixes) : null;
     const look = {
         ok: { icon: 'check', tone: 'bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]', word: word ?? 'Up to date' },
         update: { icon: 'arrow-up', tone: 'bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] text-[var(--warning)]', word: word ?? 'Update available' },
@@ -1697,7 +1690,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     if (t && t.tone === 'broken') {
         actions = <span data-card-primary={t.missing ? 'install' : 'repair'} className="contents"><CliRepairAction t={t} install={install} busy={busy} updating={updating} onAction={onAction} /></span>;
     } else if (t && t.unanswered) {
-        actions = <Button type="button" size="sm" color="blue" data-card-primary="check" data-action="toolchain-check-again" disabled={busy} onClick={() => onAction({ kind: 'toolchain.check' })}>Check again</Button>;
+        // `unchecked` (Tynn #1259): whether it is there is not known, so an install is never offered for it.
+        actions = <HostButton type="button" size="sm" color="blue" action="toolchain.check" of={card.key} data-card-primary="check" data-action="toolchain-check-again" disabled={busy} run={() => onAction(t.unchecked ? checkNow(t) : { kind: 'toolchain.check' })}>{t.unchecked ? 'Check now' : 'Check again'}</HostButton>;
     } else if (t && t.installed !== null && t.daemon) {
         // Tynn #970: Docker installed and not usable says so, ahead of any version talk; Start is one password prompt.
         const words = DOCKER_DAEMON_WORDS[t.daemon];
@@ -1871,7 +1865,7 @@ function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card
             ) : (
                 <section data-tool-panel={card.key} className="flex flex-col gap-1 px-5 py-3.5 text-sm">
                     <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">On this machine</h4>
-                    <p className="text-[var(--fg-2)]">{card.tool?.installed ? `${card.title} ${card.tool.installed}` : card.tool && isHere(card.tool) ? `${card.title} is on this machine.` : `${card.title} is not on this machine.`}</p>
+                    <p className="text-[var(--fg-2)]">{card.tool?.unchecked ? `Genie could not check ${card.title}.` : card.tool?.installed ? `${card.title} ${card.tool.installed}` : card.tool && isHere(card.tool) ? `${card.title} is on this machine.` : `${card.title} is not on this machine.`}</p>
                     {card.tool?.product ? <p className="text-xs text-[var(--fg-3)]">{`${card.tool.product.name} ${card.tool.product.installed}`}</p> : null}
                     {card.tool?.latest && card.tool.latest !== (card.tool.product?.installed ?? card.tool.installed) ? <p className="text-xs text-[var(--fg-3)]">Newest: {card.tool.latest}</p> : null}
                     {card.tool?.source ? <p className="text-xs text-[var(--fg-3)]">Updates from {card.tool.source}.</p> : null}
@@ -2335,7 +2329,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             {active === 'appearance' ? <SetSection title="Appearance" desc="How Genie looks on this device.">{rows('appearance')}</SetSection> : null}
                             {active === 'tynn' ? <SetSection title="Tynn" desc="Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out." data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
                             {active === 'github' ? <SetSection title="GitHub" desc="Sign in to the Genie AOS app: who you are on GitHub, where the app is installed, and what it may do there." data-settings-github=""><GithubBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
-                            {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><ProvidersBlock providers={providers} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} /> : null}</SetSection> : null}
+                            {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><Providers toolchain={data.toolchain} providers={providers} onAction={onAction} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} /> : null}</SetSection> : null}
                             {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}</SetSection> : null}
                             {active === 'prompts' ? <SavedPrompts raw={values === null ? undefined : values['saved_prompts']} bindings={bindingsFrom(values)} onAction={onAction} /> : null}
                             {active === 'agent-mcp' ? (
@@ -2399,13 +2393,25 @@ export interface ProviderStatus {
     readonly provider: string;
     readonly name: string;
     readonly installed: boolean | null;
+    /** It could not be checked: why (Tynn #1259). `installed` is `null` with it. */
+    readonly unchecked?: string | undefined;
     readonly version: string | null;
     readonly signedOut: { readonly agentId: string; readonly agentName: string } | null;
     readonly onLogin?: ((agentId: string) => void) | undefined;
 }
 
-export function ProvidersBlock({ providers, onNavigate }: { providers: readonly ProviderStatus[] | undefined; onNavigate: SurfaceProps['onNavigate'] }) {
-    if (providers === undefined) return <Skeletons rows={2} />;
+const PROVIDER_ROW: Readonly<Record<string, string>> = { claude: 'claude-code', codex: 'codex' };
+
+/** The block with its scan: it asks for one when there is none, as the Toolchain page does. */
+function Providers({ toolchain, providers, onAction, onNavigate }: { toolchain: FeatureData['toolchain']; providers: readonly ProviderStatus[] | undefined; onAction: SurfaceProps['onAction']; onNavigate: SurfaceProps['onNavigate'] }) {
+    const scan = useToolScan(toolchain, onAction);
+    return <ProvidersBlock providers={providers} scan={scan} onCheck={(provider) => onAction({ kind: 'toolchain.checkUpdates', tool: PROVIDER_ROW[provider] ?? provider })} onNavigate={onNavigate} />;
+}
+
+const NO_SCAN: ToolScan = { state: 'waiting', failed: null, again: async () => ({ ok: false, reason: 'This page cannot ask for a check.' }) };
+
+export function ProvidersBlock({ providers, scan = NO_SCAN, onCheck, onNavigate }: { providers: readonly ProviderStatus[] | undefined; scan?: ToolScan | undefined; onCheck?: ((provider: string) => unknown) | undefined; onNavigate: SurfaceProps['onNavigate'] }) {
+    if (providers === undefined) return <NoToolScan scan={scan} />;
     return (
         <ul className="divide-y divide-[var(--border-1)]">
             {providers.map((p) => {
@@ -2414,11 +2420,16 @@ export function ProvidersBlock({ providers, onNavigate }: { providers: readonly 
                 return (
                     <li key={p.provider} data-provider={p.provider} className="flex flex-wrap items-center gap-3 py-2 text-sm">
                         <ProviderLogo provider={p.provider} size="md" className="text-[var(--fg-1)]" />
-                        {p.installed === null ? <span className="text-[var(--fg-3)]">not checked yet</span> : p.installed ? <Badge variant="soft" size="sm">{p.version ?? 'installed'}</Badge> : <span className="text-[var(--warning)]">not installed</span>}
+                        {p.unchecked !== undefined ? (
+                            <span data-provider-unchecked={p.provider} className="min-w-0 flex-1 basis-40 text-[var(--warning)]">could not check<span className="block text-xs [overflow-wrap:anywhere] text-[var(--fg-3)]">{p.unchecked}</span></span>
+                        ) : scan.state === 'asking' && p.installed !== true ? (
+                            <span data-provider-checking={p.provider} role="status" className="flex items-center gap-1.5 text-[var(--fg-2)]"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />checking</span>
+                        ) : p.installed === null ? <span className="text-[var(--fg-3)]">not checked yet</span> : p.installed ? <Badge variant="soft" size="sm">{p.version ?? 'installed'}</Badge> : <span className="text-[var(--warning)]">not installed</span>}
                         {out ? <span data-provider-signed-out={p.provider} className="text-[var(--danger)]">signed out ({out.agentName})</span> : null}
                         <span className="ml-auto flex items-center gap-2">
                             {out && login ? <Button type="button" size="sm" data-action={`provider-login-${p.provider}`} onClick={() => login(out.agentId)}>Log in</Button> : null}
-                            {p.installed === false ? <Button type="button" size="sm" variant="ghost" onClick={() => onNavigate('genie://settings/toolchain')}>Install in Toolchain</Button> : null}
+                            {p.unchecked !== undefined && onCheck ? <HostButton type="button" size="sm" action="toolchain.check" of={PROVIDER_ROW[p.provider] ?? p.provider} data-action={`provider-check-${p.provider}`} run={() => onCheck(p.provider)}>Check now</HostButton> : null}
+                            {p.installed === false && scan.state !== 'asking' ? <Button type="button" size="sm" variant="ghost" onClick={() => onNavigate('genie://settings/toolchain')}>Install in Toolchain</Button> : null}
                         </span>
                     </li>
                 );
