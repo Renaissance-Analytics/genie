@@ -103,6 +103,8 @@ describe('a press the host never answered ends when the host shows its outcome',
         'agent.stop-turn': [agentSays('a', session({})), agentSays('a', session({ turnState: 'idle' }))],
         'agent.resume-limit': [row({ limit: { state: 'needs-person' } }), row({ limit: { state: 'open' } })],
         'agent.account-retry': [row({ accountPaused: { reason: 'billing_error' } }), row({ accountPaused: null })],
+        'accounts.switch': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: true }] }],
+        'accounts.read-usage': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: false, usage: { state: 'reading' } }] }],
         'accounts.dismiss-offer': [{ offers: [{ id: 'a' }] }, { offers: [] }],
         'flow.stop': [{ flows: [{ flowId: 'a', at: '1' }] }, { flows: [{ flowId: 'a', at: '2' }] }],
         'mcp.retry': [{ mcp: { trying: true } }, { mcp: { trying: false } }],
@@ -136,6 +138,12 @@ describe('a press the host never answered ends when the host shows its outcome',
         await says({ rows: [{ id: `t${n}`, limit: { state: 'paused' } }] });
         await says(open);
         expect(button().disabled).toBe(false);
+    });
+
+    it('an account that was added is there: the yes to it is over (Tynn #1205)', () => {
+        const one = { id: 'x', label: 'Studio', active: false };
+        expect(pressOver('accounts.switch', 'add Studio', { accounts: [] }, { accounts: [one] })).toBe(true);
+        expect(pressOver('accounts.switch', 'add Other', { accounts: [] }, { accounts: [one] })).toBe(false);
     });
 
     it('Genie’s own tools serve again: Try again is over', () => {
@@ -219,6 +227,9 @@ describe('where it is wired', () => {
     it('the window and the phone pass on what the host says', () => {
         expect(read('App.tsx').match(/useHostSays\(/g)).toHaveLength(2);
         expect(read('Shell.tsx')).toContain('useHostSays({ update: updateState ?? undefined })');
+    });
+    it('the window passes on its accounts (Tynn #1205)', () => {
+        expect(read('App.tsx')).toContain('offers: accountsSnapshot?.offers, accounts: knownAccounts,');
     });
     it('the folder a repo is in now is the person’s to choose', () => {
         expect(read('App.tsx')).toContain('theirs(pickFolder(`Where is ${slug} now?');

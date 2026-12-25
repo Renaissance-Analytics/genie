@@ -22,6 +22,9 @@ import { AppWakeCapControl } from './AppWakeCapControl.js';
 import { FidelityDot } from './Dashboard.js';
 import { Flash } from './Flash.js';
 import { BAR_ACTION, TopBar } from './TopBar.js';
+import { ErrorBoundary } from './ErrorBoundary.js';
+import type { WorkspaceTabsProps } from './WorkspaceTabs.js';
+import { AgentPageTabs } from '../agent-tabs-context.js';
 import { GitReadProblem } from './GitReadProblem.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import type { TerminalPaneProps } from './TerminalPane.js';
@@ -247,12 +250,15 @@ const REPAIR_LABEL = (r: Repair): string =>
 
 export interface AgentViewProps {
     /**
-     * THE ONE BAR (TopBar.tsx; the owner on beta.64): the page's top bar, given what the agent puts at its right end (its
-     * state, its own views, its actions). Shell hands in its workspace's tab strip, so an agent opens inside its workspace's
-     * bar exactly as the workspace's own views do. Absent (the Doctor window, an agent with no workspace) = the same bar,
-     * the agent its one tab.
+     * THE ONE BAR (TopBar.tsx; the owner on beta.64): what its workspace's tab strip shows, so an agent opens inside its
+     * workspace's bar exactly as the workspace's own views do; the agent puts its state, its own views and its actions at the
+     * right end. Absent (the Doctor window, an agent with no workspace) = the same bar, the agent its one tab.
+     *
+     * DATA, never a function that draws: `stableView` hands a function on as one that never changes and answers with the props last
+     * on the screen, so the bar was missing when the workspaces came after the agent, and a new agent had no tab (Tynn #1230).
+     * The agents on it come by AgentTabsProvider (agent-tabs-context.tsx): their states change all the time, and this page does not.
      */
-    bar?: ((trailing: ReactNode) => ReactNode) | undefined;
+    strip?: (Omit<WorkspaceTabsProps, 'agents' | 'current' | 'path' | 'planToggle' | 'trailing'> & { readonly onPlanToggle?: (() => void) | undefined }) | undefined;
     /** The Active Plan column shown (beta.33 item 11: hidden from the workspace tab row's toggle); absent = shown. */
     planOpen?: boolean | undefined;
     /** Where the plan column's width is remembered (genie#1280); `undefined` = the browser's localStorage, `null` = nowhere. */
@@ -314,6 +320,8 @@ export interface AgentViewProps {
     onRange?: ((range: TimeRange | null) => void) | undefined;
     /** Take Over (§1): open this agent's TUI in a new window. */
     onTakeOver?: ((agentId: string) => void) | undefined;
+    /** It is being opened: its buttons show it (Tynn #1230). */
+    takingOver?: boolean | undefined;
     /** The chat is already on this page beside the view (the doctor window): no Chat button that would go nowhere. */
     chatInView?: boolean | undefined;
     /** Agent operations (§6.2); absent = none offered. */
@@ -437,7 +445,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
-    chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, bar, chatInView = false, ops,
+    chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
     startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
@@ -923,15 +931,15 @@ function AgentViewBody({
                             )}
                             {/* Take over and Open TUI only where this window can open one: a button with nothing behind it is not drawn. */}
                             {onTakeOver ? (
-                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="take-over" onClick={() => onTakeOver(agent.id)} aria-label="Take over" title="Take over (⌘⇧T)" className={BAR_ACTION}>
+                                <HostButton action="agent.take-over" of={agent.id} underWay={takingOver} variant="ghost" size="xs" labelClassName="contents" type="button" data-action="take-over" run={() => onTakeOver(agent.id)} aria-label="Take over" title="Take over (⌘⇧T)" className={BAR_ACTION}>
                                     <Icon name="square-terminal" size="xs" />
-                                </Button>
+                                </HostButton>
                             ) : null}
                             {/* In the error state (the board): the agent's TUI, to diagnose it — called what it is, never "terminal" (Tynn #851). */}
                             {actions.openTerminal && onTakeOver ? (
-                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="open-tui-header" aria-label="Open TUI" title="Open the agent’s TUI: diagnostics and logins" onClick={() => onTakeOver(agent.id)} className={BAR_ACTION}>
+                                <HostButton action="agent.take-over" of={agent.id} underWay={takingOver} variant="ghost" size="xs" labelClassName="contents" type="button" data-action="open-tui-header" aria-label="Open TUI" title="Open the agent’s TUI: diagnostics and logins" run={() => onTakeOver(agent.id)} className={BAR_ACTION}>
                                     <Icon name="app-window" size="xs" />
-                                </Button>
+                                </HostButton>
                             ) : null}
                     {ops && menu.length > 0 ? (
                         <>
@@ -969,7 +977,14 @@ function AgentViewBody({
                         </span>
                     </>
                 );
-                if (bar) return bar(barEnd);
+                if (strip) {
+                    const { onPlanToggle, ...shown } = strip;
+                    return (
+                        <ErrorBoundary surface="Tab strip" resetKeys={[agent.id]}>
+                            <AgentPageTabs {...shown} current={{ kind: 'agent', id: agent.id }} path={agent.cwd ?? null} trailing={barEnd} {...(onPlanToggle ? { planToggle: { open: planOpen === true, onToggle: onPlanToggle } } : {})} />
+                        </ErrorBoundary>
+                    );
+                }
                 return (
                     <TopBar trailing={barEnd}>
                         <Tabs activeTab="self" onTabChange={() => {}} className="flex min-w-0 items-stretch">
@@ -1287,7 +1302,10 @@ function AgentViewBody({
                                         {session?.mcpServers ? (
                                             session.mcpServers.includes('genie') ? (
                                                 <span data-rail-mcp="given" className="flex items-center gap-2">Genie’s MCP — given to this session <Button size="xs" type="button" data-door="mcp-tools" onClick={() => onNavigate('genie://settings/mcp')} className="rounded-md border border-[var(--border-1)] px-1.5 text-[11px] hover:bg-[var(--bg-2)]">its tools →</Button></span>
-                                            ) : (
+                                            ) : session.starting === true ? (
+                                                // Its servers are still being prepared (Tynn #1230): nothing is missing yet.
+                                                <span data-rail-mcp="starting">This session is starting. Genie’s MCP connects with it.</span>
+                                            ) : !session.running ? null : (
                                                 <span data-rail-mcp="missing" className="text-[var(--warning)]">This session was not given Genie’s MCP — it started before the server was listening. Restart it to connect.</span>
                                             )
                                         ) : null}
@@ -1463,10 +1481,10 @@ function AgentViewBody({
                                             {has.has('tui') && onTakeOver ? (
                                                 <div data-settings-row="tui" className={rowClass}>
                                                     <span className={labelClass}>TUI</span>
-                                                    <Button size="xs" type="button" data-action="open-tui" title="Open the agent’s TUI in a window of its own" onClick={() => onTakeOver(agent.id)} className="flex items-center gap-1.5 rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
-                                                        <Icon name="square-terminal" size="xs" />
-                                                        Open TUI
-                                                    </Button>
+                                                    <HostButton action="agent.take-over" of={agent.id} underWay={takingOver} size="xs" type="button" data-action="open-tui" title="Open the agent’s TUI in a window of its own" run={() => onTakeOver(agent.id)} className="flex items-center gap-1.5 rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
+                                                        {takingOver ? null : <Icon name="square-terminal" size="xs" />}
+                                                        {takingOver ? 'Opening…' : 'Open TUI'}
+                                                    </HostButton>
                                                     {help('Diagnostics and logins.')}
                                                 </div>
                                             ) : null}
@@ -1735,10 +1753,10 @@ function AgentViewBody({
                                 <span className="text-[11px] text-[var(--fg-4)]">live, read-only here</span>
                                 <span className="flex-1" />
                                 {onTakeOver ? (
-                                    <Button size="xs" labelClassName="contents" type="button" data-action="take-over-rail" onClick={() => onTakeOver(agent.id)} className="flex items-center gap-1.5 text-[12px] text-[var(--fg-2)]">
-                                        Take over
+                                    <HostButton action="agent.take-over" of={agent.id} underWay={takingOver} size="xs" labelClassName="contents" type="button" data-action="take-over-rail" run={() => onTakeOver(agent.id)} className="flex items-center gap-1.5 text-[12px] text-[var(--fg-2)]">
+                                        {takingOver ? 'Opening…' : 'Take over'}
                                         <span className="font-mono text-[10px] text-[var(--fg-4)]">⌘⇧T</span>
-                                    </Button>
+                                    </HostButton>
                                 ) : null}
                             </div>
                             <p className="font-mono text-[11px] text-[var(--fg-3)]">{lastOutputLabel(termBlock.lastOutputAt, clock())}</p>
@@ -1758,7 +1776,7 @@ function AgentViewBody({
                             <div className="flex items-center gap-2">
                                 {/* No Restart of its own (genie#1238): the header's Restart is the one, in the same view. */}
                                 {/* The board's door in the block: the agent's TUI (Take Over) — the same door the header offers, where the reader is looking. Never called a terminal (Tynn #851). */}
-                                {onTakeOver ? <Button size="xs" type="button" data-action="open-tui-rail" title="Open the agent’s TUI: diagnostics and logins" onClick={() => onTakeOver(agent.id)} className="flex h-[26px] items-center rounded-lg border border-[var(--border-1)] px-2.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Open TUI</Button> : null}
+                                {onTakeOver ? <HostButton action="agent.take-over" of={agent.id} underWay={takingOver} size="xs" type="button" data-action="open-tui-rail" title="Open the agent’s TUI: diagnostics and logins" run={() => onTakeOver(agent.id)} className="flex h-[26px] items-center rounded-lg border border-[var(--border-1)] px-2.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">{takingOver ? 'Opening…' : 'Open TUI'}</HostButton> : null}
                                 <CopyLogButton text={[ended.reason, ended.lastTool ?? '', ended.log].filter(Boolean).join('\n')} />
                             </div>
                         </section>

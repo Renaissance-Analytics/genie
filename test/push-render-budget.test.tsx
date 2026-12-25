@@ -129,6 +129,8 @@ describe('a push costs what it changed (the real Shell, rendered)', () => {
         const rowsMeasured = measured.mock.contexts.filter((el) => (el as Element).hasAttribute?.('data-react-fancy-virtual-row-id')).length;
         measured.mockRestore();
 
+        // POSITIVE CONTROL: the page's own strip shows it, on wren's tab.
+        expect(host.querySelector('[data-workspace-tab="agent:a_wren"] [data-agent-state]')?.getAttribute('data-agent-state')).toBe('working');
         // POSITIVE CONTROL: the push reached the window (the rail draws the estate).
         expect(n('Sidebar')).toBeGreaterThan(0);
         expect({

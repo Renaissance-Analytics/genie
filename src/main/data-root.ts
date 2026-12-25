@@ -184,7 +184,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/php-trust/', 'the CA bundle PHP is given', { names: ['genie-ca-bundle.pem', 'zzz-genie-trust.ini'] }),
     machine('runtime/hosts.next', 'the hosts file about to be installed'),
     machine('runtime/mailpit-auth/', 'the mail engine’s password file, written from the inboxes'),
-    machine('runtime/claude-launch/', 'the settings Genie starts Claude Code with in a Take Over terminal'),
+    machine('runtime/claude-launch/', 'what Genie starts Claude Code with in a Take Over terminal: its settings and the agent’s Tynn key, removed when it ends'),
     machine('runtime/untrusted-agent/', 'the instructions generated for an agent in a workspace not yet trusted'),
     machine('runtime/local-staging/', 'uploads on their way to a workspace'),
     machine('runtime/.updater/', 'the updater’s own Chromium folder'),
