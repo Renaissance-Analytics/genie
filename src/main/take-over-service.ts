@@ -29,7 +29,7 @@ export interface TakeOverServicePorts {
     find(id: string): AgentRecord | null;
     workspacePath(record: AgentRecord): string | null;
     /** The provider's own CLI, resolved the way a session resolves it, with what Genie starts it with (take-over-launch.ts). */
-    launchFor(record: AgentRecord, /** What this one window is known by to Genie's server. */ caller: string): Promise<TakeOverLaunch>;
+    launchFor(record: AgentRecord, /** What this one window is known by to Genie's server. */ caller: string, /** The person's own settings, none of the project's. */ ownSettingsOnly: boolean): Promise<TakeOverLaunch>;
     /**
      * THE WORKSPACE'S VERDICT AS IT IS NOW (Tynn #364), the one its agents read (genie-host's `hostUntrustedNow`): read at each
      * click, never kept. `true` = not trusted, or not read yet.
@@ -74,8 +74,12 @@ export class TakeOverService {
         if (!asked.ok) return asked;
         // Already open: found, and nothing is made for it.
         if (this.#ports.host.probe(asked.record.id) !== null) return this.#ports.host.start(asked.record, asked.path, '', { window: false });
+        // Before anything is made for it. What stands on its answer is asked again below.
+        let seen: PluginSeen | null;
+        try { seen = await this.#ports.projectPlugin?.(asked.record, asked.path) ?? null; }
+        catch { return { ok: false, reason: 'Genie could not read the project’s Claude settings, so it opened nothing. Try again.' }; }
         const caller = `takeover_${randomUUID()}`;
-        const launch = await this.#ports.launchFor(asked.record, caller);
+        const launch = await this.#ports.launchFor(asked.record, caller, seen !== null);
         if (!launch.ok) return launch;
         // Asked again: trust, the account or the workspace may have changed while the key was read.
         const now = this.#mayStart(agentId);
