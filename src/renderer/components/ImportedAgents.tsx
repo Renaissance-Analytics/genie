@@ -1,146 +1,158 @@
 import { Button, Icon, Modal } from '@particle-academy/react-fancy';
-import { useState } from 'react';
-import { Flash } from './Flash.js';
-import { importedAgentsOffer, type ImportedAgent } from '../../core/agent-adoption.js';
+import { useState, type ReactNode } from 'react';
+import { importedAgentsOffer, NO_FILES_HERE, type ImportedAgent, type SharedOnly } from '../../core/agent-adoption.js';
+import type { DeletePlan } from '../../core/agent-ops.js';
 import { LookOff } from '../only-look.js';
 import { widerLine, type WiderSettings } from '../../core/shared-agent-settings.js';
+import { HostButton } from './HostButton.js';
 import { ProviderLogo } from './ProviderLogo.js';
+import { RemoveAgentForm } from './RemoveAgentForm.js';
 
 /**
- * "IT CAME WITH AGENTS" (Add workspace parity item 6; Genie 1's WorkspaceBroughtAgents + ImportedAgents, genie#459). After
- * a workspace is added, the agents it brought on disk and has not registered here — each with Adopt, or the reason it
- * cannot be adopted — and Open workspace. Offered, never automatic. Adopting reads the AGENT.md and never rewrites it, and
- * the screen says so: the file is the thing a person is afraid for.
+ * A WORKSPACE'S AGENTS, AND ONE BUTTON FOR EACH (Tynn #1016): Mount puts one on this computer, Unmount takes it off. The
+ * agents mounted here, those whose files came with the workspace, and those of its Tynn project whose files are not here yet,
+ * in one list by name: a row stays where it is when its button is pressed. Mounting reads an AGENT.md and never rewrites it.
  *
- * The view is hook-free (a test renders and presses it); `ImportedAgentsModal` holds the list and the busy state.
+ * The views are hook-free (a test renders and presses them); `ImportedAgentsModal` holds its own list.
  */
 
 const muted = 'text-xs text-[var(--fg-3)]';
+const ROW = 'flex flex-col gap-2 rounded-md border border-[var(--border-1)] px-2.5 py-1.5';
 
-/**
- * The `.agents/*` with no registration here — ONE list for both screens (the offer after an add, the workspace's roster):
- * each with its button, or the reason Genie will not take it and no button. `verb` is the screen's word for it. Called as a
- * function, not mounted as a component: the views stay one hook-free tree a test can walk and press.
- */
-function unregisteredAgentList({ agents, busy, verb, onAct }: { agents: readonly ImportedAgent[]; busy: string | null; verb: { action: string; label: string; busyLabel: string }; onAct: (name: string, accepted?: WiderSettings) => void }) {
-    if (agents.length === 0) return null;
+function Name({ name, provider, star = false }: { readonly name: string; readonly provider: string | null; readonly star?: boolean }) {
     return (
-        <ul className="flex flex-col gap-1.5">
-            {agents.map((a) => (
-                <li key={a.name} data-imported-agent={a.name} className="flex items-start justify-between gap-3 rounded-md border border-[var(--border-1)] px-2.5 py-1.5">
-                    <div className="flex min-w-0 flex-col">
-                        <span className="font-mono text-xs font-semibold">{a.name}{a.provider ? <ProviderLogo provider={a.provider} size="xs" className="ml-2 align-middle" /> : null}</span>
-                        <span className={`${muted} font-mono`}>{a.instructions}</span>
-                        {a.refusal ? <span data-adopt-refusal="" className="text-xs text-[var(--danger)]">{a.refusal}</span> : null}
-                        {/* What the shared agent may do more than a new one here (Tynn #1274): said once, taken with one click or not at all. */}
-                        {a.shared ? (
-                            <span data-shared-settings="" className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                                <span>{widerLine(a.shared)}</span>
-                                <LookOff><Button type="button" size="xs" data-with-shared={a.name} disabled={busy !== null} onClick={() => onAct(a.name, a.shared)}>{verb.label} with these settings</Button></LookOff>
-                            </span>
-                        ) : null}
-                    </div>
-                    {a.refusal === null ? (
-                        <LookOff><Button type="button" size="xs" data-action={verb.action} data-agent={a.name} loading={busy === a.name} disabled={busy !== null} onClick={() => onAct(a.name)}>{busy === a.name ? verb.busyLabel : verb.label}</Button></LookOff>
-                    ) : null}
-                </li>
-            ))}
-        </ul>
+        <span className="flex min-w-0 items-center gap-2 font-mono text-xs font-semibold">
+            {provider ? <ProviderLogo provider={provider} size="xs" className="shrink-0" /> : null}
+            <span className="truncate">{name}</span>
+            {star ? <span data-default-agent="" role="img" aria-label="The workspace’s default agent" title="The workspace’s default agent" className="inline-flex shrink-0 text-[var(--warning)]"><Icon name="star" size="xs" /></span> : null}
+        </span>
+    );
+}
+const Note = ({ text }: { readonly text: string | undefined }) => (text ? <p role="status" data-mount-note="" className="flex items-start gap-2 text-xs text-[var(--fg-2)]"><Icon name="key-round" size="xs" className="mt-0.5 shrink-0 text-[var(--warning)]" /><span>{text}</span></p> : null);
+
+export type Mount = (name: string, accepted?: WiderSettings) => unknown;
+/** Called, not mounted: the views stay one tree a test can walk. `mounting`: the host is at it, wherever it was pressed. */
+function mountRow({ agent: a, of, mounting, note, onMount }: { readonly agent: ImportedAgent; readonly of: string; readonly mounting: boolean; readonly note?: string | undefined; readonly onMount: Mount }) {
+    return (
+        <li key={a.name} data-agent-row={a.name} data-imported-agent={a.name} className={ROW}>
+            <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                    <Name name={a.name} provider={a.provider} />
+                    {a.refusal ? <span data-adopt-refusal="" className="text-xs text-[var(--danger)]">{a.refusal}</span> : null}
+                </div>
+                {a.refusal === null ? <LookOff><HostButton action="agent.mount" of={`${of}/${a.name}`} underWay={mounting} type="button" size="xs" data-action="mount-agent" data-agent={a.name} run={() => onMount(a.name)}>{mounting ? 'Mounting…' : 'Mount'}</HostButton></LookOff> : null}
+            </div>
+            {/* What the shared agent may do more than a new one here (Tynn #1274): said once, taken with one click or not at all. */}
+            {a.shared && !mounting ? (
+                <span data-shared-settings="" className="flex flex-wrap items-center gap-2 text-xs">
+                    <span>{widerLine(a.shared)}</span>
+                    <LookOff><HostButton action="agent.mount" of={`${of}/${a.name}`} during="shared" type="button" size="xs" data-with-shared={a.name} run={() => onMount(a.name, a.shared)}>Mount with these settings</HostButton></LookOff>
+                </span>
+            ) : null}
+            {Note({ text: note })}
+        </li>
     );
 }
 
 export interface ImportedAgentsViewProps {
+    readonly workspaceId: string;
     readonly workspaceName: string;
     readonly path: string | null;
-    /** What is still unregistered. Empty once all are adopted: the screen stays, as the confirmation it worked. */
+    /** What came with the workspace. */
     readonly agents: readonly ImportedAgent[];
-    /** The agent being adopted now; every Adopt waits for it. */
-    readonly busy: string | null;
-    readonly notice: string | null;
-    readonly error: string | null;
-    readonly onAdopt: (name: string, accepted?: WiderSettings) => void;
+    /** Those mounted since, each with what is still missing, or ''. */
+    readonly mounted: Readonly<Record<string, string>>;
+    readonly onMount: Mount;
     readonly onOpen: () => void;
 }
 
-export function ImportedAgentsView({ workspaceName, path, agents, busy, notice, error, onAdopt, onOpen }: ImportedAgentsViewProps) {
+/** "IT CAME WITH AGENTS" (Add workspace parity item 6; Genie 1's WorkspaceBroughtAgents, genie#459): offered, never automatic. */
+export function ImportedAgentsView({ workspaceId, workspaceName, path, agents, mounted, onMount, onOpen }: ImportedAgentsViewProps) {
     const offer = importedAgentsOffer(agents);
     return (
         <div data-imported-agents="" className="flex flex-col gap-3 text-sm">
             <div>
-                <h2 className="text-base font-semibold">{workspaceName} is ready — and it came with agents</h2>
-                <p className={muted}>
-                    {path ? <>It is at <span className="font-mono">{path}</span>. </> : null}
-                    Adopt an agent to have it back as it was. Skip, and its files stay in <span className="font-mono">.agents/</span>, unregistered.
-                </p>
+                <h2 className="text-base font-semibold">{workspaceName} is ready, and it came with agents</h2>
+                {path ? <p className={muted}>It is at <span className="font-mono">{path}</span>.</p> : null}
             </div>
-            {offer.offer ? (
-                <div className="flex flex-col gap-1">
-                    <span className="text-xs font-semibold">{offer.headline}</span>
-                    <span className={muted}>Their AGENT.md files came with the project; the registry that names them lives on each machine, so they arrive here unregistered. Adopt one to get it back — Genie reads its file, it never rewrites it — and you do not have to create a new agent to have it.</span>
-                </div>
-            ) : null}
-            {error ? <p data-imported-agents-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
-            {/* The notice is a Flash, never a line on the page (the owner, 2026-11-16). */}
-            <Flash note={notice} />
-            {unregisteredAgentList({ agents, busy, verb: { action: 'adopt-agent', label: 'Adopt', busyLabel: 'Adopting…' }, onAct: onAdopt })}
+            {offer.offer ? <span className="text-xs font-semibold">{offer.headline}</span> : null}
+            <ul className="flex flex-col gap-1.5">
+                {agents.map((a) => (Object.hasOwn(mounted, a.name)
+                    ? (
+                        <li key={a.name} data-agent-row={a.name} data-mounted="" className={ROW}>
+                            <div className="flex items-center justify-between gap-3">
+                                {Name({ name: a.name, provider: a.provider })}
+                                <span role="status" className="flex items-center gap-1 text-xs text-[var(--fg-2)]"><Icon name="circle-check" size="xs" className="text-[var(--success)]" />Mounted</span>
+                            </div>
+                            {Note({ text: mounted[a.name] })}
+                        </li>
+                    )
+                    : mountRow({ agent: a, of: workspaceId, mounting: false, onMount })))}
+            </ul>
             <div className="flex items-center justify-end gap-2">
-                <Button type="button" size="xs" color="violet" icon="check" data-action="open-workspace" disabled={busy !== null} onClick={onOpen}>Open workspace</Button>
+                <Button type="button" size="xs" color="violet" icon="check" data-action="open-workspace" onClick={onOpen}>Open workspace</Button>
             </div>
         </div>
     );
 }
 
 export interface AgentRosterViewProps {
-    /** The agents registered in this workspace. */
-    readonly registered: readonly { readonly id: string; readonly name: string; readonly provider: string }[];
-    /** Its `.agents/*` with no registration here; `null` = not read yet. */
+    readonly workspaceId: string;
+    /** The agents mounted here. */
+    readonly registered: readonly { readonly id: string; readonly name: string; readonly provider: string; readonly isDefault?: boolean; readonly running?: boolean }[];
+    /** Its `.agents/*` not mounted here; `null` = not read yet. */
     readonly onDisk: readonly ImportedAgent[] | null;
-    /** The agent being reattached now; every Reattach waits for it. */
-    readonly busy: string | null;
-    readonly notice: string | null;
+    /** The agents of its Tynn project that are neither. */
+    readonly inTynn?: readonly SharedOnly[] | undefined;
+    /** Being mounted now, by name: one is on the list a moment before it has its key. */
+    readonly mounting?: readonly string[] | undefined;
+    /** What a mounted agent is still missing, by name. */
+    readonly notes?: Readonly<Record<string, string>> | undefined;
+    /** Why the workspace's files could not be read. */
     readonly error: string | null;
-    readonly onReattach: (name: string, accepted?: WiderSettings) => void;
+    readonly onMount: Mount;
+    /** Takes one off this computer. A running one is asked about first (`asking`). Absent = this window cannot. */
+    readonly onUnmount?: ((agentId: string) => unknown) | undefined;
+    readonly asking?: { readonly agentId: string; readonly plan: DeletePlan } | null | undefined;
+    readonly onConfirmUnmount?: ((agentId: string, alsoRemoveFrom: string[], handoff: boolean) => unknown) | undefined;
+    readonly onCancelUnmount?: (() => void) | undefined;
     /** Opens the New agent form for this workspace (Tynn story #381). Absent = no Add agent here. */
     readonly onAddAgent?: (() => void) | undefined;
 }
 
-/**
- * THE WORKSPACE'S AGENT ROSTER (agent management parity item 2; Genie 1's WorkspaceAgentRoster / AgentRosterList):
- * Registered, and On disk only — an agent unmounted from Genie, or one the workspace came with — each with Reattach, or the
- * reason it cannot come back. Reattaching is adoption: the same rules, the file read and never rewritten. Hook-free, so a
- * test renders and presses it; the list and the busy state live with whoever draws it (App.tsx).
- */
-export function AgentRosterView({ registered, onDisk, busy, notice, error, onReattach, onAddAgent }: AgentRosterViewProps) {
+/** THE WORKSPACE'S AGENTS on its Settings page (agent management parity item 2; one list since Tynn #1016). */
+export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], mounting = [], notes = {}, error, onMount, onUnmount, asking, onConfirmUnmount, onCancelUnmount, onAddAgent }: AgentRosterViewProps) {
+    const here = new Set(registered.map((a) => a.name.toLowerCase()));
+    const files = (onDisk ?? []).filter((a) => !here.has(a.name.toLowerCase()));
+    const rows: { readonly name: string; readonly row: ReactNode }[] = [
+        ...registered.map((a) => {
+            const busy = mounting.includes(a.name), asked = asking?.agentId === a.id ? asking : null;
+            return { name: a.name, row: (
+                <li key={a.name} data-agent-row={a.name} data-roster-agent={a.name} className={ROW}>
+                    <div className="flex items-center justify-between gap-3">
+                        {Name({ name: a.name, provider: a.provider, star: a.isDefault === true })}
+                        {busy ? <HostButton action="agent.mount" of={`${workspaceId}/${a.name}`} underWay type="button" size="xs" data-action="mount-agent" data-agent={a.name} run={() => true}>Mounting…</HostButton>
+                            : onUnmount && !asked ? <LookOff><HostButton action="agent.unmount" of={a.id} type="button" size="xs" variant="ghost" data-action="unmount-agent" data-agent={a.name} run={() => onUnmount(a.id)}>Unmount</HostButton></LookOff> : null}
+                    </div>
+                    {asked && onConfirmUnmount && onCancelUnmount ? <LookOff><RemoveAgentForm agentId={a.id} agentName={a.name} running={a.running === true} plan={asked.plan} onConfirm={(also, handoff) => onConfirmUnmount(a.id, also, handoff)} onCancel={onCancelUnmount} className="border-t border-[var(--border-1)] pt-2" /></LookOff> : null}
+                    {busy ? null : Note({ text: notes[a.name] })}
+                </li>
+            ) };
+        }),
+        ...files.map((a) => ({ name: a.name, row: mountRow({ agent: a, of: workspaceId, mounting: mounting.includes(a.name), onMount }) })),
+        ...inTynn.filter((a) => !here.has(a.name.toLowerCase()) && !files.some((f) => f.name.toLowerCase() === a.name.toLowerCase())).map((a) => ({ name: a.name, row: (
+            <li key={a.name} data-agent-row={a.name} data-in-tynn-only={a.name} className={ROW}>
+                <div className="flex items-center justify-between gap-3">{Name({ name: a.name, provider: a.provider })}<span className={muted}>{NO_FILES_HERE}</span></div>
+            </li>
+        ) })),
+    ];
     return (
-        <div data-agent-roster="" className="flex flex-col gap-3">
-            <div data-roster-registered="" className="flex flex-col gap-1">
-                <span className="flex items-center gap-2">
-                    <span className="text-xs font-semibold">Registered</span>
-                    {onAddAgent ? <Button type="button" size="xs" icon="plus" data-action="add-agent" onClick={onAddAgent}>Add agent</Button> : null}
-                </span>
-                {registered.length === 0 ? (
-                    <span className={muted}>No agents are registered here.</span>
-                ) : (
-                    <ul className="flex flex-wrap gap-1.5">
-                        {registered.map((a) => (
-                            <li key={a.id} data-roster-agent={a.name} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 font-mono text-xs">{a.name}<ProviderLogo provider={a.provider} size="xs" className="ml-2 align-middle" /></li>
-                        ))}
-                    </ul>
-                )}
-            </div>
-            <div data-roster-on-disk="" className="flex flex-col gap-1">
-                <span className="text-xs font-semibold">On disk only</span>
-                <span className={muted}>An <span className="font-mono">.agents/&lt;name&gt;/AGENT.md</span> Genie has no registration for — unmounted, or brought by the project. Reattach reads its file; it never rewrites it.</span>
-                {error ? <p data-imported-agents-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
-                <Flash note={notice} />
-                {onDisk === null ? (
-                    <span data-roster-on-disk-loading="" className={muted}>Reading .agents/…</span>
-                ) : onDisk.length === 0 ? (
-                    <span data-roster-on-disk-empty="" className={muted}>None: every agent file here is registered.</span>
-                ) : (
-                    unregisteredAgentList({ agents: onDisk, busy, verb: { action: 'reattach-agent', label: 'Reattach', busyLabel: 'Reattaching…' }, onAct: onReattach })
-                )}
-            </div>
+        <div data-agent-roster="" className="flex flex-col gap-2">
+            {onAddAgent ? <div><Button type="button" size="xs" icon="plus" data-action="add-agent" onClick={onAddAgent}>Add agent</Button></div> : null}
+            {error ? <p role="alert" data-imported-agents-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
+            {rows.length > 0 ? <ul className="flex flex-col gap-1.5">{[...rows].sort((a, b) => a.name.localeCompare(b.name)).map((r) => r.row)}</ul> : null}
+            {onDisk === null ? <span data-roster-loading="" className={muted}>Reading .agents/…</span>
+                : rows.length === 0 ? <span data-roster-empty="" className={muted}>No agents yet.</span> : null}
         </div>
     );
 }
@@ -149,43 +161,27 @@ export interface ImportedAgentsApi {
     adopt(workspaceId: string, name: string, accepted?: WiderSettings): Promise<{ ok: true; id: string; name: string; note?: string } | { ok: false; reason: string }>;
 }
 
-/** The screen after an add, over the workspace it opened: adopt as many as wanted, then Open workspace (or close). */
+/** The screen after an add, over the workspace it opened: mount as many as wanted, then Open workspace (or close). */
 export function ImportedAgentsModal({ shown, api, onClose }: { shown: { workspaceId: string; name: string; path: string | null; agents: readonly ImportedAgent[] } | null; api: ImportedAgentsApi; onClose: () => void }) {
-    const [adopted, setAdopted] = useState<readonly string[]>([]);
-    const [busy, setBusy] = useState<string | null>(null);
-    const [notice, setNotice] = useState<string | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [forWorkspace, setForWorkspace] = useState<string | null>(null);
+    const [done, setDone] = useState<{ readonly of: string | null; readonly mounted: Readonly<Record<string, string>> }>({ of: null, mounted: {} });
     if (!shown) return null;
-    // A new workspace's screen starts clean.
-    if (forWorkspace !== shown.workspaceId) { setForWorkspace(shown.workspaceId); setAdopted([]); setNotice(null); setError(null); setBusy(null); }
-    const left = shown.agents.filter((a) => !adopted.includes(a.name));
-    const close = () => { if (busy === null) onClose(); };
+    const { workspaceId } = shown;
     return (
-        <Modal open onClose={close} size="lg">
+        <Modal open onClose={onClose} size="lg">
             <Modal.Header><span className="flex items-center gap-2"><Icon name="users" size="sm" />Agents in this workspace</span></Modal.Header>
             <Modal.Body>
                 <ImportedAgentsView
+                    workspaceId={workspaceId}
                     workspaceName={shown.name}
                     path={shown.path}
-                    agents={left}
-                    busy={busy}
-                    notice={notice}
-                    error={error}
-                    onOpen={close}
-                    onAdopt={(name, accepted) => {
-                        setBusy(name);
-                        setError(null);
-                        setNotice(null);
-                        void api.adopt(shown.workspaceId, name, accepted)
-                            .then((r) => {
-                                if (!r.ok) { setError(r.reason); return; }
-                                setAdopted((a) => [...a, name]);
-                                // Name what happened and what it did NOT do.
-                                setNotice(`${name} is registered. Its .agents/${name}/AGENT.md was read, not rewritten.`);
-                                if (r.note) setError(r.note);
-                            }, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-                            .finally(() => setBusy(null));
+                    agents={shown.agents}
+                    // A new workspace's screen starts clean.
+                    mounted={done.of === workspaceId ? done.mounted : {}}
+                    onOpen={onClose}
+                    onMount={async (name, accepted) => {
+                        const answer = await api.adopt(workspaceId, name, accepted);
+                        if (answer.ok) setDone((d) => ({ of: workspaceId, mounted: { ...(d.of === workspaceId ? d.mounted : {}), [name]: answer.note ?? '' } }));
+                        return answer;
                     }}
                 />
             </Modal.Body>

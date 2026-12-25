@@ -10,10 +10,10 @@ import { isNoTynn, type NoTynn } from '../core/take-over-tynn.js';
 import type { SyncBinding } from './agent-sync-queue.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
-import type { TynnConflict } from '../core/tynn-conflict.js';
-import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
+import { tynnConflictWords, type TynnConflict } from '../core/tynn-conflict.js';
+import { tynnKeyWords, type RenewTynnKeyAnswer, type TynnKeyState } from '../core/tynn-key-state.js';
 import type { AgentSecrets, TynnAgentSettings } from './tynn-agent-identities.js';
-import { tynnAgentTokens, tynnUnavailableNote, type TynnAgentToken, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
+import { mountNote, tynnAgentTokens, tynnUnavailableNote, type TynnAgentToken, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
 import { nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
 
 /** What a Take Over is given (Tynn #1230): the agent's own server, or why there is none; `null` when its workspace is not linked to Tynn. */
@@ -49,6 +49,12 @@ export interface AgentTynnPrepOptions {
     /** Before that is asked at a start: the list is read again if it was not read whole, or does not have this agent. */
     readonly readAgainFor?: (id: string) => Promise<void>;
     readonly log?: (line: string) => void;
+    /** The agent as it is now, for a mount that is finished later; null = no longer here (Tynn #1016). Absent = as it was. */
+    readonly current?: (id: string) => AgentRecord | null;
+    /** What was owed to Tynn was looked at after an unmount: some of it may wait for Tynn. */
+    readonly onSettled?: () => void;
+    /** How long a click or a start waits for a mount. Absent = {@link MOUNT_WAIT_MS}. */
+    readonly mountWaitMs?: number;
     /**
      * MOUNTED (Tynn #1016): the agent was bound to Tynn's shared agent of its name; these are the settings Tynn holds for it.
      * `kept`: those that would let it do more here than it may, which are not applied (Tynn #1274). Awaited BEFORE its servers are handed back, so its first session already runs under them.
@@ -78,6 +84,11 @@ const projectText = async (workspacePath: string): Promise<string | null> => {
 const tynnServer = (mcp: { readonly url: string; readonly token: string }): McpServer => ({ type: 'http', name: 'tynn', url: mcp.url, headers: [{ name: 'Authorization', value: `Bearer ${mcp.token}` }] });
 /** Reading the key from the keychain, once the wait for Tynn is over. */
 const HELD_KEY_MS = 5_000;
+/** A click or a start does not wait longer than this for Tynn to give an agent its first key. The key it then makes is kept. */
+const MOUNT_WAIT_MS = 20_000;
+const NO_ANSWER: TynnAgentToken = { status: 'failed', code: 'offline', reason: 'Tynn did not answer in time.' };
+/** What an agent goes by: its workspace, as it was read. */
+interface Held { readonly agent: AgentRecord; readonly path: string; readonly text: string | null }
 /** What it answers, or `null` once this long has gone by. */
 async function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -122,10 +133,118 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     /** Signed out or unreachable: the failures a sign-in can cure. The rest need the person, and are not restarted in a loop. */
     const SIGN_IN_CURES: ReadonlySet<TynnFailure> = new Set<TynnFailure>(['refused', 'offline']);
 
-    const ask = (held: { agent: AgentRecord; path: string; text: string | null }, tynn: TynnSessionPort | null, renew = false, revokeUnused = false) => tokens.ensure({
-        workspacePath: held.path, agent: held.agent, tynn, renew, revokeUnused,
+    const about = (held: Held, tynn: TynnSessionPort | null) => ({
+        workspacePath: held.path, agent: held.agent, tynn,
         fs: { read: async () => held.text, write: async () => { throw new Error('Private agent credentials never enter a workspace'); } },
     });
+    const mounting = new Map<string, { readonly work: Promise<TynnAgentToken>; readonly signal?: AbortSignal | undefined }>();
+    /** Agents being taken off this computer: nothing is asked for them any more. */
+    const leaving = new Set<string>();
+    /**
+     * THE MOUNT (Tynn #1016), and the only place that lets Tynn register an agent or make its first key: a click's, a
+     * start's of an agent whose mount is still owed, or a sign-in's are this one function, and at the same time one request.
+     * The settings Tynn holds for a shared agent are its own before anybody has the key. `signal`: a start that is stopped ends
+     * it, until the key is asked for.
+     */
+    const mountInTynn = (held: Held, tynn: TynnSessionPort | null, signal?: AbortSignal): Promise<TynnAgentToken> => {
+        const id = held.agent.id;
+        const running = mounting.get(id);
+        // The start that began it was stopped: whoever still wants the key asks for it again.
+        if (running) return running.work.then((result) => (result.status === 'failed' && running.signal?.aborted && !signal?.aborted ? mountInTynn(held, tynn, signal) : result));
+        const work = (async (): Promise<TynnAgentToken> => {
+            if (leaving.has(id) || options.current?.(id) === null) return { status: 'failed', code: 'refused', reason: 'This agent is no longer on this computer.' };
+            const result = await tokens.ensure({ ...about(held, tynn), ...(signal ? { signal } : {}) });
+            if ((result.status === 'minted' || result.status === 'already') && result.adopted) await options.onAdopted?.(held.agent, result.adopted, result.kept ?? {});
+            return result;
+        })().finally(() => { if (mounting.get(id)?.work === work) mounting.delete(id); });
+        mounting.set(id, { work, signal });
+        return work;
+    };
+    /** The key an agent has here; one that has none yet is mounted. `waitMs`: whoever asks goes on without it after that. */
+    const keyOf = async (held: Held, tynn: TynnSessionPort | null, asked: { readonly signal?: AbortSignal; readonly waitMs?: number } = {}): Promise<TynnAgentToken> => {
+        // One being mounted has its key a moment before it has its settings.
+        if (!mounting.has(held.agent.id)) {
+            const result = await tokens.checked({ ...about(held, tynn), ...(asked.signal ? { signal: asked.signal } : {}) });
+            if (result.status !== 'failed' || !result.notMounted) return result;
+            if (asked.signal?.aborted) throw new McpPreparationError('cancelled');
+        }
+        const mounted = mountInTynn(held, tynn, asked.signal);
+        return asked.waitMs === undefined ? mounted : (await within(mounted, asked.waitMs)) ?? NO_ANSWER;
+    };
+    const waitMs = options.mountWaitMs ?? MOUNT_WAIT_MS;
+    /** As it is now: its settings may have changed since, and it may be gone. */
+    const now = (held: Held): Held | null => {
+        if (!options.current) return held;
+        const agent = options.current(held.agent.id);
+        return agent ? { ...held, agent } : null;
+    };
+
+    const keyState = (agentId: string): TynnKeyState | null => {
+        const code = owing.get(agentId)?.code;
+        return keys.get(agentId) ?? (code === undefined ? null : code === 'offline' ? 'no-answer' : options.tynn()?.status().signedIn === true ? null : 'signed-out');
+    };
+    /** What an agent on the list is missing of Tynn, in words, or null. */
+    const missing = (agentId: string): string | null => {
+        const state = keyState(agentId), of = conflicts.get(agentId);
+        return state ? tynnKeyWords(state) : of ? tynnConflictWords(of) : null;
+    };
+    /** Mounted by a click, and still without a key that a sign-in or Tynn's answer would bring. */
+    const owing = new Map<string, { readonly held: Held; readonly code: TynnFailure }>();
+    const mounted = (held: Held, result: TynnAgentToken): void => {
+        const id = held.agent.id, before = keyState(id);
+        heard(id, result);
+        if (result.status === 'failed' && !result.key && SIGN_IN_CURES.has(result.code ?? 'refused')) owing.set(id, { held, code: result.code ?? 'refused' });
+        else owing.delete(id);
+        if (keyState(id) !== before) options.onKeyState?.(id);
+    };
+    /**
+     * A CLICK'S MOUNT: the agent is on this computer; this finds or registers it in Tynn and gets this person's key. Nothing is
+     * started. Answers what is still missing, in words, or null.
+     */
+    const mount = async (agent: AgentRecord): Promise<string | null> => {
+        const about: { held?: Held } = {};
+        const work = (async (): Promise<TynnAgentToken | null> => {
+            await options.settled?.();
+            const text = await linkedText(agent);
+            if (tynnProjectIdOf(text) === null) return null;
+            const held = about.held = { agent, path: options.workspaces()!.find((w) => w.id === agent.workspaceId)!.path, text };
+            await options.ready?.();
+            await options.readAgainFor?.(agent.id);
+            return keyOf(held, options.tynn() ?? null);
+        })();
+        const nothing = Symbol('no answer');
+        const timeout = new Promise<typeof nothing>((done) => { setTimeout(() => done(nothing), waitMs).unref?.(); });
+        let result: TynnAgentToken | null | typeof nothing;
+        // Not read is not "not linked": it is said, and the agent's start reads it again.
+        try { result = await Promise.race([work, timeout]); } catch { return `The workspace’s link to Tynn could not be read, so ${agent.name} has no Tynn key yet. Genie looks again at its next start.`; }
+        if (result === null) return null;
+        const said = result === nothing ? NO_ANSWER : result;
+        if (about.held) mounted(about.held, said);
+        return said.status === 'failed' ? mountNote(agent.name, said, options.tynn()?.status().signedIn === true) : null;
+    };
+
+    /**
+     * AGENTS TAKEN OFF THIS COMPUTER (Tynn #1016), once nothing of them runs and before they leave the list: their keys here are
+     * owed to Tynn. Throws when that could not be written down; then nothing has changed. `done`: they are off the list.
+     */
+    const leave = async (ids: readonly string[]): Promise<{ readonly done: () => void }> => {
+        for (const id of ids) leaving.add(id);
+        const stay = () => { for (const id of ids) leaving.delete(id); };
+        try {
+            await Promise.allSettled(ids.flatMap((id) => mounting.get(id)?.work ?? []));
+            await tokens.release(ids);
+        } catch (error) { stay(); throw error; }
+        for (const id of ids) { owing.delete(id); without.delete(id); prepared.delete(id); unverified.delete(id); restart.delete(id); heard(id, null); }
+        return { done: () => { stay(); void settleOwed().then(() => options.onSettled?.()); } };
+    };
+    /** Tynn was away when something owed was to be taken back: looked at again like an agent that waits. */
+    let owedAway = false;
+    let settling: Promise<void> = Promise.resolve();
+    const settleOwed = (): Promise<void> => {
+        const run = async (): Promise<void> => { owedAway = await tokens.settleOwed(options.tynn() ?? null); };
+        settling = settling.then(run).catch((error: unknown) => { options.log?.(`a Tynn key could not be taken back yet: ${error instanceof Error ? error.message : String(error)}`); });
+        return settling;
+    };
 
     /**
      * WHO SHOULD RESTART. Only an agent the host now holds a key for: a restart is not a way of finding out. The key is asked for HERE, so a Tynn
@@ -137,19 +256,25 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         const tynn = options.tynn() ?? null;
         const signedIn = tynn?.status().signedIn === true;
         const named = new Set<string>(signedIn ? restart : []);
+        // Mounts that are still owed: nothing needs to run for them.
+        if (signedIn) for (const [id, { held: was }] of [...owing]) {
+            const held = now(was);
+            if (held) mounted(held, await keyOf(held, tynn)); else owing.delete(id);
+        }
         for (const [id, code] of [...without]) {
             if (!(signedIn && SIGN_IN_CURES.has(code)) && !(asked.secretsMoved && code === 'storage')) continue;
-            const held = prepared.get(id);
+            const was = prepared.get(id), held = was ? now(was) : null;
             if (!held) continue;
-            const result = await ask(held, tynn);
+            const result = await keyOf(held, tynn);
             heard(id, result);
             if (result.status === 'failed') without.set(id, result.code ?? 'refused');
             else if (result.status !== 'unlinked' && !result.unverified) named.add(id);
         }
+        await settleOwed();
         if (!signedIn) return [...named];
         // The keys handed out unverified are checked now; one Tynn refuses is taken away by a restart without it.
         for (const [id, held] of [...unverified]) {
-            const result = await ask(held, tynn);
+            const result = await keyOf(held, tynn);
             if (result.status === 'failed') {
                 if (result.code === 'offline') continue;
                 heard(id, result);
@@ -192,6 +317,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         const checkStop = () => { if (signal.aborted) throw new McpPreparationError('cancelled'); };
         checkStop();
         if (agent.workspaceId === OS_WORKSPACE) return [];
+        if (leaving.has(agent.id)) throw new McpPreparationError('cancelled');
         const known = () => options.workspaces()?.find((w) => w.id === agent.workspaceId);
         let workspace = known();
         if (!workspace || workspace.asleep) { await options.settled?.(); workspace = known(); checkStop(); }
@@ -203,10 +329,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         const projectId = tynnProjectIdOf(text);
         if (projectId === null) { hears(agent.id, null); return []; }
         await options.ready?.();
-        const ensure = (tynn: TynnSessionPort | null) => tokens.ensure({
-            workspacePath: here.path, agent, signal, tynn,
-            fs: { read: async () => text, write: async () => { throw new Error('Private agent credentials never enter a workspace'); } },
-        });
+        const ensure = (tynn: TynnSessionPort | null) => keyOf({ agent, path: here.path, text }, tynn, { signal, waitMs });
         // Just added: the write that adds it, and the one before that took another off, are in the list before anything is read off it.
         if (options.whereabouts?.({ id: agent.id, name: agent.name, projectId }) !== true) { await options.settled?.(); checkStop(); }
         await options.readAgainFor?.(agent.id);
@@ -217,19 +340,20 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         checkStop();
         // The account signed in WHILE this agent prepared (at launch it opens after the first agents start): its change
         // event has already gone by, so nothing would recover this agent later. Asked once more, now.
-        const now = options.tynn() ?? null;
-        if (result.status === 'failed' && result.code === 'refused' && now?.status().signedIn && (now !== asked || !signedInThen)) {
-            result = await ensure(now);
+        const later = options.tynn() ?? null;
+        if (result.status === 'failed' && result.code === 'refused' && later?.status().signedIn && (later !== asked || !signedInThen)) {
+            result = await ensure(later);
             checkStop();
         }
         restart.delete(agent.id); unverified.delete(agent.id); hears(agent.id, result);
+        // A Take Over's own asking ends no wait but by an answer.
+        if (without === sessions.without || result.status !== 'failed') owing.delete(agent.id);
         // No credential: the agent starts WITHOUT the tynn server (genie#1234), never on a shared workspace credential.
         if (result.status === 'failed') { without.set(agent.id, result.code ?? 'refused'); prepared.set(agent.id, { agent, path: here.path, text }); return []; }
         if (result.status === 'unlinked') throw new McpPreparationError('workspace');
         const current = options.workspaces()?.find((w) => w.id === agent.workspaceId);
         if (!current || current.asleep || current.path !== here.path || tynnProjectIdOf(await projectText(here.path)) !== projectId) throw new McpPreparationError('workspace');
         checkStop();
-        if (result.adopted && options.onAdopted) { await options.onAdopted(agent, result.adopted, result.kept ?? {}); checkStop(); }
         without.delete(agent.id);
         prepared.delete(agent.id);
         if (result.unverified) unverified.set(agent.id, { agent, path: here.path, text });
@@ -237,7 +361,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
 
     /** Is an agent running without what Tynn answering would give it: no key for want of Tynn, or a key nobody has checked? */
-    const waiting = (): boolean => unverified.size > 0 || [...without.values()].includes('offline');
+    const waiting = (): boolean => unverified.size > 0 || owedAway || [...without.values()].includes('offline') || [...owing.values()].some((o) => o.code === 'offline');
 
     const linkedText = async (agent: AgentRecord): Promise<string | null> => {
         const workspace = options.workspaces()?.find((w) => w.id === agent.workspaceId);
@@ -245,7 +369,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
     /** What this agent's settings are sent to (Tynn #1005): its Tynn agent in the project its workspace is linked to, for each person. null = not now. */
     const bindings = async (agent: AgentRecord): Promise<readonly SyncBinding[] | null> => {
-        if (preparing.has(agent.id)) return null;
+        if (preparing.has(agent.id) || mounting.has(agent.id)) return null;
         const projectId = tynnProjectIdOf(await linkedText(agent));
         return projectId === null ? [] : (await tokens.bindings(agent.id)).filter((b) => b.projectId === projectId);
     };
@@ -266,7 +390,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         let text: string | null;
         try { text = await projectText(workspace.path); } catch { return { ok: false, reason: 'The workspace’s link to Tynn could not be read.' }; }
         await options.ready?.();
-        const result = await ask({ agent, path: workspace.path, text }, options.tynn() ?? null, true, revokeUnused);
+        const result = await tokens.ensure({ ...about({ agent, path: workspace.path, text }, options.tynn() ?? null), renew: true, revokeUnused });
         if (result.status === 'unlinked') return { ok: false, reason: 'This workspace is not linked to Tynn.' };
         if (result.status === 'failed') { if (result.key) keep(agent.id, result.key); return { ok: false, reason: result.reason, ...(result.key ? { state: result.key } : {}) }; }
         const made = result.status === 'minted';
@@ -274,7 +398,6 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         without.delete(agent.id); prepared.delete(agent.id); unverified.delete(agent.id); keep(agent.id, null);
         return { ok: true, made };
     };
-    const keyState = (agentId: string): TynnKeyState | null => keys.get(agentId) ?? null;
 
-    return { prepare, takeOver, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
+    return { mount, missing, leave, settleOwed, prepare, takeOver, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
 }

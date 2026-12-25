@@ -26,6 +26,9 @@ export interface HostAgentKeysOptions {
     /** This machine's agents, by id: a Tynn agent one of them registered is never mounted by another (Tynn #1016). */
     readonly whereabouts?: AgentTynnPrepOptions['whereabouts'];
     readonly readAgainFor?: AgentTynnPrepOptions['readAgainFor'];
+    /** An agent as it is now, for a mount that is finished later (Tynn #1016). */
+    readonly current?: AgentTynnPrepOptions['current'];
+    readonly onSettled?: AgentTynnPrepOptions['onSettled'];
     readonly log?: AgentTynnPrepOptions['log'];
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
@@ -44,6 +47,12 @@ export interface HostAgentKeysResult {
 export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSignal) => Promise<HostAgentKeysResult>) & {
     /** The agent's own Tynn server for a Take Over (Tynn #1230), or why there is none. What its session goes by, its note and its restarts, is left alone. */
     takeOver(agent: AgentRecord): Promise<TakeOverKey>;
+    /** The mount's Tynn half, for a click (Tynn #1016): what is still missing, in words, or null. Starts nothing. */
+    mount(agent: AgentRecord): Promise<string | null>;
+    /** What an agent is missing of Tynn here, in words, or null. */
+    missing(agentId: string): string | null;
+    /** These agents leave this computer: their keys here are owed to Tynn, and taken back once `done` says they are off the list. */
+    leave(agentIds: readonly string[]): Promise<{ readonly done: () => void }>;
     recovery(options?: { readonly secretsMoved?: boolean }): Promise<string[]>;
     waiting(): boolean;
     /** The keys the keychain lost: their ids on record, and forgetting them so each agent's next start mints one (P7.3). */
@@ -69,6 +78,8 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.settled ? { settled: options.settled } : {}),
         ...(options.whereabouts ? { whereabouts: options.whereabouts } : {}),
         ...(options.readAgainFor ? { readAgainFor: options.readAgainFor } : {}),
+        ...(options.current ? { current: options.current } : {}),
+        ...(options.onSettled ? { onSettled: options.onSettled } : {}),
         ...(options.log ? { log: options.log } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
         ...(options.onTakeOverAsked ? { onTakeOverAsked: options.onTakeOverAsked } : {}),
@@ -80,5 +91,8 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         return { servers, note: prep.note(agent.id) };
     };
     const takeOver = (agent: AgentRecord): Promise<TakeOverKey> => prep.takeOver(agent, options.takeOverWaitMs ?? TAKE_OVER_KEY_MS);
-    return Object.assign(read, { takeOver, recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
+    const mount = async (agent: AgentRecord): Promise<string | null> => { try { return await prep.mount(agent); } finally { options.onPrepared?.(); } };
+    // An agent mounted by it has its settings to send, as after a Take Over's asking.
+    const recovery = async (asked?: { readonly secretsMoved?: boolean }): Promise<string[]> => { try { return await prep.recovery(asked); } finally { options.onTakeOverAsked?.(); } };
+    return Object.assign(read, { takeOver, mount, missing: prep.missing, leave: prep.leave, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
 }

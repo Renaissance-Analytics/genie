@@ -34,6 +34,7 @@ function tynnStandIn() {
         offline: false, signedIn: true, user: 'user-7', maintainer: true,
         /** The next revoke is done and its answer is lost. */ loseRevoke: false,
         /** A mint waits for this. */ hold: null as Promise<void> | null,
+        /** The next list waits for this, once asked. */ holdList: null as Promise<void> | null, listAsked: () => {},
         /** Run once, after the list is read and before what follows. */ afterList: null as null | (() => Promise<void> | void),
     };
     let minted = 0;
@@ -48,6 +49,7 @@ function tynnStandIn() {
             if (path === `/api/v1/projects/${PROJECT}/home?section=details`) return answer(200, { project_id: PROJECT, details: { identity: { owner_type: 'User' }, members: [{ id: line.user, role: 'owner' }] } });
             if (!line.maintainer) return answer(404, {});
             if (path === base && init.method === 'GET') {
+                const wait = line.holdList; line.holdList = null; if (wait) { line.listAsked(); await wait; }
                 const said = answer(200, { project_id: PROJECT, agents });
                 const then = line.afterList; line.afterList = null; await then?.();
                 return said;
@@ -118,11 +120,12 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
     };
     open();
     const late = () => prep as typeof prep & { mount?(agent: AgentRecord): Promise<string | null>; leave?(ids: readonly string[]): Promise<unknown>; settleOwed?(): Promise<void> };
+    const spoiled = { text: null as string | null };
     const both = {
         workspace: (id: string) => registry.workspace(id), agentsOf: (id: string) => registry.agentsOf(id), ...nodeAgentConfigFs(), listDirs: async () => ['atlas', 'bolt'],
         exists: async (path: string) => existsSync(path), mkdirp: async (path: string) => { await mkdir(path, { recursive: true }); },
         register: async (input: never) => { const r = await registry.register(input); return { id: r.id, name: r.name }; },
-        mountInTynn: async (id: string) => late().mount?.(registry.find(id as AgentId)!) ?? null,
+        mountInTynn: async (id: string) => { if (spoiled.text !== null) { await writeFile(join(ws, 'project.json'), spoiled.text); spoiled.text = null; } return late().mount?.(registry.find(id as AgentId)!) ?? null; },
     };
     const run = { ends: true };
     const session = {
@@ -138,11 +141,15 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
         registry, held, logged, vaultFile, agent, run, chain,
         /** Genie starts again: what it only remembered is gone. */
         restart: open,
+        /** project.json is this from the moment the mount asks Tynn. */
+        spoilAtMount: async (text: string) => { spoiled.text = text; },
         mount: (named = 'atlas') => then(adoptAgent(both as unknown as AgentAdoptionPorts, 'ws', named)),
         create: (named: string) => then(createAgent(both as unknown as AgentCreatePorts, 'ws', { name: named, purpose: 'Made here.', provider: 'claude' })),
         off: (how: 'unmount' | 'delete' = 'unmount', named = 'atlas') => then(deleteAgent(ops, agent(named).id, how, [])),
         removeWorkspace: () => then(removeWorkspace(workspaces, 'ws')),
-        start: async (named = 'atlas') => ({ servers: (await prep.prepare(agent(named), new AbortController().signal)).map((s) => s.name), said: prep.note(agent(named).id as AgentId) }),
+        start: async (named = 'atlas', signal = new AbortController().signal) => ({ servers: (await prep.prepare(agent(named), signal)).map((s) => s.name), said: prep.note(agent(named).id as AgentId) }),
+        takeOver: (named = 'atlas') => prep.takeOver(agent(named), 5_000),
+        renew: (named = 'atlas') => prep.renew(agent(named)),
         keyState: (named = 'atlas') => prep.keyState(agent(named).id),
         /** What a sign-in or Tynn's return does. */
         recover: () => prep.recovery(),
@@ -231,6 +238,36 @@ describe('mounting', () => {
         expect(await here.start()).toEqual(TOOLS);
         expect(t.live()).toEqual(['key-1']);
     });
+    it('a start that is stopped registers nothing, and whoever still wants the key gets it', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        t.signedIn = false; await here.mount(); here.restart(); t.signedIn = true;
+        let go = () => {};
+        t.holdList = new Promise((done) => { go = done; });
+        const asked = new Promise<void>((done) => { t.listAsked = done; });
+        const stop = new AbortController();
+        const started = here.start('atlas', stop.signal).catch((error: unknown) => error);
+        await asked;
+        const window = here.takeOver();
+        await new Promise((done) => { setTimeout(done, 20); });
+        stop.abort(); go();
+        expect(await started).toBeInstanceOf(Error);
+        expect((await window).server?.name).toBe('tynn');
+        expect(t.agents).toHaveLength(1);
+        expect(t.live()).toEqual(['key-1']);
+    });
+    it('stopped while Tynn makes the key: it is kept, not left unconfirmed', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        t.signedIn = false; await here.mount(); here.restart(); t.signedIn = true;
+        let go = () => {};
+        t.hold = new Promise((done) => { go = done; });
+        const stop = new AbortController();
+        const started = here.start('atlas', stop.signal).catch((error: unknown) => error);
+        await expect.poll(() => t.calls.includes('POST /api/v1/projects/agent-token')).toBe(true);
+        stop.abort(); go(); t.hold = null;
+        expect(await started).toBeInstanceOf(Error);
+        expect(await here.start()).toEqual(TOOLS);
+        expect(t.live()).toEqual(['key-1']);
+    });
     it('a person who may not change the project’s agents: it is here and runs, and its page says why', async () => {
         const t = tynnStandIn(), here = await computer(t);
         t.maintainer = false;
@@ -245,6 +282,16 @@ describe('mounting', () => {
         await here.mount();
         t.agents[0]!.name = 'bolt';
         expect(await here.mount('bolt')).toMatchObject({ ok: true, note: expect.stringMatching(/place in Tynn/) });
+        expect(t.live()).toEqual(['key-1']);
+    });
+    it('a link to Tynn that cannot be read is said, never taken for none; its start brings the key once it can', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        const good = await readFile(join(ws, 'project.json'), 'utf8');
+        await here.spoilAtMount('{ "name": ');
+        expect(await here.mount()).toMatchObject({ ok: true, note: expect.stringMatching(/link to Tynn could not be read/) });
+        expect(t.calls).toEqual([]);
+        await writeFile(join(ws, 'project.json'), good);
+        expect(await here.start()).toEqual(TOOLS);
         expect(t.live()).toEqual(['key-1']);
     });
     it('no link to Tynn: nothing is asked and nothing said', async () => {
@@ -269,6 +316,31 @@ describe('unmounting', () => {
         expect(t.live()).toEqual(['key-2']);
         expect(await here.start()).toEqual(TOOLS);
         expect(t.agents).toHaveLength(1);
+    });
+    it('the other agents of its workspace keep theirs', async () => {
+        const { t, here } = await mounted();
+        await here.mount('bolt');
+        await here.off(); await here.settled();
+        expect(t.live()).toEqual(['key-2']);
+        expect(here.held.size).toBe(1);
+        expect(await here.start('bolt')).toEqual(TOOLS);
+        expect(t.keys()).toHaveLength(2);
+    });
+    it('a new key the person asked for is still being made: the unmount waits for that one too', async () => {
+        const { t, here } = await mounted();
+        t.keys()[0]!.active = false;
+        let go = () => {};
+        t.hold = new Promise((done) => { go = done; });
+        const made = here.renew();
+        await expect.poll(() => t.count('POST /api/v1/projects/agent-token')).toBe(2);
+        const off = here.off();
+        setTimeout(() => { go(); }, 30);
+        await made;
+        expect(await off).toMatchObject({ ok: true });
+        await here.settled();
+        expect(t.keys()).toHaveLength(2);
+        expect(t.live()).toEqual([]);
+        expect(here.held.size).toBe(0);
     });
     it('deleted here: the same', async () => {
         const { t, here } = await mounted();

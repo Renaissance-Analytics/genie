@@ -464,7 +464,7 @@ describe('the agent’s page is told', () => {
         await start(keys);
         expect(told).toHaveLength(3);
         // The page reads an agent's detail when its record is said to have changed, never at a new snapshot alone.
-        expect(readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8')).toMatch(/onKeyState: \(id\) => phoneRegistryNow\?\.touchAgent\(id as AgentId\)/);
+        expect(readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8')).toMatch(/onKeyState: \(id\) => [{] phoneRegistryNow\?\.touchAgent\(id as AgentId\)/);
     });
     const engine = { probe: () => null, ledgerFor: () => [], turnsFor: () => 0, recentStderrFor: () => [], rowsFor: () => [], refusals: new Map() };
     const detail = (state: string | null) => agentDetailFor({ registry: { find: () => atlas, listAgents: () => [atlas], defaultAgentOf: () => null }, engine, cwdFor: () => '/w', tynnKeyState: () => state } as never, atlas.id) as unknown as Record<string, unknown>;

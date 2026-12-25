@@ -109,7 +109,7 @@ import { ImportedAgentsModal } from './components/ImportedAgents.js';
 import { NewAgentModal } from './components/NewAgentModal.js';
 import { OffersDialog } from './components/OffersDialog.js';
 import { SaveToRepoDialog } from './components/SaveToRepoDialog.js';
-import { importedAgentsOffer, type ImportedAgent } from '../core/agent-adoption.js';
+import { importedAgentsOffer, type ImportedAgent, type SharedOnly } from '../core/agent-adoption.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import { pickerStart } from '../core/add-workspace.js';
 import { PluginEditorsContext } from './plugin-editors-context.js';
@@ -1739,17 +1739,29 @@ function DesktopApp({ bridge }: AppProps) {
      * Reattach adopts one (agent-adoption's rules). A host that cannot read them offers no roster.
      */
     const wsAgentNames = workspaceId ? snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => a.name).sort().join(',') : '';
-    const [roster, setRoster] = useState<{ workspaceId: string; onDisk: readonly ImportedAgent[] | null; busy: string | null; notice: string | null; error: string | null } | null>(null);
+    const [roster, setRoster] = useState<{ workspaceId: string; onDisk: readonly ImportedAgent[] | null; inTynn: readonly SharedOnly[]; mounting: readonly string[]; notes: Readonly<Record<string, string>>; settings: Readonly<Record<string, string>>; asking: { agentId: string; plan: DeletePlan } | null; error: string | null } | null>(null);
     const readRoster = (bridge: GenieBridge, id: string) => {
         const read = bridge.workspaces.importedAgents;
         if (!read) return;
         void read(id).then(
-            (r) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: r.ok ? r.agents : [], error: r.ok ? s.error : r.reason } : s)),
+            (r) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: r.ok ? r.agents : [], inTynn: r.ok ? r.inTynn ?? [] : [], notes: r.ok ? r.notes ?? {} : {}, error: r.ok ? null : r.reason } : s)),
             (e: unknown) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: [], error: e instanceof Error ? e.message : String(e) } : s)),
         );
     };
-    useEffect(() => { setRoster(workspaceId ? { workspaceId, onDisk: null, busy: null, notice: null, error: null } : null); }, [workspaceId]);
+    type Roster = NonNullable<typeof roster>;
+    const ofRoster = (id: string, change: (s: Roster) => Roster) => setRoster((s) => (s && s.workspaceId === id ? change(s) : s));
+    /** One click (Tynn #1016): its row goes on saying so until the key is there too, on whichever side of the list it is by then. */
+    const mountHere = (bridge: GenieBridge, id: string, name: string, accepted?: WiderSettings) => {
+        ofRoster(id, (s) => ({ ...s, mounting: [...s.mounting, name] }));
+        return bridge.workspaces.adoptAgent!(id, name, accepted)
+            .then((r) => { if (r.ok && r.settingsNote) ofRoster(id, (s) => ({ ...s, settings: { ...s.settings, [name]: r.settingsNote! } })); return r; })
+            .finally(() => { ofRoster(id, (s) => ({ ...s, mounting: s.mounting.filter((n) => n !== name) })); readRoster(bridge, id); });
+    };
+    useEffect(() => { setRoster(workspaceId ? { workspaceId, onDisk: null, inTynn: [], mounting: [], notes: {}, settings: {}, asking: null, error: null } : null); }, [workspaceId]);
     useEffect(() => { if (resolvedBridge && workspaceId) readRoster(resolvedBridge, workspaceId); }, [resolvedBridge, workspaceId, wsAgentNames]);
+    // What one still misses goes by itself: read again when the host says something changed, and only while a row says so.
+    const rosterWaits = roster !== null && Object.keys(roster.notes).length > 0;
+    useEffect(() => { if (rosterWaits && resolvedBridge && workspaceId) readRoster(resolvedBridge, workspaceId); }, [snapshot]);
     // ADD A WORKSPACE (Tynn #835): the folder is picked over the HOST's disk — the remote machine's, when this window
     // drives one — then the plan is shown before anything is written.
     // THE WINDOW'S ONE PICKER (Tynn #835): every file and folder is chosen over the HOST's disk — the remote machine's
@@ -1873,21 +1885,22 @@ function DesktopApp({ bridge }: AppProps) {
               ...(resolvedBridge.workspaces.importedAgents && resolvedBridge.workspaces.adoptAgent && roster && roster.workspaceId === workspaceId
                   ? {
                         agentRoster: {
-                            registered: snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => ({ id: a.id, name: a.name, provider: a.provider })),
+                            workspaceId,
+                            registered: snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => ({ id: a.id, name: a.name, provider: a.provider, isDefault: a.id === workspaceRow.defaultAgentId, running: a.state !== 'stopped' })),
                             onDisk: roster.onDisk,
-                            busy: roster.busy,
-                            notice: roster.notice,
+                            inTynn: roster.inTynn,
+                            mounting: roster.mounting,
+                            notes: Object.fromEntries([...new Set([...Object.keys(roster.settings), ...Object.keys(roster.notes)])].map((n) => [n, [roster.settings[n], roster.notes[n]].filter(Boolean).join(' ')])),
+                            asking: roster.asking,
                             error: roster.error,
-                            onReattach: (name: string, accepted?: WiderSettings) => {
-                                setRoster((s) => (s ? { ...s, busy: name, notice: null, error: null } : s));
-                                void resolvedBridge.workspaces.adoptAgent!(workspaceId, name, accepted)
-                                    .then(
-                                        // Name what happened and what it did NOT do.
-                                        (r) => setRoster((s) => (s && s.workspaceId === workspaceId ? (r.ok ? { ...s, notice: `${name} is registered. Its .agents/${name}/AGENT.md was read, not rewritten.`, error: r.note ?? null } : { ...s, error: r.reason }) : s)),
-                                        (e: unknown) => setRoster((s) => (s && s.workspaceId === workspaceId ? { ...s, error: e instanceof Error ? e.message : String(e) } : s)),
-                                    )
-                                    .finally(() => { setRoster((s) => (s ? { ...s, busy: null } : s)); readRoster(resolvedBridge, workspaceId); });
+                            onMount: (name: string, accepted?: WiderSettings) => mountHere(resolvedBridge, workspaceId, name, accepted),
+                            onUnmount: (agentId: string) => {
+                                // A running one is asked about first, as on its page; a stopped one keeps its files and one click brings it back.
+                                if (snapshot.agents.find((a) => a.id === agentId)?.state === 'stopped') return resolvedBridge.agents.delete(agentId, 'unmount', [], false);
+                                return resolvedBridge.agents.previewDelete(agentId, 'unmount', []).then((r) => { if (r.ok) ofRoster(workspaceId, (s) => ({ ...s, asking: { agentId, plan: r.plan } })); return r; });
                             },
+                            onConfirmUnmount: (agentId: string, also: string[], handoff: boolean) => resolvedBridge.agents.delete(agentId, 'unmount', also, handoff).then((r) => { if (r.ok) ofRoster(workspaceId, (s) => ({ ...s, asking: null })); return r; }),
+                            onCancelUnmount: () => ofRoster(workspaceId, (s) => ({ ...s, asking: null })),
                         },
                     }
                   : {}),
@@ -2070,9 +2083,10 @@ function DesktopApp({ bridge }: AppProps) {
               onConfirmDelete: (outcome, also, handoff) => {
                   // The handoff wait is bounded (45 s) but not instant: say what is happening while it runs.
                   if (handoff) setOpsView((v) => ({ ...v, lastOutcome: `asking ${detail?.agent.name ?? 'the agent'} for a handoff first — up to 45 s` }));
-                  void resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
+                  return resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
                       if (r.ok) { setOpsView({ deletePreview: null, diagnosis: null, lastOutcome: null }); navigate(DEFAULT_ROUTE); }
-                      else setOpsView((v) => ({ ...v, lastOutcome: r.reason }));
+                      else setOpsView((v) => ({ ...v, lastOutcome: null }));
+                      return r;
                   });
               },
               onCancelDelete: () => setOpsView((v) => ({ ...v, deletePreview: null })),
