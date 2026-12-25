@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -22,9 +22,13 @@ const OTHER_BOOT = '0f8fad5b-d9cb-469f-a165-70867728950e';
 /** What Windows' boot id says for a boot that began at `ms`. */
 const ticks = (ms: number) => `cim-utc-ticks:${(BigInt(Math.round(ms)) + 62_135_596_800_000n) * 10_000n}`;
 
+/** What the system says of a process number: `null` = it is in use. */
+const whyNoProcess = (pid: number): string | null => { try { process.kill(pid, 0); return null; } catch (error) { return (error as NodeJS.ErrnoException).code ?? ''; } };
 let dir: string, here: LockHere, id: AgentId, dead: number, live: ChildProcess;
 beforeAll(async () => {
-    dead = spawnSync(process.execPath, ['-e', '']).pid;
+    // A number no process gets. One that has just ended is given out again within a second on a busy Windows: measured, 40 of 40.
+    dead = 2_147_483_644;
+    expect(whyNoProcess(dead)).toBe('ESRCH');
     live = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
     await new Promise((resolve) => { live.once('spawn', resolve); });
     // The harness asks Windows about this boot once, before its first lock, and gives it 15 seconds: not in a test's own time.
