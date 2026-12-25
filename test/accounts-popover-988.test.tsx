@@ -130,12 +130,13 @@ describe('the popover: the active account large on the left, the others in a ran
         expect(panes).toEqual(['active', 'others']);
     });
 
-    it('the left pane is the active account: its email, plan, signed-in state and every window with its bar and reset', () => {
+    it('the left pane is the active account: its email, plan and every window, with its bar and reset, and nothing of its sign-in, which nobody has said (Tynn #1325)', () => {
         const left = open().querySelector('[data-accounts-pane="active"]')!;
         expect([...left.querySelectorAll('[data-account]')].map((s) => s.getAttribute('data-account'))).toEqual([A]);
         expect(left.textContent).toContain('work@example.invalid');
         expect(left.querySelector('[data-account-plan]')!.textContent).toBe('Ultra');
-        expect(left.querySelector('[data-account-active]')).not.toBeNull();
+        expect(left.textContent).not.toMatch(/signed in/i);
+        expect(left.querySelector('[data-account-live], [data-account-active]')).toBeNull();
         expect(left.querySelectorAll('[data-account-window] [role="progressbar"]')).toHaveLength(2);
         expect(left.querySelector('[data-action="account-switch"]')).toBeNull();
     });

@@ -195,8 +195,11 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
         for (const a of [one, two]) expect(await usageReadRefusal(a, w.ports)).toMatchObject({ code: USAGE_FAILURE.homeOtherAccount });
         expect(usageFailureWords(USAGE_FAILURE.homeOtherAccount, provider).words).toMatch(/on another account now/);
         await w.live.refresh();
-        // Codex's others have said "signed out" since #1190, with Sign in as their one action; Claude's say nothing.
-        expect(w.live.view()[B]?.signedIn).toBe(provider === 'codex' ? false : undefined);
+        expect([w.live.view()[A], w.live.view()[B]].map((x) => [x?.signedIn, x?.elsewhere])).toEqual([[false, true], [false, true]]);
+        // One account's own sign-in: the other one's is elsewhere, its own is not.
+        w.now.answer = ITS;
+        await w.live.refresh();
+        expect([w.live.view()[A], w.live.view()[B]].map((x) => [x?.signedIn, x?.elsewhere])).toEqual([[false, true], [true, undefined]]);
     });
 
     it('it is its own, or it cannot be asked: read, or not known', async () => {
@@ -214,7 +217,23 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
             w.refused.ended(B, 'said', w.refused.mark());
             w.now.answer = then;
             await w.live.refresh();
-            expect([w.refused.has(B), w.live.view()[B]?.signedIn]).toEqual([provider === 'codex' && then === ELSE, then === ITS ? true : provider === 'codex' ? false : undefined]);
+            expect([w.refused.has(B), w.live.view()[B]?.signedIn, w.live.view()[B]?.elsewhere]).toEqual(then === ITS ? [false, true, undefined] : [false, false, true]);
+        }
+    });
+
+    it('a read that finds somebody else says so on the badge at once, before the next look, until that is over', async () => {
+        const again: string[] = [];
+        const out = new RefusedSignIns({ changed: () => {}, again: (id) => { again.push(id); } });
+        const its = { [B]: { signedIn: true } as ClaudeAccountLive };
+        out.ended(B, 'other' as never, out.mark());
+        expect(out.over(its, [B])[B]).toMatchObject({ signedIn: false, elsewhere: true });
+        // A Switch finds the same, and takes nothing back.
+        expect([await out.signedInNow(B, async () => false), out.has(B), again]).toEqual([false, true, []]);
+        // Its own again, or nobody's: the words under it are over too.
+        for (const signedIn of [true, false]) {
+            out.ended(B, 'other' as never, out.mark());
+            out.told(B, signedIn, out.mark());
+            expect([out.has(B), again.splice(0)]).toEqual([false, [B]]);
         }
     });
 
@@ -308,6 +327,31 @@ describe('the panel and Settings', () => {
         await press(card()!.querySelector('[data-action="account-sign-in"]'));
         await press(row()!.querySelector('[data-action="account-sign-in"]'));
         expect(acts.filter((x) => (x as { kind: string }).kind !== 'read-usage')).toEqual([{ kind: 'sign-in', id: B }, { kind: 'sign-in', id: B }]);
+    });
+
+    const outOf = (more: Partial<ClaudeAccountLive> = {}): ClaudeAccountLive => ({ signedIn: false, method: 'none', billing: 'unknown', email: null, org: null, plan: null, loginExpiresAt: null, directoryMatched: true, check: { state: 'signedOut', differences: [] }, ...more });
+    const FAILED = { state: 'failed' as const, code: USAGE_FAILURE.homeOtherAccount, reason: 'said', at: NOW };
+
+    it.each(['claude', 'codex'] as const)('%s: the main folder is somebody else\'s: a badge that agrees with the line under it, and Sign in again, active or not, in the panel and in Settings', async (provider) => {
+        const known = [A, B].map((id, i) => ({ id, provider, label: ['Main', 'Aux'][i]!, identity: { email: `${i}@example.invalid`, plan: null } }));
+        const snapshot: AccountsSnapshot = { offers: [], providers: accountsView(known, [], { [provider]: A }, { [A]: outOf({ elsewhere: true }), [B]: outOf({ elsewhere: true }) }, { usage: { [A]: FAILED, [B]: FAILED } }) };
+        act(() => root.render(<><AccountsChip view={snapshot.providers[0]!} offer={null} now={NOW} onAccountsAct={async () => ({ ok: true })} onSwitch={() => {}} /><AccountsSettings snapshot={snapshot} offerWindows="both" onSetOfferWindows={() => {}} onAct={async () => ({ ok: true })} now={NOW} /></>));
+        await press(host.querySelector(`[data-account-chip="${provider}"]`));
+        for (const id of [A, B]) {
+            const card = document.querySelector(`[data-account-popover="${provider}"] [data-account="${id}"]`), row = host.querySelector(`[data-settings-account="${id}"]`);
+            expect([badge(card), buttons(card), badge(row), buttons(row)]).toEqual(['On another account now', ['Sign in again'], 'On another account now', ['Sign in again']]);
+            expect(card!.textContent).toMatch(/is on another account now, so this one can't be read[.]/);
+            expect(card!.textContent).not.toMatch(/Signed in|Switch to this account/);
+        }
+    });
+
+    it.each(['claude', 'codex', 'gemini'] as const)('%s: nothing is known of its sign-in: no badge, never Signed in', async (provider) => {
+        const known = [{ id: A, provider, label: 'Main', identity: { email: 'main@example.invalid', plan: null } }];
+        act(() => root.render(<AccountsChip view={accountsView(known, [], { [provider]: A }, {})[0]!} offer={null} now={NOW} onAccountsAct={async () => ({ ok: true })} onSwitch={() => {}} />));
+        await press(host.querySelector(`[data-account-chip="${provider}"]`));
+        const card = document.querySelector(`[data-account="${A}"]`)!;
+        expect(card.textContent).toContain('main@example.invalid');
+        expect(card.textContent).not.toMatch(/signed in/i);
     });
 
     it('the active account of the main folder, once refused, can be signed in from the panel', () => {
