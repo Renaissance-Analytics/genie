@@ -159,6 +159,8 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
     const [diff, setDiff] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    /** Why the last thing asked for was refused: it stays until the next one, whatever the status says when it is read again (Tynn #1287). */
+    const [refused, setRefused] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [draft, setDraft] = useState<{ message: string; description?: string }>({ message: '' });
     const [tagging, setTagging] = useState<TagOptions | null | undefined>(undefined);
@@ -207,36 +209,36 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
     }, [repo, workspaceId, repoRel, selected, changes]);
 
     const run = async (label: string, op: () => Promise<{ ok: true; value: unknown } | { ok: false; error: string }>): Promise<boolean> => {
-        setBusy(true); setError(null); setNotice(null);
+        setBusy(true); setRefused(null); setNotice(null);
         let done = false;
-        try { const r = await op(); done = r.ok; if (r.ok) setNotice(label); else setError(r.error); } finally { setBusy(false); await refresh(); }
+        try { const r = await op(); done = r.ok; if (r.ok) setNotice(label); else setRefused(r.error); } finally { setBusy(false); await refresh(); }
         return done;
     };
 
     if (!repo) return <p className="p-4 text-[13px] text-[var(--fg-3)]">This window has no repository host — the repository lives on the machine that holds the workspace.</p>;
     return (
         <RepoChangesView
-            repos={repos} repoRel={repoRel} status={status} selected={selected} diff={diff} busy={busy} error={error} notice={notice} draft={draft} tagging={tagging}
+            repos={repos} repoRel={repoRel} status={status} selected={selected} diff={diff} busy={busy} error={refused ?? error} notice={notice} draft={draft} tagging={tagging}
             on={{
-                pickRepo: (rel) => { setRepoRel(rel); setSelected([]); setTagging(undefined); },
+                pickRepo: (rel) => { setRefused(null); setRepoRel(rel); setSelected([]); setTagging(undefined); },
                 select: setSelected,
                 stage: (paths) => void run('Staged', () => repo.call('stage', workspaceId, repoRel, paths)),
                 unstage: (paths) => void run('Unstaged', () => repo.call('unstage', workspaceId, repoRel, paths)),
                 draft: setDraft,
                 commit: () => {
                     const message = draft.message.trim();
-                    if (!message) { setError('A commit message is required.'); return; }
+                    if (!message) { setRefused('A commit message is required.'); return; }
                     const full = draft.description?.trim() ? `${message}\n\n${draft.description.trim()}` : message;
                     void run('Committed', () => repo.call('commit', workspaceId, repoRel, full)).then((done) => { if (done) setDraft((now) => (now === draft ? { message: '' } : now)); });
                 },
                 push: () => void run('Pushed', () => repo.call('push', workspaceId, repoRel)),
                 pull: () => void run('Pulled', () => repo.call('pull', workspaceId, repoRel)),
-                refresh: () => void refresh(),
+                refresh: () => { setRefused(null); void refresh(); },
                 branch: (name) => run(`Switched to ${name}`, () => repo.call('branch', workspaceId, repoRel, name)),
                 tagOpen: () => {
-                    setTagging(null); setError(null);
+                    setTagging(null); setRefused(null);
                     void repo.call('tagOptions', workspaceId, repoRel).then((r) => {
-                        if (r.ok) setTagging(r.value as TagOptions); else { setTagging(undefined); setError(r.error); }
+                        if (r.ok) setTagging(r.value as TagOptions); else { setTagging(undefined); setRefused(r.error); }
                     });
                 },
                 // Refused (Tynn's reason, in the alert): the form stays, so the person can pick another version or fix the name.
