@@ -156,7 +156,8 @@ export function deckAnswerChannel(item: DeckItem): { kind: 'provider'; agentId: 
 }
 
 export type DeckAnswerRoute =
-    | { kind: 'provider'; agentId: string; optionId: string; note: string }
+    /** `request`: the one this item is about, which the answer names (Tynn #1332). */
+    | { kind: 'provider'; agentId: string; optionId: string; note: string; request?: string | undefined }
     | { kind: 'feature' }
     /** Copy the item's detail in this window (COPY_DETAIL_OPTION, Tynn #753): nothing is answered. */
     | { kind: 'copy'; text: string }
@@ -172,7 +173,7 @@ export function deckAnswerRoute(item: DeckItem, optionId: string, note = ''): De
     if (copy !== null) return { kind: 'copy', text: copy };
     const channel = deckAnswerChannel(item);
     if (channel.kind === 'refused') return channel;
-    if (channel.kind === 'provider') return { kind: 'provider', agentId: channel.agentId, optionId, note };
+    if (channel.kind === 'provider') return { kind: 'provider', agentId: channel.agentId, optionId, note, ...(item.request ? { request: item.request } : {}) };
     const command = resolveDeckAnswer(item, optionId, note);
     switch (command.kind) {
         case 'refused':

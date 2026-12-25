@@ -17,7 +17,7 @@ import { NoticeToastStack } from '../../src/renderer/components/NoticeToasts.js'
 export interface DeckOnDashboardProps {
     items: readonly DeckItem[];
     signals: SignalState;
-    answering: ApprovalAnswering | null;
+    answering: readonly ApprovalAnswering[] | null;
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     onOpenItem: (item: DeckItem) => void;
     onNavigate?: ((route: string) => void) | undefined;

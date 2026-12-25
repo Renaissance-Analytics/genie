@@ -64,6 +64,8 @@ export interface DeckItem {
     agentName: string | null;
     workspaceId: string | null;
     title: string;
+    /** The request an agent's own approval is about (Approval.request): its answer names it (Tynn #1332). */
+    request?: string | undefined;
     /** An agent has STOPPED and is waiting. The single most important bit on the item. */
     blocking: boolean;
     priority: Priority;

@@ -246,7 +246,7 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard key={item.request} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
             )}

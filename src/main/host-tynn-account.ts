@@ -1,4 +1,3 @@
-import { GENIE_BUILD_VERSION } from './genie-build-version.js';
 import { hostHttpsFetch, type HostHttpsOptions } from './host-https-fetch.js';
 import type { SessionFetch, TynnAccountPorts, TynnSecrets } from './tynn-account.js';
 
@@ -15,6 +14,8 @@ export interface HostTynnOptions {
     readonly machineRoots?: () => readonly string[];
     readonly env?: NodeJS.ProcessEnv;
     readonly proxyRoutes?: HostHttpsOptions['proxyRoutes'];
+    /** The Genie this host is (genie-build-version.ts). */
+    readonly genieVersion?: string | null;
     readonly log?: (line: string) => void;
     /** Tests of the account's logic; the real one speaks TLS. */
     readonly fetch?: SessionFetch;
@@ -34,8 +35,8 @@ export function hostTynnPorts(options: HostTynnOptions): TynnAccountPorts {
         host: options.host,
         secrets: options.secrets,
         ...(options.schedule ? { schedule: options.schedule } : {}),
-        // Held to Tynn's min_genie (PM GC-1); an unbuilt run has none, and the API date alone decides.
-        ...(GENIE_BUILD_VERSION ? { genieVersion: GENIE_BUILD_VERSION } : {}),
+        // Held to Tynn's min_genie (PM GC-1); with none to say, the API date alone decides.
+        ...(options.genieVersion ? { genieVersion: options.genieVersion } : {}),
         cookies: {
             set: async (host, name, value) => { jar.set(host, (jar.get(host) ?? new Map<string, string>()).set(name, value)); },
             get: async (host, name) => jar.get(host)?.get(name) ?? null,

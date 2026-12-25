@@ -441,7 +441,7 @@ try {
     check(await waitFor(cdp, idle, 60_000) && await click(cdp, '[data-action="toolchain-check-updates"]'), '6a-check-for-updates-clicked');
     const shut = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('Could not check') === true`, 120_000);
     const why = await says('codex');
-    check(shut && why.cardButton === 'Check now' && (why.card ?? '').includes(`did not let Genie open ${barred}`) && !/not installed|does not run|Repair/i.test(why.card ?? ''), '6b-its-card-says-it-could-not-be-checked', JSON.stringify(why));
+    check(shut && why.cardButton === 'Check now' && (why.card ?? '').includes(`did not let Genie open ${barred}: it is a link that leads to itself.`) && !/Failed|ELOOP/.test(why.card ?? '') && !/not installed|does not run|Repair/i.test(why.card ?? ''), '6b-its-card-says-it-could-not-be-checked', JSON.stringify(why));
     check(/^Genie could not check Codex/.test(why.list ?? '') && why.listButton === 'Check now', '6c-so-does-the-list');
     // The press of step 5 has ended too, so the picture has the button as the person finds it.
     const since = Date.now();

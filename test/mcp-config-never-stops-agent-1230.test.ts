@@ -64,7 +64,7 @@ function keys({ signedIn = true, takeOverWaitMs }: { readonly signedIn?: boolean
     const read = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }], ...(takeOverWaitMs === undefined ? {} : { takeOverWaitMs }),
         keychain: { probe: async () => ({ ok: true as const }),
             get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; },
-            set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; } } });
+            set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; }, delete: async (name: string) => { held.delete(name); return { ok: true as const }; } } });
     return { state, tynn, keys: read, start: (agent: AgentRecord) => read(agent, ws) };
 }
 const agentOf = (provider: 'claude' | 'codex') => agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider, name: `agent-${provider}` });

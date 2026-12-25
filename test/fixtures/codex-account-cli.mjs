@@ -4,6 +4,9 @@
  *   standin-account.json  who is signed in (none = signed out)
  *   standin-limits.json   the answer to account/rateLimits/read
  *   standin-login.json    { url?, end?: 'success' | 'refused', together?: true }
+ *   standin-refused.json  the saved sign-in is refused, as Codex 0.180.0 says it: 'at-once' (the first question in a process is an error, the
+ *                         next ones say nobody), or 'at-limits' (only once the limits were asked)
+ *   standin-offline.json  there = every question about the account is an error, as Codex 0.180.0 answers with no network
  *   standin-silent.json   there = it is asked and answers nothing
  *   standin-asked.log     what it was asked, one a line
  */
@@ -24,6 +27,8 @@ if (process.argv.includes('logout')) {
     process.exit(0);
 }
 asked(`app-server in ${process.cwd()}`);
+const refused = json('refused.json');
+let gone = false;
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 const end = (loginId, how) => {
     if (how === 'success') writeFileSync(at('account.json'), JSON.stringify({ type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' }));
@@ -33,7 +38,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
     asked(method);
     if (json('silent.json')) return;
+    const wrong = (message) => send({ id, error: { code: -32603, message } });
     if (method === 'initialize') send({ id, result: {} });
+    else if (json('offline.json') && /^account[/](read|rateLimits)/.test(method)) wrong(method === 'account/read' ? 'workspace routing discovery failed' : 'failed to fetch codex rate limits: error sending request for url (https://chatgpt.com/backend-api/wham/usage)');
+    else if (refused && method === 'account/rateLimits/read') { gone = true; wrong('failed to fetch codex rate limits: 401 Unauthorized'); }
+    else if (refused && method === 'account/read' && (gone || refused === 'at-once')) { if (gone) send({ id, result: { account: null, requiresOpenaiAuth: true } }); else { gone = true; wrong('Your access token could not be refreshed. Please log out and sign in again.'); } }
     else if (method === 'account/read') { if (params.refreshToken !== false) asked('REFRESH'); send({ id, result: { account: json('account.json'), requiresOpenaiAuth: true } }); }
     else if (method === 'account/rateLimits/read') { const limits = json('limits.json'); send(limits ? { id, result: limits } : { id, error: { code: -32000, message: 'no limits here' } }); }
     else if (method === 'account/login/start') {

@@ -5,6 +5,7 @@ import type { ClaudeAccountCheck, ClaudeAccountStatus } from '@particle-academy/
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { accountsActionOf } from '../src/core/account-settings.js';
 import { CLAUDE_SIGNS_IN_IN_THE_BROWSER, claudeConfigDirOf, claudeLiveOf, respawnDecision, type RespawnInput } from '../src/core/claude-accounts.js';
+import { signedOutLive } from '../src/core/refused-sign-ins.js';
 import { AccountsHost, type AccountsOptions } from '../src/main/accounts-host.js';
 import { LoginHost } from '../src/main/login-host.js';
 import { ClaudeAccountsLive } from '../src/main/claude-accounts-live.js';
@@ -252,7 +253,9 @@ describe('ClaudeAccountsLive: each account\'s live state, asked of the CLI in th
         });
         await live.refresh();
         expect(live.view()[known.id]?.signedIn).toBe(true);
-        expect(live.view()[otherKnown.id]).toBeUndefined();
+        // The other one is said to be elsewhere (Tynn #1325), with nothing of the status that is not its own.
+        expect(live.view()[otherKnown.id]).toEqual(signedOutLive(undefined, true));
+        expect(live.view()[otherKnown.id]).toMatchObject({ signedIn: false, elsewhere: true });
     });
 
     it('a describe that fails says nothing (no state), never a guess', async () => {
