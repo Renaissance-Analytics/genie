@@ -1,4 +1,4 @@
-import type { TynnRole } from './tynn-role.js';
+import { tynnRoleOf, type TynnRole } from './tynn-role.js';
 
 /**
  * WHO HAS ACCESS TO THIS MACHINE (Tynn #1292; the owner, 2026-12-24: "a page in the Settings and only for the machine that genie
@@ -59,15 +59,89 @@ export interface WhoHasAccessApi {
     takeAway(person: Pick<PersonWithAccess, 'id' | 'by'>): Promise<AccessAnswer>;
 }
 
-// Nothing of it is known yet: the page and what it reads come with the next commit.
-export const linkIsOver = (_state: unknown): boolean => false;
-export const linkOf = (_raw: unknown): LinkWithAccess | null => null;
-export const linksOf = (_raw: unknown): LinkWithAccess[] => [];
-export const machineAccessOf = (_raw: unknown): MachineAccess | null => null;
-export const tynnUrlOf = (_raw: unknown, host: string): string => host;
-export const dayWords = (_iso: string | null, _now: number): string | null => null;
-export const nameOfPerson = (_p: PersonWithAccess): string => '';
-export const personWords = (_p: PersonWithAccess, _now: number): string => '';
-export const linkTitle = (_l: Pick<LinkWithAccess, 'state' | 'holder'>): string => '';
-export const linkEnds = (_l: LinkWithAccess, _now: number): string => '';
-export const reachWords = (_r: Reach, _nameOf: (workspaceId: string) => string | null): string => '';
+type Row = Readonly<Record<string, unknown>>;
+const rowOf = (raw: unknown): Row | null => (raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Row) : null);
+const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
+const reachOf = (r: Row): Reach => ({ whole: r.all_workspaces === true, workspaceIds: Array.isArray(r.workspace_ids) ? r.workspace_ids.filter((w): w is string => typeof w === 'string') : [] });
+// Only what Tynn calls read-only is said to only look: anything else is never said to be less than it may be.
+const onlyLooks = (r: Row): boolean => r.capability === 'readonly';
+
+function personOf(raw: unknown, by: PersonWithAccess['by']): PersonWithAccess | null {
+    const r = rowOf(raw), id = text(r?.id);
+    if (!r || !id) return null;
+    return { id, by, name: by === 'share' ? text(r.grantee_name) : null, email: text(by === 'share' ? r.grantee_email : r.email), onlyLooks: onlyLooks(r), since: text(r.created_at), ...reachOf(r) };
+}
+
+/** A link that opens nothing any more is not in the list of who has access. */
+const OVER = new Set(['ended', 'expired', 'cancelled']);
+
+export const linkIsOver = (state: unknown): boolean => typeof state === 'string' && OVER.has(state);
+
+/** `state` is there on a Tynn whose links last until they expire or are cancelled (Tynn #1319); without it, only that one was opened. */
+export function linkOf(raw: unknown): LinkWithAccess | null {
+    const r = rowOf(raw), id = text(r?.id);
+    if (!r || !id || linkIsOver(r.state)) return null;
+    const by = rowOf(r.claimed_by);
+    // A state this Genie does not know is not said to be "not opened" when somebody has it.
+    const state = r.state === 'connected' ? 'in-use' : r.state === 'claimed' ? 'opened' : r.state === 'unclaimed' ? 'unopened' : by !== null ? 'opened' : r.claimed === true ? 'in-use' : 'unopened';
+    return { id, onlyLooks: onlyLooks(r), endsAt: text(r.expires_at), state, holder: state === 'unopened' ? null : text(by?.name) ?? text(by?.email), ...reachOf(r) };
+}
+
+/** Every row can be read: one that cannot is somebody with access who would be left out without a word. */
+const whole = (rows: unknown): rows is unknown[] => Array.isArray(rows) && rows.every((row) => text(rowOf(row)?.id) !== null);
+const all = <T>(raw: unknown, of: (row: unknown) => T | null): T[] => (Array.isArray(raw) ? raw.map(of).filter((x): x is T => x !== null) : []);
+export const linksOf = (raw: unknown): LinkWithAccess[] => all(raw, linkOf);
+
+/** Tynn's answer about this machine, or `null` when it is not one (a page, half an answer): nobody is never said for "not read". */
+export function machineAccessOf(raw: unknown): MachineAccess | null {
+    const r = rowOf(raw), w = rowOf(r?.workstation), name = text(w?.name);
+    if (!r || !w || !name || !whole(r.shares) || !whole(r.accepted_invites) || !whole(r.links)) return null;
+    return {
+        name, cloud: w.is_local === false, held: w.status === 'locked' || w.status === 'suspended' ? w.status : null, role: tynnRoleOf(w.role),
+        people: [...all(r.shares, (x) => personOf(x, 'share')), ...all(r.accepted_invites, (x) => personOf(x, 'invite'))],
+        links: linksOf(r.links),
+    };
+}
+
+/** Where a machine is managed on Tynn: the address Tynn gave, only when it is Tynn's own; else its list of machines. */
+export function tynnUrlOf(raw: unknown, host: string): string {
+    const list = `${host.replace(/\/+$/, '')}/workstations`;
+    if (typeof raw !== 'string') return list;
+    try { return new URL(raw).origin === new URL(host).origin ? raw : list; } catch { return list; }
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+/** "12 Sep", with the year when it is another one. */
+export function dayWords(iso: string | null, now: number): string | null {
+    const d = iso === null ? null : new Date(iso);
+    if (!d || Number.isNaN(d.getTime())) return null;
+    return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === new Date(now).getFullYear() ? '' : ` ${d.getFullYear()}`}`;
+}
+
+export const nameOfPerson = (p: PersonWithAccess): string => p.name ?? p.email ?? 'Somebody Tynn does not name';
+
+/** The line under a person's name: only what Tynn knows. */
+export function personWords(p: PersonWithAccess, now: number): string {
+    const since = dayWords(p.since, now);
+    return [p.name !== null ? p.email : null, p.by === 'invite' ? 'invited by email' : null, since === null ? null : `since ${since}`].filter((x) => x !== null).join(', ');
+}
+
+export function linkTitle(l: Pick<LinkWithAccess, 'state' | 'holder'>): string {
+    if (l.state === 'unopened') return 'Not opened yet';
+    const said = l.state === 'in-use' ? 'In use' : 'Opened';
+    return l.holder === null ? said : `${said} by ${l.holder}`;
+}
+
+export function linkEnds(l: LinkWithAccess, now: number): string {
+    const day = dayWords(l.endsAt, now);
+    return day === null ? 'until you end it' : `ends ${day}`;
+}
+
+/** What somebody reaches, by the names the workspaces have here. */
+export function reachWords(r: Reach, nameOf: (workspaceId: string) => string | null): string {
+    if (r.whole) return 'Whole machine';
+    if (r.workspaceIds.length === 0) return 'Nothing';
+    const names = r.workspaceIds.map(nameOf).filter((n): n is string => n !== null), gone = r.workspaceIds.length - names.length;
+    if (gone === 0) return names.join(', ');
+    return [...names, gone === 1 ? 'a workspace not on this machine' : `${gone} workspaces not on this machine`].join(', ').replace(/^a /, 'A ');
+}

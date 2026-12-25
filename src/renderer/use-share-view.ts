@@ -25,7 +25,8 @@ export function useShareView(shares: TynnNetworkBridge['shares']) {
             void shares?.list(forWorkspace).then((r) => setShare((s) => (s && s.workspaceId === forWorkspace ? { ...s, links: r.ok ? r.links : s.links, problem: r.ok ? s.problem : r.reason } : s))).catch(failed);
         } catch (error) { failed(error); }
     };
-    const mintShare = (input: Parameters<ShareWorkspaceModalProps['onMint']>[0]) => {
+    /** Settles when Tynn has answered: the button works until then. */
+    const mintShare = async (input: Parameters<ShareWorkspaceModalProps['onMint']>[0]): Promise<void> => {
         if (!share || !shares) return;
         const forWorkspace = share.workspaceId;
         const failed = (error: unknown): void => {
@@ -36,7 +37,7 @@ export function useShareView(shares: TynnNetworkBridge['shares']) {
         };
         setShare((s) => (s ? { ...s, busy: true, problem: null, minted: null } : s));
         try {
-            void shares.mint({ workspaceId: input.whole ? null : forWorkspace, capability: input.capability, expiresInDays: input.expiresInDays }).then((r) => {
+            await shares.mint({ workspaceId: input.whole ? null : forWorkspace, capability: input.capability, expiresInDays: input.expiresInDays }).then((r) => {
                 setShare((s) => (s && s.workspaceId === forWorkspace ? { ...s, busy: false, minted: r.ok ? r.link : null, problem: r.ok ? null : r.reason } : s));
                 if (r.ok) readShares(forWorkspace);
             }).catch(failed);

@@ -42,6 +42,7 @@ export interface LocalOwnerBridge {
     tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser' | 'browserSites' | 'agentMail'>;
 }
 import type { LiveSession } from '../core/roster.js';
+import type { WhoHasAccessApi } from '../core/who-has-access.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import type { GAppsApi } from '../core/gapps.js';
 import type { TakeOverProbe } from '../core/observed.js';
@@ -204,6 +205,8 @@ export interface CouncilsBridge {
 
 export interface GenieBridge {
     councils?: CouncilsBridge;
+    /** Who has access to this machine (Tynn #1292): this machine's own window only. */
+    access?: WhoHasAccessApi;
     /** The host's activity history (Tynn #1139). */
     activityLog?: ActivityLogBridge;
     /** What applies in a workspace, its answers and its open questions (Tynn #518): the host's, on every machine. */
@@ -875,7 +878,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

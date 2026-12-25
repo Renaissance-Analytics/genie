@@ -18,8 +18,10 @@ export interface TynnWorkstationRow {
     readonly mine?: boolean | undefined;
     /** Connected to its relay now (genie#1278 presence); `null`/absent = not known. */
     readonly online?: boolean | null | undefined;
-    /** Reached by a share link: a pass for one visit, listed while it lasts and never remembered (Tynn #1299). */
+    /** Reached by a share link: listed while it lasts and never remembered (Tynn #1299). */
     readonly sessionOnly?: boolean | undefined;
+    /** Until when that link opens it (Tynn #1319); `null` = until it is cancelled. Absent from an older Tynn: for one visit. */
+    readonly accessUntil?: string | null | undefined;
 }
 
 export type TynnWorkstationList = { readonly ok: true; readonly workstations: readonly TynnWorkstationRow[] } | { readonly ok: false; readonly reason: string };

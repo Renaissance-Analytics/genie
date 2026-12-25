@@ -20,7 +20,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'hibernate' | 'wake' | 'remove';
 type Workspaces = GenieBridge['workspaces'];
 type Agents = GenieBridge['agents'];
-type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
+type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'access' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
 type Refusal = { ok: false; reason: string };
 type Connected = { ok: true } | Refusal;
 
@@ -337,6 +337,13 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         activity: {
             feeds: (id) => read((bridge) => bridge.activity!.feeds(id)),
             subscribe: (listener) => subscribe((bridge) => bridge.activity!.subscribe(listener)),
+        },
+        // Who has access to this machine (Tynn #1292): only here, never over a connection to another machine.
+        access: {
+            read: () => read((bridge) => bridge.access!.read()),
+            newLink: (input) => requestBridge((bridge) => bridge.access!.newLink(input)),
+            endLink: (id) => requestBridge((bridge) => bridge.access!.endLink(id)),
+            takeAway: (person) => requestBridge((bridge) => bridge.access!.takeAway(person)),
         },
         // The councils (Tynn #867), over the same connection.
         councils: {

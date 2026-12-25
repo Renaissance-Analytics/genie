@@ -1,6 +1,8 @@
 import { hasFullControl } from '../../core/full-control.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import { HostButton } from './HostButton.js';
+import { WhoHasAccess } from './WhoHasAccess.js';
+import type { WhoHasAccessApi } from '../../core/who-has-access.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
 import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
 import { useHostPathPicker } from './HostPathPicker.js';
@@ -26,7 +28,7 @@ import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
 import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, cliFix, copiesWords, formatElapsed, installNote, langView, looksOnOpen, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
-import { NAV_GROUPS, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
+import { NAV_GROUPS, navGroupsFor, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
 import { ALERT_KINDS, SOUND_GROUPS, isAlertSoundKey, previewSound, type AlertKind } from '../../core/alerts.js';
 import { playPreviewSound } from '../alert-sound.js';
@@ -2223,9 +2225,10 @@ function SettingControl({ def, value, onAction, customPath }: { def: SettingDef;
     return <Input defaultValue={String(value)} onBlur={(e) => onAction({ kind: 'settings.set', key: def.key, value: e.target.value })} aria-label={def.label} />;
 }
 
-export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], remoteConnect, query, update, providers, marketplace, accountsSettings }: SurfaceProps & { section: SectionId | null; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onDesignSignIn'> | undefined }) {
+export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access }: SurfaceProps & { section: SectionId | null; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onDesignSignIn'> | undefined }) {
     const values = data.settings.values;
-    const active: SectionId = section ?? 'general';
+    // Who has access is this machine's own (Tynn #1292): a window that shows another machine has no such page.
+    const active: SectionId = section === 'access' && !access ? 'remote' : section ?? 'general';
     // SEARCH across every page (§6.9). Transient view state: a query is not a place, so it is not in the route.
     const [q, setQ] = useState(query ?? '');
     const results = q.trim() ? searchSettings(q.trim()).filter((def) => sectionOf(def.key) !== null) : null;
@@ -2264,7 +2267,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                 <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] py-3 ${narrow ? 'w-14 px-1.5' : 'w-56 px-2'}`}>
                     {narrow ? null : <Input data-settings-search type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search settings" leading={<Icon name="search" size="xs" />} />}
                     <Sidebar embedded navLabel="Settings" keyboardNav collapsed={narrow}>
-                        {NAV_GROUPS.map((g) => (
+                        {navGroupsFor(access !== undefined).map((g) => (
                             <div key={g.label} data-settings-nav-group={g.label} className={narrow ? 'mb-2 border-b border-[var(--border-1)] pb-2 last:mb-0 last:border-b-0' : 'mb-3 last:mb-0'}>
                                 <Sidebar.Group label={g.label} className="flex flex-col gap-0.5 py-0">
                                     {g.items.map((i) => (
@@ -2348,6 +2351,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                                 </>
                             ) : null}
                             {active === 'remote' ? <RemoteAccess remote={data.remote} workspaces={workspaces} onAction={onAction} connect={remoteConnect} /> : null}
+                            {active === 'access' && access ? <WhoHasAccess api={access} workspaces={workspaces.map((w) => ({ id: w.id, name: workspaceLabel(workspaces, w.id) }))} signedInAs={data.integrations?.tynn.user?.email ?? null} onSignIn={() => onNavigate('genie://settings/tynn')} /> : null}
                             {active === 'terminals' ? <SetSection title="Terminals" desc="Shells and builds in your workspaces.">{rows('terminals')}</SetSection> : null}
                             {/* TOOLCHAIN LIVES HERE (beta.33 item 20; the owner: "Tool chain is a Settings thing, it should not be its own page in the menu"): the whole of it, in this section. */}
                             {active === 'toolchain' ? <div data-settings-toolchain="" className="flex min-h-0 flex-1 flex-col"><ToolchainSurface data={data} onAction={onAction} onNavigate={onNavigate} /></div> : null}
