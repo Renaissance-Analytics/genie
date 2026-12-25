@@ -47,7 +47,7 @@ const snapshot: GenieSnapshot = {
     deckItems: [],
     workstation: { name: 'station', healthy: true },
 };
-const parked = [{ id: 'approval:a1', source: 'approval', agentId: 'a1', agentName: 'atlas', workspaceId: 'w1', title: 'rm -r build', blocking: true, priority: 'high', at: 1, answer: { kind: 'inline', options: approval.options }, forwardedFrom: null }] as unknown as DeckItem[];
+const parked = [{ id: 'approval:a1', source: 'agent-question', agentId: 'a1', agentName: 'atlas', workspaceId: 'w1', title: 'rm -r build', blocking: true, priority: 'high', at: 1, answer: { kind: 'inline', options: approval.options }, forwardedFrom: null }] as unknown as DeckItem[];
 
 let went: string[] = [];
 let props: Partial<ShellProps> = {};
@@ -90,10 +90,11 @@ const click = (selector: string): void => { const el = one(selector); act(() => 
 const rail = (): string | null => host.querySelector('[data-rail]')?.getAttribute('data-rail') ?? null;
 const chat = (): string | null => host.querySelector('[data-chat="pinned"]')?.getAttribute('data-chat-place') ?? null;
 const frame = (): string => one('[data-dock-frame="chat"]').style.width;
-const box = (): HTMLTextAreaElement => one<HTMLTextAreaElement>('[data-chat-composer] textarea');
+/** The chat's box: Fancy's inline editor (a textbox, no textarea). */
+const box = (): HTMLElement => one('[data-chat-composer] [role="textbox"]');
 const type = (words: string): void => { act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box(), words);
-    box().dispatchEvent(new Event('input', { bubbles: true }));
+    box().textContent = words;
+    box().dispatchEvent(new InputEvent('input', { bubbles: true, data: words, inputType: 'insertText' }));
 }); };
 const esc = (at: Element): KeyboardEvent => { const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }); act(() => { at.dispatchEvent(e); }); return e; };
 const STRIP = '[data-chat-strip]', EXPAND = '[data-rail-tool="expand"]';
@@ -185,7 +186,7 @@ describe('the chat does not fold away while the person is in it', () => {
         expect(chat()).toBe('over');
         expect(box()).toBe(before);
         expect(document.activeElement).toBe(before);
-        expect(before.value).toBe('half a thought');
+        expect(before.textContent).toBe('half a thought');
     });
 
     it('words not sent yet, the focus elsewhere: it stands over the page and takes no focus', () => {
@@ -209,7 +210,7 @@ describe('the chat does not fold away while the person is in it', () => {
         click('[aria-label="Close chat"]');
         expect(chat()).toBe('folded');
         expect(box()).toBe(same);
-        expect(same.value).toBe('kept');
+        expect(same.textContent).toBe('kept');
     });
 });
 
@@ -254,9 +255,20 @@ describe('opening and closing', () => {
         click(STRIP);
         click(EXPAND);
         expect([rail(), chat()]).toEqual(['expanded', 'folded']);
-        click('[data-nav="genie://dashboard"]');
-        expect(went).toContain('genie://dashboard');
+        click('[data-rail="expanded"] [data-nav="genie://dashboard"]');
+        expect(went).toEqual(['genie://dashboard']);
         expect(rail()).toBe('collapsed');
+    });
+
+    it('a page picked in the title bar closes the sidebar as well, and leaves an open chat', () => {
+        draw();
+        act(() => setWindowWidth(720));
+        click(EXPAND);
+        click('[data-title-bar] [data-nav="genie://dashboard"]');
+        expect([went, rail()]).toEqual([['genie://dashboard'], 'collapsed']);
+        click(STRIP);
+        click('[data-title-bar] [data-nav="genie://dashboard"]');
+        expect(chat()).toBe('over');
     });
 
     it('its key opens a folded chat', () => {
@@ -302,7 +314,7 @@ describe('Esc', () => {
         type('kept');
         const e = esc(box());
         expect(chat()).toBe('folded');
-        expect(box().value).toBe('kept');
+        expect(box().textContent).toBe('kept');
         expect(e.defaultPrevented).toBe(true);
         click(EXPAND);
         esc(document.activeElement!);

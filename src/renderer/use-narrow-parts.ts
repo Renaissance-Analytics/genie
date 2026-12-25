@@ -3,7 +3,7 @@ import { closePart, openPart, partsAt, type NarrowPart, type NarrowParts } from 
 
 /** Where the focus goes once a part opened: into the chat, at an approval waiting in it, or onto the sidebar's own button. */
 const INTO: Record<NarrowPart, string> = {
-    chat: '[data-chat="pinned"] [data-chat-approval], [data-chat="pinned"] [data-chat-composer] textarea, [data-chat="pinned"] [aria-label="Close chat"]',
+    chat: '[data-chat="pinned"] [data-chat-approval], [data-chat="pinned"] [data-chat-composer] [role="textbox"], [data-chat="pinned"] [data-chat-composer] textarea, [data-chat="pinned"] [aria-label="Close chat"]',
     sidebar: '[data-rail="expanded"] [data-rail-tool="collapse"]',
 };
 /** And once it closed: the button that opens it. */

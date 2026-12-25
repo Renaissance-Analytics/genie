@@ -671,6 +671,8 @@ function ShellBody({
     const narrow = useNarrowParts(scoped === null, () => chatInUse.current());
     const { over } = narrow.parts, openFolded = narrow.open, closeFolded = narrow.close;
     useEscapeKey(closeFolded, over !== null);
+    /** A page picked in the sidebar or in the title bar: a sidebar open over the page has done its work. */
+    const toPage = (to: string): void => { if (over === 'sidebar') closeFolded(); onNavigate(to); };
     /** A person's pick of a chat, from anywhere: folded away, it opens. */
     const onChatAgent = (agentId: string): void => { pickChat(agentId); openFolded('chat'); };
     const askedBefore = useRef(chatAsked);
@@ -953,7 +955,7 @@ function ShellBody({
                 remote={remoteShown}
                 scopedHome={scoped ? workspaceHome(scoped.workspaceId) : undefined}
                 share={onShareWorkstation && !scoped ? { onShare: onShareWorkstation } : undefined}
-                onNavigate={onNavigate}
+                onNavigate={toPage}
                 onOpenPalette={onOpenPalette}
                 paletteKey={bindingsFrom(features.settings.values).commandWindow ?? undefined}
                 update={scoped ? null : updateNotice}
@@ -1085,8 +1087,7 @@ function ShellBody({
                     pulsing={pulsingWorkspaces}
                     // The mail is read through the host's own action, which a window that may only look is refused (Tynn #1265).
                     available={readOnly ? railSurfacesFor(servable).filter((s) => s !== 'mail') : railSurfacesFor(servable)}
-                    // Open over the page, it has done its work once a page is picked in it.
-                    onNavigate={(to) => { if (over === 'sidebar') closeFolded(); onNavigate(to); }}
+                    onNavigate={toPage}
                     // Add a workspace from the rail, any time (Tynn #283): the same flow as the Dashboard's.
                     onAddWorkspace={onAddWorkspace}
                     onOpenBrowser={onOpenBrowser}
@@ -1556,7 +1557,7 @@ function ShellBody({
                             approvals={chatApproval && !readOnly ? 1 : 0}
                             waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || chatSession?.designLogin || (chatSession?.signedOut && !chatSession.failure?.start))}
                             unread={chatThread?.unread ?? 0}
-                            working={chatSession?.running === true && chatSession.turnState === 'working'}
+                            working={chatSession?.running === true && chatSession.turnState === 'working' && !chatApproval}
                             hidden={chatPlace === 'over'}
                             onOpen={() => openFolded('chat')}
                         />

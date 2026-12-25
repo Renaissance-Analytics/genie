@@ -110,13 +110,19 @@ try {
         const box = (el) => { const b = el?.getBoundingClientRect(); return b ? { left: Math.round(b.left), width: Math.round(b.width) } : null; };
         const chat = document.querySelector('[data-chat="pinned"]'), rail = document.querySelector('[data-rail]'), strip = document.querySelector('[data-chat-strip]'), main = document.querySelector('main');
         const card = chat.querySelector('[data-approval]'), b = card?.getBoundingClientRect(), input = document.querySelector(field);
+        const caretIn = (el) => {
+            const at = window.getSelection();
+            if (!el || !at.anchorNode || !el.contains(at.anchorNode)) return null;
+            const before = document.createRange(); before.selectNodeContents(el); before.setEnd(at.anchorNode, at.anchorOffset);
+            return before.toString().length;
+        };
         const inView = (el) => { const c = el?.getBoundingClientRect(); return Boolean(c) && c.width > 0 && c.top >= 0 && c.bottom <= window.innerHeight && el.contains(document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)); };
         return {
             width: window.innerWidth, sidebar: rail.getAttribute('data-rail'), rail: box(rail), chat: chat.getAttribute('data-chat-place'), chatBox: box(chat), page: box(main),
             strip: strip && strip.checkVisibility({ visibilityProperty: true }) ? { name: strip.getAttribute('aria-label'), waits: strip.querySelector('[data-chat-strip-approvals]')?.innerText.trim() ?? null } : null,
             approval: card ? { seen: b.bottom <= window.innerHeight && [...card.querySelectorAll('[data-approval-option]')].every(inView), focus: Boolean(document.activeElement?.contains(card)) && document.activeElement !== document.body } : null,
             toast: document.querySelectorAll('[data-approval-toast]').length, scrolls: document.documentElement.scrollWidth > window.innerWidth,
-            words: input?.value ?? input?.innerText ?? null, typing: document.activeElement === input, caret: input?.selectionStart ?? null,
+            words: input?.value ?? input?.innerText ?? null, typing: document.activeElement === input, caret: caretIn(input),
         };
     }, FIELD);
     const state = (what, ok, ms = 8_000) => until(what, async () => { const now = await seen(); return ok(now) ? now : null; }, ms).catch(seen);
@@ -194,11 +200,11 @@ try {
     check('1440-everything-is-back', now.sidebar === 'expanded' && now.chat === 'docked' && now.strip === null && JSON.stringify([now.rail, now.chatBox]) === JSON.stringify([wide.rail, wide.chatBox]), 'the sidebar and the chat are where they were', now);
 
     await press(FIELD);
-    await page.evaluate((sel) => { const el = document.querySelector(sel); el.setSelectionRange?.(3, 3); return true; }, FIELD);
+    await page.evaluate((sel) => { const words = document.createTreeWalker(document.querySelector(sel), NodeFilter.SHOW_TEXT).nextNode(); window.getSelection().collapse(words, 3); return true; }, FIELD);
     const before = await seen();
     await size(720);
     now = await seen();
-    check('720-a-chat-being-typed-in-stays', before.typing && now.chat === 'over' && now.typing && now.words === before.words && now.caret === before.caret, 'typing in it while the window gets narrow: over the page, the same words, caret and focus', { before: before.caret, ...now });
+    check('720-a-chat-being-typed-in-stays', before.typing && before.caret === 3 && now.chat === 'over' && now.typing && now.words === before.words && now.caret === before.caret, 'typing in it while the window gets narrow: over the page, the same words, caret and focus', { before: before.caret, ...now });
     await shot('720-typing-in-it');
     await press('[data-chat="pinned"] [aria-label="Close chat"]');
 
