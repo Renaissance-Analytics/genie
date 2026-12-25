@@ -1,7 +1,7 @@
 import { headroomLine } from './headroom.js';
 import { computeDiff } from '@particle-academy/fancy-file-commons';
 import { DIFF_TOO_LARGE, editLabel } from './file-edits.js';
-import { pathFrom } from './files-panel.js';
+import { nameAt, pathFrom } from './files-panel.js';
 import type { StreamEvent, ToolKind } from './stream-event.js';
 import type { CommandRunRef } from './command-run.js';
 import { costWords } from './cost-words.js';
@@ -297,7 +297,7 @@ function toolRow(
         icon,
         tone: isEdit ? 'emerald' : 'muted',
         main,
-        ...(file !== null ? { title: label, fileAt: Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1 } : {}),
+        ...(file !== null ? { title: label, fileAt: nameAt(file) } : {}),
         mono: true,
         italic: false,
         clamp: true,

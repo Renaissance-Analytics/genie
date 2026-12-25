@@ -108,6 +108,9 @@ export function pathFrom(root: string | undefined, path: string): string {
     return tail.replaceAll('\\', '/') === inside ? tail : inside;
 }
 
+/** Where the file's name begins in a path, whichever slashes it has. */
+export const nameAt = (path: string): number => Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
+
 /** {@link pathFrom} for an edit's words as they were put together elsewhere: a file, one `and 2 more files`, a move `from → to`. */
 export const editFrom = (root: string | undefined, words: string): string => words.split(' → ').map((path) => pathFrom(root, path)).join(' → ');
 

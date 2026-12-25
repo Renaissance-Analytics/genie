@@ -7,6 +7,7 @@ import type { CommandRunRef } from '../../core/command-run.js';
 import { chatLinkTarget, type ChatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
 import { ChatProse } from './ChatProse.js';
 import { personText } from '../../core/person-text.js';
+import { FilePath } from './FilePath.js';
 
 /**
  * ONE LEDGER ROW — time, icon, main, meta.
@@ -165,10 +166,7 @@ export const StreamRow = memo(function StreamRow({ row, selected, live = false, 
                 {row.who ? <span data-who={row.who.tone} className={`mr-2 font-mono text-[11px] ${WHO_TONE[row.who.tone]}`}>{personText(row.who.label)}</span> : null}
                 {/* No internal id in what the person reads (Tynn #696); a mono row (a command, a figure) is verbatim, like code. */}
                 {expanded && row.full !== undefined ? <span data-thought-full="" className="block whitespace-pre-wrap">{personText(row.full)}</span> : row.fileAt !== undefined ? (
-                    <>
-                        {row.fileAt > 0 ? <span data-folder="" className="min-w-0 shrink-[999] truncate">{row.main.slice(0, row.fileAt)}</span> : null}
-                        <span data-file="" className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{row.main.slice(row.fileAt)}</span>
-                    </>
+                    <FilePath text={row.main} nameAt={row.fileAt} />
                 ) : row.mono ? row.main : personText(row.main)}
             </span>
             )}

@@ -36,6 +36,7 @@ import { agentShells } from '../../core/agent-shells.js';
 import { ShellsPanel } from './ShellsPanel.js';
 import { PlanColumn } from './PlanColumn.js';
 import type { GenieBridge } from '../bridge.js';
+import { FilePath } from './FilePath.js';
 import { FilesPanelContainer } from './FilesPanelContainer.js';
 import { agentOpsMenu } from '../../core/agent-ops-menu.js';
 import { controlOutcome, issueWatchGroups, removeControls, runControls, settingsSectionShown, settingsSections, type SettingsControl, type SettingsSection } from '../../core/agent-settings-view.js';
@@ -70,7 +71,7 @@ import { useCallsNow } from '../use-calls-now.js';
 import { Stream } from './Stream.js';
 import type { StreamMarkup } from './StreamRow.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
-import { openFileRoute } from '../../core/files-panel.js';
+import { nameAt, openFileRoute } from '../../core/files-panel.js';
 import { TurnCards } from './TurnCards.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { turnCards } from '../../core/turn-cards.js';
@@ -1144,7 +1145,9 @@ function AgentViewBody({
                                         >
                                             <span className="flex w-full items-center gap-1.5 text-[12px] text-[var(--fg-1)]">
                                                 {item.live ? <span className={`size-1.5 shrink-0 animate-pulse rounded-full ${INDEX_LIVE[item.live]}`} /> : null}
-                                                <span className={`truncate ${item.mono ? 'font-mono' : ''}`}>{item.label}</span>
+                                                {item.id.startsWith('file:')
+                                                    ? <span title={item.label} className="flex min-w-0 flex-1 font-mono"><FilePath text={item.label} nameAt={nameAt(item.label)} /></span>
+                                                    : <span className={`truncate ${item.mono ? 'font-mono' : ''}`}>{item.label}</span>}
                                             </span>
                                             {item.meta ? <span className="w-full truncate font-mono text-[10px] text-[var(--fg-4)]">{item.meta}</span> : null}
                                         </Button>
