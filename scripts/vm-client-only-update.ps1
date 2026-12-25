@@ -296,9 +296,8 @@ try {
     Write-Output ("said by the kept host: " + $saidVersions[-1])
     if ($saidVersions[-1] -ne $Base) { throw "the kept host says $($saidVersions[-1]), not its own $Base" }
     # The same host, started again by the newer window, from the same copy: the window's version is not the host's.
-    Kill-Tree $script:viewer.Id
-    Kill-Tree $hostAfter.Id
-    Start-Sleep 3
+    node scripts/end-own-tree.mjs --since "$($script:began)" --tree "$($script:viewer.Id)" --root "$($hostAfter.Id)"
+    if ($LASTEXITCODE -ne 0) { throw 'the window and the host could not be ended (scripts/end-own-tree.mjs named them above)' }
     $script:viewer = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput again-out.log -RedirectStandardError again-err.log
     $again = $null
     $deadline = (Get-Date).AddSeconds(90)

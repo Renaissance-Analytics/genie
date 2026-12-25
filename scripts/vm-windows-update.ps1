@@ -162,7 +162,7 @@ try {
     if (-not $setup) { throw "no release\Genie-$current-setup.exe" }
     Uninstall-AnyGenie
     # A clean home: the base's copy is the only one, and no record from an earlier run is restored.
-    foreach ($d in @((Join-Path $genieHome 'host'), $runningAtQuit, $interruptedAtQuit)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+    foreach ($d in @((Join-Path $genieHome 'host'), (Join-Path $genieHome 'runtime/host.json'), $runningAtQuit, $interruptedAtQuit)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
     $inst = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
     Write-Output ("installer exit code: " + $inst.ExitCode)
     $deadline = (Get-Date).AddSeconds(90)
