@@ -54,6 +54,7 @@ import { Onboarding } from './components/Onboarding.js';
 import { readRailCollapsed, Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
 import { AgentTabsProvider } from './agent-tabs-context.js';
+import { useTabPastChat } from './tab-past-chat.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
@@ -678,6 +679,7 @@ function ShellBody({
     const narrow = useNarrowParts(scoped === null, () => chatInUse.current());
     const { over } = narrow.parts, openFolded = narrow.open, closeFolded = narrow.close;
     useEscapeKey(closeFolded, over !== null);
+    useTabPastChat(over === 'chat');
     /** A page picked in the sidebar or in the title bar: a sidebar open over the page has done its work. */
     const toPage = (to: string): void => { if (over === 'sidebar') closeFolded(); onNavigate(to); };
     /** A person's pick of a chat, from anywhere: folded away, it opens. */
@@ -710,6 +712,10 @@ function ShellBody({
     // A chat open over the page has its agent's approval in it, so no card lies behind it for the same one (Tynn #1306).
     const inOpenChat = over === 'chat' && chatThread ? `approval:${chatThread.agentId}` : null;
     const cardItems = useMemo(() => (onPage.size === 0 && inOpenChat === null ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id) && i.id !== inOpenChat)), [snapshot.deckItems, onPage, inOpenChat]);
+    // The page and the chat each read their agent. Where both are on the same one, a request stands on both while either still has it,
+    // so an answer takes both away in the same draw (Tynn #1316).
+    const chatAsks = agentDetail && chatThread?.agentId === agentDetail.agent.id ? chatSession?.pendingApproval ?? null : null;
+    const pageSession = useMemo(() => { const own = agentDetail?.session ?? null; return own && !own.pendingApproval && chatAsks ? { ...own, pendingApproval: chatAsks } : own; }, [agentDetail?.session, chatAsks]);
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
     const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true);
@@ -1310,7 +1316,7 @@ function ShellBody({
                                 onPlanCollapse={() => setPlanColumn(false)}
                                 onDiscussStep={readOnly ? undefined : (step) => discussStep(agentDetail.agent.id, step)}
                                 agent={agentDetail.agent}
-                                session={agentDetail.session}
+                                session={pageSession}
                                 startRefusal={agentDetail.refusal}
                                 startHeld={agentDetail.refusalHeld === true}
                                 heldRetry={mcpRetryOf(features.integrations?.mcp.problem, readOnly ? undefined : onFeature)}
@@ -1344,9 +1350,9 @@ function ShellBody({
                                 onTakeOver={scoped ? undefined : onTakeOver}
                                 takingOver={takeOvers.some((t) => t.agentId === agentDetail.agent.id && t.refused === null)}
                                 approvalInToast={inToast(agentDetail.agent.id)}
-                                answeringApproval={answeringFor(answeringApproval, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
-                                approvalRefusal={refusalFor(approvalRefusal, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
-                                onAnswerApproval={readOnly ? undefined : (optionId, note) => onAnswerApproval(agentDetail.agent.id, optionId, note, agentDetail.session?.pendingApproval ?? null)}
+                                answeringApproval={answeringFor(answeringApproval, agentDetail.agent.id, pageSession?.pendingApproval ?? null)}
+                                approvalRefusal={refusalFor(approvalRefusal, agentDetail.agent.id, pageSession?.pendingApproval ?? null)}
+                                onAnswerApproval={readOnly ? undefined : (optionId, note) => onAnswerApproval(agentDetail.agent.id, optionId, note, pageSession?.pendingApproval ?? null)}
                                 onTrustWorkspace={scoped || readOnly ? undefined : trustFromCard(agentDetail.agent.workspaceId ?? null)}
                                 // Its settings are read, and drawn off, by one that may only look (Tynn #1265).
                                 ops={agentDetail.agent.fidelity === 'declared' ? agentOps : undefined}
