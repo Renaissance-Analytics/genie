@@ -303,12 +303,14 @@ async function takeOff(how, workspace = FIRST, picture) {
 async function start(workspace = FIRST, restart = false) {
     const before = starts().length;
     await agentPage(workspace);
+    // Its page keeps what an earlier start said: only what this one says counts.
+    const saidBefore = await ev(() => document.body.innerText.split('Tynn unavailable').length);
     if (restart) await ev((id) => (window.genieTest ?? window.genie).agents.restart(id, 'fresh').then(() => true), record(workspace).id);
     // A restart starts it by itself; where it does not, the message does.
     if (!restart || !(await waitFor('the restart to start it', async () => starts().length > before, 15_000))) await ev(async (id) => { await (window.genieTest ?? window.genie).prompt(id, 'Say hello.'); return true; }, record(workspace).id);
     const came = await waitFor('its start', async () => starts().length > before, 90_000);
     await sleep(2500);
-    return { given: came ? nth(starts().at(-1)) : 'no start', said: await ev(() => /Tynn unavailable[^\n]*/.exec(document.body.innerText)?.[0] ?? null) };
+    return { given: came ? nth(starts().at(-1)) : 'no start', said: await ev((had) => (document.body.innerText.split('Tynn unavailable').length > had ? /Tynn unavailable[^\n]*/.exec(document.body.innerText)[0] : null), saidBefore) };
 }
 const works = (r, n) => r.given === n && r.said === null;
 /** The rail's +, Open existing folder, Choose, Add workspace. The folder dialog opens in the primary workspace. */
@@ -402,6 +404,11 @@ try {
     const twin = await start(SECOND);
     check(twin.given === 'none' && tynn.minted === 4 && /Another agent on this computer already uses this agent’s place in Tynn/.test(twin.said ?? '') && !/Resolve it in Tynn/.test(twin.said ?? ''), 'E2-it-is-refused-and-told-what-to-do-in-genie', twin);
     await shot('10-both-here');
+    // The line is cut in the stream: a click on it opens the whole of it.
+    const opened = await ev(() => { const row = [...document.querySelectorAll('[data-stream-row]')].find((r) => r.innerText.includes('Tynn unavailable')); (row?.querySelector('button') ?? row)?.click(); return Boolean(row); });
+    await sleep(1500);
+    check(opened, 'E2b-the-line-opens');
+    await shot('10b-the-whole-notice');
     check(await takeOff('unmount', FIRST), 'E3-done-as-it-says-the-first-is-unmounted');
     await agentPage(SECOND);
     const freed = await start(SECOND, true);

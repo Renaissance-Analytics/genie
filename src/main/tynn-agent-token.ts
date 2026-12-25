@@ -64,13 +64,8 @@ export function tynnAgentTokens(credentials?: AgentCredentialPorts) {
     return {
         legacyKeys: async (cipher: { decrypt(bytes: Buffer): string }) => identities?.legacyKeys(cipher) ?? [],
         /** The keys the keychain lost (tynn-agent-identities.ts `lostKeys`). */
-        /** A later setting change, sent to the Tynn agent this agent is bound to (Tynn #1001). */
-        async push(input: { workspacePath: string; fs: SyncFs; agent: AgentRecord; tynn: TynnSessionPort | null }): Promise<'sent' | 'unbound' | 'failed' | 'unlinked'> {
-            if (!identities) return 'failed';
-            let projectId: string | null;
-            try { projectId = tynnProjectIdOf(await input.fs.read(join(input.workspacePath, 'project.json').replace(/\\/g, '/'))); } catch { return 'failed'; }
-            return projectId ? identities.push({ projectId, agent: input.agent, tynn: input.tynn }) : 'unlinked';
-        },
+        /** The Tynn agents this agent is bound to here, one for each person (Tynn #1005). */
+        bindings: async (agentId: string) => identities?.bindings(agentId) ?? [],
         lostKeys: { ids: async (): Promise<string[]> => identities?.lostKeys.ids() ?? [], forget: async (): Promise<number> => identities?.lostKeys.forget() ?? 0 },
         /** The key this agent already has here, nothing asked of Tynn (tynn-agent-identities.ts `held`). */
         held: async (input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null }): Promise<TynnAgentToken | null> => identities?.held(input) ?? null,

@@ -6,7 +6,7 @@
  * place is not a variable), and the turn ends once all have. Its second turn starts an edit and a command and answers
  * neither: `end-all` ends the process in the middle of them.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,10 +15,12 @@ const SESSION = '3b6e0c1a-5d2f-4a7b-9c8e-0f1a2b3c4d5e';
 const VERSION = '2.1.310';
 const MODEL = 'claude-opus-5-5';
 const MODELS = [{ value: 'default', displayName: 'Default (recommended)', description: 'Use the default model', resolvedModel: MODEL }];
+/** The file of its first edit, from its folder: a proof may name another in `edited-file` beside this file. */
+const EDITED = existsSync(join(HERE, 'edited-file')) ? readFileSync(join(HERE, 'edited-file'), 'utf8') : 'notes.md';
 const CALLS = [
     { id: 'toolu_1', name: 'Bash', input: { command: 'npm run build' }, answer: 'built in 4 s' },
     { id: 'toolu_2', name: 'mcp__notes__search', input: { query: 'release checklist' }, answer: '2 notes' },
-    { id: 'toolu_3', name: 'Edit', input: { file_path: join(process.cwd(), 'notes.md'), old_string: 'one', new_string: 'one\ntwo' }, answer: 'The file notes.md has been updated.' },
+    { id: 'toolu_3', name: 'Edit', input: { file_path: join(process.cwd(), EDITED), old_string: 'one', new_string: 'one\ntwo' }, answer: `The file ${EDITED} has been updated.` },
 ];
 
 const CUT = [

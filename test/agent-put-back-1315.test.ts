@@ -108,6 +108,8 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         off: (how: 'unmount' | 'delete') => then(deleteAgent(ops, agent().id, how, [])),
         /** What a start gives it, and what its chat then says. */
         start: async (workspace = 'ws', record = agent(workspace)) => ({ servers: (await prep.prepare(record, new AbortController().signal)).map((s) => s.name), said: prep.note(record.id as AgentId) }),
+        /** The Tynn agents this agent's settings are sent to (Tynn #1005). */
+        sentTo: async (record = agent()) => ((await prep.bindings(record)) ?? []).map((b) => b.remoteId),
         /** What a Take Over's window is given, and what the agent's own chat says meanwhile. */
         takeOver: async (workspace = 'ws') => { const got = await prep.takeOver(agent(workspace), 20_000); return { server: got.server?.name ?? null, why: got.why, said: prep.note(agent(workspace).id) }; },
     };
@@ -257,7 +259,7 @@ describe('one Tynn agent is never handed to two agents of this computer', () => 
         ['the list is no JSON', () => '[{"id":', LIST, /not valid JSON/],
         ['the list is no list', () => '{}', LIST, /flatMap/],
         ['the list is gone', () => null, LIST, /does not have agent_/],
-        ['a row that says nothing', plus(() => 7), ENTRY, /agents[.]json[[]2[]]: not an object/],
+        ['a row that says nothing', plus(() => 7), ENTRY, /agents\.json\[2\]: not an object/],
         ['a row with its id', plus((first) => ({ id: first.id, name: 'other' })), ENTRY, /missing/],
         ['a row with its name and no id', plus(() => ({ name: 'Atlas' })), ENTRY, /missing/],
         ['a row with its folder and a damaged id', plus(() => ({ id: 'agent_12', instructions: '.agents/atlas/AGENT.md' })), ENTRY, /missing/],
@@ -335,6 +337,14 @@ describe('one Tynn agent is never handed to two agents of this computer', () => 
         t.offline = false;
         expect(await here.start()).toEqual(TOOLS);
     });
+    it('settings are sent for the one that has the place, and never for an old entry kept only for its key (Tynn #1005)', async () => {
+        const { here, first } = await begin();
+        expect(await here.sentTo(), 'control').toEqual(['remote-1']);
+        await here.off('unmount'); await here.mount(); await here.start();
+        expect((await here.vault()).map((r) => r.state)).toEqual(['owed', 'ready']);
+        expect(await here.sentTo(first)).toEqual([]);
+        expect(await here.sentTo()).toEqual(['remote-1']);
+    });
     it('and once the second is gone, it has its own key back', async () => {
         const { here, first, t } = await begin();
         await here.off('unmount'); await here.mount(); await here.start();
@@ -343,6 +353,7 @@ describe('one Tynn agent is never handed to two agents of this computer', () => 
         expect(await here.start('ws', first)).toEqual(TOOLS);
         expect(t.agents[0]!.tokens, 'no new key').toHaveLength(2);
         expect((await here.vault()).map((r) => r.state)).toEqual(['ready', 'owed']);
+        expect(await here.sentTo(first), 'and its settings go to Tynn again').toEqual(['remote-1']);
     });
 });
 

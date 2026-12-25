@@ -114,7 +114,7 @@ describe('the Shell draws the dock at the derived width', () => {
         renderShell();
         act(() => setWindowWidth(1440));
         expect(frameWidth()).toBe('520px');
-        act(() => setWindowWidth(900));
+        act(() => setWindowWidth(920));
         expect(frameWidth()).toBe(`${CHAT_DOCK_MIN}px`);
         act(() => setWindowWidth(1440));
         expect(frameWidth()).toBe('520px');

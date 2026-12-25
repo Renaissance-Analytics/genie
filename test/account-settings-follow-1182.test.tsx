@@ -261,20 +261,20 @@ describe('the choice, per provider', () => {
         expect(followChoiceOf(chosen, 'claude')).toEqual({ mode: 'choose', parts: ['skills', 'hooks'] });
         expect(JSON.parse(chosen).other).toEqual({ mode: 'separate' });
         expect(followChoiceOf(withFollowChoice('', 'claude', { mode: 'separate' }), 'claude').parts).toEqual([]);
-        expect(followProvider('codex')).toBeNull();
+        expect(followProvider('other')).toBeNull();
         expect(followProvider('constructor')).toBeNull();
-        expect(followChoiceOf('{"codex":{"mode":"same"}}', 'codex').parts).toEqual([]);
+        expect(followChoiceOf('{"other":{"mode":"same"}}', 'other').parts).toEqual([]);
     });
     it('the action is checked: known parts only, a known provider only', () => {
         expect(accountsActionOf({ kind: 'follow', provider: 'claude', mode: 'choose', parts: ['skills', 'env', 'mcpServers'], x: 1 })).toEqual({ kind: 'follow', provider: 'claude', mode: 'choose', parts: ['skills'] });
         expect(accountsActionOf({ kind: 'follow', provider: 'claude', mode: 'same', parts: ['skills'] })).toEqual({ kind: 'follow', provider: 'claude', mode: 'same' });
-        for (const bad of [{ kind: 'follow', provider: 'codex', mode: 'same' }, { kind: 'follow', provider: 'claude', mode: 'all' }, { kind: 'dismiss-left', provider: 'claude' }]) expect(accountsActionOf(bad)).toBeNull();
+        for (const bad of [{ kind: 'follow', provider: 'other', mode: 'same' }, { kind: 'follow', provider: 'claude', mode: 'all' }, { kind: 'dismiss-left', provider: 'claude' }]) expect(accountsActionOf(bad)).toBeNull();
     });
 
     const account = (id: string, over: Partial<AccountRecord> = {}): AccountRecord => ({ id, provider: 'claude', label: 'Main', labelEdited: true, home: main, legacy: false, identity: { name: null, email: 'main@example.invalid', plan: null }, createdAt: '2026-12-01T00:00:00Z', ...over });
     function host(active = ID) {
         const stored: Record<string, unknown> = {};
-        const accounts = [account('account_main'), account(ID, { label: 'Weekly', configDir: dir, method: 'subscription' }), account('account_x', { provider: 'codex', label: 'Other', configDir: join(root, 'codex') })];
+        const accounts = [account('account_main'), account(ID, { label: 'Weekly', configDir: dir, method: 'subscription' }), account('account_x', { provider: 'other' as AccountRecord['provider'], label: 'Other', configDir: join(root, 'codex') })];
         const s = new SettingsFollow({ main: () => main, accounts: () => accounts, activeId: () => active, setting: (k) => stored[k], save: async (k, v) => { stored[k] = v; }, log: () => {} });
         return { s, accounts };
     }
@@ -293,7 +293,7 @@ describe('the choice, per provider', () => {
         expect(mine()).toEqual({ language: 'German' });
         await s.choose('claude', 'separate');
         expect(mine()).toEqual({});
-        expect(s.view('codex')).toBeNull();
+        expect(s.view('other')).toBeNull();
     });
     it('a missing deny rule is said once another account is active, until it is put away; what agents only run without is not', async () => {
         setMain({ permissions: { deny: ['Bash(curl -u me:pw *)'] } });
