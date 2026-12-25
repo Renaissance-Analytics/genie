@@ -22,37 +22,38 @@ const wider = { autoApprove: true, accessScope: 'all' };
 const agents = [row('atlas', { shared: wider }), row('bolt')];
 const noop = () => {};
 const screens = [
-    ['after an add', 'Adopt', (busy: string | null, act: (...a: unknown[]) => void) => ImportedAgentsView({ workspaceName: 'Acme', path: null, agents, busy, notice: null, error: null, onAdopt: act, onOpen: noop })],
-    ['the workspace’s agents', 'Reattach', (busy: string | null, act: (...a: unknown[]) => void) => AgentRosterView({ registered: [], onDisk: agents, busy, notice: null, error: null, onReattach: act })],
+    ['after an add', (act: (...a: unknown[]) => void) => ImportedAgentsView({ workspaceId: 'acme', workspaceName: 'Acme', path: null, agents, mounted: {}, onMount: act, onOpen: noop })],
+    ['the workspace’s agents', (act: (...a: unknown[]) => void) => AgentRosterView({ workspaceId: 'acme', registered: [], onDisk: agents, error: null, onMount: act })],
 ] as const;
 
-describe.each(screens)('%s', (_name, verb, view) => {
+describe.each(screens)('%s', (_name, view) => {
     it('says it on that agent’s row, once, in plain words, with its button', () => {
-        const html = renderToStaticMarkup(<>{view(null, noop)}</>);
+        const html = renderToStaticMarkup(<>{view(noop)}</>);
         expect(html.match(/data-shared-settings=""/g)).toHaveLength(1);
         expect(html).toMatch(/data-imported-agent="atlas"[\s\S]*?Shared in Tynn: works without asking you first and takes messages from agents in every workspace\.[\s\S]*?data-imported-agent="bolt"/);
-        expect(control(html, 'data-with-shared="atlas"')).toMatchObject({ tag: 'button', fancy: true, text: `${verb} with these settings` });
+        expect(control(html, 'data-with-shared="atlas"')).toMatchObject({ tag: 'button', fancy: true, text: 'Mount with these settings' });
         expect(html).not.toContain('data-with-shared="bolt"');
     });
 
     it('one click takes them all with the mount; the ordinary button mounts without them', () => {
         const did: unknown[][] = [];
-        const ui = view(null, (...a) => did.push(a));
-        for (const b of findAll(ui, (p) => p['data-with-shared'] === 'atlas' || p['data-agent'] === 'atlas')) (b.onClick as () => void)();
+        const ui = view((...a) => did.push(a));
+        for (const b of findAll(ui, (p) => p['data-with-shared'] === 'atlas' || p['data-agent'] === 'atlas')) (b.run as () => void)();
         expect(did).toHaveLength(2);
         expect(did).toContainEqual(['atlas']);
         expect(did).toContainEqual(['atlas', wider]);
     });
 
     it('a window that may only look shows the line, and its button is off', () => {
-        const button = (why: string | null) => { document.body.innerHTML = renderToStaticMarkup(<OnlyLookProvider reason={why}>{view(null, noop)}</OnlyLookProvider>); return document.querySelector('[data-with-shared="atlas"]')!; };
+        const button = (why: string | null) => { document.body.innerHTML = renderToStaticMarkup(<OnlyLookProvider reason={why}>{view(noop)}</OnlyLookProvider>); return document.querySelector('[data-with-shared="atlas"]')!; };
         expect(button(null).closest('fieldset[disabled]')).toBeNull();
         expect(button('View only.').closest('fieldset[disabled]')).not.toBeNull();
         expect(document.body.textContent).toContain('Shared in Tynn:');
     });
 
-    it('while an agent is being mounted this button waits too', () => {
-        const html = renderToStaticMarkup(<>{view('bolt', noop)}</>);
-        expect(control(html, 'data-with-shared="atlas"')!.open).toMatch(/\sdisabled=""/);
+    it('while that agent is being mounted there is nothing more to press', () => {
+        const html = renderToStaticMarkup(<AgentRosterView workspaceId="acme" registered={[]} onDisk={agents} mounting={['atlas']} error={null} onMount={noop} />);
+        expect(html).not.toContain('data-with-shared');
+        expect(control(html, 'data-agent="atlas"')!.open).toMatch(/\sdisabled=""/);
     });
 });

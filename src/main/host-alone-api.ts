@@ -1,5 +1,5 @@
 import type { MovePreview, MoveStatus } from '../core/workspace-move.js';
-import type { AgentId } from '../core/identity.js';
+import type { AgentId, AgentRecord } from '../core/identity.js';
 import { SIGN_IN_METHODS, type RemoteMethod } from '../core/remote-protocol.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
 import { agentDetailFor } from './agent-detail.js';
@@ -147,6 +147,8 @@ export interface HostAlonePorts {
     /** What is the matter with an agent's Tynn key here, and the person's click that makes a new one (Tynn #1289). */
     readonly tynnKeyState?: ((agentId: string) => TynnKeyState | null) | undefined;
     readonly renewTynnKey?: AgentOpsWiring['renewTynnKey'];
+    /** An agent's place in Tynn, from this computer: gotten by a mount, given up by an unmount (host-agent-keys.ts, Tynn #1016). */
+    readonly inTynn?: { mount(agent: AgentRecord): Promise<string | null>; readonly leave: NonNullable<AgentOpsWiring['leaveTynn']>; bound(agentId: string): Promise<readonly string[]>; hasKey(agentId: string): Promise<boolean> } | undefined;
     readonly withConfig?: AgentOpsWiring['withConfig'];
     /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null }) | undefined;
@@ -273,6 +275,8 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         if (!e) throw new Error(`Genie’s agents on ${hostName} are still starting; try again in a moment`);
         return e;
     };
+    const inTynn = ports.inTynn;
+    const mountInTynn = inTynn ? { mountInTynn: async (id: string) => { const agent = registry.find(id as AgentId); return agent ? inTynn.mount(agent).finally(() => registry.touch()) : null; } } : {};
     const agentOps = agentOpsPorts({
         registry: () => registry,
         engine,
@@ -289,6 +293,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...(ports.repairClaudeConfig ? { repairClaudeConfig: ports.repairClaudeConfig } : {}),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),
         ...(ports.renewTynnKey ? { renewTynnKey: ports.renewTynnKey } : {}),
+        ...(inTynn ? { leaveTynn: inTynn.leave, hasTynnKey: inTynn.hasKey } : {}),
         ...(ports.tynnSync ? { tynnSync: ports.tynnSync } : {}),
         ...(ports.withConfig ? { withConfig: ports.withConfig } : {}),
     });
@@ -304,7 +309,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         },
         ...(ports.schedule ? { schedule: (fn: () => void, ms: number) => { ports.schedule!(ms, fn); } } : {}),
     });
-    const lifecycleWiring: WorkspaceLifecycleWiring = { ...ports.workspaceLifecycle, registry: () => registry, engine: ports.engine, finished: () => ports.attention.finished() };
+    const lifecycleWiring: WorkspaceLifecycleWiring = { ...ports.workspaceLifecycle, registry: () => registry, engine: ports.engine, finished: () => ports.attention.finished(), ...mountInTynn, ...(inTynn ? { leaveTynn: inTynn.leave, boundInTynn: (id: string) => inTynn.bound(id) } : {}) };
     const lifecycle = workspaceLifecyclePorts(lifecycleWiring);
     const setColor = async (id: string, color: string) => {
         const workspace = registry.workspace(id);
@@ -323,6 +328,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         mkdirp: async (dir) => { await mkdir(dir, { recursive: true }); },
         ...nodeAgentConfigFs(),
         register: async (input) => { const record = await registry.register(input); return { id: record.id, name: record.name }; },
+        ...mountInTynn,
         ...(ports.agentCreate?.sacredName ? { sacredName: ports.agentCreate.sacredName } : {}),
     };
     const deps: HostApiDeps = {

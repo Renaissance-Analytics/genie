@@ -28,7 +28,7 @@ const WORDS: Readonly<Record<TynnConflictWhy, readonly [what: string, more: stri
     list: ['Genie could not read its list of agents, and another agent on this computer had this one’s place in Tynn', ' The list is read again each time this agent starts.'],
     entry: ['Genie cannot read one entry in its list of agents, and it may be the agent that has this one’s place in Tynn', ' Nothing in Genie mends that entry. What is wrong with it is in Genie’s log, genie-host.log.'],
     name: ['Tynn has a different agent with this name in this project', ' Rename that one in Tynn, then restart this agent.'],
-    gone: ['Tynn no longer has the agent this one was joined to', ' Unmount this agent, then reattach it under Agents in the workspace’s Settings.'],
+    gone: ['Tynn no longer has the agent this one was joined to', ' Unmount this agent, then mount it again under Agents in the workspace’s Settings.'],
     double: ['Tynn has two agents that both stand for this one', ' Remove the one you do not need in Tynn, then restart this agent.'],
     answer: ['Tynn did not confirm this agent for this workspace’s project', ' Restart this agent to ask again.'],
     config: ['Tynn does not take this agent’s name or settings as they are', ''],

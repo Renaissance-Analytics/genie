@@ -34,7 +34,7 @@ const composed = await composeServices({ userData: join(dir, 'home'), caddyBin: 
     workspaces,
 });
 const prep = agentTynnPrep({ vaultFile: join(dir, 'home', 'agent-credentials', 'agents.json'), workspaces,
-    secrets: { probe: async () => (true ? { ok: true as const } : { ok: false as const, reason: 'locked' }), get: async (name: string) => { const value = held.get(name); return !(true) ? { kind: 'unavailable' as const, reason: 'locked' } : value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; }, set: async (name: string, value: string) => { if (!(true)) return { ok: false as const, reason: 'locked' }; held.set(name, value); return { ok: true as const }; } },
+    secrets: { probe: async () => (true ? { ok: true as const } : { ok: false as const, reason: 'locked' }), get: async (name: string) => { const value = held.get(name); return !(true) ? { kind: 'unavailable' as const, reason: 'locked' } : value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; }, set: async (name: string, value: string) => { if (!(true)) return { ok: false as const, reason: 'locked' }; held.set(name, value); return { ok: true as const }; }, delete: async (name: string) => { held.delete(name); return { ok: true as const }; } },
     tynn: () => ({ status: () => ({ signedIn: true }), userId: () => 'fixture-account', savedUserId: () => null, request: async (path: string, init: { method: string; body?: unknown }) => {
         requests++; await lookup;
         const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });

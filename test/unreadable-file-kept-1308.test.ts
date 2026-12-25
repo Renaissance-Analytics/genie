@@ -108,7 +108,7 @@ function ops(over: Partial<WorkspaceOpsPorts['fs']> = {}, projects: unknown[] = 
             addWorkspace: async (w) => { registered.set(w.id, { ...w, asleep: false }); },
             agentsOf: () => [], setAsleep: async () => false, forgetWorkspace: async () => null,
         },
-        host: { probe: () => null, prompt: () => false, stop: () => false },
+        host: { probe: () => null, prompt: () => false, stop: () => false, ended: async () => null },
         attention: { finished: () => [] }, terminals: { list: () => [], close: () => false }, supervisor: { list: () => [], stop: () => false },
         now: () => Date.now(), sleep: async () => {},
         tynn: { host: 'https://tynn.ai', projects: async () => projects },

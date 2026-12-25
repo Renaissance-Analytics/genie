@@ -1,6 +1,9 @@
 import { basename, join, normalize } from 'node:path';
 import type { AgentRecord } from '../core/identity.js';
 import type { LiveSession } from '../core/roster.js';
+import type { StopVerdict } from '../core/session.js';
+import { notLeft, stillRunning, type LeftTynn } from './agent-ops-host.js';
+import { workspaceLabel } from '../core/workspace-label.js';
 import { classifyFolder, gitAddPlan, hibernate, planAdd, repoFolderName, stampSchema, SCHEMA_REVISION, type FolderKind, type GitAddPlan, type PlanStep } from '../core/workspace-model.js';
 import { ENVELOPE_DIRS, ENVELOPE_GITIGNORE, envelopeReadme, envelopeRules, firstCommitMessage, newWorkspaceProblem, workspaceFolderName } from '../core/add-workspace.js';
 import { withAgentIgnores } from './agent-gitignore.js';
@@ -52,6 +55,8 @@ export interface WorkspaceOpsPorts {
     };
     registry: {
         workspace(id: string): { id: string; path: string; asleep: boolean } | null;
+        /** Its name as a person reads it. Absent = its folder's. */
+        nameOf?(id: string): string;
         /** Every registered workspace (the Tynn import's "already added" reads their project.json `tynn.projectId`). */
         list(): readonly { id: string; path: string }[];
         addWorkspace(record: { id: string; path: string; envFile?: string }): Promise<void>;
@@ -63,7 +68,11 @@ export interface WorkspaceOpsPorts {
         probe(agentId: AgentRecord['id']): LiveSession | null;
         prompt(agentId: AgentRecord['id'], text: string): boolean | Promise<boolean>;
         stop(agentId: AgentRecord['id']): boolean | Promise<boolean>;
+        /** How its last stop ended, once it has. */
+        ended(agentId: AgentRecord['id']): Promise<StopVerdict | null>;
     };
+    /** See AgentOpsPorts.leaveTynn. */
+    leaveTynn?(ids: readonly string[]): Promise<LeftTynn | void>;
     attention: { finished(): readonly { agentId: string; handoff: string | null; at: string }[] };
     terminals: { list(): readonly { id: string; workspaceId: string }[]; close(id: string): boolean };
     supervisor: { list(): readonly { id: string; workspaceId: string }[]; stop(id: string): boolean };
@@ -484,8 +493,17 @@ export function startRefusal(ports: {
 export async function removeWorkspace(ports: WorkspaceOpsPorts, workspaceId: string): Promise<{ ok: true; agentsForgotten: number; path: string; folderUntouched: true } | Refusal> {
     const workspace = ports.registry.workspace(workspaceId);
     if (!workspace) return { ok: false, reason: `no workspace ${workspaceId}` };
-    for (const a of ports.registry.agentsOf(workspaceId)) if (ports.host.probe(a.id)?.running) ports.host.stop(a.id);
-    const forgotten = await ports.registry.forgetWorkspace(workspaceId);
+    // The same as Unmount for each of its agents (Tynn #1016): one that does not stop keeps the workspace here.
+    const agents = ports.registry.agentsOf(workspaceId);
+    for (const a of agents) if (ports.host.probe(a.id)?.running) ports.host.stop(a.id);
+    for (const a of agents) {
+        const alive = await stillRunning(ports.host, a);
+        if (alive !== null) return { ok: false, reason: alive };
+    }
+    let left: LeftTynn | void;
+    try { left = agents.length > 0 ? await ports.leaveTynn?.(agents.map((a) => a.id)) : undefined; } catch (error) { return { ok: false, reason: notLeft(ports.registry.nameOf?.(workspaceId) ?? workspaceLabel([workspace], workspaceId), error, 'the Tynn keys of its agents are') }; }
+    let forgotten: { agentsForgotten: number } | null;
+    try { forgotten = await ports.registry.forgetWorkspace(workspaceId); } finally { left?.done(); }
     if (!forgotten) return { ok: false, reason: `no workspace ${workspaceId}` };
     return { ok: true, agentsForgotten: forgotten.agentsForgotten, path: workspace.path, folderUntouched: true };
 }
