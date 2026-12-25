@@ -6,7 +6,7 @@
  *   GENIE_TEST_MACHINE=1 node scripts/approval-request-cdp.mjs [out-dir]
  *
  * The window's next picture is held back, so what stands between the press and the card going can be seen and pressed:
- *   the chat and the page   Allow pressed: every button off, "Sending your answer"; a second press answers nothing
+ *   the chat and the page   Allow double-clicked: every button off, "Sending your answer"; a second press answers nothing
  *   the next request        drawn with the next picture, its buttons live
  *   answered elsewhere      the press is not taken, and the card of the request asked now says so; so does its notice
  *   the notice              answered with the A key in the chat: off until it goes
@@ -109,15 +109,20 @@ try {
     await closeWhatsNew((expression) => page.evaluate(expression));
 
     const shot = async (name) => { await sleep(400); const s = await page.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64')); console.log(`SHOT ${name}.png`); };
+    /** The mouse goes there and clicks; with 2 it is a double click, the second right after the first. */
+    const click = async (at, clicks = 1) => {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, button: 'none', clickCount: 0 });
+        for (let n = 1; n <= clicks; n++) for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: n });
+    };
     /** A real press in the middle of what the selector finds, once it can be pressed there. */
-    const press = async (selector) => {
+    const press = async (selector, clicks = 1) => {
         const at = await until(selector, () => page.evaluate((sel) => {
             const el = document.querySelector(sel);
             if (!el || el.disabled || document.visibilityState !== 'visible') return null;
             const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
             return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
         }, selector));
-        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+        await click(at, clicks);
     };
 
     // What the stub agent asks: the first with its turn, each next one as soon as it has its answer.
@@ -152,18 +157,18 @@ try {
     await shot('1-asked');
 
     await hold();
-    await press(ALLOW);
+    await press(ALLOW, 2);
     const second = await waitsFor(SECOND);
     now = await until('the press to show', async () => { const c = await cards(); return c.length > 0 && c.every(going) ? c : null; }, 10_000).catch(cards);
     check('pressed-the-buttons-are-off', now.length > 0 && now.every((c) => c.asks.includes(FIRST) && going(c)), 'every card of it off and on its way, with the host’s yes in and the next picture not', now);
     await shot('2-on-its-way');
     const spot = await page.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, ALLOW);
-    for (let i = 0; i < 2; i++) { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...spot, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }); await sleep(300); }
+    await click(spot, 2); await sleep(300);
     await page.evaluate(() => { document.activeElement?.blur(); return true; });
     const keyA = async () => { for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }); };
     await keyA(); await sleep(2_500);
     const still = await waits(); now = await cards();
-    check('pressed-again-it-answers-nothing', still?.request === second.request && now.every(going), 'two more clicks and the A key: the next request still waits, the buttons are still off', { waits: still, cards: now });
+    check('pressed-again-it-answers-nothing', still?.request === second.request && now.every(going), 'double-clicked, double-clicked again and the A key: the next request still waits, the buttons are still off', { waits: still, cards: now });
     await release(); now = await cards();
     check('the-next-request-is-live', now.length > 0 && now.every((c) => c.asks.includes(SECOND) && live(c) && c.refusal === null), 'the next picture draws the next request, its buttons live', now);
     await shot('3-the-next-one');
