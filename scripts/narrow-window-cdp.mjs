@@ -122,7 +122,7 @@ try {
             strip: strip && strip.checkVisibility({ visibilityProperty: true }) ? { name: strip.getAttribute('aria-label'), waits: strip.querySelector('[data-chat-strip-approvals]')?.innerText.trim() ?? null } : null,
             approval: card ? { seen: b.bottom <= window.innerHeight && [...card.querySelectorAll('[data-approval-option]')].every(inView), focus: Boolean(document.activeElement?.contains(card)) && document.activeElement !== document.body } : null,
             toast: document.querySelectorAll('[data-approval-toast]').length, scrolls: document.documentElement.scrollWidth > window.innerWidth,
-            words: input?.value ?? input?.innerText ?? null, typing: document.activeElement === input, caret: caretIn(input),
+            words: input?.value ?? input?.textContent ?? null, typing: document.activeElement === input, caret: caretIn(input),
         };
     }, FIELD);
     const state = (what, ok, ms = 8_000) => until(what, async () => { const now = await seen(); return ok(now) ? now : null; }, ms).catch(seen);
@@ -180,18 +180,18 @@ try {
     const form = () => page.evaluate(() => {
         const main = document.querySelector('main').getBoundingClientRect();
         const all = [...document.querySelectorAll('[data-surface="settings"] :is(input, button, select, textarea, [role="switch"])')].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0);
-        return { of: all.length, whole: all.filter((b) => b.left >= main.left - 1 && b.right <= main.right + 1).length, page: Math.round(main.width) };
+        return { of: all.length, cut: [...document.querySelectorAll('[data-surface="settings"] :is(input, button, select, textarea, [role="switch"])')].filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && (b.left < main.left - 1 || b.right > main.right + 1); }).map((el) => el.getAttribute('aria-label') ?? el.getAttribute('data-action') ?? el.innerText), narrowWords: Math.round(Math.min(...[...document.querySelectorAll('[data-setting] > :first-child, [data-primary-workspace] > :first-child')].map((el) => el.getBoundingClientRect().width))), whole: all.filter((b) => b.left >= main.left - 1 && b.right <= main.right + 1).length, page: Math.round(main.width) };
     });
     const at720 = await form();
     check('720-room-for-a-form', at720.of > 0 && at720.whole === at720.of && at720.page >= 480, 'every control of the Settings page lies in the page', at720);
     await shot('720-a-form');
     await size(480);
     const at480 = await form(); now = await seen();
-    check('480-room-for-a-form', at480.of > 0 && at480.whole === at480.of && at480.page === 392 && !now.scrolls, 'at the smallest window all but the two strips is the page', { ...at480, ...now });
+    check('480-room-for-a-form', at480.of > 0 && at480.whole === at480.of && at480.narrowWords >= 144 && now.page.width === 392 && !now.scrolls, 'at the smallest window all but the two strips is the page', { ...at480, ...now });
     await shot('480');
     await press('[data-chat-strip]');
     now = await state('the chat over the page', (n) => n.chat === 'over');
-    check('480-the-chat-over-the-page', now.chat === 'over' && now.chatBox.width === 380 && now.words === 'And then the notes' && now.typing, 'the chat with its words, ready to type', now);
+    check('480-the-chat-over-the-page', now.chat === 'over' && now.chatBox.width === 380 && now.words === 'And then the notes' && now.typing && now.caret === now.words.length, 'the chat with its words, ready to type after them', now);
     await shot('480-the-chat');
     await press('[data-chat="pinned"] [aria-label="Close chat"]');
 
@@ -206,6 +206,14 @@ try {
     now = await seen();
     check('720-a-chat-being-typed-in-stays', before.typing && before.caret === 3 && now.chat === 'over' && now.typing && now.words === before.words && now.caret === before.caret, 'typing in it while the window gets narrow: over the page, the same words, caret and focus', { before: before.caret, ...now });
     await shot('720-typing-in-it');
+
+    // Its words are taken out again: with none it folds at the limit, with some it goes over the page (shown above).
+    await press(FIELD);
+    for (const [key, code, commands] of [['a', 65, ['selectAll']], ['Backspace', 8, ['deleteBackward']]]) {
+        await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, windowsVirtualKeyCode: code, modifiers: key === 'a' ? 2 : 0, commands });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode: code });
+    }
+    await until('an empty box', async () => (await seen()).words === '', 10_000);
     await press('[data-chat="pinned"] [aria-label="Close chat"]');
 
     await size(1000);

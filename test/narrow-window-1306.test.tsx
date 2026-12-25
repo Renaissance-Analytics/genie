@@ -215,6 +215,21 @@ describe('the chat does not fold away while the person is in it', () => {
 });
 
 describe('opening and closing', () => {
+    it('opened again with words in it, the caret stands after them', () => {
+        draw();
+        act(() => setWindowWidth(720));
+        click(STRIP);
+        type('And then');
+        click('[aria-label="Close chat"]');
+        window.getSelection()!.removeAllRanges();
+        click(STRIP);
+        const at = window.getSelection()!;
+        const before = document.createRange();
+        before.selectNodeContents(box());
+        before.setEnd(at.anchorNode!, at.anchorOffset);
+        expect([at.isCollapsed, before.toString()]).toEqual([true, 'And then']);
+    });
+
     it('the strip: a name, a tooltip, focus into the chat and back to the strip', () => {
         draw();
         act(() => setWindowWidth(720));
@@ -236,8 +251,13 @@ describe('opening and closing', () => {
         expect(rail()).toBe('collapsed');
         expect(document.activeElement).toBe(one(EXPAND));
         click(EXPAND);
+        // Pressed as a mouse does it: the focus is not taken by what is about to go.
+        const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+        act(() => { one('[data-narrow-cover]').dispatchEvent(down); });
+        expect(down.defaultPrevented).toBe(true);
         act(() => one('[data-narrow-cover]').click());
         expect(rail()).toBe('collapsed');
+        expect(document.activeElement).toBe(one(EXPAND));
     });
 
     it('a press on the page does not close the chat: nothing lies over the page beside it', () => {
