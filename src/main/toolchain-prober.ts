@@ -32,15 +32,21 @@ export type LatestIndex = (tool: string, installed?: string | null) => Promise<L
 
 /** The version one tool reports here, or `null` (absent, broken, or silent). Windows `.cmd` shims go through `cmd.exe`. */
 export async function probeInstalled(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, platform: Platform = process.platform as Platform): Promise<string | null> {
+    return (await askInstalled(tool, run, platform)).installed;
+}
+
+/** The same, and whether the tool was asked and ran out of time: that is no "not installed" (Tynn #1259). */
+async function askInstalled(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, platform: Platform): Promise<{ readonly installed: string | null; readonly silent?: string }> {
     try {
         // `go version` is the one banner not behind `--version`; its probe lists both so the registry
         // test can see the flag, and the real call drops it.
         const args = tool.probe.args.length > 1 ? tool.probe.args.filter((a) => a !== '--version') : tool.probe.args;
         const [binary, argv] = platformArgv(tool.probe.binary, args, platform);
         const r = await run(binary, argv);
-        return parseVersionOutput(tool.name, r.stdout);
-    } catch {
-        return null;
+        return { installed: parseVersionOutput(tool.name, r.stdout) };
+    } catch (error) {
+        if ((error as { code?: unknown } | null)?.code !== 'ETIMEDOUT') return { installed: null };
+        return { installed: null, silent: `\`${[tool.probe.binary, ...tool.probe.args].join(' ')}\` did not answer in time.` };
     }
 }
 
@@ -55,7 +61,7 @@ export async function probeToolNamed(name: string, run: CommandRunner, latest: L
 }
 
 async function probeOneTool(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, latest: LatestIndex, platform: Platform): Promise<ToolStatus> {
-    const installed = await probeInstalled(tool, run, platform);
+    const { installed, silent } = await askInstalled(tool, run, platform);
     let idx: Latest | null = null;
     try {
         idx = await latest(tool.name, installed);
@@ -64,7 +70,7 @@ async function probeOneTool(tool: (typeof HOST_TOOLS)[number], run: CommandRunne
     }
     // A language Genie installs itself here (genie#1306): which versions it can move to — the patch first.
     const choices = installed !== null && genieUpdates(tool.name, platform) ? updateChoices(tool.name, installed) : undefined;
-    return toolStatus({ tool: tool.name, installed, latest: idx?.version ?? null, source: idx?.source ?? null, ...(choices ? { choices } : {}), ...(idx?.installed ? { measured: { installed: idx.installed, ...(idx.product ? { product: idx.product } : {}) } } : {}) });
+    return toolStatus({ tool: tool.name, installed, ...(silent !== undefined ? { silent } : {}), latest: idx?.version ?? null, source: idx?.source ?? null, ...(choices ? { choices } : {}), ...(idx?.installed ? { measured: { installed: idx.installed, ...(idx.product ? { product: idx.product } : {}) } } : {}) });
 }
 
 /** What the "latest" lookup needs: the runner, the two fetches for the vendors' lists, the platform, and its package manager. */

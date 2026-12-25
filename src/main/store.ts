@@ -1,6 +1,7 @@
 import { renameOver } from '../core/atomic-rename.js';
 import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { damagedRow, type DamagedRow } from '../core/agent-whereabouts.js';
 import { AGENT_RECORD_FIELDS, asAgentId, withoutAgentAccount, type AgentRecord } from '../core/identity.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { runtimeDir } from './paths.js';
@@ -299,6 +300,8 @@ export class Store {
     readonly dropped: string[] = [];
     /** The ids of those among them that have one: agents Genie has and cannot read, which are not gone (Tynn #866). */
     unreadAgents: readonly string[] = [];
+    /** Each row that failed to parse, with what it still says: whose it could be (Tynn #1315). */
+    damagedAgents: readonly DamagedRow[] = [];
 
     constructor(userData: string) {
         this.#dir = runtimeDir(userData);
@@ -424,14 +427,16 @@ export class Store {
         const raw = await readJson<unknown[]>(this.agentsFile, []);
         this.dropped.length = 0;
         const unread: string[] = [];
+        const damaged: DamagedRow[] = [];
 
         const records = raw.flatMap((value, i) => {
-            const record = parseRecord(value, (why) => this.dropped.push(`agents.json[${i}]: ${why}`));
+            const record = parseRecord(value, (why) => { const fault = `agents.json[${i}]: ${why}`; this.dropped.push(fault); damaged.push(damagedRow(value, fault)); });
             const id = record ? null : idOf(value);
             if (id !== null) unread.push(id);
             return record ? [record] : [];
         });
         this.unreadAgents = unread;
+        this.damagedAgents = damaged;
         return records;
     }
 
