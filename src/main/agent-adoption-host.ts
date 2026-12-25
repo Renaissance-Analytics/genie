@@ -21,8 +21,6 @@ export interface AgentAdoptionPorts extends AgentConfigFs {
     register(input: { workspaceId: string; provider: AcpProvider; name: string; instructions: string }): Promise<{ id: string; name: string }>;
     /** The mount's Tynn half (agent-tynn-prep.ts `mount`, Tynn #1016), asked last: what the person took of the shared settings is then the agent's own. */
     mountInTynn?(agentId: string): Promise<string | null>;
-    /** What an agent on the list is still missing of Tynn, in words, or null (Tynn #1016). */
-    missingInTynn?(agentId: string): string | null;
     /** The workspace's sacred grant from its linked Tynn project (`sacred_agent_name`); a failure grants nothing. */
     sacredName?(workspaceId: string): Promise<string | null>;
     /** Set an adopted agent's IssueWatch from its config (Tynn #756, PR8). Absent: not applied. */
@@ -57,7 +55,7 @@ async function sharedOf(ports: AgentAdoptionPorts, workspaceId: string): Promise
 }
 
 /** The agents a workspace brought and has not registered — each with its reason when it cannot be adopted. */
-export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: SharedOnly[]; notes?: Record<string, string> } | Refusal> {
+export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: SharedOnly[] } | Refusal> {
     const workspace = ports.workspace(workspaceId);
     if (!workspace) return { ok: false, reason: `no workspace ${workspaceId}` };
     // A move that cannot be made (no project.json, a newer schema) leaves the files as they are; the listing goes on.
@@ -84,12 +82,10 @@ export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId:
     // The project's agents that are neither here nor in this workspace's files (Tynn #1016): shown, with nothing to press.
     const known = new Set([...ports.agentsOf(workspaceId), ...agents].map((a) => a.name.trim().toLowerCase()));
     const inTynn = shared.agents.filter((a) => !known.has(a.name.trim().toLowerCase()));
-    const notes = Object.fromEntries(ports.agentsOf(workspaceId).flatMap((a) => { const words = a.id === undefined ? null : ports.missingInTynn?.(a.id) ?? null; return words === null ? [] : [[a.name, words]]; }));
     return {
         ok: true,
         agents: agents.map((a) => { const wider = a.refusal === null ? shared.wider(a.name, a.provider) : null; return wider ? { ...a, shared: wider } : a; }),
         ...(inTynn.length > 0 ? { inTynn } : {}),
-        ...(Object.keys(notes).length > 0 ? { notes } : {}),
     };
 }
 

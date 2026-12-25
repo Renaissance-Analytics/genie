@@ -103,7 +103,14 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     const keep = (id: string, state: TynnKeyState | null): void => {
         if ((keys.get(id) ?? null) === state) return;
         if (state) keys.set(id, state); else keys.delete(id);
-        options.onKeyState?.(id);
+        tell(id, true);
+    };
+    /** What each agent was last said to miss (`missing`), so whoever shows it hears of every change, also of one a sign-in made. */
+    const told = new Map<string, string>();
+    const tell = (id: string, changed = false): void => {
+        const words = missing(id), before = told.get(id) ?? null;
+        if (words === null) told.delete(id); else told.set(id, words);
+        if (changed || words !== before) options.onKeyState?.(id);
     };
     /** Why an agent has no place in Tynn here (Tynn #1315): for its chat. */
     const conflicts = new Map<string, TynnConflict>();
@@ -111,6 +118,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     const heard = (id: string, result: TynnAgentToken | null): void => {
         if (result?.status === 'failed' && result.conflict) conflicts.set(id, result.conflict); else conflicts.delete(id);
         keep(id, result?.status === 'failed' ? result.key ?? null : null);
+        tell(id);
     };
     /** What an agent's session goes by: its note, and whether a sign-in restarts it. */
     const book = (hears: typeof heard) => ({
@@ -191,11 +199,11 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     /** Mounted by a click, and still without a key that a sign-in or Tynn's answer would bring. */
     const owing = new Map<string, { readonly held: Held; readonly code: TynnFailure }>();
     const mounted = (held: Held, result: TynnAgentToken): void => {
-        const id = held.agent.id, before = keyState(id);
+        const id = held.agent.id;
         heard(id, result);
         if (result.status === 'failed' && !result.key && SIGN_IN_CURES.has(result.code ?? 'refused')) owing.set(id, { held, code: result.code ?? 'refused' });
         else owing.delete(id);
-        if (keyState(id) !== before) options.onKeyState?.(id);
+        tell(id);
     };
     /**
      * A CLICK'S MOUNT: the agent is on this computer; this finds or registers it in Tynn and gets this person's key. Nothing is
@@ -327,7 +335,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         await withConfig(here.path, () => reconcileLegacyTynnConfig({ workspacePath: here.path, fs: nodeTynnConfigFs(here.path) }));
         checkStop();
         const projectId = tynnProjectIdOf(text);
-        if (projectId === null) { hears(agent.id, null); return []; }
+        if (projectId === null) { owing.delete(agent.id); hears(agent.id, null); return []; }
         await options.ready?.();
         const ensure = (tynn: TynnSessionPort | null) => keyOf({ agent, path: here.path, text }, tynn, { signal, waitMs });
         // Just added: the write that adds it, and the one before that took another off, are in the list before anything is read off it.
@@ -347,7 +355,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         }
         restart.delete(agent.id); unverified.delete(agent.id); hears(agent.id, result);
         // A Take Over's own asking ends no wait but by an answer.
-        if (without === sessions.without || result.status !== 'failed') owing.delete(agent.id);
+        if (without === sessions.without || result.status !== 'failed') { owing.delete(agent.id); tell(agent.id); }
         // No credential: the agent starts WITHOUT the tynn server (genie#1234), never on a shared workspace credential.
         if (result.status === 'failed') { without.set(agent.id, result.code ?? 'refused'); prepared.set(agent.id, { agent, path: here.path, text }); return []; }
         if (result.status === 'unlinked') throw new McpPreparationError('workspace');

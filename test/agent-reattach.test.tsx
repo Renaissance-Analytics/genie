@@ -188,7 +188,7 @@ describe('the workspace’s agents: one list, one button each (Tynn #1016)', () 
 });
 
 describe('what the project has in Tynn (host)', () => {
-    it('the listing names the agents that are neither here nor in the files, and what one here still misses', async () => {
+    it('the listing names the agents that are neither here nor in the files', async () => {
         const ws = join(dir, 'acme');
         await mkdir(join(ws, '.agents', 'atlas'), { recursive: true });
         await writeFile(join(ws, '.agents', 'atlas', 'AGENT.md'), PERSONA, 'utf8');
@@ -197,8 +197,8 @@ describe('what the project has in Tynn (host)', () => {
         await registry.addWorkspace({ id: 'acme', path: ws });
         const { adoption } = hostPorts(registry);
         const agents = [{ name: 'Atlas', provider: null }, { name: 'bolt', provider: 'claude' as const }, { name: 'cobalt', provider: 'codex' as const }];
-        const bolt = await registry.register({ workspaceId: 'acme', provider: 'claude', name: 'bolt', instructions: '.agents/bolt/AGENT.md' });
-        const read = await readImportedAgents({ ...adoption, sharedSettings: async () => ({ wider: () => null, agents }), missingInTynn: (id) => (id === bolt.id ? 'Waits.' : null) }, 'acme');
-        expect(read).toMatchObject({ ok: true, agents: [{ name: 'atlas' }], inTynn: [{ name: 'cobalt', provider: 'codex' }], notes: { bolt: 'Waits.' } });
+        await registry.register({ workspaceId: 'acme', provider: 'claude', name: 'bolt', instructions: '.agents/bolt/AGENT.md' });
+        const read = await readImportedAgents({ ...adoption, sharedSettings: async () => ({ wider: () => null, agents }) }, 'acme');
+        expect(read).toMatchObject({ ok: true, agents: [{ name: 'atlas' }], inTynn: [{ name: 'cobalt', provider: 'codex' }] });
     });
 });

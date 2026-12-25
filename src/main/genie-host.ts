@@ -2590,6 +2590,7 @@ async function main(): Promise<void> {
     phoneRegistry.setProbe(withComms((id) => host.probe(id), (id) => own.inbox.involving(id, 2000)));
     phoneRegistry.setHandoffProbe((id) => own.attention.lastHandoff(id));
     phoneRegistry.setSafeMode(() => safeMode.view());
+    phoneRegistry.setTynnMissing((id) => agentKeys.missing(id));
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
     phoneRegistry.setComing((id) => restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
@@ -3225,7 +3226,6 @@ async function main(): Promise<void> {
                 lifecycleLog(`agent mounted agent=${agent.id} tynn=${missing === null ? 'ready' : 'waits'}`);
                 return missing;
             },
-            missing: (id) => agentKeys.missing(id),
             leave: (ids) => agentKeys.leave(ids),
             bound: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? ((await agentKeys.bindings(agent)) ?? []).map((b) => b.remoteId) : []; },
         },

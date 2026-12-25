@@ -42,7 +42,6 @@ export interface WorkspaceLifecycleWiring {
     readonly tynn: () => TynnAccount | null;
     /** An agent's place in Tynn, from this computer (host-agent-keys.ts, Tynn #1016). Absent = this process holds no keys. */
     readonly mountInTynn?: AgentAdoptionPorts['mountInTynn'];
-    readonly missingInTynn?: AgentAdoptionPorts['missingInTynn'];
     readonly leaveTynn?: WorkspaceOpsPorts['leaveTynn'];
     /** The Tynn agents an agent here is bound to, by their ids there. */
     readonly boundInTynn?: (agentId: string) => Promise<readonly string[]>;
@@ -155,7 +154,6 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
             return sharedAgentsOf({ projectId: await tynnProjectOf(workspaceId), tynn: w.tynn(), hasIt: (remoteId, externalId) => bound.has(remoteId) || agents.some((a) => a.id === externalId) });
         },
         ...(w.mountInTynn ? { mountInTynn: w.mountInTynn } : {}),
-        ...(w.missingInTynn ? { missingInTynn: w.missingInTynn } : {}),
         applyShared: async (id, wider) => { await registry().applyMountedSettings(id as AgentId, wider); },
     };
     return { workspaceOps, envelopePorts, adoptionPorts, repoOps: repoOpsPorts((id) => w.registry()?.workspace(id) ?? null) };

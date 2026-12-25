@@ -396,8 +396,8 @@ const asTynnSays = async (who, path, init = {}) => {
 };
 const realAtlas = async () => (await asTynnSays(REAL.me.token, `/api/v1/projects/${PROJECT}/agents`)).json?.agents?.filter((a) => a.name === 'atlas') ?? [];
 const keysInTynn = async () => (await realAtlas()).flatMap((a) => a.tokens.map((k) => ({ id: k.public_id.toLowerCase(), active: k.active })));
-/** Does the MCP server itself take this key? */
-const takesKey = async (key) => (await asTynnSays(key, '/mcp/tynn', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })).status === 200;
+/** Does the MCP server itself take this key? A tool is called: its list of tools is answered to anybody, key or not. */
+const takesKey = async (key) => { const a = await asTynnSays(key, '/mcp/tynn', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find', arguments: { a: 'slice' } } } }); say(`a tool called with the key ending in ${idOf(key).slice(-4)}: ${a.status}${a.json?.result?.isError ? ` ${JSON.stringify(a.json.result).slice(0, 200)}` : ''}`); return a.status === 200 && Boolean(a.json?.result) && a.json.result.isError !== true; };
 const idOf = (key) => key?.slice(4, 30).toLowerCase();
 
 async function againstRealTynn(open) {
@@ -408,6 +408,7 @@ async function againstRealTynn(open) {
     await start();
     const mine = starts().at(-1);
     check(idOf(mine) === one[0].id && (await takesKey(mine)), 'R4-its-start-has-that-key-and-tynns-mcp-takes-it');
+    check(!(await takesKey(`${mine.slice(0, 31)}${'0'.repeat(mine.length - 31)}`)), 'R4b-control-the-same-id-with-another-secret-is-refused');
     await settings(); await shot('r1-first-person', ROW);
     if (!(await endApp())) check(false, 'R-ended');
 

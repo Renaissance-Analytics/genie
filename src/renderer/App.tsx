@@ -1739,12 +1739,12 @@ function DesktopApp({ bridge }: AppProps) {
      * Reattach adopts one (agent-adoption's rules). A host that cannot read them offers no roster.
      */
     const wsAgentNames = workspaceId ? snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => a.name).sort().join(',') : '';
-    const [roster, setRoster] = useState<{ workspaceId: string; onDisk: readonly ImportedAgent[] | null; inTynn: readonly SharedOnly[]; mounting: readonly string[]; notes: Readonly<Record<string, string>>; settings: Readonly<Record<string, string>>; asking: { agentId: string; plan: DeletePlan } | null; error: string | null } | null>(null);
+    const [roster, setRoster] = useState<{ workspaceId: string; onDisk: readonly ImportedAgent[] | null; inTynn: readonly SharedOnly[]; mounting: readonly string[]; settings: Readonly<Record<string, string>>; asking: { agentId: string; plan: DeletePlan } | null; error: string | null } | null>(null);
     const readRoster = (bridge: GenieBridge, id: string) => {
         const read = bridge.workspaces.importedAgents;
         if (!read) return;
         void read(id).then(
-            (r) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: r.ok ? r.agents : [], inTynn: r.ok ? r.inTynn ?? [] : [], notes: r.ok ? r.notes ?? {} : {}, error: r.ok ? null : r.reason } : s)),
+            (r) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: r.ok ? r.agents : [], inTynn: r.ok ? r.inTynn ?? [] : [], error: r.ok ? null : r.reason } : s)),
             (e: unknown) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: [], error: e instanceof Error ? e.message : String(e) } : s)),
         );
     };
@@ -1757,11 +1757,8 @@ function DesktopApp({ bridge }: AppProps) {
             .then((r) => { if (r.ok && r.settingsNote) ofRoster(id, (s) => ({ ...s, settings: { ...s.settings, [name]: r.settingsNote! } })); return r; })
             .finally(() => { ofRoster(id, (s) => ({ ...s, mounting: s.mounting.filter((n) => n !== name) })); readRoster(bridge, id); });
     };
-    useEffect(() => { setRoster(workspaceId ? { workspaceId, onDisk: null, inTynn: [], mounting: [], notes: {}, settings: {}, asking: null, error: null } : null); }, [workspaceId]);
+    useEffect(() => { setRoster(workspaceId ? { workspaceId, onDisk: null, inTynn: [], mounting: [], settings: {}, asking: null, error: null } : null); }, [workspaceId]);
     useEffect(() => { if (resolvedBridge && workspaceId) readRoster(resolvedBridge, workspaceId); }, [resolvedBridge, workspaceId, wsAgentNames]);
-    // What one still misses goes by itself: read again when the host says something changed, and only while a row says so.
-    const rosterWaits = roster !== null && Object.keys(roster.notes).length > 0;
-    useEffect(() => { if (rosterWaits && resolvedBridge && workspaceId) readRoster(resolvedBridge, workspaceId); }, [snapshot]);
     // ADD A WORKSPACE (Tynn #835): the folder is picked over the HOST's disk — the remote machine's, when this window
     // drives one — then the plan is shown before anything is written.
     // THE WINDOW'S ONE PICKER (Tynn #835): every file and folder is chosen over the HOST's disk — the remote machine's
@@ -1890,7 +1887,8 @@ function DesktopApp({ bridge }: AppProps) {
                             onDisk: roster.onDisk,
                             inTynn: roster.inTynn,
                             mounting: roster.mounting,
-                            notes: Object.fromEntries([...new Set([...Object.keys(roster.settings), ...Object.keys(roster.notes)])].map((n) => [n, [roster.settings[n], roster.notes[n]].filter(Boolean).join(' ')])),
+                            // What one still misses is in its row of the estate, so it goes by itself.
+                            notes: Object.fromEntries(snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => [a.name, [roster.settings[a.name], a.tynnMissing].filter(Boolean).join(' ')])),
                             asking: roster.asking,
                             error: roster.error,
                             onMount: (name: string, accepted?: WiderSettings) => mountHere(resolvedBridge, workspaceId, name, accepted),

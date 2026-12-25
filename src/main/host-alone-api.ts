@@ -148,7 +148,7 @@ export interface HostAlonePorts {
     readonly tynnKeyState?: ((agentId: string) => TynnKeyState | null) | undefined;
     readonly renewTynnKey?: AgentOpsWiring['renewTynnKey'];
     /** An agent's place in Tynn, from this computer: gotten by a mount, given up by an unmount (host-agent-keys.ts, Tynn #1016). */
-    readonly inTynn?: { mount(agent: AgentRecord): Promise<string | null>; missing(agentId: string): string | null; readonly leave: NonNullable<AgentOpsWiring['leaveTynn']>; bound(agentId: string): Promise<readonly string[]> } | undefined;
+    readonly inTynn?: { mount(agent: AgentRecord): Promise<string | null>; readonly leave: NonNullable<AgentOpsWiring['leaveTynn']>; bound(agentId: string): Promise<readonly string[]> } | undefined;
     readonly withConfig?: AgentOpsWiring['withConfig'];
     /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null }) | undefined;
@@ -309,7 +309,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         },
         ...(ports.schedule ? { schedule: (fn: () => void, ms: number) => { ports.schedule!(ms, fn); } } : {}),
     });
-    const lifecycleWiring: WorkspaceLifecycleWiring = { ...ports.workspaceLifecycle, registry: () => registry, engine: ports.engine, finished: () => ports.attention.finished(), ...mountInTynn, ...(inTynn ? { leaveTynn: inTynn.leave, missingInTynn: (id: string) => inTynn.missing(id), boundInTynn: (id: string) => inTynn.bound(id) } : {}) };
+    const lifecycleWiring: WorkspaceLifecycleWiring = { ...ports.workspaceLifecycle, registry: () => registry, engine: ports.engine, finished: () => ports.attention.finished(), ...mountInTynn, ...(inTynn ? { leaveTynn: inTynn.leave, boundInTynn: (id: string) => inTynn.bound(id) } : {}) };
     const lifecycle = workspaceLifecyclePorts(lifecycleWiring);
     const setColor = async (id: string, color: string) => {
         const workspace = registry.workspace(id);
