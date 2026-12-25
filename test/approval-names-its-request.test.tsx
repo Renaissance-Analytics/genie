@@ -166,9 +166,12 @@ describe('the window', () => {
         it(`${how}: pressed twice before the next picture, it answers its own request, and the next one is asked`, async () => {
             const a = ask('npm test');
             await open();
+            const before = { off: button('allow')!.disabled, cards: page.querySelectorAll('[data-approval]').length };
             await press();
             await settle();
-            expect(a.got).toEqual({ outcome: 'selected', optionId: 'allow' }); // CONTROL: the first press is an answer
+            // CONTROL: the first press is an answer, and this says where it went when it is not.
+            expect({ ...before, sent: sent.length, refusal: page.querySelector('[data-approval-refusal]')?.textContent ?? null }).toEqual({ off: false, cards: 1, sent: 1, refusal: null });
+            expect(a.got).toEqual({ outcome: 'selected', optionId: 'allow' });
             const b = ask('npm publish');
             expect(page.querySelector('[data-approval-question]')?.textContent).toBe('npm test'); // CONTROL: the old card is still drawn
             await press();
