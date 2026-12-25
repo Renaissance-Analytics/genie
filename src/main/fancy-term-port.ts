@@ -110,6 +110,23 @@ function bareBash(command: string, platform: NodeJS.Platform, gitBash: (() => st
     return gitBash();
 }
 
+/**
+ * CODEX STARTED IN A GENIE TERMINAL RUNS ON ITS OWN, not on a shared background server: with this variable there, and nothing
+ * in it, Codex keeps its server inside its own process and runs its commands here as before. In every terminal Genie opens,
+ * kept processes and sign-ins too, unless the name already has a value here or in the terminal's own settings (an empty one
+ * counts); one the person's shell profile sets comes later and wins. Nothing is written to Codex's folder or a profile.
+ *
+ * THE SHARED SERVER from a Genie terminal: Codex 0.180.0 takes any value for one, an empty one too, so the variable is taken away
+ * in that shell: `env -u CODEX_EXEC_SERVER_URL codex`, in PowerShell `Remove-Item Env:CODEX_EXEC_SERVER_URL` first.
+ */
+const CODEX_SERVER_VARIABLE = 'CODEX_EXEC_SERVER_URL';
+
+function codexOnItsOwn(platform: NodeJS.Platform, ...given: ReadonlyArray<Readonly<Record<string, string | undefined>>>): Record<string, string> {
+    // Windows reads a variable's name in any case.
+    const same = (name: string) => (platform === 'win32' ? name.toUpperCase() : name) === CODEX_SERVER_VARIABLE;
+    return given.some((env) => Object.entries(env).some(([name, value]) => value !== undefined && same(name))) ? {} : { [CODEX_SERVER_VARIABLE]: ' ' };
+}
+
 export function fancyTermPort(backend: HostBackend, options: FancyTermPortOptions): PtyPort {
     /*
      * One subscription on the engine, fanned out to however many listeners the host has.
@@ -168,10 +185,10 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
                     args,
                     ...(spawn.cols === undefined ? {} : { cols: spawn.cols }),
                     ...(spawn.rows === undefined ? {} : { rows: spawn.rows }),
-                    // Only when given — a plain shell gets the user's environment untouched.
+                    // The caller's only when given: a plain shell gets the user's environment and the two names below, nothing else.
                     // GENIE_TERMINAL_ID in EVERY terminal (§6.9): the id is minted above, so the shell is born knowing which terminal it is.
                     // A caller's own GENIE_TERMINAL_ID wins (the Take Over host mints an attribution id of its own); the engine merges this over process.env.
-                    env: { GENIE_TERMINAL_ID: id, ...(spawn.env ?? {}), ...launchEnv, ...(spawn.personal ? { [PROGRAM_LOOKUP_VARIABLE]: undefined as unknown as string } : {}) },
+                    env: { GENIE_TERMINAL_ID: id, ...codexOnItsOwn(options.platform ?? process.platform, process.env, spawn.env ?? {}), ...(spawn.env ?? {}), ...launchEnv, ...(spawn.personal ? { [PROGRAM_LOOKUP_VARIABLE]: undefined as unknown as string } : {}) },
                 });
                 // An engine that could not start the process answers a non-positive pid rather than
                 // throwing (fancy-term-host 0.10.0-rc.1 on the installed app: the helper could not be

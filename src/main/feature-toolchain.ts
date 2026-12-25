@@ -279,6 +279,7 @@ type CheckRows = Record<string, NonNullable<ToolchainSection['checkRun']>['rows'
 function checkStateOf(status: ToolStatus): CheckRows[string] {
     if (status.tone === 'up-to-date') return { state: 'up-to-date' };
     if (updateTarget(status) !== null || status.tone === 'update-available' || status.tone === 'security-update') return { state: 'update-available' };
+    if (status.unanswered) return { state: 'failed', reason: status.unchecked ? 'it could not be checked' : 'it did not answer in time' };
     if (status.tone === 'broken') return { state: 'failed', reason: status.problem ?? 'it could not run' };
     if (status.tone === 'not-installed') return { state: 'failed', reason: 'it did not answer' };
     return { state: 'failed', reason: 'no source could name its newest version' };
