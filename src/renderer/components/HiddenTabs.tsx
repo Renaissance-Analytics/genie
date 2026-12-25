@@ -21,10 +21,10 @@ const dot = (state: string): string => `size-1.5 shrink-0 rounded-full ${STATE_D
 
 /**
  * THE TABS OUT OF VIEW (Tynn #1306): at the strip's end a button with how many there are and the state among them that most needs
- * the person; its menu lists them by name and state, and a click opens one. Drawn only when the tabs do not fit. It stands in
+ * the person; its menu lists them by name and state, and a click presses that tab itself, so each does here what it does there. Drawn only when the tabs do not fit. It stands in
  * the strip's own place, beside the list that scrolls, so drawing it moves nothing else in the bar.
  */
-export function HiddenTabs({ tabs, onPick }: { tabs: readonly StripTab[]; onPick: (value: string) => void }) {
+export function HiddenTabs({ tabs }: { tabs: readonly StripTab[] }) {
     const at = useRef<HTMLSpanElement | null>(null);
     const [hidden, setHidden] = useState<readonly string[]>([]);
     const drawn = tabs.map((t) => `${t.value} ${t.name}`).join('|'), any = hidden.length > 0;
@@ -50,8 +50,9 @@ export function HiddenTabs({ tabs, onPick }: { tabs: readonly StripTab[]; onPick
     const pick = (value: string): void => {
         // Also one that is on screen already: scrolled away, it comes back.
         const list = at.current?.closest('[data-bar-tabs]')?.querySelectorAll('[data-workspace-tab]') ?? [];
-        [...list].find((el) => el.getAttribute('data-workspace-tab') === value)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-        onPick(value);
+        const tab = [...list].find((el) => el.getAttribute('data-workspace-tab') === value) as HTMLElement | undefined;
+        tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        tab?.click();
     };
     return (
         <span ref={at} className="flex shrink-0 items-center">

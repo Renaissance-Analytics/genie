@@ -108,7 +108,6 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
         const value = t.kind === 'dashboard' ? 'home' : t.kind;
         return { value, name: value === 'artboard' && artboardWaiting > 0 ? `ArtBoard · ${artboardWaiting} waiting` : BUILT_IN_TAB[value].label, icon: BUILT_IN_TAB[value].icon };
     });
-    const go = (v: string): void => { if (v === 'add') onAdd(); else if (v.startsWith('agent:')) onOpenAgent(v.slice('agent:'.length)); else onView(v); };
     const tail = (
         <>
             {trailing}
@@ -128,7 +127,7 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
         <TopBar color={color} style={wsStyle(color)} attrs={{ 'data-workspace-tabs': '', ...(color ? { 'data-workspace-color': color } : {}) }} trailing={trailing || onShare || planToggle ? tail : null}>
             {/* TABS, NOT BUTTONS (the owner, 2026-11-01: "those should not be buttons, it's a menu"). The + stays a Button: it
                 is an action, sitting where the owner put it (just before Settings); the arrow keys skip it. */}
-            <Tabs activeTab={selected} onTabChange={go} className="flex min-w-0 items-stretch">
+            <Tabs activeTab={selected} onTabChange={(v) => { if (v.startsWith('agent:')) onOpenAgent(v.slice('agent:'.length)); else onView(v); }} className="flex min-w-0 items-stretch">
             <Tabs.List className="min-w-0 items-stretch overflow-x-auto overflow-y-hidden border-b-0">
             {strip.map((t) => {
                 if (t.kind === 'add') {
@@ -178,7 +177,7 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
             })}
             </Tabs.List>
             </Tabs>
-            <HiddenTabs tabs={named} onPick={go} />
+            <HiddenTabs tabs={named} />
         </TopBar>
     );
 }
