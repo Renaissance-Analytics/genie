@@ -443,7 +443,9 @@ try {
     const why = await says('codex');
     check(shut && why.cardButton === 'Check now' && (why.card ?? '').includes(`did not let Genie open ${barred}`) && !/not installed|does not run|Repair/i.test(why.card ?? ''), '6b-its-card-says-it-could-not-be-checked', JSON.stringify(why));
     check(/^Genie could not check Codex/.test(why.list ?? '') && why.listButton === 'Check now', '6c-so-does-the-list');
-    await waitFor(cdp, idle, 60_000);
+    // The press of step 5 has ended too, so the picture has the button as the person finds it.
+    const since = Date.now();
+    check(await waitFor(cdp, `Boolean(document.querySelector('[data-tool-card="codex"] [data-action="toolchain-check-again"]:not([disabled]):not([aria-busy="true"])'))`, 60_000), '6h-check-now-can-be-pressed', `${Date.now() - since} ms`);
     await part(cdp, '[data-tool-card="codex"]', '12-card-could-not-check');
     await part(cdp, '[data-problem="codex"]', '13-list-could-not-check');
     await goTo('#genie://settings/providers');
