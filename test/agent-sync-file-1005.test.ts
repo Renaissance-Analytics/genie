@@ -62,7 +62,7 @@ describe('what the host says of an agent', () => {
         const prep = agentTynnPrep({
             vaultFile: join(dir, 'vault', 'agents.json'),
             secrets: { probe: async () => ({ ok: true }), get: async (n: string) => (held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }), set: async (n: string, v: string) => { held.set(n, v); return { ok: true }; } } as never,
-            tynn: () => tynn as never, workspaces: () => [{ id: 'ws', path: dir, asleep: asleep.on }], isLocalAgent: () => false,
+            tynn: () => tynn as never, workspaces: () => [{ id: 'ws', path: dir, asleep: asleep.on }], whereabouts: () => false,
             onAdopted: async () => { await during.adopt?.(); },
             onTakeOverAsked: () => { asked.push(prep.bindings(agent)); },
         });
