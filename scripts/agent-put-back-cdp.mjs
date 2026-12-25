@@ -409,9 +409,10 @@ try {
     check(twin.given === 'none' && tynn.minted === 4 && /Another agent on this computer already uses this agent’s place in Tynn/.test(twin.said ?? '') && !/Resolve it in Tynn/.test(twin.said ?? ''), 'E2-it-is-refused-and-told-what-to-do-in-genie', twin);
     await shot('10-both-here');
     // The line is cut in the stream: a click on it opens the whole of it.
-    const opened = await ev(() => { const row = [...document.querySelectorAll('[data-stream-row]')].find((r) => r.innerText.includes('Tynn unavailable')); (row?.querySelector('button') ?? row)?.click(); return Boolean(row); });
-    await sleep(1500);
-    check(opened, 'E2b-the-line-opens');
+    const opened = await ev(() => { const row = [...document.querySelectorAll('[data-stream-row]')].find((r) => r.innerText.includes('Tynn unavailable')); row?.click(); return Boolean(row); });
+    await sleep(800);
+    const whole = await ev(() => document.querySelector('[data-stream-row][aria-expanded="true"]')?.innerText ?? null);
+    check(opened && /Unmount the one you do not need/.test(whole ?? ''), 'E2b-a-click-shows-the-whole-of-it', whole);
     await shot('10b-the-whole-notice');
     check(await takeOff('unmount', FIRST), 'E3-done-as-it-says-the-first-is-unmounted');
     await agentPage(SECOND);

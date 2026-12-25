@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ledgerRow } from '../src/core/stream-view.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentId, AgentRecord } from '../src/core/identity.js';
 import { adoptAgent, type AgentAdoptionPorts } from '../src/main/agent-adoption-host.js';
@@ -217,6 +218,13 @@ describe('one Tynn agent is never handed to two agents of this computer', () => 
         expect(said).not.toMatch(/Resolve it in Tynn/);
         expect(t.agents[0]!.tokens).toHaveLength(1);
         expect(await here.start(), 'the first keeps its own').toEqual(TOOLS);
+    });
+    it('its page shows the whole of it on a click, what to do included; a short notice has nothing to open', async () => {
+        const { here } = await twin();
+        const { said } = await here.start('ws2');
+        const row = (message: string) => ledgerRow({ id: 'n1', at: null, event: { kind: 'notice', message } } as never);
+        expect(row(said!)).toMatchObject({ expandable: true, full: expect.stringMatching(/Unmount the one you do not need/) as unknown });
+        expect(row('Codex rate limit usage is unavailable.').expandable).toBe(false);
     });
     it('what it is told to do works: the first unmounted, the second has the tools', async () => {
         const { here } = await twin();
