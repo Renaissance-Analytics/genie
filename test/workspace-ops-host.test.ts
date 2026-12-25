@@ -321,4 +321,10 @@ describe('remove from Genie', () => {
         expect(f.agents().map((a) => a.id)).toEqual(['agent_c']);
         expect(await removeWorkspace(f.ports, 'tynn')).toEqual({ ok: false, reason: 'no workspace tynn' });
     });
+    it('the keys of its agents could not be written down as owed: it stays, and is called by its name (Tynn #1016)', async () => {
+        const f = fakes();
+        const ports = { ...f.ports, registry: { ...f.ports.registry, nameOf: () => 'Field notes' }, leaveTynn: async () => { throw new Error('The disk is full.'); } };
+        expect(await removeWorkspace(ports, 'tynn')).toEqual({ ok: false, reason: 'Field notes stays here: Genie could not write down that the Tynn keys of its agents are to be taken back. The disk is full.' });
+        expect(f.agents()).toHaveLength(3);
+    });
 });

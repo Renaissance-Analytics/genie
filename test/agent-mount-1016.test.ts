@@ -7,12 +7,15 @@ import type { AgentId, AgentRecord } from '../src/core/identity.js';
 import { adoptAgent, type AgentAdoptionPorts } from '../src/main/agent-adoption-host.js';
 import { nodeAgentConfigFs } from '../src/main/agent-config-host.js';
 import { createAgent, type AgentCreatePorts } from '../src/main/agent-create-host.js';
-import { deleteAgent, type AgentOpsPorts } from '../src/main/agent-ops-host.js';
+import { deleteAgent, previewDelete, type AgentOpsPorts } from '../src/main/agent-ops-host.js';
 import { agentTynnPrep } from '../src/main/agent-tynn-prep.js';
 import { HostRegistry } from '../src/main/host-registry.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
+import { TynnAccount } from '../src/main/tynn-account.js';
 import { removeWorkspace, type WorkspaceOpsPorts } from '../src/main/workspace-ops-host.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
+import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
 
 /*
  * MOUNTED BY ONE CLICK, UNMOUNTED BY ONE (Tynn #1016). Mounting adds the agent here, finds or registers it in Tynn and gets
@@ -35,6 +38,7 @@ function tynnStandIn() {
         /** The next revoke is done and its answer is lost. */ loseRevoke: false,
         /** A mint waits for this. */ hold: null as Promise<void> | null,
         /** The next list waits for this, once asked. */ holdList: null as Promise<void> | null, listAsked: () => {},
+        /** What the account route answers a sign-in that stands; null = nothing. */ me: 200 as number | null,
         /** Run once, after the list is read and before what follows. */ afterList: null as null | (() => Promise<void> | void),
     };
     let minted = 0;
@@ -47,6 +51,7 @@ function tynnStandIn() {
             calls.push(`${init.method} ${path}`);
             if (line.offline) throw new Error('no answer');
             if (path === `/api/v1/projects/${PROJECT}/home?section=details`) return answer(200, { project_id: PROJECT, details: { identity: { owner_type: 'User' }, members: [{ id: line.user, role: 'owner' }] } });
+            if (path === '/api/v1/me') { if (line.me === null) throw new Error('no answer'); return answer(line.me, line.me === 200 ? { id: line.user, name: 'Ada', email: 'ada@example.invalid' } : {}); }
             if (!line.maintainer) return answer(404, {});
             if (path === base && init.method === 'GET') {
                 const wait = line.holdList; line.holdList = null; if (wait) { line.listAsked(); await wait; }
@@ -82,6 +87,33 @@ function tynnStandIn() {
     };
     const keys = () => agents.flatMap((a) => a.tokens);
     return Object.assign(line, { agents, calls, tynn, keys, live: () => keys().filter((k) => k.active).map((k) => k.id), count: (what: string) => calls.filter((c) => c.startsWith(what)).length });
+}
+
+/**
+ * The real account of this computer, signed in to that stand-in. `revoke`: its sign-in is revoked on tynn.ai; from then on
+ * Tynn answers it 404 everywhere, and Genie is not told.
+ */
+async function signedInAccount(t: ReturnType<typeof tynnStandIn>) {
+    const HOST = 'https://tynn.example', behind = t.tynn;
+    let live = false, codes = 0;
+    const jar = new Map<string, string>();
+    const say = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
+    const account = await TynnAccount.open({
+        ...fakeTynnStorage(), credentials: plainCredentialStore, host: () => HOST,
+        cookies: { set: async (_h, name, value) => { jar.set(name, value); }, get: async (_h, name) => jar.get(name) ?? null, clear: async () => { jar.clear(); } },
+        fetch: async (url, init) => {
+            const path = url.slice(HOST.length);
+            if (isTynnMetaCall(path, init)) return matchingTynnMeta();
+            if (path === '/api/v1/me' && init.credentials === 'include') { live = true; return say(200, { id: t.user, name: 'Ada', email: 'ada@example.invalid', pairing_token: PAIRING_TOKEN, pairing_scopes: PAIRING_SCOPES }); }
+            if (!live) return say(404, {});
+            const answer = await behind.request(path, { method: init.method, ...(init.body === undefined ? {} : { body: JSON.parse(init.body) as unknown }) });
+            return say(answer.status, await answer.json());
+        },
+    });
+    const signIn = async () => { expect(await account.signIn(String(++codes).padStart(64, 'a'))).toMatchObject({ ok: true }); };
+    await signIn();
+    t.tynn = account as never;
+    return { account, signIn, revoke: () => { live = false; } };
 }
 
 /** One computer, wired as genie-host.ts and host-alone-api.ts wire it. */
@@ -124,7 +156,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
         } as Parameters<typeof agentTynnPrep>[0]);
     };
     open();
-    const late = () => prep as typeof prep & { mount?(agent: AgentRecord): Promise<string | null>; leave?(ids: readonly string[]): Promise<unknown>; settleOwed?(): Promise<void> };
+    const late = () => prep as typeof prep & { mount?(agent: AgentRecord): Promise<string | null>; hasKey?(id: string): Promise<boolean>; leave?(ids: readonly string[]): Promise<unknown>; settleOwed?(): Promise<void> };
     const spoiled = { text: null as string | null };
     const both = {
         workspace: (id: string) => registry.workspace(id), agentsOf: (id: string) => registry.agentsOf(id), ...nodeAgentConfigFs(), listDirs: async () => ['atlas', 'bolt'],
@@ -138,7 +170,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
         ended: async () => (run.ends ? { verified: true, ended: 1 } : { verified: false, reason: 'one process is still there', survivors: [{ pid: 1 }] }),
     };
     const leaveTynn = async (ids: readonly string[]) => late().leave?.(ids);
-    const ops = { registry, host: session, linkedSystems: () => [], workspacePathFor: () => ws, realPath: async () => null, removeDir: async () => {}, removeHandoff: async () => {}, leaveTynn } as unknown as AgentOpsPorts;
+    const ops = { registry, host: session, linkedSystems: () => [], workspacePathFor: () => ws, realPath: async () => null, removeDir: async () => {}, removeHandoff: async () => {}, leaveTynn, hasTynnKey: async (id: string) => await late().hasKey?.(id) ?? false } as unknown as AgentOpsPorts;
     const workspaces = { registry, host: { ...session, probe: () => ({ running: true }) }, leaveTynn } as unknown as WorkspaceOpsPorts;
     const agent = (named = 'atlas'): AgentRecord => registry.agentsOf('ws').find((a) => a.name === named)!;
     const then = async <T>(work: Promise<T>): Promise<T> => { const result = await work; await host.refresh(); return result; };
@@ -151,6 +183,8 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
         mount: (named = 'atlas') => then(adoptAgent(both as unknown as AgentAdoptionPorts, 'ws', named)),
         create: (named: string) => then(createAgent(both as unknown as AgentCreatePorts, 'ws', { name: named, purpose: 'Made here.', provider: 'claude' })),
         off: (how: 'unmount' | 'delete' = 'unmount', named = 'atlas') => then(deleteAgent(ops, agent(named).id, how, [])),
+        /** What the question before it says goes. */
+        goes: async (how: 'unmount' | 'delete', named = 'atlas') => { const asked = await previewDelete(ops, agent(named).id, how, []); return asked.ok ? asked.plan.removes : asked.reason; },
         removeWorkspace: () => then(removeWorkspace(workspaces, 'ws')),
         start: async (named = 'atlas', signal = new AbortController().signal) => ({ servers: (await prep.prepare(agent(named), signal)).map((s) => s.name), said: prep.note(agent(named).id as AgentId) }),
         takeOver: (named = 'atlas') => prep.takeOver(agent(named), 5_000),
@@ -308,6 +342,48 @@ describe('mounting', () => {
         expect(started.said).toMatch(/may not change this project’s agents/);
         expect(here.keyState()).toBe('not-allowed');
     });
+    it('...and gets its key by itself once a person who may is signed in, with nothing started and no polling', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        t.maintainer = false; await here.mount();
+        expect(here.waiting()).toBe(false);
+        t.maintainer = true; t.user = 'user-8';
+        await here.recover();
+        expect(t.keys().map((k) => [k.by, k.active])).toEqual([['user-8', true]]);
+        expect(here.row()).toEqual({ drawn: null, now: null });
+        expect(await here.start()).toEqual(TOOLS);
+        expect(t.live()).toEqual(['key-1']);
+    });
+    it.each(['the first refusal', 'a refusal the account had stood by a moment before'])('its sign-in was revoked on tynn.ai: it says to sign in, not that the person may not (%s)', async (when) => {
+        const t = tynnStandIn(), { account, signIn, revoke } = await signedInAccount(t), here = await computer(t);
+        const before = when !== 'the first refusal';
+        if (before) {
+            t.maintainer = false;
+            expect(await here.mount('bolt'), 'control: this one is true').toMatchObject({ note: expect.stringMatching(/may not change this project’s agents/) });
+            t.maintainer = true;
+        }
+        revoke();
+        expect(account.status().signedIn, 'Genie does not know it yet').toBe(true);
+        expect(await here.mount()).toMatchObject({ ok: true, note: expect.stringMatching(/when you sign in to Tynn/) });
+        expect(here.row().drawn).toMatch(/when you sign in to Tynn/);
+        expect(account.status().signedIn).toBe(false);
+        await signIn(); await here.recover();
+        expect(t.live()).toHaveLength(before ? 2 : 1);
+        expect(here.row()).toEqual({ drawn: null, now: null });
+        expect(await here.start()).toEqual(TOOLS);
+    });
+    it.each([503, null])('Tynn refuses the list and does not say who is signed in (%s): it did not answer, and a key that is here is used', async (me) => {
+        const t = tynnStandIn(); await signedInAccount(t);
+        const here = await computer(t);
+        await here.mount('bolt');
+        t.maintainer = false; t.me = me;
+        expect(await here.mount()).toMatchObject({ ok: true, note: expect.stringMatching(/did not answer/) });
+        expect(await here.start('bolt')).toEqual(TOOLS);
+        expect(here.waiting()).toBe(true);
+        t.maintainer = true; t.me = 200;
+        await here.recover();
+        expect(await here.start()).toEqual(TOOLS);
+        expect(here.waiting()).toBe(false);
+    });
     it('a name Tynn has for another agent of this computer is said and not taken', async () => {
         const t = tynnStandIn(), here = await computer(t);
         await here.mount();
@@ -347,6 +423,14 @@ describe('unmounting', () => {
         expect(t.live()).toEqual(['key-2']);
         expect(await here.start()).toEqual(TOOLS);
         expect(t.agents).toHaveLength(1);
+    });
+    it.each(['unmount', 'delete'] as const)('the question before it names the key, when there is one here (%s)', async (how) => {
+        const { t, here } = await mounted();
+        const key = 'its Tynn key on this computer';
+        expect(await here.goes(how)).toContain(key);
+        t.signedIn = false; await here.mount('bolt');
+        expect(await here.goes(how, 'bolt'), 'this one has none').not.toContain(key);
+        expect(await here.off(how)).toMatchObject({ ok: true, plan: { removes: expect.arrayContaining([key]) } });
     });
     it('the other agents of its workspace keep theirs', async () => {
         const { t, here } = await mounted();
