@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { HOST_IDENTITY_FILE, sealed } from '../../scripts/host-identity.mjs';
 
 /**
  * A SMALL GENIE, REALLY BUILT (Tynn #1318): a window (main.js), a host (host.js) that starts spawn-host.js by its path, a file
@@ -48,3 +50,11 @@ export function buildSmallGenie(dir: string, changed: Readonly<Record<string, (t
 }
 
 export const builtText = (hostScript: string, name = 'host.js'): string => readFileSync(join(dirname(hostScript), name), 'utf8');
+
+/** The identity of a host that was written by hand: these files of `dir`, nothing else. Answers its hash. */
+export function putHostIdentity(dir: string, names: readonly string[]): string {
+    const files = Object.fromEntries(names.map((name) => [name, createHash('sha256').update(readFileSync(join(dir, name))).digest('hex')]));
+    const identity = sealed({ schema: 1, entries: ['host.js'], files });
+    writeFileSync(join(dir, HOST_IDENTITY_FILE), JSON.stringify(identity));
+    return identity.hash;
+}

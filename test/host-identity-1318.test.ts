@@ -52,7 +52,7 @@ describe('one source, one host', () => {
         expect(entries).toEqual(['host.js', 'spawn-host.js']);
         expect(Object.keys(files)).toEqual(expect.arrayContaining(['host.js', 'spawn-host.js', expect.stringMatching(/^shared-.*\.js$/)]));
         expect(Object.keys(files)).not.toContain('main.js');
-        expect(Object.keys(packages)).toEqual(['node_modules/helper-linux-x64', 'node_modules/host-dep', 'node_modules/inner']);
+        expect(Object.keys(packages)).toEqual(['node_modules/helper-linux-x64', 'node_modules/helper-win32-x64', 'node_modules/host-dep', 'node_modules/inner']);
     });
 });
 
@@ -97,7 +97,7 @@ describe('what does not', () => {
 
     it('the main build puts no version of Genie into what the host runs: the host reads it where it runs', () => {
         const config = readFileSync('vite.main.config.ts', 'utf8');
-        expect(config).not.toMatch(/__GENIE_VERSION__|package\.json/);
+        expect(config).not.toMatch(/__GENIE_VERSION__|readFileSync|\.\/package\.json/);
         expect(config).toMatch(/plugins: \[[^\]]*hostIdentity\(\)/);
     });
 });
@@ -176,16 +176,27 @@ describe('the release plan counts what the identity counts', () => {
         expect(moved(before, built({ 'src/main/main.ts': (t) => t.replace('one', 'two') }))).toEqual(['client']);
         expect(moved(before, built({ 'src/main/shared.ts': (t) => t.replace('one', 'two') }))).toEqual(['client', 'host']);
     }, 120_000);
+
+    it('a helper program the host brings is the host’s, though no built file changes', () => {
+        const helper = (system: string) => built({ [`node_modules/host-dep/bin/${system}`]: (t) => `${t}, changed` });
+        expect(moved(built(), helper('linux-x64/helper'))).toEqual(['host']);
+        expect(moved(built(), helper('win32-x64/helper.exe')), 'CONTROL: another system’s').toEqual([]);
+    }, 120_000);
 });
 
 describe('the Genie the host says it is', () => {
-    it('is the version it was started as; a build of the launcher’s has its own package.json for that', () => {
+    it('is its own, from the folder it runs from, whatever newer app started it', () => {
         const file = join(place(), 'package.json');
         writeFileSync(file, '{"version":"2.0.0-beta.70"}');
-        expect(runningGenieVersion('2.0.0-beta.71+0123456789ab', file)).toBe('2.0.0-beta.71');
-        expect(runningGenieVersion('2026.12.25-1', file)).toBe('2.0.0-beta.70');
-        expect(runningGenieVersion('dev', join(root, 'none.json'))).toBeNull();
+        expect(runningGenieVersion(file, '2.0.0-beta.71+0123456789ab')).toBe('2.0.0-beta.70');
+        expect(runningGenieVersion(file, '2026.12.25-1')).toBe('2.0.0-beta.70');
+    });
+
+    it('with no such file it is what it was started as, and else it says none', () => {
+        const file = join(place(), 'package.json');
+        expect(runningGenieVersion(file, '2.0.0-beta.71+0123456789ab')).toBe('2.0.0-beta.71');
         writeFileSync(file, '{');
-        expect(runningGenieVersion('2026.12.25-1', file)).toBeNull();
+        expect(runningGenieVersion(file, '2026.12.25-1')).toBeNull();
+        expect(runningGenieVersion(file, 'dev')).toBeNull();
     });
 });
