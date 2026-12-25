@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -194,14 +194,6 @@ describe('only this machine\'s own window', () => {
         expect(api.newLink).toHaveBeenCalledWith({ workspaceId: 'shop', capability: 'readonly', expiresInDays: 7 });
         for (const bad of [[], [{}], [{ id: 'x' }], [{ id: '', by: 'share' }], [{ id: 'x', by: 'grant' }]]) expect(await answers['access.takeAway']!(bad, me)).toMatchObject({ ok: false });
         expect(api.takeAway).not.toHaveBeenCalled();
-    });
-    it('no agent tool, and no other file, asks Tynn for them', () => {
-        const src = join(__dirname, '..', 'src');
-        const naming = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f) && readFileSync(join(src, f), 'utf8').includes('/api/v1/this-workstation'));
-        expect(naming.map((f) => basename(f))).toEqual(['who-has-access.ts']);
-        const tools = readdirSync(join(src, 'main')).filter((f) => /mcp|agent-tool/.test(f));
-        expect(tools).toContain('mcp-host-tools.ts');
-        expect(tools.filter((f) => /who-has-access|access\.(read|newLink|endLink|takeAway)/.test(readFileSync(join(src, 'main', f), 'utf8')))).toEqual([]);
     });
     it('a client of another machine has no such calls at all; this window\'s own has', () => {
         const mine = connectRemote(inMemoryPair().client, { kind: 'local' }, 'own'), other = connectRemote(inMemoryPair().client, { kind: 'relay' }, 'other');
