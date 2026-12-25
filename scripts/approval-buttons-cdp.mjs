@@ -7,7 +7,8 @@
  *
  * In the chat, on the agent's page, on the Dashboard and in the notice, with the window's next picture held back:
  *   sending       the buttons stand where they stood before the press, to the pixel
- *   the next one  asked at more length: it takes no press for its first half second, by mouse or by key, and then does
+ *   the next one  asked at more length: it takes no press for its first half second, by mouse or by key, and then does. On the
+ *                 page its buttons move down for the longer text, so it is double-clicked where they were and where they are
  *   refused       the buttons stand where they stood before the press, whatever the refusal takes
  * Exit 0 all proven, 1 not.
  */
@@ -176,15 +177,26 @@ try {
         const sending = await until('it to be sent', async () => { const c = await card(sel); return c?.said === 'Sending your answer' ? c : null; }, 10_000).catch(() => card(sel));
         check(`${name}-sending`, sending?.asks.includes(first) && allOff(sending) && sending.said === 'Sending your answer' && same(before, sending), 'off and on its way, every button where it stood', { before: before.places, sending });
         await shot(`${name}-2-sending`);
+        // What a screen reader is told, from the browser itself.
+        const { root: top } = await page.send('DOM.getDocument', { depth: 0 }), { nodeId } = await page.send('DOM.querySelector', { nodeId: top.nodeId, selector: allow });
+        const { nodes } = await page.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+        const said = nodes.find((n) => n.role?.value === 'button')?.name?.value ?? null;
+        check(`${name}-keeps-its-name`, said?.startsWith('Allow once'), 'the button that turns still has its name for a screen reader', said);
 
         // The next picture comes, and the second half of the press with it: where the mouse is, or the key.
         await page.evaluate((s) => { window.seen = []; window.holdPictures = false; for (const tell of window.heldPictures.splice(0)) tell();
             const end = performance.now() + 1_500, look = () => { const el = document.querySelector(s); window.seen.push([Math.round(performance.now()), el?.querySelector('[data-approval-question]')?.textContent.length ?? 0, [...el?.querySelectorAll('[data-approval-option]') ?? []].map((x) => x.disabled)]); if (performance.now() < end) requestAnimationFrame(look); }; look(); return true; }, sel);
-        if (mouse) await click(spot, 2); else { await keyA(); await keyA(); }
+        let again = null;
+        if (mouse) {
+            await click(spot, 2);
+            const to = await until('the next one drawn', async () => { const c = await card(sel); return c?.asks.includes(BEGINS) ? c : null; }, 3_000);
+            await click({ x: to.places[0][0] + to.places[0][2] / 2, y: to.places[0][1] + to.places[0][3] / 2 }, 2);
+            again = { movedDown: Math.round(to.places[0][1] - before.places[0][1]), at: await page.evaluate(() => Math.round(performance.now())) };
+        } else { await keyA(); await keyA(); }
         await sleep(2_000);
         const seen = (await page.evaluate(() => window.seen)).filter(([, length]) => length > 40), rests = seen.filter(([, , off]) => off.some(Boolean));
         const longer = await card(sel), now = await waits();
-        check(`${name}-the-next-one`, now?.request === b.request && longer?.asks.includes(BEGINS) && live(longer) && rests.length > 0 && rests.at(-1)[0] - rests[0][0] >= 400 && (!lies || same(before, longer)), 'pressed again as it came: it still waits, was off for about half a second, and is live now', { waits: now?.request === b.request, off: rests.length ? rests.at(-1)[0] - rests[0][0] : null, longer });
+        check(`${name}-the-next-one`, now?.request === b.request && longer?.asks.includes(BEGINS) && live(longer) && rests.length > 0 && rests.at(-1)[0] - rests[0][0] >= 400 && (!mouse || again.at - rests[0][0] < 500) && (!lies || same(before, longer)), 'pressed again as it came: it still waits, was off for about half a second, and is live now', { waits: now?.request === b.request, ...(again ? { movedDown: again.movedDown, clickedAfter: again.at - rests[0]?.[0] } : {}), off: rests.length ? rests.at(-1)[0] - rests[0][0] : null, longer });
         await shot(`${name}-3-the-next-one`);
 
         // Answered in another window while this one still draws it, and pressed here.

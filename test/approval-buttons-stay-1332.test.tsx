@@ -55,6 +55,18 @@ describe('what became of an answer', () => {
         expect(turns?.parentElement).toBe(button('once'));
         expect(button('once').className).toContain('[&>.animate-spin]:absolute');
     });
+
+    it('and it keeps its name for a screen reader: the word is only not seen while it turns', () => {
+        // `hidden`, `aria-hidden`, `invisible` and the like would unname the button; no opacity does.
+        const unnames = new Set(['hidden', 'invisible', 'collapse']);
+        const unnamed = (): boolean => [button('once'), ...button('once').querySelectorAll('*')].filter((el) => el.textContent !== '')
+            .some((el) => el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true' || [...el.classList].some((c) => unnames.has(c)));
+        const word = () => [...button('once').querySelectorAll('span')].find((el) => el.children.length === 0 && el.textContent === 'Allow once')!;
+        show(card({ approval: four }));
+        expect([unnamed(), word().className]).toEqual([false, '']); // CONTROL
+        show(card({ approval: four, answering: 'once' }));
+        expect([unnamed(), button('once').textContent, word().className]).toEqual([false, 'Allow onceA', 'opacity-0']);
+    });
 });
 
 describe('the letters', () => {
