@@ -66,7 +66,7 @@ function machine(name: string, local: AgentRecord[] = []) {
         get: async (n: string) => { const v = held.get(n); return v === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value: v }; },
         set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; },
     };
-    const vault = tynnAgentIdentities({ file: join(dir, name, 'agents.json'), secrets, isLocalAgent: (id: string) => local.some((a) => a.id === id) } as never);
+    const vault = tynnAgentIdentities({ file: join(dir, name, 'agents.json'), secrets, whereabouts: ({ id }: { id: string }) => local.some((a) => a.id === id) } as never);
     return { vault, local };
 }
 const atlas = (over: Partial<AgentRecord> = {}): AgentRecord => ({ ...agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude', instructions: '.agents/atlas/AGENT.md' }), ...over });
@@ -123,9 +123,9 @@ describe('an agent with no Tynn binding mounts Tynn’s agent of the same name (
         const t = fakeTynn();
         const a = atlas(); const b = atlas(); const twin = atlas();
         await ensure(machine('A', [a]), a, t);
-        const onB = machine('B', [b]); // the vault knows b's binding; twin is not in the registry list given
+        const onB = machine('B', [b]); // Tynn has A's id on it: only the vault says that b, which is still here, has it
         await ensure(onB, b, t);
-        onB.local.splice(0, onB.local.length, twin);
+        onB.local.push(twin);
         expect(await ensure(onB, twin, t)).toMatchObject({ status: 'failed', code: 'conflict' });
         expect(t.state.minted).toBe(2);
     });
@@ -193,7 +193,7 @@ describe('the host applies a mounted agent’s settings and sends later changes'
             secrets: { probe: async () => ({ ok: true as const }), get: async (n: string) => { const v = held.get(n); return v === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value: v }; }, set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; } },
             tynn: () => t.tynn as never,
             workspaces: () => [{ id: 'ws', path: ws }],
-            isLocalAgent: (id: string) => id === b.id,
+            whereabouts: ({ id }: { id: string }) => id === b.id,
             onAdopted: async (agent: AgentRecord, settings: unknown) => { order.push(`adopted ${agent.id} ${JSON.stringify(settings)}`); },
         } as never);
         const servers = await prep.prepare(b, new AbortController().signal);

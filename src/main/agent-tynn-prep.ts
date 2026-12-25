@@ -2,10 +2,12 @@ import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
+import type { Doubt, LookedFor } from '../core/agent-whereabouts.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
+import type { TynnConflict } from '../core/tynn-conflict.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
 import type { AgentSecrets, TynnAgentSettings } from './tynn-agent-identities.js';
 import { tynnAgentTokens, tynnUnavailableNote, type TynnAgentToken, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
@@ -42,8 +44,11 @@ export interface AgentTynnPrepOptions {
      * socket as its start, and the host runs its calls concurrently. Waits for those writes, so an ordinary click is never refused.
      */
     readonly settled?: () => Promise<void>;
-    /** Is this id one of this machine's agents? A Tynn agent another local agent registered is never mounted by a second (Tynn #1016). */
-    readonly isLocalAgent?: (id: string) => boolean;
+    /** Is this one of this machine's agents, or why Genie cannot tell? A Tynn agent another local agent has is never mounted by a second (Tynn #1016, #1315). */
+    readonly whereabouts?: (agent: LookedFor) => boolean | Doubt;
+    /** Before that is asked at a start: the list is read again if it was not read whole, or does not have this agent. */
+    readonly readAgainFor?: (id: string) => Promise<void>;
+    readonly log?: (line: string) => void;
     /**
      * MOUNTED (Tynn #1016): the agent was bound to Tynn's shared agent of its name; these are the settings Tynn holds for it.
      * `kept`: those that would let it do more here than it may, which are not applied (Tynn #1274). Awaited BEFORE its servers are handed back, so its first session already runs under them.
@@ -69,7 +74,7 @@ const projectText = async (workspacePath: string): Promise<string | null> => {
 };
 
 export function agentTynnPrep(options: AgentTynnPrepOptions) {
-    const tokens = tynnAgentTokens({ file: options.vaultFile, secrets: options.secrets, ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}) });
+    const tokens = tynnAgentTokens({ file: options.vaultFile, secrets: options.secrets, ...(options.whereabouts ? { whereabouts: options.whereabouts } : {}), ...(options.log ? { log: options.log } : {}) });
     const withConfig = options.withConfig ?? (<T>(_path: string, run: () => Promise<T>) => run());
     const without = new Map<string, TynnFailure>();
     /** What is the matter with an agent's own key here, as Tynn last said it (Tynn #1289): for its page and its chat. */
@@ -79,7 +84,12 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         if (state) keys.set(id, state); else keys.delete(id);
         options.onKeyState?.(id);
     };
-    const heard = (id: string, result: TynnAgentToken): void => keep(id, result.status === 'failed' ? result.key ?? null : null);
+    /** Why an agent has no place in Tynn here (Tynn #1315): for its chat. */
+    const conflicts = new Map<string, TynnConflict>();
+    const heard = (id: string, result: TynnAgentToken): void => {
+        if (result.status === 'failed' && result.conflict) conflicts.set(id, result.conflict); else conflicts.delete(id);
+        keep(id, result.status === 'failed' ? result.key ?? null : null);
+    };
     /** The agents their provider's own file keeps Tynn's tools from, and what their chat says of it. */
     const heldByFile = new Map<string, string>();
     /** What each of them needs to ask again. */
@@ -91,7 +101,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         const held = heldByFile.get(agentId);
         if (held !== undefined) return held;
         const code = without.get(agentId);
-        return code ? tynnUnavailableNote(code, code === 'offline' ? options.tynn()?.unreachableThrough?.() ?? null : null, keys.get(agentId)) : null;
+        return code ? tynnUnavailableNote(code, code === 'offline' ? options.tynn()?.unreachableThrough?.() ?? null : null, keys.get(agentId), conflicts.get(agentId)) : null;
     };
 
     /** Signed out or unreachable: the failures a sign-in can cure. The rest need the person, and are not restarted in a loop. */
@@ -162,6 +172,10 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             workspacePath: here.path, agent, signal, tynn,
             fs: { read: async () => text, write: async () => { throw new Error('Private agent credentials never enter a workspace'); } },
         });
+        // Just added: the write that adds it, and the one before that took another off, are in the list before anything is read off it.
+        if (options.whereabouts?.({ id: agent.id, name: agent.name, projectId }) !== true) { await options.settled?.(); checkStop(); }
+        await options.readAgainFor?.(agent.id);
+        checkStop();
         const asked = options.tynn() ?? null;
         const signedInThen = asked?.status().signedIn === true;
         let result = await ensure(asked);

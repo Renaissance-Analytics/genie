@@ -29,14 +29,14 @@ function tynnStandIn() {
     const agents: Remote[] = [];
     let minted = 0;
     let made = 0;
-    const line = { offline: false };
+    const line = { offline: false, project: PROJECT };
     const base = `/api/v1/projects/${PROJECT}/agents`;
     const answer = (status: number, body: unknown) => { const text = JSON.stringify(body); return { ok: status < 300, status, json: async () => JSON.parse(text) as unknown }; };
     const tynn = {
         status: () => ({ signedIn: true }), userId: () => 'user-7', savedUserId: () => 'user-7',
         request: async (path: string, init: { method: string; body?: any }) => {
             if (line.offline) throw new Error('no answer');
-            if (path === base && init.method === 'GET') return answer(200, { project_id: PROJECT, agents });
+            if (path === base && init.method === 'GET') return answer(200, { project_id: line.project, agents });
             if (path === `/api/v1/projects/${PROJECT}/home?section=details`) return answer(200, { project_id: PROJECT, details: { identity: { owner_type: 'User' }, members: [{ id: 'user-7', role: 'owner' }] } });
             if (path === base && init.method === 'POST') {
                 const row: Remote = { id: `remote-${++made}`, name: init.body.name, external_id: init.body.external_id, status: 'active', config: init.body.config, tokens: [] };
@@ -73,6 +73,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
     await host.refresh();
     const vaultFile = join(dir, name, 'agent-credentials', 'agents.json');
     const held = new Map<string, string>();
+    const logged: string[] = [];
     const prep = agentTynnPrep({
         vaultFile,
         secrets: {
@@ -82,8 +83,8 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         tynn: () => t.tynn as never,
         // Its folder may be away: the workspace is still open here.
         workspaces: () => registry.listWorkspaces(),
-        // As genie-host.ts wires it.
-        isLocalAgent: ((id: string) => host.registered(id)) as never,
+        // As genie-host.ts wires them.
+        whereabouts: (agent) => host.whereabouts(agent), readAgainFor: (id) => host.readAgainFor(id), log: (line) => { logged.push(line); },
     });
     const both = {
         workspace: (id: string) => registry.workspace(id), agentsOf: (id: string) => registry.agentsOf(id), ...nodeAgentConfigFs(), listDirs: async () => ['atlas'],
@@ -98,7 +99,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
     /** genie-host's view follows each write of the registry (agent-stores-host.ts). */
     const then = async <T>(work: Promise<T>): Promise<T> => { const result = await work; await host.refresh(); return result; };
     return {
-        registry, host, agent, held, vaultFile, agentsFile: store.agentsFile,
+        registry, host, agent, held, logged, vaultFile, agentsFile: store.agentsFile,
         vault: async () => Object.values((JSON.parse(await readFile(vaultFile, 'utf8')) as { records: Record<string, Record<string, unknown>> }).records),
         addWorkspace: async (id: string, path: string) => { await folder(path); await then(registry.addWorkspace({ id, path })); },
         removeWorkspace: () => then(registry.forgetWorkspace('ws')),
@@ -112,7 +113,8 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
 const TOOLS = { servers: ['tynn'], said: null };
 const none = (said: RegExp) => ({ servers: [], said: expect.stringMatching(said) as unknown });
 const TWIN = /Another agent on this computer already uses this agent’s place in Tynn.*Unmount the one you do not need/;
-const UNSURE = /Genie could not read all of its own list of agents.*Restart Genie/;
+const LIST = /Genie could not read its list of agents.*The list is read again each time this agent starts/;
+const ENTRY = /Genie cannot read one entry in its list of agents.*it may be the agent that has this one’s place in Tynn.*Genie’s log, genie-host[.]log/;
 
 const begin = async () => {
     const t = tynnStandIn(), here = await computer(t);
@@ -161,7 +163,7 @@ describe('an agent put back on this computer has its Tynn tools (Tynn #1315)', (
         const { here, first } = await begin();
         const before = (await here.vault())[0]!;
         await here.off('unmount'); await here.mount(); await here.start();
-        expect(before).toEqual({ userId: 'user-7', projectId: PROJECT, genieId: first.id, remoteAgentId: 'remote-1', state: 'ready', publicId: '1'.padStart(26, '0') });
+        expect(before).toEqual({ userId: 'user-7', projectId: PROJECT, genieId: first.id, remoteAgentId: 'remote-1', name: 'atlas', state: 'ready', publicId: '1'.padStart(26, '0') });
         expect((await here.vault()).find((r) => r.genieId === first.id)).toEqual({ ...before, state: 'owed' });
         expect(await readFile(here.vaultFile, 'utf8')).not.toMatch(/rpk_/);
         expect([...here.held.keys()], 'its keychain entry is left for what revokes it').toHaveLength(2);
@@ -225,35 +227,92 @@ describe('one Tynn agent is never handed to two agents of this computer', () => 
         expect(await here.start('ws2')).toEqual(none(TWIN));
     });
 
-    /** Put back, but genie-host cannot read its list as it is now. */
-    const unread = async (spoil: (rows: unknown[], first: AgentRecord) => string | null) => {
+    /** Put back, with the list on disk as `spoil` leaves it. */
+    type Spoil = (rows: unknown[], first: AgentRecord) => string | null;
+    const spoiled = async (spoil: Spoil, older: boolean) => {
         const world = await begin();
-        await world.here.off('unmount'); await world.here.mount();
-        const good = await readFile(world.here.agentsFile, 'utf8');
+        const { here } = world;
+        // A record from before Tynn #1315 has no name of its own.
+        if (older) await writeFile(here.vaultFile, (await readFile(here.vaultFile, 'utf8')).replace('"name":"atlas",', ''));
+        await here.off('unmount'); await here.mount();
+        const good = await readFile(here.agentsFile, 'utf8');
         const bad = spoil(JSON.parse(good) as unknown[], world.first);
-        if (bad === null) await rm(world.here.agentsFile); else await writeFile(world.here.agentsFile, bad);
-        await world.here.host.refresh().catch(() => {});
-        return { ...world, mend: async () => { await writeFile(world.here.agentsFile, good); await world.here.host.refresh(); } };
+        if (bad === null) await rm(here.agentsFile); else await writeFile(here.agentsFile, bad);
+        await here.host.refresh().catch(() => {});
+        return { ...world, mend: () => writeFile(here.agentsFile, good) };
     };
-    const cases: ReadonlyArray<readonly [string, (rows: unknown[], first: AgentRecord) => string | null]> = [
-        ['the list is no JSON', () => '[{"id":'],
-        ['the list is no list', () => '{}'],
-        ['the list is gone', () => null],
-        ['it has a row that names no agent', (rows) => JSON.stringify([...rows, { name: 'atlas' }])],
-        ['its row for the first cannot be read', (rows, first) => JSON.stringify([...rows, { id: first.id }])],
+    const plus = (row: (first: AgentRecord) => unknown): Spoil => (rows, first) => JSON.stringify([...rows, row(first)]);
+    const doubts: ReadonlyArray<readonly [string, Spoil, RegExp, RegExp]> = [
+        ['the list is no JSON', () => '[{"id":', LIST, /not valid JSON/],
+        ['the list is no list', () => '{}', LIST, /flatMap/],
+        ['the list is gone', () => null, LIST, /does not have agent_/],
+        ['a row that says nothing', plus(() => 7), ENTRY, /agents[.]json[[]2[]]: not an object/],
+        ['a row with its id', plus((first) => ({ id: first.id, name: 'other' })), ENTRY, /missing/],
+        ['a row with its name and no id', plus(() => ({ name: 'Atlas' })), ENTRY, /missing/],
+        ['a row with its folder and a damaged id', plus(() => ({ id: 'agent_12', instructions: '.agents/atlas/AGENT.md' })), ENTRY, /missing/],
+        ['a row with its name, in this workspace', plus(() => ({ name: 'atlas', workspaceId: 'ws' })), /list of agents [(]in the workspace ws[)], and it may be/, /missing/],
+        ['a row with its name, in a workspace Genie does not know', plus(() => ({ name: 'atlas', workspaceId: 'nowhere' })), ENTRY, /missing/],
     ];
-    for (const [what, spoil] of cases) {
-        it(`${what}: the first counts as still here, until the list is read well again`, async () => {
-            const { t, here, mend } = await unread(spoil);
-            expect(await here.start()).toEqual(none(UNSURE));
+    for (const [what, spoil, says, log] of doubts) for (const older of [false, true]) {
+        it(`${what}${older ? ' (an older record)' : ''}: the first may still be here, until a start finds the list mended`, async () => {
+            const { t, here, mend } = await spoiled(spoil, older);
+            const start = await here.start();
+            expect(start).toEqual(none(says));
+            expect(start.said, 'no advice that does not help').not.toMatch(/[Rr]estart Genie|Unmount/);
+            expect(here.logged.join(' ')).toMatch(log);
             expect(t.agents[0]!.tokens, 'no key asked for').toHaveLength(1);
             expect((await here.vault()).map((r) => r.state), 'and the record is as it was').toEqual(['ready']);
             await mend();
             expect(await here.start()).toEqual(TOOLS);
         });
     }
+    const others: ReadonlyArray<readonly [string, unknown]> = [
+        ['another agent’s id', { id: `agent_${'a'.repeat(32)}`, name: 'atlas' }],
+        ['another name', { name: 'bolt', workspaceId: 'ws' }],
+        ['another folder', { instructions: '.agents/bolt/AGENT.md' }],
+        ['a workspace of another project', { name: 'atlas', workspaceId: 'ws3' }],
+    ];
+    /** One more row on disk, as genie-host then reads it. */
+    const addRows = async (here: Awaited<ReturnType<typeof computer>>, ...more: unknown[]) => {
+        await writeFile(here.agentsFile, JSON.stringify([...JSON.parse(await readFile(here.agentsFile, 'utf8')) as unknown[], ...more]));
+        await here.host.refresh();
+    };
+    for (const [what, row] of others) {
+        it(`a damaged row with ${what} is not the first: nothing stands in the way`, async () => {
+            const { here } = await begin();
+            await mkdir(join(dir, 'ws3'), { recursive: true });
+            await writeFile(join(dir, 'ws3', 'project.json'), JSON.stringify({ name: 'ws3', tynn: { projectId: 'project-9' } }));
+            await here.addWorkspace('ws3', join(dir, 'ws3'));
+            await here.off('unmount'); await here.mount();
+            await addRows(here, row);
+            expect(await here.start()).toEqual(TOOLS);
+            expect(here.logged).toEqual([]);
+        });
+    }
+    it('control: no record here holds it, so a damaged row says nothing about an agent shared from another computer', async () => {
+        const { t } = await begin();
+        const there = await computer(t, 'other');
+        await there.mount();
+        await addRows(there, 7, { name: 'atlas' });
+        expect(await there.start()).toEqual(TOOLS);
+        expect(there.logged).toEqual([]);
+    });
+    it('control: nor about a new agent', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        await here.mount();
+        await addRows(here, 7, { name: 'atlas' });
+        expect(await here.start()).toEqual(TOOLS);
+    });
+    it('no record here, but the damaged row has the id of the agent that registered it: refused', async () => {
+        const { t, here } = await twin();
+        const rows = JSON.parse(await readFile(here.agentsFile, 'utf8')) as Array<{ workspaceId: string; id: string }>;
+        await writeFile(here.agentsFile, JSON.stringify(rows.map((r) => (r.workspaceId === 'ws' ? { id: r.id } : r)))); await here.host.refresh();
+        await writeFile(here.vaultFile, JSON.stringify({ version: 1, records: {} }));
+        expect(await here.start('ws2')).toEqual(none(ENTRY));
+        expect(t.agents[0]!.tokens).toHaveLength(1);
+    });
     it('a list never read says nothing of anybody', () => {
-        expect(new HostRegistry(new Store(join(dir, 'never'))).registered('agent_x')).toBeNull();
+        expect(new HostRegistry(new Store(join(dir, 'never'))).whereabouts({ id: 'agent_x', name: 'x', projectId: PROJECT })).toMatchObject({ why: 'list' });
     });
 
     it('the first comes back with its old id (a restored list) while the second has its place: refused, off grid too', async () => {
@@ -282,6 +341,8 @@ describe('what the chat says when the two are not both here', () => {
         t.agents.push({ id: 'remote-9', name: 'Atlas', external_id: null, status: 'active', config: null, tokens: [] });
         await here.mount();
         expect(await here.start()).toEqual(none(/Tynn has a different agent with this name.*Rename that one in Tynn/));
+        t.agents[0]!.name = 'Older atlas';
+        expect(await here.start(), 'done as it says').toEqual(TOOLS);
     });
     it('Tynn no longer has this agent: put back here, it is made there again', async () => {
         const { t, here } = await begin();
@@ -290,5 +351,19 @@ describe('what the chat says when the two are not both here', () => {
         await here.off('unmount'); await here.mount();
         expect(await here.start()).toEqual(TOOLS);
         expect(t.agents).toHaveLength(1);
+    });
+    it('two agents in Tynn for this one: remove one there', async () => {
+        const { t, here } = await begin();
+        t.agents.push({ ...t.agents[0]!, id: 'remote-2', name: 'atlas-2', tokens: [] });
+        expect(await here.start()).toEqual(none(/Tynn has two agents that both stand for this one.*Remove the one you do not need in Tynn/));
+        t.agents.pop();
+        expect(await here.start(), 'done as it says').toEqual(TOOLS);
+    });
+    it('Tynn answers for another project: asked again at the next start', async () => {
+        const { t, here } = await begin();
+        t.project = 'project-9';
+        expect(await here.start()).toEqual(none(/Tynn did not confirm this agent.*Restart this agent to ask again/));
+        t.project = PROJECT;
+        expect(await here.start(), 'done as it says').toEqual(TOOLS);
     });
 });

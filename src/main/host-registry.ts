@@ -1,11 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { slugsFor } from '../core/address.js';
+import { couldBe, type DamagedRow, type Doubt, type LookedFor } from '../core/agent-whereabouts.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
+import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { workspaceNameFor } from './workspace-names.js';
 import { folderName } from '../core/workspace-name.js';
 import { WorkspaceMailVisibility, hibernatedRecipientRefusal, resolveAddress as resolveMailAddress } from '../core/inbox.js';
 import type { Store, WorkspaceRecord } from './store.js';
 
-type RegistryFiles = Pick<Store, 'readWorkspaces' | 'readAgents'> & Partial<Pick<Store, 'unreadAgents'>>;
+type RegistryFiles = Pick<Store, 'readWorkspaces' | 'readAgents'> & Partial<Pick<Store, 'unreadAgents' | 'damagedAgents'>>;
 
 /**
  * GENIE-HOST'S OWN VIEW OF THE REGISTRY (the host split, P3.2). The host is the one writer of workspaces.json and
@@ -20,6 +24,11 @@ export class HostRegistry {
     #workspaces: readonly WorkspaceRecord[] = [];
     #agents: readonly AgentRecord[] = [];
     #unread: ReadonlySet<string> = new Set();
+    #damaged: readonly DamagedRow[] = [];
+    /** Why the list as it is now was not read, or null: only a list that was read says that an agent is not here. */
+    #unreadList: string | null = 'agents.json was not read yet';
+    #reads = 0;
+    #shown = 0;
     readonly #mailVisibility = new WorkspaceMailVisibility();
     #names: ReadonlyMap<string, string> = new Map();
 
@@ -28,9 +37,47 @@ export class HostRegistry {
     }
 
     async refresh(): Promise<void> {
-        this.#workspaces = await this.#store.readWorkspaces();
-        this.#agents = await this.#store.readAgents();
-        this.#unread = new Set(this.#store.unreadAgents ?? []);
+        const read = ++this.#reads;
+        try {
+            const workspaces = await this.#store.readWorkspaces();
+            const agents = await this.#store.readAgents();
+            // One that began later is already shown, and has the newer list.
+            if (read < this.#shown) return;
+            this.#shown = read;
+            this.#workspaces = workspaces;
+            this.#agents = agents;
+            this.#unread = new Set(this.#store.unreadAgents ?? []);
+            this.#damaged = this.#store.damagedAgents ?? [];
+            this.#unreadList = null;
+        } catch (error) {
+            if (read > this.#shown) this.#unreadList = error instanceof Error ? error.message : String(error);
+            throw error;
+        }
+    }
+
+    /** The list is read again when it could not be read whole, or does not have this agent (Tynn #1315): what was wrong may be mended. */
+    async readAgainFor(id: string): Promise<void> {
+        if (this.#unreadList === null && this.#damaged.length === 0 && this.#agents.some((a) => a.id === id)) return;
+        await this.refresh().catch(() => {});
+    }
+
+    /**
+     * IS THIS AGENT STILL HERE (Tynn #1315)? One in a hibernated workspace is, and so is one whose folder is away: it is this
+     * list that says so, never the disk. `false` is said only of a list that was read, in which no damaged row could be it.
+     */
+    whereabouts(agent: LookedFor): boolean | Doubt {
+        if (this.#agents.some((a) => a.id === agent.id)) return true;
+        if (this.#unreadList !== null) return { why: 'list', fault: this.#unreadList };
+        const row = this.#damaged.find((r) => couldBe(r, agent, (id) => this.#tynnProjectOf(id)));
+        if (!row) return false;
+        const workspace = row.workspaceId === undefined ? null : this.workspace(row.workspaceId);
+        return { why: 'entry', sure: row.id === agent.id, workspace: workspace ? this.#names.get(workspace.id) ?? workspaceNameFor(workspace.path) : null, fault: row.fault };
+    }
+
+    #tynnProjectOf(workspaceId: string): string | undefined {
+        const path = this.workspace(workspaceId)?.path;
+        if (path === undefined) return undefined;
+        try { return tynnProjectIdOf(readFileSync(join(path, 'project.json'), 'utf8')) ?? undefined; } catch { return undefined; }
     }
 
     /** The workspaces' names as the window read them (project.json), for their address slugs. */

@@ -21,7 +21,9 @@ export interface HostAgentKeysOptions {
     /** An agent was prepared: whoever keeps asking for Tynn looks again. */
     readonly onPrepared?: () => void;
     /** This machine's agents, by id: a Tynn agent one of them registered is never mounted by another (Tynn #1016). */
-    readonly isLocalAgent?: AgentTynnPrepOptions['isLocalAgent'];
+    readonly whereabouts?: AgentTynnPrepOptions['whereabouts'];
+    readonly readAgainFor?: AgentTynnPrepOptions['readAgainFor'];
+    readonly log?: AgentTynnPrepOptions['log'];
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
     /** What is the matter with an agent's key here changed (Tynn #1289). */
@@ -53,7 +55,9 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.withConfig ? { withConfig: options.withConfig } : {}),
         ...(options.ready ? { ready: options.ready } : {}),
         ...(options.settled ? { settled: options.settled } : {}),
-        ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}),
+        ...(options.whereabouts ? { whereabouts: options.whereabouts } : {}),
+        ...(options.readAgainFor ? { readAgainFor: options.readAgainFor } : {}),
+        ...(options.log ? { log: options.log } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
         ...(options.onKeyState ? { onKeyState: options.onKeyState } : {}),
     });

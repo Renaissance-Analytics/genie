@@ -1146,7 +1146,9 @@ async function main(): Promise<void> {
         onPrepared: () => tynnRecovery?.kick(),
         onKeyState: (id) => phoneRegistryNow?.touchAgent(id as AgentId),
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
-        isLocalAgent: (id) => hostRegistry.listAgents().some((a) => a.id === id),
+        whereabouts: (agent) => hostRegistry.whereabouts(agent),
+        readAgainFor: (id) => hostRegistry.readAgainFor(id),
+        log: (line) => { say(line); },
         // ...and a mounted one takes the settings Tynn holds for it, written before its first session gets its servers.
         onAdopted: async (agent, settings, kept) => {
             const registry = phoneRegistryNow;

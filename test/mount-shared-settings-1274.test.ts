@@ -51,7 +51,7 @@ function keychain() {
         set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; },
     };
 }
-const vault = () => tynnAgentIdentities({ file: join(dir, 'vault', 'agents.json'), secrets: keychain() as never, isLocalAgent: () => false });
+const vault = () => tynnAgentIdentities({ file: join(dir, 'vault', 'agents.json'), secrets: keychain() as never, whereabouts: () => false });
 
 describe('at its first start a mounted agent takes what applies by itself', () => {
     it('what would let it do more here is kept aside, not applied', async () => {
