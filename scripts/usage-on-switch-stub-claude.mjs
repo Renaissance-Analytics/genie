@@ -5,6 +5,8 @@
  *
  * It answers what Genie asks of Claude Code, per CLAUDE_CONFIG_DIR, as the real CLI does:
  *  - `auth status --json`: who is signed in where, from `status.json` beside this file (the default home: no variable);
+ *  - `auth login`: it names a page, asks for the code and, once one came, is signed in as `login.json` beside this file says for
+ *    that folder (Tynn #1325);
  *  - `--print --input-format stream-json` with `--no-session-persistence`: Genie's usage probe. It waits PROBE_DELAY_MS (so the
  *    window's "Reading usage…" can be seen), reports that folder's limits as a `rate_limit_event`, and ends the turn;
  *    A folder whose entry names `fail` (a Claude Code assistant `error`, e.g. "oauth_org_not_allowed", Tynn #789) reports no
@@ -17,7 +19,7 @@
  * ran in the right folder with the right flags. prism-acp hands the child a filtered environment, so the place is beside the
  * file, never a variable.
  */
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +35,17 @@ if (args[0] === 'auth' && args[1] === 'status') {
     const s = status()[dir ?? ''];
     if (!s) { console.log(JSON.stringify({ loggedIn: false, authMethod: 'none', ...(dir ? { configDirectory: dir } : {}) })); process.exit(1); }
     console.log(JSON.stringify(s)); process.exit(0);
+}
+
+if (args[0] === 'auth' && args[1] === 'login') {
+    console.log("If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&client_id=stand-in&state=proof");
+    process.stdout.write('Paste code here if prompted > ');
+    let got = '';
+    for await (const chunk of process.stdin.setEncoding('utf8')) { got += chunk; if (got.includes('\n')) break; }
+    if (!got.includes('\n')) process.exit(1);
+    writeFileSync(join(HERE, 'status.json'), JSON.stringify({ ...status(), [dir ?? '']: JSON.parse(readFileSync(join(HERE, 'login.json'), 'utf8'))[dir ?? ''] }));
+    console.log('Login successful.');
+    process.exit(0);
 }
 
 const PROBE_DELAY_MS = 4_000;
