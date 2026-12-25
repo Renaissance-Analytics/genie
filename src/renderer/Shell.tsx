@@ -995,7 +995,7 @@ function ShellBody({
                 </div>
             ) : null}
 
-            {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onDismiss={onDismissTakeOver} />)}
+            {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onClose={onDismissTakeOver} />)}
 
             {/* SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726): on the machine being reached, never on a window driving another. */}
             {remote ? null : <ConnectedHereBanner remote={features.remote} onAction={onFeature} onNavigate={onNavigate} />}

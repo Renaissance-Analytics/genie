@@ -87,8 +87,11 @@ export function useShared<T>(value: T): T {
     return shared;
 }
 
-/** `true` for a function that may answer with something drawn: a React element fits what it returns. */
-type Draws<F> = F extends (...args: never[]) => infer Out ? ([ReactElement] extends [Out] ? true : never) : never;
+/**
+ * `true` for a function that may answer with something drawn: a React element fits what it returns. One that answers `unknown` is a
+ * handler whose answer is handed on (a HostButton's `run`): React's types do not let what it returns be drawn. `any` they do.
+ */
+type Draws<F> = F extends (...args: never[]) => infer Out ? (unknown extends Out ? (0 extends 1 & Out ? true : never) : [ReactElement] extends [Out] ? true : never) : never;
 /** The members of an object prop that draw; a function, a list and an element handed over as it is have none. */
 type DrawingMembers<V> = V extends ((...args: never[]) => unknown) | readonly unknown[] | ReactElement ? never
     : V extends object ? { [M in keyof V]-?: [Draws<NonNullable<V[M]>>] extends [never] ? never : M }[keyof V] : never;

@@ -18,6 +18,8 @@ export interface HostAction {
 const answer: HostAction = { shows: 'answer', again: false };
 const check: HostAction = { shows: 'answer', again: true };
 const progress: HostAction = { shows: 'progress', again: false };
+/** The window that opens is brought up when it is open already. */
+const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
     'agent.start': answer,
@@ -25,7 +27,7 @@ export const HOST_ACTIONS = {
     'agent.stop-turn': progress,
     'agent.resume-limit': answer,
     'agent.account-retry': answer,
-    'agent.take-over': progress,
+    'agent.take-over': opening,
     'accounts.dismiss-offer': answer,
     'flow.open': check,
     'flow.stop': answer,

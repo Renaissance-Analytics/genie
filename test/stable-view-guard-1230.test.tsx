@@ -21,6 +21,11 @@ describe('a prop that draws is named by the typecheck', () => {
         expectTypeOf<DrawnByAFunction<{ onOpen: (id: string) => void; now: () => number; ask: () => Promise<unknown>; label?: () => string; head: ReactElement; rows: readonly string[]; ops: { onStop: () => void; count: number } }>>().toEqualTypeOf<never>();
     });
 
+    it('a handler whose answer is handed on is none; one that may answer with anything at all is', () => {
+        expectTypeOf<DrawnByAFunction<{ onStop: (id: string) => unknown; ops: { onRetry?: () => unknown } }>>().toEqualTypeOf<never>();
+        expectTypeOf<DrawnByAFunction<{ bar: () => ReturnType<typeof JSON.parse> }>>().toEqualTypeOf<'bar'>();
+    });
+
     it('the views that are wrapped have none', () => {
         expectTypeOf<DrawnByAFunction<AgentViewProps>>().toEqualTypeOf<never>();
         expectTypeOf<DrawnByAFunction<ChatFlyoutProps>>().toEqualTypeOf<never>();

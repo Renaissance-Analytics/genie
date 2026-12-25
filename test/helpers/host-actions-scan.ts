@@ -99,7 +99,7 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
                 if (n.type === 'LogicalExpression') return carried(n.left) ?? carried(n.right);
                 if (n.type === 'Identifier' || n.type === 'MemberExpression') return askedBy(n);
                 if (n.type === 'ObjectExpression') { for (const q of n.properties as N[]) { const r = carried(q.type === 'Property' ? q.value : q.argument); if (r) return r; } return null; }
-                if (n.type === 'CallExpression') { for (const a of n.arguments as N[]) if (isFn(a) || a.type === 'ObjectExpression') { const r = carried(a); if (r) return r; } return null; }
+                if (n.type === 'CallExpression') { for (const a of n.arguments as N[]) if (a.type === 'ObjectExpression' || isFn(a)) { const r = carried(a); if (r) return r; } return null; }
                 if (isFn(n)) {
                     let hit: string | null = null;
                     some(n.body as N, (x) => { if (hit === null && x.type === 'CallExpression') hit = askedBy(x.callee as N); return hit !== null; });
