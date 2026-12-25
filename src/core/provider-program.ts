@@ -25,6 +25,8 @@ export interface ProviderProgramPorts {
     readonly realpath?: (path: string) => string;
     /** What a link names, there or not; `null` when it is no link (provider-copies.ts `occupiedPlace`). */
     readonly linkTarget?: (path: string) => string | null;
+    /** Why a path `isFile` says no to could not be looked at, when its folder does name it; `null` when it is just not there. */
+    readonly barred?: (path: string) => string | null;
 }
 
 export type ProviderProgram =
@@ -59,6 +61,21 @@ const copyPorts = (ports: ProviderProgramPorts): CopyPorts => ({
     platform: ports.platform, isFile: ports.isFile, readText: ports.readText, realpath: ports.realpath, linkTarget: ports.linkTarget,
     variable: (name) => (ports.platform === 'win32' ? variable(ports.env, name) : ports.env[name]),
 });
+
+/**
+ * THERE, AND NOT TO BE OPENED (Tynn #1259): `look` found no program. The first place it asked about whose folder names one that this
+ * computer would not let Genie look at, with why. `null`: there really is none.
+ */
+export function barredProgram(look: (ports: ProviderProgramPorts) => unknown, ports: ProviderProgramPorts): { readonly path: string; readonly why: string } | null {
+    if (!ports.barred) return null;
+    const not = new Set<string>();
+    look({ ...ports, isFile: (path) => { const yes = ports.isFile(path); if (!yes) not.add(path); return yes; } });
+    for (const path of not) {
+        const why = DESKTOP_APP.test(path) ? null : ports.barred(path);
+        if (why !== null) return { path, why };
+    }
+    return null;
+}
 
 /** What the driver would find for this name in each PATH folder, as it searches: absolute entries only, by PATHEXT on Windows. */
 function* everyOnPath(provider: string, ports: ProviderProgramPorts): Generator<string> {

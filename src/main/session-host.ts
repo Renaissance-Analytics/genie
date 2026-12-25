@@ -20,7 +20,8 @@ import type { StartRefused } from '../core/start-refused.js';
 import type { Comms } from '../core/comms.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { opensDesktopApp, providerOnPath, providerProgramProblem, resolveProviderProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import { barredProgram, opensDesktopApp, providerOnPath, providerProgramProblem, resolveProviderProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import { barredFile } from './barred-file.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
@@ -326,13 +327,18 @@ export function realProgramPorts(env: Record<string, string | undefined>): Provi
         readText: (path) => { try { return statSync(path).size <= 65_536 ? readFileSync(path, 'utf8') : ''; } catch { return ''; } },
         chosen: (provider) => readProviderChoice(providerChoiceFile(), provider),
         realpath: (path) => { try { return realpathSync(path); } catch { return path; } },
+        barred: barredFile,
     };
 }
 
-/** The provider's CLI when no start would find one: not chosen, not Genie's, not on PATH, not in its vendor's place. `null` when there is one. */
+/**
+ * The provider's CLI when no start would find one: not chosen, not Genie's, not on PATH, not in its vendor's place. `null` when there
+ * is one, or when one is there that Genie cannot open (Tynn #1259): the driver's own words stay, and no install is offered for it.
+ */
 export function missingCli(provider: string, env: Record<string, string | undefined> = process.env, ports: ProviderProgramPorts = realProgramPorts(env)): InstallableCli | null {
     if (provider !== 'claude' && provider !== 'codex') return null;
     if (env[`GENIE2_${provider.toUpperCase()}_BINARY`]?.trim() || resolveProviderProgram(provider, ports).kind !== 'default' || providerOnPath(provider, ports) !== null) return null;
+    if (barredProgram((seen) => { resolveProviderProgram(provider, seen); }, ports) !== null) return null;
     return provider === 'claude' ? 'claude-code' : 'codex';
 }
 

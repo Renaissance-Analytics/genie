@@ -32,6 +32,7 @@ export const HOST_ACTIONS = {
     'github.refresh': check,
     'mcp.retry': progress,
     'repo.locate': check,
+    'toolchain.check': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,

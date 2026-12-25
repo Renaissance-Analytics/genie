@@ -146,6 +146,8 @@ export interface ToolProbe {
      * another line (core/toolchain-update.ts updateChoices). Absent for every other tool.
      */
     readonly choices?: { readonly patch: string | null; readonly upgrade: string | null };
+    /** It was asked and ran out of time: why, in words. It is not known to be missing (Tynn #1259). */
+    readonly silent?: string;
     /**
      * What `latest` is compared with, when its source says what is installed itself (a package manager's own row), and the product
      * it counts when that is not the tool's own number: Docker Desktop 4.x, whose engine answers 29.x (Tynn #1241).
@@ -178,8 +180,13 @@ export interface ToolStatus {
     readonly product?: { readonly name: string; readonly installed: string };
     /** `broken` only (Tynn #698): what the health check found, in words. */
     readonly problem?: string;
-    /** An agent CLI that is there and did not answer in time (Tynn #1229): no version is known, and Check again is offered. */
+    /** It was asked and did not answer in time (Tynn #1229): no version is known, and Check again is offered. */
     readonly unanswered?: true;
+    /**
+     * An agent CLI that Genie could not check (Tynn #1259): nothing is known of it, least of all that it is not there. `problem` has
+     * why. Sent beside `unanswered`, so that a window of an older Genie offers Check again and never an install.
+     */
+    readonly unchecked?: true;
     /** `broken` only: the health check found no such program. Absent = it is there and does not run. The one source for which of the two is said. */
     readonly missing?: true;
     /** `missing` only: the apps here that keep a copy of their own (Tynn #1229). */
@@ -200,6 +207,9 @@ export interface ToolStatus {
 /** Whether the tool is on this machine, its version known or not: an agent CLI can be there and not run, or not answer (Tynn #1229). */
 export const isHere = (t: Pick<ToolStatus, 'installed' | 'tone' | 'missing' | 'unanswered'>): boolean => t.installed !== null || t.unanswered === true || (t.tone === 'broken' && t.missing !== true);
 
+/** The fault of a check that did not come to an answer (provider-health.ts `couldNotCheck`). */
+export const NOT_CHECKED = 'not-checked';
+
 /** The Toolchain row each agent provider's CLI is. */
 const PROVIDER_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code', codex: 'codex' };
 
@@ -213,8 +223,12 @@ export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[],
         const found = health.find((h) => h !== null && PROVIDER_TOOL[h.provider] === plain.tool) ?? null;
         if (found === null) return plain;
         const { copy } = found;
-        const status: T = copy && copy.others.length > 0 ? { ...plain, copies: { using: copy.using, path: copy.path, others: copy.others } } : plain;
+        // The health check's answer is the one that counts: that the plain call ran out of time says nothing beside it.
+        const { unanswered: _silent, problem: _why, ...told } = plain;
+        const own = (plain.unanswered && (found.version || !found.installed) ? { ...told, tone: 'unknown' } : plain) as T;
+        const status: T = copy && copy.others.length > 0 ? { ...own, copies: { using: copy.using, path: copy.path, others: copy.others } } : own;
         const problem = found.words ? { problem: found.words } : {};
+        if (found.fault === NOT_CHECKED) return { ...plain, tone: 'unknown', unanswered: true, unchecked: true, ...problem };
         if (found.fault === 'no-answer') return { ...status, installed: null, tone: 'unknown', unanswered: true, ...problem };
         if (found.installed) {
             // The version of the program the AGENTS run (Tynn #734), not of whichever `claude` cmd.exe found first: with two copies
@@ -258,6 +272,7 @@ export function toolStatus(p: ToolProbe): ToolStatus {
     else if (p.choices?.patch) tone = 'update-available';
     else if (latest === null) tone = 'unknown';
     else tone = compareVersions(latest, measured?.installed ?? p.installed) > 0 ? 'update-available' : 'up-to-date';
+    if (p.installed === null && p.silent !== undefined) return { tool: p.tool, installed: null, latest, tone: 'unknown', source, unanswered: true, problem: p.silent };
     return { tool: p.tool, installed: p.installed, latest, tone, source, ...choices };
 }
 
