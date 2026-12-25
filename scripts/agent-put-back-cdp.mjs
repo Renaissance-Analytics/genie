@@ -439,7 +439,7 @@ async function againstRealTynn(open) {
 
     await open('third', REAL.member);
     check(await mount(), 'R18-a-member-who-may-not-change-agents-mounts-it');
-    const said = await waitFor('why it has no key', async () => { const s = await rowSays(); return /may not change this project’s agents/.test(s ?? '') ? s : null; }, 20_000);
+    const said = await waitFor('why it has no key', async () => { const s = await rowSays(); return /no such project for your account, or your account may not change its agents/.test(s ?? '') ? s : null; }, 20_000);
     check(Boolean(said) && (await keysInTynn()).length === 3, 'R19-its-row-says-why-and-no-key-was-made', said ?? await rowSays());
     await shot('r2-may-not', ROW);
 }
@@ -553,14 +553,14 @@ try {
     check(await unmountInList(SECOND) && Boolean(await waitFor('no key alive', async () => liveKeys().length === 0, 30_000)), 'G1-unmounted');
     tynn.may = false;
     check(await mount(SECOND), 'G2-mounted-all-the-same');
-    const why = await waitFor('its row to say why', async () => { const s = await rowSays(); return /may not change this project’s agents/.test(s ?? '') ? s : null; });
+    const why = await waitFor('its row to say why', async () => { const s = await rowSays(); return /no such project for your account, or your account may not change its agents/.test(s ?? '') ? s : null; });
     check(Boolean(why), 'G3-its-row-says-why', why ?? await rowSays());
     await shot('09-may-not', ROW);
     await agentPage(SECOND);
     check(Boolean(await waitFor('its page to say why', () => ev(() => document.querySelector('[data-tynn-key="not-allowed"]')?.innerText ?? null))), 'G4-its-page-says-why');
     await shot('10-may-not-on-its-page');
     const without = await start(SECOND);
-    check(without.given === 'none' && /may not change this project’s agents/.test(without.said ?? ''), 'G5-it-runs-without-its-tools-and-says-so', without);
+    check(without.given === 'none' && /no such project for your account, or your account may not change its agents/.test(without.said ?? ''), 'G5-it-runs-without-its-tools-and-says-so', without);
 
     // H. WHAT IS LEFT
     check(atlasInTynn().length === 1 && atlasInTynn()[0].tokens.length === 6 && liveKeys().length === 0, 'H1-one-agent-in-tynn-and-no-key-alive-that-nobody-holds', { agents: atlasInTynn().length, keys: atlasInTynn()[0]?.tokens.length, live: liveKeys() });

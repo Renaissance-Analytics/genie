@@ -336,10 +336,10 @@ describe('mounting', () => {
     it('a person who may not change the project’s agents: it is here and runs, and its page says why', async () => {
         const t = tynnStandIn(), here = await computer(t);
         t.maintainer = false;
-        expect(await here.mount()).toMatchObject({ ok: true, note: expect.stringMatching(/may not change this project’s agents/) });
+        expect(await here.mount()).toMatchObject({ ok: true, note: expect.stringMatching(/no such project for your account, or your account may not change its agents/) });
         const started = await here.start();
         expect(started.servers).toEqual([]);
-        expect(started.said).toMatch(/may not change this project’s agents/);
+        expect(started.said).toMatch(/no such project for your account, or your account may not change its agents/);
         expect(here.keyState()).toBe('not-allowed');
     });
     it('...and gets its key by itself once a person who may is signed in, with nothing started and no polling', async () => {
@@ -358,7 +358,7 @@ describe('mounting', () => {
         const before = when !== 'the first refusal';
         if (before) {
             t.maintainer = false;
-            expect(await here.mount('bolt'), 'control: this one is true').toMatchObject({ note: expect.stringMatching(/may not change this project’s agents/) });
+            expect(await here.mount('bolt'), 'control: this one is true').toMatchObject({ note: expect.stringMatching(/no such project for your account, or your account may not change its agents/) });
             t.maintainer = true;
         }
         revoke();
