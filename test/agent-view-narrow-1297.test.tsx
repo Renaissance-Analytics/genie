@@ -26,13 +26,13 @@ const q = (selector: string) => host.querySelector(selector) as HTMLElement | nu
 const classes = (selector: string) => (q(selector)?.getAttribute('class') ?? '').split(/\s+/);
 
 describe('where it starts', () => {
-    it('the work is narrow with the 400 px it has at 1440, and as ever with the 717 of 1920', () => {
-        for (const below of [WORK_NARROW_BELOW, WORK_FILTERS_BELOW]) {
-            expect(below).toBeGreaterThan(WORK_KEEP);
-            expect(below).toBeLessThan(717);
-        }
+    it('the rows are narrow with the 400 px the work has at 1440, and as ever with the 717 of 1920', () => {
+        expect(WORK_NARROW_BELOW).toBeGreaterThan(WORK_KEEP);
+        expect(WORK_NARROW_BELOW).toBeLessThan(717);
         // Beside its time, icon, kind and longest end (`+128 −45 applied`) a row on one line needs this much for 25 letters.
         expect(WORK_NARROW_BELOW).toBeGreaterThan(500);
+        // Measured: the seven filters with a figure of one digit each, and the find box beside them.
+        expect(WORK_FILTERS_BELOW).toBeGreaterThan(754);
         // It is drawn by classes, and a class cannot read a constant: every one of them has its number.
         const said = readdirSync('src/renderer', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.tsx'))
             .map((f) => ({ filters: f.endsWith('ChipsRow.tsx'), below: [...readFileSync(`src/renderer/${f}`, 'utf8').matchAll(/@max-\[(\d+)px\]\/work:/g)].map((m) => Number(m[1])) }));
@@ -105,10 +105,14 @@ describe('a stream row in a narrow column', () => {
     });
 });
 
-it('the filters are all in view in a narrow column, under the find box', () => {
+it('the filters are all in view in a narrow column, under the find box, and go to a second line at any width before one is cut', () => {
     act(() => root.render(<ChipsRow chips={[{ id: 'all', label: 'All', n: 4, on: true }, { id: 'tools', label: 'Tools', n: 3, on: false }]} selected={null} onChange={() => {}} />));
     expect(classes('[data-chips]')).toEqual(expect.arrayContaining([`${FILTERS}h-auto`, `${FILTERS}flex-wrap`]));
-    expect(classes('[data-chip-lane]')).toEqual(expect.arrayContaining([`${FILTERS}flex-wrap`, `${FILTERS}basis-full`]));
+    expect(classes('[data-chip-lane]')).toEqual(expect.arrayContaining(['flex-wrap', `${FILTERS}basis-full`]));
+    expect(classes('[data-chip-lane]')).not.toContain('overflow-x-auto');
+    // The row grows with them, and is as high as ever with one line.
+    expect(classes('[data-chips]')).toContain('min-h-11');
+    expect(classes('[data-chips]')).not.toContain('h-11');
     expect(classes('[data-find-box]')).toEqual(expect.arrayContaining([`${FILTERS}order-first`, `${FILTERS}w-full`]));
 });
 

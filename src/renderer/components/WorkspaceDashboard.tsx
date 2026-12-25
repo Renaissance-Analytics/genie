@@ -63,6 +63,8 @@ export interface WorkspaceDashboardProps {
     /** The workspace's display name, for the sentences. */
     name: string;
     workspaceId: string;
+    /** Its folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     view: WorkspaceDashboardView;
     onOpenAgent: (agentId: string) => void;
     /** Opens an item on the Dashboard. Absent = this window has none (one workspace's, Tynn #1264): Open goes to its agent. */

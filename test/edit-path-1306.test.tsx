@@ -4,8 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FileEditFact, StreamEvent } from '../src/core/stream-event.js';
 import { LedgerRowCache, ledgerRow, type TimedEvent } from '../src/core/stream-view.js';
+import { activityFeed } from '../src/core/activity-feed.js';
+import type { AgentRow } from '../src/core/dashboard-view.js';
+import { workspaceDashboard } from '../src/core/workspace-dashboard.js';
+import { Dashboard } from '../src/renderer/components/Dashboard.js';
 import { Stream } from '../src/renderer/components/Stream.js';
 import { TurnCards } from '../src/renderer/components/TurnCards.js';
+import { WorkspaceDashboard } from '../src/renderer/components/WorkspaceDashboard.js';
 
 /**
  * AN EDITED FILE IS SAID BY ITS PATH FROM THE WORKSPACE, AND ITS NAME IS NEVER CUT (Tynn #1306). At 1440 px the row of an edit
@@ -79,5 +84,26 @@ describe('how it is drawn', () => {
     it('in a turn’s card the same', () => {
         act(() => root.render(<TurnCards cards={[{ n: 1, title: 'Turn 1', meta: '', at: 1_000, open: true, chips: [], rowIds: ['e1'] }] as never} rows={[row]} activity={[row]} durations={new Map()} agentName="atlas" selectedId={null} onSelect={() => {}} root="/w/docs" />));
         expect(parts()[0]).toBe('src/core/');
+    });
+
+    const agent = { id: 'a1', name: 'atlas', provider: 'claude', workspaceId: 'docs', fidelity: 'declared', state: 'idle', duration: '1m', ask: null, reason: null, fixes: [], step: null, target: null, activity: null, collaborators: 0, commsAgeSeconds: null, contextUsed: null, contextSize: null, delivery: null } as AgentRow;
+
+    it('on the Dashboard: Latest delivery says the same words, the whole path on hover; a message is left as it was written', () => {
+        const draw = (kind: 'file' | 'answer', main: string) => act(() => root.render(<Dashboard rows={[{ ...agent, delivery: { kind, main, sub: null, plus: 1, minus: null, age: 'now' } }]} workspaces={[{ id: 'docs', path: '/w/docs' }]} onOpenAgent={() => {}} onAddAgent={() => {}} />));
+        const cell = () => { const el = host.querySelector('[data-delivery]')!; return [el.querySelector('.truncate')!.textContent, el.getAttribute('title')]; };
+        draw('file', '/w/docs/src/a.ts → /w/docs/lib/b.ts');
+        expect(cell()).toEqual(['src/a.ts → lib/b.ts', '/w/docs/src/a.ts → /w/docs/lib/b.ts']);
+        draw('file', '/etc/hosts');
+        expect(cell()[0]).toBe('/etc/hosts');
+        draw('answer', '/w/docs/src/a.ts');
+        expect(cell()[0]).toBe('/w/docs/src/a.ts');
+    });
+
+    it('in its lane on the workspace’s Dashboard: the same words, the whole path on hover', () => {
+        const feeds = { a1: activityFeed({ agentId: 'a1', rows: [row], session: null, now: 2_000 }) };
+        const view = workspaceDashboard({ rows: [agent], workspaceId: 'docs', deckItems: [], feeds, now: 2_000 });
+        act(() => root.render(<WorkspaceDashboard name="docs" workspaceId="docs" root="/w/docs" view={view} onOpenAgent={() => {}} onOpenDeckItem={() => {}} onAddAgent={() => {}} />));
+        const said = host.querySelector('[data-feed-item="edit"] .truncate')!;
+        expect([said.textContent, said.getAttribute('title')]).toEqual(['src/core/agent-columns.ts', '/w/docs/src/core/agent-columns.ts']);
     });
 });
