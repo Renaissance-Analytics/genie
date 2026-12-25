@@ -8,7 +8,8 @@ import { useInSight } from './kept-tabs.js';
  * ONE WORKSPACE'S COMPLIANCE, FROM ITS HOST (Tynn #518). The page keeps no answer of its own: it asks the host, and after a
  * save it asks again, so what it shows is what the host has. It also asks when the window comes back into view: an agent or a
  * pull may have changed the answers meanwhile. Kept while the person is elsewhere (kept-tabs.tsx) it asks nothing, and asks again when
- * they are back.
+ * they are back. A review answers too (Tynn #521): while its part of the page is open it asks when one goes on or ends, and else once
+ * that part is opened again.
  */
 export interface Answering {
     readonly question: { readonly id: string; readonly ask: string };
@@ -50,7 +51,8 @@ function isThere({ profile }: ComplianceScope, { question, answer }: Answering):
     return profile.state !== 'not_known' && (profile.state === 'known' ? profile.answers.find((a) => a.question_id === question.id)?.answer ?? null : null) === answer;
 }
 
-export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId: string): Compliance {
+/** `open`: whether the part of the page that draws the answers is the one shown. */
+export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId: string, open: boolean): Compliance {
     const [reading, setReading] = useState<ComplianceReading>(bridge ? { state: 'reading' } : { state: 'failed', reason: NOT_THERE });
     const [saving, setSaving] = useState<Answering | null>(null);
     const [unsaved, setUnsaved] = useState<Unsaved | null>(null);
@@ -79,6 +81,14 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         window.addEventListener('focus', again);
         return () => { turn.current += 1; window.removeEventListener('focus', again); };
     }, [read]);
+
+    const drawn = useRef(open);
+    useEffect(() => {
+        const back = open && !drawn.current;
+        drawn.current = open;
+        if (back && !busy.current) void read();
+    }, [open, read]);
+    useEffect(() => bridge?.onRuns((id) => { if (id === workspaceId && drawn.current && inSight.current && !busy.current) void read(); }), [bridge, workspaceId, read, inSight]);
 
     const answer = useCallback((what: Answering): void => {
         if (!bridge || busy.current) return;

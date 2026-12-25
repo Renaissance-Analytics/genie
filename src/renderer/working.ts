@@ -1,5 +1,21 @@
 import { useEffect, useReducer, useState } from 'react';
+import type { HostSays } from '../core/press-over.js';
 import { refusalReason } from './site-actions.js';
+
+/** Wraps what the PERSON does first (picking a folder): the wait for the host starts when they have. */
+export type Theirs = <T>(choice: Promise<T>) => Promise<T>;
+
+export interface Press {
+    /** Safe to repeat: one that got no answer may be started anew. */
+    readonly again?: boolean;
+    /** The button that was pressed. */
+    readonly by?: string;
+    /** Whether the host shows its outcome now, and did not before. */
+    readonly over?: (before: HostSays | null, now: HostSays) => boolean;
+}
+
+/** How long a button works before it says that no answer came (Tynn #1285). */
+export const NO_ANSWER_MS = 30_000;
 
 /**
  * A BUTTON THAT STARTS WORK SAYS SO FROM THE CLICK (Tynn #1238; the owner: "ALL ACTIONS NEED FEEDBACK"). Each piece of work has a
@@ -8,26 +24,73 @@ import { refusalReason } from './site-actions.js';
  * the next try, so the control can say why nothing happened.
  */
 export class Working {
-    readonly #on = new Set<string>();
-    readonly #failed = new Map<string, string>();
+    /** What runs, by key; `late` once NO_ANSWER_MS went by without an answer. */
+    readonly #on = new Map<string, Press & { late: boolean }>();
+    readonly #failed = new Map<string, Press & { reason: string }>();
+    /** The buttons on screen, by key, in the order they came. */
+    readonly #drawn = new Map<string, string[]>();
+    #said: HostSays | null = null;
     readonly #listeners = new Set<() => void>();
 
     /** Start it; `false` when it is already running. */
-    start(key: string, send: () => unknown): boolean {
-        if (this.#on.has(key)) return false;
-        this.#on.add(key);
+    start(key: string, send: (theirs: Theirs) => unknown, press: Press = {}): boolean {
+        const running = this.#on.get(key);
+        if (running && !(press.again && running.late)) return false;
+        const run = { ...press, late: false };
+        this.#on.set(key, run);
+        let waited: ReturnType<typeof setTimeout> | undefined;
+        const wait = () => { waited = setTimeout(() => { run.late = true; this.#emit(); }, NO_ANSWER_MS); };
+        wait();
         this.#failed.delete(key);
         this.#emit();
-        const end = (reason: string | null) => { this.#on.delete(key); if (reason !== null) this.#failed.set(key, reason); this.#emit(); };
-        void (async () => send())().then(
+        const end = (reason: string | null) => {
+            clearTimeout(waited);
+            // One that was started anew meanwhile answers for itself, and one that is over says no more.
+            if (this.#on.get(key) !== run) return;
+            this.#on.delete(key); if (reason !== null) this.#failed.set(key, { ...press, reason });
+            this.#emit();
+        };
+        const theirs: Theirs = (choice) => { clearTimeout(waited); return choice.finally(wait); };
+        void (async () => send(theirs))().then(
             (answer) => { end(answer !== null && typeof answer === 'object' && 'ok' in answer && answer.ok === false ? ('reason' in answer && typeof answer.reason === 'string' ? answer.reason : 'It did not work, and nothing said why.') : null); },
             (error: unknown) => { end(refusalReason(error)); },
         );
         return true;
     }
 
+    /** The host spoke: a press whose outcome it shows is over, and so is why one was refused. */
+    look(says: HostSays): void {
+        const before = this.#said;
+        // Each part of the window passes on what it reads; what it does not name stays as it was.
+        const now: HostSays = this.#said = { ...before, ...Object.fromEntries(Object.entries(says).filter(([, said]) => said !== undefined)) };
+        let ended = false;
+        for (const kept of [this.#on, this.#failed]) for (const [key, press] of kept) if (press.over?.(before, now)) { kept.delete(key); ended = true; }
+        if (ended) this.#emit();
+    }
+
+    /** A button of this key is on screen, until the returned call. */
+    draw(key: string, button: string): () => void {
+        const drawn = this.#drawn.get(key) ?? [];
+        this.#drawn.set(key, [...drawn, button]);
+        if (this.#failed.has(key)) this.#emit();
+        return () => {
+            const left = (this.#drawn.get(key) ?? []).filter((b) => b !== button);
+            if (left.length > 0) this.#drawn.set(key, left); else this.#drawn.delete(key);
+            if (this.#failed.has(key)) this.#emit();
+        };
+    }
+    /** The one button that says why: the pressed one, or the first there is when that is gone. */
+    says(key: string): string | null {
+        const by = this.#failed.get(key)?.by, drawn = this.#drawn.get(key) ?? [];
+        return by !== undefined && drawn.includes(by) ? by : drawn[0] ?? null;
+    }
+
     on(key: string): boolean { return this.#on.has(key); }
-    failed(key: string): string | null { return this.#failed.get(key) ?? null; }
+    /** No answer came for NO_ANSWER_MS, and none has since. */
+    late(key: string): boolean { return this.#on.get(key)?.late === true; }
+    /** The person read why it failed and put it away. */
+    clear(key: string): void { if (this.#failed.delete(key)) this.#emit(); }
+    failed(key: string): string | null { return this.#failed.get(key)?.reason ?? null; }
     subscribe(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
     #emit(): void { for (const listener of this.#listeners) listener(); }
 }

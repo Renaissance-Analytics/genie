@@ -1,6 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BOARD_DIR, BOARD_INDEX, applyVerdict, isTextKind, parseBoard, resolveBoard, setPinned, verdictMessage, versionsOf, wantsVerdict, type ResolvedBoard, type Review } from '../core/artboard.js';
+import { BOARD_DIR, applyVerdict, isTextKind, resolveBoard, setPinned, verdictMessage, versionsOf, wantsVerdict, type ResolvedBoard, type Review } from '../core/artboard.js';
+import { changeBoardIndex, readBoardIndex } from './artboard-index.js';
 import { beginArtboardBuildTiming } from './artboard-build-timing.js';
 
 /**
@@ -13,9 +14,8 @@ import { beginArtboardBuildTiming } from './artboard-build-timing.js';
 
 const MIME_OK = /\.(png|jpe?g|gif|svg|webp)$/i;
 
-async function boardPosts(root: string) {
-    try { return parseBoard(await readFile(join(root, BOARD_DIR, BOARD_INDEX), 'utf8')); } catch { return []; }
-}
+const boardOf = (root: string) => readBoardIndex(join(root, BOARD_DIR));
+const refused = (error: unknown): { ok: false; error: string } => ({ ok: false, error: error instanceof Error ? error.message : String(error) });
 
 export async function readArtBoard(root: string): Promise<ResolvedBoard> {
     const finish = beginArtboardBuildTiming('native-build', 'async');
@@ -23,7 +23,8 @@ export async function readArtBoard(root: string): Promise<ResolvedBoard> {
 }
 
 async function readResolvedArtBoard(root: string): Promise<ResolvedBoard> {
-    const posts = await boardPosts(root);
+    let posts;
+    try { posts = await boardOf(root); } catch (error) { return { posts: [], error: refused(error).error }; }
     // resolveBoard is synchronous over its reads; the artifacts are read first (bare names only — parseBoard refuses any other).
     const texts = new Map<string, string | null>();
     const images = new Map<string, string | null>();
@@ -45,7 +46,8 @@ export interface ReviewDeps {
 export type ReviewResult = { ok: true; delivered: boolean; cleared?: number; trashId?: string | null } | { ok: false; error: string };
 
 export async function reviewArtBoardPost(root: string, postId: string, review: { verdict: Review['verdict']; comment?: string | undefined }, deps: ReviewDeps): Promise<ReviewResult> {
-    const board = await boardPosts(root);
+    let board;
+    try { board = await boardOf(root); } catch (error) { return refused(error); }
     const post = board.find((p) => p.id === postId);
     if (!post) return { ok: false, error: 'That post is no longer on the board.' };
     // Its card offers no verdict; one arriving anyway (a stale panel, a hand-made call) would message an agent that
@@ -53,7 +55,7 @@ export async function reviewArtBoardPost(root: string, postId: string, review: {
     if (!wantsVerdict(post)) return { ok: false, error: 'That post did not ask for a verdict.' };
     const comment = review.comment?.trim();
     const full: Review = { verdict: review.verdict, at: deps.now(), ...(comment ? { comment } : {}) };
-    await writeFile(join(root, BOARD_DIR, BOARD_INDEX), JSON.stringify({ posts: applyVerdict(board, postId, full) }, null, 2));
+    try { await changeBoardIndex(root, (now) => applyVerdict([...now], postId, full)); } catch (error) { return refused(error); }
     if (!post.agentId) return { ok: true, delivered: false };
     await deps.send(post.agentId, verdictMessage(post, full));
     return { ok: true, delivered: true };
@@ -64,8 +66,9 @@ export async function reviewArtBoardPost(root: string, postId: string, review: {
  * the pin survives a restart; it tells nobody — it is the person's own view of the board.
  */
 export async function pinArtBoardPost(root: string, postId: string, pinned: boolean): Promise<ReviewResult> {
-    const board = await boardPosts(root);
-    if (!board.some((p) => p.id === postId)) return { ok: false, error: 'That post is no longer on the board.' };
-    await writeFile(join(root, BOARD_DIR, BOARD_INDEX), JSON.stringify({ posts: setPinned(board, postId, pinned) }, null, 2));
-    return { ok: true, delivered: false };
+    let there = false;
+    try {
+        await changeBoardIndex(root, (board) => { there = board.some((p) => p.id === postId); return there ? setPinned([...board], postId, pinned) : null; });
+    } catch (error) { return refused(error); }
+    return there ? { ok: true, delivered: false } : { ok: false, error: 'That post is no longer on the board.' };
 }

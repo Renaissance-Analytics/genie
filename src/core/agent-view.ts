@@ -1,3 +1,4 @@
+import { lastTurnAt, openCallState, type CallsNow } from './call-state.js';
 import { isSleeping } from './agent-status.js';
 import { stalledWords } from './hung-call.js';
 import { limitTitle, limitWords } from './limit-words.js';
@@ -178,6 +179,11 @@ export function turnStopOffered(session: LiveSession | null | undefined): boolea
     // A turn Genie records as open offers Stop whatever the state word reads (Tynn #699: a turn that went silent read idle
     // with its messages queued behind it, and the chat had no Stop — only Restart got the agent back).
     return session.failure === null && session.running && (session.turnState === 'working' || session.inTurn === true) && session.cancelTurn === true;
+}
+
+/** WHICH TURN A STOP IS ABOUT (Tynn #1285): its run and its place in it. A retry that waits after an overload is not the turn it starts. */
+export function turnNamed(session: LiveSession | null | undefined): string {
+    return session ? `${session.startedAt ?? ''}.${session.turnsEnded ?? ''}${session.overloadRetry ? ' waits' : ''}` : '';
 }
 
 export interface HeaderActions {
@@ -366,7 +372,7 @@ export function tabNote(rows: readonly TimedEvent[], tab: string, agentName: str
 /**
  * THE DIFF HEADER (the board's Inspector): `+42 −8 · 14:08:31 · edit 3 of 3` — the counts from the edit's own
  * before-and-after (none for a Write), the row's time, its place among the session's edits. `null` unless the selected
- * row is an edit.
+ * row is an edit. `rows`: one per call. An edit that got no answer is none of the session's edits (Tynn #1298).
  */
 export interface DiffHeader {
     plus: number | null;
@@ -376,9 +382,10 @@ export interface DiffHeader {
     total: number;
 }
 
-export function diffHeader(rows: readonly TimedEvent[], selectedId: string | null): DiffHeader | null {
+export function diffHeader(rows: readonly TimedEvent[], selectedId: string | null, calls?: CallsNow): DiffHeader | null {
     if (selectedId === null) return null;
-    const edits = rows.filter((r) => r.event.kind === 'tool' && r.event.toolKind === 'edit');
+    const turnAt = calls ? lastTurnAt(rows) : null;
+    const edits = rows.filter((r) => r.event.kind === 'tool' && r.event.toolKind === 'edit' && !(calls && openCallState(r, calls, turnAt) === 'no-answer'));
     const index = edits.findIndex((r) => r.id === selectedId);
     if (index < 0) return null;
     const row = edits[index]!;
@@ -396,6 +403,7 @@ export interface ProcessEnded {
     exit: string | null;
 }
 
+/** `rows`: one per call, so the last call has its name. */
 export function processEnded(session: LiveSession | null, rows: readonly TimedEvent[], log: readonly string[]): ProcessEnded | null {
     if (!session || session.turnState !== 'failed') return null;
     const tool = [...rows].reverse().find((r) => r.event.kind === 'tool')?.event;

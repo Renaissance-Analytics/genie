@@ -45,7 +45,7 @@ describe('the title bar’s update pill', () => {
     });
 
     it('wired: the pill’s action asks the host, which asks the launcher (a local window’s method only)', () => {
-        expect(src('src/renderer/Shell.tsx')).toMatch(/action === 'launcher-updates'\) void updates\.openLauncher\?\.\(\)/);
+        expect(src('src/renderer/Shell.tsx')).toMatch(/action === 'launcher-updates' \? updates\.openLauncher\?\.\(\)/);
         expect(src('src/renderer/remote-bridge.ts')).toContain("openLauncher: () => read<boolean>('updates.openLauncher')");
         expect(src('src/main/host-api.ts')).toMatch(/case 'updates\.openLauncher':\n\s*return deps\.updates\?\.openLauncher\?\.\(\) \?\? false;/);
         expect(src('src/core/remote-protocol.ts')).toMatch(/'updates\.openLauncher': 'local',/);

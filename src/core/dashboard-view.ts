@@ -96,6 +96,8 @@ export interface AgentRow {
     ask: string | null;
     /** Why it is broken, and what fixes it. */
     reason: string | null;
+    /** The real reason comes a moment later, and nobody is told of this one (Tynn #1226). Absent = `reason` is it. */
+    reasonComing?: true | undefined;
     fixes: readonly string[];
     /** `4/7` — a plan step, when the agent reports one. */
     step: string | null;
