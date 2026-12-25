@@ -52,10 +52,11 @@ describe('what is owed to Tynn after a Delete', () => {
         s.atArchive = lost;
         (await archive.begin(atlas)).done(); await archive.settle();
         expect(waiting()).toMatchObject([{ state: 'no-answer' }]);
+        const before = [...s.sent];
         s.atArchive = () => {}; s.revision = 9;
         await open().settle();
-        expect(s.sent).toHaveLength(2);
-        expect(s.sent[1]).toEqual(s.sent[0]);
+        expect(s.sent, 'asked once more').toHaveLength(before.length + 1);
+        for (const again of s.sent) expect(again).toEqual(before[0]);
         expect(waiting()).toEqual([]);
     });
     it.each(['registered', 'taken'] as const)('used on this computer again (%s): it is owed no more, and Tynn is not asked', async (how) => {
