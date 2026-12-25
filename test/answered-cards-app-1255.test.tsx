@@ -7,6 +7,7 @@ import type { DeckItem } from '../src/core/deck.js';
 import { App } from '../src/renderer/App.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type AgentDetail, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
+import { REST_MS } from '../src/renderer/approval-hold.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 
 /**
@@ -62,6 +63,8 @@ let root: Root, page: HTMLDivElement;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; told = []; page = document.createElement('div'); document.body.appendChild(page); root = createRoot(page); });
 afterEach(() => { act(() => root.unmount()); page.remove(); phone.bridge = null; at('about:blank'); });
 const settle = async () => { for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
+/** Drawn, and past the half second in which a card takes no answer (Tynn #1332). */
+const rested = async () => { await settle(); await act(async () => { await new Promise((done) => setTimeout(done, REST_MS + 30)); }); };
 
 const WINDOWS = [
     ['the desktop window', '[data-approval-toast]', async (host: GenieBridge) => { at('http://desk.example/#genie://dashboard'); await act(async () => { root.render(<App bridge={host} />); }); }],
@@ -81,7 +84,7 @@ for (const [where, card, open] of WINDOWS) {
         for (const [asks, id, by] of [['an agent’s own request', PROVIDER, 'provider'], ['a council’s', COUNCIL, 'deck']] as const) {
             it(`${asks}: Approve takes the card away before the host has said anything, and it stays away once it was taken`, async () => {
                 await open(hostWith([waits(id)]));
-                await settle();
+                await rested();
                 expect(cards()).toBe(1); // CONTROL
                 await press('approve');
                 expect(told.map((t) => [t.by, t.option])).toEqual([[by, 'approve']]);
@@ -94,13 +97,14 @@ for (const [where, card, open] of WINDOWS) {
 
             it(`${asks}: refused by the host, the card is back and says why`, async () => {
                 await open(hostWith([waits(id)]));
-                await settle();
+                await rested();
                 await press('reject');
                 expect(cards()).toBe(0);
                 await told[0]!.answer('The disk is full.');
                 await settle();
                 expect(cards()).toBe(1);
                 expect(page.querySelector(`${card} [data-approval-refusal]`)?.textContent).toContain('The disk is full.');
+                await rested();
                 await press('approve');
                 expect([cards(), told.length]).toEqual([0, 2]);
             });

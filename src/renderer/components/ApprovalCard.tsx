@@ -70,6 +70,9 @@ export interface ApprovalCardProps {
     compact?: boolean | undefined;
     /** The button that opens all of it on its own page, beside the answers. */
     read?: ReactNode;
+    heldAs?: string | undefined;
+    growsUp?: boolean | undefined;
+    keys?: boolean | undefined;
 }
 
 /** Genie's labels on a line that warns: such a line is never folded away. */
