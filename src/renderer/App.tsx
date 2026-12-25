@@ -47,7 +47,8 @@ import { dockHolder, pinPanel, routeAfterPin, type DockNotice, type PinnedPanel 
 import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../core/keys.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
 import { deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
-import type { StartRefused } from '../core/start-refused.js';
+import { heldForSeveral, waitingWith, type StartRefused } from '../core/start-refused.js';
+import { useTakeOvers } from './use-take-overs.js';
 import { sendAll, type SendAllItem, type SendAllState, type SendOutcome } from '../core/send-all.js';
 import type { Attachment } from '../core/prompt-content.js';
 import { copyToClipboard } from './clipboard.js';
@@ -1445,6 +1446,13 @@ function DesktopApp({ bridge }: AppProps) {
         if (!opened) { showAlert({ title, body: 'This window cannot open a Take Over window for another machine.' }); return; }
         void opened.then((o) => { if (!o.ok) showAlert({ title, body: o.reason }); });
     }, [remote.state?.connected, remote.state?.host, remote.url, showAlert]);
+    const takeOvers = useTakeOvers({
+        ask: (agentId) => resolvedBridge ? resolvedBridge.takeOver(agentId) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+        // Another machine's agent (Tynn #529 part A): its TUI started there; its Take Over window opens HERE.
+        opened: (r) => openCompanion(r, 'Take over'),
+        // A window that drives another machine keeps a refusal under its title bar.
+        saidElsewhere: () => remote.state?.connected === true,
+    });
     const designSignIn = useCallback(() => {
         void resolvedBridge?.designSignIn?.().then((r) => { if (!r.ok) { showAlert({ title: 'Design sign-in could not start', body: r.reason }); return; } openCompanion(r, 'Design sign-in'); }, () => {});
     }, [resolvedBridge, showAlert, openCompanion]);
@@ -2421,12 +2429,12 @@ function DesktopApp({ bridge }: AppProps) {
                 <div className="flex h-full flex-col">
                     <RemoteRefusalBar refusal={remote.state.lastRefusal} needsBaton={false} driver={remote.state.driver} onTakeControl={() => {}} onDismiss={remote.clearRefusal} />
                     <div className="min-h-0 flex-1">
-                        <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} />
+                        <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} />
                     </div>
                 </div>
             );
         }
-        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} />;
+        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} />;
     }
     // THE FLOW EDITOR IN ITS OWN WINDOW (genie#1204, Genie 1's genie#505): fancy-flow's canvas and nothing else.
     if (parsed.surface === 'flow') {
@@ -2794,7 +2802,7 @@ function DesktopApp({ bridge }: AppProps) {
             filesWorkspaceId={filesWorkspaceId}
             onToggleFilesPin={toggleFilesPin}
             filesPopped={filesPopped}
-            dockNotice={dockNotice}
+            dockNotice={dockNotice?.kind === 'held' ? { ...dockNotice, reason: heldForSeveral(dockNotice.reason, waitingWith(dockNotice, snapshot.agents)) } : dockNotice}
             onDismissDockNotice={() => setDockNotice(null)}
             onFilesDirtyChange={setFilesDirty}
             onPopOutFiles={filesWindows ? (id) => moveFilePanel(() => filesWindows.popOut(id), () => {
@@ -2813,12 +2821,10 @@ function DesktopApp({ bridge }: AppProps) {
             windowChrome={windowChromeOf({ local: ownBridge })}
             // Only for this machine's own host: another machine's host is updated from its own prompt (Tynn #1108).
             clientBuild={resolvedBridge !== undefined && resolvedBridge === ownBridge ? ownBridge.clientBuild ?? null : null}
-            // A refused Take over is said, never a dead click (Tynn #529): a remote window's bridge keeps it under the title bar.
-            onTakeOver={(agentId) => { void resolvedBridge?.takeOver(agentId).then((r) => {
-                if (!r.ok) { if (!remote.state?.connected) showAlert({ title: 'Take over', body: r.reason }); return; }
-                // Another machine's agent (Tynn #529 part A): its TUI started there; its Take Over window opens HERE.
-                openCompanion(r, 'Take over');
-            }, (error: unknown) => showAlert({ title: 'Take over', body: error instanceof Error ? error.message : String(error) })); }}
+            // Its wait shows at once and a refusal stays until it is read (Tynn #529, #1230).
+            onTakeOver={takeOvers.start}
+            takeOvers={takeOvers.asks}
+            onDismissTakeOver={takeOvers.dismiss}
             {...(resolvedBridge?.crashReport ? { crashReport: { draft: () => resolvedBridge.crashReport!.draft(), send: (text: string, notes: string) => resolvedBridge.crashReport!.send(text, notes), copy: (text: string) => copyToClipboard({ plain: text }) } } : {})}
             {...(resolvedBridge?.scratchTerminal ? { onOpenScratchTerminal: (workspaceId: string) => resolvedBridge.scratchTerminal!(workspaceId).then((r) => { if (r.ok) openCompanion(r, 'Terminal'); return r; }) } : {})}
             // The Dashboard's broken-row Restart and every Start: the one restart (genie#1238). A refusal is logged, never dropped silently.
