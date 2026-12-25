@@ -71,6 +71,12 @@ export class RefusedSignIns {
         if (!signedIn && now.by === 'refused') { this.#out.set(id, { by: 'said', at: now.at }); this.#save(); }
     }
 
+    /** Somebody else's sign-in took its place, seen by a look begun at `since`. */
+    replaced(id: string, since: number): void {
+        const now = this.#out.get(id);
+        if (now && since >= now.at) { this.#p.again?.(id); this.#drop(id); }
+    }
+
     /** Its CLI asked, for a switch or a sign-in: a refused sign-in is none, whatever the CLI still says of it. */
     async signedInNow(id: string, ask: () => Promise<boolean | null>): Promise<boolean | null> {
         const since = this.mark(), signedIn = await ask();

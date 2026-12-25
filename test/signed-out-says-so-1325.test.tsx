@@ -224,6 +224,11 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
         await w.live.refresh();
         expect(w.live.view()[B]?.signedIn).toBe(provider === 'codex' ? false : undefined);
         expect(await usageReadRefusal(unnamed, w.ports)).toMatchObject({ code: USAGE_FAILURE.signedOut });
+        // Its refused sign-in was let go all the same: "signed in" is then somebody who signed in.
+        w.refused.ended(B, 'refused', w.refused.mark());
+        await w.live.refresh();
+        w.refused.told(B, true, w.refused.mark());
+        expect(w.refused.has(B)).toBe(false);
     });
 });
 

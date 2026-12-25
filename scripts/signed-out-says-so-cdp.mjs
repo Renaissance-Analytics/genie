@@ -7,14 +7,15 @@
  *   node scripts/signed-out-says-so-cdp.mjs            (Linux: under xvfb-run when there is no display)
  *
  * Seeded, for each provider: Main (active, signed in) and Studio (a folder of its own, signed in); for Claude also Lab, signed in. The
- * same steps for Claude Code (A, pictures 01 to 07) and for Codex (B, 08 to 13), one state per picture:
+ * same steps for Claude Code (A, pictures 01 to 08) and for Codex (B, 09 to 14), one state per picture:
  *   1 the panel: Studio is signed in and offers Switch
  *   2 its usage is read and the sign-in is refused: Not signed in and Sign in again, at once, in the panel that stayed open
  *   3 Claude: near Main's limit the offer names Lab, never Studio
  *   4 Sign in again opens the provider's own sign-in; afterwards Studio is signed in, with the usage of now
  *   5 Settings, open: Studio is signed out (Claude Code says so itself; Codex refuses it once more): the same change, with no reopening
  *   6 and Sign in again there makes it right again
- *   7 Codex: with no network the read fails and Studio stays signed in
+ *   7 Claude: nobody is signed in to the main folder, so Main is signed out as well
+ *   8 Codex: with no network the read fails and Studio stays signed in
  * All the while a watcher in the page looks at every change of every card: none may say "Signed in" over a refused sign-in.
  */
 import { mainWindow } from './cdp-main-window.mjs';
@@ -250,6 +251,16 @@ try {
     check('A6b', c !== null, 'and Settings shows it, with the usage of now', c ?? await a.read(a.inSettings));
     await page.shot('07-claude-settings-signed-in-again');
 
+    // Claude Code's main folder with nobody signed in to it: signed out too, never "on another account now".
+    const inMain = `${a.pop} [data-account="${CLAUDE.main}"]`;
+    await a.open();
+    claudeHolds('', null);
+    r = await refusedAfter(a, inMain, () => click(`${inMain} [data-action="check-usage"]`));
+    check('A7', r.ok && r.c !== null && !/on another account now/.test(r.c.text), 'nobody is signed in to the main folder: Main says Not signed in, with Sign in again', { ms: r.ms, card: r.c ?? await a.read(inMain) });
+    await page.shot('08-claude-main-nobody');
+    claudeHolds('', claudeAccount('main@example.invalid', null, 0.12));
+    await a.close();
+
     // B: CODEX. The first answer of a refused sign-in is an error, the next one says that nobody is signed in (measured on 0.180.0).
     const b = place('codex', CODEX), codexLogins = () => lines(join(codexStub, 'calls.jsonl')).filter((x) => x.method === 'account/login/start');
     const refusedCodex = () => codexHolds(studioCodex, { account: codexAccount('studio@example.invalid'), limits: limits(9, 33), refused: true });
@@ -260,36 +271,36 @@ try {
     await b.open();
     c = await b.when('Studio read', b.inPanel, (x) => x.live === 'Signed in' && x.can.includes('account-switch') && x.can.includes('check-usage') && !x.reading, 60_000);
     check('B1', c !== null, 'the panel: Studio is signed in and offers Switch', c ?? await b.read(b.inPanel));
-    await page.shot('08-codex-panel-signed-in');
+    await page.shot('09-codex-panel-signed-in');
     refusedCodex();
     r = await refusedAfter(b, b.inPanel, () => click(`${b.inPanel} [data-action="check-usage"]`));
     check('B2', r.ok && r.c !== null, 'its sign-in is refused: Not signed in and Sign in again, no Switch, in the panel that stayed open', { ms: r.ms, card: r.c ?? await b.read(b.inPanel) });
-    await page.shot('09-codex-panel-refused');
+    await page.shot('10-codex-panel-refused');
     let signing = await finishCodex(17);
     check('B4', await click(`${b.inPanel} [data-action="account-sign-in"]`) && await signing.start(), 'Sign in again starts Codex\'s own sign-in, in Studio\'s folder');
     signing.finish();
     await b.open();
     c = await b.when('Studio signed in again', b.inPanel, (x) => isIn(x, 17), 60_000);
     check('B4b', c !== null, 'Studio is signed in again, with the usage of now', c ?? await b.read(b.inPanel));
-    await page.shot('10-codex-panel-signed-in-again');
+    await page.shot('11-codex-panel-signed-in-again');
 
     await settings(b);
     refusedCodex();
     r = await refusedAfter(b, b.inSettings, checkInSettings(b));
     check('B5', r.ok && r.c !== null, 'refused once more: the open Settings page says Not signed in, with Sign in again', { ms: r.ms, card: r.c ?? await b.read(b.inSettings) });
-    await page.shot('11-codex-settings-refused');
+    await page.shot('12-codex-settings-refused');
     signing = await finishCodex(18);
     check('B6', await click(`${b.inSettings} [data-action="account-sign-in"]`) && await signing.start(), 'Sign in again there starts Codex\'s own sign-in');
     signing.finish();
     c = await b.when('signed in again in Settings', b.inSettings, (x) => isIn(x, 18), 60_000);
     check('B6b', c !== null, 'and Settings shows it signed in, with the usage of now', c ?? await b.read(b.inSettings));
-    await page.shot('12-codex-settings-signed-in-again');
+    await page.shot('13-codex-settings-signed-in-again');
 
     codexHolds(studioCodex, { account: codexAccount('studio@example.invalid'), limits: limits(4, 18), offline: true });
     const asked = await checkInSettings(b)();
     c = await b.when('the read that failed', b.inSettings, (x) => !x.reading && /could not|couldn.t|can.t/i.test(x.text), 60_000);
     check('B7', asked && c !== null && c.live === 'Signed in' && !c.can.includes('account-sign-in'), 'with no network the read fails, says so, and Studio stays signed in', c ?? await b.read(b.inSettings));
-    await page.shot('13-codex-settings-offline');
+    await page.shot('14-codex-settings-offline');
 
     const watched = await page.call(() => window.__signedOut1325);
     check('W1', watched.looks > 50 && watched.cards > 50 && watched.caught.length === 0, 'no card ever said Signed in over a refused sign-in', watched);

@@ -47,31 +47,41 @@ function codexHomeOwner(home: readonly AccountRecord[], status: CodexStatus): Ac
  * named yet, when it is no other default-home account's (the rule the book uses for who signed in, `recordSignedIn`).
  * `null` when Claude Code could not be asked: the caller says so and guesses nothing.
  */
-export async function claudeSignedInNow(account: AccountRecord, ports: Pick<ClaudeAccountsLivePorts, 'accounts' | 'defaultDir'> & { readonly describe: (configDir: string | null) => Promise<{ readonly signedIn: boolean; readonly email?: string | null }> }): Promise<boolean | null> {
+export async function claudeSignedInNow(account: AccountRecord, ports: WhoIsSignedIn): Promise<boolean | null> {
+    const whose = await whoseSignIn(account, ports);
+    return whose === null ? null : whose === 'its';
+}
+
+type WhoIsSignedIn = Pick<ClaudeAccountsLivePorts, 'accounts' | 'defaultDir'> & { readonly describe: (configDir: string | null) => Promise<{ readonly signedIn: boolean; readonly email?: string | null }> };
+
+/** The sign-in where this account is asked: its own, nobody's, or another account's (only the default home has those). `null`: not known. */
+async function whoseSignIn(account: AccountRecord, ports: WhoIsSignedIn): Promise<'its' | 'nobody' | 'other' | null> {
     try {
-        if (account.configDir !== undefined) return (await ports.describe(account.configDir)).signedIn;
-        const status = await ports.describe(ports.defaultDir());
-        if (!status.signedIn) return false;
+        const status = await ports.describe(account.configDir ?? ports.defaultDir());
+        if (!status.signedIn) return 'nobody';
+        if (account.configDir !== undefined) return 'its';
         const home = ports.accounts().filter((a) => a.provider === account.provider && a.configDir === undefined);
-        if (account.provider === 'codex') { const owner = codexHomeOwner(home, status); return owner === 'unknown' ? null : owner?.id === account.id; }
-        const owner = home.find((a) => sameEmail(a.identity.email, status.email)) ?? home.find((a) => a.identity.email === null);
-        return owner?.id === account.id;
+        const owner = account.provider === 'codex' ? codexHomeOwner(home, status) : home.find((a) => sameEmail(a.identity.email, status.email)) ?? home.find((a) => a.identity.email === null);
+        return owner === 'unknown' ? null : owner?.id === account.id ? 'its' : 'other';
     } catch {
         return null;
     }
 }
 
-/** Why an account's usage cannot be read here now, asked of its provider's CLI afresh; `null`: it can. */
-export async function usageReadRefusal(account: AccountRecord, ports: Parameters<typeof claudeSignedInNow>[1]): Promise<UsageFailure | null> {
+/**
+ * Why an account's usage cannot be read here now, asked of its provider's CLI afresh; `null`: it can. Nobody signed in to the default home
+ * is signed out, for every account of it: only somebody else's sign-in there is "on another account" (Tynn #1325).
+ */
+export async function usageReadRefusal(account: AccountRecord, ports: WhoIsSignedIn): Promise<UsageFailure | null> {
     const cli = account.provider === 'codex' ? 'Codex' : 'Claude Code';
     // A Codex account of its own is asked there, and says itself when it is signed out (Tynn #1190); in the main home, only the one signed in.
     if (account.provider === 'codex' && account.configDir !== undefined) return null;
-    const signedIn = await claudeSignedInNow(account, ports);
-    if (signedIn === true) return null;
-    if (signedIn === null) return { code: USAGE_FAILURE.whoUnknown, detail: `${cli} could not be asked who is signed in` };
-    return account.configDir === undefined && account.provider !== 'codex'
-        ? { code: USAGE_FAILURE.homeOtherAccount, detail: "Claude Code's default home is signed in to another account now" }
-        : { code: USAGE_FAILURE.signedOut, detail: `${cli} says this account is not signed in` };
+    const whose = await whoseSignIn(account, ports);
+    if (whose === 'its') return null;
+    if (whose === null) return { code: USAGE_FAILURE.whoUnknown, detail: `${cli} could not be asked who is signed in` };
+    return whose === 'other'
+        ? { code: USAGE_FAILURE.homeOtherAccount, detail: `${cli}'s default home is signed in to another account now` }
+        : { code: USAGE_FAILURE.signedOut, detail: `${cli} says nobody is signed in here` };
 }
 
 /**
@@ -94,6 +104,7 @@ export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<P
 export interface SignedOutBook {
     readonly mark: () => number;
     readonly told: (id: string, signedIn: boolean, since: number) => void;
+    readonly replaced: (id: string, since: number) => void;
     readonly over: (view: Readonly<Record<string, ClaudeAccountLive>>, ids: readonly string[]) => Readonly<Record<string, ClaudeAccountLive>>;
 }
 
@@ -192,10 +203,12 @@ export class ClaudeAccountsLive extends AccountsLive {
             const dir = this.#p.defaultDir();
             try {
                 const status = await this.#p.describe(dir);
-                // Nobody at all: a refused sign-in of the main folder has been let go (Tynn #1325). No account is shown for it, as before.
-                if (!status.signedIn) for (const a of home) this.#p.signedOut?.told(a.id, false, since);
                 const owner = home.find((a) => sameEmail(a.identity.email, status.email));
                 if (owner) await tell(owner, status, dir);
+                // Nobody at all: every account of the main folder is signed out (Tynn #1325). One nobody has named yet never was signed in.
+                if (!status.signedIn) for (const a of home) { this.#p.signedOut?.told(a.id, false, since); if (a.identity.email !== null) await tell(a, status, dir); }
+                // Somebody else: that nobody was signed in there, or that its sign-in was refused, is over.
+                else for (const a of home) if (a !== owner) this.#p.signedOut?.replaced(a.id, since);
             } catch { /* says nothing */ }
         }
         return next;
