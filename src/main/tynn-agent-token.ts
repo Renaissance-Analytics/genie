@@ -3,6 +3,7 @@ import { tynnProjectIdOf } from '../core/issue-watch.js';
 import type { SyncFlags, SyncFs } from './config-sync-targets.js';
 import type { AgentRecord } from '../core/identity.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
+import { tynnConflictNote, type TynnConflict } from '../core/tynn-conflict.js';
 import { tynnKeyNote, type TynnKeyState } from '../core/tynn-key-state.js';
 import { tynnAgentIdentities, type AgentCredentialPorts, type TynnAgentSettings } from './tynn-agent-identities.js';
 
@@ -29,19 +30,21 @@ export type TynnAgentToken =
         readonly kept?: WiderSettings }
     | { readonly status: 'failed'; readonly reason: string; readonly code?: 'offline' | 'inactive' | 'conflict' | 'pending' | 'storage' | 'refused';
         /** What is the matter with this agent's key on this computer, when that is why (Tynn #1289). */
-        readonly key?: TynnKeyState };
+        readonly key?: TynnKeyState;
+        /** Why it has no place in Tynn here, when that is why (Tynn #1315). */
+        readonly conflict?: TynnConflict };
 export type TynnFailure = NonNullable<Extract<TynnAgentToken, { status: 'failed' }>['code']>;
 const TYNN_NOTES: Record<TynnFailure, string> = {
     refused: 'Genie is not signed in to Tynn, so this agent started without its Tynn tools. They come back by themselves when you sign in (Settings → Accounts).',
     offline: 'Tynn could not be reached, so this agent started without its Tynn tools. They come back when Genie signs in to Tynn again, or restart this agent once Tynn answers.',
     inactive: tynnKeyNote('revoked'),
-    conflict: 'This agent has a conflicting Tynn identity or project binding, so it started without its Tynn tools. Resolve it in Tynn, then restart the agent.',
+    conflict: tynnConflictNote({ why: 'answer' }),
     pending: tynnKeyNote('unconfirmed'),
     storage: 'This agent’s private Tynn credential could not be read from the keychain, so it started without its Tynn tools. Unlock or start the keyring, then restart the agent.',
 };
 /** What an agent's chat says when it started without its Tynn tools, wherever it was started from. */
-export const tynnUnavailableNote = (code: TynnFailure, through: string | null = null, key?: TynnKeyState): string =>
-    `Tynn unavailable — ${key ? tynnKeyNote(key) : through ? `Tynn could not be reached through the proxy ${through}, so this agent started without its Tynn tools. Check that proxy, then restart this agent.` : TYNN_NOTES[code] ?? TYNN_NOTES.refused} Nothing else is affected, and no shared workspace credential was used.`;
+export const tynnUnavailableNote = (code: TynnFailure, through: string | null = null, key?: TynnKeyState, conflict?: TynnConflict): string =>
+    `Tynn unavailable — ${key ? tynnKeyNote(key) : code === 'conflict' && conflict ? tynnConflictNote(conflict) : through ? `Tynn could not be reached through the proxy ${through}, so this agent started without its Tynn tools. Check that proxy, then restart this agent.` : TYNN_NOTES[code] ?? TYNN_NOTES.refused} Nothing else is affected, and no shared workspace credential was used.`;
 export const TYNN_SERVER_KEY = 'tynn';
 export const TYNN_TOML_BEGIN = '# >>> tynn — managed by Genie; edits between the markers are replaced on sync';
 export const TYNN_TOML_END = '# <<< tynn';

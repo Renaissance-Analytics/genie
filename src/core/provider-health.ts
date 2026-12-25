@@ -12,6 +12,7 @@
  */
 
 import type { ProviderCopy } from './provider-copies.js';
+import { NOT_CHECKED } from './toolchain.js';
 
 export type ProviderFault =
     /** Nothing to run: no program on PATH. */
@@ -123,6 +124,16 @@ export const providerName = (provider: string): string => NAMES[provider] ?? pro
 const VERSION = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)/;
 /** The first line that says something, trimmed and bounded, for words. */
 const firstLine = (text: string): string => (text.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '').slice(0, 200);
+
+/** A check that did not come to an answer (Tynn #1259): it claims nothing, neither that the CLI is there nor that it is not. */
+export interface UncheckedProvider {
+    readonly provider: string;
+    readonly installed: true;
+    readonly signedIn: null;
+    readonly fault: typeof NOT_CHECKED;
+    readonly words: string;
+}
+export const couldNotCheck = (provider: string, why: string): UncheckedProvider => ({ provider, installed: true, signedIn: null, fault: NOT_CHECKED, words: why });
 
 /** Whether the CLI was seen to run: a `no-answer` one is there and was not. */
 export const cliAnswers = (health: Pick<ProviderHealth, 'installed' | 'fault'>): boolean => health.installed && health.fault !== 'no-answer';

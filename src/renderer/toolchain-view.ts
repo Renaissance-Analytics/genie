@@ -269,8 +269,11 @@ export function cliFix(t: ToolStatus, plan: InstallPreview | undefined): { reado
     };
 }
 
+/** Check this one now: whatever its last check left on the row. */
+export const checkNow = (t: ToolStatus): FeatureAction => ({ kind: 'toolchain.checkUpdates', tool: t.tool });
+
 /** What stands where a version would: "Not installed", or that it is there and does not run, or did not answer. */
-export const noVersionWord = (card: ToolCard): string => (card.tool?.unanswered ? 'Version not known' : card.tool ? cliFix(card.tool, undefined)?.word : undefined) ?? 'Not installed';
+export const noVersionWord = (card: ToolCard): string => (card.tool?.unchecked ? 'Could not check' : card.tool?.unanswered ? 'Version not known' : card.tool ? cliFix(card.tool, undefined)?.word : undefined) ?? 'Not installed';
 
 /**
  * WHAT NEEDS THE PERSON, each with its one fix, most urgent first: a security fix (a tool's, or an installed version's),
@@ -308,7 +311,8 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
     }
     for (const c of cards.values()) {
         if (!c.tool) continue;
-        if (c.tool.unanswered) out.push({ key: c.key, card: c.key, title: `${c.title} did not answer`, why: c.tool.problem ?? null, label: 'Check again', action: { kind: 'toolchain.check' } });
+        if (c.tool.unchecked) out.push({ key: c.key, card: c.key, title: `Genie could not check ${c.title}`, why: c.tool.problem ?? null, label: 'Check now', action: checkNow(c.tool) });
+        else if (c.tool.unanswered) out.push({ key: c.key, card: c.key, title: `${c.title} did not answer`, why: c.tool.problem ?? null, label: 'Check again', action: { kind: 'toolchain.check' } });
         const fix = cliFix(c.tool, tc.installs?.[c.tool.tool]);
         if (fix) out.push({ key: c.key, card: c.key, title: fix.title, why: fix.why, label: fix.label, action: fix.action });
     }

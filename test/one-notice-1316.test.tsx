@@ -60,7 +60,8 @@ const openChat = (): void => { act(() => width(720)); act(() => host.querySelect
 
 describe('an approval that arrives', () => {
     it('has its card and no small notice, not for a moment either; it is heard once', () => {
-        draw();
+        // No chat has it: it is the card alone that says it.
+        draw({ chat: null });
         draw({ items: [ATLAS] });
         expect(cards()).toEqual(['approval:a1']);
         expect(drawn).toEqual([]);

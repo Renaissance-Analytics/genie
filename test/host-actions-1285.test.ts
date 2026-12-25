@@ -41,7 +41,7 @@ const NOT_YET = new Map<string, number>([
     ['components/DesignAuthRow.tsx', 1],
     ['components/DesignedTab.tsx', 4],
     ['components/ElevationPrompt.tsx', 1],
-    ['components/FeatureSurfaces.tsx', 81],
+    ['components/FeatureSurfaces.tsx', 80],
     ['components/FilesPanel.tsx', 9],
     ['components/FlowEditorWindow.tsx', 3],
     ['components/GenieBrowserChrome.tsx', 9],

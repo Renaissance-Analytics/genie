@@ -24,7 +24,9 @@ export interface HostAgentKeysOptions {
     /** A Take Over asked for an agent's key and may have mounted the agent: its settings can now go to Tynn (Tynn #1005). */
     readonly onTakeOverAsked?: AgentTynnPrepOptions['onTakeOverAsked'];
     /** This machine's agents, by id: a Tynn agent one of them registered is never mounted by another (Tynn #1016). */
-    readonly isLocalAgent?: AgentTynnPrepOptions['isLocalAgent'];
+    readonly whereabouts?: AgentTynnPrepOptions['whereabouts'];
+    readonly readAgainFor?: AgentTynnPrepOptions['readAgainFor'];
+    readonly log?: AgentTynnPrepOptions['log'];
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
     /** How long a Take Over waits for Tynn. Absent = {@link TAKE_OVER_KEY_MS}. */
@@ -65,7 +67,9 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.withConfig ? { withConfig: options.withConfig } : {}),
         ...(options.ready ? { ready: options.ready } : {}),
         ...(options.settled ? { settled: options.settled } : {}),
-        ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}),
+        ...(options.whereabouts ? { whereabouts: options.whereabouts } : {}),
+        ...(options.readAgainFor ? { readAgainFor: options.readAgainFor } : {}),
+        ...(options.log ? { log: options.log } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
         ...(options.onTakeOverAsked ? { onTakeOverAsked: options.onTakeOverAsked } : {}),
         ...(options.onKeyState ? { onKeyState: options.onKeyState } : {}),

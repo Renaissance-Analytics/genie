@@ -397,6 +397,9 @@ function argumentSummary(rawInput: unknown): string | null {
     return null;
 }
 
+/** A notice of more letters than this may be cut in a narrow column. */
+const NOTICE_LINE = 60;
+
 export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow {
     const base = {
         id: row.id, at: row.at, mono: false, italic: false, clamp: true, expandable: false,
@@ -497,7 +500,8 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
 
         case 'notice':
             // A rate-limit notice reads as its headroom line, never the provider's raw sentence with an ISO date.
-            return { ...base, icon: 'info', tone: 'amber', main: row.event.headroom ? headroomLine(row.event.headroom, row.event.account ?? null) : row.event.message, lane: null, ...(row.event.commandRun ? { commandRun: row.event.commandRun } : {}) };
+            // One too long for its line opens on a click: what the person can do stands at its end (Tynn #1315).
+            return { ...base, icon: 'info', tone: 'amber', main: row.event.headroom ? headroomLine(row.event.headroom, row.event.account ?? null) : row.event.message, lane: null, ...(!row.event.headroom && !row.event.commandRun && row.event.message.length > NOTICE_LINE ? { expandable: true, full: row.event.message } : {}), ...(row.event.commandRun ? { commandRun: row.event.commandRun } : {}) };
 
         case 'approval': {
             // The decision, in one line: `allowed · php artisan migrate --force`. The tool, when the request named one.
