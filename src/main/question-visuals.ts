@@ -1,7 +1,8 @@
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
-import { BOARD_DIR, BOARD_INDEX, addPost, nextVersionNumber, parseBoard, versionsOf, type BoardPost, type DisplayPost, type QuestionTrailOutcome, type TrailEntry } from '../core/artboard.js';
+import { BOARD_DIR, addPost, nextVersionNumber, versionsOf, type BoardPost, type DisplayPost, type QuestionTrailOutcome, type TrailEntry } from '../core/artboard.js';
 import { readArtBoard } from './artboard-host.js';
+import { changeBoardIndex, readBoardIndex } from './artboard-index.js';
 import type { Question, QuestionOption } from '../core/attention.js';
 import { QUESTION_VISUAL_LIMITS, parseVisualInput, sanitizeMockupHtml, selectVisualPosts, visualRefsOf, type QuestionVisual, type QuestionVisualInput } from '../core/question-visuals.js';
 
@@ -20,10 +21,6 @@ type Caller = { readonly agentId: string; readonly agentName: string; readonly w
 type Prepared = { ok: true; questions: Question[] } | { ok: false; reason: string };
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'visual';
-
-async function boardOf(root: string): Promise<BoardPost[]> {
-    try { return parseBoard(await readFile(join(root, BOARD_DIR, BOARD_INDEX), 'utf8')); } catch { return []; }
-}
 
 const hasVisuals = (raw: unknown): boolean => {
     if (typeof raw !== 'object' || raw === null) return false;
@@ -73,7 +70,8 @@ async function check(caller: Caller, board: readonly BoardPost[], input: Questio
 export async function prepareQuestionVisuals(caller: Caller, raw: readonly unknown[], now: () => string): Promise<Prepared> {
     // No visuals anywhere: the questions exactly as asked (validateQuestions judges them, as it always has).
     if (!raw.some(hasVisuals)) return { ok: true, questions: raw as Question[] };
-    const board = await boardOf(caller.workspacePath);
+    let board: BoardPost[];
+    try { board = await readBoardIndex(join(caller.workspacePath, BOARD_DIR)); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
     // Check every visual first; nothing is written unless all of them pass.
     type Slot = { q: number; option: number | null };
     const work: { slot: Slot; checked: Checked }[] = [];
@@ -110,7 +108,7 @@ export async function prepareQuestionVisuals(caller: Caller, raw: readonly unkno
     const used = new Set<string>();
     const refs = new Map<string, QuestionVisual>();
     const key = (s: Slot, i: number) => `${s.q}:${s.option ?? 'q'}:${i}`;
-    let wrote = false;
+    const posted: BoardPost[] = [];
     for (const [i, w] of work.entries()) {
         if (w.checked.kind === 'artboard') { refs.set(key(w.slot, i), w.checked.ref); continue; }
         const base = `question-${slug(w.checked.title)}`;
@@ -121,11 +119,14 @@ export async function prepareQuestionVisuals(caller: Caller, raw: readonly unkno
         const file = version <= 1 ? `${id}${w.checked.ext}` : `${id}.v${version}${w.checked.ext}`;
         await mkdir(join(caller.workspacePath, BOARD_DIR), { recursive: true });
         await writeFile(join(caller.workspacePath, BOARD_DIR, file), w.checked.bytes);
-        next = addPost(next, { id, title: w.checked.title, kind: w.checked.postKind, file, createdAt: now(), agentId: caller.agentId, agentName: caller.agentName, askVerdict: false, note: 'Shown with a ForceTheQuestion question' });
+        const entry: BoardPost = { id, title: w.checked.title, kind: w.checked.postKind, file, createdAt: now(), agentId: caller.agentId, agentName: caller.agentName, askVerdict: false, note: 'Shown with a ForceTheQuestion question' };
+        next = addPost(next, entry);
+        posted.push(entry);
         refs.set(key(w.slot, i), { postId: id, version, title: w.checked.title, kind: w.checked.postKind });
-        wrote = true;
     }
-    if (wrote) await writeFile(join(caller.workspacePath, BOARD_DIR, BOARD_INDEX), JSON.stringify({ posts: next }, null, 2));
+    if (posted.length > 0) {
+        try { await changeBoardIndex(caller.workspacePath, (now) => posted.reduce((all, entry) => addPost(all, entry), [...now])); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+    }
     // The questions, rebuilt from what a question is: anything else the agent sent is not carried.
     const questions = raw.map((rq, qi): Question => {
         const q = (rq ?? {}) as { header?: unknown; question?: unknown; multiSelect?: unknown; options?: unknown };
@@ -169,15 +170,16 @@ export async function recordQuestionOnBoard(root: string, record: DecidedQuestio
         for (const v of q.visuals ?? []) add(v, record.outcome === 'dismissed' ? 'dismissed' : 'shown');
     });
     if (entries.size === 0) return;
-    const board = await boardOf(root);
-    let changed = false;
-    const next = board.map((p) => {
-        const entry = entries.get(p.id);
-        if (!entry || (p.trail ?? []).some((e) => e.type === 'question' && e.questionId === record.questionId)) return p;
-        changed = true;
-        return { ...p, trail: [...(p.trail ?? []), entry] };
+    await changeBoardIndex(root, (board) => {
+        let changed = false;
+        const next = board.map((p) => {
+            const entry = entries.get(p.id);
+            if (!entry || (p.trail ?? []).some((e) => e.type === 'question' && e.questionId === record.questionId)) return p;
+            changed = true;
+            return { ...p, trail: [...(p.trail ?? []), entry] };
+        });
+        return changed ? next : null;
     });
-    if (changed) await writeFile(join(root, BOARD_DIR, BOARD_INDEX), JSON.stringify({ posts: next }, null, 2));
 }
 
 /**

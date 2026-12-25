@@ -20,6 +20,7 @@ import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
 import { syncWorkspaceFiles } from './host-workspace-files.js';
 import { AgentFilesHealth } from '../core/agent-files-health.js';
+import { alertAgents } from '../core/alert-diff.js';
 import { filesTrust, trustWithoutHosting } from './agent-files-trust.js';
 import { GENIE_MCP, heldForMcp, holdForMcp } from './mcp-listening.js';
 import { IssueWatchReplica } from './issue-watch-replica.js';
@@ -2554,7 +2555,7 @@ async function main(): Promise<void> {
         const row = (s.osAgent ? [...s.agents, s.osAgent] : s.agents).find((a) => a.id === agentId);
         return row ? cueAgentOf(row) : undefined;
     };
-    phoneRegistry.subscribe((s) => activityRecorder.snapshot({ deckItems: s.deckItems, agents: s.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) }));
+    phoneRegistry.subscribe((s) => activityRecorder.snapshot({ deckItems: s.deckItems, agents: alertAgents(s.agents) }));
     phoneRegistry.subscribe((s) => activityRecorder.limits(s.osAgent ? [...s.agents, s.osAgent] : s.agents));
     // Leaving (or a held item) is pushed at once (Tynn #1076): this registry is read only when touched, so with nothing
     // running to push a snapshot, Leave safe mode cleared the host and the banner stayed up.

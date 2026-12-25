@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyShellBlock, hasShellBlock, removeShellBlock, shellFilesToEdit, windowsPathHas, windowsPathWith, windowsPathWithout } from '../core/machine-path.js';
+import { couldNotBe, LeftAlone, readPersonsFileSync } from './persons-file.js';
 import type { CommandRunner } from './toolchain-prober.js';
 
 /**
@@ -12,6 +13,7 @@ import type { CommandRunner } from './toolchain-prober.js';
 
 export interface MachinePathFs {
     exists(path: string): boolean;
+    /** Null: there is none. One that cannot be read is thrown: it is the person's, and is not written on a guess (Tynn #1308). */
     readText(path: string): string | null;
     writeText(path: string, text: string): void;
 }
@@ -65,13 +67,20 @@ async function writeWindowsPath(value: string, ports: MachinePathPorts): Promise
 const shellFiles = (ports: MachinePathPorts): string[] =>
     shellFilesToEdit(['.bash_profile', '.bashrc', '.zprofile', '.zshrc'].filter((f) => ports.fs.exists(join(ports.home, f)))).map((f) => join(ports.home, f));
 
+/** Every startup file's text, all read before one is changed; or why none is. */
+function shellTexts(ports: MachinePathPorts): { texts: Map<string, string | null> } | { kind: 'not-applied'; reason: string } {
+    try { return { texts: new Map(shellFiles(ports).map((f) => [f, ports.fs.readText(f)])) }; } catch (error) {
+        return { kind: 'not-applied', reason: `${error instanceof Error ? error.message : String(error)} Your PATH was not changed; you can try again.` };
+    }
+}
+
 /** Whether the entries are on the machine's PATH now, and where. */
 export async function machinePathStatus(ports: MachinePathPorts): Promise<{ applied: boolean; where: string[] }> {
     if (ports.platform === 'win32') {
         const raw = await readWindowsPath(ports);
         return raw !== null && windowsPathHas(raw, ports.entries) ? { applied: true, where: [WHERE_WINDOWS] } : { applied: false, where: [] };
     }
-    const where = shellFiles(ports).filter((f) => hasShellBlock(ports.fs.readText(f)));
+    const where = shellFiles(ports).filter((f) => { try { return hasShellBlock(ports.fs.readText(f)); } catch { return false; } });
     return { applied: where.length > 0, where };
 }
 
@@ -90,17 +99,20 @@ export async function applyMachinePath(consent: boolean, ports: MachinePathPorts
         }
         return { kind: 'applied', where: [WHERE_WINDOWS] };
     }
-    const files = shellFiles(ports);
-    for (const f of files) {
-        const before = ports.fs.readText(f);
+    const found = shellTexts(ports);
+    if ('reason' in found) return found;
+    const files = [...found.texts.keys()];
+    for (const [f, before] of found.texts) {
         const next = applyShellBlock(before, ports.entries);
         if (next === before) continue;
+        let back: string | null;
         try {
             ports.fs.writeText(f, next);
+            back = ports.fs.readText(f);
         } catch (error) {
-            return { kind: 'not-applied', reason: `${f} could not be written (${error instanceof Error ? error.message : String(error)})` };
+            return { kind: 'not-applied', reason: error instanceof LeftAlone ? error.message : `${f} ${couldNotBe('written', f, error)}` };
         }
-        if (ports.fs.readText(f) !== next) return { kind: 'not-applied', reason: `${f} was written, but it does not read back as Genie wrote it` };
+        if (back !== next) return { kind: 'not-applied', reason: `${f} was written, but it does not read back as Genie wrote it` };
     }
     return { kind: 'applied', where: files };
 }
@@ -118,9 +130,10 @@ export async function removeMachinePath(ports: MachinePathPorts): Promise<Machin
         }
         return { kind: 'removed', where: [WHERE_WINDOWS] };
     }
+    const found = shellTexts(ports);
+    if ('reason' in found) return found;
     const where: string[] = [];
-    for (const f of shellFiles(ports)) {
-        const before = ports.fs.readText(f);
+    for (const [f, before] of found.texts) {
         if (before === null || !hasShellBlock(before)) continue;
         ports.fs.writeText(f, removeShellBlock(before));
         where.push(f);
@@ -132,7 +145,7 @@ export async function removeMachinePath(ports: MachinePathPorts): Promise<Machin
 export function nodeMachinePathFs(): MachinePathFs {
     return {
         exists: (p) => { try { return existsSync(p); } catch { return false; } },
-        readText: (p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } },
+        readText: readPersonsFileSync,
         writeText: (p, t) => writeFileSync(p, t, 'utf8'),
     };
 }
