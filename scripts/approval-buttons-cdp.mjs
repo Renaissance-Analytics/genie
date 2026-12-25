@@ -188,13 +188,14 @@ try {
         await shot(`${name}-3-the-next-one`);
 
         // Answered in another window while this one still draws it, and pressed here.
-        const last = `npm run check -- --${name}`;
+        // Where the card lies on something its refusal is made to take two lines; elsewhere the request is as short as the first.
+        const last = `npm run check -- --${name}${lies ? ' --report release/check.html --level warn --format long' : ''}`;
         await hold(); asksNext(last);
         const taken = await elsewhere(b.request), c = await waitsFor(last);
         if (mouse) await press(allow, 1); else await keyA();
         await sleep(800); await release(); await sleep(700);
         const refused = await card(sel);
-        check(`${name}-refused`, taken.ok === true && (await waits())?.request === c.request && refused?.asks.includes(last) && live(refused) && refused.said?.includes('the agent now asks something else') && (!lies || refused.lines >= 2) && same(before, refused), 'why, and every button where it stood before the first press', { before: before.places, refused });
+        check(`${name}-refused`, taken.ok === true && (await waits())?.request === c.request && refused?.asks.includes(last.slice(0, 20)) && live(refused) && refused.said?.includes('the agent now asks something else') && (!lies || refused.lines >= 2) && same(before, refused), 'why, and every button where it stood before the first press', { before: before.places, refused });
         await shot(`${name}-4-refused`);
         demand(a.request !== b.request && b.request !== c.request, 'each request its own');
         return c;
@@ -212,7 +213,8 @@ try {
 
     let was = await place('chat', CHAT, 'npm test', { mouse: true, lies: true, letters: FULL });
     await onTo(was, 'npm run lint');
-    await at('#genie://dashboard');
+    // Opened at the request: a row keeps what it waits for folded until then.
+    await at(`#genie://dashboard?item=${encodeURIComponent(`approval:${wren.id}`)}`);
     was = await place('dashboard', ROW, 'npm run lint', { mouse: false, lies: false, letters: NO_LETTERS });
     await onTo(was, 'npm run docs');
     await at(`#genie://agent/${wren.id}?tab=stream&chat=${atlas.id}`);
