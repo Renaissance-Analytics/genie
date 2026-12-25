@@ -11,8 +11,9 @@
  *   3. No private folder can be written: it does not open, says which folder and why, and stays until read. Once the folder can
  *      be written again, the strip's own Try again opens it.
  *
- * On a TEST MACHINE only (Linux; under scripts/with-test-keyring.sh). Tynn is reached as scripts/agent-never-minted-cdp.mjs does:
- * HTTPS_PROXY to a local CONNECT proxy, and SSL_CERT_FILE. Every key here is a test word.
+ * On a TEST MACHINE only (on Linux under scripts/with-test-keyring.sh). Tynn is reached as scripts/agent-never-minted-cdp.mjs does:
+ * HTTPS_PROXY to a local CONNECT proxy, and SSL_CERT_FILE; on Windows, where Genie reads the machine's own roots, the test's is
+ * added to what it reads. The second private place is a folder of this run's there, for ProgramData. Every key here is a test word.
  *
  *   node scripts/take-over-tynn-cdp.mjs <out-dir>
  *
@@ -22,18 +23,21 @@ import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { appVersion, closeWhatsNew, WHATS_NEW_SEEN } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { endOwnRun } from './end-own-tree.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { createRequire } from 'node:module';
 import { connect as netConnect } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-if (process.platform !== 'linux' || (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1')) { console.error('refused: this launches Electron and writes a keychain entry; a Linux test machine only'); process.exit(2); }
-if (!process.env.XDG_RUNTIME_DIR) { console.error('cannot run: no XDG_RUNTIME_DIR'); process.exit(2); }
+const WIN = process.platform === 'win32';
+const RUN_BEGAN = Date.now();
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and writes a keychain entry; a test machine only'); process.exit(2); }
+if (!WIN && !process.env.XDG_RUNTIME_DIR) { console.error('cannot run: no XDG_RUNTIME_DIR'); process.exit(2); }
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'take-over-tynn'));
@@ -56,7 +60,9 @@ const runtime = join(genieHome, 'runtime');
 const data = join(root, 'user-data');
 const workspace = join(homedir(), 'projects', 'orbit-api');
 const RECORD = join(root, 'claude-started.jsonl');
-for (const folder of [runtime, data, workspace, join(genieHome, 'credentials')]) mkdirSync(folder, { recursive: true });
+/** Where Genie may put a Take Over's private files: its own folder, then one outside the profile. */
+const PLACES = [join(runtime, 'claude-launch'), WIN ? join(root, 'program-data') : process.env.XDG_RUNTIME_DIR];
+for (const folder of [runtime, data, workspace, join(genieHome, 'credentials'), PLACES[1]]) mkdirSync(folder, { recursive: true });
 
 const proof = { checks: [] };
 const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
@@ -175,17 +181,28 @@ class Cdp {
 
 const targets = async () => (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
 const takeOverTargets = async () => (await targets()).filter((t) => t.type === 'page' && String(t.url).includes('takeover/'));
-const leftovers = () => [join(runtime, 'claude-launch'), process.env.XDG_RUNTIME_DIR].flatMap((place) => { try { return readdirSync(place).filter((name) => name.startsWith('take-over-')).map((name) => join(place, name)); } catch { return []; } });
+/** Nothing can be made in a folder, or it can again. */
+function writable(place, yes) {
+    if (!WIN) { chmodSync(place, yes ? 0o700 : 0o500); return; }
+    const user = userInfo().username, said = spawnSync('icacls', yes ? [place, '/remove:d', user] : [place, '/deny', `${user}:(WD,AD)`], { encoding: 'utf8', windowsHide: true });
+    if (said.status !== 0) throw new Error(`icacls ${place}: ${said.stdout}${said.stderr}`);
+}
+/** Every command line running now. */
+const commandLines = () => (WIN
+    ? spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }'], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, windowsHide: true })
+    : spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })).stdout ?? '';
+const leftovers = () => PLACES.flatMap((place) => { try { return readdirSync(place).filter((name) => name.startsWith('take-over-')).map((name) => join(place, name)); } catch { return []; } });
 
 const servers = [];
 let app = null;
 async function finish(code) {
-    chmodSync(process.env.XDG_RUNTIME_DIR, 0o700);
+    if (!WIN) writable(PLACES[1], true);
     let host = null;
     try { host = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
     try { writeFileSync(join(OUT, 'lifecycle.log'), readFileSync(join(runtime, 'lifecycle.log'))); } catch { /* none */ }
-    if (app) { try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ } }
-    for (const line of (spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n')) {
+    if (WIN && app) { const ended = await endOwnRun({ app, hostPid: host, since: RUN_BEGAN, log: say }); if (!ended.ok) say(`left running: ${ended.words}`); }
+    if (!WIN && app) { try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (!WIN) for (const line of (spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n')) {
         const pid = Number(line.trim().split(' ')[0]);
         if (pid !== process.pid && (pid === host || line.includes(root))) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
     }
@@ -225,11 +242,19 @@ try {
     const env = {
         ...process.env, HOME: home, USERPROFILE: home, GENIE_HOME: genieHome, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
         GENIE_PAGE_PROBE: '1', GENIE2_CLAUDE_BINARY: stub, HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: join(root, 'ca.crt'),
-        PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+        PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     };
+    if (WIN) {
+        const roots = join(root, 'roots.cjs');
+        writeFileSync(roots, `const tls = require('node:tls'), real = tls.getCACertificates, own = require('node:fs').readFileSync(${JSON.stringify(join(root, 'ca.crt'))}, 'utf8');
+if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 'system' ? [...real(kind), own] : real(kind)); require('node:module').syncBuiltinESMExports(); }
+`);
+        for (const name of Object.keys(env)) if (name !== 'ProgramData' && name.toLowerCase() === 'programdata') delete env[name];
+        Object.assign(env, { ProgramData: PLACES[1], APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'), NODE_OPTIONS: `--require "${roots.split(sep).join('/')}"` });
+    }
     for (const name of ['https_proxy', 'NO_PROXY', 'no_proxy']) delete env[name];
     const log = openSync(join(OUT, 'electron.log'), 'a');
-    app = spawn(require('electron'), ['.', '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', log, log], detached: true });
+    app = spawn(require('electron'), ['.', ...(WIN ? [] : ['--no-sandbox']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', log, log], detached: !WIN });
 
     const page = await until(90_000, async () => mainWindow(await targets()));
     if (!page) throw new Error('the window never appeared on its debugger port');
@@ -297,8 +322,10 @@ try {
     const given = withKey?.servers?.tynn;
     check('2a. Claude Code gets the agent’s own Tynn, and not the old entry', Boolean(minted) && given?.url === 'https://tynn.ai/mcp/tynn' && JSON.stringify(given.headers).includes(minted), { url: given?.url, keyed: Boolean(minted) });
     const key = minted ?? 'no key';
-    const processes = spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).stdout ?? '';
-    check('2b. the key is in no command line and not in the program’s environment', processes.length > 0 && !processes.includes(key) && withKey !== null && !withKey.args.join(' ').includes(key) && !withKey.env.includes(key));
+    const processes = commandLines();
+    // The control: this start's own settings file is in a command line that was read, so a key in one would be seen.
+    const itself = withKey?.args[withKey.args.indexOf('--settings') + 1] ?? 'no start';
+    check('2b. the key is in no command line and not in the program’s environment', processes.includes(itself) && !processes.includes(key) && withKey !== null && !withKey.args.join(' ').includes(key) && !withKey.env.includes(key));
     // The workspace is trusted, so Genie's own `genie` entry stands beside the person's; theirs is theirs, and nothing else is there.
     const file = readFileSync(join(workspace, '.mcp.json'), 'utf8');
     const { mcpServers, ...rest } = JSON.parse(file);
@@ -317,11 +344,10 @@ try {
     check('2g. the key is in no log', logged.length > 0 && logged.every((file) => !readFileSync(file, 'utf8').includes(key)), logged.length);
 
     say('3. no private folder can be written');
-    const places = [join(runtime, 'claude-launch'), process.env.XDG_RUNTIME_DIR];
-    for (const place of places) chmodSync(place, 0o500);
+    for (const place of PLACES) writable(place, false);
     await cdp.click('[data-action="take-over"]');
     const refused = await until(20_000, async () => { const n = await now(); return n.notice === 'refused' ? n : null; });
-    check('3a. it does not open, and says which folder and why', refused !== null && places.every((place) => refused.words.includes(place)) && /EACCES|permission denied/i.test(refused.words), refused);
+    check('3a. it does not open, and says which folder and why', refused !== null && PLACES.every((place) => refused.words.includes(place)) && /EACCES|EPERM|permission denied|not permitted/i.test(refused.words), refused);
     check('3b. nothing was started and no window is open', started().length === 2 && (await takeOverTargets()).length === 0);
     await cdp.shot('5-it-does-not-open');
     await sleep(65_000);
@@ -330,7 +356,7 @@ try {
     const later = await now();
     check('3c. a minute later, on another page, it still says so', later.notice === 'refused', later);
     await cdp.shot('6-still-there-on-another-page');
-    for (const place of places) chmodSync(place, 0o700);
+    for (const place of PLACES) writable(place, true);
     await cdp.click('[data-action="take-over-again"]');
     check('3d. once the folder can be written, Try again opens it', await until(30_000, () => started().length === 3) && await until(15_000, async () => (await takeOverTargets()).length === 1));
     check('3e. and the strip is gone', await until(5_000, async () => (await now()).notice === null));
