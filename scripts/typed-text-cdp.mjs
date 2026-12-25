@@ -173,7 +173,11 @@ try {
     check('5-a-made-commit-empties-the-field', yes.summary?.value === '' && yes.text?.value === '' && yes.said === null && made === ['List the handbook', '', 'The new folder is part of the project now.'].join(String.fromCharCode(10)), 'git made it', yes);
     await shot('5-a-commit-made');
     code = checks.every((c) => c.ok) ? 0 : 1;
-} catch (e) { failure = e.stack ?? String(e); console.error(failure); }
+} catch (e) {
+    failure = e.stack ?? String(e); console.error(failure);
+    const last = await page?.send('Page.captureScreenshot', { format: 'png' }).catch(() => null);
+    if (last) writeFileSync(join(OUT, 'stopped-here.png'), Buffer.from(last.data, 'base64'));
+}
 finally {
     try { await main?.evaluate("process.getBuiltinModule('node:module').createRequire(process.execPath)('electron').app.exit(0);true"); } catch {}
     for (const s of sessions) try { s.socket.close(); } catch {}
