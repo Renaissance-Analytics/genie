@@ -37,7 +37,7 @@ export interface TurnCardsProps {
     onSelect: (id: string) => void;
 }
 
-export function TurnCards({ cards, rows, durations, calls, activity, agentName, onPlan = false, selectedId, onSelect }: TurnCardsProps) {
+export function TurnCards({ cards, rows, durations, calls, activity, agentName, root, onPlan = false, selectedId, onSelect }: TurnCardsProps) {
     const [toggled, setToggled] = useState<ReadonlySet<number>>(new Set());
     const byId = new Map(rows.map((r) => [r.id, r] as const));
     const turnAt = calls ? lastTurnAt(activity) : null;
@@ -45,13 +45,13 @@ export function TurnCards({ cards, rows, durations, calls, activity, agentName, 
     const toggle = (n: number) => setToggled((prev) => { const next = new Set(prev); if (next.has(n)) next.delete(n); else next.add(n); return next; });
 
     return (
-        <div data-turn-cards="" className="flex h-full flex-col justify-end gap-2 overflow-y-auto px-4 py-3 @max-[380px]/work:px-2">
+        <div data-turn-cards="" className="flex h-full flex-col justify-end gap-2 overflow-y-auto px-4 py-3 @max-[520px]/work:px-2">
             {cards.map((card) => {
                 const open = isOpen(card);
                 const time = clock(card.at);
                 return (
                     <section key={card.n} data-turn-card={card.n} data-open={open ? 'true' : 'false'} className="overflow-hidden rounded-[10px] border border-[var(--border-1)] bg-[var(--surface)]">
-                        <Button size="xs" labelClassName="contents" type="button" onClick={() => toggle(card.n)} className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] hover:bg-[var(--bg-1)] justify-start @max-[380px]/work:h-auto @max-[380px]/work:flex-wrap @max-[380px]/work:gap-x-2 @max-[380px]/work:gap-y-1">
+                        <Button size="xs" labelClassName="contents" type="button" onClick={() => toggle(card.n)} className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] hover:bg-[var(--bg-1)] justify-start @max-[520px]/work:h-auto @max-[520px]/work:flex-wrap @max-[520px]/work:gap-x-2 @max-[520px]/work:gap-y-1">
                             <Icon name={open ? 'chevron-down' : 'chevron-right'} size="sm" className="text-[var(--fg-3)]" />
                             <span className="font-semibold">{card.title}</span>
                             <span className="font-mono text-[11px] text-[var(--fg-4)]">{time ? `${time} · ${card.meta}` : card.meta}</span>
@@ -68,7 +68,7 @@ export function TurnCards({ cards, rows, durations, calls, activity, agentName, 
                                 {card.rowIds.map((id) => {
                                     const row = byId.get(id);
                                     if (!row) return null;
-                                    return <StreamRow key={id} row={ledgerRow(row, { agentName, onPlan, durationMs: row.event.kind === 'tool' ? durations.get(row.event.toolCallId) : undefined, open: calls ? openCallState(row, calls, turnAt) : undefined })} selected={id === selectedId} onSelect={onSelect} />;
+                                    return <StreamRow key={id} row={ledgerRow(row, { agentName, root, onPlan, durationMs: row.event.kind === 'tool' ? durations.get(row.event.toolCallId) : undefined, open: calls ? openCallState(row, calls, turnAt) : undefined })} selected={id === selectedId} onSelect={onSelect} />;
                                 })}
                             </div>
                         ) : null}

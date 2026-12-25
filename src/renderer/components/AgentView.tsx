@@ -1164,7 +1164,7 @@ function AgentViewBody({
 
                             <div className="min-h-0 flex-1">
                                 {cards ? (
-                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
+                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} root={workspace?.path} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
                                 ) : (
                                 <Stream
                                     rows={rows}
@@ -1178,6 +1178,7 @@ function AgentViewBody({
                                     cursorId={cursorId}
                                     onSelect={onSelect}
                                     agentName={agent.name}
+                                    root={workspace?.path}
                                     onPlan={onPlan}
                                     live={session?.running === true && session.turnState === 'working'}
                                     parked={parkedDivider(session, now ?? (() => Date.now()))}

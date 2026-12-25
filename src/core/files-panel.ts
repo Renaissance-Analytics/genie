@@ -100,6 +100,14 @@ export function confine(root: string, path: string): string | null {
     return confiner(root)(path);
 }
 
+/** A path as a person reads it: from the root when it lies in it, with its own slashes; whole when it does not (Tynn #1306). */
+export function pathFrom(root: string | undefined, path: string): string {
+    const inside = root === undefined ? null : confine(root, path);
+    if (!inside) return path;
+    const tail = path.slice(-inside.length);
+    return tail.replaceAll('\\', '/') === inside ? tail : inside;
+}
+
 /** {@link confine} for one root and many paths: the root is normalised once. */
 function confiner(root: string): (path: string) => string | null {
     const rootN = normalise(root);

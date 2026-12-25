@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 /**
- * THE AGENT VIEW WITH THE CHAT AND THE PLAN OPEN, FROM A SMALL WINDOW TO A WIDE ONE (Tynn #1297), in the real app. CI/test VM only.
+ * THE AGENT VIEW WITH THE CHAT AND THE PLAN OPEN, FROM A SMALL WINDOW TO A WIDE ONE (Tynn #1297, #1306), in the real app. CI/test VM only.
  *
  *   npm ci && node node_modules/electron/install.js && npm run build
  *   GENIE_TEST_MACHINE=1 node scripts/agent-narrow-cdp.mjs [out-dir]
  *
  * The built Genie, a message typed and sent with the mouse, and the stub Claude of the finished-call row (three calls at once).
  * What is said of every width is measured from the drawn letters and boxes:
- *   1280, 1024: a row shows at least 25 letters of what happened (or all of it), how each call ended is in view, the agent's name
- *   can be read in the bar, nothing in the bar touches or covers anything else, and every control of 1440 is there
+ *   1440, 1280, 1024, and 720 and 480 with the chat folded: a row shows at least 25 letters of what happened (or all of it), how each call ended is in view, the agent's name
+ *   can be read in the bar, nothing in the bar touches or covers anything else, and every control of 1920 is there; the edited file's name
+ *   is in view, and its whole path is said on hover
  *   the ⋯ menu, opened with a click at 1280: the account's words are in it
- *   1440, 1920: the boxes of every part of the view, written to layout-<width>.json, to be held against the same file of main
+ *   1920: the boxes of every part of the view, written to layout-<width>.json, to be held against the same file of main
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -69,6 +70,8 @@ try {
     root = mkdtempSync(join(tmpdir(), 'genie-agent-narrow-')); const workspace = join(root, 'workspace'), runtime = join(root, '.genie', 'runtime'); mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
     const stub = join(root, 'finished-call-stub-claude.mjs');
     copyFileSync(resolve('scripts/finished-call-stub-claude.mjs'), stub); chmodSync(stub, 0o755);
+    const EDITED = 'docs/team/releases/2026/spring/release-notes.md', NAME = 'release-notes.md';
+    writeFileSync(join(root, 'edited-file'), EDITED);
     const endCall = (n) => writeFileSync(join(root, `end-${n}`), '');
     const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1', GENIE2_CLAUDE_BINARY: stub };
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
@@ -114,19 +117,22 @@ try {
         return [...document.querySelectorAll('[data-surface="agent"] [data-stream-row]')].map((row) => {
             // Before this change what happened had no name of its own: it is the cell after the kind.
             const main = row.querySelector('[data-main]') ?? row.querySelector('.min-w-0.flex-1'), box = main.getBoundingClientRect(), whole = (main.textContent ?? '').replace(/\s+/g, ' ').trim();
-            const cut = main.scrollWidth > main.clientWidth + 1 || main.scrollHeight > main.clientHeight + 1;
-            let letters = 0;
+            const over = (el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+            const cut = over(main) || [...main.children].some(over);
+            let letters = 0, file = 0;
             const walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
             for (let node = walk.nextNode(); node; node = walk.nextNode()) for (let i = 0; i < node.data.length; i += 1) {
+                // A letter behind the edge of its own part is not read, though something else is drawn at its place.
+                const part = node.parentElement.getBoundingClientRect();
                 const range = document.createRange(); range.setStart(node, i); range.setEnd(node, i + 1);
                 const r = range.getBoundingClientRect();
-                if (r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 3 && r.bottom <= box.bottom + 3 && drawn(main, r.left + r.width / 2, r.top + r.height / 2)) letters += 1;
+                if (r.width > 0 && r.left >= Math.max(box.left, part.left) - 1 && r.right <= Math.min(box.right, part.right) + 1 && r.top >= box.top - 3 && r.bottom <= box.bottom + 3 && drawn(main, r.left + r.width / 2, r.top + r.height / 2)) { letters += 1; if (node.parentElement.matches('[data-file]')) file += 1; }
             }
             // Where words are cut, "…" takes the place of the last of them.
             const end = row.querySelector('[data-meta]'), e = end?.getBoundingClientRect();
             const time = row.querySelector('[data-time]') ?? [...row.querySelectorAll('span')].find((s) => s.childElementCount === 0 && /^\d/.test(s.textContent));
             return {
-                kind: row.querySelector('[data-kind]')?.getAttribute('data-kind') ?? null, whole, letters: Math.min(whole.length, cut ? Math.max(0, letters - 2) : letters), of: whole.length,
+                kind: row.querySelector('[data-kind]')?.getAttribute('data-kind') ?? null, whole, letters: Math.min(whole.length, cut ? Math.max(0, letters - 2) : letters), of: whole.length, file, path: main.getAttribute('title'),
                 time: time?.innerText.trim() ?? null, hover: time?.getAttribute('title') ?? null,
                 says: end?.textContent ?? null, seen: e ? [e.left + 1, e.right - 1].every((x) => drawn(end, x, e.top + e.height / 2)) : null,
             };
@@ -186,16 +192,16 @@ try {
     endCall(1); endCall(2); endCall(3);
     await until('all three to say how they ended', () => reads([OK, OK, APPLIED]), 20_000);
     await until('the turn to be over', () => page.evaluate(() => !document.querySelector('[data-surface="agent"] [data-pill$="running"]')), 20_000);
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 100, y: 700, button: 'none' });
+    // A press on the empty part of the sidebar: the person has left the chat, which would stay open over a narrow page (Tynn #1306).
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: 100, y: 700, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     await sleep(6_000);
 
-    await size(1440);
+    await size(1920);
     const wide = await bar(), columns = await page.evaluate(() => ({ plan: Boolean(document.querySelector('[data-plan-column]')), chat: Boolean(document.querySelector('[data-chat="pinned"]')), account: document.querySelector('[data-agent-runs-on]')?.textContent.trim() ?? null }));
-    check('0-CONTROL-the-chat-and-the-plan-are-open', columns.plan && columns.chat && columns.account !== null, 'at 1440 the plan, the chat and the account’s words are on the page', columns);
-    await layout(1440); await shot('1440');
-    await size(1920); await layout(1920); await shot('1920');
+    check('0-CONTROL-the-chat-and-the-plan-are-open', columns.plan && columns.chat && columns.account !== null, 'at 1920 the plan, the chat and the account’s words are on the page', columns);
+    await layout(1920); await shot('1920');
 
-    for (const width of [1280, 1024]) {
+    for (const width of [1440, 1280, 1024, 720, 480]) {
         await size(width);
         const now = await rows(), top = await bar(), filters = await chips();
         console.log(`FACT rows at ${width} :: ${JSON.stringify(now)}`);
@@ -204,8 +210,10 @@ try {
         check(`${width}-the-time`, now.every((r) => /^\d?\d\D\d\d$/.test(r.time ?? '') && /\d\d\D\d\d\D\d\d/.test(r.hover ?? '')), 'hours and minutes, the whole time on hover', now.map((r) => [r.time, r.hover]));
         check(`${width}-the-name`, top.nameSeen && top.name === 'atlas' && !top.scrollbar, 'the agent’s name is in view in the bar, with no scrollbar over it', { name: top.name, seen: top.nameSeen, scrollbar: top.scrollbar });
         check(`${width}-nothing-touches`, top.touching.length === 0 && top.outside.length === 0, 'nothing in the bar touches, covers or leaves it', { touching: top.touching, outside: top.outside });
-        check(`${width}-no-control-lost`, wide.controls.every((c) => top.controls.includes(c)), 'every control of 1440 is in the bar', top.controls);
+        check(`${width}-no-control-lost`, wide.controls.every((c) => top.controls.includes(c)), 'every control of 1920 is in the bar', top.controls);
         check(`${width}-every-filter`, filters.length >= 6 && filters.every((f) => f.seen), 'every filter is in view', filters);
+        const edited = now.find((r) => r.kind === 'Edit');
+        check(`${width}-the-edited-file`, edited?.whole.replaceAll('\\', '/') === EDITED && edited.file === NAME.length && edited.path?.replaceAll('\\', '/').endsWith(`/workspace/${EDITED}`), 'its path from the workspace, its whole name in view, the whole path on hover', edited && { says: edited.whole, name: `${edited.file}/${NAME.length}`, hover: edited.path });
         await shot(String(width));
     }
     await size(1280);
@@ -215,11 +223,6 @@ try {
     await shot('1280-the-menu');
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await theme('light'); await shot('1280-light'); await theme('dark');
-    // The smallest window there is: written down and pictured; how a call ended must still be in view.
-    await size(480);
-    const least = await rows();
-    check('480-how-it-ended-is-in-view', least.length === 0 || least.every((r) => r.seen !== false), 'at the smallest window the ends that are on the page can be read', least.filter((r) => r.says).map((r) => [r.says, r.seen]));
-    await shot('480');
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) { failure = e.stack ?? String(e); console.error(failure); }
 finally {
