@@ -19,7 +19,7 @@
  *      its home changed.
  *   C9 the settings that follow (Tynn #1187): the notice after the switch says only which stop is missing (04a); Studio's folder has the
  *      instructions, skill, rules, plugin and model of Main's and no key, hook, notify command or MCP server of it; Settings names the
- *      plugin's MCP server, off (13), and turns it on (14); Choose (15); Separate takes everything away again (16)
+ *      plugin's MCP server, off (13), works from the press until the host has it (13a, on Linux), and turns it on (14); Choose (15); Separate takes everything away again (16)
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
@@ -302,7 +302,20 @@ try {
     const same = await text(FOLLOW);
     check('C9e', await has(`${FOLLOW}[data-mode="same"]`) && /Your hooks, the notify command, environment variables and your own MCP servers stay with Main\./.test(same ?? '') && await has(`${FOLLOW} [data-follow-missing]`) && await has(`${SERVER}[data-on="false"]`), 'Settings: Same on every account; what stays with Main; the plugin\'s MCP server by name, off', same);
     await page.shot('13-settings-same');
-    check('C9f', await press(`${SERVER} button, ${SERVER} [role="switch"], ${SERVER} input`) && await maybe('it is on', () => has(`${SERVER}[data-on="true"]`), 15_000) && /mcp_servers\.notebook\]\nenabled = true/.test(inStudio('config.toml') ?? ''), 'its switch turns it on in Studio\'s folder', inStudio('config.toml'));
+    // The host held still for a moment, so that its answer has not come yet (Linux: Windows has no such signal).
+    const SWITCH = `${SERVER} button, ${SERVER} [role="switch"], ${SERVER} input`, hostNow = json(join(root, '.genie', 'runtime', 'host.json'))?.pid;
+    demand(WIN || hostNow, 'no host to hold still');
+    if (!WIN) process.kill(hostNow, 'SIGSTOP');
+    let pressed;
+    try {
+        pressed = await press(SWITCH);
+        if (!WIN) {
+            const saving = await maybe('Saving', () => text(`${SERVER} [data-follow-server-saving]`), 5_000);
+            check('C9k', /Saving/.test(saving ?? '') && await page.call((s) => document.querySelector(s)?.disabled === true, SWITCH) && await has(`${SERVER}[data-on="false"]`), 'pressed, with no answer yet: it says Saving, takes no second press, and still shows what the host has', saving);
+            await toFollow(); await page.shot('13a-plugin-server-saving');
+        }
+    } finally { if (!WIN) process.kill(hostNow, 'SIGCONT'); }
+    check('C9f', pressed && await maybe('it is on', () => has(`${SERVER}[data-on="true"]`), 15_000) && /mcp_servers\.notebook\]\nenabled = true/.test(inStudio('config.toml') ?? ''), 'its switch turns it on in Studio\'s folder', inStudio('config.toml'));
     await toFollow(); await page.shot('14-plugin-server-on');
     check('C9g', await mode('Choose', 'choose') && (await page.call((s) => document.querySelectorAll(s).length, `${FOLLOW} [data-follow-part]`)) === 5, 'Choose lists the five parts');
     await toFollow(); await page.shot('15-settings-choose');

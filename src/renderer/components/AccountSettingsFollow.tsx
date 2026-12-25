@@ -1,7 +1,8 @@
 import { Button, Callout, Checkbox, Icon, MultiSwitch, Switch } from '@particle-academy/react-fancy';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { followProvider, isFollowMode, type AccountSettingsFollowView, type FollowMode, type FollowPartId } from '../../core/account-settings-follow.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
+import { useWorking } from '../working.js';
 import { AccountFailure } from './AccountFailure.js';
 
 /**
@@ -19,17 +20,33 @@ const words = (mode: FollowMode, main: string, stays: string): string => (mode =
 
 export function AccountSettingsFollow({ provider, view, onAct }: { provider: string; view: AccountSettingsFollowView; onAct: (action: AccountsAction) => Promise<AccountsActResult> }) {
     const [refused, setRefused] = useState<{ action: AccountsAction; reason: string } | null>(null);
+    const working = useWorking();
+    const servers = useRef(view.servers);
+    servers.current = view.servers;
+    // What the host has now ends the press that asked for it.
+    useEffect(() => { working.look({}); }, [working, view.servers]);
     const known = followProvider(provider);
     if (known === null) return null;
-    const act = (action: AccountsAction) => {
+    /** `false`: refused, and said. */
+    const act = async (action: AccountsAction): Promise<boolean> => {
         setRefused(null);
-        void onAct(action).then((r) => { if (!r.ok) setRefused({ action, reason: r.reason }); }, (e: unknown) => setRefused({ action, reason: e instanceof Error ? e.message : String(e) }));
+        const reason = await onAct(action).then((r) => (r.ok ? null : r.reason), (e: unknown) => (e instanceof Error ? e.message : String(e)));
+        if (reason !== null) setRefused({ action, reason });
+        return reason === null;
     };
+    /**
+     * ONE PLUGIN'S SERVER, ON OR OFF, WORKING FROM THE PRESS (Tynn #1285). A yes comes a moment before the list that shows it, so the switch
+     * works until the list does; no answer is said after a while, and then it can be pressed again: set twice is set once.
+     */
+    const setServer = (action: Extract<AccountsAction, { kind: 'plugin-server' }>) => {
+        working.start(action.id, async () => { if (await act(action)) await new Promise<void>(() => {}); }, { again: true, over: () => servers.current?.some((s) => s.id === action.id && s.on === action.on) === true });
+    };
+    const saving = (id: string) => working.on(id) && !working.late(id);
     const on = view.parts.filter((p) => p.on).map((p) => p.id);
     const brings = known.brings.with.some((id) => on.includes(id)) ? ` ${known.brings.words}` : '';
     // Choose begins from what follows now; from Separate, from the usual parts.
-    const choose = (mode: string) => { if (isFollowMode(mode) && mode !== view.mode) act({ kind: 'follow', provider, mode, ...(mode === 'choose' ? { parts: on.length > 0 ? on : known.parts.filter((p) => p.on).map((p) => p.id) } : {}) }); };
-    const toggle = (id: FollowPartId, checked: boolean) => act({ kind: 'follow', provider, mode: 'choose', parts: checked ? [...on, id] : on.filter((x) => x !== id) });
+    const choose = (mode: string) => { if (isFollowMode(mode) && mode !== view.mode) void act({ kind: 'follow', provider, mode, ...(mode === 'choose' ? { parts: on.length > 0 ? on : known.parts.filter((p) => p.on).map((p) => p.id) } : {}) }); };
+    const toggle = (id: FollowPartId, checked: boolean) => { void act({ kind: 'follow', provider, mode: 'choose', parts: checked ? [...on, id] : on.filter((x) => x !== id) }); };
     return (
         <div data-account-settings-follow={provider} data-mode={view.mode} className="mt-3 flex flex-col gap-3 border-t border-[var(--border-1)] pt-3 text-xs">
             <div className="flex flex-wrap items-start gap-3">
@@ -42,7 +59,7 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
             {view.missing ? <Callout color="amber" icon={<Icon name="info" size="sm" />} data-follow-missing="">{view.missing}</Callout> : null}
             {view.stayed ? <p data-follow-stayed="" className="text-[var(--fg-3)]">{view.stayed}</p> : null}
             {view.own ? <p data-follow-own="" className="text-[var(--fg-3)]">{view.own}</p> : null}
-            {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
+            {refused ? <AccountFailure reason={refused.reason} onRetry={() => { if (refused.action.kind === 'plugin-server') setServer(refused.action); else void act(refused.action); }} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
             {view.mode === 'choose' ? (
                 <ul className="flex flex-col divide-y divide-[var(--border-1)]">
                     {known.parts.map((part) => {
@@ -64,7 +81,9 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
                         {view.servers.map((s) => (
                             <li key={s.id} data-follow-server={s.id} data-on={s.on ? 'true' : 'false'} className="flex items-center gap-3 py-2">
                                 <span className="min-w-0 flex-1 truncate"><span className="font-medium">{s.server}</span> <span className="text-[var(--fg-3)]">from {s.plugin.split('@')[0]}</span></span>
-                                <Switch size="sm" checked={s.on} aria-label={`${s.server} from ${s.plugin.split('@')[0]}`} onCheckedChange={(on) => act({ kind: 'plugin-server', provider, id: s.id, on })} />
+                                {saving(s.id) ? <span data-follow-server-saving="" role="status" className="flex shrink-0 items-center gap-1.5 text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Saving…</span> : null}
+                                {working.late(s.id) ? <span data-follow-server-late="" role="status" className="shrink-0 text-[var(--fg-3)]">No answer yet</span> : null}
+                                <Switch size="sm" checked={s.on} disabled={view.servers!.some((x) => saving(x.id))} aria-label={`${s.server} from ${s.plugin.split('@')[0]}`} onCheckedChange={(on) => setServer({ kind: 'plugin-server', provider, id: s.id, on })} />
                             </li>
                         ))}
                     </ul>
