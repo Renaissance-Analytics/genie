@@ -73,6 +73,24 @@ describe('the press', () => {
         expect(one(BUTTON).getAttribute('aria-busy')).toBeNull();
     });
 
+    it('it is a button that asks the host, like the others: it takes one press, and why it did not open is said in one place', async () => {
+        await open();
+        const button = () => one(BUTTON) as HTMLButtonElement;
+        expect(button().dataset['hostAction']).toBe('agent.take-over');
+        expect(button().disabled, 'CONTROL').toBe(false);
+        await press(BUTTON);
+        expect(button().disabled).toBe(true);
+        await asked[0]!.answer({ ok: false, reason: 'No folder.' });
+        expect(button().disabled).toBe(false);
+        expect(document.querySelectorAll('[data-action-refused]')).toHaveLength(0);
+        expect((document.body.textContent ?? '').split('No folder.')).toHaveLength(2);
+        expect(one('[data-action="take-over-again"]').dataset['hostAction']).toBe('agent.take-over');
+        // Pressed and answered at once, it can be pressed again: an open window is brought up.
+        await press('[data-action="take-over-again"]'); await asked[1]!.answer({ ok: true, terminalId: 'term_1' });
+        await press(BUTTON);
+        expect(asked).toHaveLength(3);
+    });
+
     it('it did not open: why is said whole and stays until it is read, and Try again works once the cause is gone', async () => {
         await open();
         const why = 'Take Over did not open: Genie found no folder for the private files Claude Code starts with. /home/person/.genie: no space left.';
