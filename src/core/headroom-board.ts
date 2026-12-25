@@ -126,13 +126,17 @@ export class HeadroomFeed {
     readonly #listeners = new Set<(room: Readonly<Record<string, Headroom>>) => void>();
     readonly #bufferMs: () => number;
     readonly #now: () => number;
+    readonly #arrived: ((accountId: string) => void) | undefined;
 
-    constructor(bufferMs: () => number, now: () => number = Date.now) {
+    /** `arrived`: told whose every reading is, shown or held by the buffer: that account's sign-in works (Tynn #1325). */
+    constructor(bufferMs: () => number, now: () => number = Date.now, arrived?: (accountId: string) => void) {
         this.#bufferMs = bufferMs;
         this.#now = now;
+        this.#arrived = arrived;
     }
 
     offer(provider: string, room: Headroom, stamp?: ReadingStamp): void {
+        if (stamp) this.#arrived?.(stamp.accountId);
         if (!this.#board.offer({ provider, accountId: stamp?.accountId ?? `account_legacy_${provider}` }, room, this.#now(), this.#bufferMs(), stamp)) return;
         const view = this.#board.view();
         for (const listener of this.#listeners) listener(view);

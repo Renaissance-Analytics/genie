@@ -2239,11 +2239,11 @@ async function main(): Promise<void> {
     const playwrightSweep = setInterval(() => { void playwrightHost.server.sweep().catch(() => {}); }, 60_000);
     playwrightSweep.unref();
     // Every provider's rate limits, kept here whether or not a window is open (core/headroom-board.ts).
-    const headroomFeed = new HeadroomFeed(() => headroomBufferMs(settings.snapshot()));
+    // A reading taken now is a sign-in that works (Tynn #1325), whosever turn or read it came from.
+    const headroomFeed = new HeadroomFeed(() => headroomBufferMs(settings.snapshot()), Date.now, (accountId) => { refusedSignIns.signedIn(accountId); });
     headroomFeedNow = headroomFeed;
     // A reading as shown: to this board and to the window's (main's), stamped with whose it is (readingAttribution above).
-    // A reading taken now is a sign-in that works (Tynn #1325), whosever turn or read it came from.
-    const offerReading = (provider: string, room: Headroom, stamp?: ReadingStamp): void => { if (stamp) refusedSignIns.signedIn(stamp.accountId); headroomFeed.offer(provider, room, stamp); engineHostOptions.onHeadroom(provider, room, stamp); };
+    const offerReading = (provider: string, room: Headroom, stamp?: ReadingStamp): void => { headroomFeed.offer(provider, room, stamp); engineHostOptions.onHeadroom(provider, room, stamp); };
     offerReadingNow = offerReading;
     // CLAUDE DESIGN'S AUTHORIZATION, EACH ACCOUNT'S OWN (Tynn #480, #1161, core/design-auth.ts): Authorized only after the call
     // that needed it succeeds on that account. Kept on disk; a change tells the windows to read the accounts again.

@@ -13,8 +13,8 @@ import { USAGE_FAILURE, type UsageFailure } from '../core/usage-failure.js';
  * mismatch with typed differences). Nothing is read from a credential file; nothing the CLI said is parsed as text.
  *
  * An account with its own directory is described there. The default home is described once, and its status belongs only to the
- * default-home account whose email it reports: another default-home account is not signed in now, and is shown with no live
- * state rather than someone else's. A describe that fails says nothing.
+ * default-home account whose email it reports: another default-home account is shown as elsewhere (Tynn #1325), with nothing of
+ * someone else's state; nobody signed in there is signed out for each of them. A describe that fails says nothing.
  */
 export interface ClaudeAccountsLivePorts {
     readonly accounts: () => readonly AccountRecord[];

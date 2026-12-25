@@ -480,7 +480,8 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'gapp-previews.ts': [1, LOOKED],
     'gapps-host.ts': [1, LOOKED],
     'gen-ca.ts': [1, BOTH],
-    'genie-host.ts': [8, BOTH],
+    // The ninth is refused-sign-ins.json (Tynn #1325): account ids Genie wrote down, no file of the person's.
+    'genie-host.ts': [9, BOTH],
     'genie-instructions.ts': [1, OWN],
     'genie-running-file.ts': [2, OWN],
     'github-account.ts': [2, OWN],

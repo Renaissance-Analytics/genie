@@ -6,6 +6,7 @@ import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
 import type { ClaudeAccountLive } from '../src/core/claude-accounts.js';
 import type { Headroom } from '../src/core/headroom.js';
+import { HeadroomFeed } from '../src/core/headroom-board.js';
 import { RefusedSignIns } from '../src/core/refused-sign-ins.js';
 import { switchTargets } from '../src/core/switch-offer.js';
 import { USAGE_FAILURE, usageFailureWords, UsageReadError } from '../src/core/usage-failure.js';
@@ -23,15 +24,15 @@ import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js
 const NOW = Date.UTC(2026, 11, 25, 9);
 const A = `account_${'a'.repeat(32)}`, B = `account_${'b'.repeat(32)}`;
 type Provider = 'claude' | 'codex';
-const record = (provider: Provider, id: string, label: string, over: Partial<AccountRecord> = {}): AccountRecord => ({
+const record = (provider: Provider, id: string, label: string, { configDir = `/accounts/${label}`, ...over }: Partial<Omit<AccountRecord, 'configDir'>> & { readonly configDir?: string | null } = {}): AccountRecord => ({
     id, provider, label, labelEdited: true, home: `/h/.${provider}`, legacy: false, createdAt: '2026-12-01T00:00:00Z',
-    identity: { name: null, email: `${label.toLowerCase()}@example.invalid`, plan: 'Max' }, configDir: `/accounts/${label}`, ...(provider === 'claude' ? { method: 'subscription' as const } : {}), ...over,
+    identity: { name: null, email: `${label.toLowerCase()}@example.invalid`, plan: 'Max' }, ...(configDir === null ? {} : { configDir }), ...(provider === 'claude' ? { method: 'subscription' as const } : {}), ...over,
 });
 const room = (left: number): Headroom => ({ plan: 'Max', window: '7d', leftPct: left, resetsAtMs: NOW + 9e7, over: false, windows: [{ window: '7d', usedPct: 100 - left, leftPct: left, resetsAtMs: NOW + 9e7, over: false }] });
 
 /** The host's parts as it joins them: the CLI's word for who is signed in, the reads, and the book between them. */
 function world(provider: Provider, options: { kept?: unknown; main?: boolean } = {}) {
-    const main = record(provider, A, 'Main'), aux = record(provider, B, 'Aux', options.main ? { configDir: undefined } : {});
+    const main = record(provider, A, 'Main'), aux = record(provider, B, 'Aux', options.main ? { configDir: null } : {});
     const list = [main, aux];
     // What `auth status` (or account/read) answers: signed in, signed out, or not at all.
     const cli: Record<string, boolean | 'silent'> = { [A]: true, [B]: true };
@@ -42,7 +43,7 @@ function world(provider: Provider, options: { kept?: unknown; main?: boolean } =
     const status = async (dir: string | null) => {
         const a = list.find((x) => (x.configDir ?? null) === dir)!, said = cli[a.id];
         if (said === 'silent') throw new Error('it did not answer');
-        return { signedIn: said, ...(said ? { email: a.identity.email } : {}), method: said ? 'claudeAi' : 'none', billing: said ? 'subscription' : 'unknown', loginExpiresAt: null, configDirectoryMatches: true, subscriptionType: said ? 'max' : undefined } as never;
+        return { signedIn: said, ...(said ? { email: a.identity.email } : {}), requestedConfigDir: dir, method: said ? 'subscription' : 'none', billing: said ? 'subscription' : 'none', loginExpiresAt: null, configDirectoryMatches: true, subscriptionType: said ? 'max' : undefined } as never;
     };
     const refused: RefusedSignIns = new RefusedSignIns({ load: () => options.kept, save: (ids) => { saved.push([...ids]); }, again: (id) => { probes.signedInAgain(id); }, changed: () => { look(); } });
     const ports = { accounts: () => list, describe: status, recordIdentity: async () => {}, changed: () => { look(); }, signedOut: refused };
@@ -114,6 +115,15 @@ describe('the saved sign-in is refused, and the CLI still says signed in', () =>
         expect([w.shown(), w.targets(), w.probes.state(B)]).toEqual([true, ['Aux'], null]);
     });
 
+    it('every reading says whose sign-in works, one held by the buffer too, and one of nobody says nothing', () => {
+        const worked: string[] = [], feed = new HeadroomFeed(() => 60_000, () => NOW, (id) => { worked.push(id); });
+        feed.offer('claude', room(60), { accountId: B, runId: 'r', fresh: true });
+        feed.offer('claude', room(59), { accountId: B, runId: 'r', fresh: false });
+        feed.offer('claude', room(58));
+        expect(feed.readingAt('claude', B)).toBe(NOW);
+        expect(worked).toEqual([B, B]);
+    });
+
     it('a sign-in ends it', async () => {
         const w = world('claude');
         w.ends(REFUSED);
@@ -167,14 +177,14 @@ describe('the saved sign-in is refused, and the CLI still says signed in', () =>
 });
 
 describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds one sign-in for every account of it', (provider) => {
-    const one = record(provider, A, 'Main', { configDir: undefined }), two = record(provider, B, 'Aux', { configDir: undefined });
+    const one = record(provider, A, 'Main', { configDir: null }), two = record(provider, B, 'Aux', { configDir: null });
     type Answer = { signedIn: boolean; email?: string } | 'silent';
     const main = (answer: Answer) => {
         const now = { answer }, list = [one, two];
         const describe = async () => {
             if (now.answer === 'silent') throw new Error('it did not answer');
             const { signedIn, email } = now.answer;
-            return { signedIn, ...(email ? { email } : {}), method: signedIn ? 'claudeAi' : 'none', billing: signedIn ? 'subscription' : 'unknown', loginExpiresAt: null, configDirectoryMatches: true } as never;
+            return { signedIn, ...(email ? { email } : {}), requestedConfigDir: null, method: signedIn ? 'subscription' : 'none', billing: signedIn ? 'subscription' : 'none', loginExpiresAt: null, configDirectoryMatches: true } as never;
         };
         const refused: RefusedSignIns = new RefusedSignIns({ changed: () => {} });
         const ports = { accounts: () => list, describe, defaultDir: () => null };
@@ -238,7 +248,7 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
     });
 
     it('an account nobody has named yet is not said to be signed out by a look, only by its own read', async () => {
-        const w = main(NOBODY), unnamed = record(provider, B, 'Account 1', { configDir: undefined, identity: { name: null, email: null, plan: null } });
+        const w = main(NOBODY), unnamed = record(provider, B, 'Account 1', { configDir: null, identity: { name: null, email: null, plan: null } });
         w.list.splice(0, 2, unnamed);
         await w.live.refresh();
         expect(w.live.view()[B]?.signedIn).toBe(provider === 'codex' ? false : undefined);
