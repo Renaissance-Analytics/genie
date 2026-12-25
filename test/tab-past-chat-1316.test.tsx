@@ -50,7 +50,11 @@ describe('Tab, with the chat over the page', () => {
         draw(false);
         expect(tab('hid1')).toBe('hid1');
         draw(true);
-        act(() => { document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); el('hid2').focus(); });
-        expect(document.activeElement!.id).toBe('hid2');
+        // After a Tab, too: once the key is up, or with a press, a move of the focus is not the key's.
+        for (const ended of [new KeyboardEvent('keyup', { key: 'Tab', bubbles: true }), new MouseEvent('pointerdown', { bubbles: true })]) {
+            expect(tab('seen')).toBe('seen');
+            act(() => { document.dispatchEvent(ended); el('hid2').focus(); });
+            expect(document.activeElement!.id).toBe('hid2');
+        }
     });
 });
