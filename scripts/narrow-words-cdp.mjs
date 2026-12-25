@@ -156,6 +156,42 @@ try {
         now = await said();
         check('720-the-open-chat-alone', now.inFront && now.cards === 0 && now.inChat === 1 && !now.small.some((s) => /approval/i.test(s)), 'in the chat, with no card and no small notice', now);
         await shot('notice-720-the-chat');
+
+        // The page behind the chat has the request too: nothing of it is reached unseen, by a key or through the chat.
+        const behind = await page.evaluate(() => {
+            const chat = document.querySelector('[data-chat="pinned"]'), left = chat.getBoundingClientRect().left;
+            const under = [...document.querySelectorAll('[data-toast-region] :is(button, input, a[href])')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.top >= 0 && r.bottom <= window.innerHeight && r.left + r.width / 2 > left && r.right <= window.innerWidth; });
+            return { under: under.length, through: under.filter((el) => { const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return el.contains(hit); }).map((el) => el.textContent.trim()) };
+        });
+        check('720-no-press-goes-through-the-chat', behind.under > 0 && behind.through.length === 0, 'what lies under the chat gets no press', behind);
+        const tabbed = async (shift) => {
+            const went = [];
+            for (let i = 0; i < 70; i++) {
+                for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: shift ? 8 : 0 });
+                went.push(await page.evaluate(() => { const el = document.activeElement, r = el.getBoundingClientRect(), left = document.querySelector('[data-chat="pinned"]').getBoundingClientRect().left; return { in: el.closest('[data-chat="pinned"]') ? 'chat' : el.closest('[data-toast-region]') ? 'page' : 'other', name: (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40), unseen: Boolean(el.closest('[data-toast-region]')) && r.left + r.width / 2 > left }; }));
+            }
+            return { page: went.filter((w) => w.in === 'page').length, chat: went.filter((w) => w.in === 'chat').length, unseen: went.filter((w) => w.unseen).map((w) => w.name) };
+        };
+        for (const [name, shift] of [['tab', false], ['shift-tab', true]]) {
+            const went = await tabbed(shift);
+            check(`720-${name}-stops-at-nothing-unseen`, went.page > 0 && went.chat > 0 && went.unseen.length === 0, 'the page and the chat are both gone through, and nothing under the chat has the focus', went);
+        }
+
+        // Answered on the page: both cards say so and go in the same draw.
+        await page.evaluate(() => {
+            window.bothCards = [];
+            const read = () => {
+                const at = ['[data-toast-region] [data-surface="agent"] [data-approval]', '[data-chat="pinned"] [data-approval]'].map((sel) => document.querySelector(sel));
+                const now = at.map((el) => (el === null ? 'gone' : el.querySelector('[data-approval-sending]') ? 'sending' : 'asks')).join('+');
+                if (window.bothCards.at(-1) !== now) window.bothCards.push(now);
+            };
+            read(); new MutationObserver(read).observe(document.body, { childList: true, subtree: true, attributes: true });
+            return true;
+        });
+        await press('[data-surface="agent"] [data-approval] [data-approval-option][data-tone="ok"]');
+        const seen = await until('both to go', async () => { const all = await page.evaluate(() => window.bothCards); return all.at(-1) === 'gone+gone' ? all : null; }).catch(() => page.evaluate(() => window.bothCards));
+        check('720-answered-in-one-place-gone-in-both', seen[0] === 'asks+asks' && seen.includes('sending+sending') && seen.at(-1) === 'gone+gone' && seen.every((s) => s.split('+')[0] === s.split('+')[1]), 'both say it is being sent, and both go at once', seen);
+        await shot('notice-720-answered');
     } else if (MODE === 'tabs') {
         const at = MORE[5];
         /** The strip as it is drawn: every tab and whether it is wholly in view, the one on screen, and what the button says. */

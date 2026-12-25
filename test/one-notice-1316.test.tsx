@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
-import { act, useLayoutEffect } from 'react';
+import { act, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentDetail } from '../src/renderer/bridge.js';
+import { approvalKey, type ApprovalAnswering } from '../src/core/approval-answering.js';
 import type { DeckItem } from '../src/core/deck.js';
 import { playAlertSound } from '../src/renderer/alert-sound.js';
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
@@ -32,23 +34,26 @@ const session = { running: true, turnState: 'working', startedAt: 1, pendingAppr
 const base: GenieSnapshot = { ...EMPTY_SNAPSHOT, agents: [agent('a1', 'atlas'), agent('a2', 'birch')] as never, workspaces: [{ id: 'w1', path: '/w/shop.example', name: 'shop.example', agentsKnown: true }] as never, deckItems: [], workstation: { name: 'station', healthy: true } };
 const nothing = (): void => {};
 
-function Window({ items, dnd, chat }: { items: DeckItem[]; dnd: boolean; chat: ChatThread | null }) {
+function Window({ items, dnd, chat, page, talk }: Shown) {
     const snapshot = { ...base, deckItems: items };
     const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, snapshot.agents);
     useAlerts(snapshot, { notification_sounds: true, do_not_disturb: dnd }, showAlert, undefined);
+    const [answering, setAnswering] = useState<ApprovalAnswering | null>(null);
     // What stands on the page after every draw, not only the last one.
     useLayoutEffect(() => { const now = small(); if (now.length > 0) drawn.push(now); });
     return (
-        <Shell route="genie://settings" snapshot={snapshot} servable={['dashboard', 'agent', 'workspace', 'settings']} agentDetail={null} agentResolved={false} selectedRowId={null}
-            chatThread={chat} chatSession={chat ? session : null} pinned={null} files={NO_FILES} alertToasts={alertToasts} onDismissAlert={dismissAlert}
+        <Shell route={page ? 'genie://agent/a1?tab=stream' : 'genie://settings'} snapshot={snapshot} servable={['dashboard', 'agent', 'workspace', 'settings']} agentDetail={page} agentResolved={page !== null} selectedRowId={null}
+            chatThread={chat} chatSession={chat ? talk : null} pinned={null} files={NO_FILES} alertToasts={alertToasts} onDismissAlert={dismissAlert}
             features={{ ...EMPTY_FEATURES, settings: { ...EMPTY_FEATURES.settings, values: { do_not_disturb: dnd } } }}
             onNavigate={nothing} onOpenAgent={nothing} onChatAgent={nothing} onAddAgent={nothing} onAddWorkspace={nothing} onOpenPalette={nothing} onSelectRow={nothing} onSend={nothing}
-            onToggleFilesPin={nothing} onCloseChat={nothing} answeringApproval={null} onAnswerApproval={nothing} onAnswerDeckItem={nothing} />
+            onToggleFilesPin={nothing} onCloseChat={nothing} answeringApproval={answering} onAnswerApproval={(agentId, optionId, _note, approval) => { answered.push(optionId); setAnswering({ agentId, key: approvalKey(approval), optionId }); }} onAnswerDeckItem={nothing} />
     );
 }
-let now = { items: [] as DeckItem[], dnd: false, chat: thread as ChatThread | null };
+interface Shown { items: DeckItem[]; dnd: boolean; chat: ChatThread | null; page: AgentDetail | null; talk: ShellProps['chatSession'] }
+let answered: string[] = [];
+let now: Shown = { items: [], dnd: false, chat: thread, page: null, talk: session };
 const draw = (over: Partial<typeof now> = {}): void => { now = { ...now, ...over }; act(() => root.render(<Window {...now} />)); };
-beforeEach(() => { now = { items: [], dnd: false, chat: thread }; });
+beforeEach(() => { answered = []; now = { items: [], dnd: false, chat: thread, page: null, talk: session }; });
 const small = (): string[] => [...document.querySelectorAll('[data-alert-toast]')].map((el) => (el.textContent ?? '').replace('×', ''));
 const cards = (): (string | null)[] => [...document.querySelectorAll('[data-approval-toast]')].map((el) => el.getAttribute('data-approval-toast'));
 const openChat = (): void => { act(() => width(720)); act(() => host.querySelector<HTMLElement>('[data-chat-strip]')!.click()); };
@@ -102,5 +107,33 @@ describe('under Do Not Disturb no card is drawn', () => {
         draw({ items: [ATLAS, BIRCH] });
         expect(small()).toHaveLength(1);
         expect(small()[0]).toContain('npm publish');
+    });
+});
+
+describe('the agent’s own page behind its open chat', () => {
+    const none = { ...session, pendingApproval: null } as unknown as ShellProps['chatSession'];
+    const detail = (of: ShellProps['chatSession']): AgentDetail => ({ agent: { id: 'a1', name: 'atlas', provider: 'claude', workspaceId: 'w1', fidelity: 'declared', cwd: '/w/shop.example' }, session: of, rows: [], events: [] }) as unknown as AgentDetail;
+    const page = (): Element | null => document.querySelector('[data-surface="agent"] [data-approval]'), talk = (): Element | null => document.querySelector('[data-chat="pinned"] [data-approval]');
+    const both = (): [boolean, boolean] => [page() !== null, talk() !== null];
+    const sending = (): number => [page(), talk()].filter((el) => el?.querySelector('[data-approval-sending]')).length;
+
+    it.each([['the page', page], ['the chat', talk]] as const)('answered on %s, both say it is being sent', (_where, at) => {
+        draw({ page: detail(session), items: [ATLAS] });
+        openChat();
+        expect(both()).toEqual([true, true]);
+        act(() => { at()!.querySelector<HTMLElement>('[data-approval-option="yes"]')!.click(); });
+        expect(answered).toEqual(['yes']);
+        expect(sending()).toBe(2);
+    });
+
+    it('and both go in the same draw, whichever of the two is read first', () => {
+        for (const first of [{ page: detail(none) }, { talk: none }]) {
+            draw({ page: detail(session), talk: session, items: [ATLAS] });
+            if (!document.querySelector('[data-chat-place="over"]')) openChat();
+            draw(first);
+            expect(both()).toEqual([true, true]);
+            draw({ page: detail(none), talk: none, items: [] });
+            expect(both()).toEqual([false, false]);
+        }
     });
 });
