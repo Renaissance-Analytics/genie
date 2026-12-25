@@ -125,8 +125,8 @@ export function remoteAgentsOf(answer: unknown, projectId: string): RemoteAgent[
 
 /** Main-process vault and identity provisioner. No project file supplies or receives an agent credential. */
 export function tynnAgentIdentities(ports: AgentCredentialPorts) {
-    /** The file's permissions are made right once. Its contents are read each time: another process may write it (the one-time move). */
-    let prepared = false;
+    /** The file's permissions are made right once, for all who read it first: a second time, beside a write, would be refused on Windows. Its contents are read each time: another process may write it (the one-time move). */
+    let prepared: Promise<void> | null = null;
     let writes: Promise<unknown> = Promise.resolve();
     const inFlight = new Map<string, Promise<TynnAgentToken>>();
     const projects = new Map<string, Promise<unknown>>();
@@ -139,7 +139,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
     const load = async (): Promise<Record<string, Stored>> => {
         let text: string;
         try {
-            if (!prepared) { await preparePrivateCredential(ports.file); prepared = true; }
+            await (prepared ??= preparePrivateCredential(ports.file).catch((error: unknown) => { prepared = null; throw error; }));
             text = await readFile(ports.file, 'utf8');
         }
         catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; throw new ProvisionFailure('storage', 'The private Tynn agent vault could not be read.'); }
