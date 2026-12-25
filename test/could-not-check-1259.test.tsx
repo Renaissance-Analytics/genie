@@ -178,7 +178,7 @@ const press = (sel: string) => act(async () => { q(sel)!.click(); });
 const toolchain = (tc: FeatureData['toolchain'], selected?: string) => act(async () => root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: tc }} onAction={onAction} onNavigate={() => {}} {...(selected ? { selected } : {})} />));
 const LOOK = { host: 'studio', driver: null, driving: false, locked: false, viewOnly: true, readonly: false, isOwner: false, onTakeControl: () => {}, onDisconnect: () => {} };
 const shell = (route: string, tc: FeatureData['toolchain'], look = false, workspaces: readonly { id: string; path: string; agentsKnown: boolean }[] = [{ id: 'w', path: '/w/w', agentsKnown: true }]) => act(async () => root.render(
-    <Shell route={route} snapshot={{ ...EMPTY_SNAPSHOT, workspaces: [...workspaces], deckItems: [] }} features={{ ...EMPTY_FEATURES, toolchain: tc }} onFeature={onAction}
+    <Shell route={route} snapshot={{ ...EMPTY_SNAPSHOT, workspaces: [...workspaces], deckItems: [] }} features={{ ...EMPTY_FEATURES, toolchain: tc }} onFeature={(a) => onAction(a)}
         servable={['dashboard', 'agent', 'settings', 'knowledge']} agentDetail={null} agentResolved selectedRowId={null} chatThread={null} pinned={null}
         onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}}
         onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} now={1} {...(look ? { remote: LOOK } : {})} />,
@@ -233,6 +233,7 @@ describe('Settings, Providers', () => {
         await providers(null);
         expect(sent).toEqual([{ kind: 'toolchain.check' }]);
         expect(block().textContent).toContain('Checking what is installed');
+        // Drawn again as the window draws it, with everything it is handed made anew.
         await providers(null);
         expect(sent).toHaveLength(1);
         await providers(section(tool({ installed: '2.1.300', tone: 'up-to-date' })));
