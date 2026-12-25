@@ -247,8 +247,12 @@ try {
     // C7: Take Over.
     await page.call((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, wren.id);
     check('C7a', Boolean(await maybe('Take over', () => press('[data-surface="agent"] [data-action="take-over"]'), 30_000)), 'Take over takes a click');
-    const ran = await maybe('Codex in a terminal', async () => calls().find((c) => Array.isArray(c.args) && c.args.length === 0) ?? null, 60_000);
-    check('C7b', ran?.home === studio.configDir, 'Codex runs in Studio\'s own folder', ran);
+    // Codex itself, with nothing beside what a Take Over gives it (Tynn #1230): Genie's tools for this session, and no way for its key to reach a command.
+    const ran = await maybe('Codex in a terminal', async () => calls().find((c) => Array.isArray(c.args) && (c.args.length === 0 || c.args[0] === '-c')) ?? null, 60_000);
+    const given = (ran?.args ?? []).map((a) => a.replace(/(127[.]0[.]0[.]1:)[0-9]+/, '$1PORT').replace(/takeover_[0-9a-f-]{36}$/, 'takeover_ID'));
+    const wanted = ['mcp_servers.genie.url=http://127.0.0.1:PORT/mcp', 'mcp_servers.genie.bearer_token_env_var=GENIE_MCP_TOKEN', 'mcp_servers.genie.http_headers.Mcp-Param-Genie-Session=takeover_ID',
+        'features.shell_snapshot=false', 'shell_environment_policy.set.GENIE_MCP_TOKEN='].flatMap((set) => ['-c', set]);
+    check('C7b', ran?.home === studio.configDir && JSON.stringify(given) === JSON.stringify(wanted), 'Codex runs in Studio\'s own folder, with exactly the settings of a Take Over', { home: ran?.home, args: given });
     const takeOverWindow = await maybe('its window', async () => (await targets(PORT)).find((t) => t.type === 'page' && t.webSocketDebuggerUrl && /#genie:\/\/(?:[^/?#]+\/)?takeover\//.test(String(t.url))) ?? null, 30_000);
     demand(takeOverWindow, 'no Take Over window');
     const tui = await Cdp.connect(takeOverWindow.webSocketDebuggerUrl);
