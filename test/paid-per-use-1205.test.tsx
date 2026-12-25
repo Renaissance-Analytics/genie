@@ -445,6 +445,10 @@ describe('in the windows', () => {
         expect(card.querySelector('[data-account-usage-reading]')).not.toBeNull();
         const button = card.querySelector<HTMLButtonElement>(`${READ} [data-action="check-usage"]`)!;
         expect([button.disabled, button.getAttribute('data-host-action'), button.getAttribute('aria-busy')]).toEqual([true, 'accounts.read-usage', 'true']);
+        // Its work is drawn once, at the button; and no button is moved to the middle of its card.
+        expect(card.querySelectorAll('.animate-spin')).toHaveLength(1);
+        expect(button.contains(card.querySelector('.animate-spin'))).toBe(true);
+        expect([...document.querySelectorAll('[data-account-popover="claude"] [data-action="check-usage"]')].filter((b) => b.closest('[data-usage-ask], [data-account-usage-paid]') === null)).toEqual([]);
         // CONTROL: another account's, which is not being read, does not wait.
         const other = document.querySelector<HTMLButtonElement>(`[data-account-popover="claude"] [data-account="${C}"] [data-action="check-usage"]`)!;
         expect([other.disabled, other.getAttribute('data-host-action')]).toEqual([false, 'accounts.read-usage']);
