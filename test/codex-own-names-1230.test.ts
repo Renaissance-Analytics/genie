@@ -170,6 +170,8 @@ describe('a file Codex itself will not start with', () => {
     });
 
     it('its agent’s session says it', async () => {
+        // A Codex that is there, whatever this computer has: with none, the session says that instead.
+        vi.stubEnv('GENIE2_CODEX_BINARY', process.execPath);
         put(workspaceFile(), '[mcp_servers.keep]\nenabled = true\n');
         const t = session('codex'); await t.start();
         await vi.waitFor(() => expect(t.events()).not.toBeNull());

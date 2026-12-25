@@ -304,7 +304,7 @@ describe('the sync: each file stands alone', () => {
 });
 
 /** A sentence that asks for a step on a file: it begins with the step, or says the person must take it. */
-const ASKS = /(?:^|[.!?:;,] )(?:please |then |or |and )*(?:edit|open|change|fix|repair|remove|delete|rename|correct|check|restore|move|add|put|replace)\b[^.!?]*?(?:\bfiles?\b|[.]json\b|[.]toml\b|\bentry\b|\bentries\b|\bconfig\b)|\b(?:must|please|by hand|you (?:can|need to|have to))\b[^.!?]*?(?:[.]json\b|[.]toml\b|(?:tynn|genie|mcp|server) entry\b)/i;
+const ASKS = /(?:^|[.!?:;,] )(?:please |then |or |and )*(?:edit|open|change|fix|repair|remove|delete|rename|correct|check|restore|move|add|put|replace)\b(?:[^.!?]|[.](?=\S))*?(?:\bfiles?\b|[.]json\b|[.]toml\b|\bentry\b|\bentries\b|\bconfig\b)|\b(?:must|please|by hand|you (?:can|need to|have to))\b(?:[^.!?]|[.](?=\S))*?(?:[.]json\b|[.]toml\b|(?:tynn|genie|mcp|server) entry\b)/i;
 /** What an agent reads (its tools), and the compliance pages: no step for the person about an agent's MCP files. */
 const NOT_FOR_THE_PERSON = /^(?:main[/]mcp-tools|core[/]mcp-tool-summaries|core[/]compliance[/])/;
 const textsOf = (code: string): string[] => [...code.replace(/[/][*][^]*?[*][/]|^ *[/][/].*$/gm, '').matchAll(/'([^'\n]*)'|`([^`]*)`|"([^"\n]*)"|>([^<>{}]+)</g)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '').trim());

@@ -35,7 +35,7 @@ const OWN = `own-key-${randomUUID()}`, SHARED = `shared-key-${randomUUID()}`, TO
 interface Body { readonly id?: number | string; readonly method?: string; readonly params?: { readonly protocolVersion?: string }; readonly input?: ReadonlyArray<{ readonly type?: string; readonly output?: unknown }>; readonly tools?: ReadonlyArray<{ readonly name?: string }> }
 let asked: string[] = [], turns = 0, seen: string | null = null;
 /** The names of the variables a command has, those with nothing in them left out. */
-const LIST = process.platform === 'win32' ? '(Get-ChildItem env:).Name' : 'env | grep -E "^[A-Za-z_]+=." | cut -d= -f1';
+const LIST = process.platform === 'win32' ? '(Get-ChildItem env: | Where-Object { $_.Value }).Name' : 'env | grep -E "^[A-Za-z_]+=." | cut -d= -f1';
 const SHELLS = ['exec_command', 'shell_command', 'shell'];
 const server = createServer((req, res) => {
     let raw = '';
@@ -116,7 +116,9 @@ async function row(label: string, how: 'nothing' | 'key' | 'no key', entry: Entr
     const until = async (done: () => boolean, ms: number): Promise<boolean> => { for (const end = Date.now() + ms; Date.now() < end && !exited;) { if (done()) return true; await sleep(100); } return done(); };
     await sleep(12_000);
     terminals.write(id, 'Say done.'); await sleep(800); terminals.write(id, '\r');
-    const answered = await until(() => turns > 0 && seen !== null, 45_000);
+    // The first start in a new folder takes longer than the others, and an Enter pressed before it is ready is lost.
+    if (!await until(() => turns > 0, 20_000)) terminals.write(id, '\r');
+    const answered = await until(() => turns > 0 && seen !== null, 60_000);
     await sleep(2000);
     const lines = commandLines(), scrollback = terminals.scrollback(id) ?? '';
     if (!exited) terminals.close(id);
