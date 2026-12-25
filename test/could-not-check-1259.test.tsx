@@ -16,7 +16,6 @@ import { probeToolNamed } from '../src/main/toolchain-prober.js';
 import { EMPTY_SNAPSHOT } from '../src/renderer/bridge.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
-import { OnlyLookProvider } from '../src/renderer/only-look.js';
 import { Shell } from '../src/renderer/Shell.js';
 import { toolchainProblems } from '../src/renderer/toolchain-view.js';
 
@@ -169,22 +168,22 @@ beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     host = document.createElement('div'); document.body.append(host); root = createRoot(host); sent = []; answers = [];
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); });
+// Every press is answered: a button's work is the window's, and one left at work here would take no press in the next test.
+afterEach(async () => { await answer({ ok: true }); act(() => root.unmount()); host.remove(); });
 /** The host, whose answer comes when the test says. */
 const onAction = (a: FeatureAction) => { sent.push(a); return new Promise<ActOutcome>((done) => { answers.push(done); }); };
 const answer = (outcome: ActOutcome) => act(async () => { answers.splice(0).forEach((done) => done(outcome)); });
 const q = (sel: string) => host.querySelector<HTMLElement>(sel);
 const press = (sel: string) => act(async () => { q(sel)!.click(); });
 const toolchain = (tc: FeatureData['toolchain'], selected?: string) => act(async () => root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: tc }} onAction={onAction} onNavigate={() => {}} {...(selected ? { selected } : {})} />));
-const shell = (route: string, tc: FeatureData['toolchain'], look: string | null = null, workspaces: readonly { id: string; path: string; agentsKnown: boolean }[] = [{ id: 'w', path: '/w/w', agentsKnown: true }]) => act(async () => root.render(
-    <OnlyLookProvider reason={look}>
-        <Shell route={route} snapshot={{ ...EMPTY_SNAPSHOT, workspaces: [...workspaces], deckItems: [] }} features={{ ...EMPTY_FEATURES, toolchain: tc }} onFeature={onAction}
-            servable={['dashboard', 'agent', 'settings', 'knowledge']} agentDetail={null} agentResolved selectedRowId={null} chatThread={null} pinned={null}
-            onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}}
-            onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} now={1} />
-    </OnlyLookProvider>,
+const LOOK = { host: 'studio', driver: null, driving: false, locked: false, viewOnly: true, readonly: false, isOwner: false, onTakeControl: () => {}, onDisconnect: () => {} };
+const shell = (route: string, tc: FeatureData['toolchain'], look = false, workspaces: readonly { id: string; path: string; agentsKnown: boolean }[] = [{ id: 'w', path: '/w/w', agentsKnown: true }]) => act(async () => root.render(
+    <Shell route={route} snapshot={{ ...EMPTY_SNAPSHOT, workspaces: [...workspaces], deckItems: [] }} features={{ ...EMPTY_FEATURES, toolchain: tc }} onFeature={onAction}
+        servable={['dashboard', 'agent', 'settings', 'knowledge']} agentDetail={null} agentResolved selectedRowId={null} chatThread={null} pinned={null}
+        onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}}
+        onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} now={1} {...(look ? { remote: LOOK } : {})} />,
 ));
-const providers = (tc: FeatureData['toolchain'], look: string | null = null) => shell('genie://settings/providers', tc, look);
+const providers = (tc: FeatureData['toolchain'], look = false) => shell('genie://settings/providers', tc, look);
 const block = () => q('[data-settings-providers]')!;
 
 describe('the Toolchain page', () => {
@@ -196,7 +195,9 @@ describe('the Toolchain page', () => {
         expect(q('[data-in-use="claude-code"]')!.textContent).toBe('Could not check');
         expect(q('[data-tool-problem="claude-code"]')!.textContent).toBe(WHY);
         expect(card().querySelector('[data-card-status]')!.getAttribute('aria-label')).toBe('Could not check');
-        expect(host.textContent).not.toMatch(/not installed|isn't installed|Repair|did not answer/i);
+        expect(host.textContent).not.toMatch(/not installed|isn't installed|Claude Code did not answer/i);
+        // CONTROL: "Check and repair", over all of them, stays; no button of its own says Repair.
+        expect(host.textContent).not.toMatch(/Repair/);
         expect(q('[data-action="toolchain-install"], [data-action="toolchain-repair-cli"]')).toBeNull();
     });
     it('its panel claims neither', async () => {
@@ -263,15 +264,15 @@ describe('Settings, Providers', () => {
         expect(q('[data-provider="claude"]')!.textContent).toBe('not installedInstall in Toolchain');
     });
     it('a window that may only look asks for nothing and does not turn', async () => {
-        await providers(null, 'You can only look here');
+        await providers(null, true);
         expect(sent).toEqual([]);
         expect(q('[data-tool-scan="off"]')!.textContent).toBe('Not checked yet');
     });
 });
 
 it('the first-run page does not say that no agent CLI is installed', async () => {
-    await shell('genie://dashboard', section(missing), null, []);
+    await shell('genie://dashboard', section(missing), false, []);
     expect(host.textContent).toContain('No agent provider is installed yet');
-    await shell('genie://dashboard', section(unchecked), null, []);
+    await shell('genie://dashboard', section(unchecked), false, []);
     expect(host.textContent).not.toContain('No agent provider is installed yet');
 });
