@@ -45,6 +45,8 @@ const plugin = (id: string, over: { version?: string; mcp?: unknown; manifest?: 
 };
 const on = (...ids: string[]) => ids.map((id) => `[plugins."${id}"]\nenabled = true\n`).join('');
 const copyOf = (id: string) => { const [name, market] = id.split('@') as [string, string]; return join(dir, 'plugins', 'cache', market, name); };
+/** Genie's own folders beside the account's plugins: a copy being made, or put aside. */
+const aside = () => readdirSync(join(dir, 'plugins')).filter((n) => n.startsWith('.genie'));
 const rule = (words: string[], decision: string) => `prefix_rule(pattern=${JSON.stringify(words)}, decision="${decision}")\n`;
 
 describe('config.toml is edited, never replaced', () => {
@@ -267,7 +269,7 @@ describe('what follows, part by part', () => {
         apply();
         expect(readdirSync(join(dir, 'skills'))).toEqual(['a']);
     });
-    it('plugins: only ones turned on; an update comes along; one the account updated or removed itself is its own', () => {
+    it('plugins: only ones turned on; an update comes along; one the account updated or removed itself is its own', async () => {
         config(`${on('p@m', 'q@m')}[plugins."off@m"]\nenabled = false\n`);
         plugin('p@m'); plugin('q@m'); plugin('off@m');
         apply();
@@ -284,7 +286,21 @@ describe('what follows, part by part', () => {
         expect(readdirSync(copyOf('p@m'))).toEqual(['9.0.0']);
         expect(existsSync(copyOf('q@m'))).toBe(false);
         expect(at('plugins', 'q@m', 'enabled')).toBeUndefined();
-        expect(readdirSync(join(dir, 'plugins')).filter((n) => n.startsWith('.genie'))).toEqual([]);
+        await vi.waitFor(() => { expect(aside()).toEqual([]); });
+    });
+    it('an old copy of a plugin is out of the way at once and deleted off the host loop; one left there goes the next time, a link in it as a link', async () => {
+        config(on('p@m')); plugin('p@m');
+        apply();
+        apply([]);
+        // Not there for Codex any more, and its files not yet deleted: the host went on.
+        expect([existsSync(copyOf('p@m')), aside().length]).toEqual([false, 1]);
+        await vi.waitFor(() => { expect(aside()).toEqual([]); });
+        const left = join(dir, 'plugins', '.genie-0123abcd-old'), theirs = join(dir, 'plugins', '.genie-notes');
+        put(join(left, 'a.txt'), 'x'); put(join(theirs, 'a.txt'), 'x'); put(join(root, 'elsewhere', 'keep.txt'), 'x');
+        symlinkSync(join(root, 'elsewhere'), join(left, 'link'), 'junction');
+        apply();
+        await vi.waitFor(() => { expect(aside()).toEqual(['.genie-notes']); });
+        expect(existsSync(join(root, 'elsewhere', 'keep.txt'))).toBe(true);
     });
     it('a plugin Genie cannot check stays: a declaration it cannot read or that leads out of it, a link out of it, a name that is a path', () => {
         config(on('bad@m', 'out@m', 'far@m', 'link@m', 'good@m') + '[plugins."..@.."]\nenabled = true\n');
@@ -435,14 +451,14 @@ describe('what the account changed is the account\'s', () => {
         expect(apply().problems).toEqual(['config.toml: the main one cannot be read']);
         expect([mine(), existsSync(copyOf('p@m'))]).toEqual([now, true]);
     });
-    it('the account removed: links and copies go, the main one keeps everything; the main folder itself is never an account\'s', () => {
+    it('the account removed: links and copies go, the main one keeps everything; the main folder itself is never an account\'s', async () => {
         config(on('p@m')); plugin('p@m'); put(join(main, 'skills', 's', 'SKILL.md'), 'S');
         expect(prepareCodexAccountDir(dir, main)).toEqual({ ok: true });
         apply();
         const before = everything(main);
         expect(applyCodexFollow({ main, dir: main, parts: SAME })).toEqual({ problems: [] });
         expect(everything(main)).toBe(before);
-        expect(removeCodexAccountDir(dir, join(root, 'accounts'))).toEqual({ ok: true });
+        expect(await removeCodexAccountDir(dir, join(root, 'accounts'))).toEqual({ ok: true });
         expect(existsSync(dir)).toBe(false);
         expect(everything(main)).toBe(before);
     });

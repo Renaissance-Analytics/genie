@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync, symlinkSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { renameOverSync } from '../core/atomic-rename.js';
 import { mayHoldKey, pluginServerId, type FollowFound, type FollowPartId } from '../core/account-settings-follow.js';
 import { tomlNames, tomlReader, withTomlValue, type TomlValue } from '../core/codex-config.js';
 import { codexRulesOf, type CodexRules } from '../core/codex-rules.js';
-import { readText, removeLink, removeTree } from './claude-account-dirs.js';
+import { readText, removeLink } from './claude-account-dirs.js';
 import { followFile, isFolder, linkOf, samePath, writeWhole } from './claude-settings-follow.js';
+import { removeTreeNoFollow } from './workspace-move-copy.js';
 
 /**
  * CODEX'S SETTINGS, PASSED ON TO AN ACCOUNT'S OWN FOLDER (Tynn #1187). `config.toml` is NEVER linked or copied: it is where keys are
@@ -251,27 +252,34 @@ function pluginUnits(main: string, dir: string, config: { text: string; read: Re
     return { units, plugins };
 }
 
+/** A folder of Genie's own beside the account's plugins: a copy being made, or one put aside to be deleted. */
+const ASIDE = /^[.]genie-[0-9a-f]{8}(?:-old)?$/;
+const asideIn = (dir: string): string => join(dir, 'plugins', `.genie-${randomUUID().slice(0, 8)}`);
+/** Deleted off the host's loop (Tynn #1240), never through a link. What stays, a file in use or a host that ended, goes the next time. */
+function deleteAside(path: string): void { void removeTreeNoFollow(path, 1).catch(() => {}); }
+
 /** The plugins' files made to match. A copy is Genie's while it is what Genie put there. */
 function followPlugins(main: string, dir: string, wanted: ReadonlyMap<string, string>, last: Note['plugins'], refused: ReadonlySet<string>, problems: string[]): Note['plugins'] {
     const noted: Record<string, { from: string; here: string }> = {};
     if ([join(dir, 'plugins'), join(dir, 'plugins', 'cache')].some((p) => linkOf(p) !== null)) return last;
+    if (isFolder(join(dir, 'plugins'))) for (const name of readdirSync(join(dir, 'plugins'))) if (ASIDE.test(name)) deleteAside(join(dir, 'plugins', name));
     for (const id of new Set([...Object.keys(last), ...wanted.keys()])) {
         if (!PLUGIN.test(id)) continue;
         const to = cacheOf(dir, id), from = wanted.get(id), had = Object.hasOwn(last, id) ? last[id]! : undefined, there = isFolder(to);
         try {
             const mine = had !== undefined && there && pluginAt(to)?.mark === had.here;
-            if (from === undefined || refused.has(id) || refused.has(keyOf(HOOKS))) { if (mine) { removeTree(to); if (readdirSync(dirname(to)).length === 0) removeTree(dirname(to)); } continue; }
+            if (from === undefined || refused.has(id) || refused.has(keyOf(HOOKS))) { if (mine) { const old = asideIn(dir); renameSync(to, old); deleteAside(old); if (readdirSync(dirname(to)).length === 0) rmdirSync(dirname(to)); } continue; }
             // Its own, or taken out: the account's.
             if (had === undefined ? there : !mine) { if (had !== undefined) noted[id] = had; continue; }
             if (had?.from === from) { noted[id] = had; continue; }
             // Whole or not at all, and never half of one version under another's name.
-            const temp = join(dir, 'plugins', `.genie-${randomUUID().slice(0, 8)}`), old = `${temp}-old`;
+            const temp = asideIn(dir), old = `${temp}-old`;
             try {
                 copyTree(cacheOf(main, id), temp);
                 mkdirSync(dirname(to), { recursive: true });
                 if (there) renameSync(to, old);
                 try { renameOverSync(temp, to); } catch (error) { if (there) renameSync(old, to); throw error; }
-            } finally { for (const left of [temp, old]) if (isFolder(left)) removeTree(left); }
+            } finally { for (const left of [temp, old]) if (isFolder(left)) deleteAside(left); }
             noted[id] = { from, here: pluginAt(to)?.mark ?? '' };
         } catch (error) {
             problems.push(`plugin ${id}: ${(error as NodeJS.ErrnoException).code ?? 'failed'}`);
