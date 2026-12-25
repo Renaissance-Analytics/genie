@@ -37,6 +37,21 @@ export interface TitleFit {
 /** Nothing measured yet: one row, all of it. */
 export const ALL_FITS: TitleFit = { second: null, word: true, version: true, address: true };
 
-export function titleFit(_w: TitleWidths): TitleFit {
-    return ALL_FITS;
+export function titleFit(w: TitleWidths): TitleFit {
+    if (!(w.bar > 0)) return ALL_FITS;
+    const row = w.bar - TITLE_PADDING;
+    // The window's own buttons lie over the first row only.
+    const first = row - w.controls;
+    const bare = w.mark + TITLE_GAP + w.icons;
+    const word = bare + w.word <= first;
+    const tools = word ? bare + w.word : bare;
+    const end = w.end > 0 ? TITLE_GAP + w.end : 0;
+    const together = tools + TITLE_GAP + w.place;
+    const second = together + end <= first || w.place + w.end === 0 ? null : together <= first ? 'end' : 'place';
+    // What each row has left once everything that stays is in it.
+    const left = first - (second === 'place' ? tools : second === 'end' ? together : together + end);
+    const beside = (second === 'place' ? row - w.place - end : left) - TITLE_GAP;
+    const address = w.address > 0 && beside >= Math.min(w.address, ADDRESS_LEAST);
+    const taken = address && second !== 'place' ? TITLE_GAP + w.address : 0;
+    return { second, word, version: left - taken >= w.version, address };
 }

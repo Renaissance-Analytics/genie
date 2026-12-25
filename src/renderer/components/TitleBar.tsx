@@ -1,7 +1,8 @@
 import { HostButton } from './HostButton.js';
 import { browserPlatformHints, Button, detectPlatform, Icon, modifierKeyLabel, Popover, Tooltip, type FancyPlatform } from '@particle-academy/react-fancy';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { FEATURE_ICONS } from '../../core/rail-view.js';
+import { ALL_FITS, titleFit, type TitleFit } from '../../core/title-fit.js';
 import type { GAppListing } from '../../core/gapps.js';
 import { GAppStoreFlyout, type GAppStoreActions } from './GAppStore.js';
 import type { UpdateChip } from '../../core/update-chip.js';
@@ -20,11 +21,14 @@ import { HostUpdateMenu, type HostUpdateControl } from './HostUpdatePrompt.js';
 import type { OutsideExchange } from '../../core/outside-comms.js';
 
 /**
- * THE TITLE BAR — 36px, and the only chrome that is on every surface.
+ * THE TITLE BAR — 36px while all of it fits on one row, and the only chrome that is on every surface.
  *
  * Left to right: the brand mark, `Genie`, the Command Window's search icon, the four feature icons and the system
  * icons, **the current route**, the running flows, and (at the right end) the remote badge, the update, the account
  * pills and the workstation chip.
+ *
+ * In a narrow window the version goes, then the address; what still does not fit goes to a second row (Tynn #1317,
+ * core/title-fit.ts), never out of the window or under its own buttons. Both rows move the window.
  *
  * ## Why the route is in the chrome
  *
@@ -176,6 +180,54 @@ export interface RemoteBadge {
  */
 const tipBeside = (open: boolean): string => (open ? 'hidden' : '');
 
+/** Out of the row, of sight, of a click and of a screen reader, and still as wide as it is, so that it can come back. */
+const AWAY = 'pointer-events-none invisible absolute left-0 top-0';
+
+/** What of the bar is drawn on which row, from the widths its parts have in this window (core/title-fit.ts). */
+function useTitleFit(controls: number): [RefObject<HTMLDivElement | null>, TitleFit] {
+    const bar = useRef<HTMLDivElement | null>(null);
+    const [fit, setFit] = useState<TitleFit>(ALL_FITS);
+    const read = useRef<() => void>(() => {});
+    read.current = () => {
+        const el = bar.current;
+        if (!el) return;
+        const wide = (part: string): number => Math.ceil(el.querySelector(`[${part}]`)?.getBoundingClientRect().width ?? 0);
+        // As wide as its words are, also while it is cut; a browser says it rounded.
+        const whole = (part: string): number => {
+            const at = el.querySelector(`[${part}]`), cut = at?.querySelector('.truncate');
+            return at && at.scrollWidth > 0 ? at.scrollWidth + (cut ? cut.scrollWidth - cut.clientWidth : 0) + 1 : 0;
+        };
+        const and = (width: number, more: number): number => (width > 0 ? width + more : 0);
+        const name = whole('data-title-workspace'), flows = wide('data-flow-pills');
+        const next = titleFit({
+            bar: Math.floor(el.getBoundingClientRect().width), controls, mark: wide('data-title-mark'), icons: wide('data-title-icons'),
+            // With the room inside its button and the gap beside it; the version with the gap before it.
+            word: and(whole('data-title-word'), 14), version: and(whole('data-running-version'), 8),
+            place: name > 0 && flows > 0 ? name + 12 + flows : name + flows, address: whole('data-route'), end: wide('data-title-end'),
+        });
+        setFit((now) => (now.second === next.second && now.word === next.word && now.version === next.version && now.address === next.address ? now : next));
+        // What fills the window begins under the bar (core/preview-full.ts): its drag area would take their clicks.
+        document.documentElement.style.setProperty('--title-bar-height', `${el.getBoundingClientRect().height}px`);
+    };
+    // Before it is painted, at every draw: a name, a badge or a flow may be new.
+    useLayoutEffect(() => { read.current(); });
+    useLayoutEffect(() => {
+        const el = bar.current;
+        const gone = () => { document.documentElement.style.removeProperty('--title-bar-height'); };
+        if (!el || typeof ResizeObserver === 'undefined') return gone;
+        const observer = new ResizeObserver(() => read.current());
+        observer.observe(el);
+        // The right end's own parts change without the bar being drawn again (a limit read, a menu's words).
+        const end = el.querySelector('[data-title-end]');
+        if (end) observer.observe(end);
+        return () => { observer.disconnect(); gone(); };
+    }, []);
+    return [bar, fit];
+}
+
+/** Here the second row begins. */
+const TitleBreak = () => <span aria-hidden="true" data-title-break="" className="h-0 basis-full" />;
+
 export function TitleBar(props: TitleBarProps) {
     // A workspace window (Tynn #690) carries none of the workstation's controls, whatever it was handed.
     const scopedHome = props.scopedHome;
@@ -219,6 +271,7 @@ export function TitleBar(props: TitleBarProps) {
         if (platform === undefined) setResolved(detectPlatform(browserPlatformHints()));
     }, [platform]);
 
+    const [bar, fit] = useTitleFit(controlsInset);
     const modifier = modifierKeyLabel(platform ?? resolved);
     // The key that ACTUALLY opens it (Tynn #759): Genie's default reads as before; a remapped one by its own name.
     const hint = paletteKey === undefined || paletteKey === DEFAULT_HOTKEYS.commandWindow
@@ -227,14 +280,17 @@ export function TitleBar(props: TitleBarProps) {
 
     return (
         <div
+            ref={bar}
             data-title-bar
+            {...(fit.second ? { 'data-title-second': fit.second } : {})}
             // The bar is the window's drag region (the OS title bar is hidden); every control inside
             // opts out below. The right padding is the width of the native window buttons the overlay
             // draws there on Windows/Linux — zero where there is no overlay.
-            className="relative flex h-9 shrink-0 items-center gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 [-webkit-app-region:drag]"
-            // The measured space the native buttons take, plus the bar's own padding: nothing sits under them.
+            className="relative flex min-h-9 shrink-0 flex-wrap items-center gap-x-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 [-webkit-app-region:drag]"
+            // The measured space the native buttons take, plus the bar's own padding: nothing sits under them. They are as tall
+            // as the first row; a second one has the whole width.
             data-controls-inset={controlsInset}
-            style={{ paddingRight: `calc(${controlsInset}px + 10px)` }}
+            style={{ paddingRight: fit.second ? '10px' : `calc(${controlsInset}px + 10px)` }}
         >
             {onOpenWhatsNew ? (
                 <>
@@ -246,7 +302,7 @@ export function TitleBar(props: TitleBarProps) {
                         onClick={() => onNavigate('genie://dashboard')}
                         className="[-webkit-app-region:no-drag] flex shrink-0 items-center"
                     >
-                        <GenieLogo />
+                        <span data-title-mark="" className="flex shrink-0"><GenieLogo /></span>
                     </Button>
                     {/*
                       * "GENIE" AND THE BUILD NUMBER OPEN WHAT'S NEW (Tynn #1075): the latest update's details, the window Help →
@@ -259,11 +315,11 @@ export function TitleBar(props: TitleBarProps) {
                             data-action="whats-new"
                             aria-label={version ? `What’s new in Genie ${version}` : 'What’s new in Genie'}
                             run={onOpenWhatsNew}
-                            className="[-webkit-app-region:no-drag] -ml-1.5 flex shrink-0 cursor-pointer items-baseline gap-2 rounded-md px-1 py-0.5 hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] hover:underline hover:decoration-[var(--fg-4)] hover:underline-offset-4"
+                            className={`[-webkit-app-region:no-drag] -ml-1.5 flex shrink-0 cursor-pointer items-baseline gap-2 rounded-md px-1 py-0.5 hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] hover:underline hover:decoration-[var(--fg-4)] hover:underline-offset-4 ${fit.word ? '' : AWAY}`}
                         >
-                            <span className="text-[13px] font-semibold">Genie</span>
+                            <span data-title-word="" className={`text-[13px] font-semibold ${fit.word ? '' : AWAY}`}>Genie</span>
                             {/* The running version until there is an update to act on — then the chip says what comes next. */}
-                            {version && !update ? <span data-running-version={version} className="font-mono text-[10px] text-[var(--fg-4)]">v{version}</span> : null}
+                            {version && !update ? <span data-running-version={version} className={`whitespace-nowrap font-mono text-[10px] text-[var(--fg-4)] ${fit.version ? '' : AWAY}`}>v{version}</span> : null}
                         </HostButton>
                     </Tooltip>
                 </>
@@ -276,9 +332,9 @@ export function TitleBar(props: TitleBarProps) {
                     onClick={() => onNavigate(scopedHome ?? 'genie://dashboard')}
                     className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-2"
                 >
-                    <GenieLogo />
-                    <span className="text-[13px] font-semibold">Genie</span>
-                    {version && !update ? <span data-running-version={version} className="font-mono text-[10px] text-[var(--fg-4)]">v{version}</span> : null}
+                    <span data-title-mark="" className="flex shrink-0"><GenieLogo /></span>
+                    <span data-title-word="" className={`text-[13px] font-semibold ${fit.word ? '' : AWAY}`}>Genie</span>
+                    {version && !update ? <span data-running-version={version} className={`whitespace-nowrap font-mono text-[10px] text-[var(--fg-4)] ${fit.version ? '' : AWAY}`}>v{version}</span> : null}
                 </Button>
             )}
 
@@ -290,7 +346,7 @@ export function TitleBar(props: TitleBarProps) {
              * string: four unexplained glyphs in the chrome is how a finished feature ships
              * and nobody ever finds it, which is exactly what happened to the Conversation UI.
              */}
-            <div className="flex shrink-0 items-center gap-0.5">
+            <div data-title-icons="" className="flex h-[35px] shrink-0 items-center gap-0.5">
                 {/*
                  * THE COMMAND WINDOW, as a small search icon immediately left of GApps (the owner, beta.65: "get rid of the
                  * search box and just have a small icon button left of the Gapps menu"). A button rather than an input: the
@@ -413,15 +469,17 @@ export function TitleBar(props: TitleBarProps) {
                     </Popover>
                 ) : null}
             </div>
+            {fit.second === 'place' ? <TitleBreak /> : null}
+            {/* Where you are: the workspace, the address, the running flows; and the room that is left. */}
+            <div data-title-place="" className={`flex min-w-0 max-w-full shrink grow basis-auto items-center gap-x-3 ${fit.second === 'place' ? 'min-h-[30px]' : 'min-h-[35px]'}`} style={fit.second === 'end' ? { marginRight: `${controlsInset}px` } : undefined}>
             {workspace ? (
-                <span data-title-workspace={workspace.name} className="flex min-w-0 shrink-0 items-center gap-1.5 text-[12px] font-medium text-[var(--fg-2)]">
+                <span data-title-workspace={workspace.name} title={workspace.name} className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-[var(--fg-2)]">
                     <WorkspaceSwatch color={workspace.color} />
                     <span className="truncate">{workspace.name}</span>
                 </span>
             ) : null}
-            {workspace?.color ? <span aria-hidden="true" data-title-edge="" style={wsStyle(workspace.color)} className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-[var(--ws)]" /> : null}
-
-            <span data-route className="min-w-0 truncate font-mono text-[11px] text-[var(--fg-4)]">
+            {/* It takes the room that is left, up to its own length, so it never makes a second row. */}
+            <span data-route className={`min-w-0 truncate font-mono text-[11px] text-[var(--fg-4)] ${fit.address ? 'w-0 max-w-max grow-[9999]' : AWAY}`}>
                 {route}
             </span>
 
@@ -435,7 +493,12 @@ export function TitleBar(props: TitleBarProps) {
              * The spacer keeps the chips below at the right end whatever the address and the pills measure (it took the
              * old search box's `mx-auto`). It is part of the bar, so it drags the window; it shrinks before the address truncates.
              */}
-            <span aria-hidden="true" data-title-spacer="" className="min-w-0 flex-1" />
+            <span aria-hidden="true" data-title-spacer="" className="-ml-3 min-w-0 flex-1" />
+            </div>
+            {workspace?.color ? <span aria-hidden="true" data-title-edge="" style={wsStyle(workspace.color)} className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-[var(--ws)]" /> : null}
+            {fit.second === 'end' ? <TitleBreak /> : null}
+            {/* The right end: the machine and what goes on there. Too much for one row of its own, it breaks between its parts. */}
+            <div data-title-end="" className={`ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-1 ${fit.second ? 'min-h-[30px]' : ''}`}>
 
             {/*
              * The workstation chip. Health is a DOT, not a word — the word would be read as a
@@ -445,7 +508,7 @@ export function TitleBar(props: TitleBarProps) {
             {remote ? (
                 <div
                     data-remote-badge
-                    className="flex shrink-0 items-center gap-2 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--warning)]"
+                    className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--warning)]"
                 >
                     <span className="font-semibold">{remoteBadge(remote.host)}</span>
                     {remote.update ? (
@@ -539,15 +602,17 @@ export function TitleBar(props: TitleBarProps) {
             {workstation && !scopedHome ? (
                 <div
                     data-workstation-health={workstation.healthy ? 'healthy' : 'unhealthy'}
-                    className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"
+                    title={workstation.name}
+                    className="flex min-w-0 max-w-full items-center gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"
                 >
                     <span
                         aria-hidden="true"
-                        className={`size-1.5 rounded-full ${workstation.healthy ? 'bg-[var(--success)]' : 'bg-[var(--danger)]'}`}
+                        className={`size-1.5 shrink-0 rounded-full ${workstation.healthy ? 'bg-[var(--success)]' : 'bg-[var(--danger)]'}`}
                     />
-                    {workstation.name}
+                    <span className="truncate">{workstation.name}</span>
                 </div>
             ) : null}
+            </div>
             {gapps ? <GAppStoreFlyout open={storeOpen} onClose={() => setStoreOpen(false)} apps={gapps.apps} actions={gapps.actions} /> : null}
         </div>
     );

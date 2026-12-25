@@ -263,7 +263,7 @@ check(named === true, '9. the snapshot came from the real registry, not the empt
 const railWidth = await cdp.evaluate('(() => { const n = document.querySelector("[data-rail=expanded]"); return n ? Math.round(n.getBoundingClientRect().width) : 0; })()');
 check(railWidth === 208, '10. the rail is 208px — the stylesheet applied', `${railWidth}px`);
 
-const barHeight = await cdp.evaluate('(() => { const n = document.querySelector("[data-route]")?.parentElement; return n ? Math.round(n.getBoundingClientRect().height) : 0; })()');
+const barHeight = await cdp.evaluate('(() => { const n = document.querySelector("[data-title-bar]"); return n ? Math.round(n.getBoundingClientRect().height) : 0; })()');
 check(barHeight === 36, '11. the title bar is 36px', `${barHeight}px`);
 
 /*
