@@ -790,12 +790,12 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                                 </li>
                             ) : null}
                             {ops.color ? (
-                                <li data-ws-color="" className="flex items-center gap-3 py-1.5">
-                                    <div className="min-w-0 flex-1">
+                                <li data-ws-color="" className={`${SETTING_ROW} gap-x-3 py-1.5`}>
+                                    <div className={SETTING_WORDS}>
                                         <div className="font-medium">Colour</div>
                                         <div className="text-[var(--fg-3)]">Marks this workspace and its agents everywhere. Saved in project.json.</div>
                                     </div>
-                                    <div data-setting-control="" className="flex shrink-0 items-center justify-end gap-2">
+                                    <div data-setting-control="" className="ml-auto flex max-w-full shrink-0 items-center justify-end gap-2">
                                         <WorkspaceColorPicker current={ops.color.current} onSet={ops.color.onSet} />
                                     </div>
                                 </li>
@@ -885,9 +885,9 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                     ) : (
                         <ul className="mt-1 divide-y divide-[var(--border-1)]">
                             {ops.repos.list.map((r) => (
-                                <li key={r.slug} data-repo={r.slug} {...(r.host ? { 'data-repo-host': '' } : {})} className="flex items-center gap-3 py-1">
+                                <li key={r.slug} data-repo={r.slug} {...(r.host ? { 'data-repo-host': '' } : {})} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
                                     <span className="font-medium">{r.slug}</span>
-                                    <span className="font-mono text-[11px] text-[var(--fg-4)]">{r.path}</span>
+                                    <span className="min-w-0 break-all font-mono text-[11px] text-[var(--fg-4)]">{r.path}</span>
                                     {r.host ? <span className="rounded bg-[var(--bg-2)] px-1 text-[10px] uppercase tracking-wide text-[var(--fg-3)]">host</span> : null}
                                     <span className="ml-auto" />
                                     <Button size="xs" type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</Button>
@@ -896,9 +896,9 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                             ))}
                         </ul>
                     )}
-                    <form data-form="add-repo" className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); const d = new FormData(e.currentTarget); ops.repos!.onAdd({ name: String(d.get('name') ?? ''), path: String(d.get('path') ?? '') }); e.currentTarget.reset(); }}>
-                        <input name="name" placeholder="Name" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
-                        <input name="path" placeholder="repos/<folder>" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono" />
+                    <form data-form="add-repo" className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); const d = new FormData(e.currentTarget); ops.repos!.onAdd({ name: String(d.get('name') ?? ''), path: String(d.get('path') ?? '') }); e.currentTarget.reset(); }}>
+                        <input name="name" placeholder="Name" className="min-w-0 flex-1 basis-40 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
+                        <input name="path" placeholder="repos/<folder>" className="min-w-0 flex-1 basis-40 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono" />
                         <PathBrowse name="path" root={workspace.path} />
                         <Button size="xs" type="submit" className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Add repo</Button>
                     </form>
