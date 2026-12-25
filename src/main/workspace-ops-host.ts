@@ -129,12 +129,12 @@ export function workspaceAtFolder(ports: Pick<WorkspaceOpsPorts, 'registry'>, pa
 }
 
 /** The refusal for a folder that is already a workspace (see `workspaceAtFolder`). */
-export const alreadyAtFolder = (path: string, id: string): string => `${path} is already the workspace ${id}. Open that workspace instead.`;
+export const alreadyAtFolder = (path: string, id: string): string => `${normalize(path)} is already the workspace ${id}. Open that workspace instead.`;
 
 const KEEPS_MANIFEST = 'keep project.json, adding what it lacks (a copy stays beside it)';
 
 export async function previewAddWorkspace(ports: WorkspaceOpsPorts, path: string, id: string = basename(path)): Promise<AddPreview> {
-    if (isRoot(path)) return { ok: false, reason: `${path} is a whole drive; pick a folder on it` };
+    if (isRoot(path)) return { ok: false, reason: `${normalize(path)} is a whole drive; pick a folder on it` };
     if (ports.registry.workspace(id)) return { ok: false, reason: alreadyNamed(id) };
     const existing = workspaceAtFolder(ports, path);
     if (existing) return { ok: false, reason: alreadyAtFolder(path, existing.id) };
@@ -142,7 +142,7 @@ export async function previewAddWorkspace(ports: WorkspaceOpsPorts, path: string
     const entries = exists ? await ports.fs.entries(path) : [];
     const kind = classifyFolder({ exists, entries });
     try {
-        return { ok: true, path, kind, steps: planAdd(kind, path).map((step) => (entries.includes('project.json') && step.action.startsWith('write project.json') ? { ...step, action: KEEPS_MANIFEST } : step)) };
+        return { ok: true, path, kind, steps: planAdd(kind, normalize(path)).map((step) => (entries.includes('project.json') && step.action.startsWith('write project.json') ? { ...step, action: KEEPS_MANIFEST } : step)) };
     } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
@@ -173,7 +173,7 @@ export async function stampExisting(ports: WorkspaceOpsPorts, path: string): Pro
     const manifestPath = join(path, 'project.json');
     try {
         const manifest = await ports.fs.readJson(manifestPath);
-        if (!isRecord(manifest)) return { ok: false, reason: `${path} has no project.json; it is not a workspace yet` };
+        if (!isRecord(manifest)) return { ok: false, reason: `${normalize(path)} has no project.json; it is not a workspace yet` };
         const stamp = stampSchema(manifest, SCHEMA_REVISION);
         if (!stamp.ok) return stamp;
         if (!stamp.backup) return { ok: true, stamped: null };
@@ -206,7 +206,7 @@ export async function addWorkspace(ports: WorkspaceOpsPorts, path: string, overl
         const keeps = preview.steps.some((step) => step.action === KEEPS_MANIFEST);
         if (keeps) {
             const current = await ports.fs.readJson(manifestPath);
-            if (!isRecord(current)) return { ok: false, reason: notAdded(`project.json in ${path} is not a JSON object. Genie left it as it is.`) };
+            if (!isRecord(current)) return { ok: false, reason: notAdded(`project.json in ${normalize(path)} is not a JSON object. Genie left it as it is.`) };
             const stamp = stampSchema(current, SCHEMA_REVISION);
             if (!stamp.ok) return stamp;
             was = current;
@@ -437,10 +437,10 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
             try {
                 branch = await ports.fs.gitAddSubmodule(path, repo.url, at, repo.branch);
             } catch (error) {
-                return { ok: false, reason: `Genie made ${path} and its first commit, but could not add ${repo.url} as ${at}: ${why(error)}` };
+                return { ok: false, reason: `Genie made ${normalize(path)} and its first commit, but could not add ${repo.url} as ${at}: ${why(error)}` };
             }
             const added = addRepo(manifest, { name: repo.name, path: at, url: repo.url });
-            if (!added.ok) return { ok: false, reason: `Genie made ${path}, but could not record ${at}: ${added.reason}` };
+            if (!added.ok) return { ok: false, reason: `Genie made ${normalize(path)}, but could not record ${at}: ${added.reason}` };
             const repos = (added.manifest.repos as Array<Record<string, unknown>>).map((r) => (r.slug === added.slug && branch ? { ...r, branch } : r));
             manifest = { ...added.manifest, repos };
         }
@@ -449,7 +449,7 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
         try {
             await ports.fs.gitCommit(path, `Add ${n} ${n === 1 ? 'repository' : 'repositories'} from Tynn project ${plan.project.name} as submodules`);
         } catch (error) {
-            return { ok: false, reason: `Genie added the repositories to ${path}, but git could not commit them: ${why(error)}` };
+            return { ok: false, reason: `Genie added the repositories to ${normalize(path)}, but git could not commit them: ${why(error)}` };
         }
     } catch (error) { return leftAsItIs(error, (said) => `Genie made ${normalize(path)}, but did not record its repositories: ${said}`); }
 
@@ -542,7 +542,7 @@ export async function makeNewEnvelope(ports: WorkspaceOpsPorts, name: string, pa
     const problem = newWorkspaceProblem(name, parent);
     if (problem) return { ok: false, reason: problem };
     const at = parent.trim();
-    if (!(await ports.fs.exists(at))) return { ok: false, reason: `${at} does not exist; pick a folder that does` };
+    if (!(await ports.fs.exists(at))) return { ok: false, reason: `${normalize(at)} does not exist; pick a folder that does` };
     const folder = workspaceFolderName(name);
     const id = folder.replace(/\.agi$/, '');
     if (ports.registry.workspace(id)) return { ok: false, reason: alreadyNamed(id) };

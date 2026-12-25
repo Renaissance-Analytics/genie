@@ -151,6 +151,7 @@ export function providerProtocol(provider: string): string {
 
 - As a session, an approval you request appears inline in the person’s chat, with each option you offer. Wait for the answer; do not repeat the request.
 - In a terminal, Codex asks for approval in the terminal as usual.
+- **Genie’s MCP servers are \`genie\` and \`tynn\`, unless Codex’s own settings here already have a server of that name.** Then Genie’s is \`genie-own\` or \`tynn-own\`: use that one wherever Genie’s instructions say \`genie\` or \`tynn\`.
 `;
     }
     return `${HEADER}

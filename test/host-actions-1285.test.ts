@@ -17,13 +17,13 @@ const NOT_YET = new Map<string, number>([
     ['Shell.tsx', 1],
     ['components/AccountFailure.tsx', 2],
     ['components/AccountSettingsFollow.tsx', 2],
-    ['components/AccountsChip.tsx', 5],
+    ['components/AccountsChip.tsx', 4],
     ['components/AccountsSettings.tsx', 4],
     ['components/AddForms.tsx', 3],
     ['components/AddWorkspaceModal.tsx', 1],
     ['components/AddWorkspaceWizard.tsx', 3],
     ['components/AgentFilesCard.tsx', 1],
-    ['components/AgentView.tsx', 18],
+    ['components/AgentView.tsx', 13],
     ['components/AgiRemoteChoice.tsx', 1],
     ['components/AppWakeCapControl.tsx', 1],
     ['components/ApprovalToasts.tsx', 2],
@@ -114,6 +114,7 @@ describe('what the scan finds', () => {
     const kinds = (text: string) => scanAsking(new Map([['App.tsx', text]])).map((a) => a.how);
     it('a press that calls the bridge, itself or through functions of its own', () => {
         expect(kinds('function App() { return <Button onClick={() => { void bridge.stopAgent(1); }} />; }')).toEqual(['not-yet']);
+        expect(kinds('function App() { const stops = useStops({ ask: (id) => bridge.stopAgent(id) }); return <Button onClick={() => stops.start(1)} />; }')).toEqual(['not-yet']);
         expect(kinds('function App() { const stop = () => { void go(); }; const go = async () => bridge.stopAgent(1); return <Button onClick={stop} />; }')).toEqual(['not-yet']);
     });
     it('one handed down through components, a spread, an object of handlers and a wrapper', () => {
