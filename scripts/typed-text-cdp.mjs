@@ -143,8 +143,8 @@ try {
     await type(NAME, 'Handbook'); await type(FOLDER, 'repos/handbook');
     await press(ADD);
     await until('the no', async () => (await words(NO)) !== null, 15_000).catch(() => null);
-    const held = { name: await field(NAME), folder: await field(FOLDER), said: await words(NO) };
-    check('2-a-refused-repo-keeps-its-words', held.name?.value === 'Handbook' && held.folder?.value === 'repos/handbook' && held.name.seen && /does not exist/.test(held.said ?? ''), 'the name, the folder and why not', held);
+    const held = { name: await field(NAME), folder: await field(FOLDER), said: await words(NO), again: await words('[data-ops-outcome]') };
+    check('2-a-refused-repo-keeps-its-words', held.name?.value === 'Handbook' && held.folder?.value === 'repos/handbook' && held.name.seen && /does not exist/.test(held.said ?? '') && held.again === null, 'the name, the folder and why not, once', held);
     await shot('2-a-repo-refused');
     mkdirSync(join(workspace, 'repos', 'handbook'), { recursive: true });
     await press(ADD);

@@ -214,12 +214,13 @@ describe('a form lets go of its words once the host said yes', () => {
     });
 
     it('a commit message and a new branch’s name stay when git said no', async () => {
+        const NO_GIT = 'The hook refused it.';
         const asked: string[] = []; const yes = { on: false };
         const call = async (what: string) => {
             asked.push(what);
             if (what === 'list') return { ok: true, value: [{ rel: '', name: 'app' }] };
             if (what === 'status') return { ok: true, value: { branch: 'main', changes: [], ahead: 0, behind: 0 } };
-            return yes.on ? { ok: true, value: null } : { ok: false, error: 'The hook refused it.' };
+            return yes.on ? { ok: true, value: null } : { ok: false, error: NO_GIT };
         };
         function Panel() { const [repo] = useState(() => ({ call }) as never); return <RepoChangesPanel workspaceId="w" repo={repo} />; }
         await draw(<Panel />);
@@ -228,13 +229,17 @@ describe('a form lets go of its words once the host said yes', () => {
         await press('[data-action="repo-branch"]');
         expect(asked).toContain('branch');
         expect(at(BRANCH).value).toBe('fix/one');
+        // The status is read again after it, and that went well: the reason still stands there.
+        expect(document.querySelector('[data-repo-error]')?.textContent).toBe(NO_GIT);
         const message = '[data-git-commit-composer] input';
         await type(message, 'Say why');
         await send(message);
         expect(asked).toContain('commit');
         expect(at(message).value).toBe('Say why');
+        expect(document.querySelector('[data-repo-error]')?.textContent).toBe(NO_GIT);
         yes.on = true;
         await press('[data-action="repo-branch"]');
+        expect(has('[data-repo-error]')).toBe(false);
         expect(at(BRANCH).value).toBe('');
         await send(message);
         expect(at(message).value).toBe('');
