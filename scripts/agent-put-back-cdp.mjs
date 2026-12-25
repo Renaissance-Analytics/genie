@@ -542,6 +542,42 @@ async function againstRealTynn(open) {
     const said = await waitFor('why it has no key', async () => { const s = await rowSays(); return /no such project for your account, or your account may not change its agents/.test(s ?? '') ? s : null; }, 20_000);
     check(Boolean(said) && (await keysInTynn()).length === 3, 'R19-its-row-says-why-and-no-key-was-made', said ?? await rowSays());
     await shot('r2-may-not', ROW);
+    check(await unmountInList(), 'R20-unmounted');
+    if (!(await endApp())) check(false, 'R-ended-a-fourth-time');
+
+    // Delete, for everyone where that Tynn can restore (Tynn #1275); where it cannot, nothing is archived.
+    await open('first', REAL.me);
+    const was = (await realAtlas())[0], file = join(folderOf(FIRST), '.agents', 'atlas', 'AGENT.md');
+    const restores = typeof was.revision === 'number', FOLD = `${LIST} [data-archived-agents]`;
+    say(`this Tynn ${restores ? 'can' : 'cannot'} restore an agent`);
+    check(Boolean(record()) || await mount(), 'R21-the-first-person-has-it');
+    check(await takeOff('delete', FIRST, 'r3-delete') && !existsSync(file), 'R22-deleted-here');
+    await settings();
+    if (!restores) {
+        check(Boolean(await waitFor('its row to wait', () => ev((s) => Boolean(document.querySelector(s)), `${LIST} [data-leaving-agent="atlas"][data-leaving-state="cannot-restore"]`))), 'R23-its-row-waits');
+        await sleep(5000);
+        const now = await realAtlas();
+        check(now.length === 1 && now[0].status === 'active' && now[0].id === was.id, 'R24-nothing-is-archived-in-that-tynn', now.map((a) => a.status));
+        await shot('r4-waits', LIST);
+        await click(`${LIST} [data-leaving-agent="atlas"] [data-action="leaving-keep"]`, 'Cancel');
+        check(Boolean(await waitFor('Mount again', () => there(MOUNT))) && existsSync(file), 'R25-cancel-brings-its-files-back');
+        return;
+    }
+    const archived = await waitFor('it archived', async () => { const a = (await realAtlas())[0]; return a?.status === 'archived' ? a : null; }, 60_000);
+    check(archived?.id === was.id && archived.revision > was.revision && archived.tokens.every((k) => !k.active), 'R23-archived-in-tynn-with-no-key-alive', archived && { revision: [was.revision, archived.revision] });
+    if (!(await endApp())) check(false, 'R-ended-a-fifth-time');
+    await open('second', REAL.other);
+    await settings();
+    await waitFor('Archived', () => ev((s) => Boolean(document.querySelector(s)), FOLD));
+    await ev((s) => { const fold = document.querySelector(s); if (fold && !fold.open) fold.querySelector('summary').click(); return true; }, FOLD);
+    check(Boolean(await waitFor('it under Archived', () => there(`${FOLD} [data-action="restore-agent"][data-agent="atlas"]`))), 'R24-the-second-person-sees-it-under-archived');
+    await shot('r4-archived-second-person', FOLD);
+    await click(`${FOLD} [data-action="restore-agent"][data-agent="atlas"]`, 'Restore');
+    check(Boolean(await waitFor('it active', async () => { const a = await realAtlas(); return a.length === 1 && a[0].id === was.id && a[0].status === 'active'; }, 60_000)), 'R25-the-second-person-restores-the-same-agent');
+    check(Boolean(await waitFor('Mount', () => there(MOUNT))) && await mount(), 'R26-and-mounts-it');
+    await start();
+    check((await keysInTynn()).some((k) => k.active && k.id === idOf(starts().at(-1))) && (await takesKey(starts().at(-1))), 'R27-its-start-has-a-key-that-works');
+    check(noKeyInAFile(), 'R28-no-key-in-a-file');
 }
 
 try {
