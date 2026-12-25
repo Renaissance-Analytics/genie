@@ -12,6 +12,11 @@
  *      On Windows: a program in npm's own folder, with no command for it on PATH, is found (Tynn #1229).
  *   5. Codex is there and does not answer: "did not answer in time" with Check again, never "Not installed" or Repair; it
  *      answers after that, and Check again finds its version (Tynn #1229).
+ *   6. Codex is there and this computer will not open it (a link that leads to itself): the card, the list and Settings,
+ *      Providers say it could not be checked, with why and Check now, and offer no install. It is then a slow program: "Check now"
+ *      works from the press, and ends in its version (Tynn #1259).
+ *
+ * Settings, Providers is the first page opened: it asks for the check itself and says so, where it stayed two grey bars.
  *
  * In state 1 VS Code and Claude desktop each keep a Claude Code of their own: the card names them, and neither is run.
  *
@@ -228,9 +233,29 @@ async function open() {
     if (!(await waitFor(c, `Boolean(document.querySelector('[data-route]'))`, 90_000))) throw new Error('the app did not come up');
     await closeWhatsNew((expression) => c.evaluate(expression));
     await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    // Settings, Providers first: nobody has opened the Toolchain, and it still says what is installed (Tynn #1259).
+    await c.evaluate(`window.location.hash = '#genie://settings/providers'; true`);
+    const checking = await waitFor(c, `document.querySelector('[data-tool-scan="checking"]')?.textContent.includes('Checking what is installed') === true`, 15_000, 50);
+    if (checking) await part(c, '[data-settings-providers]', '10-providers-checking');
+    const told = await waitFor(c, `Boolean(document.querySelector('[data-provider="claude"]') && document.querySelector('[data-provider="codex"]'))`, 180_000, 500);
+    check(checking && told, '0a-providers-opened-first-checks-by-itself', JSON.stringify({ checking, told }));
     await c.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
     if (!(await waitFor(c, `Boolean(document.querySelector('[data-surface="toolchain"] [data-tool-card="claude-code"]'))`, 180_000, 500))) throw new Error('the Toolchain never drew its cards');
     return c;
+}
+/** One part of the page, so that a picture has one state in it. */
+async function part(c, selector, name) {
+    const clip = await c.evaluate((sel) => {
+        const el = document.querySelector(sel);
+        el?.scrollIntoView({ block: 'center' });
+        const r = el?.getBoundingClientRect();
+        return r ? { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: r.width + 16, height: r.height + 16, scale: 2 } : null;
+    }, selector);
+    const s = clip === null ? null : await c.send('Page.captureScreenshot', { format: 'png', clip });
+    if (!s?.result?.data) { check(false, `picture-${name}`); return; }
+    mkdirSync(OUT, { recursive: true });
+    writeFileSync(join(OUT, `${OS}-${name}.png`), Buffer.from(s.result.data, 'base64'));
+    note(`picture: ${join(OUT, `${OS}-${name}.png`)}`);
 }
 async function shot(name) {
     const s = await cdp.send('Page.captureScreenshot', { format: 'png' });
@@ -286,6 +311,7 @@ try {
     await cdp.evaluate(() => { document.querySelector('[data-tool-card="claude-code"]')?.scrollIntoView({ block: 'center' }); return true; });
     await sleep(400);
     await shot('2-the-two-cards');
+    await part(cdp, '[data-tool-card="claude-code"]', '11-card-not-installed');
 
     // What the other two places say of the same two: the tool's own panel, and the Providers page.
     const panelOf = async (key) => {
@@ -405,6 +431,35 @@ try {
     const answers = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('0.179.0') === true`, 120_000);
     check(answers, '5e-now-it-answers', JSON.stringify(await says('codex')));
     check(!existsSync(ownRan), '5f-no-own-copy-was-ever-run');
+
+    // 6. THERE, AND THIS COMPUTER WILL NOT OPEN IT (a junction on Windows: it needs no right to be made)
+    const barred = join(broken, WIN ? 'codex.cmd' : 'codex');
+    rmSync(barred);
+    symlinkSync(barred, barred, 'junction');
+    check(await waitFor(cdp, idle, 60_000) && await click(cdp, '[data-action="toolchain-check-updates"]'), '6a-check-for-updates-clicked');
+    const shut = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('Could not check') === true`, 120_000);
+    const why = await says('codex');
+    check(shut && why.cardButton === 'Check now' && (why.card ?? '').includes(`did not let Genie open ${barred}`) && !/not installed|does not run|Repair/i.test(why.card ?? ''), '6b-its-card-says-it-could-not-be-checked', JSON.stringify(why));
+    check(/^Genie could not check Codex/.test(why.list ?? '') && why.listButton === 'Check now', '6c-so-does-the-list');
+    await waitFor(cdp, idle, 60_000);
+    await part(cdp, '[data-tool-card="codex"]', '12-card-could-not-check');
+    await part(cdp, '[data-problem="codex"]', '13-list-could-not-check');
+    await goTo('#genie://settings/providers');
+    const inProviders = await waitFor(cdp, `document.querySelector('[data-provider="codex"]')?.textContent.includes('could not check') === true`, 30_000);
+    const codexNow = await row('codex');
+    check(inProviders && /Check now/.test(codexNow) && !/not installed|Install/.test(codexNow), '6d-so-does-the-providers-page', codexNow);
+    await part(cdp, '[data-provider="codex"]', '14-providers-could-not-check');
+    rmSync(barred, { force: true, recursive: false });
+    program(broken, 'codex', `setTimeout(() => console.log('codex-cli 0.180.0'), 6_000);`);
+    await goTo('#genie://settings/toolchain');
+    const now = '[data-tool-card="codex"] [data-action="toolchain-check-again"]';
+    check(await waitFor(cdp, [(sel) => Boolean(document.querySelector(`${sel}:not([disabled])`)), now], 60_000) && await click(cdp, now), '6e-check-now-clicked');
+    check(await waitFor(cdp, [(sel) => document.querySelector(sel)?.getAttribute('aria-busy') === 'true', now], 3_000, 50), '6f-it-works-from-the-press');
+    await part(cdp, '[data-tool-card="codex"]', '15-card-checking');
+    const open6 = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('0.180.0') === true`, 120_000);
+    const well = await says('codex');
+    check(open6 && !/Could not check|Not installed/i.test(well.card ?? ''), '6g-and-ends-in-its-version', JSON.stringify(well));
+    await part(cdp, '[data-tool-card="codex"]', '16-card-installed');
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));
     try { if (cdp) await shot('error'); } catch { /* gone */ }
