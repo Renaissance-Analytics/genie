@@ -309,7 +309,7 @@ try {
     // A. SYNCED
     check((await launch('a')) === USER.name, 'A1-signed-in-to-tynn');
     await openAgents();
-    await ev(`document.querySelector('[data-action="reattach-agent"][data-agent="atlas"]')?.click(); true`);
+    await ev(`document.querySelector('[data-action="mount-agent"][data-agent="atlas"]')?.click(); true`);
     check(Boolean(await waitFor('atlas', async () => record('atlas'))), 'A2-atlas-is-mounted');
     await ev(async (agent) => { await (window.genieTest ?? window.genie).prompt(agent, 'Say hello.'); return true; }, id());
     await page();

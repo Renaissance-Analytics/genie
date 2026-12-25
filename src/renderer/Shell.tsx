@@ -54,6 +54,7 @@ import { Onboarding } from './components/Onboarding.js';
 import { readRailCollapsed, Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
 import { AgentTabsProvider } from './agent-tabs-context.js';
+import { useTabPastChat } from './tab-past-chat.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
@@ -246,7 +247,7 @@ export interface ShellProps {
      * `answering` from this, so only the approval being answered refuses a second press; a window-wide string disabled
      * every approval after the first for the life of the window (the owner, 2026-10-22).
      */
-    answeringApproval: ApprovalAnswering | null;
+    answeringApproval: readonly ApprovalAnswering[] | null;
     /** The host's last refusal, said on the card of the approval it refused. */
     approvalRefusal?: ApprovalRefusal | null | undefined;
     /**
@@ -254,7 +255,7 @@ export interface ShellProps {
      * follows the view; it used to be answered with the route's agent, so on a workspace page a chat approval went nowhere).
      * `note`: the person's words with the answer (beta.33 item 16).
      */
-    onAnswerApproval: (agentId: string, optionId: string, note?: string, approval?: Approval | null) => void;
+    onAnswerApproval: (agentId: string, optionId: string, note: string | undefined, approval: Approval | null) => void;
     /** Answering from the DECK names its agent, because the route is not on that agent. */
     /** Genie's own alert toasts (genie#1211), drawn in the same bottom-left column as the approvals, above them (Tynn #730). */
     alertToasts?: readonly AlertToast[] | undefined;
@@ -681,6 +682,7 @@ function ShellBody({
     const narrow = useNarrowParts(scoped === null, () => chatInUse.current());
     const { over } = narrow.parts, openFolded = narrow.open, closeFolded = narrow.close;
     useEscapeKey(closeFolded, over !== null);
+    useTabPastChat(over === 'chat');
     /** A page picked in the sidebar or in the title bar: a sidebar open over the page has done its work. */
     const toPage = (to: string): void => { if (over === 'sidebar') closeFolded(); onNavigate(to); };
     /** A person's pick of a chat, from anywhere: folded away, it opens. */
@@ -713,11 +715,17 @@ function ShellBody({
     // A chat open over the page has its agent's approval in it, so no card lies behind it for the same one (Tynn #1306).
     const inOpenChat = over === 'chat' && chatThread ? `approval:${chatThread.agentId}` : null;
     const cardItems = useMemo(() => (onPage.size === 0 && inOpenChat === null ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id) && i.id !== inOpenChat)), [snapshot.deckItems, onPage, inOpenChat]);
-    const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !onPage.has(t.deckId));
+    // The page and the chat each read their agent. Where both are on the same one, a request stands on both while either still has it,
+    // so an answer takes both away in the same draw (Tynn #1316).
+    const chatAsks = agentDetail && chatThread?.agentId === agentDetail.agent.id ? chatSession?.pendingApproval ?? null : null;
+    const pageSession = useMemo(() => { const own = agentDetail?.session ?? null; return own && !own.pendingApproval && chatAsks ? { ...own, pendingApproval: chatAsks } : own; }, [agentDetail?.session, chatAsks]);
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
     const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
+    // ONE REQUEST, ONE NOTICE (Tynn #1316): the small one is not said while the page, the request's card or the open chat has it.
+    const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
+    const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
     const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
         if (!readOnly && item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
     });
@@ -1311,7 +1319,7 @@ function ShellBody({
                                 onPlanCollapse={() => setPlanColumn(false)}
                                 onDiscussStep={readOnly ? undefined : (step) => discussStep(agentDetail.agent.id, step)}
                                 agent={agentDetail.agent}
-                                session={agentDetail.session}
+                                session={pageSession}
                                 startRefusal={agentDetail.refusal}
                                 startHeld={agentDetail.refusalHeld === true}
                                 heldRetry={mcpRetryOf(features.integrations?.mcp.problem, readOnly ? undefined : onFeature)}
@@ -1345,9 +1353,9 @@ function ShellBody({
                                 onTakeOver={scoped ? undefined : onTakeOver}
                                 takingOver={takeOvers.some((t) => t.agentId === agentDetail.agent.id && t.refused === null)}
                                 approvalInToast={inToast(agentDetail.agent.id)}
-                                answeringApproval={answeringFor(answeringApproval, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
-                                approvalRefusal={refusalFor(approvalRefusal, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
-                                onAnswerApproval={readOnly ? undefined : (optionId, note) => onAnswerApproval(agentDetail.agent.id, optionId, note, agentDetail.session?.pendingApproval ?? null)}
+                                answeringApproval={answeringFor(answeringApproval, agentDetail.agent.id, pageSession?.pendingApproval ?? null)}
+                                approvalRefusal={refusalFor(approvalRefusal, agentDetail.agent.id, pageSession?.pendingApproval ?? null)}
+                                onAnswerApproval={readOnly ? undefined : (optionId, note) => onAnswerApproval(agentDetail.agent.id, optionId, note, pageSession?.pendingApproval ?? null)}
                                 onTrustWorkspace={scoped || readOnly ? undefined : trustFromCard(agentDetail.agent.workspaceId ?? null)}
                                 // Its settings are read, and drawn off, by one that may only look (Tynn #1265).
                                 ops={agentDetail.agent.fidelity === 'declared' ? agentOps : undefined}
@@ -1509,6 +1517,7 @@ function ShellBody({
                     view={toasts.view}
                     onAnswer={(item, optionId, note) => onAnswerDeckItem(item, optionId, note)}
                     refusedAnswer={refusedAnswer}
+                    answering={answeringApproval}
                     onExpand={toasts.expand}
                     onOpenAgent={openItem}
                     workspaces={snapshot.workspaces}

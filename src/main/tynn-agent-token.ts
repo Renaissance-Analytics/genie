@@ -3,8 +3,8 @@ import { tynnProjectIdOf } from '../core/issue-watch.js';
 import type { SyncFlags, SyncFs } from './config-sync-targets.js';
 import type { AgentRecord } from '../core/identity.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
-import { tynnConflictNote, type TynnConflict } from '../core/tynn-conflict.js';
-import { tynnKeyNote, type TynnKeyState } from '../core/tynn-key-state.js';
+import { tynnConflictNote, tynnConflictWords, type TynnConflict } from '../core/tynn-conflict.js';
+import { tynnKeyNote, tynnKeyWords, type TynnKeyState } from '../core/tynn-key-state.js';
 import { tynnAgentIdentities, type AgentCredentialPorts, type TynnAgentSettings } from './tynn-agent-identities.js';
 
 /** The scoped desktop account is a main-process API port; it never enters a provider's environment. */
@@ -29,6 +29,8 @@ export type TynnAgentToken =
         /** ...and the ones that would let it do more here than it may: not applied (Tynn #1274). */
         readonly kept?: WiderSettings }
     | { readonly status: 'failed'; readonly reason: string; readonly code?: 'offline' | 'inactive' | 'conflict' | 'pending' | 'storage' | 'refused';
+        /** It has no record here, and only what it has was asked for (Tynn #1016). */
+        readonly notMounted?: true;
         /** What is the matter with this agent's key on this computer, when that is why (Tynn #1289). */
         readonly key?: TynnKeyState;
         /** Why it has no place in Tynn here, when that is why (Tynn #1315). */
@@ -45,6 +47,14 @@ const TYNN_NOTES: Record<TynnFailure, string> = {
 /** What an agent's chat says when it started without its Tynn tools, wherever it was started from. */
 export const tynnUnavailableNote = (code: TynnFailure, through: string | null = null, key?: TynnKeyState, conflict?: TynnConflict): string =>
     `Tynn unavailable — ${key ? tynnKeyNote(key) : code === 'conflict' && conflict ? tynnConflictNote(conflict) : through ? `Tynn could not be reached through the proxy ${through}, so this agent started without its Tynn tools. Check that proxy, then restart this agent.` : TYNN_NOTES[code] ?? TYNN_NOTES.refused} Nothing else is affected, and no shared workspace credential was used.`;
+/** What the click that mounted an agent says when it has no Tynn key yet (Tynn #1016). */
+export function mountNote(name: string, failed: Extract<TynnAgentToken, { status: 'failed' }>, signedIn: boolean): string {
+    if (failed.key) return tynnKeyWords(failed.key);
+    if (failed.conflict) return tynnConflictWords(failed.conflict);
+    if (failed.code === 'offline') return tynnKeyWords('no-answer');
+    if (failed.code === 'storage') return `The keychain did not answer, so ${name} has no Tynn key yet. It gets one at its next start.`;
+    return signedIn ? `Tynn gave ${name} no key. Genie asks again at its next start.` : tynnKeyWords('signed-out');
+}
 export const TYNN_SERVER_KEY = 'tynn';
 export const TYNN_TOML_BEGIN = '# >>> tynn — managed by Genie; edits between the markers are replaced on sync';
 export const TYNN_TOML_END = '# <<< tynn';
@@ -58,6 +68,13 @@ export function secureMcpUrl(url: string): string {
     return parsed.toString();
 }
 
+interface AskedKey {
+    workspacePath: string; fs: SyncFs; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal;
+    // Accepted for older callers of the identity module; config switches never govern private credentials.
+    flags?: SyncFlags; ignore?: () => Promise<void>;
+    /** The person asked for a new key (Tynn #1289); `revokeUnused`: and, by the button's own words, for the unused one to be revoked first. */
+    renew?: boolean; revokeUnused?: boolean;
+}
 /** One private identity vault per Genie. Shared workspace credentials are never read, minted or returned. */
 export function tynnAgentTokens(credentials?: AgentCredentialPorts) {
     const identities = credentials ? tynnAgentIdentities(credentials) : null;
@@ -67,21 +84,21 @@ export function tynnAgentTokens(credentials?: AgentCredentialPorts) {
         /** The Tynn agents this agent is bound to here, one for each person (Tynn #1005). */
         bindings: async (agentId: string) => identities?.bindings(agentId) ?? [],
         lostKeys: { ids: async (): Promise<string[]> => identities?.lostKeys.ids() ?? [], forget: async (): Promise<number> => identities?.lostKeys.forget() ?? 0 },
+        /** Taken off this computer, and what is then owed to Tynn (tynn-agent-identities.ts, Tynn #1016). */
+        release: async (agentIds: readonly string[]): Promise<void> => { await identities?.release(agentIds); },
+        settleOwed: async (tynn: TynnSessionPort | null): Promise<boolean> => identities?.settleOwed(tynn) ?? false,
         /** The key this agent already has here, nothing asked of Tynn (tynn-agent-identities.ts `held`). */
         held: async (input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null }): Promise<TynnAgentToken | null> => identities?.held(input) ?? null,
-        async ensure(input: {
-            workspacePath: string; fs: SyncFs; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal;
-            // Accepted for older callers of the identity module; config switches never govern private credentials.
-            flags?: SyncFlags; ignore?: () => Promise<void>;
-            /** The person asked for a new key (Tynn #1289); `revokeUnused`: and, by the button's own words, for the unused one to be revoked first. */
-            renew?: boolean; revokeUnused?: boolean;
-        }): Promise<TynnAgentToken> {
-            if (!input.agent) return { status: 'failed', code: 'refused', reason: 'A Genie agent identity is required. Shared workspace credentials are disabled.' };
-            if (!identities) return { status: 'failed', code: 'storage', reason: 'Private Tynn agent credential storage is not configured.' };
-            try {
-                const projectId = tynnProjectIdOf(await input.fs.read(join(input.workspacePath, 'project.json').replace(/\\/g, '/')));
-                return projectId ? identities.ensure({ projectId, agent: input.agent, tynn: input.tynn, ...(input.signal ? { signal: input.signal } : {}), ...(input.renew ? { renew: true, revokeUnused: input.revokeUnused === true } : {}) }) : { status: 'unlinked' };
-            } catch { return { status: 'failed', code: 'storage', reason: 'The workspace Tynn link could not be read.' }; }
-        },
+        ensure: (input: AskedKey): Promise<TynnAgentToken> => ask(input),
+        /** Only the key it has, checked with Tynn (Tynn #1016): an agent with none is `notMounted`, not registered. */
+        checked: (input: AskedKey): Promise<TynnAgentToken> => ask(input, true),
     };
+    async function ask(input: AskedKey, onlyHeld = false): Promise<TynnAgentToken> {
+        if (!input.agent) return { status: 'failed', code: 'refused', reason: 'A Genie agent identity is required. Shared workspace credentials are disabled.' };
+        if (!identities) return { status: 'failed', code: 'storage', reason: 'Private Tynn agent credential storage is not configured.' };
+        try {
+            const projectId = tynnProjectIdOf(await input.fs.read(join(input.workspacePath, 'project.json').replace(/\\/g, '/')));
+            return projectId ? identities.ensure({ projectId, agent: input.agent, tynn: input.tynn, ...(input.signal ? { signal: input.signal } : {}), ...(input.renew ? { renew: true, revokeUnused: input.revokeUnused === true } : {}), ...(onlyHeld ? { onlyHeld: true } : {}) }) : { status: 'unlinked' };
+        } catch { return { status: 'failed', code: 'storage', reason: 'The workspace Tynn link could not be read.' }; }
+    }
 }

@@ -10,8 +10,8 @@
  * atlas and bolt working without asking and open to every workspace, cleo with ordinary settings, and no drew. A second
  * person maintains the project too. The agents run the stub Codex. All names and keys are test words.
  *
- * A. The workspace's agents: the line is on atlas and bolt only. "Reattach with these settings" gives atlas both, at once;
- *    "Reattach" mounts bolt with this machine's own. Both start and get their Tynn key, and keep what they have.
+ * A. The workspace's agents: the line is on atlas and bolt only. "Mount with these settings" gives atlas both, at once;
+ *    "Mount" mounts bolt with this machine's own. Both start and get their Tynn key, and keep what they have.
  * B. bolt's mode is changed here: Tynn gets that change and its other settings stay as they were.
  * C. Genie starts again: both keep what they have, and nothing asks.
  * D. The person is the project's only maintainer: cleo and drew are left, Tynn now holds cleo wide, and there is no line;
@@ -251,7 +251,7 @@ const rows = () => ev(() => [...document.querySelectorAll('[data-roster-on-disk]
     buttons: [...li.querySelectorAll('button')].map((b) => (b.innerText ?? '').trim()),
 })));
 const press = (name, which) => ev((n, w) => {
-    const b = [...document.querySelectorAll(w === 'with' ? '[data-with-shared]' : '[data-action="reattach-agent"]')].find((x) => x.getAttribute(w === 'with' ? 'data-with-shared' : 'data-agent') === n);
+    const b = [...document.querySelectorAll(w === 'with' ? '[data-with-shared]' : '[data-action="mount-agent"]')].find((x) => x.getAttribute(w === 'with' ? 'data-with-shared' : 'data-agent') === n);
     if (!b || b.disabled) return false;
     b.click();
     return true;
@@ -304,7 +304,7 @@ try {
     const line = 'Shared in Tynn: works without asking you first and takes messages from agents in every workspace.';
     const listed = await waitFor('the line', async () => { const r = await rows(); return r.some((x) => x.line) ? r : null; }) ?? await rows();
     check(same(listed.map((r) => [r.name, r.line]), [['atlas', line], ['bolt', line], ['cleo', null], ['drew', null]]), 'A3-the-line-is-on-the-two-agents-it-is-true-of', listed);
-    check(same(listed[0]?.buttons, ['Reattach with these settings', 'Reattach']) && same(listed[2]?.buttons, ['Reattach']), 'A4-one-click-with-them-or-one-without', listed.map((r) => r.buttons));
+    check(same(listed[0]?.buttons, ['Mount with these settings', 'Mount']) && same(listed[2]?.buttons, ['Mount']), 'A4-one-click-with-them-or-one-without', listed.map((r) => r.buttons));
     await shot('1-mount-step');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 960, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     await ev(`document.querySelector('[data-roster-on-disk]')?.scrollIntoView({ block: 'center' }); true`);
@@ -316,7 +316,7 @@ try {
     check(await press('atlas', 'with'), 'A6-press-reattach-with-these-settings');
     const taken = { autoApprove: true, accessScope: 'all', kept: [] };
     check(Boolean(await waitFor('atlas', async () => same(has('atlas'), taken))), 'A7-atlas-has-both-before-it-ever-starts', has('atlas'));
-    await waitFor('bolt to be free', `Boolean([...document.querySelectorAll('[data-action="reattach-agent"]')].find((b) => b.getAttribute('data-agent') === 'bolt' && !b.disabled))`);
+    await waitFor('bolt to be free', `Boolean([...document.querySelectorAll('[data-action="mount-agent"]')].find((b) => b.getAttribute('data-agent') === 'bolt' && !b.disabled))`);
     check(await press('bolt', 'without'), 'A8-press-reattach');
     check(Boolean(await waitFor('bolt', async () => record('bolt'))) && same(has('bolt'), { autoApprove: false, accessScope: 'self', kept: [] }), 'A9-bolt-is-mounted-with-this-machines-own', has('bolt'));
     await waitFor('the list to be read again', async () => (await rows()).length === 2);

@@ -48,6 +48,17 @@ describe('a pressed approval', () => {
         expect(cards()).toEqual([]);
     });
 
+    it('an agent’s own request that was taken does not come back, however late the next picture is; the next request is drawn (Tynn #1332)', async () => {
+        await show([item('approval:a1', { title: 'npm test', request: 'req_a' })]);
+        await press();
+        await went[0]!.answer(null);
+        await wait(120_000);
+        expect(cards()).toEqual([]);
+        await show([item('approval:a1', { title: 'npm test', request: 'req_b' })]);
+        expect(cards()).toEqual(['approval:a1']);
+        expect(host.querySelector<HTMLButtonElement>('[data-approval-option="approve"]')!.disabled).toBe(false);
+    });
+
     it('comes back when the host refuses, with the reason, the note that was written and buttons that work', async () => {
         await show([item('appr_1')]);
         const field = () => host.querySelector<HTMLInputElement>('input[data-approval-note], [data-approval-note] input');

@@ -76,6 +76,8 @@ export interface AgentRow {
     limit?: GateView | null | undefined;
     /** Signed out of its provider (the login refused, #967): `Log in` fixes it. Absent = not reported. */
     signedOut?: boolean | undefined;
+    /** What it is missing of Tynn on this computer, in words (Tynn #1016): its row in the workspace's list says so. Absent = nothing. */
+    tynnMissing?: string | undefined;
     /** Its account is paused by the provider: said, with why. Absent/`null` = not paused. */
     accountPaused?: AccountPause | null | undefined;
     /** Waiting on the Claude Design login (#1081): said while it is idle. Absent = not waiting. */

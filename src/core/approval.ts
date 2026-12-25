@@ -43,6 +43,8 @@ export interface Approval {
     /** What the agent is asking about, in its own words. */
     question: string;
     options: readonly ApprovalOption[];
+    /** This request's own id, made by the host when it began to wait and never used again (Tynn #1332); absent from a host before that. */
+    request?: string | null;
     /**
      * The board's details, each from the request's own tool call and `null` when the provider did not say: the
      * call's id (`tool_call 7f3a`), the tool (`asks to run Bash`), ACP's kind, and the command in the arguments.

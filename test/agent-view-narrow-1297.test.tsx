@@ -166,9 +166,10 @@ describe('the bar', () => {
 
     it('in a narrow bar the tabs keep room for the agent’s name, and draw no scrollbar over it', () => {
         draw(552);
-        expect(classes('[data-bar-tabs]')).toEqual(expect.arrayContaining([`@max-[${BAR_FOLDS_BELOW}px]:min-w-[min(11rem,100%)]`, `@max-[${BAR_FOLDS_BELOW}px]:[scrollbar-width:none]!`, `@max-[${BAR_FOLDS_BELOW}px]:[&_*]:[scrollbar-width:none]!`]));
+        expect(classes('[data-bar-tabs]')).toEqual(expect.arrayContaining([`@max-[${BAR_FOLDS_BELOW}px]:min-w-[min(11rem,100%)]`, '[scrollbar-width:none]!', '[&_*]:[scrollbar-width:none]!']));
         expect(q('[data-tab-name]')!.textContent).toBe('sable');
-        expect(classes('[data-tab-name]')).toContain('@max-[640px]:max-w-40');
+        // The name and the button for the tabs out of view fit in those 11 rem together.
+        expect(classes('[data-tab-name]')).toEqual(expect.arrayContaining(['@max-[640px]:max-w-24', `@max-[${BAR_FOLDS_BELOW}px]:max-w-40`, `@max-[${BAR_FOLDS_BELOW}px]:truncate`]));
     });
 });
 

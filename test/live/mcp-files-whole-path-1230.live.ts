@@ -189,7 +189,7 @@ for (const c of CASES) {
     // The vault's folder is its own, as in Genie's: with anything else in it no key is made.
     mkdirSync(join(dir, 'agent-credentials')); let note: string | null = null;
     const keys = hostAgentKeys({ vaultFile: join(dir, 'agent-credentials', 'agents.json'), withConfig, tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }],
-        keychain: { probe: async () => ({ ok: true as const }), get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; }, set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; } } });
+        keychain: { probe: async () => ({ ok: true as const }), get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; }, set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; }, delete: async (name: string) => { held.delete(name); return { ok: true as const }; } } });
     const book = new CallerBook();
     const host = new SessionHost({ userData: join(dir, 'home'), prepareMcpServers: async (record, cwd, signal) => {
         const got = await keys(record, cwd, signal);

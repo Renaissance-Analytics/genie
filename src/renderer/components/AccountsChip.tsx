@@ -283,10 +283,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
 }
 
 /**
- * WHETHER THE ACTIVE ACCOUNT CAN SIGN IN HERE: one with a folder of its own that is not signed in, and Codex's main one once Codex says
- * it is signed out. While it may be signed in nothing is offered: a new folder would take its place.
+ * WHETHER THE ACTIVE ACCOUNT CAN SIGN IN HERE: one with a folder of its own that is not signed in, and the main one once it is known to
+ * be signed out (Codex says so; Claude refused it, Tynn #1325). While it may be signed in nothing is offered: a new folder would take its place.
  */
-const canSignIn = (a: AccountView): boolean => (a.ownDirectory === true ? a.live?.signedIn !== true : a.provider === 'codex' && a.live?.signedIn === false);
+const canSignIn = (a: AccountView): boolean => (a.ownDirectory === true ? a.live?.signedIn !== true : a.live?.signedIn === false);
 
 /** The plan chip, only when the plan is known (Tynn #988: a chip reading "unknown" told the person nothing). */
 export function PlanChip({ plan }: { plan: string | null }) {
@@ -306,13 +306,8 @@ function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountVi
                     {account.email && account.email !== account.label ? <span data-account-email="" className="truncate text-[var(--fg-3)]">{account.email}</span> : null}
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                         <PlanChip plan={account.plan} />
-                        {/* With a live state (Tynn #1011) that is the one pill: this pane IS the active account, so "Active" beside
-                            "Signed in" said the same thing twice. Without one, the book's own state stands. */}
-                        {account.live
-                            ? <LiveBadge live={account.live} />
-                            : account.active
-                                ? <Badge size="sm" variant="outline" color="green" dot data-account-active="">Signed in</Badge>
-                                : <Badge size="sm" variant="outline" color="zinc" data-account-active-unknown="">Not signed in</Badge>}
+                        {/* Only what its provider said of THIS account (Tynn #1325); this pane is the active one, so no "Active" beside it. */}
+                        {account.live ? <LiveBadge live={account.live} /> : null}
                         <BillingChip account={account} />
                     </div>
                     {account.live?.org ? <span data-account-org="" className="truncate text-[var(--fg-3)]">{account.live.org}</span> : null}

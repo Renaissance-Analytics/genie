@@ -1,3 +1,4 @@
+import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { AnswerReply, GuidesReply, RecordReply, ReportReply, ReviewsReply, RunReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
 import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
@@ -757,7 +758,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         }),
         resolvePrompt: (agentId, promptId, action) => answer<{ ok: true }>('resolvePrompt', agentId, promptId, action),
         // The host's reply ends the answer's flight and a refusal is said on the card (core/approval-answering.ts).
-        answerApproval: (agentId, optionId, note) => answer<{ ok: true }>('answerApproval', agentId, optionId, note ?? ''),
+        answerApproval: (agentId, optionId, note, request) => answer<ApprovalAnswered>('answerApproval', agentId, optionId, note, ...(request ? [request] : [])),
         addAgent: (workspaceId, input) => answer<{ ok: true; id: string }>('addAgent', workspaceId, input),
         // A Take over the host refused is said to the person, never dropped (Tynn #529).
         takeOver: async (agentId) => {

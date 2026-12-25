@@ -8,7 +8,7 @@ export interface HostSays {
     /** The agents on screen, by id. */
     readonly sessions?: ReadonlyMap<string, LiveSession | null> | undefined;
     /** Every agent's row: what holds it. */
-    readonly rows?: readonly { readonly id: string; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
+    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly workspaceId?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
     /** The runs under way: when each started tells one from the next. `null` = not known. */
     readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
     /** The switch offers standing. `null` = not known. */
@@ -26,6 +26,9 @@ export interface HostSays {
 function outcome(action: HostActionName, of: string, now: HostSays): boolean | null {
     const session = now.sessions?.get(of), row = now.rows?.find((r) => r.id === of), update = now.update;
     switch (action) {
+        // Named by its workspace and its name: it has no id until it is on the list.
+        case 'agent.mount': return now.rows !== undefined && now.rows.some((r) => `${r.workspaceId}/${r.name}` === of);
+        case 'agent.unmount': case 'agent.delete': return now.rows !== undefined && row === undefined;
         case 'agent.start': return session?.running === true;
         case 'agent.stop': return session !== undefined && session?.running !== true;
         case 'agent.stop-turn': return session !== undefined && !turnStopOffered(session);

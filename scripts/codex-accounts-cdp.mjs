@@ -269,7 +269,7 @@ try {
     // C7: Take Over.
     await page.call((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, wren.id);
     check('C7a', Boolean(await maybe('Take over', () => press('[data-surface="agent"] [data-action="take-over"]'), 30_000)), 'Take over takes a click');
-    // Codex itself, with nothing beside what a Take Over gives it (Tynn #1230): Genie's tools for this session, and no way for its key to reach a command.
+    // Codex itself, with exactly the five settings of a Take Over (Tynn #1230).
     const ran = await maybe('Codex in a terminal', async () => calls().find((c) => Array.isArray(c.args) && (c.args.length === 0 || c.args[0] === '-c')) ?? null, 60_000);
     const given = (ran?.args ?? []).map((a) => a.replace(/(127[.]0[.]0[.]1:)[0-9]+/, '$1PORT').replace(/takeover_[0-9a-f-]{36}$/, 'takeover_ID'));
     const wanted = ['mcp_servers.genie.url=http://127.0.0.1:PORT/mcp', 'mcp_servers.genie.bearer_token_env_var=GENIE_MCP_TOKEN', 'mcp_servers.genie.http_headers.Mcp-Param-Genie-Session=takeover_ID',

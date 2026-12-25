@@ -195,7 +195,8 @@ export function ChatQueuedNote({ id, agentName, silentSince, now, onSendNow, act
  * its words back in the composer. A withdrawn message keeps only Edit. Disabled while the host answers.
  */
 export function ChatQueuedActions({ id, busy, withdrawn = false, onAction }: { id: string; busy: boolean; withdrawn?: boolean; onAction: (id: string, pressed: QueuedAction) => void }) {
-    const button = 'h-auto px-1 py-0 font-mono text-[11px]';
+    // The messages break long words anywhere, and a button would take that over ("Withdra/w", Tynn #1306).
+    const button = 'h-auto shrink-0 whitespace-nowrap px-1 py-0 font-mono text-[11px]';
     return (
         <>
             {withdrawn ? null : <Button size="xs" variant="ghost" type="button" data-action="withdraw-queued" data-message={id} disabled={busy} title="Take it back: the agent never gets it" onClick={() => onAction(id, 'withdraw')} className={`${button} text-[var(--fg-1)]`}>Withdraw</Button>}
@@ -1091,6 +1092,7 @@ function ChatFlyoutBody({
             ) : approval ? (
                 <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
                     <ApprovalCard
+                        key={approval.request}
                         approval={approval}
                         answering={answeringApproval ?? null}
                         refusal={approvalRefusal ?? null}

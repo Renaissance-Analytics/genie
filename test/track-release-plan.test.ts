@@ -112,15 +112,17 @@ describe('the fingerprints', () => {
         expect(importsOf(src).sort()).toEqual(['../shared/z.js', './chunks/core-1a2b.js', './lazy.js', './y.js']);
     });
 
-    it('a chunk only the host reaches is the host\'s; a chunk shared with the window is both', () => {
+    it('a file of the host nothing of the window reaches is the host\'s alone; one the window reaches, however far, is not', () => {
         const files: Record<string, string> = {
             'dist/main/host.js': `import "./chunks/host-only.js";import "./chunks/shared.js";`,
-            'dist/main/main.js': `import "./chunks/shared.js";`,
-            'dist/main/chunks/host-only.js': `import "./deep.js";`,
+            'dist/main/main.js': `import "./window.js";`,
+            'dist/main/window.js': `import "./chunks/shared.js";`,
+            'dist/main/chunks/host-only.js': '',
+            'dist/main/chunks/shared.js': `import "./deep.js";`,
             'dist/main/chunks/deep.js': '',
-            'dist/main/chunks/shared.js': '',
         };
         const read = (p: string) => files[p] ?? null;
-        expect(hostOnlyFiles('dist/main/host.js', ['dist/main/main.js'], read).sort()).toEqual(['dist/main/chunks/deep.js', 'dist/main/chunks/host-only.js', 'dist/main/host.js']);
+        const host = ['dist/main/chunks/deep.js', 'dist/main/chunks/host-only.js', 'dist/main/chunks/shared.js', 'dist/main/host.js'];
+        expect(hostOnlyFiles(host, ['dist/main/main.js'], read)).toEqual(['dist/main/chunks/host-only.js', 'dist/main/host.js']);
     });
 });

@@ -13,8 +13,9 @@ import type { CSSProperties, ReactNode } from 'react';
  *   2. the tabs scroll (no scrollbar drawn), keeping at least 6rem (or the whole column, if it is narrower), the selected one scrolled into view (WorkspaceTabs);
  *   3. in a column too narrow for the tabs and the right end's views and actions (800px with the chat pinned leaves the
  *      page 72px), the right end moves to a line of its own and wraps there, rather than spill behind the chat.
- * Under 820px (BAR_FOLDS_BELOW, Tynn #1297, #1306) the tabs keep room for the agent's name, and no scrollbar is drawn over them: the
- * app's own rule for every scroller (styles.css) stands outside Tailwind's layers, so only an important class is stronger.
+ * Under 820px (BAR_FOLDS_BELOW, Tynn #1297, #1306) the tabs keep room for the agent's name. At no width is a scrollbar drawn over
+ * them: the app's own rule for every scroller (styles.css) stands outside Tailwind's layers, so only an important class is
+ * stronger. The tabs out of view are said by a button at the strip's end (HiddenTabs.tsx).
  * It is the view's header for the dock (`data-view-header`), the surface's first child.
  */
 export function TopBar({ children, trailing, color = null, style, attrs }: {
@@ -33,7 +34,7 @@ export function TopBar({ children, trailing, color = null, style, attrs }: {
             style={style}
             className={`@container flex min-h-8 shrink-0 flex-wrap items-stretch border-b border-[var(--border-1)] bg-[var(--bg-1)] pl-3${color ? ' border-l-4 border-l-[var(--ws)]' : ''}`}
         >
-            <div data-bar-tabs="" className="flex h-[31px] min-w-[min(6rem,100%)] flex-1 basis-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&_*]:[scrollbar-width:none] [&_*::-webkit-scrollbar]:hidden @max-[820px]:min-w-[min(11rem,100%)] @max-[820px]:[scrollbar-width:none]! @max-[820px]:[&_*]:[scrollbar-width:none]!">{children}</div>
+            <div data-bar-tabs="" className="flex h-[31px] min-w-[min(6rem,100%)] flex-1 basis-0 items-stretch overflow-x-auto [scrollbar-width:none]! [&::-webkit-scrollbar]:hidden [&_*]:[scrollbar-width:none]! [&_*::-webkit-scrollbar]:hidden @max-[820px]:min-w-[min(11rem,100%)]">{children}</div>
             {trailing ? <div data-bar-trailing="" className="ml-auto flex min-h-[31px] min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-x-1 pl-2 pr-2">{trailing}</div> : null}
         </nav>
     );
