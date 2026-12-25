@@ -9,7 +9,8 @@
  *             address; every icon, the names and the account pill are whole, inside the window and not under its own buttons. On
  *             Windows the window is then really made 480 px wide: Windows itself says that the empty part of both rows moves the
  *             window and that no button does, and a real mouse drags it by the second row and maximizes it with a double-click
- *   settings  at 1024, 1280 and 1920 px, and in a low window: the menu has no sideways scrolling, and its icons are in the middle
+ *   settings  a workspace's Settings has no sideways scrolling beside the chat; and Genie's own,
+ *             at 1024, 1280 and 1920 px, and in a low window: the menu has no sideways scrolling, and its icons are in the middle
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -122,6 +123,20 @@ try {
             check(`${name}-no-sideways-scrolling`, m.sideways <= 0 && m.items > 5, 'the menu is as wide as its column', m);
             if (m.menu === 'icons') check(`${name}-icons-in-the-middle`, m.offMiddle <= 1.5, 'each icon in the middle of the column', m);
             await shot(`settings-${name}`);
+        }
+        // A workspace's own Settings, beside the chat: nothing in it stands past its right edge.
+        const past = () => page.evaluate(() => {
+            const list = document.querySelector('[data-repos]'); let el = list;
+            while (el && !['auto', 'scroll'].includes(getComputedStyle(el).overflowX)) el = el.parentElement;
+            const edge = el.getBoundingClientRect().left + el.clientWidth;
+            return { room: el.clientWidth, sideways: el.scrollWidth - el.clientWidth, past: [...el.querySelectorAll('*')].filter((x) => x.getBoundingClientRect().width > 0 && x.getBoundingClientRect().right > edge + 1).slice(0, 8).map((x) => `${x.tagName.toLowerCase()} ${[...x.attributes].filter((a) => a.name.startsWith('data-') || a.name === 'name').map((a) => a.name + '=' + a.value).join(' ')} +${Math.round(x.getBoundingClientRect().right - edge)}`) };
+        });
+        for (const [width, height] of [[1280, 820], [1024, 768], [960, 768]]) {
+            await size(width, height); await at('#genie://workspace/tynn?view=settings', '[data-form="add-repo"]');
+            const m = await past();
+            check(`${width}-workspace-settings-no-sideways-scrolling`, m.sideways <= 0 && m.past.length === 0, 'its rows go on a second line where they do not fit', m);
+            await page.evaluate(() => { document.querySelector('[data-form="add-repo"]').scrollIntoView({ block: 'center' }); return true; });
+            await shot(`workspace-settings-${width}`);
         }
         check('CONTROL-the-menu-was-folded', checks.filter((c) => c.id.endsWith('icons-in-the-middle')).length >= 2, 'its icons alone at two widths or more', checks.map((c) => c.detail.menu));
     } else {
