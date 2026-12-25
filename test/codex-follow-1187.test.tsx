@@ -350,6 +350,8 @@ describe('a plugin\'s hooks and MCP servers', () => {
         config(on('p@m')); plugin('p@m', { mcp: { a: { command: 'x' } }, hooks: HOOK });
         // In the last one only the server's place is closed: the plugin itself could still be turned on there.
         for (const own of ['features = { other = true }\n', '[plugins]\n"p@m" = { x = 1 }\n', '[plugins."p@m"]\nmcp_servers = { other = { x = 1 } }\n']) {
+            // A folder of its own for each: what Genie noted in one would keep it from the next.
+            rmSync(dir, { recursive: true });
             put(join(dir, 'config.toml'), own);
             expect(apply().problems, own).toEqual(['config.toml: 1 of the settings could not be written']);
             expect(existsSync(copyOf('p@m')), own).toBe(false);
