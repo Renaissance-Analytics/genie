@@ -15,7 +15,8 @@
  *   Sign in, not Switch → Switch on another account makes it active with one click (the chip and the book follow; no login
  *   window opens) → Add account takes a name and signs it in in the browser; cancelled, nothing of it is left (Tynn #1181)
  *   → Sign in runs prism-acp's hidden login, the CLI's code is pasted back; no terminal, no window.
- *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161).
+ *   Nothing in the popover or in Settings speaks of Claude Design, and the state file an older Genie left is not touched (Tynn #1333);
+ *   the Design sign-in an agent's notice opens runs Claude Code in the ACTIVE account's folder and names that account (Tynn #1161).
  *   Settings: a signed-out account is signed in again from its row; its other actions are in the row's menu (Tynn #1181).
  *   The person's own Claude Code settings follow into every account's folder, but not a key planted in them (Tynn #1182, #1186). Their
  *   hooks and status line do too; after a switch the popover says only which deny rule is missing (Tynn #1243).
@@ -63,9 +64,10 @@ const book = { version: 1, active: { claude: WORK }, accounts: [legacy('claude')
     account(TEAM, 'Team API', null, 'console')] };
 mkdirSync(join(home, '.genie', 'runtime'), { recursive: true });
 writeFileSync(join(home, '.genie', 'runtime', 'accounts.json'), JSON.stringify(book, null, 2));
-// CLAUDE DESIGN: Work did what it was once refused, so it is Authorized; Lab and Team API never asked (Tynn #1161). Beside it,
-// the one state an older Genie kept for the whole machine: no account may be shown it.
-writeFileSync(join(home, '.genie', 'claude-design-state.json'), JSON.stringify({ state: 'authorized', operation: 'DesignSync', accounts: { [WORK]: { state: 'authorized', operation: 'DesignSync' } } }));
+// What an older Genie kept of Claude Design, per account and once for the whole machine: this Genie neither shows nor touches it (Tynn #1333).
+const DESIGN_FILE = join(home, '.genie', 'claude-design-state.json');
+const DESIGN_KEPT = JSON.stringify({ state: 'authorized', operation: 'DesignSync', accounts: { [WORK]: { state: 'authorized', operation: 'DesignSync' } } });
+writeFileSync(DESIGN_FILE, DESIGN_KEPT);
 for (const id of [WORK, LAB, TEAM]) mkdirSync(dirOf(id), { recursive: true });
 // A fresh home opens What's new: seeded as seen, as every clicking row's is (Tynn #1009).
 seedWhatsNewSeen(join(home, '.genie'));
@@ -245,6 +247,8 @@ const has = (sel) => Boolean(document.querySelector(sel));
 const gone = (sel) => !document.querySelector(sel);
 const textOf = (sel) => document.querySelector(sel)?.textContent ?? '';
 const liveReady = (sel) => document.querySelector(sel)?.getAttribute('data-account-live') === 'ready';
+/** Whether what is drawn there says nothing about Claude Design; false when nothing is drawn at all. */
+const saysNoDesign = (sel) => { const el = document.querySelector(sel); return Boolean(el?.textContent) && !/design/i.test(el.textContent) && !el.querySelector('[data-action*="design"], [data-design-auth]'); };
 const toMiddle = (sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); return true; };
 async function click(cdp, selector) {
     const at = await cdp.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, selector);
@@ -331,11 +335,7 @@ try {
     check(seen?.team?.signIn === true && seen.team.switch === false, '8. Team API, not signed in, offers Sign in, not Switch', JSON.stringify(seen?.team));
     check(seen?.add === true, '9. one Add account button is there, and no other way to add one');
     await cdp.shot('claude-accounts-1011-popover.png');
-    // The Design line is the active account's (Tynn #1161): Authorized for Work here, and not for Lab after the switch.
-    const designLine = () => cdp.evaluate((sel) => { const row = document.querySelector(sel); row?.scrollIntoView({ block: 'nearest' }); return [row?.querySelector('[data-design-auth-words]')?.textContent, row?.querySelector('[data-design-account]')?.getAttribute('data-design-account')].join(' / '); }, `${POP} [data-design-auth]`);
-    const designBefore = await designLine();
-    check(designBefore === 'Authorized / Work', '9b. Claude Design reads Authorized for Work, the active account', designBefore);
-    await cdp.shot('claude-accounts-1161-design-before-switch.png');
+    check(await cdp.evaluate(saysNoDesign, POP), '9b. the popover says nothing about Claude Design, with a state file of an older Genie beside it (Tynn #1333)', await cdp.evaluate(textOf, POP));
 
     // SWITCH: one click, no login window. The chip and the book follow.
     const pagesBefore = (await targets()).filter((t) => t.type === 'page').length;
@@ -358,10 +358,7 @@ try {
     check(await closePopover(cdp), '13d. the popover closes');
     await cdp.shot('claude-accounts-1205-header.png');
     await openPopover(cdp);
-    await waitFor(cdp, [(sel) => document.querySelector(sel)?.getAttribute('data-design-account') === 'Lab', `${POP} [data-design-auth] [data-design-account]`], 10_000);
-    const designAfter = await designLine();
-    check(designAfter === 'Not checked yet / Lab', '13b. after the switch it reads Not checked yet, for Lab: Work\'s Authorized is not carried over', designAfter);
-    await cdp.shot('claude-accounts-1161-design-after-switch.png');
+    check(await cdp.evaluate(saysNoDesign, POP), '13b. nor after the switch', await cdp.evaluate(textOf, POP));
 
     // ADD ACCOUNT (Tynn #1181): named, a Console account, not to be switched to. Its form is in the popover's left pane.
     const readBook = () => JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8'));
@@ -423,17 +420,16 @@ try {
     const statusCalls = (existsSync(join(root, 'standin-calls.log')) ? readFileSync(join(root, 'standin-calls.log'), 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.args[1] === 'status');
     check([dirOf(WORK), dirOf(LAB)].every((d) => statusCalls.some((c) => c.dir === d)), '21. the host asked each account\'s OWN directory (describe), never only the default', `${statusCalls.length} status calls`);
 
-    // DESIGN SIGN-IN (Tynn #1161): as the active account, Lab, in Lab's own folder, and it says so before and after the click.
+    // DESIGN SIGN-IN, as an agent's notice asks for it (#1081; the notice itself: usage-on-switch): as the active account, Lab, in Lab's own
+    // folder, and its window says so (Tynn #1161). The accounts no longer offer it (Tynn #1333).
     {
         await openPopover(cdp);
         // The sign-in window is still loading at first: no answer yet is asked again.
         const inPage = (page, fn, ...values) => page.evaluate(fn, ...values).catch(() => undefined);
-        const says = await inPage(cdp, (sel) => document.querySelector(sel)?.getAttribute('data-design-account') ?? null, `${POP} [data-design-auth] [data-design-account]`);
-        check(says === 'Lab', '26. the Design row says it opens with Lab, the active account', String(says));
-        await inPage(cdp, (sel) => document.querySelector(sel)?.scrollIntoView({ block: 'nearest' }), `${POP} [data-design-auth]`);
-        await cdp.shot('claude-accounts-1161-design-row.png');
-        const clicked = await inPage(cdp, (sel) => { const el = document.querySelector(sel); el?.click(); return Boolean(el); }, `${POP} [data-action="design-sign-in"]`);
-        check(clicked === true, '27. Design sign-in takes a click');
+        check(await inPage(cdp, saysNoDesign, POP) === true, '26. with every account signed in, the popover says nothing about Claude Design');
+        await cdp.shot('claude-accounts-1333-popover.png');
+        const started = await inPage(cdp, async () => window.genieTest.designLogin(''));
+        check(started?.ok === true, '27. the sign-in an agent\'s notice asks for starts', JSON.stringify(started));
         const design = await Cdp.connect((all) => all.find((t) => t.type === 'page' && /login=claude-design/.test(t.url)) ?? null);
         let named = null;
         for (const until = Date.now() + 20_000; Date.now() < until && !named; await sleep(300)) named = await inPage(design, () => document.querySelector('[data-login-notice="claude-design"] [data-design-account]')?.textContent ?? null);
@@ -455,6 +451,7 @@ try {
         const ROW = (id) => `[data-settings-account="${id}"]`;
         check(await waitFor(cdp, [has, ROW(WORK)], 30_000), '30. Settings lists the accounts');
         check(await waitFor(cdp, [has, `${ROW(WORK)} [data-account-signed-out]`], 60_000), '30b. Work, signed out in Claude Code, is said to be');
+        check(await cdp.evaluate(saysNoDesign, '[data-settings-accounts]'), '30c. Settings, Accounts, says nothing about Claude Design (Tynn #1333)', await cdp.evaluate(textOf, '[data-settings-accounts]'));
         const row = await cdp.evaluate((sel) => { const r = document.querySelector(sel); return JSON.stringify({ says: r?.querySelector('[data-account-signed-out]')?.textContent ?? null, buttons: [...(r?.querySelectorAll('button') ?? [])].map((b) => b.getAttribute('data-action') ?? b.getAttribute('aria-label')) }); }, ROW(WORK));
         check(JSON.stringify(JSON.parse(row)) === JSON.stringify({ says: 'Sign in again before agents can use it.', buttons: ['account-sign-in', 'More for Work'] }), '31. signed out, Work says so with one button, Sign in again, beside its menu', row);
         await cdp.evaluate(toMiddle, ROW(WORK));
@@ -582,15 +579,13 @@ try {
         await closePopover(cdp);
     }
 
-    // LAB'S DESIGN SIGN-IN WINDOW IS STILL OPEN (check 29): its folder stays while it is (Tynn #1161).
+    // LAB'S DESIGN SIGN-IN WINDOW IS STILL OPEN (check 28): its folder stays while it is (Tynn #1161).
     {
         await openPopover(cdp);
         check(await press(cdp, `${POP} [data-account="${WORK}"] [data-action="account-switch"]`)
             && await waitFor(cdp, [(sel) => (document.querySelector(sel)?.textContent ?? '').includes('Work'), CHIP], 20_000), '60. back to Work with one click');
         await openPopover(cdp);
-        await waitFor(cdp, [(sel) => document.querySelector(sel)?.getAttribute('data-design-account') === 'Work', `${POP} [data-design-auth] [data-design-account]`], 10_000);
-        const designBack = await designLine();
-        check(designBack === 'Authorized / Work', '61. and Claude Design reads Authorized again, for Work', designBack);
+        check(await cdp.evaluate(saysNoDesign, POP), '61. and still nothing about Claude Design', await cdp.evaluate(textOf, POP));
         await closePopover(cdp);
         await cdp.evaluate(`window.location.hash = '#genie://settings/providers'; true`);
         const LAB_ROW = `[data-settings-account="${LAB}"]`;
@@ -603,6 +598,9 @@ try {
         check(existsSync(dirOf(LAB)) && LOGOUTS() === 0 && readBook().accounts.some((a) => a.id === LAB), '65. Lab was not signed out, and its folder and account are still there');
         await cdp.evaluate(toMiddle, LAB_ROW);
         await cdp.shot('claude-accounts-1161-sign-out-refused.png');
+        await cdp.evaluate((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'start' }); return true; }, '[data-settings-accounts-provider="claude"]');
+        await cdp.shot('claude-accounts-1333-settings.png');
+        check(readFileSync(DESIGN_FILE, 'utf8') === DESIGN_KEPT, '66. the state file the older Genie left is as it was: not read for anything shown, not written, not deleted');
     }
 } catch (error) {
     check(false, 'the run did not finish', error instanceof Error ? error.message : String(error));

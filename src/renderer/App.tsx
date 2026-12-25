@@ -1436,7 +1436,6 @@ function DesktopApp({ bridge }: AppProps) {
     const readAccounts = useCallback(() => { void resolvedBridge?.accounts?.().then((s) => { if (s) setAccountsSnapshot(s); }, () => {}); }, [resolvedBridge]);
     useEffect(() => { readAccounts(); }, [readAccounts, rateLimits]);
     useEffect(() => resolvedBridge?.onAction?.((action) => { if (action.kind === 'account-switch' || action.kind === 'accounts-changed' || action.kind === 'account-notice') readAccounts(); }), [resolvedBridge, readAccounts]);
-    // DESIGN SIGN-IN, as the active Claude account (Tynn #480, #1161): one click from the Claude popover or Settings.
     /**
      * ANOTHER MACHINE'S TERMINAL, HERE (Tynn #529 part A; sign-ins, Tynn #896): its host started a Take Over TUI or a
      * provider's own login and answered with a ticket; this window opens its own window on it. This machine's window is
@@ -1455,9 +1454,6 @@ function DesktopApp({ bridge }: AppProps) {
         // A window that drives another machine keeps a refusal under its title bar.
         saidElsewhere: () => remote.state?.connected === true,
     });
-    const designSignIn = useCallback(() => {
-        void resolvedBridge?.designSignIn?.().then((r) => { if (!r.ok) { showAlert({ title: 'Design sign-in could not start', body: r.reason }); return; } openCompanion(r, 'Design sign-in'); }, () => {});
-    }, [resolvedBridge, showAlert, openCompanion]);
     const switchAccount = useCallback((provider: string, choose?: string): void => {
         void resolvedBridge?.switchAccount?.(provider, choose).then((r) => { if (!r.ok) { showAlert({ title: 'The switch could not start', body: r.reason, action: { label: 'Retry', run: () => switchAccount(provider, choose) } }); return; } openCompanion(r, 'Switch account'); }, () => {});
     }, [resolvedBridge, showAlert, openCompanion]);
@@ -2585,7 +2581,6 @@ function DesktopApp({ bridge }: AppProps) {
             onSwitchAccount={switchAccount}
             onDismissSwitchOffer={dismissSwitchOffer}
             onAccountsAct={accountsAct}
-            onDesignSignIn={designSignIn}
             mailSignals={mailSignalList}
             route={route}
             address={shownAddress}

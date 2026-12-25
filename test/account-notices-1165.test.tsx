@@ -8,12 +8,10 @@ import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.j
 import { ClaudeSignIns } from '../src/main/claude-sign-ins.js';
 import type { AlertToast } from '../src/renderer/components/AlertToasts.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
-import { DesignAuthRow } from '../src/renderer/components/DesignAuthRow.js';
 
 /**
  * WHAT DID NOT HAPPEN IS SAID ONCE, AND CAN BE TRIED AGAIN WHERE IT IS SAID (Tynn #1165). A refusal in Settings had no Retry; a
  * sign-in that failed again added a second notice beside the first; Dismiss in the Accounts popover left the notice on screen.
- * And the Claude Design row claimed one sign-in per machine, which nobody has measured.
  *
  * Fixtures name no person.
  */
@@ -67,14 +65,6 @@ describe('on screen', () => {
         settings(onAct, B);
         await click(A, '[data-account-refused] [data-action="account-retry"]');
         expect(asked(onAct)).toEqual([{ kind: 'forget', id: A }]);
-    });
-
-    it('the Claude Design row claims nothing about one sign-in for the machine', () => {
-        act(() => root.render(<DesignAuthRow design={{ state: 'unknown', authorized: false, words: 'Not checked yet' } as never} account="Account 1" />));
-        expect(host.textContent).not.toMatch(/machine/i);
-        // CONTROL: the row is there, with what it does know.
-        expect(host.textContent).toContain('Not checked yet');
-        expect(host.textContent).toContain('Opens with Account 1');
     });
 });
 
