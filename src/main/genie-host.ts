@@ -69,7 +69,7 @@ import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
 import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
-import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive } from './claude-accounts-live.js';
+import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal } from './claude-accounts-live.js';
 import { RefusedSignIns } from '../core/refused-sign-ins.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
@@ -1806,20 +1806,9 @@ async function main(): Promise<void> {
         read: (account, reading) => account.provider === 'codex' ? readCodexUsage(account.configDir ?? legacyProviderHomes().codex, realCodexCliOptions(), reading?.signal) : readClaudeUsage({ configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }),
         // Asked of Claude Code afresh (`claude auth status`, credentials withheld), as a Switch asks: the default home holds ONE
         // sign-in, and is read for a default-home account only while it is that account's.
-        canRead: async (account) => {
-            // A Codex account of its own is asked there, and says itself when it is signed out (Tynn #1190); in the main home, only the one signed in.
-            if (account.provider === 'codex') {
-                const there = account.configDir !== undefined || await codexSignedInNow(account);
-                if (there === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Codex could not be asked who is signed in' };
-                return there ? null : { code: USAGE_FAILURE.signedOut, detail: 'Codex says this account is not signed in' };
-            }
-            const signedIn = await claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) });
-            if (signedIn === true) return null;
-            if (signedIn === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Claude Code could not be asked who is signed in' };
-            return account.configDir === undefined
-                ? { code: USAGE_FAILURE.homeOtherAccount, detail: "Claude Code's default home is signed in to another account now" }
-                : { code: USAGE_FAILURE.signedOut, detail: 'Claude Code says this account is not signed in' };
-        },
+        canRead: (account) => usageReadRefusal(account, account.provider === 'codex'
+            ? { accounts: () => accounts.list(), describe: (dir) => describeCodexAccount(dir ?? legacyProviderHomes().codex, realCodexCliOptions()), defaultDir: () => legacyProviderHomes().codex }
+            : { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) }),
         // A Claude read is a small turn: on an account paid per use, or not known not to be, only the person asks for it (Tynn #1205).
         costs: async (account) => usageReadCosts(account.provider, (await paymentOf(account.id, true)).payment),
         lastReadingAt: (id) => headroomFeedNow?.readingAt(accounts.get(id)?.provider ?? 'claude', id) ?? null,
@@ -1899,9 +1888,6 @@ async function main(): Promise<void> {
     // account is asked in the main home, so switching back to it needs no sign-in.
     // (`describeCodex` is a function declaration: the first read of the accounts above asks through it.)
     function describeCodex(configDir: string) { return cliReadings.run('codex', (reading) => describeCodexAccount(configDir, realCodexCliOptions(), reading.signal)); }
-    function codexSignedInNow(account: AccountRecord): Promise<boolean | null> {
-        return claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => describeCodexAccount(dir ?? legacyProviderHomes().codex, realCodexCliOptions()), defaultDir: () => legacyProviderHomes().codex });
-    }
     const codexSignIns = new ClaudeSignIns({
         ...signInPorts('codex'),
         cli: CODEX_SIGN_IN,

@@ -4,6 +4,7 @@ import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
 import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../core/plan-name.js';
 import type { KnownAccount } from '../core/switch-offer.js';
+import { USAGE_FAILURE, type UsageFailure } from '../core/usage-failure.js';
 
 /**
  * EACH CLAUDE ACCOUNT'S LIVE STATE (Tynn #1011), asked of Claude Code itself with prism-acp's `describe` (`claude auth status
@@ -58,6 +59,19 @@ export async function claudeSignedInNow(account: AccountRecord, ports: Pick<Clau
     } catch {
         return null;
     }
+}
+
+/** Why an account's usage cannot be read here now, asked of its provider's CLI afresh; `null`: it can. */
+export async function usageReadRefusal(account: AccountRecord, ports: Parameters<typeof claudeSignedInNow>[1]): Promise<UsageFailure | null> {
+    const cli = account.provider === 'codex' ? 'Codex' : 'Claude Code';
+    // A Codex account of its own is asked there, and says itself when it is signed out (Tynn #1190); in the main home, only the one signed in.
+    if (account.provider === 'codex' && account.configDir !== undefined) return null;
+    const signedIn = await claudeSignedInNow(account, ports);
+    if (signedIn === true) return null;
+    if (signedIn === null) return { code: USAGE_FAILURE.whoUnknown, detail: `${cli} could not be asked who is signed in` };
+    return account.configDir === undefined && account.provider !== 'codex'
+        ? { code: USAGE_FAILURE.homeOtherAccount, detail: "Claude Code's default home is signed in to another account now" }
+        : { code: USAGE_FAILURE.signedOut, detail: `${cli} says this account is not signed in` };
 }
 
 /**

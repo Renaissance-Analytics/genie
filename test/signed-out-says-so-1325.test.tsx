@@ -10,7 +10,7 @@ import { RefusedSignIns } from '../src/core/refused-sign-ins.js';
 import { switchTargets } from '../src/core/switch-offer.js';
 import { USAGE_FAILURE, usageFailureWords, UsageReadError } from '../src/core/usage-failure.js';
 import { UsageProbes } from '../src/core/usage-probe.js';
-import { accountsToOffer, ClaudeAccountsLive, CodexAccountsLive } from '../src/main/claude-accounts-live.js';
+import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal } from '../src/main/claude-accounts-live.js';
 import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
 
@@ -163,6 +163,67 @@ describe('the saved sign-in is refused, and the CLI still says signed in', () =>
         w.ends(REFUSED); w.cli[B] = 'silent';
         await w.read();
         expect(w.shown()).toBe(false);
+    });
+});
+
+describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds one sign-in for every account of it', (provider) => {
+    const one = record(provider, A, 'Main', { configDir: undefined }), two = record(provider, B, 'Aux', { configDir: undefined });
+    type Answer = { signedIn: boolean; email?: string } | 'silent';
+    const main = (answer: Answer) => {
+        const now = { answer }, list = [one, two];
+        const describe = async () => {
+            if (now.answer === 'silent') throw new Error('it did not answer');
+            const { signedIn, email } = now.answer;
+            return { signedIn, ...(email ? { email } : {}), method: signedIn ? 'claudeAi' : 'none', billing: signedIn ? 'subscription' : 'unknown', loginExpiresAt: null, configDirectoryMatches: true } as never;
+        };
+        const refused: RefusedSignIns = new RefusedSignIns({ changed: () => {} });
+        const ports = { accounts: () => list, describe, defaultDir: () => null };
+        const both = { ...ports, recordIdentity: async () => {}, changed: () => {}, signedOut: refused };
+        return { now, ports, refused, list, live: provider === 'codex' ? new CodexAccountsLive(both) : new ClaudeAccountsLive(both) };
+    };
+    const NOBODY = { signedIn: false }, ELSE = { signedIn: true, email: 'somebody-else@example.invalid' }, ITS = { signedIn: true, email: 'aux@example.invalid' };
+
+    it('nobody is signed in there: signed out, for each account of it, never "on another account"', async () => {
+        const w = main(NOBODY);
+        for (const a of [one, two]) expect(await usageReadRefusal(a, w.ports)).toMatchObject({ code: USAGE_FAILURE.signedOut });
+        await w.live.refresh();
+        expect([w.live.view()[A], w.live.view()[B]].map((x) => [x?.signedIn, x?.check.state])).toEqual([[false, 'signedOut'], [false, 'signedOut']]);
+    });
+
+    it('somebody else is signed in there: on another account now, and no refused read signs it out', async () => {
+        const w = main(ELSE);
+        for (const a of [one, two]) expect(await usageReadRefusal(a, w.ports)).toMatchObject({ code: USAGE_FAILURE.homeOtherAccount });
+        expect(usageFailureWords(USAGE_FAILURE.homeOtherAccount, provider).words).toMatch(/on another account now/);
+        await w.live.refresh();
+        // Codex's others have said "signed out" since #1190, with Sign in as their one action; Claude's say nothing.
+        expect(w.live.view()[B]?.signedIn).toBe(provider === 'codex' ? false : undefined);
+    });
+
+    it('it is its own, or it cannot be asked: read, or not known', async () => {
+        const w = main(ITS);
+        expect([await usageReadRefusal(two, w.ports), await claudeSignedInNow(two, w.ports)]).toEqual([null, true]);
+        w.now.answer = 'silent';
+        expect([(await usageReadRefusal(two, w.ports))?.code, await claudeSignedInNow(two, w.ports)]).toEqual([USAGE_FAILURE.whoUnknown, null]);
+        await w.live.refresh();
+        expect(w.live.view()).toEqual({});
+    });
+
+    it('nobody, and then somebody: what a read said of nobody is over, whoever it is', async () => {
+        for (const then of [ITS, ELSE]) {
+            const w = main(NOBODY);
+            w.refused.ended(B, 'said', w.refused.mark());
+            w.now.answer = then;
+            await w.live.refresh();
+            expect([w.refused.has(B), w.live.view()[B]?.signedIn]).toEqual([provider === 'codex' && then === ELSE, then === ITS ? true : provider === 'codex' ? false : undefined]);
+        }
+    });
+
+    it('an account nobody has named yet is not said to be signed out by a look, only by its own read', async () => {
+        const w = main(NOBODY), unnamed = record(provider, B, 'Account 1', { configDir: undefined, identity: { name: null, email: null, plan: null } });
+        w.list.splice(0, 2, unnamed);
+        await w.live.refresh();
+        expect(w.live.view()[B]?.signedIn).toBe(provider === 'codex' ? false : undefined);
+        expect(await usageReadRefusal(unnamed, w.ports)).toMatchObject({ code: USAGE_FAILURE.signedOut });
     });
 });
 
