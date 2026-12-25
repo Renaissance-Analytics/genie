@@ -9,6 +9,8 @@
  * command, an MCP call and an edit at once and ends each when this row says so. One picture a state:
  *   1 all three run (the gauge: "running" is seen)   2 the first has ended, the two after it still run   3 all have ended
  *   4 a second turn's edit and command, cut off by the end of the process: neither says it runs, nor that it was applied
+ *   5 the agent's turns and files after that: the edit that got no answer is in neither   6 the workspace's Dashboard: no call of
+ *   the agent runs (Tynn #1298)
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -154,11 +156,29 @@ try {
     await until('the second turn’s two calls', () => reads([OK, OK, APPLIED, APPLYING, RUNS]), 60_000).catch(() => null);
     const under = await says();
     check('4-gauge-two-more-run', under.length === 5 && APPLYING.test(under[3] ?? '') && RUNS.test(under[4] ?? ''), 'before the process ends, both say they are under way', under);
+    // The same calls where they are counted (Tynn #1298): Files touched and the turn's line, and the Dashboard's lane.
+    const beside = () => page.evaluate(() => ({ files: [...document.querySelectorAll('[data-index-item^="file:"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()), turn: document.querySelector('[data-index-item="turn:2"]')?.innerText.replace(/\s+/g, ' ').trim() ?? null }));
+    const lane = () => page.evaluate(() => [...document.querySelectorAll('[data-feed-item="command"], [data-feed-item="edit"], [data-feed-item="tool"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
+    const go = async (route, sel) => { await page.evaluate((hash) => { window.location.hash = hash; return true; }, route); await until(sel, () => page.evaluate((s) => Boolean(document.querySelector(s)), sel)); await sleep(700); };
+    const AGENT = `#genie://agent/${atlas.id}?tab=stream`, BOARD = '#genie://workspace/tynn', picture = async (name) => writeFileSync(join(OUT, `${name}.png`), Buffer.from((await page.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    const running = await beside();
+    check('5-gauge-the-open-edit-is-listed', running.files.length === 2 && running.files.some((f) => f.includes('plan.md')) && /1 edit/.test(running.turn ?? ''), 'while it runs, the file and the turn have it', running);
+    await go(BOARD, '[data-dash-lane]');
+    const busy = await until('the lane to say what runs', async () => { const l = await lane(); return l.filter((t) => t.includes('running')).length === 2 ? l : null; }, 10_000).catch(() => null) ?? await lane();
+    check('6-gauge-two-run', busy.filter((t) => t.includes('running')).length === 2, 'while they run, the Dashboard says so', busy);
+    await go(AGENT, '[data-stream-row]');
     writeFileSync(join(root, 'end-all'), '');
     await until('both to say no answer came', () => reads([OK, OK, APPLIED, NONE, NONE]), 20_000).catch(() => null);
     const four = await says();
     check('4-cut-off-says-no-answer', four.length === 5 && NONE.test(four[3] ?? '') && NONE.test(four[4] ?? ''), 'the process ended in the middle: neither runs, neither was applied', four);
     await shot('4-cut-off');
+    const left = await beside();
+    check('5-the-unanswered-edit-is-not-counted', left.files.length === 1 && left.files[0].includes('notes.md') && /0 edits/.test(left.turn ?? ''), 'Files touched and the turn have only what was answered', left);
+    await picture('5-turns-and-files');
+    await go(BOARD, '[data-dash-lane]');
+    const quiet = await until('the lane to say no answer came', async () => { const l = await lane(); return l.filter((t) => t.includes('no answer')).length === 2 ? l : null; }, 10_000).catch(() => null) ?? await lane();
+    check('6-nothing-runs-on-the-dashboard', quiet.length >= 5 && !quiet.some((t) => t.includes('running')) && quiet.filter((t) => t.includes('no answer')).length === 2, 'the two cut off got no answer, and nothing runs', quiet);
+    await picture('6-the-dashboard');
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) { failure = e.stack ?? String(e); console.error(failure); }
 finally {

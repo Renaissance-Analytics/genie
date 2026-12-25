@@ -3,8 +3,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { cursorParts, makeCursor, type FilesStateSince } from '../core/files-state-cursor.js';
 import { access, copyFile, mkdir, open as openFile, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { uploadName, uploadSizeRefusal } from '../core/mobile-wire.js';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { copyName } from '../core/file-ops.js';
+import { bytesOf, couldNotBe, LeftAlone } from './persons-file.js';
 import {
     FILE_SIZE_CAP,
     activityFrom,
@@ -32,6 +33,11 @@ import {
  * changed on disk; anything no agent reported is `unreported`, and the host never names an author it
  * was not told. Pure logic lives in `core/files-panel.ts`; this file owns the filesystem and the ports.
  */
+
+/** Only what is not there may be written without looking (Tynn #1308). */
+const notSaved = (error: unknown): { ok: false; reason: string } => ({ ok: false, reason: `${error instanceof Error ? error.message : String(error)} Nothing was saved; you can try again.` });
+/** Not said to be as it was: it is written in place, and a full disk may have cut it short. */
+const notWritten = (full: string, error: unknown): { ok: false; reason: string } => ({ ok: false, reason: `${basename(full)} ${couldNotBe('written', full, error)}. You can try again.` });
 
 export interface FilesHostPorts {
     readonly workspace: (id: string) => { id: string; path: string; asleep?: boolean } | null;
@@ -234,16 +240,20 @@ export class FilesHost {
         const rel = confine(ws.path, path);
         if (rel === null || rel === '') return { ok: false, reason: 'that path is outside the workspace; Genie writes nothing there' };
         const full = join(ws.path, ...rel.split('/'));
-        let onDisk: string | null = null;
-        try { onDisk = await readFile(full, 'utf8'); } catch { onDisk = null; }
+        let onDisk: string | null;
+        try {
+            const bytes = await bytesOf(full);
+            onDisk = bytes === null ? null : bytes.toString('utf8');
+            // Opened as text, each letter that is none is shown as a question mark, and would be saved as one.
+            if (bytes !== null && !Buffer.from(onDisk!, 'utf8').equals(bytes)) throw new LeftAlone(full, 'is not UTF-8 text');
+        } catch (error) { return notSaved(error); }
         if (onDisk !== null && expectedSha !== null && shaOf(onDisk) !== expectedSha) {
             return { ok: false, reason: `${rel} changed on disk since you opened it; nothing was discarded — keep yours, take theirs, or merge`, conflict: { path: rel, onDisk, sha: shaOf(onDisk) } };
         }
         if (onDisk !== null && expectedSha === null) {
             return { ok: false, reason: `${rel} already exists; open it first so the write is against what is there`, conflict: { path: rel, onDisk, sha: shaOf(onDisk) } };
         }
-        await mkdir(dirname(full), { recursive: true });
-        await writeFile(full, text, 'utf8');
+        try { await mkdir(dirname(full), { recursive: true }); await writeFile(full, text, 'utf8'); } catch (error) { return notWritten(full, error); }
         const mine = this.#mine.get(workspaceId) ?? new Set<string>();
         mine.add(rel);
         this.#mine.set(workspaceId, mine);
@@ -282,14 +292,13 @@ export class FilesHost {
         const rel = confine(ws.path, path);
         if (rel === null || rel === '') return { ok: false, reason: 'that path is outside the workspace; Genie writes nothing there' };
         const full = join(ws.path, ...rel.split('/'));
-        let onDisk: Buffer | null = null;
-        try { onDisk = await readFile(full); } catch { onDisk = null; }
+        let onDisk: Buffer | null;
+        try { onDisk = await bytesOf(full); } catch (error) { return notSaved(error); }
         if (onDisk !== null && (expectedSha === null || shaOf(onDisk) !== expectedSha)) {
             return { ok: false, reason: `${rel} changed on disk since you opened it; nothing was overwritten — reload it, or keep yours`, conflict: { path: rel, sha: shaOf(onDisk) } };
         }
         const bytes = Buffer.from(base64, 'base64');
-        await mkdir(dirname(full), { recursive: true });
-        await writeFile(full, bytes);
+        try { await mkdir(dirname(full), { recursive: true }); await writeFile(full, bytes); } catch (error) { return notWritten(full, error); }
         const mine = this.#mine.get(workspaceId) ?? new Set<string>();
         mine.add(rel);
         this.#mine.set(workspaceId, mine);

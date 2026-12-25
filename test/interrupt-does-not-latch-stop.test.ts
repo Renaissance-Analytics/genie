@@ -101,7 +101,7 @@ describe('the interrupt reaches the session as an interrupt, on every route', ()
     });
 
     it('the renderer bridges and the host API hand the intent on (P4 family 9b: this window goes through the door too)', () => {
-        expect(read('src/renderer/App.tsx')).toMatch(/onCancelTurn=\{\(agentId, intent\) => \{ void resolvedBridge\?\.cancelTurn\(agentId, intent\); \}\}/);
+        expect(read('src/renderer/App.tsx')).toMatch(/onCancelTurn=\{\(agentId, intent\) => resolvedBridge\?\.cancelTurn\(agentId, intent\)\}/);
         expect(read('src/renderer/local-session.ts')).toMatch(/cancelTurn: \(id, intent\) => answered\(\(b\) => b\.cancelTurn\(id, intent\)\)/);
         expect(read('src/renderer/remote-bridge.ts')).toMatch(/cancelTurn: \(agentId, intent\) => answer<[^>]*>\('cancelTurn', agentId, intent\)/);
         expect(read('src/main/host-api.ts')).toContain('deps.host.cancel(r.id, cancelIntent(args[1]))');

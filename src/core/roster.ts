@@ -128,6 +128,8 @@ export interface LiveSession {
         at?: number | null | undefined;
         /** Claude Code did not start (Tynn #1218): why, its own last lines and how it ended. Absent = any other failure. */
         start?: StartFailure | undefined;
+        /** `reason` is what is said until the real one is known, a moment later (Tynn #1226). Absent = it is the reason. */
+        reasonComing?: true | undefined;
     } | null;
     contextUsed: number | null;
     contextSize: number | null;
@@ -167,6 +169,10 @@ export interface LiveSession {
      * ending the agent stays "Stop agent".
      */
     cancelTurn?: boolean | undefined;
+    /** A stop of this turn is accepted and the turn has not ended yet (Tynn #1285): its Stop shows that. Absent from an older host. */
+    stopAsked?: boolean | undefined;
+    /** Turns ended in this run (Tynn #1285): with the run's start it names the turn running now. Absent from an older host. */
+    turnsEnded?: number | undefined;
 }
 
 /**
@@ -244,6 +250,7 @@ export function agentRowFor(
         ask: session?.pendingApproval?.question ?? null,
         reason: session?.failure?.reason ?? null,
         fixes: session?.failure?.fixes ?? [],
+        ...(session?.failure?.reasonComing ? { reasonComing: true as const } : {}),
         step: session?.plan ? `${session.plan.step}/${session.plan.of}` : null,
         target: session?.plan?.doing ?? null,
         // The plan cell's hover lists every step (Tynn #918): the host's own copy, never one a window kept.

@@ -1,8 +1,9 @@
-import { basename, join } from 'node:path';
+import { basename, join, normalize } from 'node:path';
 import { convertCommitMessage, envelopeRepos, isLocalPathLike, planProblem, type EntryKind, type EnvelopePlan, type SourceAnalysis } from '../core/envelope-plan.js';
 import { repoFolderName } from '../core/workspace-model.js';
 import { remoteChoiceProblem, type Published, type RemoteChoice } from '../core/agi-remote.js';
 import type { CreatedRepo } from '../core/github.js';
+import { leftAsItIs } from './persons-file.js';
 import { alreadyAtFolder, alreadyNamedReason, envelopeId, makeNewEnvelope, publishNew, registeredEnvFile, resolveTynnLink, stampExisting, workspaceAtFolder, type WorkspaceOpsPorts } from './workspace-ops-host.js';
 
 /**
@@ -129,9 +130,10 @@ export async function buildEnvelope(ops: WorkspaceOpsPorts, env: EnvelopePorts, 
         members.push({ name: r.name, url: r.url, branch });
     }
     if (members.length > 0) {
-        const current = await ops.fs.readJson(join(ws, 'project.json'));
-        const manifest = typeof current === 'object' && current !== null ? (current as Record<string, unknown>) : {};
-        await ops.fs.writeJson(join(ws, 'project.json'), { ...manifest, ...envelopeRepos(members, plan.primary) });
+        try {
+            const manifest = (await ops.fs.readJson(join(ws, 'project.json'))) as Record<string, unknown> | null;
+            await ops.fs.writeJson(join(ws, 'project.json'), { ...manifest, ...envelopeRepos(members, plan.primary) }, manifest);
+        } catch (error) { return leftAsItIs(error, (why) => `Genie made ${normalize(ws)}, but did not record its repositories: ${why}`); }
     }
     for (const k of plan.knowledge) {
         const leaf = basename(k.from.replace(/[\\/]+$/, ''));

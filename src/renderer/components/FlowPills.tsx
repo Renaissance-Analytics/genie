@@ -1,3 +1,4 @@
+import { HostButton } from './HostButton.js';
 import { useEffect, useState } from 'react';
 import { Button, Icon, Popover } from '@particle-academy/react-fancy';
 import { flowPills, NARROW_BAR_PX, NARROW_PILLS_SHOWN, PILLS_SHOWN, pausedWords, type EndedFlow, type FlowPill, type LiveFlow } from '../../core/flow-pills.js';
@@ -11,30 +12,32 @@ export interface FlowPillsProps {
     /** A workspace-share window: only this workspace's flows. `null` = every flow. */
     readonly workspaceId?: string | null | undefined;
     /** Opens the flow (and its run). Absent = the pill only says what runs (Tynn #1265). */
-    readonly onOpen?: ((flowId: string) => void) | undefined;
+    readonly onOpen?: ((flowId: string) => unknown) | undefined;
     /** Stops the flow's run (Tynn #833). Absent = no Stop is offered. */
-    readonly onStop?: ((flowId: string) => void) | undefined;
+    readonly onStop?: ((flowId: string) => unknown) | undefined;
 }
 
 /**
  * THE PILL'S STOP (Tynn #833; the owner: "I should be able to stop a flow"): beside a running or paused pill, it ends that
  * run now. Its own button, so a Stop never opens the flow. Nothing for a run that has already ended.
  */
-export function StopFlowButton({ pill, onStop }: { pill: FlowPill; onStop: (flowId: string) => void }) {
+export function StopFlowButton({ pill, onStop }: { pill: FlowPill; onStop: (flowId: string) => unknown }) {
     if (pill.state !== 'running' && pill.state !== 'paused') return null;
     return (
-        <Button
+        <HostButton
+            action="flow.stop"
+            of={pill.flowId}
             variant="ghost"
             size="xs"
             type="button"
             data-flow-stop={pill.flowId}
             aria-label={`Stop ${pill.name}`}
             title={`Stop ${pill.name}`}
-            onClick={(event: { stopPropagation(): void }) => { event.stopPropagation(); onStop(pill.flowId); }}
+            run={() => onStop(pill.flowId)}
             className="[-webkit-app-region:no-drag] flex size-5 shrink-0 items-center justify-center rounded-full text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--danger)]"
         >
             <Icon name="square" size="xs" />
-        </Button>
+        </HostButton>
     );
 }
 
@@ -53,7 +56,7 @@ function StateIcon({ state }: { state: FlowPill['state'] }) {
 const PILL = 'flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-l-[3px] border-[var(--border-1)] border-l-[var(--ws,var(--border-2))] bg-[var(--bg-1)] px-2 py-0 text-[11px] text-[var(--fg-2)]';
 
 /** One pill: the flow's name, its state's icon, the workspace colour as the edge. A button that opens the flow. */
-function Pill({ pill, onOpen, row }: { pill: FlowPill; onOpen?: ((flowId: string) => void) | undefined; row?: boolean }) {
+function Pill({ pill, onOpen, row }: { pill: FlowPill; onOpen?: ((flowId: string) => unknown) | undefined; row?: boolean }) {
     const color = useWorkspaceColor(pill.workspaceId);
     if (!onOpen) {
         return (
@@ -65,7 +68,9 @@ function Pill({ pill, onOpen, row }: { pill: FlowPill; onOpen?: ((flowId: string
         );
     }
     return (
-        <Button
+        <HostButton
+            action="flow.open"
+            of={pill.flowId}
             size="xs"
             type="button"
             data-flow-pill={pill.flowId}
@@ -74,12 +79,12 @@ function Pill({ pill, onOpen, row }: { pill: FlowPill; onOpen?: ((flowId: string
             style={wsStyle(color)}
             title={`${pill.name} · ${wordsOf(pill)}`}
             aria-label={`${pill.name}, ${wordsOf(pill)}. Open the run`}
-            onClick={() => onOpen(pill.flowId)}
+            run={() => onOpen(pill.flowId)}
             className={`[-webkit-app-region:no-drag] flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-l-[3px] border-[var(--border-1)] border-l-[var(--ws,var(--border-2))] bg-[var(--bg-1)] px-2 py-0 text-[11px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] ${row ? 'w-full justify-start' : 'max-w-40 shrink-0'}`}
         >
             <StateIcon state={pill.state} />
             <span className="truncate">{pill.name}</span>
-        </Button>
+        </HostButton>
     );
 }
 
