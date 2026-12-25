@@ -546,7 +546,10 @@ try {
         await sleep(3_000);
         check(await cdp.evaluate(has, POP) && await cdp.evaluate(gone, LEFT), '52. after the switch the popover has no notice', (await cdp.evaluate(textOf, LEFT)) || 'none');
         await cdp.shot('claude-accounts-1243-after-switch.png');
-        check(await press(cdp, `${POP} [data-account="${LAB}"] [data-action="account-switch"]`) && await waitFor(cdp, [(sel) => (document.querySelector(sel)?.textContent ?? '').includes('Lab'), CHIP], 20_000), '53. and back to Lab');
+        // Lab is paid per use, so it asks first here too (Tynn #1205).
+        const AGAIN = `${POP} [data-per-use-confirm]`;
+        check(await press(cdp, `${POP} [data-account="${LAB}"] [data-action="account-switch"]`) && await waitFor(cdp, [has, AGAIN], 20_000) && await press(cdp, `${AGAIN} [data-action="per-use-confirm"]`)
+            && await waitFor(cdp, [(sel) => (document.querySelector(sel)?.textContent ?? '').includes('Lab'), CHIP], 20_000), '53. and back to Lab, after its question');
         // A PASSWORD TYPED IN A DENY RULE (Tynn #1186): neither it nor what would run the denied command unasked is passed on, and both are said.
         const settings = JSON.parse(readFileSync(join(mainDir, 'settings.json'), 'utf8'));
         put('settings.json', JSON.stringify({ ...settings, permissions: { allow: ['Bash(npm test:*)', 'Bash(mkdir -p build)', 'Bash(docker run -p 8080:80 x)', 'Bash(curl *)', 'Bash(sshpass -p PLANTEDTWO ssh host)'], deny: ['Bash(curl -u me:PLANTEDTWO *)', 'Read(./.env)'], defaultMode: 'bypassPermissions' },
