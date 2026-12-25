@@ -1,6 +1,7 @@
 import type { AccountRecord } from './accounts.js';
 import type { CliReading } from './cli-readings.js';
 import type { Headroom } from './headroom.js';
+import { signedOutBy, type SignedOutBy } from './refused-sign-ins.js';
 import { USAGE_FAILURE, usageFailureCode, type UsageFailure } from './usage-failure.js';
 
 /** A reading of an account younger than this needs no probe; and no account is probed twice in it (Tynn #1084). */
@@ -36,6 +37,10 @@ export interface UsageProbePorts {
     readonly lastReadingAt: (accountId: string) => number | null;
     /** The reading, offered under THAT account (never another's, #1070). */
     readonly offer: (account: AccountRecord, room: Headroom) => void;
+    /** Taken as a read begins, and given back with how it ended (Tynn #1325). */
+    readonly begins?: () => number;
+    /** The read said something of the sign-in itself: nobody is signed in there, or the provider refused what is saved. */
+    readonly signedOut?: (account: AccountRecord, by: SignedOutBy, since: number) => void;
     /** Something the panel shows changed. */
     readonly changed: () => void;
     readonly now: () => number;
@@ -73,6 +78,8 @@ export class UsageProbes {
 
     request(account: AccountRecord, options: UsageProbeAsk = {}): Promise<UsageProbeOutcome> {
         const under = this.#running.get(account.id);
+        // One under way when somebody signed in began with the sign-in that is gone: it is read again after that one (Tynn #1325).
+        if (under && options.atOnce === true) return under.then(() => this.request(account, options));
         if (under) return under;
         if (options.manual === true) return this.#start(account);
         if (options.atOnce !== true) {
@@ -108,6 +115,13 @@ export class UsageProbes {
 
     async #read(account: AccountRecord): Promise<UsageProbeOutcome> {
         let sent = false;
+        const since = this.#p.begins?.() ?? 0;
+        const failed = (code: string, reason: string): void => {
+            this.#failed.set(account.id, { code, reason, at: this.#p.now() });
+            // Said together: the card never has the one without the other (Tynn #1325).
+            const by = signedOutBy(code);
+            if (by !== null) this.#p.signedOut?.(account, by, since);
+        };
         try {
             const once = async (reading?: CliReading): Promise<{ refused: UsageFailure } | { room: Headroom }> => {
                 if (sent && await this.#isPaid(account)) return { refused: { code: USAGE_FAILURE.ended, detail: 'An update of the CLI ended this reading. A second one costs, or may cost, so it was not made again.' } };
@@ -118,13 +132,13 @@ export class UsageProbes {
                 return { room: await this.#p.read(account, reading) };
             };
             const got = await (this.#p.turn ? this.#p.turn(account, once) : once());
-            if ('refused' in got) { const { refused } = got; this.#failed.set(account.id, { code: refused.code, reason: refused.detail, at: this.#p.now() }); return 'failed'; }
+            if ('refused' in got) { const { refused } = got; failed(refused.code, refused.detail); return 'failed'; }
             const { room } = got;
             this.#failed.delete(account.id);
             this.#p.offer(account, room);
             return 'read';
         } catch (error) {
-            this.#failed.set(account.id, { code: usageFailureCode(error), reason: error instanceof Error ? error.message : String(error), at: this.#p.now() });
+            failed(usageFailureCode(error), error instanceof Error ? error.message : String(error));
             return 'failed';
         }
     }
@@ -145,6 +159,13 @@ export class UsageProbes {
         const out: Record<string, UsageProbeState> = {};
         for (const id of new Set([...this.#running.keys(), ...this.#failed.keys()])) { const s = this.state(id); if (s) out[id] = s; }
         return out;
+    }
+
+    /** Somebody is signed in to it again: a read that ended because nobody was is over, and it may be read again (Tynn #1325). */
+    signedInAgain(accountId: string): void {
+        const failed = this.#failed.get(accountId);
+        if (!failed || signedOutBy(failed.code) === null) return;
+        this.#failed.delete(accountId); this.#askedAt.delete(accountId);
     }
 
     /** A forgotten account leaves (Tynn #484). */
