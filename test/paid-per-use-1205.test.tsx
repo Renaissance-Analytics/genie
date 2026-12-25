@@ -443,7 +443,11 @@ describe('in the windows', () => {
         await click(host.querySelector('[data-account-chip="claude"]'));
         const card = document.querySelector(`[data-account-popover="claude"] [data-account="${B}"]`)!;
         expect(card.querySelector('[data-account-usage-reading]')).not.toBeNull();
-        expect((card.querySelector(`${READ} [data-action="check-usage"]`) as HTMLButtonElement).disabled).toBe(true);
+        const button = card.querySelector<HTMLButtonElement>(`${READ} [data-action="check-usage"]`)!;
+        expect([button.disabled, button.getAttribute('data-host-action'), button.getAttribute('aria-busy')]).toEqual([true, 'accounts.read-usage', 'true']);
+        // CONTROL: another account's, which is not being read, does not wait.
+        const other = document.querySelector<HTMLButtonElement>(`[data-account-popover="claude"] [data-account="${C}"] [data-action="check-usage"]`)!;
+        expect([other.disabled, other.getAttribute('data-host-action')]).toEqual([false, 'accounts.read-usage']);
     });
     it('CONTROL: a Codex account billed by use is read as today: that costs nothing', async () => {
         const one = accountsView([{ id: B, provider: 'codex', label: 'Studio', identity: { email: 'studio@example.invalid', plan: 'team_usage_based' }, configDir: '/g/b' }], [], { codex: B })[0]!;
@@ -457,7 +461,7 @@ describe('in the windows', () => {
         expect(['self_serve_business_usage_based', 'business'].map((plan) => [studio(plan).plan, studio(plan).perUse])).toEqual([['Business', 'known'], ['Business', undefined]]);
     });
     it('a window that may only look shows the question and no button that answers it (Tynn #1265)', () => {
-        const buttons = (reason: string | null) => { act(() => root.render(<OnlyLookProvider reason={reason}><PerUseConfirm question={Q} onConfirm={() => {}} onCancel={() => {}} /></OnlyLookProvider>)); return [host.textContent!.includes('Example Org'), host.querySelectorAll('button').length]; };
+        const buttons = (reason: string | null) => { act(() => root.render(<OnlyLookProvider reason={reason}><PerUseConfirm question={Q} of={B} onConfirm={() => {}} onCancel={() => {}} /></OnlyLookProvider>)); return [host.textContent!.includes('Example Org'), host.querySelectorAll('button').length]; };
         expect([buttons(null), buttons('Only looking')]).toEqual([[true, 2], [true, 0]]);
     });
     it('they are not among the accounts to switch to next, but under a heading of their own', async () => {
@@ -487,7 +491,7 @@ describe('in the windows', () => {
     });
     it('the question names itself by what is known too', () => {
         for (const [known, says] of [[true, 'paid per use'], [false, 'payment not known']] as const) {
-            act(() => root.render(<PerUseConfirm question={{ ...Q, known }} onConfirm={() => {}} onCancel={() => {}} />));
+            act(() => root.render(<PerUseConfirm question={{ ...Q, known }} of={B} onConfirm={() => {}} onCancel={() => {}} />));
             expect(host.querySelector('[data-per-use-confirm]')!.getAttribute('aria-label')).toBe(`Switch to Team API, ${says}`);
         }
     });
@@ -514,6 +518,44 @@ describe('in the windows', () => {
         const calls = sent(onAct);
         expect(calls.at(-1)).toEqual({ ...calls[0], perUse: true });
         expect(calls).toHaveLength(3);
+    });
+
+    /** The host as `asks`, but its answer to a yes waits for `answer`. */
+    const slow = () => {
+        const plain = asks(), waits: Array<(r: AccountsActResult) => void> = [];
+        const onAct = vi.fn((action: AccountsAction): Promise<AccountsActResult> => ('perUse' in action ? new Promise((ok) => { waits.push(ok); }) : plain(action)));
+        return { onAct, answer: (r: AccountsActResult) => act(async () => { waits.shift()!(r); await flush(); }) };
+    };
+    it.each(['the popover', 'Settings'])('%s: the yes works from the press until the host answers, once; a refusal takes the place of the question (Tynn #1285)', async (where) => {
+        const { onAct, answer } = slow();
+        const place = where === 'Settings' ? (settings(onAct), host) : await popover(A, onAct);
+        const row = () => place.querySelector(where === 'Settings' ? `[data-settings-account="${B}"]` : `[data-account="${B}"]`)!;
+        const ask = () => place.querySelector('[data-per-use-confirm]');
+        const yes = () => ask()!.querySelector<HTMLButtonElement>('[data-action="per-use-confirm"]')!;
+        const yeses = () => onAct.mock.calls.filter(([a]) => 'perUse' in a).length;
+        for (const result of [{ ok: false, reason: 'The account is signed out.' }, { ok: true }] as const) {
+            await click(row().querySelector('[data-action="account-switch"]'));
+            expect([yes().getAttribute('data-host-action'), yes().disabled, ask()!.textContent]).toEqual(['accounts.switch', false, expect.stringContaining('Cancel')]);
+            const before = yeses();
+            await click(yes()); await click(yes());
+            expect([yeses() - before, yes().getAttribute('aria-busy'), yes().disabled]).toEqual([1, 'true', true]);
+            // Already sent: the other button only puts the question away, and says no more than that.
+            expect(ask()!.querySelector('[data-action="per-use-cancel"]')!.textContent).toBe('Close');
+            await answer(result);
+            expect(ask()).toBeNull();
+            expect(place.querySelector('[data-account-refused]')?.textContent ?? null).toEqual(result.ok ? null : expect.stringContaining('The account is signed out.'));
+        }
+    });
+
+    it('the answer about one account leaves the question about another', async () => {
+        const { onAct, answer } = slow();
+        const pop = await popover(A, onAct), ask = () => pop.querySelector('[data-per-use-confirm]');
+        await click(pop.querySelector(`[data-account="${B}"] [data-action="account-switch"]`));
+        await click(ask()!.querySelector('[data-action="per-use-confirm"]'));
+        await click(pop.querySelector(`[data-account="${D}"] [data-action="account-switch"]`));
+        expect(ask()!.querySelector<HTMLButtonElement>('[data-action="per-use-confirm"]')!.disabled).toBe(false);
+        await answer({ ok: true });
+        expect(ask()).not.toBeNull();
     });
 
     it('Add account: with Console chosen, the switch to it is off until the person turns it on; then the host asks', async () => {
