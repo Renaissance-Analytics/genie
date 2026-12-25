@@ -8,6 +8,6 @@ import type { AccountsSnapshot } from './accounts-view.js';
 export const signedInNotice = (accountId: string): string => `signed-in:${accountId}`;
 
 /** The notices the accounts, as a window reads them now, have made untrue. */
-export function signedInNoticesOver(_accounts: AccountsSnapshot | undefined): string[] {
-    return [];
+export function signedInNoticesOver(accounts: AccountsSnapshot | undefined): string[] {
+    return (accounts?.providers ?? []).flatMap((p) => p.accounts).filter((a) => a.live?.signedIn === false && a.usage?.state === 'failed').map((a) => signedInNotice(a.id));
 }

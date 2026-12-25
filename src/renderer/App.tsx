@@ -14,6 +14,7 @@ import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import { goneKeys, withoutAbout } from './alert-list.js';
+import { signedInNoticesOver } from '../core/signed-in-notice.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
 import { ChatDraftKeeper } from '../core/chat-draft-keeper.js';
@@ -1481,6 +1482,8 @@ function DesktopApp({ bridge }: AppProps) {
         failedSignIns.current = now;
         if (gone.length > 0) setAlertToasts((prev) => withoutAbout(prev, gone));
     }, [signInFailures]);
+    // "Studio is signed in." goes once its provider has refused that sign-in (Tynn #1333).
+    useEffect(() => { setAlertToasts((prev) => withoutAbout(prev, signedInNoticesOver(accountsSnapshot))); }, [accountsSnapshot]);
     const dismissSwitchOffer = useCallback((id: string) => resolvedBridge?.dismissSwitchOffer?.(id).then(() => readAccounts()), [resolvedBridge, readAccounts]);
     useEffect(() => {
         const handle = (action: BridgeAction): void => {
