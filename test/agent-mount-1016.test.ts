@@ -102,6 +102,10 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
     const chain = { deletes: true };
     const logged: string[] = [];
     let prep: ReturnType<typeof agentTynnPrep>;
+    /** What each agent's row said when its window was last told to draw it. */
+    const drawn = new Map<string, string | null>();
+    const rowSays = (id: string): string | null => (registry.snapshot().agents.find((a) => a.id === id) as { tynnMissing?: string } | undefined)?.tynnMissing ?? null;
+    (registry as { setTynnMissing?(of: (id: string) => string | null): void }).setTynnMissing?.((id) => prep.missing(id));
     const open = () => {
         prep = agentTynnPrep({
             vaultFile,
@@ -115,6 +119,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
             settled: async () => { await host.refresh(); },
             current: (id: string) => registry.find(id as AgentId),
             mountWaitMs: options.waitMs ?? 5_000,
+            onKeyState: (id: string) => { drawn.set(id, rowSays(id)); },
             onAdopted: async (agent, settings, kept) => { await registry.applyMountedSettings(agent.id, settings, kept); },
         } as Parameters<typeof agentTynnPrep>[0]);
     };
@@ -150,6 +155,8 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
         start: async (named = 'atlas', signal = new AbortController().signal) => ({ servers: (await prep.prepare(agent(named), signal)).map((s) => s.name), said: prep.note(agent(named).id as AgentId) }),
         takeOver: (named = 'atlas') => prep.takeOver(agent(named), 5_000),
         renew: (named = 'atlas') => prep.renew(agent(named)),
+        /** Its row: as last drawn, and as it would be now. They are to be the same. */
+        row: (named = 'atlas') => { const id = agent(named).id; return { drawn: drawn.get(id) ?? null, now: rowSays(id) }; },
         keyState: (named = 'atlas') => prep.keyState(agent(named).id),
         /** What a sign-in or Tynn's return does. */
         recover: () => prep.recovery(),
@@ -211,6 +218,30 @@ describe('mounting', () => {
         await Promise.all([here.recover(), here.recover()]);
         expect(t.live()).toEqual(['key-1']);
         expect(here.waiting()).toBe(false);
+    });
+    it.each(['Tynn’s return', 'its next start'])('what its row says it misses is drawn, and goes with %s', async (by) => {
+        const t = tynnStandIn(), here = await computer(t);
+        t.offline = true; await here.mount();
+        expect(here.row().now).toMatch(/did not answer/);
+        expect(here.row().drawn).toBe(here.row().now);
+        t.offline = false;
+        if (by === 'its next start') expect(await here.start()).toEqual(TOOLS); else await here.recover();
+        expect(here.row()).toEqual({ drawn: null, now: null });
+    });
+    it('signed out, then signed in: its row is drawn both times', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        t.signedIn = false; await here.mount();
+        expect(here.row().drawn).toMatch(/when you sign in to Tynn/);
+        t.signedIn = true; await here.recover();
+        expect(here.row()).toEqual({ drawn: null, now: null });
+    });
+    it('its place is another agent’s: its row says so, and no longer once it has its own', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        await here.mount(); t.agents[0]!.name = 'bolt'; await here.mount('bolt');
+        expect(here.row('bolt').drawn).toMatch(/place in Tynn/);
+        t.agents[0]!.name = 'atlas';
+        expect(await here.start('bolt')).toEqual(TOOLS);
+        expect(here.row('bolt')).toEqual({ drawn: null, now: null });
     });
     it('Genie started again before the sign-in: the first start brings the key', async () => {
         const t = tynnStandIn(), here = await computer(t);
