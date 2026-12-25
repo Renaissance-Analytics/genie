@@ -352,10 +352,11 @@ try {
     note(`the stand-in's session: ${session().slice(0, 900)}`);
     let servers = [];
     try { servers = Object.keys(JSON.parse(readFileSync(/--mcp-config (.+?\.json)/.exec(session())?.[1] ?? '', 'utf8')).mcpServers ?? {}); } catch (error) { note(`its MCP file: ${error.code ?? error.message}`); }
-    let hooks = [];
-    try { hooks = Object.keys(JSON.parse(readFileSync(/--settings (.+?\.json)/.exec(session())?.[1] ?? '', 'utf8')).hooks ?? {}); } catch (error) { note(`its settings file: ${error.code ?? error.message}`); }
+    // The settings its launch carries: the text itself, or a file that holds it. The session keeps what it was given word for word.
+    let settings = {};
+    try { const given = readFileSync(join(state, 'settings.txt'), 'utf8'); settings = JSON.parse(given.startsWith('{') ? given : readFileSync(given, 'utf8')); } catch (error) { note(`its settings: ${error.code ?? error.message}`); }
     check(servers.includes('genie'), '3d-it-was-given-genies-mcp-server', servers.join(' '));
-    check(hooks.includes('PreToolUse'), '3d2-and-its-hooks', hooks.join(' '));
+    check(settings.disableRemoteControl === true, '3d2-and-its-settings-arrive-whole', JSON.stringify(settings));
     await cdp.evaluate((id) => { void window.genieTest.prompt(id, 'Say something.'); return true; }, AGENT);
     let answered = false;
     for (const end = Date.now() + 60_000; !answered && Date.now() < end;) { answered = /(?<!reading )turn 1 ended/.test(events()); if (!answered) await sleep(500); }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandFiles, GIT_FILE_WORDS } from '../src/main/command-files.js';
-import { gitConfigEntries } from '../src/main/git-files.js';
+import { gitConfigEntries, GitFiles } from '../src/main/git-files.js';
 
 /** TYNN #1192: the files git reads its configuration from, and what that configuration names, beside what the real git says. */
 let root = '', ws = '', home = '';
@@ -128,6 +128,14 @@ describe('every file git reads is one, and what it names', () => {
         vi.stubEnv('GIT_CONFIG_GLOBAL', put(join(root, 'global', 'my.config'), names('global')));
         expect((await coversWhatGitReads(ws)).files).toEqual(expect.arrayContaining([resolve(root, 'global', 'my.config'), resolve(root, 'named', 'global')]));
         expect(await why(join(root, 'named', 'nothing'))).toBeNull();
+    });
+
+    it('the machine’s, where the environment Genie starts git with says it is, whatever git answers', async () => {
+        const at = put(join(root, 'machine', 'gitconfig'), '');
+        // Git, asked here, says another place: its own. Genie asks it once, so nothing of this test may be in that answer.
+        vi.stubEnv('GIT_CONFIG_SYSTEM', undefined);
+        expect(await new GitFiles(ws, home, { GIT_CONFIG_SYSTEM: at }).has(at, at)).toBe(true);
+        expect(await new GitFiles(ws, home, {}).has(at, at)).toBe(false);
     });
 
     it('the machine’s, where git itself says it is', async () => {

@@ -42,6 +42,7 @@ export function deferredDriverFactory(prepare: (signal: AbortSignal) => Promise<
                     if (inner.cancel) driver.cancel = inner.cancel.bind(inner);
                     if (inner.modelState) driver.modelState = inner.modelState.bind(inner);
                     if (inner.setModel) driver.setModel = inner.setModel.bind(inner);
+                    if (inner.setShellLines) driver.setShellLines = inner.setShellLines.bind(inner);
                     // LIVENESS (prism-acp 0.44.0, G-314; Tynn #926): the provider's own ping, reached through this wrapper.
                     if (inner.ping) driver.ping = inner.ping.bind(inner);
                     aroundSpawn(() => inner!.start());
@@ -65,6 +66,8 @@ export function deferredDriverFactory(prepare: (signal: AbortSignal) => Promise<
             stop: async () => { abort(); },
             get running() { return !controller.signal.aborted && !exited && (inner?.running ?? true); },
             get cliSessionId() { return inner?.cliSessionId ?? null; },
+            get processTree() { return inner?.processTree ?? null; },
+            get droppedMarketplaces() { return inner?.droppedMarketplaces ?? []; },
             // When the provider last wrote a frame (G-314); `undefined` before it is up or from a driver without it.
             get lastFrameAt() { return inner?.lastFrameAt; },
             ready,

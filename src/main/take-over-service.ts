@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Coalescer, realSchedule } from '../core/coalesce.js';
 import type { AgentRecord } from '../core/identity.js';
+import type { PluginSeen } from '../core/plugin-words.js';
 import type { TakeOverProbe } from '../core/observed.js';
 import type { NoTynn } from '../core/take-over-tynn.js';
 import type { Caller } from './mcp-tools.js';
@@ -38,6 +39,10 @@ export interface TakeOverServicePorts {
     heldNow?(record: AgentRecord): string | null;
     /** Why the terminal just opened was not started, or `null` once it was (`TerminalHost.startRefusal`). */
     startRefusal?(terminalId: string): Promise<string | null>;
+    /** A plugin the project brings that its TUI is not to load (Tynn #1192), or `null`. Absent = nobody looks. */
+    projectPlugin?(record: AgentRecord, cwd: string): Promise<PluginSeen | null>;
+    /** Into the agent's chat. */
+    say?(record: AgentRecord, words: string): void;
     onChange(view: TakeOverView): void;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly now?: () => number;

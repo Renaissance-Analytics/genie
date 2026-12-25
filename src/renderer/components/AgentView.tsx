@@ -1510,7 +1510,7 @@ function AgentViewBody({
                                                         <option value="ask">ask me before shell commands</option>
                                                         <option value="edits">edits only — shell refused</option>
                                                     </select>
-                                                    {help(`A change applies from ${agent.name}’s next shell command — nothing restarts. A shell command already waiting on you is answered by the new setting.`)}
+                                                    {help(`${session?.running === true && session.asksNothing === true ? `A stricter setting stops what ${agent.name} is doing and starts it again, on the same conversation.` : 'A change applies at once.'} A shell command already waiting on you is answered by the new setting.`)}
                                                     {outcomeFor('tools')}
                                                 </label>
                                             ) : null}

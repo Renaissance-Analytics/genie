@@ -79,6 +79,19 @@ describe('restore', () => {
     });
 });
 
+describe('the agent’s run ends and it is started again (Tynn #1192)', () => {
+    it('the composer stays the same one, with what was typed: nothing of the run is in its place, and nothing clears the draft', async () => {
+        const { k, calls } = await keeper({});
+        const draw = (more: Partial<ChatThread>) => { seen.length = 0; renderToStaticMarkup(<ChatFlyout thread={{ ...A, ...more }} drafts={k} onSend={() => {}} onClose={() => {}} />); return seen[0]!; };
+        const typed = { v: 1, text: 'half-typed', pills: [], attachments: [] };
+        (draw({ context: { text: 'Working', tone: 'ok' } }).onDraftChange as (d: unknown) => void)(typed);
+        for (const text of ['Stopped', 'Starting', 'Idle']) expect(draw({ context: { text, tone: 'muted' } }).defaultDraft, text).toEqual(typed);
+        // Its slot is the agent's, not the run's: a new run does not mount another one.
+        expect(renderToStaticMarkup(<ChatFlyout thread={A} drafts={k} onSend={() => {}} onClose={() => {}} />)).toContain('data-chat-draft="a_lark"');
+        expect(calls.filter(([what]) => what === 'release')).toEqual([]);
+    });
+});
+
 describe('a send clears that chat only, and its files', () => {
     it('a restored attachment (a ref, no File) is sent with its bytes from Genie’s store; then the sent files are released', async () => {
         const { k, calls } = await keeper({ a_lark: LARK });

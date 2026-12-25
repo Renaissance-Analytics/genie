@@ -115,6 +115,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/mail-inboxes.json', false, 'the mail inboxes, with the hash of each password'),
     state('runtime/services.json', false, 'the service engines and each workspace’s databases, with their passwords'),
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
+    state('runtime/plugin-guard.json', false, 'the accounts whose Claude Code follows an administrator’s settings on this machine'),
     state('runtime/workspace-trust.json', false, 'which workspaces the person trusted, on this machine'),
     state('review-sessions.json', false, 'the ids of the review sessions under way, for the next start to end what a killed Genie left'),
     state('compliance-questions.json', false, 'which questions about what applies wait for the person, and what is asked after them'),
@@ -124,7 +125,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
     // `.genie-follow.json` is what Genie last put in that folder from the main one (Tynn #1182): kept WITH the settings beside
     // it, or the next pass would take what it passed on for the person's own and never take it away again.
-    state('accounts/', false, 'each provider account’s own folder: the provider keeps its login there, and Genie the settings that follow a switch', { names: ['.claude.json', '.genie-follow.json', 'keybindings.json', 'installed_plugins.json', 'known_marketplaces.json'], agentsWork: ['^[^/]+/[^/]+/(?:projects|plans|skills|commands)/', '^[^/]+/[^/]+/claude\\.md$'] }),
+    state('accounts/', false, 'each provider account’s own folder: the provider keeps its login there, and Genie the settings that follow a switch', { names: ['.claude.json', '.genie-follow.json', 'keybindings.json', 'installed_plugins.json', 'known_marketplaces.json'], agentsWork: ['^[^/]+/[^/]+/(?:projects|plans|commands|skills(?!/[^/]+/hooks/))/', '^[^/]+/[^/]+/claude\\.md$'] }),
     state('browser/', false, 'the Genie browser’s profiles, one per workspace: the sites’ logins'),
     state('secrets/', false, 'the sealed secrets of a host that keeps them in files, having no OS keychain'),
     state('v1-import.json', false, 'that Genie 1’s data was imported here, once'),
@@ -186,6 +187,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/mailpit-auth/', 'the mail engine’s password file, written from the inboxes'),
     machine('runtime/claude-launch/', 'what Genie starts Claude Code with in a Take Over terminal: its settings and the agent’s Tynn key, removed when it ends'),
     machine('runtime/untrusted-agent/', 'the instructions generated for an agent in a workspace not yet trusted'),
+    machine('runtime/without-project-agent/', 'the instructions generated for an agent that works without its project’s Claude settings'),
     machine('runtime/local-staging/', 'uploads on their way to a workspace'),
     machine('runtime/.updater/', 'the updater’s own Chromium folder'),
     machine('browser/.process/', 'the browser process’s own Chromium folder', { names: ['window-origin.json'] }),

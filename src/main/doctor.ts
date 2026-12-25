@@ -17,6 +17,7 @@ import { genieMcpServer } from './mcp-server.js';
 import { genieRoot, installDir } from './paths.js';
 import { genieWindowIcon } from './app-identity.js';
 import { SessionHost } from './session-host.js';
+import { pluginGuardOption } from './plugin-guard-memory.js';
 import { forwardRendererConsole } from '../core/render-error.js';
 import { onceShowable } from '../core/window-activation.js';
 import { electronClipboardPort, registerClipboardIpc } from './clipboard-ipc.js';
@@ -88,6 +89,7 @@ export async function runDoctor(): Promise<void> {
     // No account lookup here (Tynn #1142): doctor's own genie is a new conversation each boot (nothing to resume on another
     // account), and doctor never opens Genie's configuration at boot. A loaded agent's resume (doctor-run.ts) gets one.
     const host = new SessionHost({
+        ...pluginGuardOption(doctorDir),
         userData: doctorDir,
         mcpServersFor: () => [{ type: 'http', name: 'genie', url: data.url, headers: [{ name: 'Authorization', value: `Bearer ${data.token}` }] }],
     });

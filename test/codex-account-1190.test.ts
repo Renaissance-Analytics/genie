@@ -322,7 +322,7 @@ describe('what runs on the account runs in its folder', () => {
             await vi.waitFor(() => expect(asked()[0]).toMatch(/^app-server/), { timeout: 20_000 });
         } finally {
             // `kill` only asks. `stop` settles once Codex and its supervisor, whose folder this is, have ended.
-            expect(await driver.stop({ graceMs: 0 })).toMatchObject({ verified: true, empty: true });
+            expect(await driver.stop({ graceMs: 0 })).toMatchObject({ treeVerified: true, treeEmpty: true });
         }
         expect(existsSync(join(main, 'standin-asked.log'))).toBe(false);
     }, 60_000);

@@ -1,4 +1,4 @@
-import { CLAUDE_CLI_TOO_OLD } from './claude-cli-version.js';
+import { QUIT_BEFORE_ANSWER, startFailureWords, type DriverStartFailure } from './plugin-guard.js';
 import { providerName } from './provider-health.js';
 
 /**
@@ -48,11 +48,15 @@ export function cliNotInstalled(tool: InstallableCli): StartFailure {
 /** What is said until its last lines are read, a moment later. */
 export const QUIT_AT_START = 'Claude Code quit as it started.';
 
-const DRIVER_WORDS = /^Claude exited before (?:permission-hook|restricted) initialization completed$/;
-
 /** The driver's words for it become Genie's; any other problem is kept as it is. */
 export function startProblemWords(problem: string): string {
-    return DRIVER_WORDS.test(problem) ? QUIT_AT_START : problem;
+    return QUIT_BEFORE_ANSWER.test(problem) ? QUIT_AT_START : problem;
+}
+
+/** The card of a start the driver itself ended, and says why (prism-acp 0.51.0). How the process ended says nothing then. */
+export function refusedStart(failure: DriverStartFailure | undefined, problem: string): StartFailure | null {
+    const words = startFailureWords(failure, problem);
+    return words === null ? null : { cause: failure?.code === 'unsupported_version' ? 'too-old' : 'unknown', words, said: [], ended: null };
 }
 
 /**
@@ -161,8 +165,6 @@ const endedWords = (code: number | null, signal: string | null): string | null =
  * every other failure and every other provider. `stderr` is what this run wrote, oldest first.
  */
 export function claudeStartFailure(failure: string | null, code: number | null, signal: string | null, stderr: readonly string[]): StartFailure | null {
-    // It answered, with a version Genie cannot use (core/claude-cli-version.ts): the driver ended it, so how it ended says nothing.
-    if (failure === CLAUDE_CLI_TOO_OLD) return { cause: 'too-old', words: CLAUDE_CLI_TOO_OLD, said: [], ended: null };
     if (failure !== QUIT_AT_START) return null;
     const lines = stderr.map((line) => line.replace(ESCAPES, '').trim()).filter((line) => line !== '');
     const reason = REASONS.find(([, text]) => lines.some((line) => text.test(line)))?.[0];

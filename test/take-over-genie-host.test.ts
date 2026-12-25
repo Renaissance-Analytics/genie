@@ -162,6 +162,54 @@ describe('genie-host starts the TUI', () => {
     });
 });
 
+describe('the settings the TUI starts with', () => {
+    const seen = { kind: 'found', name: 'own', where: '/w/tynn/.claude/skills/own' } as const;
+
+    it('the person’s only, and the chat says so, when the look says the project’s are left out', async () => {
+        const said: string[] = [], looked: unknown[] = [];
+        const r = await rig({ projectPlugin: async (record: AgentRecord, cwd: string) => { looked.push([record.id, cwd]); return seen; }, say: (_: AgentRecord, words: string) => { said.push(words); } });
+        expect(await r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: true });
+        expect([r.t.opened[0]!.command, looked]).toEqual(['claude --setting-sources user', [[atlas.id, '/w/tynn']]]);
+        expect(said).toHaveLength(1);
+        expect(said[0]).toMatch(/“own”.*your own settings only/s);
+        // Found again, it is not looked at or said again.
+        expect(await r.service.start(atlas.id)).toMatchObject({ started: false });
+        expect([looked.length, said.length]).toEqual([1, 1]);
+    });
+
+    it('a program whose path has a space stays one word', async () => {
+        const r = await rig({ tuiFor: () => '/opt/my tools/claude', projectPlugin: async () => seen });
+        await r.service.start(atlas.id);
+        expect(r.t.opened[0]!.command).toBe('"/opt/my tools/claude" --setting-sources user');
+    });
+
+    it('all of them when there is nothing to leave out, and nothing is said (CONTROL)', async () => {
+        const say = vi.fn(), r = await rig({ projectPlugin: async () => null, say });
+        await r.service.start(atlas.id);
+        expect(r.t.opened[0]!.command).toBe('claude');
+        expect(say).not.toHaveBeenCalled();
+    });
+
+    it('nothing opens when the look fails, or the workspace is not trusted any more once it is over; two clicks open one', async () => {
+        const failed = await rig({ projectPlugin: () => Promise.reject(new Error('no answer')) });
+        expect(await failed.service.start(atlas.id)).toMatchObject({ ok: false });
+        let untrusted = false;
+        const moved = await rig({ untrustedNow: () => untrusted, projectPlugin: async () => { untrusted = true; return null; } });
+        expect(await moved.service.start(atlas.id)).toMatchObject({ ok: false });
+        expect([failed.t.opened, moved.t.opened]).toEqual([[], []]);
+        const say = vi.fn(), twice = await rig({ projectPlugin: async () => seen, say });
+        const both = await Promise.all([twice.service.start(atlas.id), twice.service.start(atlas.id)]);
+        expect(both.map((b) => b.ok && b.started)).toEqual([true, false]);
+        expect([twice.t.opened.length, say.mock.calls.length]).toEqual([1, 1]);
+    });
+
+    it('genie-host looks by the agent’s setting and account, and says it in the agent’s chat', () => {
+        const source = readFileSync('src/main/genie-host.ts', 'utf8'), at = source.indexOf('new TakeOverService({'), made = source.slice(at, source.indexOf('\n    });', at));
+        expect(made).toMatch(/projectPlugin: \(record, cwd\) => takeOverPlugin\(record, cwd, accounts\.activeFor\(record\.provider\)\)/);
+        expect(made).toMatch(/say: \(record, words\) => \{ void host\.tell\(record\.id, words\)/);
+    });
+});
+
 describe('a window reads it through its replica', () => {
     const view: TakeOverView = {
         live: { [atlas.id]: { terminalId: 'term_1', startedAt: 5, lastOutputAt: null, bursts: [] } },

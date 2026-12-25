@@ -42,6 +42,18 @@ describe('Allow and Deny stay in view', () => {
     });
 });
 
+describe('A long command says how long it is', () => {
+    it('outside what scrolls, before the options; a short one says nothing', () => {
+        const html = renderToStaticMarkup(<ApprovalCard {...base()} />), at = html.indexOf('data-approval-length');
+        expect(html).toContain(`This is ${LONG.length.toLocaleString('en-US')} characters long. Scroll to read all of it.`);
+        expect(at).toBeGreaterThan(html.indexOf('data-approval-command'));
+        expect(at).toBeLessThan(html.indexOf('data-approval-actions'));
+        const plain = (command: string) => renderToStaticMarkup(<ApprovalCard {...({ ...base(), approval: { question: 'Run a command', tool: 'Bash', command, options, why: null } } as unknown as Props)} />);
+        expect(plain('x'.repeat(2_000))).not.toContain('data-approval-length');
+        expect(plain('x'.repeat(2_001))).toContain('data-approval-length');
+    });
+});
+
 describe('Trust this workspace, on the card', () => {
     const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     let host: HTMLDivElement;

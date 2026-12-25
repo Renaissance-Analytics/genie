@@ -5,8 +5,7 @@ import { ClaudeDriver } from '@particle-academy/prism-acp';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { chatContext } from '../src/core/chat-view.js';
-import { CLAUDE_CLI_TOO_OLD } from '../src/core/claude-cli-version.js';
-import { claudeStartFailure, shownLine, startProblemWords, type StartFailure } from '../src/core/claude-start-failure.js';
+import { claudeStartFailure, refusedStart, shownLine, startProblemWords, type StartFailure } from '../src/core/claude-start-failure.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import type { LiveSession } from '../src/core/roster.js';
@@ -144,7 +143,7 @@ describe('the words', () => {
     });
 
     it('a version Genie refused has the Update button, and no exit code: Genie ended it', () => {
-        expect(claudeStartFailure(CLAUDE_CLI_TOO_OLD, 1, null, ['noise'])).toEqual({ cause: 'too-old', words: CLAUDE_CLI_TOO_OLD, said: [], ended: null });
+        expect(refusedStart({ code: 'unsupported_version', noToolRan: true, requiredVersion: '2.1.310', reportedVersion: '2.1.200' }, 'raw')).toEqual({ cause: 'too-old', words: 'Genie needs version 2.1.310 or later of Claude Code and found 2.1.200, so the agent did not start.', said: [], ended: null });
     });
 
     it('the line that says it is not pushed out by a crash\'s stack', () => {

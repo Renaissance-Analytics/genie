@@ -26,6 +26,7 @@ import { OS_WORKSPACE, Registry } from './registry.js';
 import { accountStartRefusal } from './codex-account-dirs.js';
 import { sessionAccountsOf, type SessionAccounts } from './session-accounts.js';
 import { SessionHost, type DriverFor } from './session-host.js';
+import { pluginGuardOption } from './plugin-guard-memory.js';
 import { SettingsStore } from './settings-store.js';
 import { Store } from './store.js';
 
@@ -187,6 +188,7 @@ export class DoctorRun {
             const server = genieMcpServer({ registrations, port: 0 });
             const endpoint = await server.start();
             const host = new SessionHost({
+                ...pluginGuardOption(runtimeDir(this.#o.besideHome)),
                 // The agent's real conversation: resumed and continued here. Doctor holds its workspace meanwhile.
                 userData: this.#o.genieHome,
                 ...(this.#o.driverFor ? { driverFor: this.#o.driverFor } : {}),
@@ -196,6 +198,7 @@ export class DoctorRun {
                 mcpServersFor: (record) => genieMcpServers(endpoint, book.keyFor(record.id)),
                 // A TRIAL OF THE TRUST GATE: this one agent starts as an untrusted workspace's does, when the trial asks for it. Doctor's alone.
                 untrustedFilesFor: async () => (this.#asUntrusted ? writeGenieInstructions(join(runtimeDir(this.#o.besideHome), 'untrusted-agent'), registrations.map((r) => ({ name: r.definition.name, description: r.definition.description ?? '' }))) : null),
+                withoutProjectFilesFor: () => writeGenieInstructions(join(runtimeDir(this.#o.besideHome), 'without-project-agent'), registrations.map((r) => ({ name: r.definition.name, description: r.definition.description ?? '' })), 'files', 'plugin'),
                 untrustedNow: () => this.#asUntrusted,
                 markGenieWords: (agentId) => { void registry.markGenieWords(agentId); },
                 onThreadId: (agentId, threadId) => { void registry.recordThread(agentId, threadId); },

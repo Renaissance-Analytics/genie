@@ -48,8 +48,8 @@ export function launchDecision(input: { readonly argv: readonly string[]; readon
 /*
  * PRISM-ACP'S APPROVAL HOOK (genie#1235). Before prism-acp 0.30.0 Claude's PreToolUse hook launched Genie.exe on
  * approve.cjs WITHOUT ELECTRON_RUN_AS_NODE: a second Genie, which raised the running one's window on every shell call
- * (main.ts recognised that launch, genie#1237). From 0.30.0 the hook sets ELECTRON_RUN_AS_NODE=1 for its own process, so
- * Electron runs the script as Node and no hook launch reaches main at all (test/prism-hook-runs-as-node.test.ts). The rule
+ * (main.ts recognised that launch, genie#1237). From 0.51.0 there is no such program: Claude Code
+ * asks on its own input and output (test/claude-approval-answers.test.ts). The rule
  * below stays as defence in depth: whatever runs Genie.exe on a script, it never raises Genie.
  */
 

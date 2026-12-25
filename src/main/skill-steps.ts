@@ -7,8 +7,13 @@ import { absent, foldersAbove } from './real-place.js';
  * the skill, and hooks. Claude Code asks about the skill; this reads the skill's file:
  *
  * - no command and no hook in it: the skill is only words, so it is used at once, whatever the setting;
- * - a command or a hook: the agent's setting answers, as for a shell command, and the question shows what would run;
- * - not found, not readable, or changed since the session started (Claude Code may hold the older text): the same.
+ * - a command: where the session blocks them (core/shell-lines.ts) the skill is used at once; elsewhere the agent's setting
+ *   answers, as for a shell command, and the question shows what would run;
+ * - a hook, a command in a skill the organisation installed, and a skill whose file is not found, not readable, or changed
+ *   since the session started: the agent's setting answers.
+ *
+ * `allowed-tools` in the file is no step: Claude Code asks Genie about each call of the tools in core/claude-tools.ts before
+ * it looks at what is allowed.
  *
  * Every file the name could mean is read, so which one Claude Code picks does not matter.
  */
@@ -28,6 +33,8 @@ export interface SkillPlaces {
 export interface SkillSteps {
     /** What it would run, in the file's own words. */
     readonly steps: readonly string[];
+    /** Those of them the agent's setting answers for also where the session blocks a file's own shell lines. */
+    readonly kept: readonly string[];
     /** Why Genie cannot say what it runs, or `null`. */
     readonly unsure: string | null;
 }
@@ -43,8 +50,7 @@ const MANAGED: Partial<Record<NodeJS.Platform, string>> = { win32: 'C:\\Program 
 /** `changed` is when it last did, or 0 for a copy in a worktree, which is new whenever its worktree is. */
 interface SkillText { readonly text: string; readonly changed: number }
 /** A skill or command file, and the names it answers to; `null` in place of a name = its file gives one Genie cannot read. */
-interface Candidate extends SkillText { readonly names: readonly (string | null)[] }
-
+interface Candidate extends SkillText { readonly names: readonly (string | null)[]; readonly managed?: boolean }
 
 /** The file's text, read before its times: a change in between is seen as one. */
 async function fileAt(path: string): Promise<SkillText | null> {
@@ -124,7 +130,7 @@ async function pluginFolders(plugin: string, places: SkillPlaces): Promise<strin
 }
 
 /** The project's own worktrees, where Claude Code can move a session or a subagent. */
-async function worktreeFolders(projects: readonly string[]): Promise<string[]> {
+export async function worktreeFolders(projects: readonly string[]): Promise<string[]> {
     const roots = projects.map((p) => join(p, '.claude', 'worktrees'));
     return (await Promise.all(roots.map(async (root) => (await entriesOf(root)).map((w) => join(root, w, '.claude'))))).flat();
 }
@@ -133,9 +139,10 @@ export const managedFolder = (places: SkillPlaces): string | undefined => places
 
 async function candidates(name: string, places: SkillPlaces): Promise<Candidate[]> {
     const projects = foldersAbove(places.cwd), managed = managedFolder(places);
-    const folders = [...projects.map((p) => join(p, '.claude')), places.configDir, ...(managed ? [join(managed, '.claude')] : [])];
+    const folders = [...projects.map((p) => join(p, '.claude')), places.configDir];
+    const installed = managed ? (await inFolder(join(managed, '.claude'))).map((c) => ({ ...c, managed: true })) : [];
     const copies = (await Promise.all((await worktreeFolders(projects)).map(inFolder))).flat().map((c) => ({ ...c, changed: 0 }));
-    const found = [...(await Promise.all(folders.map(inFolder))).flat(), ...copies].filter((c) => c.names.some((n) => n === null || n === name));
+    const found = [...(await Promise.all(folders.map(inFolder))).flat(), ...installed, ...copies].filter((c) => c.names.some((n) => n === null || n === name));
     const cut = name.lastIndexOf(':');
     if (cut > 0) {
         // `apps/web:deploy` is a folder's own skill; `plugin:deploy` a plugin's.
@@ -156,15 +163,17 @@ const BESIDE = new RegExp(`(?:[!\`]|${PLACE})${PLACE}|${PLACE}[!\`]`);
 
 export async function skillSteps(name: string, args: string, places: SkillPlaces): Promise<SkillSteps> {
     let found: Candidate[];
-    try { found = await candidates(name.replace(/^\//, ''), places); } catch { return { steps: [], unsure: SKILL_STEP_WORDS.unread }; }
-    const steps = found.flatMap((c) => [
-        ...written(c.text),
-        ...(/(^|[\s{,"'])hooks["']?[ \t]*:/m.test(frontmatter(c.text)) ? [SKILL_STEP_WORDS.hooks] : []),
+    try { found = await candidates(name.replace(/^\//, ''), places); } catch { return { steps: [], kept: [], unsure: SKILL_STEP_WORDS.unread }; }
+    const brought = written(args);
+    const each = found.map((c) => ({
         // The arguments are put into the words before they are read for commands.
-        ...(BESIDE.test(c.text) && /[!`]/.test(args) ? [args] : []),
-    ]);
-    steps.push(...written(args));
+        lines: [...written(c.text), ...(BESIDE.test(c.text) && /[!`]/.test(args) ? [args] : [])],
+        hooks: /(^|[\s{,"'])hooks["']?[ \t]*:/m.test(frontmatter(c.text)) ? [SKILL_STEP_WORDS.hooks] : [],
+        managed: c.managed === true,
+    }));
     // A worktree's copy says what to ask about, never that the skill itself was read.
-    if (!found.some((c) => c.changed > 0)) return { steps: [...new Set(steps)], unsure: SKILL_STEP_WORDS.unread };
-    return { steps: [...new Set(steps)], unsure: found.some((c) => c.changed > places.since) ? SKILL_STEP_WORDS.changed : null };
+    const unsure = !found.some((c) => c.changed > 0) ? SKILL_STEP_WORDS.unread : found.some((c) => c.changed > places.since) ? SKILL_STEP_WORDS.changed : null;
+    const steps = [...each.flatMap((e) => [...e.lines, ...e.hooks]), ...brought];
+    const kept = [...each.flatMap((e) => [...(e.managed ? e.lines : []), ...e.hooks]), ...(unsure !== null || each.some((e) => e.managed) ? brought : [])];
+    return { steps: [...new Set(steps)], kept: [...new Set(kept)], unsure };
 }

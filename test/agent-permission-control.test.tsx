@@ -8,7 +8,7 @@ import { AGENT_SCOPED_METHODS, capabilityOf } from '../src/core/remote-protocol.
 import { setPermissions, type AgentOpsPorts } from '../src/main/agent-ops-host.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
-import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
+import { AgentView, type AgentOpsProps, type AgentViewProps } from '../src/renderer/components/AgentView.js';
 
 /**
  * WHAT A CLAUDE AGENT MAY DO, CHOSEN ON ITS AGENT VIEW (the owner: "the agent said 'shell' was not allowed"). A Claude
@@ -78,8 +78,8 @@ describe('the control', () => {
         onSetMode: () => {}, onSetAccessScope: () => {}, onSetPermissions: () => {},
         ...over,
     });
-    const render = (provider: string, o?: AgentOpsProps) => renderToStaticMarkup(
-        <AgentView agent={{ id: 'agent_a', name: 'atlas', provider, fidelity: 'declared', cwd: '/w/tynn' }} session={null} rows={[]} tab="settings" settingsSection="permissions" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} ops={o} />,
+    const render = (provider: string, o?: AgentOpsProps, session: AgentViewProps['session'] = null) => renderToStaticMarkup(
+        <AgentView agent={{ id: 'agent_a', name: 'atlas', provider, fidelity: 'declared', cwd: '/w/tynn' }} session={session} rows={[]} tab="settings" settingsSection="permissions" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} ops={o} />,
     );
 
     it('a Claude agent: a select of the two, the current one selected, and when it applies', () => {
@@ -87,9 +87,17 @@ describe('the control', () => {
         expect(html).toContain('data-permissions="edits"');
         expect(html).toMatch(/<option value="all"[^>]*>all tools<\/option>/);
         expect(html).toMatch(/<option value="edits" selected=""[^>]*>edits only — shell refused<\/option>/);
-        // Live (genie#1188): from the next shell command, nothing restarts — and never 'when it next starts'.
-        expect(html).toMatch(/applies from atlas’s next shell command — nothing restarts/);
-        expect(html).not.toMatch(/restarts on the same conversation|applies when .*next starts/);
+        // Live (genie#1188), and what a stricter setting can end; never 'when it next starts'.
+        expect(html).toContain('A change applies at once. A shell command already waiting on you is answered by the new setting.');
+        expect(html).not.toMatch(/nothing restarts|applies when .*next starts/);
+    });
+
+    it('a run that asks nothing: the control says first that a stricter setting stops it and starts it again, and only for such a run', () => {
+        const says = 'A stricter setting stops what atlas is doing and starts it again, on the same conversation.';
+        const live = (more: object) => ({ running: true, turnState: 'working', failure: null, pendingApproval: null, startedAt: 1, ...more }) as never;
+        // In front, since a narrow row cuts the end off.
+        expect(render('claude', ops(), live({ asksNothing: true }))).toContain(`>${says}`);
+        for (const session of [live({}), live({ asksNothing: true, running: false }), null]) expect(render('claude', ops(), session)).not.toContain(says);
     });
 
     it('a Codex agent has no such control (positive control: the same ops on a Claude agent draw it)', () => {

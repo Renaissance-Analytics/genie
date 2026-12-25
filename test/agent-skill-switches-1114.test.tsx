@@ -102,7 +102,8 @@ describe('the launch: really not available to that agent', () => {
         expect(at, args.join(' ')).toBeGreaterThan(-1);
         expect(args.slice(at + 1, at + 3)).toEqual(['Skill(deploy)', 'Skill(deploy *)']);
         const other = launched(agent('claude', 'bolt'));
-        expect(prism.claudeArgs(other.options as never, undefined, undefined)).not.toContain('--disallowed-tools');
+        // The driver takes some tools of its own away from every agent that asks; no skill is among them.
+        expect(prism.claudeArgs(other.options as never, undefined, undefined).filter((a) => a.startsWith('Skill'))).toEqual([]);
     });
 
     it('codex: the rule is in THAT agent\'s thread config, beside the untrusted-workspace settings when there are some', () => {

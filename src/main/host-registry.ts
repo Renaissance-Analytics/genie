@@ -22,6 +22,7 @@ export class HostRegistry {
     #unread: ReadonlySet<string> = new Set();
     readonly #mailVisibility = new WorkspaceMailVisibility();
     #names: ReadonlyMap<string, string> = new Map();
+    readonly #recordListeners = new Set<(agentId: AgentId) => void>();
 
     constructor(store: RegistryFiles) {
         this.#store = store;
@@ -29,8 +30,17 @@ export class HostRegistry {
 
     async refresh(): Promise<void> {
         this.#workspaces = await this.#store.readWorkspaces();
-        this.#agents = await this.#store.readAgents();
+        const agents = await this.#store.readAgents(), was = new Map<string, string>(this.#agents.map((a) => [a.id, JSON.stringify(a)]));
+        this.#agents = agents;
         this.#unread = new Set(this.#store.unreadAgents ?? []);
+        const changed = agents.filter((a) => was.has(a.id) && was.get(a.id) !== JSON.stringify(a));
+        for (const { id } of changed) for (const listener of this.#recordListeners) listener(id);
+    }
+
+    /** Which agent's record differs from the last read; told once this registry has the new one. */
+    subscribeAgentRecords(listener: (agentId: AgentId) => void): () => void {
+        this.#recordListeners.add(listener);
+        return () => { this.#recordListeners.delete(listener); };
     }
 
     /** The workspaces' names as the window read them (project.json), for their address slugs. */

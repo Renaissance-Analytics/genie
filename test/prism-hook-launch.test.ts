@@ -8,8 +8,8 @@ import { answerSecondInstance, secondInstanceAction } from '../src/core/quit-fla
  * prism-acp 0.30.0 the hook launched it WITHOUT ELECTRON_RUN_AS_NODE: a SECOND GENIE, which asked the single-instance
  * lock, and the running Genie answered `second-instance` by revealing and focusing its window.
  *
- * prism-acp 0.30.0 runs the hook as Node (ELECTRON_RUN_AS_NODE=1 for the hook process alone), so a hook launch never
- * reaches main: test/prism-hook-runs-as-node.test.ts measures that. main.ts's own hook branch (genie#1237) is removed.
+ * From prism-acp 0.51.0 there is no such launch: test/claude-approval-answers.test.ts measures that. main.ts's own hook
+ * branch (genie#1237) is removed.
  * What stays, as defence in depth: a running Genie never reveals for a second launch that carries a script.
  */
 

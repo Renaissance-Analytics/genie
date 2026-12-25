@@ -68,7 +68,8 @@ import { HangWatchdog } from './hang-watchdog.js';
 import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
-import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
+import { pluginGuardOption } from './plugin-guard-memory.js';
+import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost, takeOverPlugin } from './session-host.js';
 import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive } from './claude-accounts-live.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
@@ -163,6 +164,7 @@ import { hostSummaryFeed, hostSummaryOf } from '../core/host-summary.js';
 import { remoteWatchFeed, remoteWatchOf } from '../core/remote-watch.js';
 import { settingsWatchFeed } from './settings-watch.js';
 import { hostRegistryAnswers, registryWatchFeed } from './registry-protocol.js';
+import { followToolSetting } from './tool-setting.js';
 import { frontDoorViewOf, frontDoorWatchFeed } from '../core/front-door-watch.js';
 import { mailSignalsOfRead, mailSignalsOfSend } from '../core/mail-actions.js';
 import { startFlowsOnOutsideMail } from './outside-mail-flows.js';
@@ -1004,6 +1006,8 @@ async function main(): Promise<void> {
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).
         heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)) ?? mcpHold.words(GENIE_MCP),
+        projectPlugin: (record, cwd) => takeOverPlugin(record, cwd, accounts.activeFor(record.provider)),
+        say: (record, words) => { void host.tell(record.id, words).catch((error: unknown) => lifecycleLog(`a Take Over's notice was not kept: ${error instanceof Error ? error.message : String(error)}`)); },
         onChange: (view) => engineRef?.takeOverEvent(view),
     });
     /** This host's own spawn-host children (no window reaches them): their frames, and their "ready". */
@@ -2363,6 +2367,7 @@ async function main(): Promise<void> {
     // Who stays after a switch that did not take (Tynn #1248): one card, however many.
     const accountStays = new AccountStaysNotices((): readonly FailedMove[] => host.failedMoves());
     const host = new SessionHost({
+        ...pluginGuardOption(runtime),
         // The active account: the same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
         ...sessionAccountsOf(accounts),
         // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
@@ -2412,6 +2417,7 @@ async function main(): Promise<void> {
             const tools = (mcp?.registrations() ?? []).map((r) => ({ name: r.definition.name, description: r.definition.description ?? '' }));
             return writeGenieInstructions(join(runtime, 'untrusted-agent'), tools, hostTynn?.status().signedIn === true ? 'tynn' : 'files');
         },
+        withoutProjectFilesFor: async () => writeGenieInstructions(join(runtime, 'without-project-agent'), (mcp?.registrations() ?? []).map((r) => ({ name: r.definition.name, description: r.definition.description ?? '' })), hostTynn?.status().signedIn === true ? 'tynn' : 'files', 'plugin'),
         untrustedNow: (record) => hostUntrustedNow(record),
         // Work for a run launched trusted reads the verdict now (Tynn #364): the person's own yes as it is, else a fresh read.
         verdictNow: {
@@ -2451,14 +2457,16 @@ async function main(): Promise<void> {
             starting: (agentId, run, why) => { lifecycleLog(agentRunLine(agentId, run, why)); },
             ended: (agentId, run, verdict) => {
                 hostingNow?.processEnded();
+                const untracked = verdict.untracked && verdict.untracked.length > 0 ? ` untracked=${verdict.untracked.join(',')}` : '';
                 if (verdict.verified) {
                     spawnLedger.forget('agent', agentId, run);
-                    lifecycleLog(`exit kind=agent owner=${agentId} run=${run} verified ended=${verdict.ended}`);
+                    lifecycleLog(`exit kind=agent owner=${agentId} run=${run} verified ended=${verdict.ended}${untracked}`);
                     return;
                 }
                 if (verdict.survivors.length > 0) spawnLedger.record({ kind: 'agent', ownerId: agentId, run, processes: verdict.survivors });
-                lifecycleLog(`refused kind=agent owner=${agentId} run=${run} survivors=${describeProcesses(verdict.survivors)} reason=${verdict.reason}`);
-                engine.callback({ name: 'stopUnverified', agentId, reason: verdict.reason });
+                lifecycleLog(`refused kind=agent owner=${agentId} run=${run} survivors=${describeProcesses(verdict.survivors)} reason=${verdict.reason}${untracked}`);
+                // The provider itself is gone: its chat says that a command may still run.
+                if (verdict.commandsOnly !== true) engine.callback({ name: 'stopUnverified', agentId, reason: verdict.reason });
             },
             straggler: (agentId, run) => lifecycleLog(`straggler kind=agent owner=${agentId} run=${run} output after stop, not recorded`),
             readingFailed: (agentId, run, pids) => { const line = `reading failed kind=agent owner=${agentId} run=${run} pids=${pids.join(',')}: the machine could not be read after the spawn, twice, so these are recorded with no start time`; say(line); lifecycleLog(line); },
@@ -2466,6 +2474,8 @@ async function main(): Promise<void> {
     });
     engine.attach(host);
     hostForNotes = host;
+    // A tool setting changed in any window or by a tool reaches the running session at once (Tynn #1192).
+    followToolSetting(hostRegistry, host);
     // Now the host exists: the active-out rule reads its held agents, and looks once at what is already known (Tynn #1089).
     activeOutHost = host;
     checkActiveOut();
@@ -2500,6 +2510,7 @@ async function main(): Promise<void> {
         hold: (id, text) => host.holdForNextWork(id, text),
         withdraw: (id) => host.withdrawHeld(id),
         notice: (id, text) => { host.notice(id, text); },
+        cut: (id) => host.cutForSetting(id),
         restart: (id) => trustRestart(id, 'trust'),
     });
     host.subscribe((id) => hostVerdicts?.check(id));

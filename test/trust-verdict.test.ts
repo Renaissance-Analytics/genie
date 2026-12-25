@@ -56,7 +56,7 @@ const flushUntil = async (arrived: () => boolean): Promise<void> => {
 
 interface Fake { events: DriverEvents; prompts: string[] }
 
-function rig(startUntrusted: boolean, options: { launchGate?: Promise<void>; restartAnswer?: { ok: false; reason: string } } = {}) {
+function rig(startUntrusted: boolean, options: { launchGate?: Promise<void>; restartAnswer?: { ok: false; reason: string }; cut?: true } = {}) {
     let untrusted = startUntrusted;
     const record: AgentRecord = agentRecord({ id: mintAgentId(), workspaceId: 'acme', provider: 'claude', name: 'atlas' });
     const launches: Array<GenieInstructionFiles | null> = [];
@@ -78,6 +78,7 @@ function rig(startUntrusted: boolean, options: { launchGate?: Promise<void>; res
     const notices: string[] = [];
     const held: string[] = [];
     const restarts: string[] = [];
+    const cuts: string[] = [];
     const verdicts = new TrustVerdicts({
         agentsOf: () => [record.id],
         untrustedNow: () => untrusted,
@@ -89,6 +90,7 @@ function rig(startUntrusted: boolean, options: { launchGate?: Promise<void>; res
         runOf: (id) => host.runOf(id),
         hold: (id, text) => { const taken = host.holdForNextWork(id, text); if (taken) held.push(text); return taken; },
         withdraw: (id) => host.withdrawHeld(id),
+        cut: (id) => { cuts.push(id); return options.cut === true; },
         notice: (id, text) => { notices.push(text); host.notice(id, text); },
         restart: async (id) => {
             restarts.push(id);
@@ -103,12 +105,30 @@ function rig(startUntrusted: boolean, options: { launchGate?: Promise<void>; res
     const off = host.subscribe((id) => verdicts.check(id));
     stopAll = async () => { off(); host.stopAll(); await host.settled(); };
     return {
-        host, record, launches, fakes, notices, held, restarts, verdicts,
+        host, record, launches, fakes, notices, held, restarts, cuts, verdicts,
         set: (value: boolean) => { untrusted = value; verdicts.changed('acme'); },
         last: () => fakes[fakes.length - 1]!,
         endTurn: () => fakes[fakes.length - 1]!.events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null }),
     };
 }
+
+describe('a run that asks nothing', () => {
+    it.each([true, false])('untrusted: the host is told at once; ended there (%s), nothing else is said or restarted', async (cut) => {
+        const t = rig(false, cut ? { cut } : {});
+        t.host.start(t.record, dir);
+        await flush();
+        t.host.prompt(t.record.id, 'go', 'you');
+        expect(t.cuts).toEqual([]);
+        t.set(true);
+        await flush();
+        expect(t.cuts.length).toBeGreaterThan(0);
+        expect(t.notices).toEqual(cut ? [] : [UNTRUSTED_AT_TURN_END]);
+        t.endTurn();
+        await vi.advanceTimersByTimeAsync(COOLING_MS + 1);
+        await flush();
+        expect(t.restarts.length).toBe(cut ? 0 : 1);
+    });
+});
 
 describe('the answer to a shell call', () => {
     it('is the verdict at that call, in one session: allowed while trusted, asked once it is not', async () => {

@@ -214,11 +214,9 @@ configureWindowPages({ root: join(here, '../renderer'), portFile: join(app.getPa
  * shutdown, which ends by clearing the RUNNING Genie's genie-running file — in a process that owns nothing.
  */
 /*
- * PRISM-ACP'S APPROVAL HOOK never reaches this code (genie#1235). From prism-acp 0.30.0 the hook Claude runs on every Bash
- * and PowerShell call starts Genie's runtime with ELECTRON_RUN_AS_NODE=1 for the hook process alone, so Electron runs
- * approve.cjs as Node and this main — the lock, `second-instance` — never runs (test/prism-hook-runs-as-node.test.ts).
- * main.ts's own hook branch (genie#1237) is gone with it. A second launch that carries a script still never raises Genie
- * (core/quit-flag.ts `secondInstanceAction`), as defence in depth.
+ * PRISM-ACP STARTS NO GENIE (genie#1235). Its approval hook was once Genie's own program on a script, and a second Genie raised the
+ * running one's window. From 0.51.0 Claude Code asks on its own input and output (test/claude-approval-answers.test.ts). A second
+ * launch that carries a script still never raises Genie (core/quit-flag.ts `secondInstanceAction`), as defence in depth.
  */
 const launch: LaunchDecision = launchDecision({
     argv: process.argv,

@@ -158,7 +158,10 @@ describe('an account\'s folder is made ready again before a sign-in', () => {
 });
 
 describe('Remote Control is off on every Claude launch Genie makes (Tynn #1014, prism-acp 0.46.0)', () => {
-    it('the real launch carries --settings with disableRemoteControl, and never a remote-control flag', async () => {
+    it.each([
+        ['one that asks', { plugins: { marketplaces: [], disabled: [], allowed: [], continueWithoutPolicy: true } }],
+        ['one that asks nothing', { unasked: true }],
+    ] as const)('the real launch carries --settings with disableRemoteControl, and never a remote-control flag: %s', async (_name, how) => {
         if (process.platform === 'win32') return; // the recorder is a POSIX script; the rule is the same code path
         const seen = join(dir, 'argv.json');
         const recorder = join(dir, 'claude-recorder.cjs');
@@ -176,14 +179,14 @@ fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ argv, settings }));
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'claude', name: 'probe' });
         const account = { id: `account_${'9'.repeat(32)}`, provider: 'claude' as const, label: 'X', labelEdited: false, home: join(dir, 'h'), legacy: false,
             identity: { name: null, email: null, plan: null }, createdAt: '2026-11-21T00:00:00Z', configDir: join(dir, 'own'), method: 'subscription' as const };
-        const factory = realDriverFor(record, dir, null, { account });
+        const factory = realDriverFor(record, dir, null, { account, ...how });
         expect(factory).not.toBeNull();
         const driver = factory!({ events: {} } as never);
         try { driver.start(); } catch { /* the recorder exits at once; the argv is what is measured */ }
         await vi.waitFor(() => expect(existsSync(seen)).toBe(true), { timeout: 15_000 });
         try { driver.kill?.(); } catch { /* gone */ }
         const { argv, settings } = JSON.parse(readFileSync(seen, 'utf8')) as { argv: string[]; settings: string | null };
-        expect(argv).toContain('--settings');
+        expect([argv.includes('--settings'), argv.includes('--permission-prompt-tool')]).toEqual([true, !('unasked' in how)]);
         // Inline JSON, or a settings file of the launch's own (read by the CLI stand-in as it started): the forced key is in it.
         expect(settings).not.toBeNull();
         expect(JSON.parse(settings!)).toMatchObject({ disableRemoteControl: true });

@@ -154,7 +154,20 @@ describe('changing the setting restarts nothing', () => {
         } as unknown as AgentOpsPorts;
         expect(await setPermissions(ports, current.id, 'edits')).toMatchObject({ ok: true, record: { permissions: 'edits' }, apply: { when: 'live' } });
         expect(applyCalls).toBe(0);
-        expect(applyOutcome('moic', 'edits only', { when: 'live' })).toBe('edits only — applies from moic’s next shell command, no restart');
+        expect(applyOutcome('moic', 'edits only', { when: 'live' })).toBe('edits only — applies at once; if moic has to start again for it, its chat says so');
+    });
+
+    it('a run that asks nothing is said to stop and start again, at the press, for a stricter setting and no other', async () => {
+        const press = async (to: AgentPermissions, probe: object | null) => {
+            const current = record('all');
+            const ports = { registry: { find: () => current, setPermissions: async () => ({ ...current, permissions: to }) }, host: { probe: () => probe, settleParked: () => false } } as unknown as AgentOpsPorts;
+            const done = await setPermissions(ports, current.id, to);
+            return done.ok ? applyOutcome('moic', to, done.apply) : '';
+        };
+        const nothing = { running: true, asksNothing: true }, STOPS = 'moic’s run stops now, and Genie starts it again on the same conversation';
+        for (const to of ['ask', 'edits'] as const) expect(await press(to, nothing)).toBe(`${to} — ${STOPS}`);
+        expect(await press('all', nothing)).not.toContain('stops');
+        for (const probe of [null, { running: false, asksNothing: true }, { running: true }]) expect(await press('ask', probe), JSON.stringify(probe)).not.toContain('stops');
     });
 
     it('a shell command parked on the person is answered by the new setting: all → allowed, edits → refused; ask leaves it parked', async () => {
