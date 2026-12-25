@@ -371,7 +371,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
             prompt: (id, text, by) => engine().prompt(id, text, by),
             promptWith: (id, text, attachments, by) => engine().promptWith(id, text, attachments, by),
             resolvePrompt: (id, promptId, action) => engine().resolvePrompt(id, promptId, action),
-            answerApproval: (id, optionId, note) => engine().answerApproval(id, optionId, note ?? ''),
+            answerApproval: (id, optionId, note, request) => engine().answerApproval(id, optionId, note ?? '', request),
             subscribe: (listener) => ports.engine()?.subscribe(listener) ?? (() => {}),
         },
         // ADDING AN AGENT, here (Tynn #898): the same creation a window ran, over genie-host's registry and the disk.

@@ -1,3 +1,4 @@
+import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ComplianceBridge } from '../core/compliance-view.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import type { ApplyWhen, BudgetDecision, DeletePlan, SwitchDecision } from '../core/agent-ops.js';
@@ -370,8 +371,10 @@ export interface GenieBridge {
      * The host's reply ENDS the answer's flight (core/approval-answering.ts): `ok` = the session resolved the request;
      * a refusal names its reason (nothing parked, an option not offered, the agent not running) and the card says it.
      * Fire-and-forget left the card locked on a refusal nobody saw (the owner, 2026-10-22).
+     *
+     * `request`: the one the card shows (Approval.request), so that one is answered (Tynn #1332); `null` = its host gave none.
      */
-    answerApproval(agentId: string, optionId: string, note?: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+    answerApproval(agentId: string, optionId: string, note: string, request: string | null): Promise<ApprovalAnswered>;
     /** The New agent form's answer (renderer/components/NewAgentModal.tsx): created, or the host's refusal in words. */
     addAgent(workspaceId: string, input: { name: string; purpose: string; provider: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
     /**

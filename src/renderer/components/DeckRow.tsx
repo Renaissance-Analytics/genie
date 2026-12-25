@@ -7,7 +7,7 @@ import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { useOnlyLook } from '../only-look.js';
 import { personText } from '../../core/person-text.js';
-import { answeringFor, type ApprovalAnswering } from '../../core/approval-answering.js';
+import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
 import {
     ageLabel,
     deckBody,
@@ -45,7 +45,7 @@ import { previewFullClass } from '../../core/preview-full.js';
  */
 
 export interface RowProps {
-    answering: ApprovalAnswering | null;
+    answering: readonly ApprovalAnswering[] | null;
     /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. */
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     onOpenItem: (item: DeckItem) => void;
@@ -93,9 +93,9 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const showForm = !looking && item.answer.kind === 'form' && questions !== null && (stale === undefined || opened || draftHeld(draft));
     // THE QUESTION MAXIMIZED (Tynn #1019): it fills the window below the title bar; Esc (taken first) or its button restores it.
     const max = usePreviewFull();
-    // This row's own flight: an agent parks one approval at a time, so the agent is the identity (core/approval-answering.ts).
+    // This row's own flight: by its request, or by its agent when the host gives none (core/approval-answering.ts).
     // Any other row stays live — one answer used to grey every row in the window for good.
-    const answeringHere = answeringFor(answering, item.agentId ?? '', null);
+    const answeringHere = answeringFor(answering, item.agentId ?? '', deckApproval(item));
     // The title as the person reads it (Tynn #696): no internal id. An approval's own card still shows its command whole.
     const title = personText(read.title);
     return (
@@ -203,7 +203,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 <ApprovalMarker where="the toast at the bottom left" />
             ) : null}
             {item.answer.kind === 'inline' && item.source === 'agent-question' && (looking || !toastIds?.has(item.id)) ? (
-                <ApprovalCard compact noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
+                <ApprovalCard key={item.request} compact noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
             {/*

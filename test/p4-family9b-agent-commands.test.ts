@@ -82,7 +82,7 @@ const rows: Array<{ method: string; args: unknown[]; call: (b: GenieBridge) => u
     { method: 'cancelTurn', args: ['a1', 'interrupt'], call: (b) => b.cancelTurn('a1', 'interrupt'), answers: true },
     { method: 'prompt', args: ['a1', 'hi'], call: (b) => b.prompt('a1', 'hi'), answers: true },
     { method: 'resolvePrompt', args: ['a1', 'p1', 'send'], call: (b) => b.resolvePrompt('a1', 'p1', 'send'), answers: true },
-    { method: 'answerApproval', args: ['a1', 'allow', 'note'], call: (b) => b.answerApproval('a1', 'allow', 'note'), answers: true },
+    { method: 'answerApproval', args: ['a1', 'allow', 'note', 'req_1'], call: (b) => b.answerApproval('a1', 'allow', 'note', 'req_1'), answers: true },
     { method: 'addAgent', args: ['ws', { name: 'n', purpose: '', provider: 'claude' }], call: (b) => b.addAgent('ws', { name: 'n', purpose: '', provider: 'claude' } as never), answers: true },
 ];
 

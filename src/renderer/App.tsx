@@ -60,8 +60,7 @@ import { fixStart, phoneStartFixes } from './start-fix.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
-import { approvalKey, refusalWords, type ApprovalAnswering, type ApprovalRefusal } from '../core/approval-answering.js';
-import type { Approval } from '../core/approval.js';
+import { deckApproval, refusalWords } from '../core/approval-answering.js';
 import { ALERT_KINDS, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
@@ -81,6 +80,7 @@ import { AgentWindows, connectRemote, type RemoteClient, type RemoteState, type 
 import { redialer } from './remote-redial.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
 import { HOST_MIN_BUILD } from '../core/host-version.js';
+import { useApprovalAnswers } from './use-approval-answers.js';
 import { useSentAnswers } from './use-sent-answers.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
 import { useHostSays } from './components/HostButton.js';
@@ -1040,7 +1040,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 setNote(route.reason);
                 return;
             case 'provider':
-                sendAnswer(item, answerNote ?? '', bridge.answerApproval(route.agentId, optionId, route.note).then((r) => (r.ok ? null : refusalWords(r)), (error: unknown) => (error as Error).message));
+                sendAnswer(item, answerNote ?? '', bridge.answerApproval(route.agentId, optionId, route.note, route.request ?? null).then((r) => (r.ok ? null : { reason: refusalWords(r), ...(r.waiting ? { next: r.waiting } : {}) }), (error: unknown) => (error as Error).message));
                 return;
             case 'feature': {
                 const answered = bridge.features.act({ kind: 'deck.answer', item, optionId, ...(answerNote ? { note: answerNote } : {}) }).then(() => null, (error: unknown) => (error as Error).message);
@@ -2172,9 +2172,9 @@ function DesktopApp({ bridge }: AppProps) {
     /**
      * THE ANSWER IN FLIGHT — which agent's, for which approval — and the host's last refusal (`core/approval-answering.ts`).
      * Every surface (the Agent view's card, the chat's card, the Deck's rows, the A/D keys) answers through
-     * `answerApproval`, and each card derives its OWN `answering` from this pair, so only the approval being answered
-     * refuses a second press. The flight ENDS on the host's reply: `ok` clears it; a refusal clears it AND is said on
-     * that approval's card in words.
+     * `answerApproval` (use-approval-answers.ts), and each card derives its OWN `answering` from this pair, so only the
+     * approval being answered refuses a second press. A taken answer stays until its card goes (Tynn #1332); a refusal ends
+     * it AND is said on that approval's card in words.
      *
      * It used to be one window-wide `answering: string | null`, set on every path and cleared by nothing — the comment
      * promised "cleared when the agent's detail changes", and no code did it — so the first approval answered in a window
@@ -2182,21 +2182,8 @@ function DesktopApp({ bridge }: AppProps) {
      * and ask for approval from me but I can't approve anything because the UI is disabled"). And the host's `ok: false`
      * went nowhere, so a refused press looked exactly like that dead button.
      */
-    const [answering, setAnswering] = useState<ApprovalAnswering | null>(null);
-    const [approvalRefusal, setApprovalRefusal] = useState<ApprovalRefusal | null>(null);
-    const answerApproval = useCallback((agentId: string, optionId: string, note: string, approval: Approval | null): Promise<string | null> => {
-        const key = approvalKey(approval);
-        const flight: ApprovalAnswering = { agentId, key, optionId };
-        setAnswering(flight);
-        setApprovalRefusal(null);
-        const sent = resolvedBridge ? resolvedBridge.answerApproval(agentId, optionId, note) : Promise.resolve<{ ok: false; reason: string }>({ ok: false, reason: 'Genie is not connected' });
-        const refused = (reason: string): string => { setApprovalRefusal({ agentId, key, reason }); return reason; };
-        return sent.then(
-            (r) => (r.ok ? null : refused(refusalWords(r))),
-            // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
-            (error: unknown) => refused(refusalWords({ ok: false, reason: (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '') })),
-        ).finally(() => setAnswering((current) => (current === flight ? null : current)));
-    }, [resolvedBridge]);
+    const { answering, refusal: approvalRefusal, answer: answerApproval } = useApprovalAnswers((agentId, optionId, note, request) =>
+        resolvedBridge ? resolvedBridge.answerApproval(agentId, optionId, note, request) : Promise.resolve({ ok: false, reason: 'Genie is not connected' }));
 
     // The chat's keys (§4.4, `core/keys.ts`): A / D answer the approval parked in the chat — the letters follow the
     // composer. Never while typing. Esc does not close the docked chat.
@@ -2706,7 +2693,7 @@ function DesktopApp({ bridge }: AppProps) {
             onResolveQueued={chatThread && resolvedBridge ? (promptId, action) => resolvedBridge.resolvePrompt(chatThread.agentId, promptId, action) : undefined}
             answeringApproval={answering}
             approvalRefusal={approvalRefusal}
-            onAnswerApproval={(id, optionId, note, approval) => { void answerApproval(id, optionId, note ?? '', approval ?? null); }}
+            onAnswerApproval={(id, optionId, note, approval) => { void answerApproval(id, optionId, note ?? '', approval); }}
             onAnswerDeckForm={(item, selections, notes, images) => {
                 // The filled form goes to main as one feature action — labels and one note per question; the form shows
                 // no overall note. A refusal (a question with neither an option nor a note, a label that is not an
@@ -2723,7 +2710,8 @@ function DesktopApp({ bridge }: AppProps) {
             }}
             deckFormRefusal={deckFormRefusal}
             deckBusy={deckBusy}
-            refusedAnswer={refusedAnswer}
+            // Answered in the chat, and the request asked instead stands in a notice: it is said there too (Tynn #1332).
+            refusedAnswer={approvalRefusal?.next && approvalRefusal.next !== refusedAnswer?.next ? { key: '', reason: approvalRefusal.reason, note: '', next: approvalRefusal.next } : refusedAnswer}
             onAnswerDeckItem={(item, optionId, note) => {
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
@@ -2757,8 +2745,8 @@ function DesktopApp({ bridge }: AppProps) {
                         }).finally(() => setDeckBusy(null));
                         return;
                     case 'provider':
-                        // A Deck row holds no approval to compare: the flight is keyed on the agent (one parked at a time).
-                        sendAnswer(item, note ?? '', answerApproval(route.agentId, optionId, route.note, null));
+                        // It answers the request the item is about, or its agent's one from a host that gives requests no id.
+                        sendAnswer(item, note ?? '', answerApproval(route.agentId, optionId, route.note, deckApproval(item)));
                         return;
                 }
             }}

@@ -288,11 +288,12 @@ export class DoctorRun {
             tool('agentWaiting', 'What the agent waits on', 'The approval the started agent is parked on, or none.', {}, [], async () => {
                 if (!this.#current) return err('no agent is started');
                 const parked = (await this.#opened!).host.probe(this.#current.id)?.pendingApproval ?? null;
-                return ok({ waiting: parked ? { what: parked.question, options: parked.options.map((o) => o.id) } : null });
+                return ok({ waiting: parked ? { request: parked.request ?? null, what: parked.question, options: parked.options.map((o) => o.id) } : null });
             }),
-            tool('answerApproval', 'Answer the agent', 'Answer the approval the started agent is parked on, by the option’s id.', { option: { type: 'string' } }, ['option'], async (args) => {
+            tool('answerApproval', 'Answer the agent', 'Answer the approval the started agent is parked on: its request and the option’s id, as agentWaiting gives them.', { request: { type: 'string' }, option: { type: 'string' } }, ['request', 'option'], async (args) => {
                 if (!this.#current) return err('no agent is started');
-                const r = (await this.#opened!).host.answerApproval(this.#current.id, String(args.option));
+                if (typeof args.request !== 'string' || args.request === '') return err('which request? agentWaiting gives it');
+                const r = (await this.#opened!).host.answerApproval(this.#current.id, String(args.option), '', args.request);
                 return r.ok ? ok({ answered: args.option }) : err(r.reason);
             }),
             tool('stopAgent', 'Stop the agent', 'Stop the started agent. Its thread and records are kept.', {}, [], async () => {
