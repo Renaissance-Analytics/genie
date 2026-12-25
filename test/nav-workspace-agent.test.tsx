@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { LiveSession } from '../src/core/roster.js';
 import { routeWorkspace } from '../src/core/route.js';
 import { workspaceViewRoute } from '../src/core/workspace-tabs.js';
 import type { RailItem } from '../src/core/rail-view.js';
+import { AgentTabsProvider } from '../src/renderer/agent-tabs-context.js';
 import { AgentView } from '../src/renderer/components/AgentView.js';
 import { Sidebar } from '../src/renderer/components/Sidebar.js';
 import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
@@ -59,8 +59,8 @@ describe('the agent’s bar leads back', () => {
         const agent = { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared' as const, cwd: '/w/tynn', instructions: null };
         const idle = { running: true, turnState: 'idle', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null } as LiveSession;
         const opened: string[] = [];
-        const strip = (trailing: ReactNode) => <WorkspaceTabs designed={{ tabs: [] }} agents={[{ id: 'a1', name: 'atlas', state: 'idle' }]} current={{ kind: 'agent', id: 'a1' }} canDesign hasSettings onView={(v) => opened.push(workspaceViewRoute('tynn', v))} onAdd={() => {}} onOpenAgent={() => {}} trailing={trailing} />;
-        const html = renderToStaticMarkup(<AgentView agent={agent} session={idle} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 2_000} workspace={{ id: 'tynn', name: 'Tynn.ai', path: '/w/tynn' }} bar={strip} />);
+        const strip = { designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: (v: string) => { opened.push(workspaceViewRoute('tynn', v)); }, onAdd: () => {}, onOpenAgent: () => {} };
+        const html = renderToStaticMarkup(<AgentTabsProvider agents={[{ id: 'a1', name: 'atlas', state: 'idle' }]}><AgentView agent={agent} session={idle} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 2_000} workspace={{ id: 'tynn', name: 'Tynn.ai', path: '/w/tynn' }} strip={strip} /></AgentTabsProvider>);
         const bar = html.slice(html.indexOf('data-top-bar'), html.indexOf('data-view-body'));
         // An icon since Tynn #945, named for a screen reader and in its tooltip.
         expect(control(bar, 'data-workspace-tab="home"')).toMatchObject({ tag: 'button', tab: true, text: '' });

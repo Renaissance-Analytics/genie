@@ -254,7 +254,7 @@ function toolRow(
     // Keep that missing provider category untouched, and do not relabel another server's services tool.
     const input = typeof event.rawInput === 'object' && event.rawInput !== null && !Array.isArray(event.rawInput)
         ? event.rawInput as Record<string, unknown> : null;
-    const serviceCommand = ['services', 'mcp__genie__services', 'genie.services'].includes(event.name ?? '')
+    const serviceCommand = ['services', 'mcp__genie__services', 'genie.services', 'genie-own.services'].includes(event.name ?? '')
         && input?.action === 'exec' && typeof input.command === 'string' && input.command.trim() !== ''
         ? oneLine(input.command) : null;
 
