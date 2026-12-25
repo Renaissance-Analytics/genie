@@ -53,6 +53,8 @@ export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSig
     missing(agentId: string): string | null;
     /** These agents leave this computer: their keys here are owed to Tynn, and taken back once `done` says they are off the list. */
     leave(agentIds: readonly string[]): Promise<{ readonly done: () => void }>;
+    /** Has it a key here, for anyone? What the question before it leaves says (Tynn #1016). */
+    hasKey(agentId: string): Promise<boolean>;
     recovery(options?: { readonly secretsMoved?: boolean }): Promise<string[]>;
     waiting(): boolean;
     /** The keys the keychain lost: their ids on record, and forgetting them so each agent's next start mints one (P7.3). */
