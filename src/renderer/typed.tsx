@@ -51,12 +51,14 @@ export function useSend(): { readonly busy: boolean; readonly refused: string | 
     const [state, setState] = useState<{ busy: boolean; refused: string | null }>({ busy: false, refused: null });
     const waits = useRef(false), shown = useRef(false);
     useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
-    const send = async (ask: () => unknown, done: () => void, _saved?: () => void): Promise<void> => {
+    const send = async (ask: () => unknown, done: () => void, saved?: () => void): Promise<void> => {
         if (waits.current) return;
         waits.current = true;
         setState({ busy: true, refused: null });
         const refused = await refusalOf(ask);
         waits.current = false;
+        // What was typed was for this save, also when the form is closed by now.
+        if (refused === null) saved?.();
         // Closed by the person meanwhile: its answer is not the next form's.
         if (!shown.current) return;
         setState({ busy: false, refused });

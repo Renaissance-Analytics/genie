@@ -73,6 +73,11 @@ const bridge: PreloadBridge = {
         load: () => ipcRenderer.invoke('genie:question-answers') as Promise<never>,
         save: (host, id, draft) => { ipcRenderer.send('genie:question-answer', host, id, draft); },
     },
+    // What is typed in a form and not saved, kept on this device (Tynn #1287).
+    formDrafts: {
+        load: () => ipcRenderer.invoke('genie:form-drafts') as Promise<never>,
+        save: (host, key, words) => { ipcRenderer.send('genie:form-draft', host, key, words); },
+    },
     // The connected machine's questions in THIS machine's question window (Tynn #726): reported while driving it; an
     // answer main sends back is put to the host here, and how it went is said to main.
     remoteQuestions: {

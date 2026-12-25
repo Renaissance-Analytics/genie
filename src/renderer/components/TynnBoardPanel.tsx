@@ -3,6 +3,7 @@ import { RELEASE_COLOURS, type ReleaseColour } from '../../core/release-kind.js'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Flash } from './Flash.js';
 import { ProposeForm, ReleaseForm, WordButton } from './TynnBoardForms.js';
+import { sentFrom, useFormHere, wasSaved, whenDeleted, type KeptForm } from '../kept-forms.js';
 import { TynnSlicePanel } from './TynnSlicePanel.js';
 import {
     applyBoardChanges,
@@ -277,17 +278,18 @@ function Evidence({ card }: { card: BoardCard }) {
 }
 
 /** A verb Tynn wants a reason for: the reason, asked in place, then sent. */
-function ReasonForm({ step, onSend, onClose }: { step: BoardStep; onSend: (reason: string) => void; onClose: () => void }) {
-    const [reason, setReason] = useState('');
+function ReasonForm({ step, on, onSend, onClose }: { step: BoardStep; on: string; onSend: (reason: string, form: KeptForm) => void; onClose: () => void }) {
+    const form = useFormHere(`why ${step.actionId}`, on);
+    const [reason, setReason] = form.field('reason', '');
     return (
         <form
             data-tynn-reason-form={step.actionId}
-            onSubmit={(e) => { e.preventDefault(); if (reason.trim() !== '') onSend(reason.trim()); }}
+            onSubmit={(e) => { e.preventDefault(); if (reason.trim() !== '') onSend(reason.trim(), form); }}
             className="flex flex-col gap-1"
         >
             <input aria-label={`Why: ${step.label}`} placeholder={`Why? (${step.label})`} value={reason} onChange={(e) => setReason(e.target.value)} className={inputClass} autoFocus />
             <div className="flex items-center justify-end gap-1">
-                <IconButton icon="x" label="Cancel" onClick={onClose} data={{ 'data-tynn-cancel': '' }} />
+                <IconButton icon="x" label="Cancel" onClick={() => { form.drop(); onClose(); }} data={{ 'data-tynn-cancel': '' }} />
                 <SubmitButton icon={step.icon} label={step.label} busyLabel={step.label} busy={false} disabled={reason.trim() === ''} />
             </div>
         </form>
@@ -377,7 +379,7 @@ function CardView({ card, scope, readOnly, onScope, onAction, claim, refusal = n
             ) : null}
             {card.blockedReason !== null ? <p data-tynn-blocked-reason="" className="flex items-start gap-1 text-[11px] text-[var(--warning)]"><Icon name="ban" size="xs" className="mt-0.5 shrink-0" /> <span>{card.blockedReason}</span></p> : null}
             {asking !== null ? (
-                <ReasonForm step={asking} onClose={() => setAsking(null)} onSend={(reason) => { setAsking(null); onAction({ action: asking.actionId, ids: idsOf(card), body: { reason } }); }} />
+                <ReasonForm step={asking} on={card.id} onClose={() => setAsking(null)} onSend={(reason, form) => { setAsking(null); onAction(sentFrom(form, { action: asking.actionId, ids: idsOf(card), body: { reason } })); }} />
             ) : !readOnly ? (
                 <div className="flex flex-wrap items-center justify-end gap-0.5">
                     {card.verbs.map((step) => (step.verb === 'run'
@@ -757,6 +759,7 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
     const act = async (input: BoardActionInput) => {
         const tracked = REPORTS_PROGRESS.test(input.action);
         if (tracked) setLastInput(input);
+        const gone = input.action === 'slice.delete' && input.ids.sliceId ? whenDeleted({ record: input.ids.sliceId }) : null;
         const r = input.action === 'slice.claim-start'
             ? await performClaimThenStart(host, workspaceId, 'slice', input.ids, setOp)
             : tracked ? await performBoardAction(host, workspaceId, input, setOp) : await host.act(workspaceId, input);
@@ -764,6 +767,7 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
             setState(r.state === 'not-linked' ? { state: 'not-linked' } : { state: 'signed-out', reason: r.reason });
             return;
         }
+        if (r.ok) { wasSaved(input); gone?.(); }
         // A release made or changed: the pickers read the list again (only if a form ever asked for it).
         if (r.ok && input.action.startsWith('release.') && releasesRef.current !== null) void loadReleases(true);
         // A deleted Slice is gone: its panel closes and the board is read without it (the scope's own read), never asked for.

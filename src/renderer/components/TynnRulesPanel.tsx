@@ -20,6 +20,7 @@ import {
     type RulesView,
     type RuleValue,
 } from '../../core/tynn-rules.js';
+import { NewerValue, sentFrom, sentOn, useFormHere, useKeptOvers, useSavedOnce } from '../kept-forms.js';
 import { inputClass, SendButton, WordButton } from './TynnBoardForms.js';
 
 /**
@@ -79,14 +80,15 @@ function OpLine({ op }: { op: RulesOp }) {
 
 function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwnerView; busy: boolean; onAction: (input: TynnPageActionInput) => void }) {
     const [rejecting, setRejecting] = useState(false);
-    const [reason, setReason] = useState('');
+    const form = useFormHere('reject-proposal', p.id);
+    const [reason, setReason] = form.field('reason', '');
     const [error, setError] = useState<string | null>(null);
     const reject = (e: React.FormEvent) => {
         e.preventDefault();
         const built = proposalRejectBody(reason);
         if (!built.ok) { setError(built.reason); return; }
         setError(null);
-        onAction({ action: 'rule_proposal.reject', id: p.id, body: built.body });
+        onAction(sentFrom(form, { action: 'rule_proposal.reject', id: p.id, body: built.body }));
     };
     const nowOf = (key: string) => {
         const n = proposalNow(view, p, key);
@@ -119,7 +121,7 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
                     <input data-proposal-reject-reason="" aria-label="Why you reject it" placeholder="Why you reject it" className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} />
                     {error ? <p data-rules-form-error="" className="text-[11px] text-[var(--warning)]">{error}</p> : null}
                     <div className="flex justify-end gap-1.5">
-                        <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => { setRejecting(false); setReason(''); setError(null); }} data={{ 'data-proposal-reject-cancel': '' }} />
+                        <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => { setRejecting(false); form.drop(); setError(null); }} data={{ 'data-proposal-reject-cancel': '' }} />
                         <SendButton icon="circle-x" label="Reject" busyLabel="Rejecting…" busy={busy} disabled={reason.trim() === ''} data={{ 'data-proposal-reject': '' }} />
                     </div>
                 </form>
@@ -166,37 +168,38 @@ function RuleInput({ def, value, onChange }: { def: RuleKeyDef; value: string | 
     );
 }
 
-function RulesetForm({ formKey, keys, rules, revision, busy, onSave, onClose }: {
-    formKey: string; keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>>; revision: number; busy: boolean;
+function RulesetForm({ of, keys, rules, revision, busy, onSave, onClose }: {
+    of: string; keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>>; revision: number; busy: boolean;
     onSave: (body: Record<string, unknown>) => void; onClose: () => void;
 }) {
-    const [initial] = useState<Record<string, string | string[]>>(() => Object.fromEntries(keys.map((k) => [k.key, asInput(k, rules[k.key])])));
-    const [edited, setEdited] = useState<Record<string, string | string[]>>(initial);
-    const [reason, setReason] = useState('');
+    const form = useFormHere('ruleset', of);
+    const initial: Record<string, string | string[]> = Object.fromEntries(keys.map((k) => [k.key, asInput(k, rules[k.key])]));
+    const over = useKeptOvers<string | readonly string[]>(form, initial);
+    const [reason, setReason] = form.field('why it changes', '');
     const [error, setError] = useState<string | null>(null);
     const save = (e: React.FormEvent) => {
         e.preventDefault();
         // Only the inputs the owner changed are an edit (an unset list left alone is not "an empty list").
-        const touched = Object.fromEntries(Object.entries(edited).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(initial[k])));
+        const touched = Object.fromEntries(keys.map((k) => [k.key, over(k.key).value as string | string[]] as const).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(initial[k])));
         const built = rulesEditBody(keys, rules, touched, revision, reason);
         if (!built.ok) { setError(built.reason); return; }
         setError(null);
-        onSave(built.body);
+        onSave(sentFrom(form, built.body));
     };
     return (
-        <form data-rules-form={formKey} onSubmit={save} className="flex flex-col gap-2 rounded border border-[var(--border-1)] bg-[var(--bg-2)] p-2">
+        <form data-rules-form={of} onSubmit={save} className="flex flex-col gap-2 rounded border border-[var(--border-1)] bg-[var(--bg-2)] p-2">
             <div className="grid grid-cols-[minmax(140px,max-content)_1fr] items-center gap-x-3 gap-y-1.5">
                 {keys.map((k) => (
                     <label key={k.key} className="contents">
                         <span className="text-[12px] text-[var(--fg-2)]" title={k.note ?? undefined}>{k.label}</span>
-                        <RuleInput def={k} value={edited[k.key] ?? ''} onChange={(v) => setEdited((m) => ({ ...m, [k.key]: v }))} />
+                        <span className="flex min-w-0 flex-col gap-1"><RuleInput def={k} value={over(k.key).value as string | string[]} onChange={(v) => over(k.key).put(v)} /><NewerValue over={over(k.key)} /></span>
                     </label>
                 ))}
             </div>
             <input data-rules-reason="" aria-label="Why (optional)" placeholder="Why (optional)" className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} />
             {error ? <p data-rules-form-error="" className="text-[11px] text-[var(--warning)]">{error}</p> : null}
             <div className="flex justify-end gap-1.5">
-                <WordButton icon="x" label="Cancel" word="Cancel" onClick={onClose} data={{ 'data-rules-cancel': '' }} />
+                <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => { form.drop(); onClose(); }} data={{ 'data-rules-cancel': '' }} />
                 <SendButton icon="check" label="Save" busyLabel="Saving…" busy={busy} disabled={false} data={{ 'data-rules-save': '' }} />
             </div>
         </form>
@@ -208,8 +211,9 @@ function RulesetCard({ kind, id, name, sub, keys, view, set, op, onAction }: {
     set: RulesRepository['ruleset']; op: RulesOp | null; onAction: (input: TynnPageActionInput) => void;
 }) {
     const [editing, setEditing] = useState(false);
-    const formKey = `${kind}:${id}`;
-    const busy = op?.key === formKey && op.phase === 'running';
+    const of = `${kind}:${id}`;
+    const busy = op?.key === of && op.phase === 'running';
+    useSavedOnce(op, of, () => setEditing(false));
     return (
         <div {...{ [kind === 'repository' ? 'data-rules-repo' : 'data-rules-agent']: id }} className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-1)] p-2.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -220,8 +224,8 @@ function RulesetCard({ kind, id, name, sub, keys, view, set, op, onAction }: {
                 {view.canManage && !editing ? <span className="ml-auto"><WordButton icon="pencil" label={`Edit ${name}'s rules`} word="Edit" onClick={() => setEditing(true)} data={{ 'data-rules-edit': '' }} /></span> : null}
             </div>
             {editing ? (
-                <RulesetForm formKey={formKey} keys={keys} rules={set.rules} revision={set.revision} busy={busy}
-                    onSave={(body) => onAction({ action: kind === 'repository' ? 'rules.repo.edit' : 'rules.agent.edit', id, body })} onClose={() => setEditing(false)} />
+                <RulesetForm of={of} keys={keys} rules={set.rules} revision={set.revision} busy={busy}
+                    onSave={(body) => onAction(sentOn(body, { action: kind === 'repository' ? 'rules.repo.edit' : 'rules.agent.edit', id, body }))} onClose={() => setEditing(false)} />
             ) : (
                 <dl className="grid grid-cols-[minmax(140px,max-content)_1fr] gap-x-3 gap-y-0.5">
                     {keys.map((k) => (
@@ -245,18 +249,17 @@ const countLine = (r: RulesRepository) => {
 // ── Overrides ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 function OverrideForm({ view, busy, onAction, onClose }: { view: RulesOwnerView; busy: boolean; onAction: (input: TynnPageActionInput) => void; onClose: () => void }) {
-    const [agentId, setAgent] = useState(view.agents[0]?.id ?? '');
-    const [repositoryId, setRepo] = useState(view.repositories[0]?.id ?? '');
+    const form = useFormHere('override');
+    const [agentId, setAgent] = form.field('agent', view.agents[0]?.id ?? ''), [repositoryId, setRepo] = form.field('repository', view.repositories[0]?.id ?? '');
     const keys = overridableKeys(view.catalogue);
-    const [key, setKey] = useState(keys[0]?.key ?? '');
-    const [reason, setReason] = useState('');
+    const [key, setKey] = form.field('rule', keys[0]?.key ?? ''), [reason, setReason] = form.field('reason', '');
     const [error, setError] = useState<string | null>(null);
     const select = (e: React.FormEvent) => {
         e.preventDefault();
         const built = overrideSelectBody(view.catalogue, { agentId, repositoryId, key, reason }, view.overridesRevision);
         if (!built.ok) { setError(built.reason); return; }
         setError(null);
-        onAction({ action: 'rules.override.select', body: built.body });
+        onAction(sentFrom(form, { action: 'rules.override.select', body: built.body }));
     };
     return (
         <form data-override-form="" onSubmit={select} className="flex flex-col gap-1.5 rounded border border-[var(--border-1)] bg-[var(--bg-2)] p-2">
@@ -275,7 +278,7 @@ function OverrideForm({ view, busy, onAction, onClose }: { view: RulesOwnerView;
             <input data-override-reason="" aria-label="Why" placeholder="Why" className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} />
             {error ? <p data-rules-form-error="" className="text-[11px] text-[var(--warning)]">{error}</p> : null}
             <div className="flex justify-end gap-1.5">
-                <WordButton icon="x" label="Cancel" word="Cancel" onClick={onClose} data={{ 'data-override-cancel': '' }} />
+                <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => { form.drop(); onClose(); }} data={{ 'data-override-cancel': '' }} />
                 <SendButton icon="layers" label="Select override" busyLabel="Selecting…" busy={busy} disabled={reason.trim() === ''} data={{ 'data-override-select': '' }} />
             </div>
         </form>
@@ -284,6 +287,7 @@ function OverrideForm({ view, busy, onAction, onClose }: { view: RulesOwnerView;
 
 function Overrides({ view, op, onAction }: { view: RulesOwnerView; op: RulesOp | null; onAction: (input: TynnPageActionInput) => void }) {
     const [adding, setAdding] = useState(false);
+    useSavedOnce(op, 'override:new', () => setAdding(false));
     const agent = (id: string) => view.agents.find((a) => a.id === id)?.name ?? id;
     const repo = (id: string) => view.repositories.find((r) => r.id === id)?.name ?? id;
     const live = view.overrides.filter((o) => o.revokedAt === null);
@@ -402,17 +406,17 @@ export function TynnRulesPanel({ state, op, onAction }: TynnRulesPanelProps) {
             ) : null}
             <Section icon="git-branch" title="Repositories" count={view.repositories.length} data={{ 'data-rules-repos': '' }}>
                 {view.repositories.map((r) => (
-                    <RulesetCard key={`${r.id}:${r.ruleset.revision}`} kind="repository" id={r.id} name={r.name} keys={repoKeys} view={view} set={r.ruleset} op={op} onAction={onAction}
+                    <RulesetCard key={r.id} kind="repository" id={r.id} name={r.name} keys={repoKeys} view={view} set={r.ruleset} op={op} onAction={onAction}
                         sub={<span data-rules-progress="" className="rounded-full bg-[var(--bg-2)] px-1.5 py-0.5 text-[11px] text-[var(--fg-2)]">{countLine(r)}</span>} />
                 ))}
             </Section>
             <Section icon="bot" title="Agents" count={view.agents.length} data={{ 'data-rules-agents': '' }}>
                 {view.agents.map((a: RulesAgent) => (
-                    <RulesetCard key={`${a.id}:${a.ruleset.revision}`} kind="agent" id={a.id} name={a.name} keys={agentKeys} view={view} set={a.ruleset} op={op} onAction={onAction}
+                    <RulesetCard key={a.id} kind="agent" id={a.id} name={a.name} keys={agentKeys} view={view} set={a.ruleset} op={op} onAction={onAction}
                         sub={a.status ? <span className="text-[11px] text-[var(--fg-3)]">{a.status}</span> : null} />
                 ))}
             </Section>
-            <Overrides key={view.overridesRevision} view={view} op={op} onAction={onAction} />
+            <Overrides view={view} op={op} onAction={onAction} />
             <Effective view={view} />
         </div>
     );

@@ -130,6 +130,8 @@ import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm, answerWaiting } from './deck-answer.js';
 import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './kept-answers.js';
 import { deviceAnswers } from './kept-answers-device.js';
+import { formsOf, keepFormsWith, whenDeleted } from './kept-forms.js';
+import { deviceForms } from './kept-forms-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
 import { complianceLink, waitingHere } from '../core/compliance-view.js';
@@ -836,6 +838,8 @@ export function App({ bridge }: AppProps) {
     );
     // What is written in a question is kept on this device, whichever app this is (Tynn #1250).
     useEffect(() => { const device = deviceAnswers(); if (device) void keepAnswersWith(device).catch((error: unknown) => { console.warn('[genie] what was written in questions could not be read:', error); }); }, []);
+    // And what is typed in a form (Tynn #1287).
+    useEffect(() => { const device = deviceForms(); if (device) void keepFormsWith(device).catch((error: unknown) => { console.warn('[genie] what was typed in forms could not be read:', error); }); }, []);
     return entry.kind === 'mobile' ? <MobileApp entry={entry} /> : <DesktopApp bridge={bridge} />;
 }
 
@@ -1284,7 +1288,7 @@ function DesktopApp({ bridge }: AppProps) {
         local: ownBridge });
     // What is written in a host's questions is that host's: another one's questions are not these gone (kept-answers.ts).
     const answersAt = resolvedBridge === ownBridge ? '' : remote.state?.host ?? 'another host';
-    useLayoutEffect(() => { answersOf(answersAt); }, [answersAt]);
+    useLayoutEffect(() => { answersOf(answersAt); formsOf(answersAt); }, [answersAt]);
     const local = resolvedBridge?.localProtocol;
     const localState = useSyncExternalStore(local?.onState ?? noLocalSubscription, local?.state ?? noLocalState, local?.state ?? noLocalState);
     const localRevision = localState?.revision ?? 0;
@@ -1953,8 +1957,9 @@ function DesktopApp({ bridge }: AppProps) {
               ...(shares ? { onShare: () => { setShare({ workspaceId, name: workspaceLabel(snapshot.workspaces, workspaceId), links: null, minted: null, problem: null, busy: false }); readShares(workspaceId); } } : {}),
               onCancelRemove: () => setWsView((v) => ({ ...v, removePreview: false })),
               onConfirmRemove: () => {
+                  const gone = whenDeleted({ workspace: workspaceId });
                   void resolvedBridge.workspaces.remove(workspaceId).then((r) => {
-                      if (r.ok) navigate(DEFAULT_ROUTE);
+                      if (r.ok) { gone(); navigate(DEFAULT_ROUTE); }
                       else setWsView((v) => ({ ...v, removePreview: false, lastOutcome: r.reason }));
                   });
               },
@@ -2071,8 +2076,9 @@ function DesktopApp({ bridge }: AppProps) {
               onConfirmDelete: (outcome, also, handoff) => {
                   // The handoff wait is bounded (45 s) but not instant: say what is happening while it runs.
                   if (handoff) setOpsView((v) => ({ ...v, lastOutcome: `asking ${detail?.agent.name ?? 'the agent'} for a handoff first — up to 45 s` }));
+                  const gone = whenDeleted({ record: agentId });
                   void resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
-                      if (r.ok) { setOpsView({ deletePreview: null, diagnosis: null, lastOutcome: null }); navigate(DEFAULT_ROUTE); }
+                      if (r.ok) { gone(); setOpsView({ deletePreview: null, diagnosis: null, lastOutcome: null }); navigate(DEFAULT_ROUTE); }
                       else setOpsView((v) => ({ ...v, lastOutcome: r.reason }));
                   });
               },

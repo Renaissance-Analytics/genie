@@ -230,6 +230,8 @@ export interface GenieBridge {
     };
     /** What the person has written in a question on the Dashboard and not sent, kept on this device (Tynn #1250; main/question-draft-store.ts). */
     questionAnswers?: import('./kept-answers.js').AnswersPort;
+    /** What is typed in a form and not saved, kept on this device (Tynn #1287). A preload before it has none. */
+    formDrafts?: import('./kept-forms.js').FormsPort;
     /**
      * THE CONNECTED MACHINE'S QUESTIONS IN THIS MACHINE'S QUESTION WINDOW (Tynn #726; main/remote-questions.ts). `report`:
      * this window drives `host`, whose Deck is `items` (an empty list takes it back). `onAct`: answer or Dismiss one through

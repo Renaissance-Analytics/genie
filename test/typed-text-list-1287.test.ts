@@ -8,7 +8,7 @@ import { drawnAnewByValue, textFields } from './helpers/text-fields-scan.js';
  * EVERY FIELD A PERSON TYPES IN IS ON THE LIST (Tynn #1287), with what becomes of its words. OPEN is how many are kept only for as
  * long as their form is open: it may only go down.
  */
-const OPEN = 104;
+const OPEN = 59;
 
 const SOURCES = rendererSources(join(__dirname, '..', 'src', 'renderer'));
 const found = textFields(SOURCES);
@@ -26,12 +26,14 @@ describe('the whole renderer', () => {
     it('the ones kept only while their form is open go down, never up', () => {
         expect(Object.values(TYPED_TEXT).flatMap((fields) => Object.values(fields)).filter((k) => k === 'open')).toHaveLength(OPEN);
     });
-    it('the ones that must be kept on disk and are not yet are these, and no more', () => {
-        expect(Object.entries(TYPED_TEXT).flatMap(([file, fields]) => Object.entries(fields).filter(([, kind]) => kind === 'due').map(([id]) => `${file} ${id}`))).toEqual([
-            'components/ComplianceTables.tsx `Who has it in hand: ${title}`',
-            "components/ComplianceTables.tsx The customer's questions, one on a line",
-            'components/ComplianceTables.tsx `What you say to question ${i + 1}`',
-        ]);
+    it('a form whose words are said to be kept hands them to the keeper, and none with a secret in it does', () => {
+        // The chat box and the questions have keepers of their own.
+        const own = ['components/ChatFlyout.tsx', 'components/QuestionForm.tsx'];
+        const having = (kind: TypedText) => Object.entries(TYPED_TEXT).filter(([file, fields]) => !own.includes(file) && Object.values(fields).includes(kind)).map(([file]) => file);
+        const keeps = (file: string) => ['useFormHere(', 'useKeptForm('].some((call) => SOURCES.get(file)!.includes(call));
+        expect(having('kept').length).toBeGreaterThan(7);
+        expect(having('kept').filter((file) => !keeps(file))).toEqual([]);
+        expect(having('secret').filter(keeps)).toEqual([]);
     });
     it('a password and a code are secrets', () => {
         const secret = found.filter((f) => f.type === 'password' || /^(?:pin|code|password)$/.test(f.id));
