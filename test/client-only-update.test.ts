@@ -1,5 +1,4 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +10,7 @@ import { UpdateHost, type UpdaterPort } from '../src/main/updater.js';
 import { createElectronUpdaterPort } from '../src/main/electron-updater-adapter.js';
 import { UpdatesService, type UpdaterEvent } from '../src/main/updates-host.js';
 import { feedHostIdentity } from '../scripts/feed-host-identity.mjs';
+import { putHostIdentity } from './helpers/host-build.js';
 
 /**
  * A CLIENT-ONLY UPDATE LEAVES THE HOST AND ITS AGENTS RUNNING (Tynn #413, host split P6). The release feed says which
@@ -143,13 +143,14 @@ describe('the release feed says which host it carries', () => {
     beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'genie-feed-')); });
     afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
-    it('adds genieHostHash (the host bundle’s hash, as its build says it) and genieEngineProtocol, and nothing else changes', () => {
+    it('adds genieHostHash (the host’s hash, as its build says it) and genieEngineProtocol, and nothing else changes', () => {
         const hostJs = join(dir, 'host.js');
         writeFileSync(hostJs, 'the host');
+        const hash = putHostIdentity(dir, ['host.js']);
         const yml = 'version: 2.0.0-beta.62\npath: Genie-2.0.0-beta.62-setup.exe\nsha512: abc\n';
         const out = feedHostIdentity(yml, { hostScript: hostJs, protocol: ENGINE_PROTOCOL }) as string;
         const parsed = require('js-yaml').load(out) as Record<string, unknown>;
-        expect(parsed.genieHostHash).toBe(createHash('sha256').update('the host').digest('hex').slice(0, 12));
+        expect(parsed.genieHostHash).toBe(hash);
         expect(parsed.genieEngineProtocol).toBe(ENGINE_PROTOCOL);
         expect(out.startsWith(yml)).toBe(true);
     });

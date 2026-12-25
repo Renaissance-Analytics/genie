@@ -311,6 +311,7 @@ import { deviceTokenStore } from './device-tokens.js';
 import { KeyringService, restartBrowserOnUnlock } from './keyring-service.js';
 import { hostTynnRecovery, wallClockJumps } from './host-tynn-recovery.js';
 import { hostTynnPorts } from './host-tynn-account.js';
+import { runningGenieVersion } from './genie-build-version.js';
 import { ProxyMemory } from './proxy-memory.js';
 import { TynnAccount } from './tynn-account.js';
 import { TynnAccountService } from './tynn-account-service.js';
@@ -409,6 +410,8 @@ const build = process.env.GENIE_HOST_BUILD ?? 'dev';
  */
 declare const __GENIE_TEST_HOST_MARK__: string | undefined;
 const hostMark = typeof __GENIE_TEST_HOST_MARK__ === 'string' ? __GENIE_TEST_HOST_MARK__ : '';
+/** This host's own version, from the folder it runs from: what Tynn's min_genie is held to. */
+const hostGenieVersion = runningGenieVersion(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json'), build);
 const hostAppVersion = build.includes('+') ? build.slice(0, build.lastIndexOf('+')) : build;
 const IDLE_MS = hostIdleMs(process.env.GENIE_HOST_IDLE_MS);
 /** What this host can have — a window, the Genie browser, an elevation — from ONE helper: all three in the app, none on plain Node (genie-cloud). */
@@ -472,6 +475,7 @@ async function main(): Promise<void> {
     if (process.platform !== 'win32') chmodSync(endpoint, 0o600);
 
     lifecycleLog(`host boot pid=${process.pid} build=${build} endpoint=${endpoint}`);
+    lifecycleLog(`host genie version: ${hostGenieVersion ?? 'unknown'}`);
     // Which host code this is, for the host-update row (Tynn #1036 P6-2): the update's build has a mark, the base's none.
     if (hostMark !== '') lifecycleLog(`host build mark: ${hostMark}`);
     // ITS START, SAID AS IT GOES (Tynn #1153): the launcher waits for as long as this moves (core/start-progress.ts).
@@ -1038,6 +1042,7 @@ async function main(): Promise<void> {
         file: join(home, 'credentials', 'tynn.json'),
         host: () => TYNN_HOST,
         secrets: keychain,
+        genieVersion: hostGenieVersion,
         proxyRoutes: (url) => memory.routesFor(url),
         log: say,
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
