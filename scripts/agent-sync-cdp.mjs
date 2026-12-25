@@ -251,6 +251,16 @@ const stands = (state, ms = 30_000) => waitFor(`the mark to say ${state}`, async
 const press = (what, key) => ev((w, k) => { const b = document.querySelector(k ? `[data-sync-line="${k}"] [data-action="${w}"]` : `[data-action="${w}"]`); if (!b || b.disabled) return false; b.click(); return true; }, what, key ?? null);
 const cutOff = () => ev(() => [...document.querySelectorAll('[data-tynn-sync], [data-tynn-sync-strip], [data-tynn-sync-strip] *')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline').length);
 const size = (width) => cdp.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+/** The bar with the agent's name, its views and the mark: is the whole name in sight, and does nothing lie over anything else? */
+const bar = () => ev(() => {
+    const top = document.querySelector('[data-surface="agent"] [data-top-bar]') ?? document.querySelector('[data-top-bar]');
+    const strip = top.querySelector('[data-bar-tabs]').getBoundingClientRect(), tab = top.querySelector('[data-bar-tabs] [aria-selected="true"]');
+    const t = tab.getBoundingClientRect(), m = top.querySelector('[data-tynn-sync]').getBoundingClientRect();
+    return { name: tab.innerText.trim(), nameSeen: t.left >= strip.left - 1 && t.right <= strip.right + 1, markSeen: m.left >= 0 && m.right <= innerWidth && m.width > 0, over: strip.right > m.left + 1 && strip.bottom > m.top + 1, height: Math.round(top.getBoundingClientRect().height) };
+});
+const barIsWell = (b) => /atlas/.test(b.name) && b.nameSeen && b.markSeen && !b.over;
+/** What the agent is for stands in its workspace's project.json. */
+const purpose = (said) => { const file = join(workspacePath, 'project.json'), json = JSON.parse(readFileSync(file, 'utf8')); json.agents.atlas = { ...json.agents.atlas, purpose: said }; writeFileSync(file, JSON.stringify(json, null, 2)); };
 const remote = () => tynn.agents[0];
 const made = () => tynn.revisionsOf(remote().id);
 const quiet = async (state) => { const s = await stands(state); return s !== null && s.lines.length === 0 && s.buttons.length === 0; };
@@ -327,8 +337,15 @@ try {
     const clash = await stands('clash');
     check(clash?.lines.length === 1 && /model-of-mine.*model-of-theirs/.test(clash.lines[0]) && same(clash.buttons, ['Use mine', 'Use Tynn’s']), 'C2-both-values-and-a-button-for-each', clash);
     check(remote().config.model === 'model-of-theirs' && record('atlas').model === 'model-of-mine' && remote().config.access_scope === 'all', 'C3-nothing-was-overwritten-and-the-rest-went', { tynn: remote().config, here: record('atlas').model });
+    const wide = await bar();
+    say(`the bar at ${WIDTH}: ${JSON.stringify(wide)}`);
+    check(barIsWell(wide), 'C3b-the-name-and-the-mark-are-in-sight-at-1280', wide);
     await shot('3-differs');
     await size(960);
+    await sleep(700);
+    const narrow = await bar();
+    say(`the bar at 960: ${JSON.stringify(narrow)}`);
+    check(barIsWell(narrow), 'C3c-and-at-960', narrow);
     await shot('4-differs-narrow');
     check((await cutOff()) === 0, 'C4-nothing-is-cut-at-960');
     await size(WIDTH);
@@ -350,6 +367,21 @@ try {
     check(record('atlas').accessScope === 'none' && /in use now/.test(narrower?.lines[0] ?? ''), 'C8-a-narrower-access-is-in-use-at-once', { here: record('atlas').accessScope, narrower });
     await shot('6-narrower-in-use');
     check(await press('sync-mine', 'access_scope') && await quiet('synced') && record('atlas').accessScope === 'self' && remote().config.access_scope === 'self', 'C9-and-the-persons-own-comes-back-with-one-click', { here: record('atlas').accessScope, tynn: remote().config.access_scope });
+
+    // Tynn has none, and an agent here must have one: only its own can be used.
+    purpose('Keeps the maps.');
+    await set('setMode', 'automated');
+    check(await quiet('synced') && remote().purpose?.description === 'Keeps the maps.', 'C10-what-it-is-for-goes-to-tynn', remote().purpose);
+    tynn.state.down = true;
+    purpose('Keeps the sea charts.');
+    await set('setMode', 'manual');
+    await stands('waiting');
+    tynn.elsewhere(remote(), {}, { purpose: null });
+    tynn.state.down = false;
+    const none = await stands('clash');
+    check(none?.lines.length === 1 && /Keeps the sea charts/.test(none.lines[0]) && none.lines[0].includes('It cannot be empty here.') && same(none.buttons, ['Use mine']), 'C11-an-empty-one-is-not-offered', none);
+    await shot('6b-cannot-be-empty');
+    check(await press('sync-mine', 'purpose') && await quiet('synced') && remote().purpose?.description === 'Keeps the sea charts.', 'C12-and-mine-goes', remote().purpose);
 
     // D. MAY NOT CHANGE, ARCHIVED, REFUSED
     tynn.state.maintainer = false;

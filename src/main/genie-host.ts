@@ -1160,6 +1160,7 @@ async function main(): Promise<void> {
         ready: () => tynnOpening.catch(() => null),
         settled: () => stores.registrySettled(),
         onPrepared: () => { tynnRecovery?.kick(); void agentSettings?.look('bound'); },
+        onTakeOverAsked: () => { void agentSettings?.look('bound'); },
         onKeyState: (id) => phoneRegistryNow?.touchAgent(id as AgentId),
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
         isLocalAgent: (id) => hostRegistry.listAgents().some((a) => a.id === id),

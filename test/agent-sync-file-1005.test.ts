@@ -46,6 +46,7 @@ describe('what the host says of an agent', () => {
         const agents: Array<Record<string, unknown>> = [];
         const held = new Map<string, string>();
         const asleep = { on: false };
+        const asked: Array<Promise<unknown>> = [];
         const during: { adopt: null | (() => Promise<void>) } = { adopt: null };
         const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(body)) as unknown });
         const tynn = {
@@ -63,8 +64,9 @@ describe('what the host says of an agent', () => {
             secrets: { probe: async () => ({ ok: true }), get: async (n: string) => (held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }), set: async (n: string, v: string) => { held.set(n, v); return { ok: true }; } } as never,
             tynn: () => tynn as never, workspaces: () => [{ id: 'ws', path: dir, asleep: asleep.on }], isLocalAgent: () => false,
             onAdopted: async () => { await during.adopt?.(); },
+            onTakeOverAsked: () => { asked.push(prep.bindings(agent)); },
         });
-        return { agent, prep, asleep, during };
+        return { agent, prep, asleep, during, asked };
     };
 
     it('its purpose comes from project.json, and its Tynn agent from the vault, for the project the workspace is linked to', async () => {
@@ -85,6 +87,20 @@ describe('what the host says of an agent', () => {
         await prep.prepare(agent, new AbortController().signal);
         expect(heard).toEqual([null]);
         expect(await prep.bindings(agent)).toHaveLength(1);
+    });
+
+    it('mounted by a Take Over: no answer while it mounts, and one look once it has, also when the person no longer waited', async () => {
+        const { agent, prep, during, asked } = await rig();
+        const heard: unknown[] = [];
+        let go = () => {};
+        const held = new Promise<void>((r) => { go = r; });
+        const mounting = new Promise<void>((r) => { during.adopt = async () => { heard.push(await prep.bindings(agent)); r(); await held; }; });
+        await prep.takeOver(agent, 20);
+        await mounting;
+        expect([heard, asked.length], 'the TUI is up, and Tynn’s settings are not here yet').toEqual([[null], 0]);
+        go();
+        await expect.poll(() => asked.length).toBe(1);
+        expect(await asked[0]).toHaveLength(1);
     });
 
     it('a hibernated workspace’s folder is not read', async () => {
