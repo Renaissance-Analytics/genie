@@ -361,18 +361,20 @@ function BillingChip({ account }: { account: AccountView }) {
  */
 function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() => unknown) | undefined }) {
     const reading = account.usage?.state === 'reading', paid = usageReadPaid(account);
+    const ask = paid && account.live?.signedIn === false ? undefined : onCheck;
+    // The button draws the work; the line does only where there is no button.
     // Being read replaces "not read yet"; a read that failed says why, under "Usage unknown" when the account was never read.
     return (
         <>
             {reading
                 // Never read: still "unknown" (#1070), and being read now.
-                ? <div data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})} className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" /><span>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span></div>
+                ? <div data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})} className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]">{ask ? null : <Icon name="loader" size="xs" className="animate-spin" />}<span>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span></div>
                 : account.read === false && !paid ? <UsageUnknown /> : null}
             {!reading && account.usage?.state === 'failed'
                 ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} />
                 : null}
-            {paid ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={reading} onCheck={account.live?.signedIn === false ? undefined : onCheck} />
-                : onCheck ? <HostButton action="accounts.read-usage" of={account.id} underWay={reading} type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" run={onCheck}>Check usage now</HostButton> : null}
+            {paid ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={reading} onCheck={ask} />
+                : ask ? <div data-usage-ask="" className="flex"><HostButton action="accounts.read-usage" of={account.id} underWay={reading} type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" run={ask}>Check usage now</HostButton></div> : null}
         </>
     );
 }
