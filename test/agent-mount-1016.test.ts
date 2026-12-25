@@ -26,7 +26,9 @@ const PROJECT = 'project-42';
 let dir: string;
 let ws: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-mount-1016-')); ws = join(dir, 'ws'); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+/** What an unmount does after its answer (the key out of the keychain, taken back, its record gone) ends before its folder does. */
+const atWork: Array<() => Promise<void>> = [];
+afterEach(async () => { await Promise.all(atWork.splice(0).map((ended) => ended())); await rm(dir, { recursive: true, force: true }); });
 
 interface Token { id: string; public_id: string; active: boolean; by: string }
 interface Remote { id: string; name: string; external_id: string | null; status: string; config: unknown; tokens: Token[] }
@@ -154,6 +156,8 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
             onKeyState: (id: string) => { drawn.set(id, rowSays(id)); },
             onAdopted: async (agent, settings, kept) => { await registry.applyMountedSettings(agent.id, settings, kept); },
         } as Parameters<typeof agentTynnPrep>[0]);
+        const mine = prep as typeof prep & { settleOwed?(): Promise<void> };
+        atWork.push(async () => { await mine.settleOwed?.(); });
     };
     open();
     const late = () => prep as typeof prep & { mount?(agent: AgentRecord): Promise<string | null>; hasKey?(id: string): Promise<boolean>; leave?(ids: readonly string[]): Promise<unknown>; settleOwed?(): Promise<void> };
