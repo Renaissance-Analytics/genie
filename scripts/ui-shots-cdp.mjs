@@ -16,6 +16,7 @@
  *                                                      far at a time, until the expression is true (a FAIL when it never is)
  *                { "eval": "<js>" }                    run in the page (setup only; its value is logged)
  *                { "check": "<name>", "expr": "<js>" } a check: the expression must be truthy; its value is kept
+ *                { "untilFile": "<in out-dir>", "ms": n }   wait until the job puts that file in the output folder
  *                { "wait": ms }
  *                { "size": [width, height] }           the page is made this size (a narrow window)
  *                { "checkFile": "<name>", "file": "<in out-dir>", "contains": [..], "lacks": [..] }   what a stub wrote
@@ -34,7 +35,7 @@ import { appVersion, closeWhatsNew, WHATS_NEW_SEEN } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
@@ -244,6 +245,11 @@ try {
             check(step.checkFile, missing.length === 0 && present.length === 0, { file: step.file, lines: text.split('\n').filter(Boolean).length, missing, present, tail: text.trim().split('\n').slice(-2) });
         }
         else if (step.size) { await cdp.send('Emulation.setDeviceMetricsOverride', { width: step.size[0], height: step.size[1], deviceScaleFactor: 1, mobile: false }); await sleep(700); }
+        else if (step.untilFile) {
+            const end = Date.now() + (step.ms ?? 30_000);
+            while (!existsSync(join(OUT, step.untilFile)) && Date.now() < end) await sleep(100);
+            if (!check(`the job wrote ${step.untilFile}`, existsSync(join(OUT, step.untilFile)))) throw new Error(`never written: ${step.untilFile}`);
+        }
         else if (step.wait) await sleep(step.wait);
         else if (step.shot) await shot(step.shot, step.settle);
     }

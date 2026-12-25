@@ -62,13 +62,13 @@ const electron = createRequire(import.meta.url)('electron');
 
 // THE SEED. Names are fixtures (no person). The expected order on the right, by the rule (core/switch-next.ts):
 //   Soon (82 %, back in 30 min) before Lab (88 %, back in 2 h): a close call, the earliest reset first;
-//   then Spare (30 %); then Old (spent), last.
+//   then Old (spent), last. Spare says no plan, so how it is paid is not known: it is listed apart, under them (Tynn #1205).
 const HOUR = 3_600_000;
 const NOW = Date.now();
 const hex = (c) => `account_${c.repeat(32)}`;
 const ACTIVE = 'account_legacy_claude';
 const LAB = hex('c'), SPARE = hex('b'), OLD = hex('d'), SOON = hex('e');
-const EXPECTED_RIGHT = [SOON, LAB, SPARE, OLD];
+const EXPECTED_RIGHT = [SOON, LAB, OLD, SPARE];
 const created = new Date(NOW - 86_400_000).toISOString();
 const account = (id, label, email, plan, legacy = false, provider = 'claude') => ({
     id, provider, legacy, label, labelEdited: true, home: join(home, legacy ? `.${provider}` : join('.genie', 'accounts', provider, id)),
@@ -259,6 +259,8 @@ try {
             rightTops: right ? [...right.querySelectorAll('[data-account]')].map((s) => s.getBoundingClientRect().top) : [],
             switches: right ? [...right.querySelectorAll('[data-account]')].filter((s) => s.querySelectorAll('[data-action="account-switch"], [data-action="account-sign-in"]').length === 1).length : 0,
             plans: [...pop.querySelectorAll('[data-account-plan]')].map((p) => p.textContent),
+            apart: pop.querySelector('[data-accounts-per-use]')?.textContent ?? null,
+            apartIds: [...pop.querySelectorAll('[data-accounts-per-use] [data-account]')].map((s) => s.getAttribute('data-account')),
             sparePlan: Boolean(pop.querySelector(`[data-account="${SPARE}"] [data-account-plan]`)),
             another: box(another),
             design: Boolean(pop.querySelector('[data-design-auth]')),
@@ -273,8 +275,9 @@ try {
     check(JSON.stringify(seen.leftIds) === JSON.stringify([ACTIVE]), '9. the left pane is the signed-in account only', JSON.stringify(seen.leftIds));
     check(seen.leftText.includes('work@example.invalid') && seen.leftPlan === 'Ultra' && seen.leftSignedIn, '10. with its email, plan and signed-in state', `${seen.leftPlan}, signed in ${seen.leftSignedIn}`);
     check(seen.leftBars === 2, '11. and a bar per window (5h, 7d)', String(seen.leftBars));
-    check(JSON.stringify(seen.rightIds) === JSON.stringify(EXPECTED_RIGHT), '12. the right column is in switch-next order: Soon, Lab, Spare, Old', JSON.stringify(seen.rightIds));
-    check(JSON.stringify(seen.rightRanks) === JSON.stringify(['1', '2', '3', '4']), '13. ranked 1..4', JSON.stringify(seen.rightRanks));
+    check(JSON.stringify(seen.rightIds) === JSON.stringify(EXPECTED_RIGHT), '12. the right column is in switch-next order: Soon, Lab, Old; then Spare, whose payment is not known', JSON.stringify(seen.rightIds));
+    check(JSON.stringify(seen.rightRanks) === JSON.stringify(['1', '2', '3', null]), '13. ranked 1..3, and Spare not at all', JSON.stringify(seen.rightRanks));
+    check(JSON.stringify(seen.apartIds) === JSON.stringify([SPARE]) && /^Payment not known/.test(seen.apart ?? '') && !/Paid per use/.test(seen.apart ?? ''), '13b. Spare is under a heading that says only that, never Paid per use (Tynn #1205)', String(seen.apart));
     check(seen.rightTops.every((t, i) => i === 0 || t > seen.rightTops[i - 1]), '14. stacked in a column, top to bottom', JSON.stringify(seen.rightTops.map(Math.round)));
     check(seen.switches === 4, '15. each other account has its ONE action: Switch, or (not signed in now) Sign in in the browser (Tynn #1011)', String(seen.switches));
     check(!seen.sparePlan && !seen.plans.includes('unknown'), '16. no "unknown" plan chip: an account with no plan has none', JSON.stringify(seen.plans));

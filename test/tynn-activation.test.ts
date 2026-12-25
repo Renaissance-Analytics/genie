@@ -100,21 +100,27 @@ it('config sync removes workspace token provisioning altogether', async () => {
     expect(t.state.requests).toBe(0);
 });
 
-it('config sync removes the legacy shared credential from all three files without requesting any credential', async () => {
+it('config sync takes out Genie’s own marked block, leaves every other tynn entry, and requests no credential (Tynn #1230)', async () => {
     const t = await fixture(); await t.seed(); await t.s.syncConfig(t.workspace);
     expect(t.state.minted, 'config sync must never mint a shared token').toBe(0);
-    for (const file of ['.mcp.json', '.cursor/mcp.json', '.codex/config.toml']) {
-        const text = await readFile(join(t.workspace, file), 'utf8');
-        expect(text.includes(legacy), `${file} must not contain the shared credential`).toBe(false);
-        expect(text.includes('user-server')).toBe(true);
+    const codex = await readFile(join(t.workspace, '.codex/config.toml'), 'utf8');
+    expect(codex.includes(legacy), 'the marked block is Genie’s and goes').toBe(false); expect(codex.includes('user-server')).toBe(true);
+    for (const file of ['.mcp.json', '.cursor/mcp.json']) {
+        const servers = JSON.parse(await readFile(join(t.workspace, file), 'utf8')).mcpServers;
+        expect(JSON.stringify(servers.tynn) === JSON.stringify(entry), `${file} keeps the entry as it was`).toBe(true);
+        expect(servers.keep.command).toBe('user-server');
     }
 });
 
-it('reconciles legacy entries even when each harness sync is disabled', async () => {
+it('takes the marked block out even when each harness sync is disabled, and then changes no JSON file at all', async () => {
     const t = await fixture(); await t.seed();
+    const jsonFiles = ['.mcp.json', '.cursor/mcp.json'];
+    const before = await Promise.all(jsonFiles.map((file) => readFile(join(t.workspace, file), 'utf8')));
     for (const key of ['mcp_sync_claude', 'mcp_sync_cursor', 'mcp_sync_codex']) await t.s.settings.set(key, false);
     await t.s.syncConfig(t.workspace);
-    for (const file of ['.mcp.json', '.cursor/mcp.json', '.codex/config.toml']) expect((await readFile(join(t.workspace, file), 'utf8')).includes(legacy), file).toBe(false);
+    expect((await readFile(join(t.workspace, '.codex/config.toml'), 'utf8')).includes(legacy)).toBe(false);
+    const after = await Promise.all(jsonFiles.map((file) => readFile(join(t.workspace, file), 'utf8')));
+    expect(after.every((text, i) => text === before[i])).toBe(true);
     expect(t.state.minted).toBe(0);
 });
 

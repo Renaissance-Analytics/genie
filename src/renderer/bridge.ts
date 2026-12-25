@@ -155,6 +155,8 @@ export interface AgentDetail {
     providerSignedOut?: boolean | undefined;
     /** What is the matter with its Tynn key on that machine (Tynn #1289). Absent = nothing, or an older host. */
     tynnKey?: import('../core/tynn-key-state.js').TynnKeyState | undefined;
+    /** How its settings stand with Tynn (Tynn #1005); absent = nothing to say, or an older host. */
+    tynnSync?: import('../core/agent-sync-state.js').AgentSyncView | undefined;
     /** The provider's recent stderr, oldest first — the process-ended block's log. Absent from an older host = nothing known. */
     log?: readonly string[] | undefined;
     /**
@@ -378,7 +380,7 @@ export interface GenieBridge {
      * watches. The answer says whether it opened and which terminal, or why not.
      */
     /** From another machine (Tynn #529 part A) the answer also carries the ticket for this machine's Take Over window. */
-    takeOver(agentId: string): Promise<{ ok: true; terminalId: string; ticket?: string; started?: boolean } | { ok: false; reason: string }>;
+    takeOver(agentId: string): Promise<{ ok: true; terminalId: string; ticket?: string; route?: string; started?: boolean } | { ok: false; reason: string }>;
 
     /** The safe-mode banner's crash report (Tynn #386 part 4): never sent until the person presses Send. Absent = remote. */
     crashReport?: {
@@ -558,6 +560,8 @@ export interface GenieBridge {
         setSkill(agentId: string, name: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** A new Tynn key for an agent whose key on the host no longer works (Tynn #1289); `revokeUnused`: the button that says it revokes the unused one first. Optional: an older host has none. */
         renewTynnKey?(agentId: string, revokeUnused: boolean): Promise<import('../core/tynn-key-state.js').RenewTynnKeyAnswer>;
+        /** Whose value of a setting it is, the host's or Tynn's (Tynn #1005); `seen`: Tynn's as the page showed it. Optional: an older host has none. */
+        settleTynnSync?(agentId: string, choice: import('../core/agent-sync-state.js').SyncChoice | 'anew', key: import('../core/agent-sync-state.js').SyncKey | null, seen: string): Promise<import('../core/agent-sync-state.js').SyncAnswer>;
         /** What the agent hears from IssueWatch (Tynn #806). */
         setIssueWatch(agentId: string, setting: IssueWatchSetting): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** What a Claude agent may do: all tools, ask before shell commands, or edits only. Refused for a Codex agent. */

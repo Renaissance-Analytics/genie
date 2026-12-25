@@ -44,14 +44,14 @@ describe('the follow pill sits in a status bar under the stream', () => {
 });
 
 describe('the chips row never pushes the find box out of view', () => {
-    it('the chips scroll in their own lane; the find box sits outside it and never shrinks', () => {
+    it('the chips keep to their own lane, on more lines where one is too short; the find box sits outside it and never shrinks', () => {
         const html = renderToStaticMarkup(<ChipsRow chips={chipRow(rows, null)} selected={null} onChange={() => {}} />);
         expect(html).toMatch(/data-chips=""[^>]*class="[^"]*min-w-0/);
-        expect(html).toMatch(/data-chip-lane=""[^>]*class="[^"]*min-w-0[^"]*flex-1[^"]*overflow-x-auto/);
+        expect(html).toMatch(/data-chip-lane=""[^>]*class="[^"]*min-w-0[^"]*flex-1[^"]*flex-wrap/);
         const laneEnd = html.indexOf('data-find-box');
         expect(laneEnd).toBeGreaterThan(html.indexOf('data-chip-lane'));
         expect(html).toMatch(/data-find-box=""[^>]*class="[^"]*shrink-0/);
-        // Every chip keeps its width inside the lane (it scrolls rather than squashes).
+        // Every chip keeps its width inside the lane (it goes to the next line rather than squashes).
         // The chips: the buttons that carry their on/off state (react-fancy Buttons; class order is the Button's).
         const chips = (html.match(/<button\b[^>]*\sdata-on="[^"]*"[^>]*>/g) ?? []).map((t) => /\sclass="([^"]*)"/.exec(t)?.[1] ?? '');
         expect(chips.length).toBeGreaterThan(0);

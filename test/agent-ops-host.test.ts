@@ -39,7 +39,7 @@ function fakes(over: { record?: AgentRecord; probe?: LiveSession | null; manifes
             setAppWakeCap: async (id, appWakeCap) => { if (!current || current.id !== id) return null; current = { ...current, appWakeCap }; return current; },
             setMcpOff: async (id, mcpOff, mcpOn = []) => { if (!current || current.id !== id) return null; current = { ...current, mcpOff, mcpOn }; return current; },
             setSkillsOff: async (id, skillsOff) => { if (!current || current.id !== id) return null; current = { ...current, skillsOff }; return current; },
-            setIssueWatch: async (id, issueWatch) => { if (!current || current.id !== id) return null; current = { ...current, issueWatch }; return current; },
+            setIssueWatch: async (id, issueWatch) => { if (!current || current.id !== id) return null; const { issueWatch: _previous, ...rest } = current; current = issueWatch === null ? rest : { ...rest, issueWatch }; return current; },
             setPermissions: async (id, permissions) => { if (!current || current.id !== id) return null; current = { ...current, permissions }; return current; },
             setModel: async (id, model) => { if (!current || current.id !== id) return null; const { model: _previous, ...rest } = current; current = model === null ? rest : { ...rest, model }; return current; },
         },

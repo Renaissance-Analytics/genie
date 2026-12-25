@@ -256,7 +256,7 @@ describe('what a window sends by itself', () => {
 /** Handlers of ShellProps that a window that may only look keeps: they read, or change this window alone. */
 const LOCAL = [
     'onChatWindowLines', 'onChatRetryEarlier', 'onBrowserBounds', 'onNavigate', 'onDismissAlert', 'onCloseChat', 'onDiscardDraft', 'onOpenAgent', 'onChatAgent', 'onOpenBrowser',
-    'onOpenSiteInYourBrowser', 'onToggleFilesPin', 'onPopOutFiles', 'onBringBackFiles', 'onDismissDockNotice', 'onFilesDirtyChange', 'onOpenPalette', 'onSelectRow', 'onOpenConnectOther',
+    'onOpenSiteInYourBrowser', 'onToggleFilesPin', 'onPopOutFiles', 'onBringBackFiles', 'onDismissDockNotice', 'onDismissTakeOver', 'onFilesDirtyChange', 'onOpenPalette', 'onSelectRow', 'onOpenConnectOther',
     'onReloadGitRepos', 'onCancelTynnPick', 'onCancelAddGit', 'onCancelAdd',
 ];
 /** Handlers that change something and stay, because what draws them turns its own control off (only-look-ui-1265.test.tsx). */

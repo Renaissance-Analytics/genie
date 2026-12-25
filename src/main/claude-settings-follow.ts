@@ -68,7 +68,7 @@ function readObject(file: string): Json | null {
     try { const v: unknown = JSON.parse(text); return isObject(v) ? v : null; } catch { return null; }
 }
 
-function writeWhole(file: string, text: string | Buffer): void {
+export function writeWhole(file: string, text: string | Buffer): void {
     const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`;
     writeFileSync(tmp, text, { mode: 0o600 });
     renameOverSync(tmp, file);
@@ -272,11 +272,11 @@ export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values'
     return { settings: out, values, lists, removed, both };
 }
 
-const linkOf = (path: string): string | null => {
+export const linkOf = (path: string): string | null => {
     try { return lstatSync(path).isSymbolicLink() ? resolve(dirname(path), readlinkSync(path).replace(/^\\\\\?\\/, '')) : null; } catch { return null; }
 };
-const samePath = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase().replace(/[\\/]+$/, '') === b.toLowerCase().replace(/[\\/]+$/, '') : a.replace(/\/+$/, '') === b.replace(/\/+$/, ''));
-const isFolder = (path: string): boolean => { try { return statSync(path).isDirectory(); } catch { return false; } };
+export const samePath = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase().replace(/[\\/]+$/, '') === b.toLowerCase().replace(/[\\/]+$/, '') : a.replace(/\/+$/, '') === b.replace(/\/+$/, ''));
+export const isFolder = (path: string): boolean => { try { return statSync(path).isDirectory(); } catch { return false; } };
 /** A link removed as a link (a junction with rmdir on Windows): never what it points to. */
 const removeLink = (path: string): void => { try { unlinkSync(path); } catch { rmdirSync(path); } };
 
@@ -294,7 +294,7 @@ function followFolder(from: string, to: string, wanted: boolean): void {
  * One small file Genie writes while it is what Genie wrote; `null` takes it away. The hash to note, or `null`. `line`: what to take out
  * of a file the account has added to since (its CLAUDE.md, with a memory of its own beside Genie's import line).
  */
-function followFile(file: string, text: string | null, noted: string | undefined, line?: string): string | null {
+export function followFile(file: string, text: string | null, noted: string | undefined, line?: string): string | null {
     // As bytes: what the person wrote there goes back as it was, whatever its encoding.
     let current: Buffer | null = null;
     try { current = readFileSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return noted ?? null; }

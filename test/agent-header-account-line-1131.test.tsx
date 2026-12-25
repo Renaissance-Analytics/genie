@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { LiveSession } from '../src/core/roster.js';
+import { AgentTabsProvider } from '../src/renderer/agent-tabs-context.js';
 import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
-import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
 
 /**
  * THE ACCOUNT LINE STAYS ON SCREEN (Tynn #1131; the owner on beta.68, agent "booster"). The header's account line, "Stays on
@@ -21,9 +21,9 @@ const staying = {
     limit: { state: 'paused', resetsAt: 9_000_000, reason: 'limit' },
 } as unknown as LiveSession;
 const html = renderToStaticMarkup(
-    <AgentView agent={agent} session={staying} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={3} cost={null} onNavigate={() => {}} onSelect={() => {}} onStart={() => {}} onStop={() => {}} onTakeOver={() => {}} now={() => 2_000} workspace={{ id: 'ws', name: 'orbit', path: '/w/orbit' }} log={[]} ops={ops}
+    <AgentTabsProvider agents={[{ id: 'a1', name: 'atlas', state: 'idle' }]}><AgentView agent={agent} session={staying} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={3} cost={null} onNavigate={() => {}} onSelect={() => {}} onStart={() => {}} onStop={() => {}} onTakeOver={() => {}} now={() => 2_000} workspace={{ id: 'ws', name: 'orbit', path: '/w/orbit' }} log={[]} ops={ops}
         onMoveNow={() => {}} onResumeLimit={() => {}}
-        bar={(trailing) => <WorkspaceTabs designed={{ tabs: [] }} agents={[{ id: 'a1', name: 'atlas', state: 'idle' }]} current={{ kind: 'agent', id: 'a1' }} canDesign hasSettings onView={() => {}} onAdd={() => {}} onOpenAgent={() => {}} trailing={trailing} path={agent.cwd} />} />,
+        strip={{ designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} }} /></AgentTabsProvider>,
 );
 const plain = html.replace(/&#x27;/g, "'");
 /** The class list of the opening tag that carries `attr`. */

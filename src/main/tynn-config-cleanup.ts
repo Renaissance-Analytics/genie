@@ -1,35 +1,24 @@
 import { join } from 'node:path';
-import { ConfigFileError, innerTable, jsonTable, nodeConfigFs, splitBom, tableOf, tomlTable, type ConfigFileProblem } from './agent-config-files.js';
+import { ConfigFileError, innerTable, nodeConfigFs, splitBom, tomlTable, type ConfigFileProblem } from './agent-config-files.js';
 import type { SyncFs } from './config-sync-targets.js';
 import { TYNN_TOML_BEGIN, TYNN_TOML_END } from './tynn-agent-token.js';
 
 /**
- * THE OLD SHARED TYNN CREDENTIAL, TAKEN OUT OF A WORKSPACE'S MCP FILES. An older Genie wrote one into each; only that exact
- * entry is removed. EACH FILE STANDS ALONE (Tynn #1230): one with a `tynn` of its own, or that cannot be read, is left as it
- * is and told apart, and stops neither the others nor an agent. What a start makes of it is agent-tynn-prep.ts's.
+ * GENIE'S OWN OLD TYNN ENTRY, TAKEN OUT OF CODEX'S FILE. An older Genie wrote a shared Tynn credential into a workspace's three MCP
+ * files. Only what is provably Genie's is removed (Tynn #1230): the block between its marker lines in `.codex/config.toml`. JSON has
+ * no such lines, and what Genie wrote there is the same, field for field, as what a person pastes from the Tynn site, so every `tynn`
+ * entry in `.mcp.json` and `.cursor/mcp.json` stays. Genie's agents do not use one: Claude Code takes Genie's whole entry of the
+ * name, and with no key to hand over the name is denied (session-host.ts mcpPolicyOptions). A file with a `tynn` of its own, or that
+ * cannot be read, is left as it is and stops no agent. Codex, which merges two entries of one name, is given Genie's under another (codex-server-names.ts).
  */
 export const AGENT_MCP_FILES = ['.mcp.json', '.cursor/mcp.json', '.codex/config.toml'] as const;
 export type AgentMcpFile = (typeof AGENT_MCP_FILES)[number];
+export const CODEX_MCP_FILE = '.codex/config.toml' satisfies AgentMcpFile;
 /** `clear`: read, and no `tynn` in it now. */
 export type AgentMcpFileState = 'clear' | ConfigFileProblem;
-export type AgentMcpFileStates = Readonly<Record<AgentMcpFile, AgentMcpFileState>>;
 
 /** What a file becomes without Genie's old entry, and whether another `tynn` is in it. */
 interface Cleaned { readonly after: string; readonly state: 'clear' | 'own-entry' }
-
-function jsonWithoutLegacy(text: string): Cleaned {
-    const { bom, body } = splitBom(text);
-    const data = jsonTable(body);
-    const servers = innerTable(data, 'mcpServers');
-    if (!Object.hasOwn(servers, 'tynn')) return { after: text, state: 'clear' };
-    // JSON has no ownership markers: only the exact shape Genie wrote is Genie's.
-    const entry = tableOf(servers.tynn); const headers = tableOf(entry?.headers);
-    if (!entry || !headers || Object.keys(entry).some((k) => !['type', 'url', 'headers'].includes(k))
-        || (entry.type !== undefined && entry.type !== 'http') || !['https://tynn.ai/mcp', 'https://tynn.ai/mcp/tynn'].includes(String(entry.url))
-        || Object.keys(headers).length !== 1 || typeof headers.Authorization !== 'string' || !/^Bearer\s+\S/.test(headers.Authorization)) return { after: text, state: 'own-entry' };
-    const remaining = { ...servers }; delete remaining.tynn;
-    return { after: `${bom}${JSON.stringify({ ...data, mcpServers: remaining }, null, 2)}\n`, state: 'clear' };
-}
 
 /** Markers inside literal/basic strings are examples or user instructions, never ownership boundaries. */
 function outsideString(text: string, end: number): boolean {
@@ -48,7 +37,7 @@ function outsideString(text: string, end: number): boolean {
 }
 
 /** The text without Genie's marked blocks; `null` when the markers are not a whole pair of lines, so what they hold is not surely Genie's. */
-function withoutBlock(text: string, begin: string, end: string): string | null {
+export function withoutBlock(text: string, begin: string, end: string): string | null {
     while (text.includes(begin) || text.includes(end)) {
         const b = text.indexOf(begin); const e = text.indexOf(end);
         if (b < 0 || e < b || (b > 0 && text[b - 1] !== '\n') || (e > 0 && text[e - 1] !== '\n')) return null;
@@ -72,11 +61,13 @@ function tomlWithoutLegacy(text: string): Cleaned {
     return { after, state: Object.hasOwn(servers, 'tynn') ? 'own-entry' : 'clear' };
 }
 
-async function cleaned(path: string, fs: SyncFs, clean: (text: string) => Cleaned): Promise<AgentMcpFileState> {
+/** Codex's file without Genie's own marked block, and what is in the way of it. Never throws. */
+export async function reconcileLegacyTynnConfig({ workspacePath, fs }: { workspacePath: string; fs: SyncFs }): Promise<AgentMcpFileState> {
+    const path = join(workspacePath, CODEX_MCP_FILE).replace(/\\/g, '/');
     try {
         const before = await fs.read(path);
         if (before === null) return 'clear';
-        const { after, state } = clean(before);
+        const { after, state } = tomlWithoutLegacy(before);
         if (after !== before) {
             // Changed by someone else since: what it holds now is not what was read.
             if (await fs.read(path) !== before) return 'unavailable';
@@ -86,24 +77,4 @@ async function cleaned(path: string, fs: SyncFs, clean: (text: string) => Cleane
     } catch (error) { return error instanceof ConfigFileError ? error.problem : 'unavailable'; }
 }
 
-/** Never throws: what stands in the way of one file is that file's state. */
-export async function reconcileLegacyTynnConfig(input: { workspacePath: string; fs: SyncFs }): Promise<AgentMcpFileStates> {
-    const states: Record<AgentMcpFile, AgentMcpFileState> = { '.mcp.json': 'clear', '.cursor/mcp.json': 'clear', '.codex/config.toml': 'clear' };
-    for (const file of AGENT_MCP_FILES) {
-        const path = join(input.workspacePath, file).replace(/\\/g, '/');
-        states[file] = await cleaned(path, input.fs, file.endsWith('.toml') ? tomlWithoutLegacy : jsonWithoutLegacy);
-    }
-    return states;
-}
-
 export const nodeTynnConfigFs = (workspacePath: string): SyncFs => nodeConfigFs(workspacePath);
-
-const WHY: Record<ConfigFileProblem, string> = {
-    'own-entry': 'has a tynn entry of its own',
-    invalid: 'is not valid TOML',
-    link: 'is a link',
-    unavailable: 'could not be opened',
-};
-/** What a Codex agent's chat says while its own file keeps Tynn's tools from it: one sentence, naming the file. */
-export const tynnHeldByFileNote = (file: AgentMcpFile, problem: ConfigFileProblem): string =>
-    `This agent has no Tynn tools because ${file} ${WHY[problem]}, which Genie left as it is.`;

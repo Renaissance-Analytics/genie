@@ -6,6 +6,7 @@ import type { GenieBridge } from '../bridge.js';
 import type { TerminalPaneProps } from './TerminalPane.js';
 import { DESIGN_LOGIN } from '../../core/design-login.js';
 import { accountSwitchSteps, providerLogin } from '../../core/provider-login.js';
+import { noTynnWords, type NoTynn } from '../../core/take-over-tynn.js';
 import { ProviderLogo } from './ProviderLogo.js';
 
 /**
@@ -34,6 +35,8 @@ export interface TakeOverWindowProps {
     choose?: string | undefined;
     /** The account a Claude Design sign-in opened as (Tynn #1161), named in the notice. */
     account?: string | undefined;
+    /** Why the agent has no Tynn in this TUI (Tynn #1230), said over it. */
+    noTynn?: NoTynn | undefined;
 }
 
 /**
@@ -90,7 +93,7 @@ function LoginNotice({ provider, switching, choose, account }: { provider: strin
     );
 }
 
-export function TakeOverWindow({ terminalId, terminals, login, switching, choose, account }: TakeOverWindowProps) {
+export function TakeOverWindow({ terminalId, terminals, login, switching, choose, account, noTynn }: TakeOverWindowProps) {
     // Batched, kept to the cap, and written as appended (Tynn #544): see terminal-output-view.ts.
     const [stream, setStream] = useState<OutputStream | null>(null);
     const [exited, setExited] = useState<number | null>(null);
@@ -114,6 +117,7 @@ export function TakeOverWindow({ terminalId, terminals, login, switching, choose
         <main data-surface="takeover" data-terminal={terminalId} className="flex h-screen w-screen flex-col bg-[var(--bg-0)]">
             {terminalError ? <p role="alert" className="p-2 text-sm text-[var(--danger)]">{terminalError}</p> : null}
             {login ? <LoginNotice provider={login} switching={switching} choose={choose} account={account} /> : null}
+            {noTynn ? <p data-take-over-no-tynn={noTynn} role="status" className="shrink-0 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-2 text-[12px] text-[var(--fg-2)]">{noTynnWords(noTynn)}</p> : null}
             <div className="relative min-h-0 flex-1">
             {Pane ? (
                 <Pane

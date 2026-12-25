@@ -145,11 +145,13 @@ describe('a start that fails for a reason that can pass', () => {
 
 describe('Take Over', () => {
     const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'fixture' });
+    let ended = 0;
+    beforeEach(() => { ended = 0; });
     const service = (command: string) => {
         const terminals = new TerminalHost(client.ptyPort());
         const host = new TakeOverHost({ terminals, openWindow: () => {} });
         return new TakeOverService({
-            host, find: () => record, workspacePath: () => folder, tuiFor: () => command, untrustedNow: () => false, onChange: () => {},
+            host, find: () => record, workspacePath: () => folder, launchFor: async () => ({ ok: true, command, ended: () => { ended += 1; } }), untrustedNow: () => false, onChange: () => {},
             startRefusal: (id) => terminals.startRefusal(id),
         });
     };
@@ -162,6 +164,14 @@ describe('Take Over', () => {
             expect(answer.ok ? '' : answer.reason, click).toMatch(REASON);
             expect(s.view().live, click).toEqual({});
         }
+        expect(ended, 'what was made for each goes with it').toBe(2);
+    }, 60_000);
+
+    it('refused: two clicks at once are both told so', async () => {
+        const b = batch(), s = service(`"${b.file}" x&y`);
+        const answers = await Promise.all([s.open(record.id), s.open(record.id)]);
+        for (const answer of answers) expect(answer.ok ? '' : answer.reason).toMatch(REASON);
+        expect(ended).toBe(1);
     }, 60_000);
 
     it('CONTROL: one that starts is answered with its terminal', async () => {

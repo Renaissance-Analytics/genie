@@ -59,6 +59,8 @@ export interface StreamProps {
     diffs?: ReadonlyMap<string, { plus: number; minus: number; newFile: boolean }> | undefined;
     /** The agent's name, for its message rows' speaker label. */
     agentName?: string | undefined;
+    /** The workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     /** The agent's account is on a subscription plan (its ledger holds a plan's limit reading): costs read as API prices (Tynn #747). */
     onPlan?: boolean | undefined;
     /** The empty state's actions (the board): `Message <agent> ⌘J` and `Edit <persona>`; absent = no button. */
@@ -101,7 +103,7 @@ export function initialFollowTail(at: string | null): boolean {
     return at === null;
 }
 
-export function Stream({ rows, prepared: given, range = null, lanes, at, selectedId, onSelect, diffs, agentName, onPlan = false, persona = null, onChat, onEditPersona, findQuery = '', live = false, calls, parked = null, cursorId = null, markup, loadToolOutput, silentCall = null }: StreamProps) {
+export function Stream({ rows, prepared: given, range = null, lanes, at, selectedId, onSelect, diffs, agentName, root, onPlan = false, persona = null, onChat, onEditPersona, findQuery = '', live = false, calls, parked = null, cursorId = null, markup, loadToolOutput, silentCall = null }: StreamProps) {
     countRender('Stream');
     const [following, setFollowing] = useState(() => initialFollowTail(at));
     const [unseen, setUnseen] = useState(0);
@@ -156,6 +158,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
                           // edit). Never estimated.
                           diff: diffs?.get(row.id),
                           agentName,
+                          root,
                           open: calls ? openCallState(row, calls, turnAt) : undefined,
                       }
                     : row.event.kind === 'divider'
@@ -166,7 +169,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
             return rowCache.current!.row(row, context);
         });
         return { rows: mapped, behind: start, toolRows: visible };
-    }, [stream, range, findQuery, lanes, diffs, agentName, onPlan, calls, at, following, extra]);
+    }, [stream, range, findQuery, lanes, diffs, agentName, root, onPlan, calls, at, following, extra]);
     const prepared = view.rows;
     // THE SILENT CALL'S OWN ENTRY (Tynn #950): the shown row that is that call (its updates are folded into one row).
     const silentId = silentCall?.call.toolCallId ?? null;

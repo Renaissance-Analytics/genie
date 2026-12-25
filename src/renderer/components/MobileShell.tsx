@@ -39,6 +39,7 @@ import { KeptAway, LookOff, OnlyLookLine } from '../only-look.js';
 import { insteadOnPhone } from '../start-fix.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import { TynnKeyStrip } from './TynnKeyStrip.js';
+import { TynnSyncMark, TynnSyncStrip, type SettleSync } from './TynnSync.js';
 import type { RenewTynnKeyAnswer } from '../../core/tynn-key-state.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
 import { questionRead } from '../../core/question-drafts.js';
@@ -378,6 +379,8 @@ export interface MobileAgentProps {
     onFixStart?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** Its Tynn key on that machine no longer works (Tynn #1289): the one button of its line. */
     onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
+    /** Whose value of a setting is used, the host's or Tynn's (Tynn #1005). */
+    onSettleSync?: SettleSync | undefined;
     /** The machine Genie runs on, by name: where a signed-out Claude Code is signed in again (Tynn #1220). */
     hostName?: string | undefined;
     /** Whether it has full control of that machine (core/full-control.ts): a one-workspace guest's may not change it (Tynn #1226). Absent = it has. */
@@ -474,7 +477,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, onSettleSync, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -588,6 +591,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                 <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} pr-2 text-sm text-[var(--fg-3)]`}>← back</Button>
                 <span className="truncate text-sm font-semibold">{detail.agent.name}</span>
                 <ProviderLogo provider={detail.agent.provider} />
+                <TynnSyncMark sync={detail.tynnSync} />
                 <span data-running={running && !broken ? 'true' : 'false'} className={`ml-auto font-mono text-[11px] ${coming ? (coming.tone === 'bad' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]') : broken ? 'text-[var(--danger)]' : running ? 'text-[var(--success)]' : 'text-[var(--fg-4)]'}`}>{coming ? coming.word : broken ? 'broken' : running ? 'running' : 'not running'}</span>
             </header>
             {/* THE PANELS' TABS — react-fancy Tabs (a menu, not buttons: the owner, 2026-11-01), thumb-sized. */}
@@ -606,6 +610,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             </nav>
             {reconnecting ? <Reconnecting /> : null}
             <TynnKeyStrip key={detail.agent.id} state={detail.tynnKey} onRenew={readOnly ? undefined : onRenewTynnKey} className="px-4 py-2" touch={TOUCH} />
+            <TynnSyncStrip key={`${detail.agent.id} sync`} agentId={detail.agent.id} sync={detail.tynnSync} onSettle={readOnly ? undefined : onSettleSync} className="px-4 py-2" touch={TOUCH} />
             {heldWords ? <StartHeld words={heldWords} className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />
                 : detail.refusal ? <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{detail.refusal}</p> : null}
             {held ? (

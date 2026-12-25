@@ -482,3 +482,24 @@ describe('the agent’s page is told', () => {
         expect(src('src/renderer/App.tsx').match(/onRenewTynnKey/g)).toHaveLength(2);
     });
 });
+
+describe('a Take Over meets the key (Tynn #1230): its line sends the person to the agent’s page', () => {
+    it('its page then says what is the matter, though no session ran into it', async () => {
+        await revoked();
+        const told: string[] = [], keys = host(told);
+        expect(keys.keyState(atlas.id)).toBeNull();
+        expect(await keys.takeOver(atlas)).toEqual({ server: null, why: 'inactive' });
+        expect(keys.keyState(atlas.id)).toBe('revoked');
+        expect(told).toEqual([atlas.id]);
+    });
+
+    it('one that gets a key takes nothing back from the page: the session still runs without its tools', async () => {
+        const keys = await revoked();
+        expect((await start(keys)).key).toBeNull();
+        t.agents[0]!.tokens[0]!.active = true;
+        expect((await keys.takeOver(atlas)).server).not.toBeNull();
+        expect(keys.keyState(atlas.id)).toBe('revoked');
+        expect((await start(keys)).key).toBe(lastKey());
+        expect(keys.keyState(atlas.id)).toBeNull();
+    });
+});

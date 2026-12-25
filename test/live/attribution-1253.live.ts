@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { ClaudeDriver } from '@particle-academy/prism-acp';
 import { sharedProtocol } from '../../src/core/genie-protocol.js';
 import { agentRecord, mintAgentId } from '../../src/core/identity.js';
-import { CLAUDE_LAUNCH_SETTINGS, claudeLaunchSettingsFile, withClaudeLaunchSettings } from '../../src/main/claude-launch-settings.js';
+import { CLAUDE_LAUNCH_SETTINGS } from '../../src/main/claude-launch-settings.js';
 import { claudeOptionsFor } from '../../src/main/session-host.js';
 
 const [pkgDir, outGiven] = process.argv.slice(2) as [string, string];
@@ -71,8 +71,7 @@ function made(files: Record<string, string> = {}) {
     execFileSync('git', ['init', '-q'], { cwd: ws, stdio: 'ignore' });
     return { ws, home, env: { ...process.env, ANTHROPIC_BASE_URL: base, ANTHROPIC_API_KEY: KEY, CLAUDE_CONFIG_DIR: home, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' } };
 }
-const settings = claudeLaunchSettingsFile(join(root, 'a folder of genie', 'claude-launch'), say);
-if (settings === null) throw new Error('the settings file was not written');
+const settings = put(join(root, 'a folder of genie', 'settings.json'), JSON.stringify(CLAUDE_LAUNCH_SETTINGS));
 
 const wrong: string[] = [];
 let measured = 0;
@@ -106,7 +105,7 @@ const plain = (args: string[], more: Record<string, string> = {}) => async () =>
 /** A terminal, as Take Over gives it: the very command line, in a pty (Linux's `script`). */
 const terminal = (file: string | null) => async () => {
     const m = made();
-    const command = withClaudeLaunchSettings([...cli.map((word) => `"${word}"`), '"Say done."'].join(' '), file);
+    const command = [...cli.map((word) => `"${word}"`), '"Say done."', ...(file === null ? [] : [`--settings "${file}"`])].join(' ');
     const child = spawn('script', ['-qfec', command, '/dev/null'], { cwd: m.ws, env: { ...m.env, TERM: 'xterm-256color' }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     let out = '';
     for (const s of [child.stdout, child.stderr]) s.on('data', (c) => { out += String(c); });

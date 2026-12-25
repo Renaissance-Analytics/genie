@@ -38,6 +38,8 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
     g.IS_REACT_ACT_ENVIRONMENT = true;
+    // The whole sidebar: under 1068 px it is its icons (Tynn #1306), and those have no terminal button.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);

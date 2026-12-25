@@ -78,6 +78,7 @@ function fakes() {
             setAccessAgents: async (id, ids) => { calls.push(`agent-chosen:${id}:${ids === null ? 'off' : ids.join(',')}`); return { ok: true }; },
             models: async (id, refresh) => { calls.push(`agent-models:${id}:${refresh}`); return { ok: true }; },
             renewTynnKey: async (id, revokeUnused) => { calls.push(`agent-renew-tynn-key:${id}:${String(revokeUnused)}`); return { ok: true, made: true }; },
+            settleTynnSync: async (...asked) => { calls.push(`agent-sync:${JSON.stringify(asked)}`); return { ok: true }; },
             setAutoApprove: async (id, on) => { calls.push(`agent-auto:${id}:${on}`); return { ok: true }; },
             setManageTabs: async (id, on) => { calls.push(`agent-tabs:${id}:${on}`); return { ok: true }; },
             setDrivePages: async (id, on) => { calls.push(`agent-pages:${id}:${on}`); return { ok: true }; },
@@ -180,6 +181,18 @@ describe('invoke', () => {
         expect(await api.invoke('agents.setBudget', ['agent_a', null])).toMatchObject({ ok: true });
         expect(await api.invoke('agents.diagnose', ['agent_a'])).toMatchObject({ ok: true, diagnosis: { state: 'healthy' } });
         expect(f.calls).toEqual(['agent-restart:agent_a:fresh', 'agent-delete:agent_a:delete', 'agent-switch:agent_a:codex', 'agent-budget:agent_a:null']);
+    });
+
+    it('agents.settleTynnSync takes a known setting, whose value, and what was shown, and nothing else (Tynn #1005)', async () => {
+        const f = fakes();
+        const api = buildHostApi(f.deps);
+        for (const bad of [[], ['mine'], ['mine', 'model'], ['theirs', 'model', 'opus'], ['mine', 'threadId', 'opus'], ['tynn', 'model', 7], ['tynn', ['model'], 'opus']]) {
+            expect(await api.invoke('agents.settleTynnSync', ['agent_a', ...bad])).toMatchObject({ ok: false });
+        }
+        expect(f.calls).toEqual([]);
+        await api.invoke('agents.settleTynnSync', ['agent_a', 'tynn', 'model', 'opus']);
+        await api.invoke('agents.settleTynnSync', ['agent_a', 'anew']);
+        expect(f.calls).toEqual(['agent-sync:["agent_a","tynn","model","opus"]', 'agent-sync:["agent_a","anew",null,""]']);
     });
 
     it('agents.renewTynnKey revokes an unused key only for an explicit true (Tynn #1289)', async () => {

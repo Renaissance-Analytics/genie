@@ -27,7 +27,7 @@ import type { ClientTransport } from '../src/core/remote-protocol.js';
 
 interface TakeOverView { live: Record<string, TakeOverProbe>; callers: Record<string, { agentId: string; agentName: string; workspaceId: string; workspacePath: string }> }
 interface Service {
-    start(agentId: unknown): { ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string };
+    start(agentId: unknown): Promise<{ ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string }>;
     ended(terminalId: string): void;
     view(): TakeOverView;
     call(method: string, args: unknown[]): unknown;
@@ -90,7 +90,7 @@ async function rig(over: Record<string, unknown> = {}) {
         host,
         find: (id: string) => (id === atlas.id ? atlas : null),
         workspacePath: () => '/w/tynn',
-        tuiFor: () => 'claude',
+        launchFor: async () => ({ ok: true, command: 'claude', ended: () => {} }),
         untrustedNow: () => false,
         onChange: (view: TakeOverView) => pushed.push(view),
         schedule: clock.schedule,
@@ -103,14 +103,14 @@ async function rig(over: Record<string, unknown> = {}) {
 describe('genie-host starts the TUI', () => {
     it('with no window: the provider\'s TUI, in the agent\'s workspace, and nothing opens on this screen', async () => {
         const r = await rig();
-        expect(r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: true });
+        expect(await r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: true });
         expect(r.t.opened[0]).toMatchObject({ command: 'claude', cwd: '/w/tynn', workspaceId: 'tynn' });
         expect(r.windows).toEqual([]);
     });
 
     it('its TUI is given Genie\'s tools, and calls them as that agent', async () => {
         const r = await rig();
-        r.service.start(atlas.id);
+        await r.service.start(atlas.id);
         const callerId = r.t.opened[0]!.env!['GENIE_TERMINAL_ID']!;
         expect(r.t.opened[0]!.env).toMatchObject({ GENIE_MCP_URL: 'http://127.0.0.1:9/mcp', GENIE_MCP_TOKEN: 'tok' });
         expect(r.service.view().callers[callerId]).toMatchObject({ agentId: atlas.id, workspacePath: '/w/tynn' });
@@ -118,24 +118,24 @@ describe('genie-host starts the TUI', () => {
 
     it('one TUI per agent: a second click finds the first, and says it did not start it', async () => {
         const r = await rig();
-        r.service.start(atlas.id);
-        expect(r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: false });
+        await r.service.start(atlas.id);
+        expect(await r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: false });
         expect(r.t.opened).toHaveLength(1);
     });
 
     it('an agent this host does not know, or whose workspace is gone, is refused and nothing starts (CONTROL)', async () => {
         const r = await rig();
-        expect(r.service.start('agent_nobody')).toEqual({ ok: false, reason: 'No agent is registered as agent_nobody.' });
-        expect(r.service.start(7)).toEqual({ ok: false, reason: 'No agent named.' });
+        expect(await r.service.start('agent_nobody')).toEqual({ ok: false, reason: 'No agent is registered as agent_nobody.' });
+        expect(await r.service.start(7)).toEqual({ ok: false, reason: 'No agent named.' });
         const gone = await rig({ workspacePath: () => null });
-        expect(gone.service.start(atlas.id)).toEqual({ ok: false, reason: 'atlas\'s workspace is not registered.' });
+        expect(await gone.service.start(atlas.id)).toEqual({ ok: false, reason: 'atlas\'s workspace is not registered.' });
         expect(r.t.opened).toEqual([]);
         expect(gone.t.opened).toEqual([]);
     });
 
     it('when the Take Over window goes, the terminal goes with it', async () => {
         const r = await rig();
-        r.service.start(atlas.id);
+        await r.service.start(atlas.id);
         r.service.ended('term_1');
         expect(r.t.closed).toEqual(['term_1']);
         expect(r.service.view().live).toEqual({});
@@ -143,7 +143,7 @@ describe('genie-host starts the TUI', () => {
 
     it('what a window reads: pushed at once when the TUI starts, then at most once a second however fast it prints', async () => {
         const r = await rig();
-        r.service.start(atlas.id);
+        await r.service.start(atlas.id);
         expect(r.pushed).toHaveLength(1);
         expect(Object.keys(r.pushed[0]!.live)).toEqual([atlas.id]);
         for (let i = 0; i < 50; i++) r.t.data('term_1', 'x');
@@ -155,7 +155,7 @@ describe('genie-host starts the TUI', () => {
 
     it('the TUI exiting by itself is told too', async () => {
         const r = await rig();
-        r.service.start(atlas.id);
+        await r.service.start(atlas.id);
         r.t.exit('term_1');
         r.clock.advance(1_000);
         expect(r.pushed.at(-1)!.live).toEqual({});

@@ -137,6 +137,7 @@ const CALLS: Record<string, (id: string) => unknown[]> = {
     'agents.setModel': (id) => [id, 'opus'],
     'agents.models': (id) => [id, false],
     'agents.renewTynnKey': (id) => [id, false],
+    'agents.settleTynnSync': (id) => [id, 'mine', 'model', 'opus'],
     'agents.diagnose': (id) => [id],
     'agents.toolOutput': (id) => [id, 'call_1'],
     'agents.attachment': (id) => [id, 'att_1'],

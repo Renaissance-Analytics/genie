@@ -200,6 +200,8 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     'agents.setAppWakeCap',
     // A new Tynn key for an agent (Tynn #1289), made with this host's own pairing: the asker hears only that it was made.
     'agents.renewTynnKey',
+    // Whose value of a shared agent's setting it is (Tynn #1005): it may widen what an agent does here, and speaks to Tynn as this host's person.
+    'agents.settleTynnSync',
     // Claude Code's own settings file on this machine (Tynn #1226): every Claude Code on that account reads it.
     'agents.repairClaudeConfig'];
 /** One of the sign-ins (Tynn #896), checked in one place: #signInRefusal. */

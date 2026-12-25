@@ -80,6 +80,12 @@ describe('the agent keeps it', () => {
         const again = new Registry(new Store(dir));
         await again.load({ name: 'host', healthy: true });
         expect(again.find(a.id)?.issueWatch).toEqual({ delivery: 'next-turn', kinds: ['security.new'] });
+        // Cleared (Tynn #1005): it has no choice of its own again, also after a restart.
+        await again.setIssueWatch(a.id, null);
+        expect(again.find(a.id)).not.toHaveProperty('issueWatch');
+        const later = new Registry(new Store(dir));
+        await later.load({ name: 'host', healthy: true });
+        expect(later.find(a.id)).not.toHaveProperty('issueWatch');
     });
 
     it('a remote client may set it: a write, scoped to the agent', () => {

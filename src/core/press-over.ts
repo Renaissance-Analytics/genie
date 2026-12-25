@@ -1,3 +1,4 @@
+import { askedOf } from './account-settings.js';
 import { turnStopOffered } from './agent-view.js';
 import type { HostActionName } from './host-actions.js';
 import type { LiveSession } from './roster.js';
@@ -12,6 +13,8 @@ export interface HostSays {
     readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
     /** The switch offers standing. `null` = not known. */
     readonly offers?: readonly { readonly id: string }[] | null | undefined;
+    /** The accounts known. A press on one being added is named by `askedOf` (account-settings.ts): it has no id yet. */
+    readonly accounts?: readonly { readonly id: string; readonly label: string; readonly active: boolean; readonly usage?: { readonly state: string } | undefined }[] | undefined;
     /** Why Genie's own tools do not serve. `null` = they do; absent = not known. */
     readonly mcp?: { readonly trying: boolean } | null | undefined;
     readonly update?: { readonly phase: string; readonly installing?: { readonly step: string } | undefined } | null | undefined;
@@ -27,6 +30,8 @@ function outcome(action: HostActionName, of: string, now: HostSays): boolean | n
         case 'agent.resume-limit': return row !== undefined && (row.limit == null || row.limit.state === 'open');
         case 'agent.account-retry': return row !== undefined && row.accountPaused == null;
         case 'accounts.dismiss-offer': return now.offers != null && !now.offers.some((o) => o.id === of);
+        case 'accounts.switch': return now.accounts !== undefined && now.accounts.some((a) => (a.id === of ? a.active : askedOf({ kind: 'use-another', method: 'console', label: a.label }) === of));
+        case 'accounts.read-usage': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.usage?.state === 'reading');
         case 'mcp.retry': return now.mcp === null;
         case 'update.download': return update != null && update.phase !== 'available';
         case 'update.install': return update != null && update.phase === 'installing';

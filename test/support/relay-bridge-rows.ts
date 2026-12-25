@@ -48,6 +48,8 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('agents.setAppWakeCap', 'refuse', [A, 12]),
         // A new Tynn key (Tynn #1289) is made with the host's own pairing: full control of the workstation, not one workspace's link.
         row('agents.renewTynnKey', 'refuse', [A]),
+        // So is a choice about a shared agent's setting (Tynn #1005): it can widen what the agent does on this machine.
+        row('agents.settleTynnSync', 'refuse', [A, 'tynn', 'access_scope', 'every workspace']),
         // Claude Code's own settings file is of the whole machine (Tynn #1226).
         row('agents.repairClaudeConfig', 'refuse', [A, null]),
         row('agents.setMcpServer', 'allow', [A, 'genie', false], [[B, 'genie', false]]),

@@ -58,7 +58,7 @@ function world(over: Partial<ClaudeSignInPorts> = {}) {
         login: (configDir, options) => new Promise((resolve, reject) => { logins.push({ configDir, options, resolve, reject }); }),
         logout: async (configDir) => { calls.push(`logout ${configDir}`); },
         describe: async () => ({ signedIn: false }),
-        inUse: () => 0,
+        inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0,
         signedInNow: async () => false,
         prepare: (configDir) => { calls.push(`prepare ${configDir}`); },
         // What the launcher would see at that moment: a start the block refused is retried from here.
@@ -174,7 +174,7 @@ describe('Use another account, and a default-home account: a folder of their own
 
     it('a sign-in that ends signed out (the person gave up) takes the account it added away again, folder and all; nothing active changes', async () => {
         const w = world();
-        await w.s.useAnother('console', ctx);
+        await w.s.useAnother('console', ctx, { activate: false });
         expect(w.book.has(ADDED.id)).toBe(true);
         w.current().resolve({ signedIn: false });
         await vi.waitFor(() => expect(w.s.view()).toEqual([]));
@@ -286,7 +286,7 @@ describe('Sign out and remove never pulls a folder from under a running agent (r
     });
 
     it('a Take Over window open on it keeps it too, in its own words (Tynn #1183)', async () => {
-        const w = world({ inUse: () => 0, takeOversIn: (dir) => (dir === OWN.configDir ? 1 : 0) });
+        const w = world({ inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, takeOversIn: (dir) => (dir === OWN.configDir ? 1 : 0) });
         expect(await w.s.signOut(OWN.id)).toEqual({ ok: false, reason: 'A Take Over window is open on this account. Close it first.' });
         expect(w.calls).toEqual([]);
         expect(w.book.has(OWN.id)).toBe(true);

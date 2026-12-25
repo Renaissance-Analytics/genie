@@ -159,6 +159,6 @@ describe('where it is', () => {
         expect(app).toMatch(/const shares = shareDoor\(/);
         // Tynn #690: and never in a workspace-share window, whatever door it was handed.
         expect(read('Shell.tsx')).toMatch(/share=\{onShareWorkstation && !scoped \? \{ onShare: onShareWorkstation \} : undefined\}/);
-        expect(read('Shell.tsx')).toMatch(/onShare=\{scoped \|\| readOnly \? undefined : workspaceOps\?\.onShare\}/);
+        expect(read('Shell.tsx')).toMatch(/onShare: scoped \|\| readOnly \? undefined : workspaceOps\?\.onShare,/);
     });
 });

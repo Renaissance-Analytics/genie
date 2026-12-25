@@ -14,7 +14,7 @@ controls = [
      'test/host-prepares-agents.test.ts', 'minted by the host, held in the keychain', 'AssertionError'),
     ('legacy cleanup', 'src/main/workspace-config-sync.ts',
      'await reconcileLegacyTynnConfig({ workspacePath, fs: own });', 'void workspacePath;',
-     'test/tynn-activation.test.ts', 'config sync removes the legacy shared credential', '.mcp.json must not contain'),
+     'test/tynn-activation.test.ts', 'config sync takes out Genie', 'the marked block is Genie'),
     ('agent identity isolation', 'src/main/agent-tynn-prep.ts',
      'workspacePath: here.path, agent, signal, tynn,', "workspacePath: here.path, agent: { ...agent, id: 'agent_shared' }, signal, tynn,",
      'test/tynn-activation.test.ts', 'uses distinct keys', 'expected true to be false'),

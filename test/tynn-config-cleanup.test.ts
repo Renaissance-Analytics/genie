@@ -16,30 +16,28 @@ function fixture(seed: Record<string, string>) {
     return { files, writes, fs, run };
 }
 
-it('removes the JSON entries and both generations of marked Codex block while preserving unrelated data', async () => {
+it('removes both generations of marked Codex block, preserving unrelated data, and touches no JSON file (Tynn #1230)', async () => {
     const t = fixture({ '/workspace/.mcp.json': json(managed), '/workspace/.cursor/mcp.json': json(managed),
         '/workspace/.codex/config.toml': `model = "keep-model"\r\n${TYNN_TOML_BEGIN}\r\n[mcp_servers.tynn]\r\nurl = "https://tynn.ai/mcp/tynn"\r\n${TYNN_TOML_END}\r\n# BEGIN GENIE MCP: tynn\r\n[mcp_servers.tynn]\r\nbearer_token_env_var = "TYNN_AGENT_TOKEN"\r\n# END GENIE MCP: tynn\r\n[mcp_servers.other]\r\ncommand = "keep-server"\r\n` });
     await t.run();
-    for (const file of ['/workspace/.mcp.json', '/workspace/.cursor/mcp.json']) {
-        const parsed = JSON.parse(t.files.get(file)!);
-        expect(parsed.mcpServers.tynn).toBeUndefined(); expect(parsed.mcpServers.other.command).toBe('keep-server'); expect(parsed.keep).toBe(42);
-    }
+    // JSON has no marker lines: nothing in it is provably Genie's, the entry an old Genie wrote included.
+    for (const file of ['/workspace/.mcp.json', '/workspace/.cursor/mcp.json']) expect(t.files.get(file) === json(managed), file).toBe(true);
     const toml = t.files.get('/workspace/.codex/config.toml')!;
     expect(toml.includes('tynn')).toBe(false); expect(toml.includes('keep-model')).toBe(true); expect(toml.includes('keep-server')).toBe(true);
     const count = t.writes.length; await t.run(); expect(t.writes).toHaveLength(count);
 });
 
 it.each([
-    ['{invalid-json', 'invalid'],
-    [JSON.stringify({ mcpServers: [] }), 'invalid'],
-    [json({ command: 'custom-tynn' }), 'own-entry'],
-    [json({ ...managed, url: 'https://custom.example/mcp' }), 'own-entry'],
-    [json({ ...managed, headers: { Authorization: 'Bearer synthetic', 'X-Custom': 'keep' } }), 'own-entry'],
-])('leaves ambiguous JSON as it is, says which file, and still cleans the others (Tynn #1230)', async (text, state) => {
-    const t = fixture({ '/workspace/.mcp.json': json(managed), '/workspace/.cursor/mcp.json': text });
-    expect(await t.run()).toEqual({ '.mcp.json': 'clear', '.cursor/mcp.json': state, '.codex/config.toml': 'clear' });
-    expect(t.files.get('/workspace/.cursor/mcp.json') === text).toBe(true);
-    expect(t.writes).toHaveLength(1); expect(t.files.get('/workspace/.mcp.json')!.includes(token)).toBe(false);
+    ['invalid JSON', '{invalid-json'],
+    ['a list for the servers', JSON.stringify({ mcpServers: [] })],
+    ['a stdio entry', json({ command: 'custom-tynn' })],
+    ['the entry the Tynn site shows', json({ url: managed.url, headers: managed.headers })],
+    ['the entry Genie 1 wrote', json(managed)],
+])('no JSON file is read or written for it: %s (Tynn #1230)', async (_kind, text) => {
+    const t = fixture({ '/workspace/.mcp.json': text, '/workspace/.cursor/mcp.json': text });
+    const reads: string[] = []; const read = t.fs.read; t.fs.read = async (path) => { reads.push(path); return read(path); };
+    expect(await t.run()).toBe('clear');
+    expect(t.writes).toEqual([]); expect(reads.map((path) => path.replace(/\\/g, '/'))).toEqual(['/workspace/.codex/config.toml']);
 });
 
 it.each([
@@ -51,21 +49,21 @@ it.each([
     ['[mcp_servers."tynn"]\ncommand = "custom-server"\n', 'own-entry'],
 ])('leaves ambiguous Codex ownership as it is, without discarding a custom table (Tynn #1230)', async (text, state) => {
     const t = fixture({ '/workspace/.codex/config.toml': text });
-    expect(await t.run()).toEqual({ '.mcp.json': 'clear', '.cursor/mcp.json': 'clear', '.codex/config.toml': state }); expect(t.writes).toEqual([]);
+    expect(await t.run()).toBe(state); expect(t.writes).toEqual([]);
 });
 
 it('a read or write error stops nothing and is told apart, without any upstream error text (Tynn #1230)', async () => {
-    const t = fixture({ '/workspace/.mcp.json': json(managed) });
+    const t = fixture({ '/workspace/.codex/config.toml': `${TYNN_TOML_BEGIN}\n[mcp_servers.tynn]\nurl = "${managed.url}"\n${TYNN_TOML_END}\n` });
     const error = () => { throw new Error(`untrusted error ${token}`); };
     t.fs.read = error;
-    expect(await t.run()).toEqual({ '.mcp.json': 'unavailable', '.cursor/mcp.json': 'unavailable', '.codex/config.toml': 'unavailable' });
+    expect(await t.run()).toBe('unavailable');
     t.fs.read = async (p) => t.files.get(p.replace(/\\/g, '/')) ?? null; t.fs.write = error;
-    expect(await t.run()).toEqual({ '.mcp.json': 'unavailable', '.cursor/mcp.json': 'clear', '.codex/config.toml': 'clear' });
+    expect(await t.run()).toBe('unavailable');
 });
 
 it('preserves marker-like text inside a TOML string instead of deleting user instructions', async () => {
     const text = `developer_instructions = """\n${TYNN_TOML_BEGIN}\nexample text for a user\n${TYNN_TOML_END}\n"""\n`;
     const t = fixture({ '/workspace/.codex/config.toml': text });
-    expect(await t.run()).toMatchObject({ '.codex/config.toml': 'clear' });
+    expect(await t.run()).toBe('clear');
     expect(t.files.get('/workspace/.codex/config.toml') === text).toBe(true); expect(t.writes).toEqual([]);
 });

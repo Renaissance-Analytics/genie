@@ -73,9 +73,18 @@ export const BUILT_IN_TAB: Readonly<Record<'home' | 'files' | 'artboard' | 'tynn
 /**
  * THE SELECTED TAB STAYS IN VIEW (scripts/one-bar-proof.mjs, 1600px with the chat pinned: the agent's own tab was scrolled
  * out of the strip). A marker inside the selected tab; React calls this when the marker is attached, i.e. when the
- * selection moves, never on a re-render, so it never fights a person scrolling the strip themselves.
+ * selection moves, never on a re-render, so it never fights a person scrolling the strip themselves; and when the strip's
+ * own width changes (Tynn #1297): drawn before the bar's right end took its room, the name was scrolled out again.
  */
-const SHOW_SELECTED = (el: HTMLSpanElement | null): void => { el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); };
+const SHOW_SELECTED = (el: HTMLSpanElement | null): (() => void) | undefined => {
+    const show = () => el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    show();
+    const strip = el?.closest('[data-bar-tabs]');
+    if (!strip || typeof ResizeObserver === 'undefined') return undefined;
+    const sized = new ResizeObserver(show);
+    sized.observe(strip);
+    return () => sized.disconnect();
+};
 
 const STATE_DOT: Record<string, string> = {
     working: 'bg-[var(--accent)]',
@@ -126,7 +135,7 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
                     return (
                         <Tabs.Tab key={`agent:${t.id}`} value={`agent:${t.id}`} data-workspace-tab={`agent:${t.id}`} title={on ? `${t.name} · ${state}${path ? ` · ${path}` : ''}` : `${t.name} · ${state}`} className={`flex shrink-0 items-center gap-1.5 ${tab(on)}`}>
                             <span data-agent-state={state} className={`size-1.5 rounded-full ${STATE_DOT[state] ?? 'bg-[var(--fg-4)]'}`} />
-                            {t.name}
+                            <span data-tab-name="" className="@max-[640px]:max-w-40 @max-[640px]:truncate">{t.name}</span>
                             {on ? <span ref={SHOW_SELECTED} aria-hidden="true" /> : null}
                         </Tabs.Tab>
                     );

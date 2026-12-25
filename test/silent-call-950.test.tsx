@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { SILENT_CALL_MS, silentCall, silentCallWords, type RunningCall } from '../src/core/hung-call.js';
@@ -132,15 +131,13 @@ const working = (lastEventAt: number | null): LiveSession => ({
     lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null, call, lastEventAt,
 }) as LiveSession;
 
-/** The agent view, and its bar's own markup (what the `bar` slot is handed) rendered on its own. */
+/** The agent view, and its bar's own markup, cut from it. */
 function view(session: LiveSession, now: number, withRows: readonly TimedEvent[]): { page: string; bar: string } {
-    let trailing: ReactNode = null;
     const page = renderToStaticMarkup(
         <AgentView agent={agent} session={session} rows={withRows} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null}
-            onNavigate={() => {}} onSelect={() => {}} now={() => now} onStopToolCall={() => {}} workspace={{ id: 'ws', name: 'ws', path: '/w/ws' }}
-            bar={(t) => { trailing = t; return <div data-probe-bar="" />; }} />,
+            onNavigate={() => {}} onSelect={() => {}} now={() => now} onStopToolCall={() => {}} workspace={{ id: 'ws', name: 'ws', path: '/w/ws' }} />,
     );
-    return { page, bar: renderToStaticMarkup(<>{trailing}</>) };
+    return { page, bar: page.slice(page.indexOf('data-top-bar'), page.indexOf('data-view-body')) };
 }
 
 describe('the agent view (Tynn #950)', () => {

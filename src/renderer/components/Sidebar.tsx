@@ -62,6 +62,13 @@ export interface SidebarProps {
      */
     available: readonly RailSurface[];
     onNavigate: (route: string) => void;
+    /**
+     * A NARROW WINDOW (Tynn #1306): the sidebar is its icons whatever was saved, and `over` stands the whole of it over the page.
+     * `onOver` is its two buttons there: nothing is saved. Absent = the window has room, and the person's own choice stands.
+     */
+    narrow?: { readonly over: boolean; readonly onOver: (open: boolean) => void } | undefined;
+    /** The person collapsed or expanded it. */
+    onCollapse?: ((collapsed: boolean) => void) | undefined;
     /** A ghost row requests redocking; it never navigates into hibernated data. */
     onWakeWorkspace?: ((workspaceId: string) => void) | undefined;
     /** Add a workspace (Tynn #283): the `+` in the rail's tools, any time. Absent = no `+` (a control that does nothing is not offered). */
@@ -246,6 +253,11 @@ const ICON_BUTTON = 'flex size-8 shrink-0 items-center justify-center rounded-md
 /** Where the rail remembers whether it is collapsed — this device's preference (Tynn #799). */
 const COLLAPSED_KEY = 'genie.rail.collapsed';
 
+/** Whether the person collapsed the sidebar on this device. */
+export function readRailCollapsed(storage: Pick<Storage, 'getItem'> | null): boolean {
+    try { return storage?.getItem(COLLAPSED_KEY) === '1'; } catch { return false; }
+}
+
 function browserStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
     try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
 }
@@ -374,7 +386,7 @@ function readShowAsleep(): boolean {
     try { return typeof window !== 'undefined' && window.localStorage.getItem(SHOW_ASLEEP_KEY) === '1'; } catch { return false; }
 }
 
-export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, available, onNavigate, onWakeWorkspace, onAddWorkspace, railStorage, currentWorkspaceId = null, onOpenProcesses, onOpenSites, onOpenBrowser, pulsing, rateLimitAlert = null, settingsAlert = null, agents, onChatAgent, onOpenWorkspaceTerminal, onOpenWorkspaceFiles, unreadMail = null }: SidebarProps) {
+export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, available, onNavigate, onWakeWorkspace, onAddWorkspace, railStorage, currentWorkspaceId = null, onOpenProcesses, onOpenSites, onOpenBrowser, pulsing, rateLimitAlert = null, settingsAlert = null, agents, onChatAgent, onOpenWorkspaceTerminal, onOpenWorkspaceFiles, unreadMail = null, narrow, onCollapse }: SidebarProps) {
     countRender('Sidebar');
     // WHAT SOUNDED AND IS NOT SEEN (Tynn #1057): on the row it belongs to — its workspace's, its agent's, Genie's own agent's,
     // or the Dashboard's for what belongs to no workspace.
@@ -384,9 +396,12 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
     const has = (s: RailSurface): boolean => available.includes(s);
     const storage = railStorage === undefined ? browserStorage() : railStorage;
     // COLLAPSED (Tynn #799): an icon rail where every destination is still one click away; remembered on this device.
-    const [collapsed, setCollapsed] = useState(() => { try { return storage?.getItem(COLLAPSED_KEY) === '1'; } catch { return false; } });
+    const [ownCollapsed, setCollapsed] = useState(() => readRailCollapsed(storage));
+    const collapsed = narrow ? !narrow.over : ownCollapsed;
     const setRail = (next: boolean): void => {
+        if (narrow) { narrow.onOver(!next); return; }
         setCollapsed(next);
+        onCollapse?.(next);
         try { storage?.setItem(COLLAPSED_KEY, next ? '1' : '0'); } catch { /* a preference that cannot be saved still applies now */ }
     };
     // WORKSPACES OR AGENTS (Tynn #687): which list the rail shows; remembered on this device like the collapsed state.
@@ -529,9 +544,12 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
     }
 
     return (
+        <>
+        {/* Over the page, its icons' place stays taken, so the page does not move (Tynn #1306). */}
+        {narrow ? <div aria-hidden="true" className="w-12 shrink-0 bg-[var(--bg-1)]" /> : null}
         <div
             data-rail="expanded"
-            className="flex min-h-0 w-52 shrink-0 flex-col gap-2 border-r border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-2.5"
+            className={`flex min-h-0 w-52 shrink-0 flex-col gap-2 border-r border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-2.5${narrow ? ' absolute inset-y-0 left-0 z-40 shadow-2xl' : ''}`}
         >
             {/* THE TOOLS, all at the top (Genie 1's rail header; the owner, 2026-10-19: "Move these icons to the top"): collapse,
                 System, hibernated workspaces and add. */}
@@ -714,5 +732,6 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
             </FancySidebar>
             </div>
         </div>
+        </>
     );
 }

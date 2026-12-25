@@ -534,7 +534,7 @@ describe('signing in, with the steps and words of a Claude account', () => {
             setActive: async () => {}, activated: (p) => { told.push(`activated ${p}`); }, recordIdentity: async () => {}, forget: async (id) => { book.delete(id); }, removeDir: () => ({ ok: true }),
             open: async (u) => { opened.push(u); }, changed: () => {}, tell: (words, retry) => { said.push({ words, retry }); }, platform: 'linux',
             login: (_d, options) => new Promise((res, rej) => { logins.push({ options, resolve: res, reject: rej }); }),
-            logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, signedInNow: async () => false, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: (id) => { told.push(`signed in ${id}`); },
+            logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, signedInNow: async () => false, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: (id) => { told.push(`signed in ${id}`); },
         });
         return { s, book, said, opened, told, logins };
     };
@@ -564,7 +564,7 @@ describe('signing in, with the steps and words of a Claude account', () => {
         const s = new ClaudeSignIns({
             cli: CODEX_SIGN_IN, get: (id) => book.find((a) => a.id === id) ?? null, activeId: () => active, addClaude: async () => { throw new Error('no account is made'); },
             setActive: async (id) => { active = id; }, activated: (p, id) => { told.push(`${p} ${id}`); }, recordIdentity: async () => {}, forget: async () => {}, removeDir: () => ({ ok: true }), open: async () => {}, changed: () => {}, tell: () => {}, platform: 'linux',
-            login, logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
+            login, logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
             signedInNow: (a) => claudeSignedInNow(a, { accounts: () => book, describe: (home) => describeCodexAccount(home ?? '', CLI), defaultDir: () => main }),
         });
         expect(await s.switchTo('account_legacy_codex')).toEqual({ ok: true });

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@particle-academy/prism-acp';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
-import type { AccountsAction } from '../core/account-settings.js';
+import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import { perUseWords, type AccountPayment, type PerUseQuestion } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
 import { claudePlanName, type ClaudePlanFacts } from '../core/plan-name.js';
@@ -25,7 +26,8 @@ import { afterSignedIn } from './login-host.js';
  * flight, reserved before anything is awaited, so a second click joins it instead of adding a second account, folder, CLI
  * and browser tab. An account ADDED for a sign-in that does not end signed in is taken away again with its folder.
  * `busy(dir)` tells the launcher to launch nothing in a folder while its sign-in runs; when it ends, however it ends,
- * `ended(dir)` lets what waited on it go. macOS is not supported by prism-acp's login.
+ * `ended(dir)` lets what waited on it go. AN ACCOUNT PAID PER USE (Tynn #1205), or one that may be, becomes the active one only with the
+ * person's yes to who is billed: every way to it here asks, and the switch Genie makes by itself never takes it. macOS is not supported by prism-acp's login.
  */
 export interface ClaudeLoginOptions {
     readonly method?: 'subscription' | 'console';
@@ -81,6 +83,10 @@ export interface ClaudeSignInPorts {
     readonly designSignInsIn?: (configDir: string) => number;
     /** Whether Claude Code says that account is signed in now; `null` when it could not be asked. */
     readonly signedInNow: (account: AccountRecord) => Promise<boolean | null>;
+    /** How an account is paid (Tynn #1205) and who is billed; `fresh`: its provider is asked again first. */
+    readonly payment: (id: string, fresh: boolean) => Promise<{ readonly payment: AccountPayment; readonly billedTo: string | null }>;
+    /** The provider's agents running now: the ones a switch puts on the account. */
+    readonly agents: () => number;
     /** Make the folder ready again (its history the shared one) before a sign-in runs in it. Throws, in words, when it cannot. */
     readonly prepare: (configDir: string) => void;
     /** A sign-in in that folder is over, however it ended, and the folder is free: what waited on it may go. */
@@ -99,6 +105,8 @@ interface Running {
     readonly intent: string;
     /** Whether it becomes the active account once signed in. A later click that asks for it turns it on. */
     activate: boolean;
+    /** The person said yes to who is billed (Tynn #1205): it may become the active one though it is paid per use. */
+    perUse: boolean;
     /** Set when the sign-in ended with the ACTIVE account signed in: told once the folder is free again. */
     signedInActive: boolean;
     /** Set when the sign-in ended with the account signed in, active or not. */
@@ -108,6 +116,7 @@ interface Running {
 
 interface How {
     readonly activate: boolean;
+    readonly perUse?: boolean | undefined;
     readonly intent: string;
     readonly email?: string | undefined;
     /** The default-home entry this account takes the place of, once signed in. */
@@ -118,7 +127,7 @@ interface How {
     readonly retry: AccountsAction;
 }
 
-type Result = { ok: true } | { ok: false; reason: string };
+type Result = AccountsActResult;
 const MACOS = 'Signing in from Genie is not supported on macOS yet.';
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -207,23 +216,24 @@ export class ClaudeSignIns {
      * Sign an account in. An account of its own signs in where it is; one in the default home is signed in in a new folder of
      * its own (its email prefilled) and, once in, takes that entry's place and becomes active.
      */
-    async signIn(id: string, context?: CallContext, how: { readonly activate?: boolean } = {}): Promise<Result> {
+    async signIn(id: string, context?: CallContext, how: { readonly activate?: boolean; readonly perUse?: boolean } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
         // A click that asks for it to become active, on one already signing in, is heard.
         const flying = this.#running.get(id);
-        if (flying && how.activate === true) flying.activate = true;
-        const retry: AccountsAction = { kind: how.activate === true ? 'switch' : 'sign-in', id };
+        if (flying && how.activate === true) { flying.activate = true; flying.perUse ||= how.perUse === true; }
+        const yes = how.perUse === true ? { perUse: true as const } : {};
+        const retry: AccountsAction = how.activate === true ? { kind: 'switch', id, ...yes } : { kind: 'sign-in', id };
         return this.#once(`account:${id}`, account.label, async (intent) => {
-            if (account.configDir !== undefined) return this.#start(account, context, { activate: how.activate === true, intent, retry });
+            if (account.configDir !== undefined) return this.#start(account, context, { activate: how.activate === true, perUse: how.perUse, intent, retry });
             // Codex's main home may still hold its sign-in (Tynn #1190): one that is signed in there is not replaced by a new folder.
             const there = this.#cli.provider === 'codex' ? await this.#signedInNow(account) : false;
             if (there === null) return { ok: false, reason: this.#cannotAsk(account) };
             if (there) return { ok: false, reason: `${account.label} is signed in already.` };
             const fresh = await this.#p.addClaude({ method: 'subscription', label: account.label });
-            return this.#start(fresh, context, { activate: true, intent, email: account.identity.email ?? undefined, replaces: account.id, created: true, retry });
+            return this.#start(fresh, context, { activate: true, perUse: how.perUse, intent, email: account.identity.email ?? undefined, replaces: account.id, created: true, retry });
         });
     }
 
@@ -231,14 +241,17 @@ export class ClaudeSignIns {
      * A NEW ACCOUNT: a new folder, signed in in the browser, active once it is. Add account (Tynn #1181) names it, so it has that
      * name while it signs in and after a Retry, and may leave the active account as it is. Each name is an intent of its own.
      */
-    async useAnother(method: 'subscription' | 'console', context?: CallContext, how: { readonly label?: string | undefined; readonly activate?: boolean | undefined } = {}): Promise<Result> {
+    async useAnother(method: 'subscription' | 'console', context?: CallContext, how: { readonly label?: string | undefined; readonly activate?: boolean | undefined; readonly perUse?: boolean | undefined } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const named = how.label !== undefined ? { label: how.label } : {};
         const activate = how.activate !== false;
         const codex = this.#whose();
+        // Known before it is added: a Console account is paid per use.
+        if (activate && how.perUse !== true && method === 'console') return this.#question({ label: how.label ?? 'Another account', known: true, billedTo: null, afterSignIn: true });
+        const yes = how.perUse === true ? { perUse: true as const } : {};
         return this.#once(`another:${'provider' in codex ? 'codex' : method}${how.label !== undefined ? `:${how.label}` : ''}`, how.label ?? 'Another account', async (intent) => {
             const fresh = await this.#p.addClaude({ method, ...named });
-            return this.#start(fresh, context, { activate, intent, created: true, retry: { kind: 'use-another', method, ...codex, ...named, ...(activate ? {} : { activate: false as const }) } });
+            return this.#start(fresh, context, { activate, perUse: how.perUse, intent, created: true, retry: { kind: 'use-another', method, ...codex, ...named, ...(activate ? {} : { activate: false as const }), ...yes } });
         });
     }
 
@@ -248,9 +261,10 @@ export class ClaudeSignIns {
      * active once it is. When Claude Code cannot be asked nothing is guessed: it is said, and nothing changes.
      *
      * `signIn: false` is the switch Genie makes by itself (Tynn #1160): a signed-out account is refused with that reason. It
-     * opens no page nobody asked for, and joins no sign-in the person is in the middle of.
+     * opens no page nobody asked for, and joins no sign-in the person is in the middle of. Nor does it take an account paid per use, or
+     * one that may be (Tynn #1205), whatever is passed with it.
      */
-    async switchTo(id: string, context?: CallContext, how: { readonly signIn?: false } = {}): Promise<Result> {
+    async switchTo(id: string, context?: CallContext, how: { readonly signIn?: false; readonly perUse?: boolean } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
@@ -259,14 +273,46 @@ export class ClaudeSignIns {
         // Already signing in: this click joins it, and it is active once it is in.
         const signingIn = this.#running.has(id) || this.#intents.has(`account:${id}`);
         if (signingIn && how.signIn === false) return { ok: false, reason: `${account.label} is still being signed in.` };
-        if (signingIn) return this.signIn(id, context, { activate: true });
+        const perUse = how.perUse === true;
+        if (signingIn) return await this.#ask(account, perUse, true) ?? this.signIn(id, context, { activate: true, perUse });
         const signedIn = await this.#signedInNow(account);
         if (signedIn === null) return { ok: false, reason: this.#cannotAsk(account) };
         if (!signedIn && how.signIn === false) return { ok: false, reason: `${account.label} is not signed in.` };
-        if (!signedIn) return this.signIn(id, context, { activate: true });
+        if (how.signIn === false) {
+            const { payment } = await this.#payment(id, true);
+            if (payment === 'perUse') return { ok: false, reason: `${account.label} is paid per use, so Genie does not switch to it by itself.` };
+            if (payment !== 'subscription') return { ok: false, reason: `Genie does not know how ${account.label} is paid, so it does not switch to it by itself.` };
+        }
+        const asked = await this.#ask(account, perUse, !signedIn);
+        if (asked) return asked;
+        if (!signedIn) return this.signIn(id, context, { activate: true, perUse });
         try { await this.#p.setActive(id); } catch (error) { return { ok: false, reason: words(error) }; }
         this.#p.activated(this.#cli.provider, id);
         return { ok: true };
+    }
+
+    /** Whether the person is asked before this account becomes the active one; `null`: it may. */
+    async perUseAsked(id: string, confirmed: boolean): Promise<Extract<Result, { ok: false }> | null> {
+        const account = this.#p.get(id);
+        return !account || this.#p.activeId() === id ? null : this.#ask(account, confirmed, false);
+    }
+
+    /** One still to be signed in is asked about only when it is known to be paid per use: what is not known now is known after. */
+    async #ask(account: AccountRecord, confirmed: boolean, afterSignIn: boolean): Promise<Extract<Result, { ok: false }> | null> {
+        if (confirmed) return null;
+        const { payment, billedTo } = await this.#payment(account.id, false);
+        if (payment === 'subscription' || (afterSignIn && payment === 'unknown')) return null;
+        return this.#question({ label: account.label, known: payment === 'perUse', billedTo, ...(afterSignIn ? { afterSignIn: true as const } : {}) });
+    }
+
+    #question(about: Pick<PerUseQuestion, 'label' | 'known' | 'billedTo' | 'afterSignIn'>): Extract<Result, { ok: false }> {
+        const confirm: PerUseQuestion = { provider: this.#cli.provider, agents: this.#p.agents(), ...about };
+        return { ok: false, reason: perUseWords(confirm), confirm };
+    }
+
+    /** One that cannot be read is not known. */
+    async #payment(id: string, fresh: boolean): Promise<{ readonly payment: AccountPayment; readonly billedTo: string | null }> {
+        try { return await this.#p.payment(id, fresh); } catch { return { payment: 'unknown', billedTo: null }; }
     }
 
     #leaving(account: AccountRecord): boolean { return account.configDir !== undefined && this.#going.has(account.configDir); }
@@ -337,7 +383,7 @@ export class ClaudeSignIns {
             if (how.created) void this.#discard(account);
             return { ok: false, reason: words(error) };
         }
-        const running: Running = { accountId: account.id, label: account.label, configDir, abort: new AbortController(), intent: how.intent, activate: how.activate, signedInActive: false, signedIn: false, code: null };
+        const running: Running = { accountId: account.id, label: account.label, configDir, abort: new AbortController(), intent: how.intent, activate: how.activate, perUse: how.perUse === true, signedInActive: false, signedIn: false, code: null };
         this.#running.set(account.id, running);
         this.#p.changed();
         // Only an email prism-acp will take as the hint; any other and the sign-in runs without one.
@@ -384,6 +430,13 @@ export class ClaudeSignIns {
         running.signedIn = true;
         // Who it is. A book that cannot be written now does not undo the sign-in: the next read of its state records it.
         if (status.email) await this.#p.recordIdentity(account.id, { name: null, email: status.email, plan: this.#cli.provider === 'claude' ? claudePlanName(status) : status.subscriptionType ?? null }).catch(() => undefined);
+        // It was to become the active one, and is not a subscription after all: signed in, and left for the person to choose.
+        const payment = running.activate && !running.perUse && this.#p.activeId() !== account.id ? (await this.#payment(account.id, true)).payment : 'subscription';
+        // (A yes may have come while its provider was asked.)
+        if (payment !== 'subscription' && !running.perUse) {
+            this.#say(`${account.label} is signed in. ${payment === 'perUse' ? 'It is paid per use, so Genie' : 'Genie does not know how it is paid, so it'} has not switched to it. Switch to it from the account menu.`);
+            return;
+        }
         if (running.activate) {
             try { await this.#p.setActive(account.id); } catch (error) {
                 // Signed in and in the book, the active account unchanged: consistent, and said.
@@ -425,7 +478,7 @@ export class ClaudeSignIns {
     /** Said, and kept for the Accounts popover with its Retry (Tynn #1160). */
     #sayFailed(running: Running, how: How, reason: string): void {
         // A click that joined it asked for more than the one that started it: Retry is what was asked for in the end.
-        const retry: AccountsAction = running.activate && how.retry.kind === 'sign-in' ? { kind: 'switch', id: how.retry.id } : how.retry;
+        const retry: AccountsAction = running.activate && how.retry.kind === 'sign-in' ? { kind: 'switch', id: how.retry.id, ...(running.perUse ? { perUse: true as const } : {}) } : how.retry;
         this.#failures.set(how.intent, { key: how.intent, ...this.#whose(), accountId: running.accountId, label: running.label, reason, retry });
         this.#quietly(() => this.#p.tell(reason, retry, how.intent));
     }

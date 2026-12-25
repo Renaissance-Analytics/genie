@@ -98,7 +98,7 @@ const reading = (accountId: string, windows: WindowReading[]): AccountHeadroom =
 });
 const KNOWN = [
     { id: A, provider: 'claude', label: 'Work Max', identity: { email: 'work@example.invalid', plan: 'max 20x' } },
-    { id: B, provider: 'claude', label: 'Spare', identity: { email: 'spare@example.invalid', plan: null } },
+    { id: B, provider: 'claude', label: 'Spare', identity: { email: 'spare@example.invalid', plan: null }, method: 'subscription' as const },
     { id: C, provider: 'claude', label: 'Lab', identity: { email: 'lab@example.invalid', plan: 'pro' } },
     { id: D, provider: 'claude', label: 'Old', identity: { email: 'old@example.invalid', plan: 'pro' } },
 ];
