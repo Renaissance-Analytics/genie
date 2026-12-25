@@ -90,7 +90,8 @@ describe('the popover', () => {
         click(open({ offer }).querySelector('[data-action="switch-offer-switch"]'));
         expect(asked()).toEqual([{ kind: 'switch', id: SECOND }]);
         act(() => root.render(<AccountsChip view={view()} offer={{ ...offer, targets: [] }} now={NOW} onAccountsAct={onAct} />));
-        expect(document.querySelector('[data-switch-offer]')!.textContent).toContain('No other signed-in Codex account has room.');
+        // Second's payment is not known, so it is not offered; Genie says only that none is known to be a subscription (Tynn #1205).
+        expect(document.querySelector('[data-switch-offer]')!.textContent).toContain('No other signed-in Codex account known to be a subscription has room.');
     });
 
     it('sign-ins under way and ones that failed show with their own provider only', () => {

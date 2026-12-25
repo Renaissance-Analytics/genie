@@ -24,6 +24,8 @@ import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
 import { folderName } from '../core/workspace-name.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
+import type { TakeOverAsk } from './use-take-overs.js';
+import { TakeOverNotice } from './components/TakeOverNotice.js';
 import { type DockPanel, type DockNotice, type PinnedPanel } from '../core/dock.js';
 import { chatScope, followChat } from '../core/chat-scope.js';
 import { composerMeter } from '../core/composer.js';
@@ -48,6 +50,7 @@ import { DeckRow } from './components/DeckRow.js';
 import { Onboarding } from './components/Onboarding.js';
 import { Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
+import { AgentTabsProvider } from './agent-tabs-context.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
@@ -59,7 +62,6 @@ import { PanelHostContext } from './components/PluginPane.js';
 import { useArtboardWaiting } from './artboard-waiting.js';
 import { rememberGone, withoutGone } from '../core/waiting.js';
 import { answerGoing, useWithLeftAnswers } from './kept-answers.js';
-import { WorkspaceTabs } from './components/WorkspaceTabs.js';
 import { readPlanOpen, writePlanOpen } from '../core/plan-column.js';
 import { addTab, agentTabsOf, parseTabs, serializeTabs, workspaceViewRoute } from '../core/workspace-tabs.js';
 import { FilesPanelContainer } from './components/FilesPanelContainer.js';
@@ -334,6 +336,9 @@ export interface ShellProps {
     /** This window's own build, when it reads this machine's host: compared with that host's (Tynn #1129). */
     clientBuild?: string | null;
     onTakeOver?: ((agentId: string) => void) | undefined;
+    /** The Take Overs being opened, and those that did not open, until read (use-take-overs.ts). */
+    takeOvers?: readonly TakeOverAsk[] | undefined;
+    onDismissTakeOver?: ((agentId: string) => void) | undefined;
     /** The safe-mode banner's "Send a crash report" (Tynn #386 part 4). Absent = this window cannot send one. */
     crashReport?: import('./components/SafeModeBanner.js').CrashReportPort | undefined;
     /** The workspace header's Terminal button (Tynn story #378): a throwaway terminal in a window. Absent = no button. */
@@ -578,6 +583,8 @@ function ShellBody({
     windowChrome,
     clientBuild = null,
     onTakeOver,
+    takeOvers = [],
+    onDismissTakeOver,
     crashReport,
     onOpenScratchTerminal,
     onChooseProviderProgram,
@@ -989,6 +996,8 @@ function ShellBody({
                 </div>
             ) : null}
 
+            {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onClose={onDismissTakeOver} />)}
+
             {/* SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726): on the machine being reached, never on a window driving another. */}
             {remote ? null : <ConnectedHereBanner remote={features.remote} onAction={onFeature} onNavigate={onNavigate} />}
 
@@ -1232,40 +1241,33 @@ function ShellBody({
                         // workspace's strip — Dashboard, every agent of the workspace, your tabs, +, Settings — one click from each.
                         <div data-agent-in-workspace={agentWorkspace?.id ?? ''} className="flex h-full min-h-0 flex-col">
                             <ErrorBoundary surface="Agent view" resetKeys={[parsed.agentId]}>
+                            <AgentTabsProvider agents={agentWorkspace ? agentTabsOf(snapshot.agents, agentWorkspace.id) : []}>
                             <AgentView
                                 // ITS WORKSPACE'S STRIP IS ITS BAR (TopBar.tsx; the owner on beta.64: one bar for every view): the agent puts
                                 // its state, its own views and its actions at the strip's right end; nothing is drawn above or below it.
-                                bar={agentWorkspace ? (trailing) => (
-                                    <ErrorBoundary surface="Tab strip" resetKeys={[parsed.agentId]}>
-                                    <WorkspaceTabs
-                                        designed={parseTabs(typeof workspaceOps?.settings?.values?.['workspace_tabs'] === 'string' ? (workspaceOps.settings.values['workspace_tabs'] as string) : '{"tabs":[]}')}
-                                        agents={agentTabsOf(snapshot.agents, agentWorkspace.id)}
-                                        current={{ kind: 'agent', id: parsed.agentId }}
-                                        onShare={scoped || readOnly ? undefined : workspaceOps?.onShare}
-                                        color={agentWorkspace.color ?? null}
-                                        canDesign={!readOnly && Boolean(workspaceOps?.settings && workspaceOps.settings.values !== null)}
-                                        hasSettings={Boolean(workspaceOps?.settings || workspaceOps?.governs || workspaceOps?.repos)}
-                                        artboardWaiting={agentArtboardWaiting}
-                                        github={features.issueWatch?.[agentWorkspace.id]?.linked === true}
-                                        // The same strip as the workspace's own views (Tynn #545): the Tynn tab is there whatever is selected.
-                                        tynn={features.issueWatch?.[agentWorkspace.id]?.linked === true && tynnBoard !== undefined}
-                                        // Storage too, as on the workspace's own views (Tynn #697): one strip whatever is selected.
-                                        storage={Boolean(features.storage)}
-                                        onView={(v) => onNavigate(workspaceViewRoute(agentWorkspace.id, v))}
-                                        onAdd={() => {
-                                            const raw = workspaceOps?.settings?.values?.['workspace_tabs'];
-                                            const made = addTab(parseTabs(typeof raw === 'string' ? raw : '{"tabs":[]}'));
-                                            workspaceOps?.settings?.onSet('workspace_tabs', serializeTabs(made.state));
-                                            onNavigate(workspaceViewRoute(agentWorkspace.id, `tab:${made.id}`));
-                                        }}
-                                        onOpenAgent={onOpenAgent}
-                                        // The Active Plan column's toggle, at the strip's right end — only where the column exists.
-                                        {...(agentDetail.agent.fidelity !== 'observed' ? { planToggle: { open: planOpen, onToggle: () => setPlanColumn(!planOpen) } } : {})}
-                                        trailing={trailing}
-                                        path={agentDetail.agent.cwd ?? null}
-                                    />
-                                    </ErrorBoundary>
-                                ) : undefined}
+                                strip={agentWorkspace ? {
+                                    designed: parseTabs(typeof workspaceOps?.settings?.values?.['workspace_tabs'] === 'string' ? (workspaceOps.settings.values['workspace_tabs'] as string) : '{"tabs":[]}'),
+                                    onShare: scoped || readOnly ? undefined : workspaceOps?.onShare,
+                                    color: agentWorkspace.color ?? null,
+                                    canDesign: !readOnly && Boolean(workspaceOps?.settings && workspaceOps.settings.values !== null),
+                                    hasSettings: Boolean(workspaceOps?.settings || workspaceOps?.governs || workspaceOps?.repos),
+                                    artboardWaiting: agentArtboardWaiting,
+                                    github: features.issueWatch?.[agentWorkspace.id]?.linked === true,
+                                    // The same strip as the workspace's own views (Tynn #545): the Tynn tab is there whatever is selected.
+                                    tynn: features.issueWatch?.[agentWorkspace.id]?.linked === true && tynnBoard !== undefined,
+                                    // Storage too, as on the workspace's own views (Tynn #697): one strip whatever is selected.
+                                    storage: Boolean(features.storage),
+                                    onView: (v) => onNavigate(workspaceViewRoute(agentWorkspace.id, v)),
+                                    onAdd: () => {
+                                        const raw = workspaceOps?.settings?.values?.['workspace_tabs'];
+                                        const made = addTab(parseTabs(typeof raw === 'string' ? raw : '{"tabs":[]}'));
+                                        workspaceOps?.settings?.onSet('workspace_tabs', serializeTabs(made.state));
+                                        onNavigate(workspaceViewRoute(agentWorkspace.id, `tab:${made.id}`));
+                                    },
+                                    onOpenAgent,
+                                    // The Active Plan column's toggle, at the strip's right end — only where the column exists.
+                                    ...(agentDetail.agent.fidelity !== 'observed' ? { onPlanToggle: () => setPlanColumn(!planOpen) } : {}),
+                                } : undefined}
                                 chatRefs={chatRefs}
                                 planOpen={planOpen}
                                 onPlanCollapse={() => setPlanColumn(false)}
@@ -1302,6 +1304,7 @@ function ShellBody({
                                 onRange={(next) => onNavigate(formatRoute({ ...parsed, range: next }))}
                                 // Take over is the host owner's (main/remote-host.ts), never a shared workspace's.
                                 onTakeOver={scoped ? undefined : onTakeOver}
+                                takingOver={takeOvers.some((t) => t.agentId === agentDetail.agent.id && t.refused === null)}
                                 approvalInToast={inToast(agentDetail.agent.id)}
                                 answeringApproval={answeringFor(answeringApproval, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
                                 approvalRefusal={refusalFor(approvalRefusal, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
@@ -1328,6 +1331,7 @@ function ShellBody({
                                 terminals={shownTerminals}
                                 terminalsReadOnly={readOnly}
                             />
+                            </AgentTabsProvider>
                             </ErrorBoundary>
                             {agentProblem || agentDetail.rowsPending === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
                         </div>
