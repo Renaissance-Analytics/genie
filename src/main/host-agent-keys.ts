@@ -94,5 +94,5 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
     const mount = async (agent: AgentRecord): Promise<string | null> => { try { return await prep.mount(agent); } finally { options.onPrepared?.(); } };
     // An agent mounted by it has its settings to send, as after a Take Over's asking.
     const recovery = async (asked?: { readonly secretsMoved?: boolean }): Promise<string[]> => { try { return await prep.recovery(asked); } finally { options.onTakeOverAsked?.(); } };
-    return Object.assign(read, { takeOver, mount, missing: prep.missing, leave: prep.leave, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
+    return Object.assign(read, { takeOver, mount, missing: prep.missing, leave: prep.leave, hasKey: prep.hasKey, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
 }

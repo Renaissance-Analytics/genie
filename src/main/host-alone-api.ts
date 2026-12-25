@@ -148,7 +148,7 @@ export interface HostAlonePorts {
     readonly tynnKeyState?: ((agentId: string) => TynnKeyState | null) | undefined;
     readonly renewTynnKey?: AgentOpsWiring['renewTynnKey'];
     /** An agent's place in Tynn, from this computer: gotten by a mount, given up by an unmount (host-agent-keys.ts, Tynn #1016). */
-    readonly inTynn?: { mount(agent: AgentRecord): Promise<string | null>; readonly leave: NonNullable<AgentOpsWiring['leaveTynn']>; bound(agentId: string): Promise<readonly string[]> } | undefined;
+    readonly inTynn?: { mount(agent: AgentRecord): Promise<string | null>; readonly leave: NonNullable<AgentOpsWiring['leaveTynn']>; bound(agentId: string): Promise<readonly string[]>; hasKey(agentId: string): Promise<boolean> } | undefined;
     readonly withConfig?: AgentOpsWiring['withConfig'];
     /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null }) | undefined;
@@ -293,7 +293,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...(ports.repairClaudeConfig ? { repairClaudeConfig: ports.repairClaudeConfig } : {}),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),
         ...(ports.renewTynnKey ? { renewTynnKey: ports.renewTynnKey } : {}),
-        ...(inTynn ? { leaveTynn: inTynn.leave } : {}),
+        ...(inTynn ? { leaveTynn: inTynn.leave, hasTynnKey: inTynn.hasKey } : {}),
         ...(ports.tynnSync ? { tynnSync: ports.tynnSync } : {}),
         ...(ports.withConfig ? { withConfig: ports.withConfig } : {}),
     });

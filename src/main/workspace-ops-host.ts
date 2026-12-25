@@ -3,6 +3,7 @@ import type { AgentRecord } from '../core/identity.js';
 import type { LiveSession } from '../core/roster.js';
 import type { StopVerdict } from '../core/session.js';
 import { notLeft, stillRunning, type LeftTynn } from './agent-ops-host.js';
+import { workspaceLabel } from '../core/workspace-label.js';
 import { classifyFolder, gitAddPlan, hibernate, planAdd, repoFolderName, stampSchema, SCHEMA_REVISION, type FolderKind, type GitAddPlan, type PlanStep } from '../core/workspace-model.js';
 import { ENVELOPE_DIRS, ENVELOPE_GITIGNORE, envelopeReadme, envelopeRules, firstCommitMessage, newWorkspaceProblem, workspaceFolderName } from '../core/add-workspace.js';
 import { withAgentIgnores } from './agent-gitignore.js';
@@ -54,6 +55,8 @@ export interface WorkspaceOpsPorts {
     };
     registry: {
         workspace(id: string): { id: string; path: string; asleep: boolean } | null;
+        /** Its name as a person reads it. Absent = its folder's. */
+        nameOf?(id: string): string;
         /** Every registered workspace (the Tynn import's "already added" reads their project.json `tynn.projectId`). */
         list(): readonly { id: string; path: string }[];
         addWorkspace(record: { id: string; path: string; envFile?: string }): Promise<void>;
@@ -498,7 +501,7 @@ export async function removeWorkspace(ports: WorkspaceOpsPorts, workspaceId: str
         if (alive !== null) return { ok: false, reason: alive };
     }
     let left: LeftTynn | void;
-    try { left = agents.length > 0 ? await ports.leaveTynn?.(agents.map((a) => a.id)) : undefined; } catch (error) { return { ok: false, reason: notLeft(workspaceId, error) }; }
+    try { left = agents.length > 0 ? await ports.leaveTynn?.(agents.map((a) => a.id)) : undefined; } catch (error) { return { ok: false, reason: notLeft(ports.registry.nameOf?.(workspaceId) ?? workspaceLabel([workspace], workspaceId), error, 'the Tynn keys of its agents are') }; }
     let forgotten: { agentsForgotten: number } | null;
     try { forgotten = await ports.registry.forgetWorkspace(workspaceId); } finally { left?.done(); }
     if (!forgotten) return { ok: false, reason: `no workspace ${workspaceId}` };

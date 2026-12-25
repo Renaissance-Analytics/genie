@@ -337,6 +337,7 @@ async function takeOff(how, workspace = FIRST, picture) {
 async function confirmOff(how, picture) {
     await waitFor('its confirm', () => there(`[data-delete-confirm="${how}"] [data-action="confirm-delete"]`));
     if (picture) await shot(picture, '[data-delete-confirm]');
+    if (picture) check((await ev(() => document.querySelector('[data-delete-confirm]')?.textContent ?? '')).includes('its Tynn key on this computer'), `the-question-names-the-key-${how}`);
     await ev(() => { const box = document.querySelector('[data-delete-confirm] input[name="handoff"]'); if (box?.checked) box.click(); return true; });
     await click('[data-delete-confirm] [data-action="confirm-delete"]', 'the confirm');
 }

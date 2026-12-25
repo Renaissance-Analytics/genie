@@ -42,6 +42,7 @@ export interface AgentOpsWiring {
     readonly renewTynnKey?: AgentOpsPorts['renewTynnKey'];
     /** An agent leaves this computer: its Tynn key here is taken back (Tynn #1016). */
     readonly leaveTynn?: AgentOpsPorts['leaveTynn'];
+    readonly hasTynnKey?: AgentOpsPorts['hasTynnKey'];
     /** Whose value of a setting it is, this machine's or Tynn's (Tynn #1005). */
     readonly tynnSync?: AgentOpsPorts['tynnSync'];
     /** One writer of a workspace's agent config (workspace-config.ts configWriter). */
@@ -108,6 +109,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         ...(wiring.repairClaudeConfig ? { repairClaudeConfig: wiring.repairClaudeConfig } : {}),
         ...(wiring.log ? { log: wiring.log } : {}),
         ...(wiring.leaveTynn ? { leaveTynn: wiring.leaveTynn } : {}),
+        ...(wiring.hasTynnKey ? { hasTynnKey: wiring.hasTynnKey } : {}),
         ...(wiring.renewTynnKey ? { renewTynnKey: wiring.renewTynnKey } : {}),
         ...(wiring.tynnSync ? { tynnSync: wiring.tynnSync } : {}),
         setPurpose: async (record, purpose) => {

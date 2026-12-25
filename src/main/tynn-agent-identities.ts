@@ -281,9 +281,13 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             }
         };
         const path = `/api/v1/projects/${encodeURIComponent(projectId)}/agents`;
-        const list = await api(path, 'GET').catch((error: unknown): never => {
-            // Tynn says "you may not" as it says "there is no such thing" (404), and it has just confirmed the account.
-            if (error instanceof ProvisionFailure && (error.status === 403 || error.status === 404)) throw new ProvisionFailure('refused', tynnKeyWords('not-allowed'), 'not-allowed', true);
+        const list = await api(path, 'GET').catch(async (error: unknown): Promise<never> => {
+            // Tynn says "you may not" as it says "there is no such thing" (404), and says that to a sign-in that has ended too. So
+            // the account is asked before it is said: one that has ended, or no answer, leaves here as what it is.
+            if (error instanceof ProvisionFailure && (error.status === 403 || error.status === 404)) {
+                await api('/api/v1/me', 'GET');
+                throw new ProvisionFailure('refused', tynnKeyWords('not-allowed'), 'not-allowed', true);
+            }
             throw error;
         });
         if (list.project_id !== projectId || !Array.isArray(list.agents)) throw conflict('answer');

@@ -196,12 +196,12 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         const state = keyState(agentId), of = conflicts.get(agentId);
         return state ? tynnKeyWords(state) : of ? tynnConflictWords(of) : null;
     };
-    /** Mounted by a click, and still without a key that a sign-in or Tynn's answer would bring. */
+    /** Mounted by a click, and still without a key that a sign-in (another person's too) or Tynn's answer would bring. */
     const owing = new Map<string, { readonly held: Held; readonly code: TynnFailure }>();
     const mounted = (held: Held, result: TynnAgentToken): void => {
         const id = held.agent.id;
         heard(id, result);
-        if (result.status === 'failed' && !result.key && SIGN_IN_CURES.has(result.code ?? 'refused')) owing.set(id, { held, code: result.code ?? 'refused' });
+        if (result.status === 'failed' && (!result.key || result.key === 'not-allowed') && SIGN_IN_CURES.has(result.code ?? 'refused')) owing.set(id, { held, code: result.code ?? 'refused' });
         else owing.delete(id);
         tell(id);
     };
@@ -245,6 +245,8 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         for (const id of ids) { owing.delete(id); without.delete(id); prepared.delete(id); unverified.delete(id); restart.delete(id); heard(id, null); }
         return { done: () => { stay(); void settleOwed().then(() => options.onSettled?.()); } };
     };
+    /** Has this agent a key on this computer, for anyone (Tynn #1016)? */
+    const hasKey = async (agentId: string): Promise<boolean> => (await tokens.bindings(agentId)).length > 0;
     /** Tynn was away when something owed was to be taken back: looked at again like an agent that waits. */
     let owedAway = false;
     let settling: Promise<void> = Promise.resolve();
@@ -407,5 +409,5 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         return { ok: true, made };
     };
 
-    return { mount, missing, leave, settleOwed, prepare, takeOver, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
+    return { mount, missing, leave, hasKey, settleOwed, prepare, takeOver, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
 }

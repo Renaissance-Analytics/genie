@@ -3227,6 +3227,7 @@ async function main(): Promise<void> {
                 return missing;
             },
             leave: (ids) => agentKeys.leave(ids),
+            hasKey: (id) => agentKeys.hasKey(id),
             bound: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? ((await agentKeys.bindings(agent)) ?? []).map((b) => b.remoteId) : []; },
         },
         // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.

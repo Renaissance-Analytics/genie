@@ -17,6 +17,7 @@ import type { Registry } from './registry.js';
 import { addRepoTo, commitsSinceIn, listReposOf, relocateRepoIn, removeRepoFrom, removeRepoLockOf, type RepoOpsPorts } from './repo-ops-host.js';
 import type { TynnAccount } from './tynn-account.js';
 import { sharedAgentsOf } from './tynn-shared-settings.js';
+import { workspaceLabel } from '../core/workspace-label.js';
 import { nodeWorkspaceFs } from './workspace-fs.js';
 import { addWorkspace, addWorkspaceFromGit, addWorkspaceFromTynn, createTynnProject, createWorkspace, hibernateWorkspace, listTynnOwners, listTynnProjects, previewAddFromGit, previewAddFromTynn, previewAddWorkspace, removeWorkspace, wakeWorkspace, type WorkspaceOpsPorts } from './workspace-ops-host.js';
 import { repoOpsPorts } from './workspace-reads-api.js';
@@ -80,6 +81,7 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
             list: () => w.registry()?.listWorkspaces() ?? [],
             addWorkspace: (record) => registry().addWorkspace(record),
             agentsOf: (id) => w.registry()?.agentsOf(id) ?? [],
+            nameOf: (id) => workspaceLabel(w.registry()?.snapshot().workspaces, id),
             setAsleep: (id, asleep) => registry().setAsleep(id, asleep),
             forgetWorkspace: (id) => registry().forgetWorkspace(id),
         },
