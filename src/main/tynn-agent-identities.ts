@@ -348,6 +348,8 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             });
             if (object(answer.token)?.active !== false) throw refused();
         };
+        /** The key a new one takes the place of, once Tynn has said that it no longer works. */
+        let dead: string | undefined;
         if (known?.state === 'pending') {
             // A record an older Genie left names no key that was there before: then none can be told from those, and none is offered.
             const before = Array.isArray(known.listed) ? new Set(known.listed.map((id) => String(id).toLowerCase())) : null;
@@ -369,6 +371,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
                 return { status: 'already', mcp: { url: MCP_URL, token }, remoteAgentId: remote.id };
             }
             if (!renew) throw new ProvisionFailure('inactive', 'This agent’s Tynn key was revoked, expired or changed. Only the person makes a new one.', 'revoked');
+            if (!live?.active) dead = known.publicId;
         }
         const binding: Stored = { userId, projectId, genieId: agent.id, remoteAgentId: remote.id, name: agent.name, state: 'pending' };
         /** Ask Tynn for the key and keep it. Whatever goes wrong here, Tynn may have made one. */
@@ -384,6 +387,8 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             const held = await ports.secrets.set(agentEntry(publicId), token).catch(() => ({ ok: false }));
             if (!held.ok) throw new ProvisionFailure('pending', 'The issued Tynn key could not be kept in the keychain. Review the pending key before trying again.');
             await save(key, { ...binding, state: 'ready', publicId });
+            // Nothing names the old one any more, so an unmount could not take it out of the keychain (Tynn #1016).
+            if (dead && !sameId(dead, publicId)) await ports.secrets.delete(agentEntry(dead)).catch(() => {});
             return token;
         }
         // Persist intent before a non-idempotent mint. A lost response or crash must not multiply live keys.

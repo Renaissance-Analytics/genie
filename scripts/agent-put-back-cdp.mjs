@@ -462,7 +462,7 @@ try {
     await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
     const { AsyncEntry } = require('@napi-rs/keyring');
     const signIn = (token) => new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(token);
-    const open = async (who, person) => { personsHome(who, { id: person.id, name: person.name }); await signIn(person.token); return launch(proxy.address().port, caFile); };
+    const open = async (who, person) => { personsHome(who, { id: person.id, name: person.name, ...(person.email ? { email: person.email } : {}) }); await signIn(person.token); return launch(proxy.address().port, caFile); };
     if (REAL) { await againstRealTynn(open); await finish(); }
 
     // A. THE FIRST TIME
