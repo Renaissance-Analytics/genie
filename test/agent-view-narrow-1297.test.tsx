@@ -7,6 +7,7 @@ import { barFolds, WORK_KEEP, WORK_NARROW_BELOW } from '../src/core/agent-column
 import type { LiveSession } from '../src/core/roster.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
 import type { LedgerRow, TimedEvent } from '../src/core/stream-view.js';
+import { AgentTabsProvider } from '../src/renderer/agent-tabs-context.js';
 import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
 import { ChipsRow } from '../src/renderer/components/ChipsRow.js';
 import { splitSeconds, StreamRow } from '../src/renderer/components/StreamRow.js';
@@ -112,9 +113,9 @@ describe('the bar', () => {
     const session = (account: object) => ({ running: true, turnState: 'working', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null, account: { id: 'account_1', label: 'Account 1', ...account } }) as unknown as LiveSession;
     const rows: TimedEvent[] = [{ id: 'a1:0', event: { kind: 'turn', n: 1, by: 'you' } as StreamEvent, at: 1_000 }];
     const draw = (width: number, over: { account?: object; ops?: boolean } = {}) => act(() => root.render(
-        <AgentView agent={agent} session={session(over.account ?? {})} rows={rows} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} onTakeOver={() => {}} now={() => 2_000}
+        <AgentTabsProvider agents={[{ id: 'a1', name: 'sable', state: 'working' }]}><AgentView agent={agent} session={session(over.account ?? {})} rows={rows} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} onTakeOver={() => {}} now={() => 2_000}
             {...(over.ops === false ? {} : { ops })} width={width}
-            bar={(trailing) => <WorkspaceTabs designed={{ tabs: [] }} agents={[{ id: 'a1', name: 'sable', state: 'working' }]} current={{ kind: 'agent', id: 'a1' }} canDesign hasSettings onView={() => {}} onAdd={() => {}} onOpenAgent={() => {}} trailing={trailing} />} />,
+            strip={{ designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} }} /></AgentTabsProvider>,
     ));
     const openMenu = () => act(() => { q('[data-action="agent-more"]')!.click(); });
     const line = () => document.querySelector('[data-menu-account]')?.textContent ?? null;

@@ -126,7 +126,7 @@ import { restoreClone, watchNewWorkspaces, type CloneRestorePorts } from './work
 import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scratchArea } from './scratch-area.js';
-import { clearTakeOverLeftovers, takeOverLaunch } from './take-over-launch.js';
+import { clearTakeOverLeftovers, takeOverFilesGone, takeOverLaunch } from './take-over-launch.js';
 import { codexConfigFiles } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
@@ -982,7 +982,7 @@ async function main(): Promise<void> {
     };
     /** Where a Take Over's private files go: Genie's own folder, and one outside the profile for a batch file that cannot be given a path with the person's name in it. */
     const takeOverPlaces = [join(runtime, 'claude-launch'), process.platform === 'win32' ? process.env['ProgramData'] ?? 'C:/ProgramData' : process.env['XDG_RUNTIME_DIR'] ?? ''].filter((place) => place !== '');
-    clearTakeOverLeftovers(takeOverPlaces);
+    void clearTakeOverLeftovers(takeOverPlaces);
     const takeOverService = new TakeOverService({
         host: takeOverHost,
         find: (id) => hostRegistry.find(id),
@@ -3928,6 +3928,7 @@ async function main(): Promise<void> {
             stopping.step('hosting');
             await appInboxDoor.close().catch(() => undefined);
             await gappServer?.close().catch(() => undefined);
+            await takeOverFilesGone();
             server.close();
             // Only this host's record: a newer host may already have written its own.
             const current = parseHostRecord(readOrNull(recordFile));

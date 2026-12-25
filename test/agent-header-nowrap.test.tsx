@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { LiveSession } from '../src/core/roster.js';
+import { AgentTabsProvider } from '../src/renderer/agent-tabs-context.js';
 import { AgentView } from '../src/renderer/components/AgentView.js';
 
 /**
@@ -13,8 +14,8 @@ import { AgentView } from '../src/renderer/components/AgentView.js';
 const agent = { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared' as const, cwd: 'C:/Users/example/work/a-long-workspace-folder/repos/app', instructions: null };
 const idle = { running: true, turnState: 'idle', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null } as LiveSession;
 const html = renderToStaticMarkup(
-    <AgentView agent={agent} session={idle} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 2_000} onTakeOver={() => {}} workspace={{ id: 'ws', name: 'genie2-vm', path: '/w/ws' }}
-        strip={{ designed: { tabs: [] }, agents: [{ id: 'a1', name: 'atlas', state: 'idle' }], canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} }} />,
+    <AgentTabsProvider agents={[{ id: 'a1', name: 'atlas', state: 'idle' }]}><AgentView agent={agent} session={idle} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 2_000} onTakeOver={() => {}} workspace={{ id: 'ws', name: 'genie2-vm', path: '/w/ws' }}
+        strip={{ designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} }} /></AgentTabsProvider>,
 );
 // The opening tag that carries `attr`, its attributes in any order (react-fancy's Button renders its class first).
 const classOf = (attr: RegExp): string[] => {

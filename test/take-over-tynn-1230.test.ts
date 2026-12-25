@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findBatchFile, findProgram, unsafeBatchArgument } from '../src/core/program-lookup.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import { TakeOverHost } from '../src/main/take-over-host.js';
-import { clearTakeOverLeftovers, takeOverLaunch, type TakeOverLaunch, type TakeOverLaunchPorts } from '../src/main/take-over-launch.js';
+import { clearTakeOverLeftovers, takeOverFilesGone, takeOverLaunch, type TakeOverLaunch, type TakeOverLaunchPorts } from '../src/main/take-over-launch.js';
 import { TakeOverService } from '../src/main/take-over-service.js';
 import type { TerminalOptions } from '../src/main/terminal-host.js';
 
@@ -62,6 +62,31 @@ describe('the agent’s own key', () => {
         expect(everything(dir).sort()).toEqual([two.mcpFile, two.settingsFile].sort());
         two.got.ended();
         expect(readdirSync(join(dir, 'genie'))).toEqual([]);
+    });
+
+    it('something else in its folder: the key has gone at once all the same, and the rest goes after it', async () => {
+        const t = await launched(), folder = dirname(t.mcpFile!);
+        mkdirSync(join(folder, 'more')); writeFileSync(join(folder, 'more', 'notes.txt'), 'notes');
+        t.got.ended();
+        expect([existsSync(t.mcpFile!), existsSync(folder)]).toEqual([false, true]);
+        await takeOverFilesGone();
+        expect(existsSync(folder)).toBe(false);
+    });
+
+    it.runIf(process.platform === 'win32')('its folder still in use, as Windows has it for a program that ends: nothing waits for it, the key has gone, and it goes once it is free', async () => {
+        const t = await launched(), folder = dirname(t.mcpFile!);
+        const program = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { cwd: folder, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+        const over = new Promise((done) => { program.once('exit', done); });
+        await new Promise((up) => { program.stdout.once('data', up); });
+        const from = performance.now();
+        t.got.ended();
+        const held = performance.now() - from;
+        const left = [existsSync(t.mcpFile!), existsSync(folder)];
+        program.kill(); await over;
+        expect(left, 'CONTROL: the folder was in use').toEqual([false, true]);
+        expect(held).toBeLessThan(200);
+        await takeOverFilesGone();
+        expect(existsSync(folder)).toBe(false);
     });
 
     it.each([['is not linked to Tynn', async () => ({ server: null, why: null }), undefined], ['has none now', async () => ({ server: null, why: 'offline' as const }), 'offline'], ['could not be read', async () => { throw new Error('refused'); }, 'failed']])('%s: the name tynn is denied, so no other entry is used in its place, and why goes with it', async (_name, tynn, why) => {
@@ -208,20 +233,20 @@ describe('one click, one Take Over, and its files go when it does', () => {
 });
 
 describe('what a Genie that was cut off left', () => {
-    it('is cleared at the next start, in every place; a running Genie’s own files and anything else stay', () => {
+    it('is cleared at the next start, in every place; a running Genie’s own files and anything else stay', async () => {
         const places = [join(dir, 'one'), join(dir, 'two'), join(dir, 'not there')];
         for (const place of places.slice(0, 2)) for (const name of ['take-over-41-aaaaaa', 'take-over-42-bbbbbb', 'settings.json.d', 'take-over-notes']) {
             mkdirSync(join(place, name), { recursive: true }); writeFileSync(join(place, name, 'mcp.json'), KEY);
         }
-        clearTakeOverLeftovers(places, (pid) => pid === 42);
+        await clearTakeOverLeftovers(places, (pid) => pid === 42);
         for (const place of places.slice(0, 2)) expect(readdirSync(place).sort()).toEqual(['settings.json.d', 'take-over-42-bbbbbb', 'take-over-notes']);
     });
 
     it('and that is how this one names its own', async () => {
         const t = await launched();
-        clearTakeOverLeftovers([join(dir, 'genie')], (pid) => pid === process.pid);
+        await clearTakeOverLeftovers([join(dir, 'genie')], (pid) => pid === process.pid);
         expect(existsSync(t.mcpFile!)).toBe(true);
-        clearTakeOverLeftovers([join(dir, 'genie')], () => false);
+        await clearTakeOverLeftovers([join(dir, 'genie')], () => false);
         expect(existsSync(t.mcpFile!)).toBe(false);
     });
 });
@@ -236,6 +261,9 @@ describe('the wiring', () => {
     });
     it('what a Genie that was cut off left is cleared at the start, and what is open goes at the end', () => {
         expect(host).toMatch(/clearTakeOverLeftovers\(takeOverPlaces\)/);
-        expect(host).toMatch(/takeOverHost\.shutDown\(\);/);
+        const end = host.slice(host.indexOf('async function shutdown('));
+        expect(end.indexOf('takeOverHost.shutDown();')).toBeGreaterThan(0);
+        expect(end.indexOf('await takeOverFilesGone();'), 'one that was in use has its second try before Genie ends').toBeGreaterThan(end.indexOf('takeOverHost.shutDown();'));
+        expect(end.indexOf('process.exit(0)')).toBeGreaterThan(end.indexOf('await takeOverFilesGone();'));
     });
 });

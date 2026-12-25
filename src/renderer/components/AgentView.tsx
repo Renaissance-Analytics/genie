@@ -23,7 +23,8 @@ import { FidelityDot } from './Dashboard.js';
 import { Flash } from './Flash.js';
 import { BAR_ACTION, TopBar } from './TopBar.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
-import { WorkspaceTabs, type WorkspaceTabsProps } from './WorkspaceTabs.js';
+import type { WorkspaceTabsProps } from './WorkspaceTabs.js';
+import { AgentPageTabs } from '../agent-tabs-context.js';
 import { GitReadProblem } from './GitReadProblem.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import type { TerminalPaneProps } from './TerminalPane.js';
@@ -254,8 +255,9 @@ export interface AgentViewProps {
      *
      * DATA, never a function that draws: `stableView` hands a function on as one that never changes and answers with the props last
      * on the screen, so the bar was missing when the workspaces came after the agent, and a new agent had no tab (Tynn #1230).
+     * The agents on it come by AgentTabsProvider (agent-tabs-context.tsx): their states change all the time, and this page does not.
      */
-    strip?: (Omit<WorkspaceTabsProps, 'current' | 'path' | 'planToggle' | 'trailing'> & { readonly onPlanToggle?: (() => void) | undefined }) | undefined;
+    strip?: (Omit<WorkspaceTabsProps, 'agents' | 'current' | 'path' | 'planToggle' | 'trailing'> & { readonly onPlanToggle?: (() => void) | undefined }) | undefined;
     /** The Active Plan column shown (beta.33 item 11: hidden from the workspace tab row's toggle); absent = shown. */
     planOpen?: boolean | undefined;
     /** Where the plan column's width is remembered (genie#1280); `undefined` = the browser's localStorage, `null` = nowhere. */
@@ -976,7 +978,7 @@ function AgentViewBody({
                     const { onPlanToggle, ...shown } = strip;
                     return (
                         <ErrorBoundary surface="Tab strip" resetKeys={[agent.id]}>
-                            <WorkspaceTabs {...shown} current={{ kind: 'agent', id: agent.id }} path={agent.cwd ?? null} trailing={barEnd} {...(onPlanToggle ? { planToggle: { open: planOpen === true, onToggle: onPlanToggle } } : {})} />
+                            <AgentPageTabs {...shown} current={{ kind: 'agent', id: agent.id }} path={agent.cwd ?? null} trailing={barEnd} {...(onPlanToggle ? { planToggle: { open: planOpen === true, onToggle: onPlanToggle } } : {})} />
                         </ErrorBoundary>
                     );
                 }

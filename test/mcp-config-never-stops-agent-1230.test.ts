@@ -41,7 +41,8 @@ const linkFolder = async (file: string, text: string): Promise<string> => {
     return target;
 };
 
-function keys({ signedIn = true }: { readonly signedIn?: boolean } = {}) {
+/** `takeOverWaitMs` only where Tynn never answers: a key that is made takes about 160 ms on Windows, where the private files take their time. */
+function keys({ signedIn = true, takeOverWaitMs }: { readonly signedIn?: boolean; readonly takeOverWaitMs?: number } = {}) {
     const state = { minted: 0, requests: 0 }, tynn = { signedIn, slow: null as Promise<void> | null };
     const rows: Array<{ id: string; name: string; external_id: string; status: string; tokens: Array<{ public_id: string; active: boolean }> }> = [];
     const held = new Map<string, string>();
@@ -60,7 +61,7 @@ function keys({ signedIn = true }: { readonly signedIn?: boolean } = {}) {
             const publicId = String(state.minted).padStart(26, '0'); row.tokens.push({ public_id: publicId, active: true });
             return answer({ token: `rpk_${publicId}.${'a'.repeat(64)}`, mcp_url: managed.url, agent: { id: row.id } });
         } };
-    const read = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }], takeOverWaitMs: 150,
+    const read = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }], ...(takeOverWaitMs === undefined ? {} : { takeOverWaitMs }),
         keychain: { probe: async () => ({ ok: true as const }),
             get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; },
             set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; } } });
@@ -158,14 +159,14 @@ describe('Take Over asks for the agent’s own key, and changes nothing its sess
     });
 
     it('Tynn is slow: the key it already has is used when the wait ends', async () => {
-        const t = keys(); await linked();
+        const t = keys({ takeOverWaitMs: 150 }); await linked();
         const agent = agentOf('claude'), session = await t.start(agent);
         t.tynn.slow = new Promise(() => {});
         expect(await t.keys.takeOver(agent)).toEqual({ server: session.servers[0], why: null });
     });
 
     it('Tynn is slow and it has none yet: that is said, and the end of the wait cuts nothing off: its session gets the one key', async () => {
-        const t = keys(); await linked();
+        const t = keys({ takeOverWaitMs: 150 }); await linked();
         const agent = agentOf('claude');
         let answer: () => void = () => {};
         t.tynn.slow = new Promise((done) => { answer = done; });

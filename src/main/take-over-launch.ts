@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
@@ -100,19 +101,31 @@ function codexLaunch(command: string, key: TakeOverKey, genie: string | null, fi
     return { ok: true, command: [command, ...set.flatMap((value) => ['-c', value])].join(' '), ...(bearer === undefined ? {} : { env: { [CODEX_TYNN_KEY]: bearer } }), ...(key.why === null ? {} : { noTynn: key.why }), ended: () => {} };
 }
 
+/** Folders with something in them that was in use when their Take Over ended: tried again beside the host's other work, for at most 1.5 s. */
+const inUse = new Set<Promise<void>>();
+/** Settles once each of those has gone, or has been said not to have: the next start clears it then. */
+export const takeOverFilesGone = async (): Promise<void> => { await Promise.all(inUse); };
+
 /** The settings, and the key when there is one, in a new folder that is only this user's before anything is in it. */
 async function privateFiles(place: string, tynn: McpServer | null, ports: TakeOverLaunchPorts): Promise<{ readonly args: readonly string[]; remove(): void }> {
     mkdirSync(place, { recursive: true });
     const folder = mkdtempSync(join(place, `take-over-${process.pid}-`));
+    const written: string[] = [];
     let there = true;
     const remove = (): void => {
         if (!there) return;
         there = false;
-        try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch (error) { ports.log?.(`take over: ${folder} was not removed: ${reasonOf(error)}`); }
+        // At once, before whoever ends it goes on, and each tried once: the host's only loop never waits for a file that is in use.
+        for (const file of written) try { rmSync(file, { force: true }); } catch { /* below */ }
+        try { rmdirSync(folder); return; } catch { /* below */ }
+        const later: Promise<void> = rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+            .catch((error: unknown) => { ports.log?.(`take over: ${folder} was not removed: ${reasonOf(error)}`); })
+            .finally(() => { inUse.delete(later); });
+        inUse.add(later);
     };
     try {
         await ports.restrict(folder);
-        const write = (name: string, value: object): string => { const file = join(folder, name); writeFileSync(file, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); return file; };
+        const write = (name: string, value: object): string => { const file = join(folder, name); written.push(file); writeFileSync(file, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); return file; };
         const server = tynn !== null && 'url' in tynn ? { type: tynn.type, url: tynn.url, headers: Object.fromEntries(tynn.headers.map((h) => [h.name, h.value])) } : null;
         const args = ['--settings', write('settings.json', { ...CLAUDE_LAUNCH_SETTINGS, ...(server === null ? { deniedMcpServers: [{ serverName: 'tynn' }] } : {}) })];
         const genie = ports.genie?.() ?? null;
@@ -123,15 +136,20 @@ async function privateFiles(place: string, tynn: McpServer | null, ports: TakeOv
     } catch (error) { remove(); throw error; }
 }
 
-/** The folders of Take Overs whose Genie is gone. This process has opened none yet, so one with its own number is an older one's. */
-export function clearTakeOverLeftovers(places: readonly string[], running: (pid: number) => boolean = (pid) => pid !== process.pid && pidAlive(pid)): void {
+/**
+ * The folders of Take Overs whose Genie is gone. This process has opened none yet, so one with its own number is an older one's: which
+ * they are is read before this returns, and they go beside the start, which does not wait for them.
+ */
+export function clearTakeOverLeftovers(places: readonly string[], running: (pid: number) => boolean = (pid) => pid !== process.pid && pidAlive(pid)): Promise<unknown> {
+    const going: Array<Promise<void>> = [];
     for (const place of places) {
         let names: string[] = [];
         try { names = readdirSync(place); } catch { /* not made yet */ }
         for (const name of names) {
             const pid = FOLDER.exec(name)?.[1];
             if (pid === undefined || running(Number(pid))) continue;
-            try { rmSync(join(place, name), { recursive: true, force: true }); } catch { /* another user's: not ours to remove */ }
+            going.push(rm(join(place, name), { recursive: true, force: true }).catch(() => { /* another user's: not ours to remove */ }));
         }
     }
+    return Promise.all(going);
 }

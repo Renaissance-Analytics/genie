@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tabsFor } from '../src/core/agent-view.js';
 import { NO_FILES, NO_TERMINALS } from '../src/renderer/bridge.js';
+import { AgentTabsProvider } from '../src/renderer/agent-tabs-context.js';
 import { AgentView } from '../src/renderer/components/AgentView.js';
 import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Workspace.js';
 import { markupText } from './helpers/markup-text.js';
@@ -36,9 +37,9 @@ const ops = (list = [repo('api'), repo('web'), repo('docs'), repo('cli')]): Work
 const agentTabs = [{ id: 'a1', name: 'atlas', state: 'working' }];
 const wsEl = (o: WorkspaceOpsProps = ops()) => <Workspace view="home" workspace={workspace} terminals={NO_TERMINALS} files={NO_FILES} ops={o} onTogglePanel={() => {}} agentTabs={agentTabs} onOpenScratchTerminal={async () => ({ ok: true as const })} />;
 /** The agent's page as Shell composes it: what its workspace's strip shows, handed to the agent view. */
-const strip = { designed: { tabs: [] }, agents: agentTabs, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} };
+const strip = { designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} };
 const avEl = (props: Partial<Parameters<typeof AgentView>[0]> = {}) => (
-    <AgentView agent={agent} session={null} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} workspace={workspace} onTakeOver={() => {}} strip={strip} {...props} />
+    <AgentTabsProvider agents={agentTabs}><AgentView agent={agent} session={null} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} workspace={workspace} onTakeOver={() => {}} strip={strip} {...props} /></AgentTabsProvider>
 );
 const ws = (o?: WorkspaceOpsProps) => renderToStaticMarkup(wsEl(o));
 const av = (props?: Partial<Parameters<typeof AgentView>[0]>) => renderToStaticMarkup(avEl(props));

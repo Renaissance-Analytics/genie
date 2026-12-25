@@ -50,6 +50,7 @@ import { DeckRow } from './components/DeckRow.js';
 import { Onboarding } from './components/Onboarding.js';
 import { Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
+import { AgentTabsProvider } from './agent-tabs-context.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
@@ -1240,12 +1241,12 @@ function ShellBody({
                         // workspace's strip — Dashboard, every agent of the workspace, your tabs, +, Settings — one click from each.
                         <div data-agent-in-workspace={agentWorkspace?.id ?? ''} className="flex h-full min-h-0 flex-col">
                             <ErrorBoundary surface="Agent view" resetKeys={[parsed.agentId]}>
+                            <AgentTabsProvider agents={agentWorkspace ? agentTabsOf(snapshot.agents, agentWorkspace.id) : []}>
                             <AgentView
                                 // ITS WORKSPACE'S STRIP IS ITS BAR (TopBar.tsx; the owner on beta.64: one bar for every view): the agent puts
                                 // its state, its own views and its actions at the strip's right end; nothing is drawn above or below it.
                                 strip={agentWorkspace ? {
                                     designed: parseTabs(typeof workspaceOps?.settings?.values?.['workspace_tabs'] === 'string' ? (workspaceOps.settings.values['workspace_tabs'] as string) : '{"tabs":[]}'),
-                                    agents: agentTabsOf(snapshot.agents, agentWorkspace.id),
                                     onShare: scoped || readOnly ? undefined : workspaceOps?.onShare,
                                     color: agentWorkspace.color ?? null,
                                     canDesign: !readOnly && Boolean(workspaceOps?.settings && workspaceOps.settings.values !== null),
@@ -1330,6 +1331,7 @@ function ShellBody({
                                 terminals={shownTerminals}
                                 terminalsReadOnly={readOnly}
                             />
+                            </AgentTabsProvider>
                             </ErrorBoundary>
                             {agentProblem || agentDetail.rowsPending === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
                         </div>
