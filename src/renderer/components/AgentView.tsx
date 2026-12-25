@@ -84,6 +84,8 @@ import { ProviderQuote } from './ProviderQuote.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import { TynnKeyStrip } from './TynnKeyStrip.js';
+import { TynnSyncMark, TynnSyncStrip, type SettleSync } from './TynnSync.js';
+import type { AgentSyncView } from '../../core/agent-sync-state.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../../core/tynn-key-state.js';
 import type { SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
@@ -187,6 +189,8 @@ export interface AgentOpsProps {
     readonly onSetMode: (mode: 'automated' | 'manual') => void;
     /** "Make a new key" (Tynn #1289). Absent = an older host. */
     readonly onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
+    /** Whose value of a setting is used, its own or Tynn's (Tynn #1005). Absent = this window may not say. */
+    readonly onSettleSync?: SettleSync | undefined;
     /** Its app wake cap (Tynn #1053): turns an hour an app's mail may give it, or no limit. Absent setter = no row. */
     readonly appWakeCap?: number | 'unlimited';
     readonly onSetAppWakeCap?: (cap: number | 'unlimited') => void;
@@ -385,6 +389,8 @@ export interface AgentViewProps {
     providerSignedOut?: boolean | undefined;
     /** What is the matter with its Tynn key here (`AgentDetail.tynnKey`). */
     tynnKey?: TynnKeyState | undefined;
+    /** How its settings stand with Tynn (`AgentDetail.tynnSync`). */
+    tynnSync?: AgentSyncView | undefined;
     /** The Settings tab's sub-tab — controlled, for tests that render server-side; otherwise the view keeps its own (General first). */
     settingsSection?: SettingsSection | undefined;
 }
@@ -446,7 +452,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
     chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
-    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
+    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
     // Tynn #1084: the fresh restart of an agent that cannot move is asked first.
@@ -923,6 +929,7 @@ function AgentViewBody({
                         ) : null}
                         </span>
                     ) : null}
+                            <TynnSyncMark sync={tynnSync} />
                             {/* CHAT: the way to talk to this agent (the flyout); its destination rides data-nav. Not drawn when the chat is on the page. */}
                             {chatInView ? null : (
                                 <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="chat" data-nav={chatRoute} onClick={() => onNavigate(chatRoute)} aria-label="Chat" title="Chat (⌘J)" className={BAR_ACTION}>
@@ -999,6 +1006,7 @@ function AgentViewBody({
             {/* EVERYTHING UNDER THE BAR is the page's body: notices, then the content. */}
             <div data-view-body="" className="flex min-h-0 flex-1 flex-col">
             <TynnKeyStrip key={agent.id} state={tynnKey} onRenew={ops?.onRenewTynnKey} />
+            <TynnSyncStrip key={`${agent.id} sync`} agentId={agent.id} sync={tynnSync} onSettle={ops?.onSettleSync} />
             {ops?.lastOutcome ? (
                 <p data-ops-outcome className="shrink-0 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">{ops.lastOutcome}</p>
             ) : null}

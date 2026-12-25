@@ -27,6 +27,8 @@ export const HOST_ACTIONS = {
     'agent.stop-turn': progress,
     'agent.resume-limit': answer,
     'agent.account-retry': answer,
+    // Asked again it is "settled already": safe.
+    'agent.tynn-setting': check,
     'agent.take-over': opening,
     'accounts.dismiss-offer': answer,
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.

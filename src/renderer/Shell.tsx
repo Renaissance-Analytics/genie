@@ -1317,6 +1317,7 @@ function ShellBody({
                                 coming={comingOf(snapshot, agentDetail.agent.id)}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
                                 tynnKey={agentDetail.tynnKey}
+                                tynnSync={agentDetail.tynnSync}
                                 rows={agentDetail.rows}
                                 tab={parsed.tab}
                                 lanes={parseLanes(parsed.lane)}
