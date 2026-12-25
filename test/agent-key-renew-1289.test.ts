@@ -86,6 +86,7 @@ const host = (told: string[] = []) => hostAgentKeys({
         probe: async () => ({ ok: true as const }),
         get: async (n: string) => { const v = held.get(n); return v === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value: v }; },
         set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; },
+        delete: async (n: string) => { held.delete(n); return { ok: true as const }; },
     } as never,
     tynn: () => t.tynn as never, workspaces: () => [{ id: 'ws', path: join(dir, 'workspace') }],
 } as never) as any;

@@ -48,6 +48,10 @@ describe('the workspace came with agents', () => {
         const html = renderToStaticMarkup(<ImportedAgentsView {...base} mounted={{ atlas: 'This agent gets its Tynn key when you sign in to Tynn.', bolt: '' }} />);
         expect([...html.matchAll(/data-agent-row="([^"]+)"/g)].map((m) => m[1])).toEqual(['atlas', 'bolt', 'tynn']);
         expect(html.match(/data-mounted=""/g)?.length).toBe(2);
+        expect(html, 'the one Genie cannot take').toContain('1 agent already belongs to this project and is not on this computer yet.');
+        const all = renderToStaticMarkup(<ImportedAgentsView {...base} agents={agents.filter((a) => a.refusal === null)} mounted={{ atlas: '', bolt: '' }} />);
+        expect(all).toContain('Every one of them is on this computer now.');
+        expect(all).not.toContain('not on this computer yet');
         expect(html.match(/data-mount-note=""/g)?.length).toBe(1);
         expect(html).not.toContain('data-action="mount-agent"');
         const one = renderToStaticMarkup(<ImportedAgentsView {...base} mounted={{ bolt: '' }} />);

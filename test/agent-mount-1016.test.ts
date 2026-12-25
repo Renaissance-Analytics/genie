@@ -408,6 +408,7 @@ describe('unmounting', () => {
         expect(here.held.size, 'both are gone from the keychain').toBe(0);
         expect(t.live()).toEqual(['key-1']);
         expect(await here.vault()).toMatchObject([{ userId: 'user-7', state: 'owed' }]);
+        expect(t.count('DELETE'), 'nobody else asks for it').toBe(1);
         t.user = 'user-7';
         await here.recover();
         expect(t.live()).toEqual([]);

@@ -68,14 +68,15 @@ export interface ImportedAgentsViewProps {
 
 /** "IT CAME WITH AGENTS" (Add workspace parity item 6; Genie 1's WorkspaceBroughtAgents, genie#459): offered, never automatic. */
 export function ImportedAgentsView({ workspaceId, workspaceName, path, agents, mounted, onMount, onOpen }: ImportedAgentsViewProps) {
-    const offer = importedAgentsOffer(agents);
+    const offer = importedAgentsOffer(agents.filter((a) => !Object.hasOwn(mounted, a.name)));
     return (
         <div data-imported-agents="" className="flex flex-col gap-3 text-sm">
             <div>
                 <h2 className="text-base font-semibold">{workspaceName} is ready, and it came with agents</h2>
                 {path ? <p className={muted}>It is at <span className="font-mono">{path}</span>.</p> : null}
             </div>
-            {offer.offer ? <span className="text-xs font-semibold">{offer.headline}</span> : null}
+            {/* The line stays when the last one is mounted: the rows under it do not move. */}
+            {agents.length > 0 ? <span className="text-xs font-semibold">{offer.offer ? offer.headline : 'Every one of them is on this computer now.'}</span> : null}
             <ul className="flex flex-col gap-1.5">
                 {agents.map((a) => (Object.hasOwn(mounted, a.name)
                     ? (
