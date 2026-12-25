@@ -2121,6 +2121,7 @@ function DesktopApp({ bridge }: AppProps) {
         const after = routeAfterPin(route, outcome);
         if (after !== route) navigate(after);
     };
+    const [chatAsked, setChatAsked] = useState(0);
     // ⌘B / Ctrl+B toggles the file panel of the workspace on screen (§4.3); ⌘J / Ctrl+J the chat flyout on genie
     // (the board's `Chat ⌘J`). Chords, so they work while typing.
     useEffect(() => {
@@ -2136,6 +2137,8 @@ function DesktopApp({ bridge }: AppProps) {
                 // The chat cannot close (2026-10-19): its key takes you TO it — the composer, ready to type.
                 e.preventDefault();
                 document.querySelector<HTMLElement>('[data-chat-composer] [contenteditable="true"], [data-chat-composer] textarea, [data-chat-composer] [role="textbox"]')?.focus({ preventScroll: true });
+                // Folded in a narrow window it takes no focus: the Shell opens it, then does (Tynn #1306).
+                setChatAsked((n) => n + 1);
                 return;
             }
             if (action !== 'toggle-files') return;
@@ -2569,6 +2572,7 @@ function DesktopApp({ bridge }: AppProps) {
         ) : null}
         <SoundCuesContext.Provider value={soundCuesView}>
         <Shell
+            chatAsked={chatAsked}
             alertToasts={alertToasts}
             outsideExchanges={outsideList}
             onDismissAlert={dismissAlert}
