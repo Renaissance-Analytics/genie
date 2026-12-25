@@ -679,7 +679,7 @@ async function main(): Promise<void> {
         const startupHealth = new ProviderHealthBook(async (provider) => {
             if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
             return measureProvider(provider);
-        });
+        }, say);
         // The host's own HTTPS (host-https-fetch.ts: the OS's roots and proxy routes), never Node's plain fetch.
         const startupMemory = await proxyMemory;
         const startupRoutes = (url: string) => startupMemory?.routesFor(url) ?? [{ kind: 'direct' as const }];
@@ -2021,7 +2021,7 @@ async function main(): Promise<void> {
         hostForNotes?.cliMeasured(provider);
         void readIdentity(provider);
         return health;
-    });
+    }, say);
     void providerHealth.refreshAll().then((all) => {
         for (const health of all) if (health?.fault) console.warn(`[provider-health] ${health.provider}: ${health.fault}: ${health.words}`);
     });
