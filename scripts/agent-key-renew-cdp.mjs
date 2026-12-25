@@ -322,7 +322,7 @@ try {
     // A. REVOKED
     check((await launch('a')) === USER.name, 'A1-signed-in-to-tynn');
     await openAgents();
-    await ev(`document.querySelector('[data-action="reattach-agent"][data-agent="atlas"]')?.click(); true`);
+    await ev(`document.querySelector('[data-action="mount-agent"][data-agent="atlas"]')?.click(); true`);
     check(Boolean(await waitFor('atlas', async () => record('atlas'))), 'A2-atlas-is-mounted');
     const first = await nextStart('its first start', hello);
     check(first === 1 && tynn.minted === 1, 'A3-its-first-start-has-key-1', { given: first, minted: tynn.minted });

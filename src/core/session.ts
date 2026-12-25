@@ -1751,7 +1751,8 @@ export class AgentSession {
                         // One at a time. A second request while one is parked would orphan the
                         // first resolver — a provider waiting forever on a promise nobody holds.
                         this.#approval?.resolve({ outcome: 'cancelled' });
-                        this.#approval = { approval, resolve, request };
+                        // Its own id, so an answer can name the request it was shown for (Tynn #1332).
+                        this.#approval = { approval: { ...approval, request: randomUUID() }, resolve, request };
                         this.#parkedAt = this.#now();
                         this.#options.onStateChange?.();
                     }),

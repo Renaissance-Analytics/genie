@@ -131,7 +131,7 @@ end_all
 rm -rf release "$GHOME"
 run bump-base.log npm version "$BASE" --no-git-tag-version --allow-same-version
 run build-base.log npm run build
-BASE_HASH="$(sha256sum dist/main/host.js | cut -c1-12)"
+BASE_HASH="$(node scripts/host-identity.mjs dist/main/host.js)" || fail 'the build says no host'
 echo "the base build's genie-host: $BASE_HASH"
 run package-base.log npx electron-builder --linux AppImage --publish never --config "$FEED_CONFIG"
 base_image="$(ls release/*"$BASE"*.AppImage 2>/dev/null | head -1)"
@@ -144,7 +144,7 @@ echo "installed: $APPIMAGE_FILE ($(du -h "$APPIMAGE_FILE" | cut -f1)), sha256 $(
 step "package $NEXT as the update"
 run bump-next.log npm version "$NEXT" --no-git-tag-version
 run build-next.log npm run build
-NEXT_HASH="$(sha256sum dist/main/host.js | cut -c1-12)"
+NEXT_HASH="$(node scripts/host-identity.mjs dist/main/host.js)" || fail 'the build says no host'
 echo "the update's genie-host: $NEXT_HASH"
 if [ "$NEXT_HASH" != "$BASE_HASH" ]; then echo '### client-only=NOT-CLIENT-ONLY'; fail "the two builds carry different hosts ($BASE_HASH, $NEXT_HASH)"; fi
 run package-next.log npx electron-builder --linux AppImage --publish never --config "$FEED_CONFIG"
@@ -244,6 +244,24 @@ said="$(grep -h 'only the window is updated, so this host stays' "$HOST_LOG" "$G
 [ -n "$said" ] || { tail -40 "$HOST_LOG"; fail 'genie-host did not log a client-only install'; }
 echo "genie-host said: $said"
 grep -h 'shutting down' "$HOST_LOG" && fail 'genie-host logged a shutdown'
+
+step "the host says its own version, $BASE, beside a window of $NEXT"
+LIFECYCLE="$GHOME/runtime/lifecycle.log"
+versions() { grep -h 'host genie version: ' "$LIFECYCLE" | sed 's/.*host genie version: //'; }
+echo "said by the kept host: $(versions | tail -1)"
+[ "$(versions | tail -1)" = "$BASE" ] || fail "the kept host says $(versions | tail -1), not its own $BASE"
+# The same host, started again by the newer window, from the same copy: the window's version is not the host's.
+said_n="$(versions | wc -l)"
+end_all
+"$APPIMAGE_FILE" >again-out.log 2>again-err.log &
+again=''
+for _ in $(seq 1 45); do sleep 2; p="$(host_pid)"; if [ -n "$p" ] && [ "$p" != "$host_before" ] && alive "$p" && [ "$(versions | wc -l)" -gt "$said_n" ]; then again="$p"; break; fi; done
+[ -n "$again" ] || { tail -40 again-err.log; fail "no genie-host was started again by the window of $NEXT"; }
+grep -hF "host boot pid=$again " "$LIFECYCLE" | tail -1
+grep -hF "host boot pid=$again build=$NEXT+$BASE_HASH " "$LIFECYCLE" >/dev/null || fail "the host was not started by $NEXT"
+case "$(tr '\0' ' ' <"/proc/$again/cmdline")" in *"/host/$BASE_HASH/dist/main/host.js"*) ;; *) fail "the host started again does not run the same copy (host/$BASE_HASH)" ;; esac
+echo "said by the same host started again by $NEXT: $(versions | tail -1)"
+[ "$(versions | tail -1)" = "$BASE" ] || fail "the host started by $NEXT says $(versions | tail -1), not its own $BASE"
 
 step 'tear down'
 echo

@@ -212,7 +212,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         stopToolCall: (id, toolCallId) => answered((b) => b.stopToolCall ? b.stopToolCall(id, toolCallId) : Promise.resolve({ ok: false as const, reason: 'this Genie cannot stop one call; Stop the turn instead' })),
         prompt: (id, text, attachments) => answered((b) => b.prompt(id, text, attachments)),
         resolvePrompt: (id, promptId, action) => answered((b) => b.resolvePrompt(id, promptId, action)) as never,
-        answerApproval: (id, optionId, note) => answered((b) => b.answerApproval(id, optionId, note)),
+        answerApproval: (id, optionId, note, request) => answered((b) => b.answerApproval(id, optionId, note, request)),
         addAgent: (workspaceId, input) => answered((b) => b.addAgent(workspaceId, input)),
         // TAKE OVER (Tynn #896): genie-host starts the TUI and asks this window's process to open its window.
         takeOver: (id) => answered((b) => b.takeOver(id)),

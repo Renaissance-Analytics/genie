@@ -56,12 +56,12 @@ export interface DeletePlan {
     readonly external: Array<{ system: string; action: 'kept'; optIn: string } | { system: string; action: 'removed' }>;
 }
 
-export function deletePlan(input: { outcome: 'unmount' | 'delete'; agentName: string; personaDir: string; linkedSystems: readonly string[]; alsoRemoveFrom?: readonly string[] }): DeletePlan {
+export function deletePlan(input: { outcome: 'unmount' | 'delete'; agentName: string; personaDir: string; linkedSystems: readonly string[]; alsoRemoveFrom?: readonly string[]; /** It has a Tynn key here (Tynn #1016). */ tynnKey?: boolean }): DeletePlan {
     const optIn = input.alsoRemoveFrom ?? [];
     for (const s of optIn) {
         if (!input.linkedSystems.includes(s)) throw new Error(`${input.agentName} is not linked to ${s}; nothing to remove there`);
     }
-    const removes = ['the agent record in Genie', 'its inbox registration'];
+    const removes = ['the agent record in Genie', 'its inbox registration', ...(input.tynnKey ? ['its Tynn key on this computer'] : [])];
     const keeps = ['its thread history on the provider'];
     if (input.outcome === 'delete') removes.push(`${input.personaDir}/ (every file)`, 'its stored handoff');
     else keeps.unshift(`${input.personaDir}/ (every file)`);

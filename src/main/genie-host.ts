@@ -310,6 +310,7 @@ import { deviceTokenStore } from './device-tokens.js';
 import { KeyringService, restartBrowserOnUnlock } from './keyring-service.js';
 import { hostTynnRecovery, wallClockJumps } from './host-tynn-recovery.js';
 import { hostTynnPorts } from './host-tynn-account.js';
+import { runningGenieVersion } from './genie-build-version.js';
 import { ProxyMemory } from './proxy-memory.js';
 import { TynnAccount } from './tynn-account.js';
 import { TynnAccountService } from './tynn-account-service.js';
@@ -408,6 +409,8 @@ const build = process.env.GENIE_HOST_BUILD ?? 'dev';
  */
 declare const __GENIE_TEST_HOST_MARK__: string | undefined;
 const hostMark = typeof __GENIE_TEST_HOST_MARK__ === 'string' ? __GENIE_TEST_HOST_MARK__ : '';
+/** This host's own version, from the folder it runs from: what Tynn's min_genie is held to. */
+const hostGenieVersion = runningGenieVersion(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json'), build);
 const hostAppVersion = build.includes('+') ? build.slice(0, build.lastIndexOf('+')) : build;
 const IDLE_MS = hostIdleMs(process.env.GENIE_HOST_IDLE_MS);
 /** What this host can have — a window, the Genie browser, an elevation — from ONE helper: all three in the app, none on plain Node (genie-cloud). */
@@ -471,6 +474,7 @@ async function main(): Promise<void> {
     if (process.platform !== 'win32') chmodSync(endpoint, 0o600);
 
     lifecycleLog(`host boot pid=${process.pid} build=${build} endpoint=${endpoint}`);
+    lifecycleLog(`host genie version: ${hostGenieVersion ?? 'unknown'}`);
     // Which host code this is, for the host-update row (Tynn #1036 P6-2): the update's build has a mark, the base's none.
     if (hostMark !== '') lifecycleLog(`host build mark: ${hostMark}`);
     // ITS START, SAID AS IT GOES (Tynn #1153): the launcher waits for as long as this moves (core/start-progress.ts).
@@ -1037,6 +1041,7 @@ async function main(): Promise<void> {
         file: join(home, 'credentials', 'tynn.json'),
         host: () => TYNN_HOST,
         secrets: keychain,
+        genieVersion: hostGenieVersion,
         proxyRoutes: (url) => memory.routesFor(url),
         log: say,
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
@@ -1160,10 +1165,13 @@ async function main(): Promise<void> {
         settled: () => stores.registrySettled(),
         onPrepared: () => { tynnRecovery?.kick(); void agentSettings?.look('bound'); },
         onTakeOverAsked: () => { void agentSettings?.look('bound'); },
-        onKeyState: (id) => phoneRegistryNow?.touchAgent(id as AgentId),
+        // Its page, and its row in the workspace's list of agents.
+        onKeyState: (id) => { phoneRegistryNow?.touchAgent(id as AgentId); phoneRegistryNow?.touch(); },
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
         whereabouts: (agent) => hostRegistry.whereabouts(agent),
         readAgainFor: (id) => hostRegistry.readAgainFor(id),
+        current: (id) => (phoneRegistryNow ?? hostRegistry).find(id as AgentId),
+        onSettled: () => { tynnRecovery?.kick(); },
         log: (line) => { say(line); },
         // ...and a mounted one takes the settings Tynn holds for it, written before its first session gets its servers.
         onAdopted: async (agent, settings, kept) => {
@@ -2578,6 +2586,7 @@ async function main(): Promise<void> {
     phoneRegistry.setProbe(withComms((id) => host.probe(id), (id) => own.inbox.involving(id, 2000)));
     phoneRegistry.setHandoffProbe((id) => own.attention.lastHandoff(id));
     phoneRegistry.setSafeMode(() => safeMode.view());
+    phoneRegistry.setTynnMissing((id) => agentKeys.missing(id));
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
     phoneRegistry.setComing((id) => restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
@@ -3205,6 +3214,17 @@ async function main(): Promise<void> {
             lifecycleLog(`agent tynn key asked for agent=${agent.id}${revokeUnused ? ' revoke-unused' : ''} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
             if (answer.ok) void tynnRecovery?.recover();
             return answer;
+        },
+        // MOUNTED AND UNMOUNTED (Tynn #1016): one click gets the agent's key, one takes back exactly that key.
+        inTynn: {
+            mount: async (agent) => {
+                const missing = await agentKeys.mount(agent);
+                lifecycleLog(`agent mounted agent=${agent.id} tynn=${missing === null ? 'ready' : 'waits'}`);
+                return missing;
+            },
+            leave: (ids) => agentKeys.leave(ids),
+            hasKey: (id) => agentKeys.hasKey(id),
+            bound: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? ((await agentKeys.bindings(agent)) ?? []).map((b) => b.remoteId) : []; },
         },
         // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
         tynnSync: { view: settingsQueue.view, resolve: settingsQueue.resolve, startAnew: settingsQueue.startAnew },

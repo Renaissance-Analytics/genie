@@ -78,7 +78,7 @@ createRoot(document.getElementById('root')!).render(<S {...props} />);
 const { build } = await import('vite');
 const { default: tailwindcss } = await import('@tailwindcss/vite');
 // The tree is the root, as for the app's page: Tailwind scans from it, and without src/renderer Genie's own colours are missing.
-await build({ configFile: false, root: resolve('.'), base: './', logLevel: 'warn', plugins: [tailwindcss()], define: { __GENIE_VERSION__: '"fixture"' }, esbuild: { jsx: 'automatic' }, build: { outDir: join(work, 'dist'), emptyOutDir: true, rollupOptions: { input: join(work, 'index.html') } } });
+await build({ configFile: false, root: resolve('.'), base: './', logLevel: 'warn', plugins: [tailwindcss()], esbuild: { jsx: 'automatic' }, build: { outDir: join(work, 'dist'), emptyOutDir: true, rollupOptions: { input: join(work, 'index.html') } } });
 
 const SHOTS = [
     { name: 'update-window-failed', shot: 'notes', action: '[data-action="launcher-updates"]', click: '[data-update-chip]', then: { name: 'update-window-track-notes', click: '[data-action="update-check"]' } },

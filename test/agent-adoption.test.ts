@@ -68,9 +68,9 @@ describe('which agents a workspace brought (pure)', () => {
     it('the offer: only when something is unregistered; Genie 1’s headline counts them', () => {
         expect(importedAgentsOffer([])).toEqual({ offer: false, headline: '' });
         const one = importedAgents({ files: [{ folder: 'atlas' }], registered: [] });
-        expect(importedAgentsOffer(one).headline).toBe('1 agent already belongs to this project and is not registered on this machine.');
+        expect(importedAgentsOffer(one).headline).toBe('1 agent already belongs to this project and is not on this computer yet.');
         const two = importedAgents({ files: [{ folder: 'atlas' }, { folder: 'bolt' }], registered: [] });
-        expect(importedAgentsOffer(two)).toEqual({ offer: true, headline: '2 agents already belong to this project and are not registered on this machine.' });
+        expect(importedAgentsOffer(two)).toEqual({ offer: true, headline: '2 agents already belong to this project and are not on this computer yet.' });
     });
 
     it('the sacred grant is Tynn’s, from the linked project’s row; nothing else grants it', () => {
