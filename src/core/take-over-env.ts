@@ -56,9 +56,9 @@ export function takeOverEnv(endpoint: McpEndpoint | null): Record<string, string
 }
 
 /** Claude Code's `.mcp.json` entry: the header references the variable; the value never appears. */
-export function claudeMcpConfig(input: { mcpUrl: string }): { mcpServers: Record<string, { type: 'http'; url: string; headers: Record<string, string> }> } {
+export function claudeMcpConfig(input: { mcpUrl: string; /** What this entry alone says to Genie. */ headers?: Readonly<Record<string, string>> }): { mcpServers: Record<string, { type: 'http'; url: string; headers: Record<string, string> }> } {
     assertLoopback(input.mcpUrl);
-    return { mcpServers: { genie: { type: 'http', url: input.mcpUrl, headers: { Authorization: 'Bearer ${GENIE_MCP_TOKEN}' } } } };
+    return { mcpServers: { genie: { type: 'http', url: input.mcpUrl, headers: { Authorization: 'Bearer ${GENIE_MCP_TOKEN}', ...input.headers } } } };
 }
 
 /** Codex's `config.toml` block: `bearer_token_env_var` keeps the token out of the file entirely. */

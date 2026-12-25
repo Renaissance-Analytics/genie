@@ -108,6 +108,8 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         off: (how: 'unmount' | 'delete') => then(deleteAgent(ops, agent().id, how, [])),
         /** What a start gives it, and what its chat then says. */
         start: async (workspace = 'ws', record = agent(workspace)) => ({ servers: (await prep.prepare(record, new AbortController().signal)).map((s) => s.name), said: prep.note(record.id as AgentId) }),
+        /** What a Take Over's window is given, and what the agent's own chat says meanwhile. */
+        takeOver: async (workspace = 'ws') => { const got = await prep.takeOver(agent(workspace), 20_000); return { server: got.server?.name ?? null, why: got.why, said: prep.note(agent(workspace).id) }; },
     };
 }
 const TOOLS = { servers: ['tynn'], said: null };
@@ -132,6 +134,15 @@ describe('an agent put back on this computer has its Tynn tools (Tynn #1315)', (
         expect(await here.start(), 'its next start').toEqual(TOOLS);
         expect(t.agents.map((a) => a.name), 'still one agent in Tynn').toEqual(['atlas']);
         expect(t.agents[0]!.tokens, 'one key asked for, not one a start').toHaveLength(2);
+    });
+    it('a Take Over has them too, and hands no other agent’s', async () => {
+        const { t, here } = await begin();
+        await here.off('unmount'); await here.mount();
+        expect(await here.takeOver()).toEqual({ server: 'tynn', why: null, said: null });
+        await here.addWorkspace('ws2', join(dir, 'ws2')); await here.mount('ws2');
+        await here.start('ws2');
+        expect(await here.takeOver('ws2')).toEqual({ server: null, why: 'conflict', said: expect.stringMatching(TWIN) });
+        expect(t.agents[0]!.tokens, 'and no key was asked for it').toHaveLength(2);
     });
     it('its workspace removed from Genie, then added again', async () => {
         const { here } = await begin();

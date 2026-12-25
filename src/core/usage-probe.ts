@@ -1,7 +1,7 @@
 import type { AccountRecord } from './accounts.js';
 import type { CliReading } from './cli-readings.js';
 import type { Headroom } from './headroom.js';
-import { usageFailureCode, type UsageFailure } from './usage-failure.js';
+import { USAGE_FAILURE, usageFailureCode, type UsageFailure } from './usage-failure.js';
 
 /** A reading of an account younger than this needs no probe; and no account is probed twice in it (Tynn #1084). */
 export const PROBE_STALE_MS = 15 * 60_000;
@@ -30,6 +30,8 @@ export interface UsageProbePorts {
      * Claude Code afresh (a live state not read yet must not refuse the account the person is signed in to).
      */
     readonly canRead: (account: AccountRecord) => UsageFailure | null | Promise<UsageFailure | null>;
+    /** Whether a read of this account is paid for by use (Tynn #1205): then only the person asks for one. Absent: none is. */
+    readonly costs?: (account: AccountRecord) => Promise<boolean>;
     /** When the account's last reading was shown (a real run's or a probe's), or `null` when it has none. */
     readonly lastReadingAt: (accountId: string) => number | null;
     /** The reading, offered under THAT account (never another's, #1070). */
@@ -37,6 +39,13 @@ export interface UsageProbePorts {
     /** Something the panel shows changed. */
     readonly changed: () => void;
     readonly now: () => number;
+}
+
+export interface UsageProbeAsk {
+    /** The person asked for THIS account, now. */
+    readonly manual?: boolean;
+    /** Genie asks, and an earlier reading does not count: somebody just signed in. */
+    readonly atOnce?: boolean;
 }
 
 export type UsageProbeOutcome = 'read' | 'skipped' | 'failed';
@@ -49,26 +58,48 @@ export type UsageProbeOutcome = 'read' | 'skipped' | 'failed';
  *  - no account is asked twice in 15 min, whichever triggers asked and whether the last read worked;
  *  - one read at a time per account: triggers that arrive together share it.
  * "Check usage now" (`manual`) asks at once, whatever the 15-min rules say; it still shares a read under way.
+ * WHERE A READ IS PAID FOR BY USE (Tynn #1205) none of the triggers reads it: only `manual`, which is the person's own click. One click
+ * is one read: if an update of the CLI ends it once it was sent, it is not sent again, and the panel says it was ended.
  */
 export class UsageProbes {
     readonly #p: UsageProbePorts;
     readonly #running = new Map<string, Promise<UsageProbeOutcome>>();
     readonly #askedAt = new Map<string, number>();
+    /** Asked by Genie, and being found out whether that would cost: triggers that arrive together share the answer. */
+    readonly #deciding = new Map<string, Promise<UsageProbeOutcome>>();
     readonly #failed = new Map<string, { code: string; reason: string; at: number }>();
 
     constructor(ports: UsageProbePorts) { this.#p = ports; }
 
-    request(account: AccountRecord, options: { readonly manual?: boolean } = {}): Promise<UsageProbeOutcome> {
+    request(account: AccountRecord, options: UsageProbeAsk = {}): Promise<UsageProbeOutcome> {
         const under = this.#running.get(account.id);
         if (under) return under;
-        const now = this.#p.now();
-        if (options.manual !== true) {
-            const last = this.#p.lastReadingAt(account.id);
+        if (options.manual === true) return this.#start(account);
+        if (options.atOnce !== true) {
+            const now = this.#p.now(), last = this.#p.lastReadingAt(account.id);
             if (last !== null && now - last < PROBE_STALE_MS) return Promise.resolve('skipped');
             const asked = this.#askedAt.get(account.id);
             if (asked !== undefined && now - asked < PROBE_STALE_MS) return Promise.resolve('skipped');
         }
-        this.#askedAt.set(account.id, now);
+        const { costs } = this.#p;
+        if (!costs) return this.#start(account);
+        const deciding = this.#deciding.get(account.id) ?? this.#unasked(account, costs).finally(() => { this.#deciding.delete(account.id); });
+        this.#deciding.set(account.id, deciding);
+        return deciding;
+    }
+
+    /** Genie's own asking: nothing is read, noted or shown when it would cost, or when that cannot be told. */
+    async #unasked(account: AccountRecord, costs: (account: AccountRecord) => Promise<boolean>): Promise<UsageProbeOutcome> {
+        const before = this.#askedAt.get(account.id);
+        try { if (await costs(account)) return 'skipped'; } catch { return 'skipped'; }
+        // The person may have asked meanwhile: that read is shared, or was this one.
+        const under = this.#running.get(account.id);
+        if (under) return under;
+        return this.#askedAt.get(account.id) === before ? this.#start(account) : 'skipped';
+    }
+
+    #start(account: AccountRecord): Promise<UsageProbeOutcome> {
+        this.#askedAt.set(account.id, this.#p.now());
         const run = this.#read(account).finally(() => { this.#running.delete(account.id); this.#p.changed(); });
         this.#running.set(account.id, run);
         this.#p.changed();
@@ -76,11 +107,14 @@ export class UsageProbes {
     }
 
     async #read(account: AccountRecord): Promise<UsageProbeOutcome> {
+        let sent = false;
         try {
             const once = async (reading?: CliReading): Promise<{ refused: UsageFailure } | { room: Headroom }> => {
+                if (sent && await this.#isPaid(account)) return { refused: { code: USAGE_FAILURE.ended, detail: 'An update of the CLI ended this reading. A second one costs, or may cost, so it was not made again.' } };
                 const refused = await this.#p.canRead(account);
                 if (refused !== null) return { refused };
                 reading?.signal.throwIfAborted();
+                sent = true;
                 return { room: await this.#p.read(account, reading) };
             };
             const got = await (this.#p.turn ? this.#p.turn(account, once) : once());
@@ -93,6 +127,11 @@ export class UsageProbes {
             this.#failed.set(account.id, { code: usageFailureCode(error), reason: error instanceof Error ? error.message : String(error), at: this.#p.now() });
             return 'failed';
         }
+    }
+
+    /** Whether a read of it costs; when that cannot be told, it does. */
+    async #isPaid(account: AccountRecord): Promise<boolean> {
+        try { return await this.#p.costs?.(account) ?? false; } catch { return true; }
     }
 
     state(accountId: string): UsageProbeState | null {

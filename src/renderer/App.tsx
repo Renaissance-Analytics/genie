@@ -47,7 +47,8 @@ import { dockHolder, pinPanel, routeAfterPin, type DockNotice, type PinnedPanel 
 import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../core/keys.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
 import { deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
-import type { StartRefused } from '../core/start-refused.js';
+import { heldForSeveral, waitingWith, type StartRefused } from '../core/start-refused.js';
+import { useTakeOvers } from './use-take-overs.js';
 import { sendAll, type SendAllItem, type SendAllState, type SendOutcome } from '../core/send-all.js';
 import type { Attachment } from '../core/prompt-content.js';
 import { copyToClipboard } from './clipboard.js';
@@ -74,7 +75,8 @@ import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
-import { accountsActionOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
+import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
+import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { AgentWindows, connectRemote, type RemoteClient, type RemoteState, type BrowseAbout } from './remote-bridge.js';
 import { redialer } from './remote-redial.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
@@ -1445,6 +1447,13 @@ function DesktopApp({ bridge }: AppProps) {
         if (!opened) { showAlert({ title, body: 'This window cannot open a Take Over window for another machine.' }); return; }
         void opened.then((o) => { if (!o.ok) showAlert({ title, body: o.reason }); });
     }, [remote.state?.connected, remote.state?.host, remote.url, showAlert]);
+    const takeOvers = useTakeOvers({
+        ask: (agentId) => resolvedBridge ? resolvedBridge.takeOver(agentId) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+        // Another machine's agent (Tynn #529 part A): its TUI started there; its Take Over window opens HERE.
+        opened: (r) => openCompanion(r, 'Take over'),
+        // A window that drives another machine keeps a refusal under its title bar.
+        saidElsewhere: () => remote.state?.connected === true,
+    });
     const designSignIn = useCallback(() => {
         void resolvedBridge?.designSignIn?.().then((r) => { if (!r.ok) { showAlert({ title: 'Design sign-in could not start', body: r.reason }); return; } openCompanion(r, 'Design sign-in'); }, () => {});
     }, [resolvedBridge, showAlert, openCompanion]);
@@ -1459,7 +1468,12 @@ function DesktopApp({ bridge }: AppProps) {
     /** An account action from outside the Accounts popover: refused, it says why, with Retry (Tynn #1160). */
     const actOnAccounts = useCallback((action: AccountsAction, title: string): void => {
         const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => actOnAccounts(action, title) } });
-        void accountsAct(action).then((r) => { if (!r.ok) refused(r.reason); }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
+        void accountsAct(action).then((r) => {
+            if (r.ok) return;
+            // Not a refusal: who is billed, asked before the switch (Tynn #1205).
+            if (r.confirm) { showAlert({ title: r.confirm.known ? PAID_PER_USE : PAYMENT_UNKNOWN, body: r.reason, action: { label: 'Switch', run: () => actOnAccounts(confirmedAction(action), title) } }); return; }
+            refused(r.reason);
+        }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
     }, [accountsAct, showAlert]);
     // A FAILED SIGN-IN TRIED AGAIN OR PUT AWAY, in any window, takes its notice here with it (Tynn #1165).
     const failedSignIns = useRef<readonly string[]>([]);
@@ -1573,7 +1587,8 @@ function DesktopApp({ bridge }: AppProps) {
     // from the same stream the Agent view reads (`core/chat-view.ts`).
     const { detail: chatDetail, problem: chatProblem } = useAgentDetail(resolvedBridge, chatSubject, false);
     // What was pressed is over once the host shows its outcome, answered or not (Tynn #1285).
-    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
+    const knownAccounts = useMemo(() => accountsSnapshot?.providers.flatMap((p) => p.accounts), [accountsSnapshot]);
+    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
 
     // The selected stream row — the Inspector's subject. Deliberately NOT in the URL: the
     // design says the Inspector is closed on arrival and does not remember being open across
@@ -2421,12 +2436,12 @@ function DesktopApp({ bridge }: AppProps) {
                 <div className="flex h-full flex-col">
                     <RemoteRefusalBar refusal={remote.state.lastRefusal} needsBaton={false} driver={remote.state.driver} onTakeControl={() => {}} onDismiss={remote.clearRefusal} />
                     <div className="min-h-0 flex-1">
-                        <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} />
+                        <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} />
                     </div>
                 </div>
             );
         }
-        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} />;
+        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} />;
     }
     // THE FLOW EDITOR IN ITS OWN WINDOW (genie#1204, Genie 1's genie#505): fancy-flow's canvas and nothing else.
     if (parsed.surface === 'flow') {
@@ -2794,7 +2809,7 @@ function DesktopApp({ bridge }: AppProps) {
             filesWorkspaceId={filesWorkspaceId}
             onToggleFilesPin={toggleFilesPin}
             filesPopped={filesPopped}
-            dockNotice={dockNotice}
+            dockNotice={dockNotice?.kind === 'held' ? { ...dockNotice, reason: heldForSeveral(dockNotice.reason, waitingWith(dockNotice, snapshot.agents)) } : dockNotice}
             onDismissDockNotice={() => setDockNotice(null)}
             onFilesDirtyChange={setFilesDirty}
             onPopOutFiles={filesWindows ? (id) => moveFilePanel(() => filesWindows.popOut(id), () => {
@@ -2813,12 +2828,10 @@ function DesktopApp({ bridge }: AppProps) {
             windowChrome={windowChromeOf({ local: ownBridge })}
             // Only for this machine's own host: another machine's host is updated from its own prompt (Tynn #1108).
             clientBuild={resolvedBridge !== undefined && resolvedBridge === ownBridge ? ownBridge.clientBuild ?? null : null}
-            // A refused Take over is said, never a dead click (Tynn #529): a remote window's bridge keeps it under the title bar.
-            onTakeOver={(agentId) => { void resolvedBridge?.takeOver(agentId).then((r) => {
-                if (!r.ok) { if (!remote.state?.connected) showAlert({ title: 'Take over', body: r.reason }); return; }
-                // Another machine's agent (Tynn #529 part A): its TUI started there; its Take Over window opens HERE.
-                openCompanion(r, 'Take over');
-            }, (error: unknown) => showAlert({ title: 'Take over', body: error instanceof Error ? error.message : String(error) })); }}
+            // Its wait shows at once and a refusal stays until it is read (Tynn #529, #1230).
+            onTakeOver={takeOvers.start}
+            takeOvers={takeOvers.asks}
+            onDismissTakeOver={takeOvers.dismiss}
             {...(resolvedBridge?.crashReport ? { crashReport: { draft: () => resolvedBridge.crashReport!.draft(), send: (text: string, notes: string) => resolvedBridge.crashReport!.send(text, notes), copy: (text: string) => copyToClipboard({ plain: text }) } } : {})}
             {...(resolvedBridge?.scratchTerminal ? { onOpenScratchTerminal: (workspaceId: string) => resolvedBridge.scratchTerminal!(workspaceId).then((r) => { if (r.ok) openCompanion(r, 'Terminal'); return r; }) } : {})}
             // The Dashboard's broken-row Restart and every Start: the one restart (genie#1238). A refusal is logged, never dropped silently.

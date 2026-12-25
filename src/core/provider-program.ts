@@ -1,6 +1,5 @@
 import { posix, win32 } from 'node:path';
 import { genieCopy, inNodeModules, occupiedPlace, otherCopies, type CopyPorts, type CopyUsed, type ProviderCopy } from './provider-copies.js';
-import { commandWord } from './php-versions.js';
 import { findProgram } from './program-lookup.js';
 import { PROVIDER_PROGRAM_PROBLEM, isProviderProgramProblem, providerOfProgramProblem } from './provider-program-words.js';
 
@@ -217,11 +216,6 @@ export function terminalProgram(provider: string, configured: string | undefined
     const beside = win32.join(win32.dirname(file), 'node.exe');
     const node = batch && ports.isFile(beside) ? beside : findProgram('node', { platform: 'win32', env: { ...ports.env }, isFile: ports.isFile });
     return node === null ? asItIs : { words: [node, target], file: node };
-}
-
-/** {@link terminalProgram} as a terminal's command line. */
-export function terminalCommand(...asked: Parameters<typeof terminalProgram>): string {
-    return terminalProgram(...asked).words.map(commandWord).join(' ');
 }
 
 /** What is wrong when a wrapper hides the program, naming the file; `null` when nothing is. Ends without a full stop: callers go on. */

@@ -33,7 +33,7 @@ describe('in the host: named from the start, and on Retry', () => {
             setActive: async (id) => { active.push(id); }, activated: () => {}, recordIdentity: async () => {}, forget: async (id) => { book.delete(id); }, removeDir: () => ({ ok: true }),
             open: async () => {}, changed: () => {}, tell: () => {}, platform: 'linux',
             login: () => new Promise((resolve, reject) => { logins.push({ resolve, reject }); }),
-            logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, signedInNow: async () => false,
+            logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, signedInNow: async () => false,
             prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
         });
         const over = () => vi.waitFor(() => expect(s.view()).toEqual([]));
@@ -69,7 +69,7 @@ describe('in the host: named from the start, and on Retry', () => {
     });
     it('two names are two accounts; one name clicked twice is one', async () => {
         const w = world();
-        await Promise.all([w.s.useAnother('console', undefined, { label: 'Studio' }), w.s.useAnother('console', undefined, { label: 'Studio' }), w.s.useAnother('console', undefined, { label: 'Lab' })]);
+        await Promise.all([w.s.useAnother('console', undefined, { label: 'Studio', activate: false }), w.s.useAnother('console', undefined, { label: 'Studio', activate: false }), w.s.useAnother('console', undefined, { label: 'Lab', activate: false })]);
         expect(w.added).toEqual([{ method: 'console', label: 'Studio' }, { method: 'console', label: 'Lab' }]);
     });
     it('the action carries a trimmed name and the tick, and nothing else a window sent', () => {
@@ -120,7 +120,7 @@ describe('on screen', () => {
         await type(nameField(form), ' Studio ');
         expect(submit(form).disabled).toBe(false);
         await click([...form.querySelectorAll('[data-add-account-method] button, [data-add-account-method] [role="radio"]')].find((b) => /Console/.test(b.textContent ?? '')) ?? null);
-        await click(form.querySelector('[data-add-account-activate] input, [data-add-account-activate] [role="checkbox"]'));
+        // Choosing Console takes the tick off (Tynn #1205).
         await send(form);
         expect(asked(onAct)).toEqual([{ kind: 'use-another', method: 'console', label: 'Studio', activate: false }]);
         expect(place.querySelector('[data-add-account]')).toBeNull();

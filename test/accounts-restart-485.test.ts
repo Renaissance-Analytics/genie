@@ -20,7 +20,7 @@ const HOUR = 3_600_000;
 const T0 = 100 * HOUR;
 const A = `account_${'a'.repeat(32)}`;
 const B = `account_${'b'.repeat(32)}`;
-const KNOWN: KnownAccount[] = [{ id: A, provider: 'claude', label: 'Work Max' }, { id: B, provider: 'claude', label: 'ada@example.invalid' }];
+const KNOWN: KnownAccount[] = [{ id: A, provider: 'claude', label: 'Work Max', payment: 'subscription' }, { id: B, provider: 'claude', label: 'ada@example.invalid', payment: 'subscription' }];
 const near: AccountHeadroom = { provider: 'claude', accountId: A, runId: 'r', windows: [{ refreshed: false, window: '5h', leftPct: 5, over: false, resetsAtMs: T0 + HOUR }],
     room: { plan: null, window: '5h', leftPct: 5, resetsAtMs: T0 + HOUR, over: false, windows: [] } };
 
