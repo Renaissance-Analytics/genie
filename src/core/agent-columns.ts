@@ -21,6 +21,8 @@ export interface AgentColumns {
 
 /** Narrower than this, the work draws its rows and filters for a narrow column (Tynn #1297). The same number is in their classes. */
 export const WORK_NARROW_BELOW = 380;
+/** Narrower than this, the find box has a line of its own and the filters stand under it (Tynn #1306). The same number is in ChipsRow's classes. */
+export const WORK_FILTERS_BELOW = 380;
 /** Narrower than this, the bar folds what does not fit into its ⋯ menu (Tynn #1297). The same number is in TopBar's classes. */
 export const BAR_FOLDS_BELOW = 640;
 export const barFolds = (view: number | null): boolean => view !== null && view > 0 && view < BAR_FOLDS_BELOW;

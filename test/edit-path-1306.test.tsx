@@ -1,0 +1,83 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FileEditFact, StreamEvent } from '../src/core/stream-event.js';
+import { LedgerRowCache, ledgerRow, type TimedEvent } from '../src/core/stream-view.js';
+import { Stream } from '../src/renderer/components/Stream.js';
+import { TurnCards } from '../src/renderer/components/TurnCards.js';
+
+/**
+ * AN EDITED FILE IS SAID BY ITS PATH FROM THE WORKSPACE, AND ITS NAME IS NEVER CUT (Tynn #1306). At 1440 px the row of an edit
+ * said `D:\projects\gen…`: the same words for every file. The drawn pixels are measured in the real app
+ * (scripts/agent-narrow-cdp.mjs).
+ */
+const edit = (over: { file?: string; edits?: readonly Partial<FileEditFact>[] }): TimedEvent => ({
+    id: 'e1', at: 1_000,
+    event: {
+        kind: 'tool', toolCallId: 't1', name: 'Edit', title: 'Edit', toolKind: 'edit', status: 'completed',
+        rawInput: over.file === undefined ? null : { file_path: over.file, old_string: 'one', new_string: 'two' },
+        ...(over.edits ? { edits: over.edits.map((e) => ({ kind: 'update', plus: 1, minus: 0, diff: '', ...e })) } : {}),
+    } as unknown as StreamEvent,
+});
+/** What the row says: its words, the part of them that is never cut, and what hovering says. */
+const said = (row: TimedEvent, root?: string) => { const r = ledgerRow(row, { root }); return [r.main, r.main.slice(r.fileAt), r.title]; };
+
+describe('what an edit is called', () => {
+    it('a file in the workspace: its path from there; the whole path on hover', () => {
+        expect(said(edit({ file: '/w/docs/src/core/agent-columns.ts' }), '/w/docs')).toEqual(['src/core/agent-columns.ts', 'agent-columns.ts', '/w/docs/src/core/agent-columns.ts']);
+        expect(said(edit({ file: 'C:\\w\\docs\\src\\notes.md' }), 'C:\\w\\docs')).toEqual(['src\\notes.md', 'notes.md', 'C:\\w\\docs\\src\\notes.md']);
+        expect(said(edit({ file: '/w/docs/notes.md' }), '/w/docs')).toEqual(['notes.md', 'notes.md', '/w/docs/notes.md']);
+    });
+
+    it('a file outside it keeps its whole path, also one that only begins like it or climbs out of it', () => {
+        for (const file of ['/etc/hosts', '/w/docs-old/notes.md', '/w/docs/../other/notes.md']) expect(said(edit({ file }), '/w/docs').slice(0, 1)).toEqual([file]);
+    });
+
+    it('with no workspace known it is the whole path, and its name is still the part that stays', () => {
+        expect(said(edit({ file: '/w/docs/notes.md' }))).toEqual(['/w/docs/notes.md', 'notes.md', '/w/docs/notes.md']);
+    });
+
+    it('an edit reported as a list of files: each path from the workspace, how many more, and a move to its new name', () => {
+        expect(said(edit({ edits: [{ path: '/w/docs/src/a.ts' }, { path: '/w/docs/src/b.ts' }] }), '/w/docs').slice(0, 2)).toEqual(['src/a.ts and 1 more file', 'a.ts and 1 more file']);
+        expect(said(edit({ edits: [{ path: '/w/docs/src/a.ts', movePath: '/w/docs/lib/b.ts' }] }), '/w/docs').slice(0, 2)).toEqual(['src/a.ts → lib/b.ts', 'b.ts']);
+    });
+
+    it('an edit that names no file says what it said', () => {
+        const row = ledgerRow(edit({}), { root: '/w/docs' });
+        expect([row.main, row.fileAt, row.title]).toEqual(['Edit', undefined, undefined]);
+    });
+
+    it('a kept row is said anew once the workspace is known', () => {
+        const cache = new LedgerRowCache(), row = edit({ file: '/w/docs/src/a.ts' });
+        expect(cache.row(row, {}).main).toBe('/w/docs/src/a.ts');
+        const now = cache.row(row, { root: '/w/docs' });
+        expect(now.main).toBe('src/a.ts');
+        expect(cache.row(row, { root: '/w/docs' })).toBe(now);
+    });
+});
+
+describe('how it is drawn', () => {
+    let host: HTMLDivElement;
+    let root: Root;
+    beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+    afterEach(() => { act(() => root.unmount()); host.remove(); });
+    const classes = (selector: string) => (host.querySelector(selector)?.getAttribute('class') ?? '').split(/\s+/);
+    const row = edit({ file: '/w/docs/src/core/agent-columns.ts' });
+    const parts = () => [host.querySelector('[data-folder]')?.textContent, host.querySelector('[data-file]')?.textContent, host.querySelector('[data-main]')?.getAttribute('title')];
+
+    it('in the Stream: the folder gives way, the file’s name does not', () => {
+        act(() => root.render(<Stream rows={[row]} lanes={null} at={null} selectedId={null} onSelect={() => {}} root="/w/docs" />));
+        expect(parts()).toEqual(['src/core/', 'agent-columns.ts', '/w/docs/src/core/agent-columns.ts']);
+        expect(classes('[data-folder]')).toEqual(expect.arrayContaining(['truncate', 'min-w-0', 'shrink-[999]']));
+        // Longer than the whole column it goes on to a second line, never out of sight.
+        expect(classes('[data-file]')).toEqual(expect.arrayContaining(['whitespace-normal', '[overflow-wrap:anywhere]']));
+        expect(classes('[data-file]')).not.toContain('truncate');
+        expect(classes('[data-main]')).not.toContain('truncate');
+    });
+
+    it('in a turn’s card the same', () => {
+        act(() => root.render(<TurnCards cards={[{ n: 1, title: 'Turn 1', meta: '', at: 1_000, open: true, chips: [], rowIds: ['e1'] }] as never} rows={[row]} activity={[row]} durations={new Map()} agentName="atlas" selectedId={null} onSelect={() => {}} root="/w/docs" />));
+        expect(parts()[0]).toBe('src/core/');
+    });
+});

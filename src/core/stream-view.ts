@@ -107,6 +107,8 @@ export interface LedgerRow {
     meta: string | null;
     /** Hover words for the row (a cost figure's meaning, Tynn #747); absent = none. */
     title?: string | undefined;
+    /** An edit's `main` names a file: its name begins here, and only what stands before it may be cut (Tynn #1306). */
+    fileAt?: number | undefined;
     /** `warn` = a tool still running (the board's amber `running`). */
     metaTone: 'default' | 'bad' | 'warn';
     /**
@@ -143,6 +145,8 @@ export interface RowContext {
     diff?: { plus: number; minus: number; newFile: boolean } | undefined;
     /** The agent's name, so its message rows are labelled with it rather than "agent". */
     agentName?: string | undefined;
+    /** The workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     /**
      * For a compaction divider: the highest turn that had STARTED before it (the board's `turns 1–11 summarised`).
      * Derived from the ledger's turn markers by the caller, not reported — a compaction summarises the whole context

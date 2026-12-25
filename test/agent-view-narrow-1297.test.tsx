@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { barFolds, WORK_KEEP, WORK_NARROW_BELOW } from '../src/core/agent-columns.js';
+import { BAR_FOLDS_BELOW, barFolds, WORK_FILTERS_BELOW, WORK_KEEP, WORK_NARROW_BELOW } from '../src/core/agent-columns.js';
 import type { LiveSession } from '../src/core/roster.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
 import type { LedgerRow, TimedEvent } from '../src/core/stream-view.js';
@@ -13,11 +13,11 @@ import { splitSeconds, StreamRow } from '../src/renderer/components/StreamRow.js
 import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
 
 /**
- * AT 1280 PX THE AGENT VIEW'S ROWS CAN BE READ AND ITS BAR IS NOT CROWDED (Tynn #1297). The view has 552 px there, its work
- * 268, and at 1440 the work has 400. What is drawn in a narrow work column is a container query, so these read the classes
+ * AT 1280 AND AT 1440 PX THE AGENT VIEW'S ROWS CAN BE READ AND ITS BAR IS NOT CROWDED (Tynn #1297, #1306). The view has 552 px
+ * and 712, its work 268 and 400; at 1920 they have 1192 and 717, and nothing is drawn differently there. What is drawn in a narrow work column is a container query, so these read the classes
  * that say it; the real pixels, the 25 letters among them, are measured in the real app (scripts/agent-narrow-cdp.mjs).
  */
-const NARROW = `@max-[${WORK_NARROW_BELOW}px]/work:`;
+const NARROW = `@max-[${WORK_NARROW_BELOW}px]/work:`, FILTERS = `@max-[${WORK_FILTERS_BELOW}px]/work:`;
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
@@ -26,19 +26,25 @@ const q = (selector: string) => host.querySelector(selector) as HTMLElement | nu
 const classes = (selector: string) => (q(selector)?.getAttribute('class') ?? '').split(/\s+/);
 
 describe('where it starts', () => {
-    it('the work is narrow at 1280 and at 1024, never with the 400 px it has at 1440', () => {
-        expect(WORK_NARROW_BELOW).toBeGreaterThan(268);
-        expect(WORK_NARROW_BELOW).toBeLessThanOrEqual(WORK_KEEP);
-        // It is drawn by classes, and a class cannot read a constant: every one of them has this number.
+    it('the work is narrow with the 400 px it has at 1440, and as ever with the 717 of 1920', () => {
+        for (const below of [WORK_NARROW_BELOW, WORK_FILTERS_BELOW]) {
+            expect(below).toBeGreaterThan(WORK_KEEP);
+            expect(below).toBeLessThan(717);
+        }
+        // Beside its time, icon, kind and longest end (`+128 −45 applied`) a row on one line needs this much for 25 letters.
+        expect(WORK_NARROW_BELOW).toBeGreaterThan(500);
+        // It is drawn by classes, and a class cannot read a constant: every one of them has its number.
         const said = readdirSync('src/renderer', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.tsx'))
-            .flatMap((f) => [...readFileSync(`src/renderer/${f}`, 'utf8').matchAll(/@max-\[(\d+)px\]\/work:/g)].map((m) => Number(m[1])));
-        expect(said.length).toBeGreaterThan(10);
-        expect([...new Set(said)]).toEqual([WORK_NARROW_BELOW]);
+            .map((f) => ({ filters: f.endsWith('ChipsRow.tsx'), below: [...readFileSync(`src/renderer/${f}`, 'utf8').matchAll(/@max-\[(\d+)px\]\/work:/g)].map((m) => Number(m[1])) }));
+        const of = (filters: boolean) => said.filter((s) => s.filters === filters).flatMap((s) => s.below);
+        expect(of(false).length).toBeGreaterThan(10);
+        expect([...new Set(of(false))]).toEqual([WORK_NARROW_BELOW]);
+        expect([...new Set(of(true))]).toEqual([WORK_FILTERS_BELOW]);
     });
 
-    it('the bar folds at 1280 and at 1024, never at 1440 or before it is measured', () => {
-        expect([barFolds(552), barFolds(352)]).toEqual([true, true]);
-        expect([barFolds(712), barFolds(1192), barFolds(0), barFolds(null)]).toEqual([false, false, false, false]);
+    it('the bar folds at 1440, 1280 and 1024, never at 1920 or before it is measured', () => {
+        expect([barFolds(712), barFolds(552), barFolds(352)]).toEqual([true, true, true]);
+        expect([barFolds(1192), barFolds(0), barFolds(null)]).toEqual([false, false, false]);
     });
 });
 
@@ -101,9 +107,9 @@ describe('a stream row in a narrow column', () => {
 
 it('the filters are all in view in a narrow column, under the find box', () => {
     act(() => root.render(<ChipsRow chips={[{ id: 'all', label: 'All', n: 4, on: true }, { id: 'tools', label: 'Tools', n: 3, on: false }]} selected={null} onChange={() => {}} />));
-    expect(classes('[data-chips]')).toEqual(expect.arrayContaining([`${NARROW}h-auto`, `${NARROW}flex-wrap`]));
-    expect(classes('[data-chip-lane]')).toEqual(expect.arrayContaining([`${NARROW}flex-wrap`, `${NARROW}basis-full`]));
-    expect(classes('[data-find-box]')).toEqual(expect.arrayContaining([`${NARROW}order-first`, `${NARROW}w-full`]));
+    expect(classes('[data-chips]')).toEqual(expect.arrayContaining([`${FILTERS}h-auto`, `${FILTERS}flex-wrap`]));
+    expect(classes('[data-chip-lane]')).toEqual(expect.arrayContaining([`${FILTERS}flex-wrap`, `${FILTERS}basis-full`]));
+    expect(classes('[data-find-box]')).toEqual(expect.arrayContaining([`${FILTERS}order-first`, `${FILTERS}w-full`]));
 });
 
 describe('the bar', () => {
@@ -119,15 +125,15 @@ describe('the bar', () => {
     const openMenu = () => act(() => { q('[data-action="agent-more"]')!.click(); });
     const line = () => document.querySelector('[data-menu-account]')?.textContent ?? null;
 
-    it('at 1280 the account’s words are at the top of the ⋯ menu, and in the bar for a screen reader only', () => {
-        draw(552);
+    it.each([552, 712])('in a view of %i px (1280, 1440) the account’s words are at the top of the ⋯ menu, and in the bar for a screen reader only', (width) => {
+        draw(width);
         expect(classes('[data-agent-runs-on]')).toContain('sr-only');
         openMenu();
         expect(line()).toBe('On Account 1');
     });
 
-    it('at 1440 they are in the bar as before, and not in the menu', () => {
-        draw(712);
+    it('at 1920 they are in the bar as before, and not in the menu', () => {
+        draw(1192);
         expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
         openMenu();
         expect(line()).toBeNull();
@@ -145,18 +151,17 @@ describe('the bar', () => {
         expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
     });
 
-    it('its other controls are there at 1280 as they are at 1440', () => {
+    it('its other controls are there at 1280 and at 1440 as they are at 1920', () => {
         const controls = () => [...host.querySelectorAll('[data-top-bar] [data-action], [data-top-bar] [data-tab]')].map((el) => el.getAttribute('data-action') ?? el.getAttribute('data-tab'));
-        draw(712);
+        draw(1192);
         const wide = controls();
-        draw(552);
         expect(wide).toContain('take-over');
-        expect(controls()).toEqual(wide);
+        for (const width of [712, 552]) { draw(width); expect(controls()).toEqual(wide); }
     });
 
     it('in a narrow bar the tabs keep room for the agent’s name, and draw no scrollbar over it', () => {
         draw(552);
-        expect(classes('[data-bar-tabs]')).toEqual(expect.arrayContaining(['@max-[640px]:min-w-[min(11rem,100%)]', '@max-[640px]:[scrollbar-width:none]!', '@max-[640px]:[&_*]:[scrollbar-width:none]!']));
+        expect(classes('[data-bar-tabs]')).toEqual(expect.arrayContaining([`@max-[${BAR_FOLDS_BELOW}px]:min-w-[min(11rem,100%)]`, `@max-[${BAR_FOLDS_BELOW}px]:[scrollbar-width:none]!`, `@max-[${BAR_FOLDS_BELOW}px]:[&_*]:[scrollbar-width:none]!`]));
         expect(q('[data-tab-name]')!.textContent).toBe('sable');
         expect(classes('[data-tab-name]')).toContain('@max-[640px]:max-w-40');
     });

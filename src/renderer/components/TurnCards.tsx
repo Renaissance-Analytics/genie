@@ -29,6 +29,8 @@ export interface TurnCardsProps {
     /** The whole stream's newest turn is read from here, not from the rows a filter left. */
     activity: readonly TimedEvent[];
     agentName: string;
+    /** The workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     /** The agent's account is on a subscription plan: costs read as API prices (Tynn #747). */
     onPlan?: boolean | undefined;
     selectedId: string | null;
