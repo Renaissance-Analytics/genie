@@ -15,7 +15,7 @@
  * menu, says the host is behind, and the menu offers Update host; (3) Update host asks STUDIO's `host.update` and says the
  * host's words; (4) while STUDIO restarts the window still says where the update stands; (5) once it is back on the new
  * build, the result is said IN the host: connected, the shell drawn, no pairing error, no PIN form, the badge no longer
- * offering the update; (5b) it came back through the saved token, with no second PIN; (6) `host.update` was asked exactly once; (7) CONTROL: the window of a guest of ONE workspace on an older
+ * offering the update; (2b) at 1280, 720 and 480 px the badge, with its update and its buttons, is whole and inside the window (Tynn #1317); (5b) it came back through the saved token, with no second PIN; (6) `host.update` was asked exactly once; (7) CONTROL: the window of a guest of ONE workspace on an older
  * host shows neither the prompt nor the menu, and never asks `host.update`; (8) with control of the whole workstation it shows both.
  * Out: 1-prompt.png, 2-host-menu.png, 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, 7-full-control.png, proof.json.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
@@ -23,6 +23,7 @@
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { READ_TITLE_BAR, titleBarWhole } from './title-bar-read.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -312,6 +313,17 @@ try {
     await shot(win, '2-host-menu');
     await press(win, '[data-action="host-menu"]');
     await sleep(400);
+
+    // (2b) The title bar with the badge, in a window that gets narrower (Tynn #1317).
+    for (const width of [1280, 720, 480]) {
+        await win.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+        await sleep(1_000);
+        const bar = proof.seen[`bar${width}`] = await win.evaluate(READ_TITLE_BAR);
+        check(`2b-at-${width}-the-badge-is-whole-in-the-window`, titleBarWhole(bar) && (bar.badge ?? '').includes('studio') && bar.badge.includes('Update available'), bar);
+        await shot(win, `2b-badge-${width}`);
+    }
+    await win.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await sleep(1_000);
 
     // (3) Update host, from the prompt.
     await press(win, `${PROMPT} [data-action="update-host"]`);
