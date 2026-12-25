@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ENGINE_PROTOCOL, hostDecision } from '../src/core/engine-protocol.js';
 import { classifyUpdate, hostHashOf } from '../src/core/update-kind.js';
@@ -53,6 +53,21 @@ describe('one source, one host', () => {
         expect(Object.keys(files)).toEqual(expect.arrayContaining(['host.js', 'spawn-host.js', expect.stringMatching(/^shared-.*\.js$/)]));
         expect(Object.keys(files)).not.toContain('main.js');
         expect(Object.keys(packages)).toEqual(['node_modules/helper-linux-x64', 'node_modules/helper-win32-x64', 'node_modules/host-dep', 'node_modules/inner']);
+    });
+});
+
+describe('text built in as it lies (?raw)', () => {
+    // Windows checks text out with CRLF, and a published Windows host had its release notes that way: one source, another host.
+    it('has the same line endings on every system', () => {
+        const pinned = readFileSync('.gitattributes', 'utf8').split(/\r?\n/).flatMap((line) => /^\/?(\S+) text eol=lf$/.exec(line)?.[1] ?? []);
+        const raw = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((name) => /\.tsx?$/.test(name)).flatMap((name) => {
+            const file = join('src', name), code = readFileSync(file, 'utf8');
+            const named = [...code.matchAll(/from '([^']+)\?raw'/g), ...code.matchAll(/import\.meta\.glob\('([^']+)', \{[^}]*\?raw/g)].map((m) => m[1]!);
+            expect(named.length, `${file}: every ?raw in it is read here`).toBe((code.match(/\?raw/g) ?? []).length);
+            return named.map((path) => relative('.', join(dirname(file), path)).replaceAll('\\', '/'));
+        });
+        expect(raw).toEqual(expect.arrayContaining(['docs/releases/*.md', 'LICENSE']));
+        expect(raw.filter((path) => !pinned.includes(path))).toEqual([]);
     });
 });
 
