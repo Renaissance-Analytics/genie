@@ -327,6 +327,8 @@ try {
     await goTo('#genie://settings/providers');
     await waitFor(cdp, `Boolean(document.querySelector('[data-provider="codex"]'))`, 30_000);
     const row = (p) => cdp.evaluate((k) => document.querySelector(`[data-provider="${k}"]`)?.textContent ?? '', p);
+    // The page asks again for the one that was not there, and says "checking" meanwhile: what it ends in is what is read.
+    await waitFor(cdp, `document.querySelector('[data-provider="codex"]') !== null && document.querySelector('[data-settings-providers] [data-provider-checking]') === null`, 60_000);
     const codexRow = await row('codex'), claudeRow = await row('claude');
     check(/installed/.test(codexRow) && !/not installed/.test(codexRow) && /not installed/.test(claudeRow), '1m-the-providers-page-agrees', JSON.stringify({ codexRow, claudeRow }));
     await shot('8-providers-page');
@@ -448,12 +450,16 @@ try {
     const inProviders = await waitFor(cdp, `document.querySelector('[data-provider="codex"]')?.textContent.includes('could not check') === true`, 30_000);
     const codexNow = await row('codex');
     check(inProviders && /Check now/.test(codexNow) && !/not installed|Install/.test(codexNow), '6d-so-does-the-providers-page', codexNow);
+    await waitFor(cdp, `Boolean(document.querySelector('[data-action="provider-check-codex"]:not([disabled]):not([aria-busy="true"])'))`, 60_000);
     await part(cdp, '[data-provider="codex"]', '14-providers-could-not-check');
+    await goTo('#genie://settings/toolchain');
+    // The page asks for itself as it opens: only once that is over is the program put right, so it is the press that finds it.
+    const now = '[data-tool-card="codex"] [data-action="toolchain-check-again"]';
+    await sleep(1_500);
+    const free = await waitFor(cdp, [(sel) => Boolean(document.querySelector(`${sel}:not([disabled]):not([aria-busy="true"])`)), now], 60_000);
     unlinkSync(barred);
     program(broken, 'codex', `setTimeout(() => console.log('codex-cli 0.180.0'), 6_000);`);
-    await goTo('#genie://settings/toolchain');
-    const now = '[data-tool-card="codex"] [data-action="toolchain-check-again"]';
-    check(await waitFor(cdp, [(sel) => Boolean(document.querySelector(`${sel}:not([disabled])`)), now], 60_000) && await click(cdp, now), '6e-check-now-clicked');
+    check(free && await click(cdp, now), '6e-check-now-clicked');
     check(await waitFor(cdp, [(sel) => document.querySelector(sel)?.getAttribute('aria-busy') === 'true', now], 3_000, 50), '6f-it-works-from-the-press');
     await part(cdp, '[data-tool-card="codex"]', '15-card-checking');
     const open6 = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('0.180.0') === true`, 120_000);

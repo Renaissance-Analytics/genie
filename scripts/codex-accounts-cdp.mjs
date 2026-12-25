@@ -247,7 +247,8 @@ try {
     // C7: Take Over.
     await page.call((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, wren.id);
     check('C7a', Boolean(await maybe('Take over', () => press('[data-surface="agent"] [data-action="take-over"]'), 30_000)), 'Take over takes a click');
-    const ran = await maybe('Codex in a terminal', async () => calls().find((c) => Array.isArray(c.args) && c.args.length === 0) ?? null, 60_000);
+    // Codex itself: none of the questions Genie asks it. It is started with Genie's own settings (`-c …`, Tynn #1230).
+    const ran = await maybe('Codex in a terminal', async () => calls().find((c) => Array.isArray(c.args) && !['app-server', 'login', 'logout'].some((word) => c.args.includes(word))) ?? null, 60_000);
     check('C7b', ran?.home === studio.configDir, 'Codex runs in Studio\'s own folder', ran);
     const takeOverWindow = await maybe('its window', async () => (await targets(PORT)).find((t) => t.type === 'page' && t.webSocketDebuggerUrl && /#genie:\/\/(?:[^/?#]+\/)?takeover\//.test(String(t.url))) ?? null, 30_000);
     demand(takeOverWindow, 'no Take Over window');
