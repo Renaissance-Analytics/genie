@@ -710,11 +710,13 @@ function ShellBody({
     // A chat open over the page has its agent's approval in it, so no card lies behind it for the same one (Tynn #1306).
     const inOpenChat = over === 'chat' && chatThread ? `approval:${chatThread.agentId}` : null;
     const cardItems = useMemo(() => (onPage.size === 0 && inOpenChat === null ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id) && i.id !== inOpenChat)), [snapshot.deckItems, onPage, inOpenChat]);
-    const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !onPage.has(t.deckId));
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
     const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
+    // ONE REQUEST, ONE NOTICE (Tynn #1316): the small one is not said while the page, the request's card or the open chat has it.
+    const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
+    const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
     const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
         if (!readOnly && item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
     });
