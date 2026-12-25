@@ -1,3 +1,4 @@
+import { normalize } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AgentRecord } from '../src/core/identity.js';
 import type { LiveSession } from '../src/core/roster.js';
@@ -122,7 +123,7 @@ describe('adding a workspace', () => {
         expect(await previewAddWorkspace(f.ports, '/w/repo')).toMatchObject({ ok: true, kind: 'simple-repo' });
         expect(await previewAddWorkspace(f.ports, '/w/pre')).toMatchObject({ ok: true, kind: 'pre-init' });
         expect(await previewAddWorkspace(f.ports, '/w/env')).toMatchObject({ ok: true, kind: 'full-envelope' });
-        expect(await previewAddWorkspace(f.ports, '/w/none')).toEqual({ ok: false, reason: '/w/none does not exist; pick a folder that does' });
+        expect(await previewAddWorkspace(f.ports, '/w/none')).toEqual({ ok: false, reason: `${normalize('/w/none')} does not exist; pick a folder that does` });
         // Changed 2026-10-21 (the owner: "Look at Genie 1"): a PLAIN folder is a workspace too, as Genie 1's "Plain folder
         // … Genie can still make a workspace here" — wrapped, never git-inited, nothing of its own touched.
         expect(await previewAddWorkspace(f.ports, '/w/other')).toMatchObject({ ok: true, kind: 'other', steps: expect.not.arrayContaining([expect.objectContaining({ action: 'git init' })]) });
