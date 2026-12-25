@@ -53,7 +53,7 @@ const rows = () => [...box.querySelectorAll('[data-agent-file]')].map((el) => [e
 
 describe('the card on a workspace’s Settings', () => {
     it('a file both syncs write has one row, after "Sync now" too (Tynn #1307)', async () => {
-        const error = '.gitignore could not be read (EBUSY). Genie left it as it is.';
+        const error = '.gitignore could not be read because another program is using it. Genie left it as it is.';
         const now = [report({ source: 'you', failed: [{ step: 'gitignore', error }] })];
         await draw(dataWith(now));
         await press();

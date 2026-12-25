@@ -346,6 +346,10 @@ export function providerStartProblem(provider: string, env: Record<string, strin
     return providerProgramProblem(provider, ports);
 }
 
+/** Why Claude Code did not start, for its row and its card; or that this is not known yet. */
+export const startReasonOf = (session: Pick<AgentSession, 'startFailure' | 'startReasonComing'>): Pick<NonNullable<LiveSession['failure']>, 'start' | 'reasonComing'> =>
+    session.startFailure ? { start: session.startFailure } : session.startReasonComing ? { reasonComing: true } : {};
+
 /**
  * The session's events, in the shape `prism-acp` drivers take.
  *
@@ -3590,7 +3594,7 @@ export class SessionHost {
                       exit: session.exit,
                       at: session.failedAt,
                       // Claude Code did not start (Tynn #1218): the card's cause, its words and how it ended.
-                      ...(session.startFailure ? { start: session.startFailure } : {}),
+                      ...startReasonOf(session),
                   }
                 : null;
 
@@ -3648,6 +3652,8 @@ export class SessionHost {
             extensions: session.extensions,
             // Both, because each alone is a claim: the driver's declaration, and the driver this session actually holds.
             cancelTurn: entry.cancelDeclared && session.canCancelTurn,
+            stopAsked: session.stopAsked,
+            turnsEnded: session.turnsEndedThisRun,
             ...(goesBack ? BETWEEN_RUNS : {}),
         };
     }

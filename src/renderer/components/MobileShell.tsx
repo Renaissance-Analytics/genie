@@ -1,3 +1,4 @@
+import { HostButton } from './HostButton.js';
 import { AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { Button, Icon, Input, Tabs } from '@particle-academy/react-fancy';
 import type { QuestionImageDraft } from '../../core/question-images.js';
@@ -372,7 +373,7 @@ export interface MobileAgentProps {
     onBack: () => void;
     /** The message, and the photos/files attached to it (the chat's own attach path on the host). What became of it: one that failed stays in the box; nothing returned = sent. */
     onSend: (text: string, files: File[]) => void | Promise<ChatSendOutcome>;
-    onStart: () => void;
+    onStart: () => unknown;
     /** Claude Code did not start (Tynn #1220): the one button of its card. */
     onFixStart?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** Its Tynn key on that machine no longer works (Tynn #1289): the one button of its line. */
@@ -384,7 +385,7 @@ export interface MobileAgentProps {
     /** This phone only reads: the reason is shown, with nothing to press. */
     readOnly?: boolean | undefined;
     /** Resume now (Tynn #794): open this agent's provider login at once, while its rate limit holds it. */
-    onResumeLimit: () => void;
+    onResumeLimit: () => unknown;
     /** What this agent waits on you for — answerable here. */
     needs?: readonly DeckItem[] | undefined;
     /** The last answer the host would not take (Tynn #1255): its card is back, and says why. */
@@ -610,7 +611,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             {held ? (
                 <div data-mobile-limit className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-4 py-2 text-xs">
                     <span className="text-[var(--warning)]" {...(limitTitle(detail.session?.limit) ? { title: limitTitle(detail.session?.limit)! } : {})}>Paused · {held}</span>
-                    {readOnly ? null : <Button size="xs" type="button" data-action="resume-limit" onClick={onResumeLimit} className={`${TOUCH} ml-auto rounded-lg border border-[var(--border-1)] px-2.5 font-medium`}>Resume now</Button>}
+                    {readOnly ? null : <HostButton action="agent.resume-limit" of={detail.agent.id} size="xs" type="button" data-action="resume-limit" run={onResumeLimit} className={`${TOUCH} ml-auto rounded-lg border border-[var(--border-1)] px-2.5 font-medium`}>Resume now</HostButton>}
                 </div>
             ) : null}
             {panel === 'agents' ? (
@@ -718,7 +719,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                             </div>
                         </form></LookOff>
                     ) : null}
-                    {!startHere ? null : <Button size="xs" type="button" data-action="start-agent" onClick={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</Button>}
+                    {!startHere ? null : <HostButton action="agent.start" of={detail.agent.id} during={detail.session?.startedAt} size="xs" type="button" data-action="start-agent" run={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</HostButton>}
                 </footer>
             ) : null}
         </div>

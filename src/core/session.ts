@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
 import { providerProblemWords } from './claude-cli-version.js';
-import { claudeStartFailure, cliNotInstalled, LAUNCH_FAILED, shownLine, startProblemWords, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
+import { claudeStartFailure, cliNotInstalled, LAUNCH_FAILED, QUIT_AT_START, shownLine, startProblemWords, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
 import { explainProviderStop, providerStopNote, type ProviderStopState } from './provider-stops.js';
 
 /**
@@ -395,6 +395,8 @@ export const TURN_CANCEL_WAIT_MS = 2_000;
  * applied after a turn) waits for it.
  */
 export const COOLING_MS = 15_000;
+/** How long why Claude Code quit as it started may take to come, once the driver said that it quit (Tynn #1226). */
+export const START_REASON_MS = 5_000;
 
 export interface AgentSessionOptions {
     agentId: AgentId;
@@ -661,6 +663,8 @@ export class AgentSession {
     #failure: string | null = null;
     /** Claude Code did not get through its start: why, its own last lines, how it ended (Tynn #1218). `null` = it did. */
     #startFailure: StartFailure | null = null;
+    /** Waiting for that reason: cancels the wait. */
+    #startReasonCancel: (() => void) | null = null;
     /** How the provider process ended, as node reported it. `null` until it exits. */
     #exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
     /** When the parked approval was parked, by Genie's clock — the pill's `waiting on you 0:42`. `null` when nothing is parked. */
@@ -1190,6 +1194,16 @@ export class AgentSession {
         return this.#startFailure;
     }
 
+    /** It quit as it started and why is not known yet: that comes as its process ends, or START_REASON_MS passes. */
+    get startReasonComing(): boolean {
+        return this.#startReasonCancel !== null;
+    }
+
+    #stopStartReasonWait(): void {
+        this.#startReasonCancel?.();
+        this.#startReasonCancel = null;
+    }
+
     /** The exit code or signal node reported when the provider process ended; `null` while it has not. */
     get exit(): { code: number | null; signal: NodeJS.Signals | null } | null {
         return this.#exit;
@@ -1705,6 +1719,8 @@ export class AgentSession {
                         this.#startFailure = missing === null ? null : cliNotInstalled(missing);
                         this.#failure = this.#startFailure?.words ?? this.#options.problemWords?.(problem) ?? startProblemWords(providerProblemWords(problem));
                         this.#failedAt = this.#now();
+                        // Its last lines tell why, once its process is gone; one that does not go is told as it is.
+                        if (this.#failure === QUIT_AT_START) this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
                     }
                     // Told with its reason: an alert is raised at the first word of it, and says what is known then.
                     this.#changed();
@@ -1767,6 +1783,7 @@ export class AgentSession {
                     this.#stopAskedBy = null;
                     // Kept as node reported it — the one fact about the END of the process Genie actually has.
                     this.#exit = { code, signal };
+                    this.#stopStartReasonWait();
                     // CLAUDE CODE QUIT AS IT STARTED (Tynn #1218): only now is all it wrote here, and how it ended known.
                     this.#startFailure ??= claudeStartFailure(this.#failure, code, signal, this.#stderr);
                     if (this.#startFailure) {
@@ -2323,6 +2340,11 @@ export class AgentSession {
     /** Whether this session's driver can end a turn and keep the session (it has prism-acp's `cancel`). */
     get canCancelTurn(): boolean {
         return typeof this.#driver?.cancel === 'function';
+    }
+
+    /** Someone asked for this turn to stop, and it has not ended yet. An interrupt that goes on with a message is not that. */
+    get stopAsked(): boolean {
+        return this.#cancelPending?.intent === 'stop' && this.#inTurn;
     }
 
     /**

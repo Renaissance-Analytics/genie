@@ -3,7 +3,8 @@ import { appendFile, mkdir, realpath, rename, rm, writeFile } from 'node:fs/prom
 import { join } from 'node:path';
 import { BOARD_DIR, BOARD_HISTORY, BOARD_INDEX, clearedMessage, clearSelection, postStatus, restoredMessage, type BoardPost, type ClearScope } from '../core/artboard.js';
 import type { ReviewDeps } from './artboard-host.js';
-import { artboardPayloadPosts, boardIndexPosts, postFiles } from './artboard-trash.js';
+import { changeBoardIndex, readBoardIndex } from './artboard-index.js';
+import { artboardPayloadPosts, postFiles } from './artboard-trash.js';
 import { TRASH_ID, TRASH_PAYLOAD, TRASH_RECORD, trashFolder } from './trash-entry.js';
 import { WorkspaceStorage, readTrashRecord } from './workspace-storage-host.js';
 
@@ -52,7 +53,8 @@ async function tellWaiting(posts: readonly BoardPost[], message: (post: BoardPos
  */
 export async function clearArtBoard(root: string, pick: { scope: ClearScope } | { postId: string }, deps: ReviewDeps): Promise<ClearResult> {
     const rootReal = await realpath(root);
-    const board = await boardIndexPosts(join(rootReal, BOARD_DIR));
+    let board: BoardPost[];
+    try { board = await readBoardIndex(join(rootReal, BOARD_DIR)); } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
     const taken = 'scope' in pick ? clearSelection(board, pick.scope) : board.filter((p) => p.id === pick.postId);
     if (!('scope' in pick) && taken.length === 0) return { ok: false, error: 'That post is no longer on the board.' };
     if (taken.length === 0) return { ok: true, delivered: false, cleared: 0, trashId: null };
@@ -74,7 +76,7 @@ export async function clearArtBoard(root: string, pick: { scope: ClearScope } | 
         const label = 'scope' in pick ? `${itemCount(taken.length)} (${CLEAR_NAME[pick.scope]})` : `1 item: "${taken[0]!.title}"`;
         await writeFile(join(entry, TRASH_RECORD), JSON.stringify({ version: 1, movedAt, origin: { kind: 'artboard', ids: taken.map((p) => p.id), label } }), 'utf8');
         const gone = new Set(taken.map((p) => p.id));
-        await writeFile(join(boardDir, BOARD_INDEX), JSON.stringify({ posts: board.filter((p) => !gone.has(p.id)) }, null, 2));
+        await changeBoardIndex(rootReal, (now) => now.filter((p) => !gone.has(p.id)));
     } catch (error) {
         // Nothing half-done: the files go back where they were and the entry goes.
         for (const f of moved) await rename(join(payload, f), join(boardDir, f)).catch(() => undefined);

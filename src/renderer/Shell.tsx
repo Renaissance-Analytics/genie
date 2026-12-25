@@ -3,6 +3,8 @@ import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { isHere } from '../core/toolchain.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
+import { useHostSays } from './components/HostButton.js';
+import type { Theirs } from './working.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
 import { OnPageContext, useDrawnOnPage } from './on-page.js';
@@ -34,10 +36,10 @@ import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { ToastColumn } from './components/ToastColumn.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
-import { earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
+import { type SignalAction, earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
 import type { RefusedAnswer } from '../core/sent-answers.js';
 import type { LiveSession } from '../core/roster.js';
-import { turnStopOffered } from '../core/agent-view.js';
+import { turnNamed, turnStopOffered } from '../core/agent-view.js';
 import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view.js';
 import { AgentView, type AgentOpsProps } from './components/AgentView.js';
 import type { ProviderProgramChosen } from './components/ProviderProgramChoice.js';
@@ -174,7 +176,7 @@ export interface ShellProps {
     /** Design sign-in, as the active Claude account (Tynn #480, #1161). */
     onDesignSignIn?: (() => void) | undefined;
     /** Not now on a switch offer (S8). */
-    onDismissSwitchOffer?: ((id: string) => void) | undefined;
+    onDismissSwitchOffer?: ((id: string) => unknown) | undefined;
     /** The clock the rate limits are read against (a window past its reset reads Refreshed); tests pin it. */
     now?: number | undefined;
     /** Mail between agents for the Dashboard (genie#1209). */
@@ -182,7 +184,7 @@ export interface ShellProps {
     /** Workspace-level faults (a missing repo) by workspace id, from each workspace's registry; absent = none seen. */
     workspaceFaults?: Readonly<Record<string, WorkspaceFault | null | undefined>> | undefined;
     /** The fault's fix: the host's folder picker and the manifest write. Absent = the registry door. */
-    onLocateRepo?: ((workspaceId: string, repo: string) => void) | undefined;
+    onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
     /** "Locate folder" on a workspace whose own folder is not there (host split P7). Absent = the button does nothing. */
     onLocateFolder?: ((workspaceId: string) => void) | undefined;
     /** Which surfaces this build renders. The rail's rows are DERIVED from it, not parallel. */
@@ -327,7 +329,7 @@ export interface ShellProps {
     /** The updates half of the bridge (§7); the Deck's signal strip shows it and acts on it. */
     updates?: GenieBridge['updates'];
     /** Ask Tynn again who is signed in (Tynn #1106): how "Genie is too old for Tynn" ends without a restart. */
-    onTynnRecheck?: (() => void) | undefined;
+    onTynnRecheck?: (() => unknown) | undefined;
     /** The native window buttons over the title bar (their space and colours); absent in a browser or on a phone. */
     windowChrome?: GenieBridge['windowChrome'];
     /** This window's own build, when it reads this machine's host: compared with that host's (Tynn #1129). */
@@ -344,19 +346,19 @@ export interface ShellProps {
     /** A broken row's `Restart` (graceful) from the Dashboard — the same operation the Agent view's header offers. */
     onRestartAgent?: ((agentId: string) => void) | undefined;
     /** "Stop agent" — END the agent's session (§6.2 stop): the Agent view's operations menu. Not the turn's Stop. */
-    onStopAgent?: ((agentId: string) => void) | undefined;
+    onStopAgent?: ((agentId: string) => unknown) | undefined;
     /** `Stop this turn` — the Agent view's header and the chat's context line: the turn ends, the agent keeps running. */
     /** `intent`: `stop` (the default) latches the agent until the person acts; `interrupt` does not (Tynn #672 part 3). */
-    onCancelTurn?: ((agentId: string, intent?: 'stop' | 'interrupt') => void) | undefined;
+    onCancelTurn?: ((agentId: string, intent?: 'stop' | 'interrupt') => unknown) | undefined;
     /** `Stop this call` (Tynn #855): one hung tool call ends, the turn goes on. */
     onStopToolCall?: ((agentId: string, toolCallId: string) => void) | undefined;
     /** `Resume now` while the agent's provider login is held for its rate limit (Tynn #794). */
-    onResumeLimit?: ((agentId: string) => void) | undefined;
+    onResumeLimit?: ((agentId: string) => unknown) | undefined;
     onProviderLogin?: ((agentId: string) => void) | undefined;
     /** Claude Code did not start (Tynn #1218): the button of its card. */
     onFixStart?: ((agentId: string, fix: import('../core/claude-start-failure.js').StartFix) => Promise<import('./components/StartFailureCard.js').StartFixAnswer>) | undefined;
     /** `Try again` for an agent whose account the provider paused (core/account-pause.ts). */
-    onAccountRetry?: ((agentId: string) => void) | undefined;
+    onAccountRetry?: ((agentId: string) => unknown) | undefined;
     /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
     onDesignLogin?: ((agentId: string) => void) | undefined;
     /** Save now a chat that is not being saved (Tynn #1251). */
@@ -695,6 +697,7 @@ function ShellBody({
     const updates = useMemo(() => (readOnly ? { ...NO_UPDATES, state: givenUpdates.state, subscribe: givenUpdates.subscribe } : givenUpdates), [readOnly, givenUpdates]);
     const updaterSays = useUpdateState(updates);
     const updateState = readOnly ? null : updaterSays;
+    useHostSays({ update: updateState ?? undefined });
     // RESTART TO INSTALL (genie#1201): the click shows the restart screen at once, before main has answered; main's
     // `installing` progress fills it in. A refused or failed install brings the window back.
     // A DECK ACTION IS NEVER A SILENT NO-OP (Tynn #600): a refused dismiss is said on its item, "Dismiss all" under the header.
@@ -730,18 +733,20 @@ function ShellBody({
         })
         : NO_DECK_ITEMS;
     const [installAsked, setInstallAsked] = useState(false);
-    const askInstall = (): void => {
+    const askInstall = (): Promise<unknown> => {
         setInstallAsked(true);
-        void updates.install().then((r) => { if (!r) setInstallAsked(false); }, () => { setInstallAsked(false); });
+        return updates.install().then((r) => { if (!r) setInstallAsked(false); }, (error: unknown) => { setInstallAsked(false); throw error; });
     };
+    /** The step an update's button names. */
+    const updateStep = (action: SignalAction): unknown => (action === 'update-download' ? updates.download() : action === 'update-check' ? updates.check() : action === 'launcher-updates' ? updates.openLauncher?.() : action === 'update-install' ? askInstall() : undefined);
     const restartScreen = installScreen(updateState, installAsked);
     // The Tynn tab's "Update Genie to use this Tynn" (PM GC-1): the same update, and the same restart screen.
     const tynnUpdates: TynnUpdateControls = {
         state: updateState,
-        check: () => { void updates.check(); },
-        download: () => { void updates.download(); },
+        check: () => updates.check(),
+        download: () => updates.download(),
         install: askInstall,
-        openLauncher: () => { void updates.openLauncher?.(); },
+        openLauncher: () => updates.openLauncher?.(),
     };
     // The update window (what is in the update): open from the header's update button until closed.
     const [updateOpen, setUpdateOpen] = useState(false);
@@ -758,10 +763,10 @@ function ShellBody({
         hostOlder: clientBuild !== null && features.version && hostBehind({ hostBuild: features.version }, clientBuild) ? { host: shownBuild(features.version), client: clientBuild } : null,
         updates: {
             state: updateState,
-            check: () => { void updates.check(); },
-            download: () => { void updates.download(); },
+            check: () => updates.check(),
+            download: () => updates.download(),
             install: askInstall,
-            openLauncher: () => { void updates.openLauncher?.(); },
+            openLauncher: () => updates.openLauncher?.(),
         },
     };
     // Coming back to Genie while it is too old for Tynn asks Tynn again (at most once a minute).
@@ -931,7 +936,7 @@ function ShellBody({
                 update={scoped ? null : updateNotice}
                 version={scoped ? null : features.version ?? null}
                 // "Genie" and the build number open What's New (Tynn #1075): the window Help → What's new opens, over the page.
-                onOpenWhatsNew={scoped || readOnly ? undefined : () => { void onFeature({ kind: 'whatsNew.show' }); }}
+                onOpenWhatsNew={scoped || readOnly ? undefined : () => onFeature({ kind: 'whatsNew.show' })}
                 onOpenUpdate={() => {
                     // Under the launcher (L6) the pill is its offer: its own Updates window opens, never Genie's download.
                     if (updateNotice?.action === 'launcher-updates') { void updates.openLauncher?.(); return; }
@@ -941,7 +946,7 @@ function ShellBody({
                 outside={outsideExchanges && outsideExchanges.length > 0 ? { exchanges: outsideExchanges, onOpen: featureAsk && !scoped ? () => openInbox('') : undefined } : undefined}
                 inbox={featureAsk && !scoped ? { unread: features.inbox ? features.inbox.unread.length : null, open: inboxOpen, onToggle: () => openInbox(inboxOpen ? null : '') } : undefined}
                 workspace={onScreen ? { name: onScreen.name ?? folderName(onScreen.path), color: onScreen.color ?? null } : null}
-                flows={flowsLive.length > 0 || flowsEnded.length > 0 ? { live: flowsLive, ended: flowsEnded, now: Date.now(), workspaceId: scoped ? scoped.workspaceId : null, ...(readOnly ? {} : { onOpen: (flowId: string) => { void onFeature({ kind: 'flows.openEditor', flowId }); }, onStop: (flowId: string) => { void onFeature({ kind: 'flows.stop', flowId }); } }) } : undefined}
+                flows={flowsLive.length > 0 || flowsEnded.length > 0 ? { live: flowsLive, ended: flowsEnded, now: Date.now(), workspaceId: scoped ? scoped.workspaceId : null, ...(readOnly ? {} : { onOpen: (flowId: string) => onFeature({ kind: 'flows.openEditor', flowId }), onStop: (flowId: string) => onFeature({ kind: 'flows.stop', flowId }) }) } : undefined}
                 // CONNECT TO ANOTHER MACHINE among the same icons (genie#1278 C1; Genie 1's Hosts button): not in a window that
                 // already shows another machine (Genie 1 hid it in a host window). Every machine has it, whatever its role (Tynn #423).
                 connect={remote || scoped || !remoteConnect ? undefined : { workstations: remoteConnect.tynnWorkstations ?? null, onOpenWorkstation: remoteConnect.onOpenWorkstation, onOpenLink: remoteConnect.onOpenLink, onRefresh: remoteConnect.onRefresh, onRecheck: remoteConnect.onRecheck, refresh: remoteConnect.refresh, onOpenOther: onOpenConnectOther }}
@@ -965,15 +970,10 @@ function ShellBody({
                 <UpdateWindow
                     update={updateNotice}
                     onClose={() => setUpdateOpen(false)}
-                    onAction={(action) => {
-                        if (action === 'update-download') void updates.download();
-                        else if (action === 'update-install') askInstall();
-                        else if (action === 'update-check') void updates.check();
-                        else if (action === 'launcher-updates') void updates.openLauncher?.();
-                    }}
+                    onAction={updateStep}
                 />
             ) : null}
-            {restartScreen && !scoped ? <InstallScreen screen={restartScreen} onForce={() => { void updates.forceDrain?.(); }} /> : null}
+            {restartScreen && !scoped ? <InstallScreen screen={restartScreen} onForce={() => updates.forceDrain?.()} /> : null}
             {/* A workspace's background processes or sites, from its row's indicator (Genie 1's modals). */}
             {runtimeModal && runtimeWorkspace && (!scoped || runtimeModal.kind === 'sites') ? (
                 <WorkspaceRuntimeModal guest={siteGuest} shared={scoped ? sharedSites ?? { sites: [], refusal: null } : undefined} kind={runtimeModal.kind} workspace={runtimeWorkspace} data={features} onAction={onFeature} onClose={() => setRuntimeModal(null)} />
@@ -1203,11 +1203,7 @@ function ShellBody({
                                 // Every old question of the workstation: not a one-workspace link's to dismiss.
                                 onDismissOlder: scoped ? undefined : (olderThanMs) => deckAct('deck:older', { kind: 'deck.dismissOlder', olderThanMs }),
                                 onOpenItem: openItem,
-                                onSignalAction: (action) => {
-                                    if (action === 'update-download') void updates.download();
-                                    else if (action === 'update-install') askInstall();
-                                    else if (action === 'launcher-updates') void updates.openLauncher?.();
-                                },
+                                onSignalAction: updateStep,
                             }}
                         />
                         </ErrorBoundary>
@@ -1235,7 +1231,7 @@ function ShellBody({
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId) => onAnswerDeckItem(item, optionId)} /></ErrorBoundary> : null}
                     {/* A link that names no workspace, before they are read (Tynn #1290): the window opens the tab once they are. */}
                     {parsed.surface === 'compliance' && !listProblem ? <div className="px-7 py-5"><Reading /></div> : null}
-                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => { void updates.check(); } }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
 
@@ -1561,6 +1557,8 @@ function ShellBody({
                         onRestartAndSend={onRestartAndSend}
                         onDiscardDraft={onDiscardDraft}
                         onResolveQueued={readOnly ? undefined : onResolveQueued}
+                        turnStopping={chatSession?.stopAsked}
+                        turnName={turnNamed(chatSession)}
                         onStopTurn={chatTurnStop && chatThread && !readOnly ? () => onCancelTurn?.(chatThread.agentId, 'stop') : undefined}
                         // Interrupt and send (item 21): the same cancel, but an INTERRUPT: what waits is already with the provider and runs next,
                         // so the agent is not held for the person to type again, and Genie's notices still reach it (Tynn #672 part 3).
