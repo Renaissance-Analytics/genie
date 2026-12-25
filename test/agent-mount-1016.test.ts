@@ -170,7 +170,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
         ended: async () => (run.ends ? { verified: true, ended: 1 } : { verified: false, reason: 'one process is still there', survivors: [{ pid: 1 }] }),
     };
     const leaveTynn = async (ids: readonly string[]) => late().leave?.(ids);
-    const ops = { registry, host: session, linkedSystems: () => [], workspacePathFor: () => ws, realPath: async () => null, removeDir: async () => {}, removeHandoff: async () => {}, leaveTynn, hasTynnKey: async (id: string) => await late().hasKey?.(id) ?? false } as unknown as AgentOpsPorts;
+    const ops = { registry, host: session, linkedSystems: () => [], workspacePathFor: () => ws, realPath: async () => null, toTrash: async () => ({ ok: true, undo: async () => {} }), leaveTynn, hasTynnKey: async (id: string) => await late().hasKey?.(id) ?? false } as unknown as AgentOpsPorts;
     const workspaces = { registry, host: { ...session, probe: () => ({ running: true }) }, leaveTynn } as unknown as WorkspaceOpsPorts;
     const agent = (named = 'atlas'): AgentRecord => registry.agentsOf('ws').find((a) => a.name === named)!;
     const then = async <T>(work: Promise<T>): Promise<T> => { const result = await work; await host.refresh(); return result; };
