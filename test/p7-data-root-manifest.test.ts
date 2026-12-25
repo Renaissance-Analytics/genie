@@ -332,6 +332,7 @@ const NOT_THE_ROOTS: ReadonlyArray<{ readonly why: string; readonly names: reado
     { why: 'Codex’s own hooks, in its main home or a plugin’s package: looked for and never written (Tynn #1187)', names: ['hooks.json'] },
     { why: 'files of a runtime Genie installed (under genie2-toolchain/, machine) or of the OS', names: ['php.ini', 'Thumbs.db'] },
     { why: 'Genie 1’s database and its CA files, in Genie 1’s own folder: read once for the import, never written', names: ['genie.db', 'gen-ca.crt', 'gen-ca.key'] },
+    { why: 'inside the installed app, beside the built host.js: written by the build and only read (Tynn #1318)', names: ['host-identity.json'] },
     { why: 'a protocol method’s name (host.lock, remote.lock), not a file', names: ['host.lock', 'remote.lock'] },
 ];
 

@@ -480,6 +480,29 @@ describe('asked in its own folder', () => {
         await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'no-reading' });
     }, 60_000);
 
+    it('a saved sign-in Codex was refused is signed out, for who is there and for the limits (Tynn #1325)', async () => {
+        standin('account', { type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' });
+        standin('refused', 'at-once');
+        expect(await describeCodexAccount(own, CLI)).toEqual({ signedIn: false });
+        await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'signed-out' });
+        expect(asked()).not.toContain('REFRESH');
+        // Refused only when its limits are asked for.
+        standin('refused', 'at-limits');
+        expect(await describeCodexAccount(own, CLI)).toMatchObject({ signedIn: true });
+        await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'signed-out' });
+    }, 60_000);
+
+    it('with no network it is not known, never signed out (Tynn #1325)', async () => {
+        standin('account', { type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' });
+        standin('offline', true);
+        await expect(describeCodexAccount(own, CLI)).rejects.toMatchObject({ code: 'failed', message: 'workspace routing discovery failed' });
+        await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'failed' });
+        rmSync(join(own, 'standin-offline.json'));
+        // Signed in, and only its limits are an error: that is what is said, and it stays signed in.
+        const why = await readCodexUsage(own, CLI).catch((error: unknown) => error);
+        expect(why).toMatchObject({ code: 'failed', message: 'no limits here' });
+    }, 60_000);
+
     it('sign in: Codex\'s own page is handed on, and it answers with who came in', async () => {
         standin('login', { end: 'success' });
         const urls: string[] = [];

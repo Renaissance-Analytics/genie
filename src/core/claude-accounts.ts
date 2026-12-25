@@ -27,6 +27,8 @@ export function claudeConfigDirOf(account: Pick<AccountRecord, 'configDir'>): st
 /** What the popover shows of an account, as the CLI reported it now. A field it did not report is `null`, never guessed. */
 export interface ClaudeAccountLive {
     readonly signedIn: boolean;
+    /** Somebody else is signed in where this account was, in the provider's main folder (Tynn #1325); then `signedIn` is false. */
+    readonly elsewhere?: true;
     readonly method: ClaudeAccountMethod;
     readonly billing: ClaudeBilling;
     readonly email: string | null;

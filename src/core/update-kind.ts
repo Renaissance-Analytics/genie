@@ -10,7 +10,7 @@ export interface OfferedHost {
 }
 
 export interface RunningHost {
-    /** The running host's build: `<version>+<12 hex of its bundle>` (engine-launch.ts `hostBuild`). */
+    /** The running host's build: `<version>+<12 hex of its identity>` (engine-launch.ts `hostBuild`). */
     readonly build: string;
     readonly protocol: number;
     /**

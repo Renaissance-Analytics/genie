@@ -107,10 +107,11 @@ function planScript() {
 /**
  * COMMAND MODE (scripts/council-notices-cdp.mjs --cards, Tynn #1255): while `<tmpdir>/genie-stub-codex-command` holds
  * `{ owner, command }` with a live owner pid, the next turn asks for approval of exactly that command. The file is taken
- * away by the turn that reads it, so one agent asks, once. Without the file nothing below changes.
+ * away by the turn that reads it, so one agent asks, once. Without the file nothing below changes. The same in
+ * `<that file>-next` is asked as soon as an approval has its answer (scripts/approval-request-cdp.mjs, Tynn #1332).
  */
-function commandScript() {
-    const marker = join(tmpdir(), 'genie-stub-codex-command');
+function commandScript(which = '') {
+    const marker = join(tmpdir(), `genie-stub-codex-command${which}`);
     if (!existsSync(marker)) return null;
     try {
         const script = JSON.parse(readFileSync(marker, 'utf8'));
@@ -384,6 +385,8 @@ function handle(frame) {
     // when the smoke reports.
     if (method === undefined && id !== undefined) {
         note(`approval answered: ${JSON.stringify(result ?? error)}`);
+        const next = commandScript('-next');
+        if (next !== null) { setTimeout(() => askForApproval(next), 50); return; }
         // Then a REPLY in Genie's chat markup (genie#1263), so the smoke can see react-fancy's copy buttons in a real
         // window: one code block, one table, one <result>. STREAMED, as Codex's App Server sends one (`streamReply`), so the
         // smoke also sees the <result> card while its body is still arriving.

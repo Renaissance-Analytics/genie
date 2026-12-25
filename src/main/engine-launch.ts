@@ -1,11 +1,11 @@
 import { winLauncherPath } from './win-launcher.js';
-import { createHash } from 'node:crypto';
 import { execFile, spawn as spawnChild } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { ENGINE_PROTOCOL, parseHostRecord, type HostRecord } from '../core/engine-protocol.js';
 import { lineTransport, type LineTransport } from '../core/line-transport.js';
+import { readHostIdentity } from './host-identity.js';
 /**
  * THE CLIENT LINKS TO THE HOST THAT IS RUNNING, AND NEVER STARTS OR REPLACES ONE (Tynn #1058 L4; the host split, phase 1).
  *
@@ -176,13 +176,11 @@ export async function linkToHost(ports: EngineLaunchPorts): Promise<EngineLink |
 
 
 /**
- * THE HOST'S BUILD: the app version and a hash of the host bundle's bytes. A window adopts only a host of exactly this
- * build; a rebuilt host bundle (a dev build, an update) is a different host and replaces the running one gracefully.
+ * THE HOST'S BUILD: the app version and the hash of everything the host runs (host-identity.ts, Tynn #1318). A window adopts
+ * only a host of exactly this build; a rebuilt host (a dev build, an update) is a different host and replaces the running one
+ * gracefully. With no identity to read it is the version alone, which has no hash: the next update is a full one.
  */
 export function hostBuild(version: string, hostScript: string): string {
-    try {
-        return `${version}+${createHash('sha256').update(readFileSync(hostScript)).digest('hex').slice(0, 12)}`;
-    } catch {
-        return version;
-    }
+    const identity = readHostIdentity(hostScript);
+    return 'problem' in identity ? version : `${version}+${identity.hash}`;
 }

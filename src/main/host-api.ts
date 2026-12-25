@@ -1,3 +1,4 @@
+import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
 import type { VisualContentField } from '../core/question-visual-parts.js';
 import type { NativeTerminalPort } from './local-terminal-native.js';
@@ -136,7 +137,7 @@ export interface HostApiDeps {
         start(record: AgentRecord, cwd: string): ({ ok: true } | { ok: false; reason: string }) | Promise<{ ok: true } | { ok: false; reason: string }>;
         stop(agentId: AgentRecord['id']): boolean | Promise<boolean>;
         resolvePrompt?(agentId: AgentRecord['id'], id: string, action: import('../core/prompt-delivery.js').PromptAction): Promise<{ ok: true } | { ok: false; reason: string }>;
-        answerApproval(agentId: AgentRecord['id'], optionId: string, note?: string): ({ ok: true } | { ok: false; reason: string }) | Promise<{ ok: true } | { ok: false; reason: string }>;
+        answerApproval(agentId: AgentRecord['id'], optionId: string, note?: string, request?: string | null): ApprovalAnswered | Promise<ApprovalAnswered>;
         /** `Stop this turn`: the current turn ends, the agent keeps running (`SessionHost.cancel`). Never `stop`. */
         cancel(agentId: AgentRecord['id'], intent?: CancelIntent): CancelOutcome | Promise<CancelOutcome>;
         /** `Stop this call` (Tynn #855): one running call's processes end, the turn goes on (`SessionHost.stopToolCall`). Absent = refused. */
@@ -565,7 +566,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 // Every refusal names its reason: the card that pressed says it (core/approval-answering.ts).
                 if (!r) return { ok: false, reason: 'Genie does not know this agent' };
                 if (typeof args[1] !== 'string') return { ok: false, reason: 'no option was chosen' };
-                return deps.host.answerApproval(r.id, args[1], typeof args[2] === 'string' ? args[2] : '');
+                return deps.host.answerApproval(r.id, args[1], typeof args[2] === 'string' ? args[2] : '', typeof args[3] === 'string' ? args[3] : null);
             }
             case 'addAgent': {
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'no workspace named' };

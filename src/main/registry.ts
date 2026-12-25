@@ -429,6 +429,7 @@ export class Registry {
                 agentName: record.name,
                 workspaceId: record.workspaceId,
                 title: approval.question,
+                ...(approval.request ? { request: approval.request } : {}),
                 blocking: true,
                 // The protocol carries no priority for a permission request, so this is NOT a
                 // guess dressed as one: `normal` is the absence of a claim, and `blocking`

@@ -4,7 +4,7 @@ import { ACP_PROVIDERS } from '../core/engine.js';
 import { type ProviderAccountHome } from '../core/accounts.js';
 import { cliAnswers, couldNotCheck, judgeProviderHealth, type CommandAnswer, type ProgramFile, type ProviderHealth, type UncheckedProvider } from '../core/provider-health.js';
 import { shownLine } from '../core/claude-start-failure.js';
-import { barredFile } from './barred-file.js';
+import { barredError, barredFile } from './barred-file.js';
 import { providerLogin } from '../core/provider-login.js';
 import type { CopyUsed } from '../core/provider-copies.js';
 import { ownCopies } from '../core/provider-own-copies.js';
@@ -133,7 +133,7 @@ async function measure(provider: string, ports: ProviderHealthPorts, program: Lo
     // Not to be looked at is not "not there" (Tynn #1259): there is no answer, and the check ends as one that could not be made.
     const barred = program === null ? barredProgram((seen) => { locateProviderProgram(provider, { ...ports, ...seen }); }, ports)
         : program.exists ? null : ((why) => (why === null || why === undefined ? null : { path: program.path, why }))(ports.barred?.(program.path));
-    if (barred !== null) throw new Error(`This computer did not let Genie open ${barred.path} (${barred.why}).`);
+    if (barred !== null) throw barredError(barred.path, barred.why);
     const { names } = ports;
     const kept = program === null && names ? ownCopies(provider, { platform: ports.platform, isFile: ports.isFile, names, variable: (name) => (ports.platform === 'win32' ? variable(ports.env, name) : ports.env[name]) }) : [];
     const base = { provider, arch: ports.arch, checkedAt: ports.now(), ownCopies: kept.map((copy) => copy.app) };
@@ -159,9 +159,12 @@ export class ProviderHealthBook {
     /** Why the last check of a provider came to no answer (Tynn #1259). */
     readonly #unchecked = new Map<string, string>();
 
-    /** `own`: asked by the update or repair that holds the CLI, which must not wait for that hold (Tynn #1163). */
-    constructor(check: (provider: string, own: boolean) => Promise<ProviderHealth>) {
+    readonly #log: (line: string) => void;
+
+    /** `own`: asked by the update or repair that holds the CLI, which must not wait for that hold (Tynn #1163). `log`: told why a check came to no answer. */
+    constructor(check: (provider: string, own: boolean) => Promise<ProviderHealth>, log: (line: string) => void = () => {}) {
         this.#check = check;
+        this.#log = log;
     }
 
     latest(provider: string): ProviderHealth | null {
@@ -220,6 +223,7 @@ export class ProviderHealthBook {
         if (health) { this.#latest.set(provider, health); this.#unchecked.delete(provider); return; }
         this.#latest.delete(provider);
         const said = shownLine((error instanceof Error ? error.message : String(error ?? '')).split(/\r?\n/)[0]!.trim());
+        if (error !== undefined) this.#log(`${provider} could not be checked: ${said}${error instanceof Error && typeof error.cause === 'string' ? ` [${error.cause}]` : ''}`);
         this.#unchecked.set(provider, said === '' ? 'The check stopped and gave no reason.' : /[.!?]$/.test(said) ? said : `${said}.`);
     }
 

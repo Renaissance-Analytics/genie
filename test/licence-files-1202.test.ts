@@ -8,6 +8,7 @@ import { noticeFile } from '../src/core/compliance/content/notices.js';
 import { LICENSOR } from '../src/core/licensor.js';
 import { clientBuilderConfig } from '../scripts/track-packages.mjs';
 import { licenceFor, NOTICE_PARTS, rootNotice } from '../scripts/write-notices.js';
+import { putHostIdentity } from './helpers/host-build.js';
 
 /**
  * GENIE'S LICENCE, AND OTHER PEOPLE'S (Tynn #1202). Every package carries LICENSE and NOTICE; what others made keeps its own
@@ -201,6 +202,7 @@ describe('a changed licence is released', () => {
 
     it.each(['LICENSE', 'NOTICE'])('%s is part of every track\'s fingerprint, so no track is skipped with an old one', (name) => {
         for (const [path, body] of Object.entries({ 'dist/main/host.js': '', 'dist/main/main.js': '', 'package.json': '{}', 'package-lock.json': '{}', 'build/tray-icon.png': 'png', LICENSE: 'one', NOTICE: 'one' })) put(path, body);
+        putHostIdentity(join(dir, 'dist/main'), ['host.js']);
         const before = fingerprints();
         expect(Object.keys(before).sort()).toEqual(['browser', 'client', 'host', 'launcher']);
         expect(fingerprints(), 'CONTROL: nothing changed').toEqual(before);
@@ -212,6 +214,7 @@ describe('a changed licence is released', () => {
     it('a changed list of third-party parts releases the tracks that carry it', () => {
         const app = 'build/third-party/THIRD-PARTY-NOTICES';
         for (const [path, body] of Object.entries({ 'dist/main/host.js': '', 'dist/main/main.js': '', 'package.json': '{}', 'package-lock.json': '{}', 'build/tray-icon.png': 'png', LICENSE: 'one', NOTICE: 'one', [app]: 'one', 'scripts/third-party-notices.mjs': 'one', 'scripts/program-parts.mjs': 'one', 'scripts/third-party-licences.json': 'one' })) put(path, body);
+        putHostIdentity(join(dir, 'dist/main'), ['host.js']);
         const changed = (path: string) => { const before = fingerprints(); put(path, 'two'); const after = fingerprints(); return Object.keys(before).filter((t) => after[t] !== before[t]).sort(); };
         expect(changed(app)).toEqual(['client', 'host']);
         // The launcher's own list is made from its Cargo.lock and its Rust by these, and needs cargo: they stand for it.
