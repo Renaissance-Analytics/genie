@@ -25,6 +25,7 @@ export const HOST_ACTIONS = {
     'agent.stop-turn': progress,
     'agent.resume-limit': answer,
     'agent.account-retry': answer,
+    'agent.take-over': progress,
     'accounts.dismiss-offer': answer,
     'flow.open': check,
     'flow.stop': answer,
