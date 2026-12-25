@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetRefusal, type AccountsAction, type AccountsActResult } from '../src/core/account-settings.js';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
+import { signedInNotice, signedInNoticesOver } from '../src/core/signed-in-notice.js';
 import { ClaudeSignIns } from '../src/main/claude-sign-ins.js';
 import type { AlertToast } from '../src/renderer/components/AlertToasts.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
@@ -111,5 +114,42 @@ describe('one notice for one sign-in that failed', () => {
         // Nothing to take away: the same list, so nothing is drawn again.
         expect(withoutAbout(list, ['z'])).toBe(list);
         expect(goneKeys([], ['x'])).toEqual([]);
+    });
+});
+
+describe('"is signed in" is not left beside an account its provider has refused (Tynn #1333)', () => {
+    const KNOWN = [A, B].map((id, i) => ({ id, provider: 'claude', label: `Account ${i + 1}`, identity: { email: `a${i + 1}@example.invalid`, plan: null } }));
+    const live = (signedIn: boolean) => ({ signedIn, method: 'none', billing: 'unknown', email: null, org: null, plan: null, loginExpiresAt: null, directoryMatched: true, check: { state: signedIn ? 'ready' : 'signedOut', differences: [] } }) as never;
+    const failed = { state: 'failed', code: 'authentication_failed', reason: 'refused', at: 1 } as const;
+    const accounts = (signedIn: boolean, usage?: typeof failed | { state: 'reading' }): AccountsSnapshot => ({ providers: accountsView(KNOWN, [], { claude: A }, { [A]: live(true), [B]: live(signedIn) }, usage ? { usage: { [B]: usage } } : {}), offers: [] });
+
+    it('a sign-in that worked says which account its notice is about', async () => {
+        const account: AccountRecord = { id: B, provider: 'claude', label: 'Account 2', labelEdited: true, home: '/h/.claude', legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-01T00:00:00Z', configDir: `/g/${B}`, method: 'subscription' };
+        const said: unknown[][] = [];
+        const s = new ClaudeSignIns({
+            get: (id) => (id === B ? account : null), activeId: () => A, addClaude: async () => account, setActive: async () => {}, activated: () => {}, recordIdentity: async () => {}, forget: async () => {}, removeDir: () => ({ ok: true }),
+            open: async () => {}, changed: () => {}, tell: (...words: unknown[]) => { said.push(words); }, platform: 'linux', login: async () => ({ signedIn: true, email: 'a2@example.invalid' }),
+            logout: async () => {}, describe: async () => ({ signedIn: true }), inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, signedInNow: async () => false,
+            prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
+        });
+        await s.signIn(B);
+        await vi.waitFor(() => expect(said).toHaveLength(1));
+        expect(said[0]).toEqual(['Account 2 is signed in.', undefined, signedInNotice(B)]);
+    });
+
+    it('it goes once a read of that account ended in signed out, and only that account\'s', () => {
+        expect(signedInNoticesOver(accounts(false, failed))).toEqual([signedInNotice(B)]);
+    });
+
+    it('CONTROL: a look from before the sign-in, one being read, a read that failed for another reason, and no accounts: it stays', () => {
+        expect(signedInNoticesOver(accounts(false))).toEqual([]);
+        expect(signedInNoticesOver(accounts(false, { state: 'reading' }))).toEqual([]);
+        expect(signedInNoticesOver(accounts(true, failed))).toEqual([]);
+        expect(signedInNoticesOver(undefined)).toEqual([]);
+    });
+
+    it('the window takes them away each time it has read the accounts', () => {
+        const app = readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8');
+        expect(app).toMatch(/useEffect\(\(\) => \{ setAlertToasts\(\(prev\) => withoutAbout\(prev, signedInNoticesOver\(accountsSnapshot\)\)\); \}, \[accountsSnapshot\]\);/);
     });
 });
