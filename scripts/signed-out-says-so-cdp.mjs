@@ -145,6 +145,12 @@ try {
     await page.send('Page.enable');
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await closeWhatsNew((expression) => page.evaluate(expression));
+    // The sign-in page Genie opens is noted here, not opened: a real browser would lie over Genie's window (Windows does not know BROWSER).
+    const main = await Cdp.connect((await until('the main inspector', async () => (await targets(INSPECT))[0], 30_000)).webSocketDebuggerUrl);
+    await main.evaluate("(() => { const { shell } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); globalThis.__went = []; shell.openExternal = async (url) => { globalThis.__went.push(url); }; return true; })()");
+    const went = () => main.evaluate('globalThis.__went');
+    /** A page of the provider's was handed to the browser since there were `n`. */
+    const opened = async (n) => Boolean(await maybe('the sign-in page', async () => (await went()).slice(n).some((url) => url.startsWith('https://')), 30_000));
 
     const has = (sel) => page.call((s) => Boolean(document.querySelector(s)), sel);
     const text = (sel) => page.call((s) => document.querySelector(s)?.textContent ?? null, sel);
@@ -152,6 +158,7 @@ try {
      * A REAL MOUSE CLICK on what the selector finds (the one with those words, when words are given): moved there, pressed, released. Cards
      * move as readings arrive, so it is pressed only when the mouse would reach it; false when it never would within 10 seconds.
      */
+    const seen = () => page.call(() => ({ visibility: document.visibilityState, focus: document.hasFocus() }));
     const click = async (sel, words = null) => {
         const find = () => page.call((s, w) => {
             const el = [...document.querySelectorAll(s)].find((e) => w === null || e.textContent.trim() === w);
@@ -161,8 +168,11 @@ try {
             return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
         }, sel, words);
         const at = await maybe(`a click on ${sel}`, async () => { const one = await find(); if (!one) return null; await sleep(120); const two = await find(); return two && two.x === one.x && two.y === one.y ? two : null; }, 10_000);
-        if (!at) return false;
+        if (!at) { console.log(`NOT PRESSED ${sel}: ${JSON.stringify(await seen())}`); return false; }
+        const from = Date.now();
         for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+        // A page that is not in view takes no presses: said here, where it happens.
+        if (Date.now() - from > 1_000) console.log(`SLOW PRESS ${Date.now() - from} ms ${sel}: ${JSON.stringify(await seen())}`);
         return true;
     };
 
@@ -228,7 +238,9 @@ try {
     claudeHolds('', claudeAccount('main@example.invalid', null, 0.12));
 
     claudeSignsInWith(0.07);
+    let pages = (await went()).length;
     check('A4', await click(`${a.inPanel} [data-action="account-sign-in"]`) && Boolean(await maybe('Claude Code\'s own sign-in', async () => logins().find((x) => x.dir === studioClaude) ?? null, 30_000)), 'Sign in again starts Claude Code\'s own sign-in, in Studio\'s folder', logins());
+    check('A4a', await opened(pages), 'and opens the sign-in page in the browser');
     await maybe('the code field', () => has(`${a.pop} [data-sign-in-code] input`), 30_000);
     await page.shot('04-claude-signing-in');
     check('A4b', await finishClaude(`${a.pop} `), 'the code is pasted and sent');
@@ -282,8 +294,10 @@ try {
     r = await refusedAfter(b, b.inPanel, () => click(`${b.inPanel} [data-action="check-usage"]`));
     check('B2', r.ok && r.c !== null, 'its sign-in is refused: Not signed in and Sign in again, no Switch, in the panel that stayed open', { ms: r.ms, card: r.c ?? await b.read(b.inPanel) });
     await page.shot('11-codex-panel-refused');
+    pages = (await went()).length;
     let signing = await finishCodex(17);
     check('B4', await click(`${b.inPanel} [data-action="account-sign-in"]`) && await signing.start(), 'Sign in again starts Codex\'s own sign-in, in Studio\'s folder');
+    check('B4a', await opened(pages), 'and opens the sign-in page in the browser');
     signing.finish();
     await b.open();
     c = await b.when('Studio signed in again', b.inPanel, (x) => isIn(x, 17), 60_000);
