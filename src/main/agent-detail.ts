@@ -7,6 +7,7 @@ import type { TakeOverProbe } from '../core/observed.js';
 import { sessionCostOf } from '../core/stream-view.js';
 import { lastNumberedTurn } from '../core/turn-numbers.js';
 import type { TynnKeyState } from '../core/tynn-key-state.js';
+import type { AgentSyncView } from '../core/agent-sync-state.js';
 import type { AgentDetail } from '../renderer/bridge.js';
 import type { AgentEngine } from './agent-engine.js';
 import { raisesApprovals } from './session-host.js';
@@ -34,6 +35,8 @@ export interface AgentDetailPorts {
     readonly providerSignedIn?: (provider: string) => boolean;
     /** What is the matter with its Tynn key on this machine (Tynn #1289); null or absent = nothing known to be. */
     readonly tynnKeyState?: (agentId: string) => TynnKeyState | null;
+    /** How its settings stand with Tynn (Tynn #1005); null or absent = nothing to say. */
+    readonly tynnSync?: (agentId: string) => AgentSyncView | null;
 }
 
 export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): AgentDetail | null {
@@ -46,6 +49,7 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
     // Read FIRST: the first read is what asks the engine for the ledger, and what it then says of it is about this read.
     const rows = host.ledgerFor(record.id);
     const tynnKey = ports.tynnKeyState?.(record.id) ?? null;
+    const tynnSync = ports.tynnSync?.(record.id) ?? null;
     return {
         agent: {
             id: record.id,
@@ -102,6 +106,7 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
         // Its provider's CLI is signed out (Tynn #698): the Agent view offers Log in beside Start.
         ...(ports.providerSignedIn && !ports.providerSignedIn(record.provider) ? { providerSignedOut: true } : {}),
         ...(tynnKey ? { tynnKey } : {}),
+        ...(tynnSync ? { tynnSync } : {}),
         takeOver,
         // Its AgentInbox mail — with other agents AND the person (an FTQ answer is the person's) — for the mail rows in its
         // chat (core/chat-view.ts `chatCommsOf`).

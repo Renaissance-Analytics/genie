@@ -835,8 +835,8 @@ export class Registry {
     }
 
     /** What it hears from IssueWatch (Tynn #806); kept on the record like every other setting of the agent. */
-    async setIssueWatch(agentId: AgentId, issueWatch: IssueWatchSetting): Promise<AgentRecord | null> {
-        return this.#update(agentId, (a) => ({ ...a, issueWatch }), ['issueWatch']);
+    async setIssueWatch(agentId: AgentId, issueWatch: IssueWatchSetting | null): Promise<AgentRecord | null> {
+        return this.#update(agentId, ({ issueWatch: _old, ...rest }) => (issueWatch === null ? rest : { ...rest, issueWatch }), ['issueWatch']);
     }
 
     /** Chosen agents (Tynn #526); `null` turns the choice off. */

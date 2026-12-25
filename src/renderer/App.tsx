@@ -96,7 +96,7 @@ import { RelayConnecting } from './components/RelayConnecting.js';
 import { withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
-import { renewKeyDoor, shareDoor } from './share-door.js';
+import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
 import { onlyLook, onlyLookWords } from '../core/only-look.js';
 import { OnlyLookProvider, useOnlyLook } from './only-look.js';
 import { HostPathPicker, HostPathPickerContext, type PickHostPath } from './components/HostPathPicker.js';
@@ -1118,6 +1118,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onStart={() => bridge.agents.restart(agentId, 'graceful')}
                 onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
                 onRenewTynnKey={renewKeyDoor(remote.state, bridge.agents.renewTynnKey, agentId)}
+                onSettleSync={settleSyncDoor(remote.state, bridge.agents.settleTynnSync, agentId)}
                 hostName={host}
                 fullControl={!remote.state || hasFullControl(remote.state)}
                 readOnly={look !== null}
@@ -2043,6 +2044,7 @@ function DesktopApp({ bridge }: AppProps) {
               onSetDrivePages: (on) => { void resolvedBridge.agents.setDrivePages(agentId, on).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
               onSetIssueWatch: (setting) => resolvedBridge.agents.setIssueWatch(agentId, setting).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason })),
               onRenewTynnKey: renewKeyDoor(remote.state, resolvedBridge.agents.renewTynnKey, agentId),
+              onSettleSync: settleSyncDoor(remote.state, resolvedBridge.agents.settleTynnSync, agentId),
               // Restart is the one restart (genie#1238); Restart fresh, from the ⋯ menu, is the other operation.
               onRestart: (kind) => {
                   if (kind === 'graceful') { void restartOne(agentId).then((r) => setOpsView((v) => ({ ...v, lastOutcome: r.ok ? 'restarted on the same conversation' : r.reason }))); return; }
@@ -2121,6 +2123,7 @@ function DesktopApp({ bridge }: AppProps) {
         const after = routeAfterPin(route, outcome);
         if (after !== route) navigate(after);
     };
+    const [chatAsked, setChatAsked] = useState(0);
     // ⌘B / Ctrl+B toggles the file panel of the workspace on screen (§4.3); ⌘J / Ctrl+J the chat flyout on genie
     // (the board's `Chat ⌘J`). Chords, so they work while typing.
     useEffect(() => {
@@ -2136,6 +2139,8 @@ function DesktopApp({ bridge }: AppProps) {
                 // The chat cannot close (2026-10-19): its key takes you TO it — the composer, ready to type.
                 e.preventDefault();
                 document.querySelector<HTMLElement>('[data-chat-composer] [contenteditable="true"], [data-chat-composer] textarea, [data-chat-composer] [role="textbox"]')?.focus({ preventScroll: true });
+                // Folded in a narrow window it takes no focus: the Shell opens it, then does (Tynn #1306).
+                setChatAsked((n) => n + 1);
                 return;
             }
             if (action !== 'toggle-files') return;
@@ -2569,6 +2574,7 @@ function DesktopApp({ bridge }: AppProps) {
         ) : null}
         <SoundCuesContext.Provider value={soundCuesView}>
         <Shell
+            chatAsked={chatAsked}
             alertToasts={alertToasts}
             outsideExchanges={outsideList}
             onDismissAlert={dismissAlert}

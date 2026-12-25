@@ -49,6 +49,7 @@ function sourceFiles(dir: string): string[] {
 const TYNN_MODULE = /^src\/(core|main)\/tynn(-[a-z0-9-]+)?\.ts$/;
 const TYNN_CALLERS: readonly string[] = [
     'src/core/release-tag.ts',
+    'src/main/agent-sync-queue.ts',
     'src/main/agi-remote-host.ts',
     'src/main/proof-of-done.ts',
     'src/main/release-tag-gate.ts',

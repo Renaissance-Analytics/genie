@@ -107,6 +107,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/council-requests.json', false, 'the councils agents asked for, until the person has answered'),
     state('github.json', false, 'who is signed in to GitHub; the tokens are in the keychain'),
     state('agent-credentials/', false, 'the agents’ Tynn identities; their keys are in the keychain', { transient: [TEMPS] }),
+    state('agent-sync/', false, 'the changes of agents’ settings still owed to Tynn, by the account they were made under', { names: ['changes.json'], transient: [TEMPS] }),
     state('runtime/device-hosts.json', false, 'the machines this one is paired with; the tokens are in the keychain'),
     state('keychain-migration.json', false, 'which secrets an older Genie’s files were moved from'),
     state('runtime/remote-devices.json', false, 'the devices paired with this machine, by the hash of their token'),
@@ -204,6 +205,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('security-notices.json', 'the GitHub security alerts kept: which agents have each, an agent’s word and GitHub’s state on it, and those dismissed (Tynn #1118, #1195)'),
     machine('tynn-approves.json', 'the agents the person approved in Genie whose start is not finished: the request, never a key (Tynn #1196)'),
     machine('switch-offers.json', 'the account switches offered'),
+    machine('agent-sync.json', 'only as .corrupt-<when>: an agent-sync/ list that could not be read, set aside beside its folder (Tynn #1005)'),
     machine('claude-design-state.json', 'what was last seen of each account’s Claude Design authorization'),
 ];
 

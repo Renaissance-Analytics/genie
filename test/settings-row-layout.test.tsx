@@ -12,11 +12,16 @@ import { EMPTY_FEATURES } from '../src/renderer/features.js';
  * `flex` with the words `flex-1` (min-width auto) beside a control that grows to fill: the control won, the words were
  * crushed. Now the words column may shrink (`min-w-0 flex-1`) and every control sits in one fixed-width, non-shrinking
  * column, right-aligned — the same on the workspace's Settings and the workstation's.
+ *
+ * Where that column would leave the words less than 9 rem, it goes under them (Tynn #1306): in the smallest window the words
+ * stood one to a line and a button lay outside the page.
  */
 
 const rowsOf = (html: string, attr: string) => [...html.matchAll(new RegExp(`<li[^>]*${attr}="[^"]+"[^>]*>([\\s\\S]*?)</li>`, 'g'))].map((m) => m[0]);
 const laidOut = (row: string) => {
-    expect(row).toMatch(/<div class="min-w-0 flex-1">/);
+    expect(row).toMatch(/^<li[^>]*class="[^"]*\bflex-wrap\b/);
+    expect(row).toMatch(/<div class="min-w-0 flex-1 basis-36">/);
+    expect(row).toMatch(/data-setting-control=""[^>]*class="[^"]*\bml-auto\b[^"]*\bmax-w-full\b/);
     expect(row).toMatch(/data-setting-control=""[^>]*class="[^"]*\bw-64\b[^"]*\bshrink-0\b/);
 };
 
@@ -46,5 +51,13 @@ describe('the workstation’s Settings', () => {
         const results = rowsOf(found, 'data-setting');
         expect(results.length).toBeGreaterThan(0);
         results.forEach(laidOut);
+    });
+
+    it('the primary workspace: its field and Browse go under the words together, and the field gives way', () => {
+        const data = { ...EMPTY_FEATURES, settings: { ...EMPTY_FEATURES.settings, values: {} } };
+        const page = renderToStaticMarkup(<SettingsSurface data={data} onAction={() => {}} onNavigate={() => {}} section="general" />);
+        const at = page.slice(page.indexOf('data-primary-workspace'));
+        expect(at).toMatch(/^data-primary-workspace="" class="flex flex-wrap [^"]*"><div class="min-w-0 flex-1 basis-36">/);
+        expect(at).toMatch(/<div class="ml-auto flex max-w-full [^"]*"><input readOnly="" [^>]*class="w-64 min-w-0 /);
     });
 });

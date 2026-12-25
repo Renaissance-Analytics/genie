@@ -7,6 +7,12 @@ interface Statement {
     /** The full key: the table it is in, then its own. */
     readonly path: readonly string[];
     readonly kind: 'table' | 'array' | 'key';
+    /** How many of `path` are the table's it stands in; where it begins and ends (its line end with it), and its value. */
+    readonly inTable: number;
+    readonly from: number;
+    readonly to: number;
+    readonly valueFrom: number;
+    readonly valueTo: number;
 }
 
 class Unreadable extends Error {}
@@ -73,19 +79,25 @@ export function tomlStatements(text: string): Statement[] | null {
     let table: readonly string[] = [];
     try {
         for (gap(); i < text.length; gap()) {
+            const from = i;
+            let valueFrom = i, valueTo = i;
+            const inTable = text[i] === '[' ? 0 : table.length;
             if (text[i] === '[') {
                 const array = text[i + 1] === '['; i += array ? 2 : 1;
                 table = key();
                 if (!text.startsWith(array ? ']]' : ']', i)) bad();
                 i += array ? 2 : 1;
-                out.push({ path: table, kind: array ? 'array' : 'table' });
+                out.push({ path: table, kind: array ? 'array' : 'table', inTable, from, to: i, valueFrom, valueTo });
             } else {
                 const own = key();
                 if (text[i] !== '=') bad();
-                i += 1; blanks(); value();
-                out.push({ path: [...table, ...own], kind: 'key' });
+                i += 1; blanks();
+                valueFrom = i; value(); valueTo = i;
+                out.push({ path: [...table, ...own], kind: 'key', inTable, from, to: i, valueFrom, valueTo });
             }
             lineEnd();
+            if (text[i] === '\n') i += 1;
+            out.push({ ...out.pop()!, to: i });
         }
         return out;
     } catch (error) {
@@ -121,4 +133,86 @@ export function withTrustedFolder(text: string, folder: string, windows: boolean
     if (projects.some((s) => s.path.length === 1 && s.kind !== 'table')) return 'unsure';
     const before = text === '' ? '' : text.endsWith('\n') ? `${text}\n` : `${text}\n\n`;
     return { text: `${before}[projects.${JSON.stringify(folder)}]\ntrust_level = "trusted"\n` };
+}
+
+/** What Genie passes on in a config.toml: a text, yes or no, or a list of texts. */
+export type TomlValue = string | boolean | readonly string[];
+
+/** A value as TOML writes it. JSON's strings are TOML's basic ones, but for DEL, which TOML wants escaped. */
+const written = (value: TomlValue): string => JSON.stringify(value).replaceAll('\x7f', '\\u007f');
+
+/** One value's text read back, or `undefined` for a form Genie does not pass on (a number, a table, a text over several lines). */
+function valueOf(raw: string): TomlValue | undefined {
+    const text = raw.trim();
+    if (text === 'true' || text === 'false') return text === 'true';
+    if (/^'[^'\n]*'$/.test(text)) return text.slice(1, -1);
+    if (!/^["[]/.test(text) || text.startsWith('"""')) return undefined;
+    // A list may hold comments, literal strings and a last comma: read as the statements above read it, one string at a time.
+    if (text.startsWith('"')) { try { const v: unknown = JSON.parse(text); return typeof v === 'string' ? v : undefined; } catch { return undefined; } }
+    const items: string[] = [];
+    let rest = text.slice(1);
+    for (;;) {
+        rest = rest.replace(/^(?:\s|#[^\n]*(?:\n|$))+/, '');
+        if (rest === ']') return items;
+        const item = /^(?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*')/.exec(rest)?.[0];
+        const read = item === undefined || rest.startsWith('"""') || rest.startsWith("'''") ? undefined : valueOf(item);
+        if (typeof read !== 'string') return undefined;
+        items.push(read);
+        rest = rest.slice(item!.length).replace(/^(?:\s|#[^\n]*(?:\n|$))+/, '');
+        if (rest.startsWith(',')) rest = rest.slice(1); else if (rest !== ']') return undefined;
+    }
+}
+
+const begins = (path: readonly string[], start: readonly string[]): boolean => start.length <= path.length && start.every((part, i) => path[i] === part);
+const samePath = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && begins(a, b);
+
+/**
+ * What a config.toml says at a path: its value, `undefined` when it says nothing there, `null` when something is there that is not
+ * one of the forms above (a table with its own keys, one of several, a number). `null` for the whole when it cannot be read.
+ */
+export function tomlReader(text: string): ((path: readonly string[]) => TomlValue | null | undefined) | null {
+    const statements = tomlStatements(text);
+    if (statements === null) return null;
+    return (path) => {
+        const at = statements.find((s) => s.kind === 'key' && samePath(s.path, path));
+        if (at !== undefined) return valueOf(text.slice(at.valueFrom, at.valueTo)) ?? null;
+        // `features = { hooks = true }`, `[[features]]`, or a table where a value belongs.
+        return statements.some((s) => begins(s.path, path) || (begins(path, s.path) && s.kind !== 'table')) ? null : undefined;
+    };
+}
+
+/** The names of the tables right under a path (`plugins` -> each plugin), in order. */
+export function tomlNames(text: string, under: readonly string[]): string[] {
+    return [...new Set((tomlStatements(text) ?? []).filter((s) => s.path.length > under.length && begins(s.path, under)).map((s) => s.path[under.length]!))];
+}
+
+/** The text with one value set, or taken out with `undefined`; everything else as it was. `null` when that cannot be done safely. */
+export function withTomlValue(text: string, path: readonly string[], value: TomlValue | undefined): string | null {
+    const statements = tomlStatements(text);
+    if (statements === null || path.length === 0) return null;
+    const table = path.slice(0, -1), bare = (key: string): string => (/^[A-Za-z0-9_-]+$/.test(key) ? key : written(key));
+    const at = statements.findIndex((s) => s.kind === 'key' && samePath(s.path, path));
+    const header = statements.findIndex((s) => s.kind === 'table' && samePath(s.path, table));
+    if (at >= 0) {
+        const s = statements[at]!;
+        if (value !== undefined) return text.slice(0, s.valueFrom) + written(value) + text.slice(s.valueTo);
+        // With its table's line when nothing else is left between that and the next one: an empty table would be Genie's leftover.
+        const next = statements[at + 1];
+        const alone = header >= 0 && at === header + 1 && (next === undefined || next.kind !== 'key') && text.slice(statements[header]!.to, s.from).trim() === '' && text.slice(s.to, next?.from).trim() === '';
+        if (!alone) return text.slice(0, s.from) + text.slice(s.to);
+        const before = text.slice(0, statements[header]!.from), after = text.slice(next?.from ?? text.length);
+        return (after === '' ? before.replace(/\n\r?\n$/, '\n') : before) + after;
+    }
+    if (value === undefined) return text;
+    // Closed to additions from outside, or something else altogether.
+    if (statements.some((s) => begins(s.path, path) || (begins(path, s.path) && s.kind !== 'table'))) return null;
+    const line = (key: string): string => `${key} = ${written(value)}\n`;
+    const after = (s: Statement, added: string): string => { const head = text.slice(0, s.to); return `${head}${head.endsWith('\n') ? '' : '\n'}${added}${text.slice(s.to)}`; };
+    if (table.length === 0) return line(bare(path[0]!)) + text;
+    if (header >= 0) return after(statements[header]!, line(bare(path.at(-1)!)));
+    // Written with dots somewhere (`features.x = 1`): a header for it would say the table twice.
+    const dotted = statements.find((s) => s.kind === 'key' && s.inTable < table.length && begins(s.path, table));
+    if (dotted !== undefined) return after(dotted, line(path.slice(dotted.inTable).map(bare).join('.')));
+    const gap = text === '' ? '' : text.endsWith('\n') ? '\n' : '\n\n';
+    return `${text}${gap}[${table.map(bare).join('.')}]\n${line(bare(path.at(-1)!))}`;
 }
