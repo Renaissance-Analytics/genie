@@ -111,7 +111,7 @@ export async function startupTasks(ports: StartupTaskPorts): Promise<StartupUpda
                 return { ...p, from, to };
             }
             const installed = health?.installed ? cliVersion(health.version) : null;
-            ports.log?.(`startup updates: ${!health?.installed ? health?.words ?? `${p.label} is not installed` : installed === null ? `${p.label}'s version could not be read` : latest === null ? `${p.label} ${installed}: no newest version could be read` : `${p.label} ${installed} is current (latest ${cliVersion(latest) ?? latest})`}`);
+            ports.log?.(`startup updates: ${health === null ? `${p.label} could not be checked` : !health.installed ? health.words ?? `${p.label} is not installed` : installed === null ? `${p.label}'s version could not be read` : latest === null ? `${p.label} ${installed}: no newest version could be read` : `${p.label} ${installed} is current (latest ${cliVersion(latest) ?? latest})`}`);
             return null;
         } catch (error) {
             ports.log?.(`startup updates: ${p.label} could not be checked: ${error instanceof Error ? error.message : String(error)}`);
