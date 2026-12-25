@@ -456,17 +456,19 @@ try {
     await part(cdp, '[data-provider="codex"]', '14-providers-could-not-check');
     await goTo('#genie://settings/toolchain');
     // THE PRESS DOES THE WORK, NOT THE PAGE'S OWN CHECK (it asks as it opens): once that is over the program is put right, and it
-    // writes down when it is started. For 5 s nobody starts it and the card stays as it was; its first start comes after the press.
+    // writes down when it is started and how. For 5 s nobody asks its version and the card stays as it was; the first such question comes
+    // after the press. Genie starts it for other things too (who is signed in to it), which say nothing of what is installed.
     const now = '[data-tool-card="codex"] [data-action="toolchain-check-again"]';
     await sleep(1_500);
     const free = await waitFor(cdp, idle, 60_000) && await waitFor(cdp, [(sel) => Boolean(document.querySelector(`${sel}:not([disabled]):not([aria-busy="true"])`)), now], 60_000);
     const startsAt = join(root, 'codex-starts.txt');
-    const starts = () => { try { return readFileSync(startsAt, 'utf8').split('\n').filter(Boolean).map(Number); } catch { return []; } };
+    const started = () => { try { return readFileSync(startsAt, 'utf8').split(String.fromCharCode(10)).filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+    const starts = () => started().filter((x) => x.args.join(' ') === '--version').map((x) => x.at);
     unlinkSync(barred);
-    program(broken, 'codex', `require('node:fs').appendFileSync(${JSON.stringify(startsAt)}, Date.now() + '\\n'); setTimeout(() => console.log('codex-cli 0.180.0'), 6_000);`);
+    program(broken, 'codex', `require('node:fs').appendFileSync(${JSON.stringify(startsAt)}, JSON.stringify({ at: Date.now(), args: process.argv.slice(2) }) + String.fromCharCode(10)); setTimeout(() => console.log('codex-cli 0.180.0'), 6_000);`);
     await sleep(5_000);
     const left = await says('codex');
-    check(free && starts().length === 0 && /Could not check/.test(left.card ?? ''), '6i-nobody-looks-before-the-press', JSON.stringify({ free, starts: starts(), card: left.card }));
+    check(free && starts().length === 0 && /Could not check/.test(left.card ?? ''), '6i-nobody-looks-before-the-press', JSON.stringify({ free, starts: started(), card: left.card }));
     const pressedAt = Date.now();
     check(await click(cdp, now), '6e-check-now-clicked');
     check(await waitFor(cdp, [(sel) => document.querySelector(sel)?.getAttribute('aria-busy') === 'true', now], 3_000, 50), '6f-it-works-from-the-press');
@@ -474,7 +476,7 @@ try {
     const open6 = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('0.180.0') === true`, 120_000);
     const well = await says('codex');
     check(open6 && !/Could not check|Not installed/i.test(well.card ?? ''), '6g-and-ends-in-its-version', JSON.stringify(well));
-    check(starts().length > 0 && starts()[0] >= pressedAt, '6j-the-press-started-it', JSON.stringify(starts().map((at) => `${at - pressedAt} ms after the press`)));
+    check(starts().length > 0 && starts()[0] >= pressedAt, '6j-the-press-started-it', JSON.stringify(started().map((x) => `${x.at - pressedAt} ms after the press: ${x.args.join(' ')}`)));
     await part(cdp, '[data-tool-card="codex"]', '16-card-installed');
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));
