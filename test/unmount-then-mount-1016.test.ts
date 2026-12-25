@@ -69,7 +69,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         tynn: () => t.tynn as never, workspaces: () => registry.listWorkspaces(), isLocalAgent: (id) => registry.listAgents().some((a) => a.id === id),
     });
     const adoption = {
-        workspace: (id: string) => registry.workspace(id), agentsOf: (id: string) => registry.agentsOf(id), listDirs: async () => ['atlas'], ...nodeAgentConfigFs(),
+        workspace: (id: string) => registry.workspace(id), agentsOf: (id: string) => registry.agentsOf(id), ...nodeAgentConfigFs(), listDirs: async () => ['atlas'],
         register: async (input: never) => { const r = await registry.register(input); return { id: r.id, name: r.name }; },
     } as unknown as AgentAdoptionPorts;
     const ops = {
