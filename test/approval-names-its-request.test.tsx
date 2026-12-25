@@ -128,9 +128,10 @@ describe('the window', () => {
         get: (_had, name) => typeof name === 'symbol' || name === 'then' ? undefined : /^(on[A-Z]|subscribe)/.test(name) ? () => () => {} : () => new Promise(() => {}),
     }) as T;
     const settle = async () => { for (let i = 0; i < 4; i += 1) await act(async () => { await tick(); }); };
+    const drawn = async () => { for (let i = 0; i < 100 && !page.querySelector('[data-approval-option]'); i += 1) await settle(); };
     const button = (option: string) => page.querySelector<HTMLButtonElement>(`[data-approval] [data-approval-option="${option}"]`);
 
-    beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; onPhone = false; sent = []; page = document.createElement('div'); document.body.appendChild(page); root = createRoot(page); });
+    beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; window.localStorage.clear(); onPhone = false; sent = []; page = document.createElement('div'); document.body.appendChild(page); root = createRoot(page); });
     afterEach(() => { act(() => root.unmount()); page.remove(); phone.bridge = null; at('about:blank'); });
 
     /** The window on the agent's chat, or where `at` says. It draws what the host held when `picture()` was last called. */
@@ -147,15 +148,18 @@ describe('the window', () => {
         picture = async () => { await act(async () => { shown = detail(); changed(); estateChanged(estate()); await tick(); }); await settle(); };
         const bridge = {
             snapshot: async () => estate(), subscribe: (tell: typeof estateChanged) => { estateChanged = tell; return () => {}; },
-            agentDetail: async () => shown, subscribeAgent: (_id: string, tell: (next: AgentDetail) => void) => { changed = () => tell(shown); return () => {}; },
+            agentDetail: async (id: string) => (id === agent.id ? shown : null),
+            subscribeAgent: (id: string, tell: (next: AgentDetail) => void) => { if (id === agent.id) changed = () => tell(shown); return () => {}; },
             workspaces: quiet(), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES, features: { ...NO_FEATURES, act: () => new Promise(() => {}) },
             answerApproval: async (id: string, option: string, note?: string, request?: string | null) => { sent.push([option, request]); return host.answerApproval(id as never, option, note ?? '', request); },
         } as unknown as GenieBridge;
         if (onPhone) phone.bridge = bridge;
-        at(onPhone ? 'http://desk.example/mobile#pin=123456' : `http://desk.example/#genie://dashboard${where === 'notice' ? '' : `?chat=${agent.id}`}`);
+        at(onPhone ? 'http://desk.example/mobile#pin=123456' : where === 'notice' ? 'http://desk.example/#genie://dashboard' : `http://desk.example/#genie://agent/${agent.id}?tab=stream`);
         await act(async () => { root.render(onPhone ? <App /> : <App bridge={bridge} />); });
+        // The chat is the agent's last opened, on the Dashboard too.
+        if (where.startsWith('chat')) { await drawn(); await act(async () => { window.location.hash = '#genie://dashboard'; window.dispatchEvent(new Event('hashchange')); }); }
         // Its first read of the host, however long that takes here.
-        for (let i = 0; i < 100 && !page.querySelector('[data-approval-option]'); i += 1) await settle();
+        await drawn();
         expect(page.querySelector('[data-approval-option]')).not.toBeNull();
     };
 
@@ -193,7 +197,7 @@ describe('the window', () => {
         await open();
         await act(async () => { button('allow')!.click(); });
         await settle();
-        expect(sent).toHaveLength(1); // CONTROL: the press went
+        expect([sent.length, waiting(), page.querySelector('[data-approval-refusal]')]).toEqual([1, null, null]); // CONTROL: the host said yes
         expect([button('allow')?.disabled, button('deny')?.disabled]).toEqual([true, true]);
         expect(page.querySelector('[data-approval-sending]')).not.toBeNull();
         await act(async () => { button('allow')!.click(); });
@@ -330,7 +334,7 @@ describe('the source', () => {
         }
         // The session answers what it holds itself; the wire's two ends hand on what they were given.
         const own = ['src/core/session.ts: outcome.optionId', 'src/main/session-host.ts: optionId, note'];
-        const named = /(request|args[[]3[]] : null|by[(]3[)])( [?][?] null| : null)?$/;
+        const named = /(request|args[[]3\] : null|by[(]3[)])( [?][?] null| : null)?$/;
         expect(calls.filter((c) => !own.includes(c) && !named.test(c))).toEqual([]);
         // The list is read, not empty: App (phone and desktop), the assistant's window, its tool and its host, the hosts' doors.
         expect([...new Set(calls.map((c) => c.split(':')[0]))].sort()).toEqual([
