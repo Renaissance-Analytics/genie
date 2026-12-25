@@ -29,6 +29,9 @@ export const HOST_ACTIONS = {
     'agent.account-retry': answer,
     'agent.take-over': opening,
     'accounts.dismiss-offer': answer,
+    // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
+    'accounts.read-usage': progress,
+    'accounts.switch': answer,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,

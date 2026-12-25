@@ -1865,6 +1865,11 @@ export class SessionHost {
      * never dictate agent operations, only rate limits." Every running agent of the provider moves to the new account within
      * moments, busy ones too (Tynn #1248, core/account-move.ts: at the end of the call it is in).
      */
+    /** The provider's agents running now, on whichever account (Tynn #1205): the ones a switch is for. */
+    runningOf(provider: string): number {
+        return [...this.#running.values()].filter((entry) => entry.provider === provider).length;
+    }
+
     /**
      * THE AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084): per account they are still on, how many, and what they wait for when
      * that has no time limit; the panel says so instead of leaving the person to guess.
