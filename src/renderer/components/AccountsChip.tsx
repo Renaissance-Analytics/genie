@@ -17,7 +17,7 @@ import { DesignAuthRow } from './DesignAuthRow.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
 import { PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
-import { confirmedAction, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
+import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import type { DesignAuthView } from '../../core/design-auth.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
@@ -100,15 +100,17 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
     useEffect(() => { setRefused(null); setAsking(null); }, [activeId]);
     const onAccountsAct = perform ? async (action: AccountsAction): Promise<void> => {
         setRefused(null);
-        // The panel reading usage while it is open is no answer to the question.
-        if (action.kind !== 'read-usage') setAsking(null);
+        // The panel reading usage while it is open is no answer to the question, and a yes keeps it until the host has answered.
+        if (action.kind !== 'read-usage' && !isYes(action)) setAsking(null);
         // A code the CLI asked for is kept nowhere, this refusal included: the code field sends it again, never a Retry.
         const refuse = (reason: string) => { setRefused({ kind: action.kind, retry: action.kind === 'submit-code' ? null : action, reason }); setOpen(true); };
+        const answered = () => setAsking((now) => (now && isYes(action, now.action) ? null : now));
         try {
             const r = await perform(action);
+            answered();
             if (r && !r.ok && r.confirm) { setAsking({ action, question: r.confirm }); setOpen(true); }
             else if (r && !r.ok) refuse(r.reason);
-        } catch (error) { refuse(error instanceof Error ? error.message : String(error)); }
+        } catch (error) { answered(); refuse(error instanceof Error ? error.message : String(error)); }
     } : undefined;
     if (!active) return null;
     const provider = view.provider;
@@ -147,7 +149,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
         if (onAccountsAct && firstTarget) void onAccountsAct({ kind: 'switch', id: firstTarget.accountId });
         else switchTo(offerChoose);
     };
-    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => { void onAccountsAct({ kind: 'read-usage', provider, id: a.id, manual: true }); } : undefined} />;
+    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: a.id, manual: true }) : undefined} />;
     return (
         <span data-accounts-chip-wrap="" className="flex min-w-0 items-center gap-2">
         <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
@@ -202,7 +204,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                             </div></Acts>
                         </Callout>
                     ) : null}
-                    {asking ? <PerUseConfirm question={asking.question} onCancel={() => setAsking(null)} onConfirm={() => { void onAccountsAct?.(confirmedAction(asking.action)); }} /> : null}
+                    {asking ? <PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => onAccountsAct?.(confirmedAction(asking.action))} /> : null}
                     {refused ? (
                         <AccountFailure reason={refused.reason} onRetry={refused.retry && onAccountsAct ? () => { void onAccountsAct?.(refused.retry!); } : undefined} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} />
                     ) : null}
@@ -234,7 +236,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                             ) : null}
                         </Callout>
                     ) : null}
-                    <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => { void onAccountsAct({ kind: 'read-usage', provider, id: active.id, manual: true }); } : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
+                    <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: active.id, manual: true }) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
                     {design && provider === 'claude' ? <DesignAuthRow design={design} account={active.label} onSignIn={onDesignSignIn} /> : null}
                     </>}
                 </div>
@@ -294,7 +296,7 @@ export function PlanChip({ plan }: { plan: string | null }) {
 }
 
 /** THE LEFT PANE: the account the chip names, large, with who it is and every window it reported. */
-function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountView; now: number; onSignIn?: (() => void) | undefined; onCheck?: (() => void) | undefined }) {
+function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountView; now: number; onSignIn?: (() => void) | undefined; onCheck?: (() => unknown) | undefined }) {
     return (
         <section data-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center gap-3">
@@ -327,7 +329,7 @@ function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountVi
 }
 
 /** THE RIGHT COLUMN: another account, compact: its name, plan, a line per window and its Switch. */
-function OtherAccount({ account, rank, now, action, signingIn, onCheck }: { account: AccountView; rank?: number | undefined; now: number; signingIn: boolean; action: { kind: 'switch' | 'sign-in'; run: () => void }; onCheck?: (() => void) | undefined }) {
+function OtherAccount({ account, rank, now, action, signingIn, onCheck }: { account: AccountView; rank?: number | undefined; now: number; signingIn: boolean; action: { kind: 'switch' | 'sign-in'; run: () => void }; onCheck?: (() => unknown) | undefined }) {
     return (
         <section data-account={account.id} data-active="false" {...(rank !== undefined ? { 'data-switch-rank': rank } : {})} className="flex min-w-0 flex-col gap-1.5 rounded-md border border-[var(--border-1)] bg-[var(--surface-raised)] p-2">
             <div className="flex items-center gap-1.5">
@@ -357,7 +359,7 @@ function BillingChip({ account }: { account: AccountView }) {
  * AN ACCOUNT'S USAGE READ (Tynn #1084): being read now ("Reading usage…"), why the last read failed, or never read; and, on
  * every card, "Check usage now", which reads THAT account at once. One whose read is paid for by use says so instead (Tynn #1205).
  */
-function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() => void) | undefined }) {
+function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() => unknown) | undefined }) {
     const reading = account.usage?.state === 'reading', paid = usageReadPaid(account);
     // Being read replaces "not read yet"; a read that failed says why, under "Usage unknown" when the account was never read.
     return (
@@ -369,8 +371,8 @@ function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() 
             {!reading && account.usage?.state === 'failed'
                 ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} />
                 : null}
-            {paid ? <PaidUsageRead perUse={account.perUse} unread={account.read === false} reading={reading} onCheck={account.live?.signedIn === false ? undefined : onCheck} />
-                : onCheck ? <Button type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" className="self-start" disabled={reading} onClick={onCheck}>Check usage now</Button> : null}
+            {paid ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={reading} onCheck={account.live?.signedIn === false ? undefined : onCheck} />
+                : onCheck ? <HostButton action="accounts.read-usage" of={account.id} underWay={reading} type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" run={onCheck}>Check usage now</HostButton> : null}
         </>
     );
 }

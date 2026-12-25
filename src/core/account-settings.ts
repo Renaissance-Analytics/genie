@@ -51,6 +51,15 @@ export function confirmedAction(action: AccountsAction): AccountsAction {
     return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' ? { ...action, perUse: true } : action;
 }
 
+/** Which account an action is about: its id, or the name of the one it adds. */
+export function askedOf(action: AccountsAction): string {
+    return 'id' in action && action.id !== undefined ? action.id : `add ${'label' in action ? action.label ?? '' : ''}`;
+}
+/** Whether an action is the person's yes, and to `asked` when that is given (Tynn #1205). */
+export function isYes(action: AccountsAction, asked?: AccountsAction): boolean {
+    return 'perUse' in action && action.perUse === true && (asked === undefined || askedOf(asked) === askedOf(action));
+}
+
 /** The offer-window choice (`switch_offer_windows`, S8), as the MultiSwitch shows it. */
 export const SWITCH_OFFER_WINDOW_CHOICES: ReadonlyArray<{ value: '5h' | 'weekly' | 'both'; label: string }> = [
     { value: '5h', label: '5 h' },

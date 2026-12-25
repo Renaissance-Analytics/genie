@@ -4,7 +4,7 @@ import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
 import { PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
 import type { PerUseQuestion } from '../../core/account-payment.js';
-import { confirmedAction, forgetRefusal, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
+import { askedOf, confirmedAction, isYes, forgetRefusal, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { usedWords } from '../../core/headroom.js';
@@ -115,13 +115,13 @@ function AddAccount({ provider, onAct, failures }: { provider: string; onAct: No
     const [refused, setRefused] = useState<{ action: AccountsAction; reason: string } | null>(null);
     const [asking, setAsking] = useState<{ action: AccountsAction; question: PerUseQuestion } | null>(null);
     const act = (action: AccountsAction) => {
-        setRefused(null); setAsking(null);
-        void onAct(action).then((r) => { if (!r.ok && r.confirm) setAsking({ action, question: r.confirm }); else if (!r.ok) setRefused({ action, reason: r.reason }); }, (e: unknown) => setRefused({ action, reason: e instanceof Error ? e.message : String(e) }));
+        setRefused(null); if (!isYes(action)) setAsking(null);
+        return onAct(action).finally(() => setAsking((now) => (now && isYes(action, now.action) ? null : now))).then((r) => { if (!r.ok && r.confirm) setAsking({ action, question: r.confirm }); else if (!r.ok) setRefused({ action, reason: r.reason }); }, (e: unknown) => setRefused({ action, reason: e instanceof Error ? e.message : String(e) }));
     };
     return (
         <div data-settings-add-account="" className="flex flex-col gap-2 py-1 text-xs">
             {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
-            {asking ? <PerUseConfirm question={asking.question} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /> : null}
+            {asking ? <PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /> : null}
             {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} onRetry={() => act(f.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
             {adding
                 ? <AddAccountForm provider={provider} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
@@ -140,8 +140,8 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
     const refusedAction = useRef<AccountsAction | null>(null);
     const refuse = (action: AccountsAction, reason: string) => { refusedAction.current = action; setRefused({ kind: action.kind, reason }); };
     const act = (action: AccountsAction) => {
-        setRefused(null); setAsking(null);
-        void onAct?.(action).then((r) => { if (!r.ok && r.confirm) setAsking({ action, question: r.confirm }); else if (!r.ok) refuse(action, r.reason); else setRenaming(null); }, (e: unknown) => refuse(action, e instanceof Error ? e.message : String(e)));
+        setRefused(null); if (!isYes(action)) setAsking(null);
+        return onAct?.(action).finally(() => setAsking((now) => (now && isYes(action, now.action) ? null : now))).then((r) => { if (!r.ok && r.confirm) setAsking({ action, question: r.confirm }); else if (!r.ok) refuse(action, r.reason); else setRenaming(null); }, (e: unknown) => refuse(action, e instanceof Error ? e.message : String(e)));
     };
     // SWITCH BY ID (the review of #2139; Codex too since Tynn #1190): the host makes it active when its provider says it is signed
     // in and signs it in only when it is not. Never a login by its email: two accounts may share one.
@@ -212,13 +212,13 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                 {account.usage?.state === 'reading'
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
                     : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
-                {usageReadPaid(account) ? <PaidUsageRead perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => run('check-usage') : undefined} /> : null}
+                {usageReadPaid(account) ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
                 {/* Signed out is why it could not be read, and the line above says that. */}
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}
             </div>
             {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} onRetry={() => act(failure.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: failure.accountId })} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
-            {asking ? <div className="pl-7"><PerUseConfirm question={asking.question} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /></div> : null}
+            {asking ? <div className="pl-7"><PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /></div> : null}
             {refused ? <div className="pl-7 text-xs"><AccountFailure reason={refused.reason} onRetry={retry} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} /></div> : null}
         </li>
     );
