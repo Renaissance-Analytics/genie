@@ -2,7 +2,7 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BLANK_WORKFLOW, charterLines, rulesFor, workflowLines, type CouncilAction, type CouncilCard } from '../src/core/council-page.js';
+import { charterLines, rulesFor, workflowLines, type CouncilAction, type CouncilCard } from '../src/core/council-page.js';
 import type { CouncilSettings } from '../src/core/council-settings.js';
 import { AppInboxCard, type AppInboxCardProps } from '../src/renderer/components/AppInboxCard.js';
 import { AppWakeCapControl } from '../src/renderer/components/AppWakeCapControl.js';
@@ -70,7 +70,6 @@ describe('something newer from the host does not draw a field anew', () => {
         await type('[name="workflow-hours"]', '10, 5');
         await council(settings(3, 1));
         expect(at('[name="workflow-hours"]').value).toBe('10, 5');
-        expect(BLANK_WORKFLOW).toBeTruthy();
     });
 
     it('how many app mail turns: a cap set elsewhere does not take the number being typed', async () => {
@@ -88,9 +87,10 @@ describe('something newer from the host does not draw a field anew', () => {
     });
 
     const tab = (url: string, id = 't1') => ({ id, url, title: '', loading: false, canGoBack: false, canGoForward: false, error: null });
-    const browser = (url: string, onNavigate = vi.fn(), id = 't1') => {
+    const browser = async (url: string, onNavigate = vi.fn(), id = 't1') => {
         const props = { snapshot: { tabs: [tab(url, id)], active: id, machine: 'here', machines: [], sites: [], presets: [], presetId: '', notice: null }, refusal: null, onNavigate, pageRef: { current: null } } as unknown as GenieBrowserChromeProps;
-        return draw(<GenieBrowserChrome {...props} />).then(() => onNavigate);
+        await draw(<GenieBrowserChrome {...props} />);
+        return onNavigate;
     };
     const ADDRESS = '[data-browser-address]';
 
