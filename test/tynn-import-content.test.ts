@@ -82,7 +82,7 @@ function ports(rows: unknown[], registered: Array<{ id: string; path: string }> 
             setAsleep: async () => false,
             forgetWorkspace: async () => null,
         },
-        host: { probe: () => null, prompt: () => false, stop: () => false },
+        host: { probe: () => null, prompt: () => false, stop: () => false, ended: async () => null },
         attention: { finished: () => [] },
         terminals: { list: () => [], close: () => false },
         supervisor: { list: () => [], stop: () => false },

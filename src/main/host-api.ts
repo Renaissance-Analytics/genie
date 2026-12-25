@@ -153,7 +153,7 @@ export interface HostApiDeps {
      */
     saveUploads?(record: AgentRecord, files: readonly Attachment[]): Promise<{ ok: true; files: Attachment[] } | { ok: false; reason: string }>;
     /** The New agent form, created on this host (main/agent-create-host.ts): its AGENT.md written, then registered. */
-    registerAgent(workspaceId: string, input: { name: string; purpose: string; provider: string }): Promise<{ ok: true; id: string; name: string } | { ok: false; reason: string }>;
+    registerAgent(workspaceId: string, input: { name: string; purpose: string; provider: string }): Promise<{ ok: true; id: string; name: string; note?: string } | { ok: false; reason: string }>;
     /**
      * TAKE OVER FROM ANOTHER MACHINE (Tynn #529 part A): the TUI started here with NO window here (main/take-over-host.ts
      * `window: false`); the person's machine opens its own window on it. `ended`: that window closed. Absent = Take over
@@ -568,7 +568,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'no workspace named' };
                 const raw = (typeof args[1] === 'object' && args[1] !== null ? args[1] : {}) as Record<string, unknown>;
                 const created = await deps.registerAgent(str(args[0]), { name: str(raw['name']), purpose: str(raw['purpose']), provider: str(raw['provider']) });
-                return created.ok ? { ok: true, id: created.id } : created;
+                return created.ok ? { ok: true, id: created.id, ...(created.note ? { note: created.note } : {}) } : created;
             }
             case 'agents.restart':
                 if (typeof args[0] !== 'string' || (args[1] !== 'graceful' && args[1] !== 'fresh')) return { ok: false, reason: 'a restart names an agent and a kind: graceful or fresh' };

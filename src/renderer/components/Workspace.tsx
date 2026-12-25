@@ -843,7 +843,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                 <section data-ws-card="agents" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div className="flex items-center gap-3">
                         <h2 className="text-sm font-semibold">Agents</h2>
-                        <span className="text-[var(--fg-4)]">the agents registered in {workspace.name ?? workspace.id}, and the agent files here Genie has none for</span>
+                        <span className="text-[var(--fg-4)]">Mount one to have it on this computer.</span>
                     </div>
                     <AgentRosterView {...ops.agentRoster} {...(onAddAgent ? { onAddAgent } : {})} />
                 </section>

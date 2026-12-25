@@ -5,6 +5,7 @@ import { isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { importedAgents } from '../src/core/agent-adoption.js';
+import { deletePlan } from '../src/core/agent-ops.js';
 import { adoptAgent, readImportedAgents, type AgentAdoptionPorts } from '../src/main/agent-adoption-host.js';
 import { deleteAgent, type AgentOpsPorts } from '../src/main/agent-ops-host.js';
 import { Registry } from '../src/main/registry.js';
@@ -47,7 +48,7 @@ function hostPorts(registry: Registry): { adoption: AgentAdoptionPorts; ops: Age
     const removed: string[] = [];
     const ops = {
         registry: { find: (id: string) => registry.agentsOf('acme').find((a) => a.id === id) ?? null, forget: (id: never) => registry.forget(id) },
-        host: { start: () => ({ ok: true }), stop: () => true, probe: () => null },
+        host: { start: () => ({ ok: true }), stop: () => true, ended: async () => null, probe: () => null },
         cwdFor: () => join(dir, 'acme'),
         workspacePathFor: () => join(dir, 'acme'),
         removeDir: async (p: string) => { removed.push(p); },
@@ -104,40 +105,68 @@ function findAll(node: ReactNode, match: (p: Props) => boolean, out: Props[] = [
 }
 const noop = () => {};
 const onDisk = importedAgents({ files: [{ folder: 'atlas' }, { folder: 'tynn' }], configs: { atlas: { purpose: 'Keeps the maps.', tuis: ['codex'] } }, registered: [{ name: 'bolt' }] });
-const roster = { registered: [{ id: 'agent_b', name: 'bolt', provider: 'claude' }], onDisk, busy: null, notice: null, error: null, onReattach: noop };
+const roster = { workspaceId: 'acme', registered: [{ id: 'agent_b', name: 'bolt', provider: 'claude', isDefault: true }], onDisk, error: null, onMount: noop, onUnmount: noop };
 
-describe('the workspace’s agent roster (Genie 1’s Registered / On disk only)', () => {
-    it('lists the registered agents and the ones on disk only, a Reattach for each Genie can take (COUNTED: one)', () => {
-        const html = renderToStaticMarkup(<AgentRosterView {...roster} />);
-        expect(html).toMatch(/data-roster-registered=""[\s\S]*?data-roster-agent="bolt"/);
-        expect(html).toMatch(/data-roster-on-disk=""[\s\S]*?data-imported-agent="atlas"[\s\S]*?codex/);
-        expect(html.match(/data-action="reattach-agent"/g)?.length).toBe(1);
-        expect(html).toContain('data-agent="atlas"');
-        // A refused file is shown with its reason and no Reattach.
+describe('the workspace’s agents: one list, one button each (Tynn #1016)', () => {
+    const rows = (html: string) => [...html.matchAll(/data-agent-row="([^"]+)"/g)].map((m) => m[1]);
+    it('lists them all by name: Unmount for one here, Mount for one Genie can take, a reason for one it cannot', () => {
+        const html = renderToStaticMarkup(<AgentRosterView {...roster} inTynn={[{ name: 'cobalt', provider: 'codex' }]} />);
+        expect(rows(html)).toEqual(['atlas', 'bolt', 'cobalt', 'tynn']);
+        expect(html.match(/data-action="mount-agent"/g)?.length).toBe(1);
+        expect(html.match(/data-action="unmount-agent"/g)?.length).toBe(1);
+        expect(control(html, 'data-action="mount-agent"')).toMatchObject({ tag: 'button', fancy: true, text: 'Mount' });
+        expect(control(html, 'data-action="unmount-agent"')).toMatchObject({ tag: 'button', fancy: true, text: 'Unmount' });
+        expect(html).toMatch(/data-imported-agent="atlas"[\s\S]*?data-agent="atlas"/);
+        // A refused file is shown with its reason and no button.
         expect(html).toMatch(/data-imported-agent="tynn"[\s\S]*?reserved name/);
-        expect(html).not.toMatch(/data-action="reattach-agent"[^>]*data-agent="tynn"/);
-        // Never an Adopt here: one verb per screen.
-        expect(html).not.toContain('data-action="adopt-agent"');
+        expect(html).not.toMatch(/data-action="mount-agent"[^>]*data-agent="tynn"/);
+        // One in Tynn alone: said, with nothing to press.
+        const cobalt = html.slice(html.indexOf('data-agent-row="cobalt"'), html.indexOf('data-agent-row="tynn"'));
+        expect(cobalt).toContain('Its files are not in this workspace yet');
+        expect(cobalt).not.toContain('<button');
+        expect(html).not.toMatch(/Reattach|Adopt/);
     });
 
-    it('Reattach reattaches THAT agent; while it runs every Reattach waits; the result and errors are shown', () => {
+    it('the provider is its logo, and a star marks the default one alone', () => {
+        const html = renderToStaticMarkup(<AgentRosterView {...roster} />);
+        expect(html).toContain('aria-label="Claude Code"');
+        expect(html.match(/data-default-agent=""/g)?.length).toBe(1);
+        expect(html).toMatch(/data-agent-row="bolt"[\s\S]*?data-default-agent=""/);
+    });
+
+    it('each button is about THAT agent', () => {
         const did: string[] = [];
-        const ui = AgentRosterView({ ...roster, onReattach: (n) => did.push(n) });
-        for (const b of findAll(ui, (p) => p['data-action'] === 'reattach-agent')) (b.onClick as () => void)();
-        expect(did).toEqual(['atlas']);
-        const busy = renderToStaticMarkup(<AgentRosterView {...roster} busy="atlas" notice="atlas is registered." error="acme already has an agent named atlas" />);
-        const atlas = control(busy, 'data-agent="atlas"');
-        expect(atlas).toMatchObject({ tag: 'button', fancy: true });
-        expect(atlas!.open).toMatch(/\sdisabled=""/);
-        expect(busy).not.toContain('atlas is registered.');
-        expect(busy).toContain('acme already has an agent named atlas');
+        const ui = AgentRosterView({ ...roster, onMount: (n) => did.push(`mount ${n}`), onUnmount: (id) => did.push(`unmount ${id}`) });
+        for (const b of findAll(ui, (p) => p['data-action'] === 'mount-agent' || p['data-action'] === 'unmount-agent')) (b.run as () => void)();
+        expect(did.sort()).toEqual(['mount atlas', 'unmount agent_b']);
     });
 
-    it('nothing on disk only says so; a list not read yet is not shown as empty', () => {
-        expect(renderToStaticMarkup(<AgentRosterView {...roster} onDisk={[]} />)).toContain('data-roster-on-disk-empty=""');
-        const loading = renderToStaticMarkup(<AgentRosterView {...roster} onDisk={null} />);
-        expect(loading).not.toContain('data-roster-on-disk-empty=""');
-        expect(loading).toContain('data-roster-on-disk-loading=""');
+    it('being mounted it says so, also once it is on the list and its key is still coming; then what is missing', () => {
+        const onList = { ...roster, registered: [{ id: 'agent_a', name: 'atlas', provider: 'codex' }], onDisk: [] };
+        const busy = renderToStaticMarkup(<AgentRosterView {...onList} mounting={['atlas']} notes={{ atlas: 'Later.' }} />);
+        const button = control(busy, 'data-agent="atlas"');
+        expect(button).toMatchObject({ text: 'Mounting…' });
+        expect(button!.open).toMatch(/\saria-busy="true"/);
+        expect(busy).not.toContain('Later.');
+        const after = renderToStaticMarkup(<AgentRosterView {...onList} notes={{ atlas: 'This agent gets its Tynn key when you sign in to Tynn.' }} />);
+        expect(control(after, 'data-agent="atlas"')).toMatchObject({ text: 'Unmount' });
+        expect(after).toMatch(/data-mount-note=""[\s\S]*?when you sign in to Tynn/);
+    });
+
+    it('a running one is asked about in its row, with its handoff, and the question replaces its button', () => {
+        const plan = deletePlan({ outcome: 'unmount', agentName: 'bolt', personaDir: '.agents/bolt', linkedSystems: [] });
+        const html = renderToStaticMarkup(<AgentRosterView {...roster} registered={[{ id: 'agent_b', name: 'bolt', provider: 'claude', running: true }]} asking={{ agentId: 'agent_b', plan }} onConfirmUnmount={noop} onCancelUnmount={noop} />);
+        expect(html).toMatch(/data-agent-row="bolt"[\s\S]*?data-delete-confirm="unmount"[\s\S]*?name="handoff"/);
+        expect(control(html, 'data-action="confirm-delete"')).toMatchObject({ fancy: true, text: 'Unmount bolt' });
+        expect(html).not.toContain('data-action="unmount-agent"');
+    });
+
+    it('no agent at all says so; a list not read yet is not shown as empty; a read that failed says why', () => {
+        expect(renderToStaticMarkup(<AgentRosterView {...roster} registered={[]} onDisk={[]} />)).toContain('data-roster-empty=""');
+        const loading = renderToStaticMarkup(<AgentRosterView {...roster} registered={[]} onDisk={null} />);
+        expect(loading).not.toContain('data-roster-empty=""');
+        expect(loading).toContain('data-roster-loading=""');
+        expect(renderToStaticMarkup(<AgentRosterView {...roster} error="no workspace acme" />)).toContain('no workspace acme');
     });
 
     it('it is a card on the workspace’s Settings page, after General; no roster offered = no card', () => {
@@ -151,9 +180,25 @@ describe('the workspace’s agent roster (Genie 1’s Registered / On disk only)
         const cards = [...render(ops).matchAll(/data-ws-card="([a-z-]+)"/g)].map((m) => m[1]);
         // Hibernate moved to Settings from the bar (Tynn #945), after the roster.
         expect(cards).toEqual(['general', 'agents', 'hibernate']);
-        expect(render(ops)).toMatch(/data-ws-card="agents"[\s\S]*?data-action="reattach-agent"/);
+        expect(render(ops)).toMatch(/data-ws-card="agents"[\s\S]*?data-action="mount-agent"/);
         // CONTROL: the same page without the roster has no card.
         const { agentRoster: _gone, ...without } = ops;
         expect(render(without as WorkspaceOpsProps)).not.toContain('data-ws-card="agents"');
+    });
+});
+
+describe('what the project has in Tynn (host)', () => {
+    it('the listing names the agents that are neither here nor in the files', async () => {
+        const ws = join(dir, 'acme');
+        await mkdir(join(ws, '.agents', 'atlas'), { recursive: true });
+        await writeFile(join(ws, '.agents', 'atlas', 'AGENT.md'), PERSONA, 'utf8');
+        const registry = new Registry(new Store(join(dir, 'home')));
+        await registry.load({ name: 'test', healthy: true });
+        await registry.addWorkspace({ id: 'acme', path: ws });
+        const { adoption } = hostPorts(registry);
+        const agents = [{ name: 'Atlas', provider: null }, { name: 'bolt', provider: 'claude' as const }, { name: 'cobalt', provider: 'codex' as const }];
+        await registry.register({ workspaceId: 'acme', provider: 'claude', name: 'bolt', instructions: '.agents/bolt/AGENT.md' });
+        const read = await readImportedAgents({ ...adoption, sharedSettings: async () => ({ wider: () => null, agents }) }, 'acme');
+        expect(read).toMatchObject({ ok: true, agents: [{ name: 'atlas' }], inTynn: [{ name: 'cobalt', provider: 'codex' }] });
     });
 });

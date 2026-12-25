@@ -23,11 +23,13 @@ export interface AgentCreatePorts extends AgentConfigFs {
     exists(path: string): Promise<boolean>;
     mkdirp(dir: string): Promise<void>;
     register(input: { workspaceId: string; provider: AcpProvider; name: string; instructions: string }): Promise<{ id: string; name: string }>;
+    /** The mount's Tynn half (agent-tynn-prep.ts `mount`, Tynn #1016): what is still missing, in words, or null. */
+    mountInTynn?(agentId: string): Promise<string | null>;
     /** The workspace's sacred grant from its linked Tynn project; a failure grants nothing. */
     sacredName?(workspaceId: string): Promise<string | null>;
 }
 
-export type AgentCreateResult = { ok: true; id: string; name: string } | { ok: false; reason: string };
+export type AgentCreateResult = { ok: true; id: string; name: string; note?: string } | { ok: false; reason: string };
 
 /** Creates in flight, by workspace and name: two presses (or two windows) create the agent once. */
 const inFlight = new Set<string>();
@@ -65,7 +67,8 @@ export async function createAgent(
             await ports.writeTextAtomic(file, agentFileText({ name, purpose }));
         }
         const record = await ports.register({ workspaceId, provider: input.provider as AcpProvider, name, instructions: `.agents/${name}/AGENT.md` });
-        return { ok: true, id: record.id, name: record.name };
+        const note = (await ports.mountInTynn?.(record.id).catch(() => null)) ?? null;
+        return { ok: true, id: record.id, name: record.name, ...(note === null ? {} : { note }) };
     } catch (error) {
         return { ok: false, reason: `the agent was not created: ${error instanceof Error ? error.message : String(error)}` };
     } finally {

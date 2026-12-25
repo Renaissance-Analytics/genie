@@ -52,6 +52,10 @@ export interface ImportedAgent {
     readonly shared?: WiderSettings;
 }
 
+/** An agent of the workspace's Tynn project whose files are not in this workspace (Tynn #1016). */
+export interface SharedOnly { readonly name: string; readonly provider: AcpProvider | null }
+export const NO_FILES_HERE = 'Its files are not in this workspace yet';
+
 /** Why `.agents/<folder>` cannot be adopted under its name, or `null`. `sacredName`: the workspace's one granted term. */
 export function adoptionRefusal(folder: string, sacredName: string | null): string | null {
     if (!AGENT_NAME.test(folder)) {
@@ -94,7 +98,7 @@ export function importedAgents(input: { files: readonly AgentFile[]; registered:
 export function importedAgentsOffer(list: readonly ImportedAgent[]): { offer: boolean; headline: string } {
     const n = list.length;
     if (n === 0) return { offer: false, headline: '' };
-    return { offer: true, headline: n === 1 ? '1 agent already belongs to this project and is not registered on this machine.' : `${n} agents already belong to this project and are not registered on this machine.` };
+    return { offer: true, headline: n === 1 ? '1 agent already belongs to this project and is not on this computer yet.' : `${n} agents already belong to this project and are not on this computer yet.` };
 }
 
 /**

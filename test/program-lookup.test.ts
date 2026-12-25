@@ -1,5 +1,6 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -272,9 +273,10 @@ describe.skipIf(process.platform !== 'win32')('on Windows, through the real func
         // Set on a machine, it would hide what these look for: resolving must hold with it gone.
         delete process.env[VARIABLE];
     });
-    afterEach(() => {
+    afterEach(async () => {
         if (before === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = before;
-        rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+        // Not rmSync: it gives up at once on a folder a process that is just ending still stands in, whatever maxRetries says.
+        await rm(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     });
 
     it('CONTROL: run by its path it does say so, so the mark can be seen', async () => {

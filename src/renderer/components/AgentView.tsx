@@ -1,4 +1,5 @@
 import { HostButton } from './HostButton.js';
+import { RemoveAgentForm } from './RemoveAgentForm.js';
 import { accountLine } from '../../core/account-move.js';
 import { formatRoute } from '../../core/route.js';
 import type { OutputStream } from '../../core/terminal-output-stream.js';
@@ -242,7 +243,7 @@ export interface AgentOpsProps {
     readonly onDiagnose: () => void;
     readonly onPreviewDelete: (outcome: 'unmount' | 'delete') => void;
     /** `handoff`: ask the running agent for a handoff before it is stopped (Genie 1's AgentDeleteModal). */
-    readonly onConfirmDelete: (outcome: 'unmount' | 'delete', alsoRemoveFrom: string[], handoff: boolean) => void;
+    readonly onConfirmDelete: (outcome: 'unmount' | 'delete', alsoRemoveFrom: string[], handoff: boolean) => unknown;
     readonly onCancelDelete: () => void;
     readonly onSetBudget: (dailyLimitUsd: number | null) => void;
 }
@@ -1026,64 +1027,15 @@ function AgentViewBody({
                 </p>
             ) : null}
             {ops?.deletePreview && !looking ? (
-                <form
-                    data-delete-confirm={ops.deletePreview.outcome}
-                    className="shrink-0 border-b border-[var(--warning)] bg-[var(--bg-1)] px-5 py-3 text-xs"
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        const data = new FormData(e.currentTarget);
-                        const also = ops.deletePreview!.external.filter((x) => x.action === 'kept' && data.get(`also-${x.system}`) === 'on').map((x) => x.system);
-                        ops.onConfirmDelete(ops.deletePreview!.outcome, also, data.get('handoff') === 'on');
-                    }}
-                >
-                    <p className="font-semibold">{ops.deletePreview.outcome === 'delete' ? `Delete ${agent.name} — this removes files` : `Unmount ${agent.name} from Genie`}</p>
-                    <div className="mt-2 grid grid-cols-2 gap-4">
-                        <div>
-                            <p className="text-[11px] uppercase tracking-wide text-[var(--fg-4)]">Goes</p>
-                            <ul className="list-disc pl-4">{ops.deletePreview.removes.map((r) => <li key={r}>{r}</li>)}</ul>
-                        </div>
-                        <div>
-                            <p className="text-[11px] uppercase tracking-wide text-[var(--fg-4)]">Stays</p>
-                            <ul className="list-disc pl-4">{ops.deletePreview.keeps.map((k) => <li key={k}>{k}</li>)}</ul>
-                        </div>
-                    </div>
-                    {ops.deletePreview.external.length > 0 ? (
-                        <div className="mt-2 flex flex-col gap-1">
-                            {ops.deletePreview.external.map((x) =>
-                                x.action === 'kept' ? (
-                                    <label key={x.system} className="flex items-center gap-2">
-                                        <input type="checkbox" name={`also-${x.system}`} />
-                                        <span>also remove from {x.system} <span className="font-mono text-[var(--fg-4)]">({x.optIn})</span></span>
-                                    </label>
-                                ) : (
-                                    <span key={x.system}>removed from {x.system}</span>
-                                ),
-                            )}
-                        </div>
-                    ) : null}
-                    {/* ASK FOR A HANDOFF FIRST (Genie 1's AgentDeleteModal, its words): ticked by default for a running agent;
-                        a stopped one is told why there is nothing to ask rather than shown a mute greyed box. The one confirm
-                        card both ways in reach it: the overflow menu and General's "Remove from workspace". */}
-                    {session?.running === true ? (
-                        <label className="mt-2 flex items-start gap-2">
-                            <input type="checkbox" name="handoff" defaultChecked />
-                            <span>
-                                Ask for a handoff first
-                                <span className="block text-[var(--fg-4)]">
-                                    {ops.deletePreview.outcome === 'delete'
-                                        ? 'It writes what it was doing to .ai/handoff/ before stopping. That note survives even though its .agents/ files do not. Without one, whatever it had in flight is lost.'
-                                        : 'It writes what it was doing to .ai/handoff/ before stopping, so the next run picks up where it left off. Without one, whatever it had in flight is lost.'}
-                                </span>
-                            </span>
-                        </label>
-                    ) : (
-                        <p className="mt-2 text-[var(--fg-4)]">{agent.name} is not running, so there is nothing to ask for a handoff.</p>
-                    )}
-                    <div className="mt-3 flex gap-2">
-                        <Button size="xs" type="submit" data-action="confirm-delete" className="rounded-lg bg-[var(--danger)] px-3 py-1.5 text-xs text-white">{ops.deletePreview.outcome === 'delete' ? 'Delete' : 'Unmount'} {agent.name}</Button>
-                        <Button size="xs" type="button" onClick={ops.onCancelDelete} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-xs">Cancel</Button>
-                    </div>
-                </form>
+                <RemoveAgentForm
+                    agentId={agent.id}
+                    agentName={agent.name}
+                    running={session?.running === true}
+                    plan={ops.deletePreview}
+                    onConfirm={(also, handoff) => ops.onConfirmDelete(ops.deletePreview!.outcome, also, handoff)}
+                    onCancel={ops.onCancelDelete}
+                    className="shrink-0 border-b border-[var(--warning)] bg-[var(--bg-1)] px-5 py-3"
+                />
             ) : null}
 
             {/* As wide as the page: the stream between its two columns can be a few letters wide (Tynn #1251). */}

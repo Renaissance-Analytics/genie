@@ -4,7 +4,7 @@ import { secureMcpUrl, tynnAgentTokens } from '../src/main/tynn-agent-token.js';
 import { configSyncTargets } from '../src/main/config-sync-targets.js';
 
 const agent = agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'codex', name: 'atlas' });
-const secrets = { probe: async () => ({ ok: true as const }), get: async () => ({ kind: 'missing' as const }), set: async () => ({ ok: true as const }) };
+const secrets = { probe: async () => ({ ok: true as const }), get: async () => ({ kind: 'missing' as const }), set: async () => ({ ok: true as const }), delete: async () => ({ ok: true as const }) };
 
 it('refuses a legacy caller without an agent before reading a shared credential or making an API request', async () => {
     let reads = 0; let requests = 0;
