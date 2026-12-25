@@ -155,7 +155,7 @@ describe('the window', () => {
         expect(app.match(/\.answerApproval\(/g)?.length ?? 0).toBeGreaterThan(0);
         // The reply is read. A fire-and-forget bridge call cannot be: it returns nothing.
         const bridge = readFileSync('src/renderer/bridge.ts', 'utf8');
-        expect(bridge).toMatch(/answerApproval\(agentId: string, optionId: string, note\?: string\): Promise</);
+        expect(bridge).toMatch(/answerApproval[(]agentId: string, optionId: string, note: string, request: string [|] null[)]: Promise</);
         const preload = readFileSync('src/main/preload.ts', 'utf8');
         expect(preload).not.toContain("void ipcRenderer.invoke('genie:answer-approval'");
         const remote = readFileSync('src/renderer/remote-bridge.ts', 'utf8');

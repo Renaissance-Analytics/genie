@@ -34,6 +34,12 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Location).Path
 Start-Transcript -Path (Join-Path $root 'update.log') -Force | Out-Null
 function Step($n) { Write-Output ""; Write-Output "=== $n ===" }
+# Which genie-host the build carries, as the build wrote it (scripts/host-identity.mjs).
+function Host-Hash() {
+    $said = (& node scripts/host-identity.mjs dist/main/host.js | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $said -notmatch '^[0-9a-f]{12}$') { throw 'the build says no host' }
+    return $said
+}
 function Run($cmd, $log = $null) {
     if ($log) {
         & cmd /c "$cmd > $log 2>&1"
@@ -147,7 +153,7 @@ try {
     # The base carries no mark.
     Remove-Item Env:GENIE_TEST_HOST_MARK -ErrorAction SilentlyContinue
     Run 'npm run build' 'build-current.log'
-    $baseHostHash = (Get-FileHash -Algorithm SHA256 'dist\main\host.js').Hash.ToLower().Substring(0, 12)
+    $baseHostHash = Host-Hash
     Write-Output ("the base build's genie-host: " + $baseHostHash)
     # A BUILD MADE AS ONE THAT SHIPS (no GENIE_TEST_HOST_MARK) CARRIES NO MARK: its host.js has no row mark in it.
     if (Select-String -Path 'dist\main\host.js' -Pattern 'host-update-' -SimpleMatch -Quiet) { throw 'the base build, made with no mark, carries a host-update mark in host.js' }
@@ -156,7 +162,7 @@ try {
     if (-not $setup) { throw "no release\Genie-$current-setup.exe" }
     Uninstall-AnyGenie
     # A clean home: the base's copy is the only one, and no record from an earlier run is restored.
-    foreach ($d in @((Join-Path $genieHome 'host'), $runningAtQuit, $interruptedAtQuit)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+    foreach ($d in @((Join-Path $genieHome 'host'), (Join-Path $genieHome 'runtime/host.json'), $runningAtQuit, $interruptedAtQuit)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
     $inst = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
     Write-Output ("installer exit code: " + $inst.ExitCode)
     $deadline = (Get-Date).AddSeconds(90)
@@ -184,7 +190,7 @@ try {
     }
     $nextSetup = @(Get-ChildItem "release\Genie-$Next-setup.exe")[0]
     if (-not $nextSetup) { throw "no release\Genie-$Next-setup.exe" }
-    $nextHostHash = (Get-FileHash -Algorithm SHA256 'dist\main\host.js').Hash.ToLower().Substring(0, 12)
+    $nextHostHash = Host-Hash
     Write-Output ("the update's genie-host: " + $nextHostHash + " (mark '" + $mark + "')")
     # The control for the base's absence: the same search finds the mark in a build made with one.
     if ($mark -and -not (Select-String -Path 'dist\main\host.js' -Pattern $mark -SimpleMatch -Quiet)) { throw "the update's host.js does not carry its mark '$mark'" }

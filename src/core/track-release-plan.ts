@@ -17,7 +17,8 @@ import type { UpdateChannel } from './update-channel.js';
  * WHAT A FINGERPRINT COVERS (scripts/track-release-plan.ts `fingerprints` reads the files; this module hashes them):
  *   launcher  native/launcher (its source, Cargo.lock, its window's ui/, the release key keys.rs builds in) and
  *             build/tray-icon.png, which it embeds (the job's GENIE_MANIFEST_PUBLIC_KEY must be that release key)
- *   host      dist/main/host.js and every built file only it reaches (its import graph), package-lock.json (its
+ *   host      every built file it runs, as dist/main/host-identity.json names them (Tynn #1318: host.js, what it starts,
+ *             and what they import, the chunks it shares with the window too), that file, package-lock.json (its
  *             node_modules and Electron, its runtime), and the scripts that lay it out and fetch its Caddy
  *   client    every other built file (dist/, the renderer, the preload, the window's main and the chunks it shares with
  *             the host), package-lock.json, electron-builder.yml, build/ and the scripts that lay it out
@@ -25,7 +26,7 @@ import type { UpdateChannel } from './update-channel.js';
  *   each      LICENSE and NOTICE, which every package carries (Tynn #1202)
  *
  * The built files are read, not the sources, for the client and the host: what separates them is the bundler's import
- * graph, and the host's own identity (genieHostHash, Tynn #413) is already its built bundle. A file a build makes
+ * graph, and the host's own identity (genieHostHash, Tynn #413) is of its built files. A file a build makes
  * differently each time (a timestamp, a random id) would only ever release a track that did not need it, never skip one
  * that did, and so would a source file that feeds no package.
  *
@@ -144,8 +145,8 @@ function reach(entries: readonly string[], read: (path: string) => string | null
     return seen;
 }
 
-/** The built files only the host reaches: `hostEntry` and its import graph, less everything `others` reach. */
-export function hostOnlyFiles(hostEntry: string, others: readonly string[], read: (path: string) => string | null): string[] {
+/** The host's built files that nothing of the window reaches: `hostFiles` less `others` and everything those import. */
+export function hostOnlyFiles(hostFiles: readonly string[], others: readonly string[], read: (path: string) => string | null): string[] {
     const theirs = reach(others, read);
-    return [...reach([hostEntry], read)].filter((p) => !theirs.has(p));
+    return hostFiles.filter((p) => !theirs.has(p));
 }

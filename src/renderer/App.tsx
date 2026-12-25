@@ -60,8 +60,7 @@ import { fixStart, phoneStartFixes } from './start-fix.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
-import { approvalKey, refusalWords, type ApprovalAnswering, type ApprovalRefusal } from '../core/approval-answering.js';
-import type { Approval } from '../core/approval.js';
+import { deckApproval, refusalWords } from '../core/approval-answering.js';
 import { ALERT_KINDS, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
@@ -81,6 +80,7 @@ import { AgentWindows, connectRemote, type RemoteClient, type RemoteState, type 
 import { redialer } from './remote-redial.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
 import { HOST_MIN_BUILD } from '../core/host-version.js';
+import { useApprovalAnswers } from './use-approval-answers.js';
 import { useSentAnswers } from './use-sent-answers.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
 import { useHostSays } from './components/HostButton.js';
@@ -109,7 +109,7 @@ import { ImportedAgentsModal } from './components/ImportedAgents.js';
 import { NewAgentModal } from './components/NewAgentModal.js';
 import { OffersDialog } from './components/OffersDialog.js';
 import { SaveToRepoDialog } from './components/SaveToRepoDialog.js';
-import { importedAgentsOffer, type ImportedAgent } from '../core/agent-adoption.js';
+import { importedAgentsOffer, type ImportedAgent, type SharedOnly } from '../core/agent-adoption.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import { pickerStart } from '../core/add-workspace.js';
 import { PluginEditorsContext } from './plugin-editors-context.js';
@@ -1040,7 +1040,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 setNote(route.reason);
                 return;
             case 'provider':
-                sendAnswer(item, answerNote ?? '', bridge.answerApproval(route.agentId, optionId, route.note).then((r) => (r.ok ? null : refusalWords(r)), (error: unknown) => (error as Error).message));
+                sendAnswer(item, answerNote ?? '', bridge.answerApproval(route.agentId, optionId, route.note, route.request ?? null).then((r) => (r.ok ? null : { reason: refusalWords(r), ...(r.waiting ? { next: r.waiting } : {}) }), (error: unknown) => (error as Error).message));
                 return;
             case 'feature': {
                 const answered = bridge.features.act({ kind: 'deck.answer', item, optionId, ...(answerNote ? { note: answerNote } : {}) }).then(() => null, (error: unknown) => (error as Error).message);
@@ -1739,16 +1739,25 @@ function DesktopApp({ bridge }: AppProps) {
      * Reattach adopts one (agent-adoption's rules). A host that cannot read them offers no roster.
      */
     const wsAgentNames = workspaceId ? snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => a.name).sort().join(',') : '';
-    const [roster, setRoster] = useState<{ workspaceId: string; onDisk: readonly ImportedAgent[] | null; busy: string | null; notice: string | null; error: string | null } | null>(null);
+    const [roster, setRoster] = useState<{ workspaceId: string; onDisk: readonly ImportedAgent[] | null; inTynn: readonly SharedOnly[]; mounting: readonly string[]; settings: Readonly<Record<string, string>>; asking: { agentId: string; plan: DeletePlan } | null; error: string | null } | null>(null);
     const readRoster = (bridge: GenieBridge, id: string) => {
         const read = bridge.workspaces.importedAgents;
         if (!read) return;
         void read(id).then(
-            (r) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: r.ok ? r.agents : [], error: r.ok ? s.error : r.reason } : s)),
+            (r) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: r.ok ? r.agents : [], inTynn: r.ok ? r.inTynn ?? [] : [], error: r.ok ? null : r.reason } : s)),
             (e: unknown) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: [], error: e instanceof Error ? e.message : String(e) } : s)),
         );
     };
-    useEffect(() => { setRoster(workspaceId ? { workspaceId, onDisk: null, busy: null, notice: null, error: null } : null); }, [workspaceId]);
+    type Roster = NonNullable<typeof roster>;
+    const ofRoster = (id: string, change: (s: Roster) => Roster) => setRoster((s) => (s && s.workspaceId === id ? change(s) : s));
+    /** One click (Tynn #1016): its row goes on saying so until the key is there too, on whichever side of the list it is by then. */
+    const mountHere = (bridge: GenieBridge, id: string, name: string, accepted?: WiderSettings) => {
+        ofRoster(id, (s) => ({ ...s, mounting: [...s.mounting, name] }));
+        return bridge.workspaces.adoptAgent!(id, name, accepted)
+            .then((r) => { if (r.ok && r.settingsNote) ofRoster(id, (s) => ({ ...s, settings: { ...s.settings, [name]: r.settingsNote! } })); return r; })
+            .finally(() => { ofRoster(id, (s) => ({ ...s, mounting: s.mounting.filter((n) => n !== name) })); readRoster(bridge, id); });
+    };
+    useEffect(() => { setRoster(workspaceId ? { workspaceId, onDisk: null, inTynn: [], mounting: [], settings: {}, asking: null, error: null } : null); }, [workspaceId]);
     useEffect(() => { if (resolvedBridge && workspaceId) readRoster(resolvedBridge, workspaceId); }, [resolvedBridge, workspaceId, wsAgentNames]);
     // ADD A WORKSPACE (Tynn #835): the folder is picked over the HOST's disk — the remote machine's, when this window
     // drives one — then the plan is shown before anything is written.
@@ -1873,21 +1882,23 @@ function DesktopApp({ bridge }: AppProps) {
               ...(resolvedBridge.workspaces.importedAgents && resolvedBridge.workspaces.adoptAgent && roster && roster.workspaceId === workspaceId
                   ? {
                         agentRoster: {
-                            registered: snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => ({ id: a.id, name: a.name, provider: a.provider })),
+                            workspaceId,
+                            registered: snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => ({ id: a.id, name: a.name, provider: a.provider, isDefault: a.id === workspaceRow.defaultAgentId, running: a.state !== 'stopped' })),
                             onDisk: roster.onDisk,
-                            busy: roster.busy,
-                            notice: roster.notice,
+                            inTynn: roster.inTynn,
+                            mounting: roster.mounting,
+                            // What one still misses is in its row of the estate, so it goes by itself.
+                            notes: Object.fromEntries(snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => [a.name, [roster.settings[a.name], a.tynnMissing].filter(Boolean).join(' ')])),
+                            asking: roster.asking,
                             error: roster.error,
-                            onReattach: (name: string, accepted?: WiderSettings) => {
-                                setRoster((s) => (s ? { ...s, busy: name, notice: null, error: null } : s));
-                                void resolvedBridge.workspaces.adoptAgent!(workspaceId, name, accepted)
-                                    .then(
-                                        // Name what happened and what it did NOT do.
-                                        (r) => setRoster((s) => (s && s.workspaceId === workspaceId ? (r.ok ? { ...s, notice: `${name} is registered. Its .agents/${name}/AGENT.md was read, not rewritten.`, error: r.note ?? null } : { ...s, error: r.reason }) : s)),
-                                        (e: unknown) => setRoster((s) => (s && s.workspaceId === workspaceId ? { ...s, error: e instanceof Error ? e.message : String(e) } : s)),
-                                    )
-                                    .finally(() => { setRoster((s) => (s ? { ...s, busy: null } : s)); readRoster(resolvedBridge, workspaceId); });
+                            onMount: (name: string, accepted?: WiderSettings) => mountHere(resolvedBridge, workspaceId, name, accepted),
+                            onUnmount: (agentId: string) => {
+                                // A running one is asked about first, as on its page; a stopped one keeps its files and one click brings it back.
+                                if (snapshot.agents.find((a) => a.id === agentId)?.state === 'stopped') return resolvedBridge.agents.delete(agentId, 'unmount', [], false);
+                                return resolvedBridge.agents.previewDelete(agentId, 'unmount', []).then((r) => { if (r.ok) ofRoster(workspaceId, (s) => ({ ...s, asking: { agentId, plan: r.plan } })); return r; });
                             },
+                            onConfirmUnmount: (agentId: string, also: string[], handoff: boolean) => resolvedBridge.agents.delete(agentId, 'unmount', also, handoff).then((r) => { if (r.ok) ofRoster(workspaceId, (s) => ({ ...s, asking: null })); return r; }),
+                            onCancelUnmount: () => ofRoster(workspaceId, (s) => ({ ...s, asking: null })),
                         },
                     }
                   : {}),
@@ -2070,9 +2081,10 @@ function DesktopApp({ bridge }: AppProps) {
               onConfirmDelete: (outcome, also, handoff) => {
                   // The handoff wait is bounded (45 s) but not instant: say what is happening while it runs.
                   if (handoff) setOpsView((v) => ({ ...v, lastOutcome: `asking ${detail?.agent.name ?? 'the agent'} for a handoff first — up to 45 s` }));
-                  void resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
+                  return resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
                       if (r.ok) { setOpsView({ deletePreview: null, diagnosis: null, lastOutcome: null }); navigate(DEFAULT_ROUTE); }
-                      else setOpsView((v) => ({ ...v, lastOutcome: r.reason }));
+                      else setOpsView((v) => ({ ...v, lastOutcome: null }));
+                      return r;
                   });
               },
               onCancelDelete: () => setOpsView((v) => ({ ...v, deletePreview: null })),
@@ -2160,9 +2172,9 @@ function DesktopApp({ bridge }: AppProps) {
     /**
      * THE ANSWER IN FLIGHT — which agent's, for which approval — and the host's last refusal (`core/approval-answering.ts`).
      * Every surface (the Agent view's card, the chat's card, the Deck's rows, the A/D keys) answers through
-     * `answerApproval`, and each card derives its OWN `answering` from this pair, so only the approval being answered
-     * refuses a second press. The flight ENDS on the host's reply: `ok` clears it; a refusal clears it AND is said on
-     * that approval's card in words.
+     * `answerApproval` (use-approval-answers.ts), and each card derives its OWN `answering` from this pair, so only the
+     * approval being answered refuses a second press. A taken answer stays until its card goes (Tynn #1332); a refusal ends
+     * it AND is said on that approval's card in words.
      *
      * It used to be one window-wide `answering: string | null`, set on every path and cleared by nothing — the comment
      * promised "cleared when the agent's detail changes", and no code did it — so the first approval answered in a window
@@ -2170,21 +2182,8 @@ function DesktopApp({ bridge }: AppProps) {
      * and ask for approval from me but I can't approve anything because the UI is disabled"). And the host's `ok: false`
      * went nowhere, so a refused press looked exactly like that dead button.
      */
-    const [answering, setAnswering] = useState<ApprovalAnswering | null>(null);
-    const [approvalRefusal, setApprovalRefusal] = useState<ApprovalRefusal | null>(null);
-    const answerApproval = useCallback((agentId: string, optionId: string, note: string, approval: Approval | null): Promise<string | null> => {
-        const key = approvalKey(approval);
-        const flight: ApprovalAnswering = { agentId, key, optionId };
-        setAnswering(flight);
-        setApprovalRefusal(null);
-        const sent = resolvedBridge ? resolvedBridge.answerApproval(agentId, optionId, note) : Promise.resolve<{ ok: false; reason: string }>({ ok: false, reason: 'Genie is not connected' });
-        const refused = (reason: string): string => { setApprovalRefusal({ agentId, key, reason }); return reason; };
-        return sent.then(
-            (r) => (r.ok ? null : refused(refusalWords(r))),
-            // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
-            (error: unknown) => refused(refusalWords({ ok: false, reason: (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '') })),
-        ).finally(() => setAnswering((current) => (current === flight ? null : current)));
-    }, [resolvedBridge]);
+    const { answering, refusal: approvalRefusal, answer: answerApproval } = useApprovalAnswers((agentId, optionId, note, request) =>
+        resolvedBridge ? resolvedBridge.answerApproval(agentId, optionId, note, request) : Promise.resolve({ ok: false, reason: 'Genie is not connected' }));
 
     // The chat's keys (§4.4, `core/keys.ts`): A / D answer the approval parked in the chat — the letters follow the
     // composer. Never while typing. Esc does not close the docked chat.
@@ -2694,7 +2693,7 @@ function DesktopApp({ bridge }: AppProps) {
             onResolveQueued={chatThread && resolvedBridge ? (promptId, action) => resolvedBridge.resolvePrompt(chatThread.agentId, promptId, action) : undefined}
             answeringApproval={answering}
             approvalRefusal={approvalRefusal}
-            onAnswerApproval={(id, optionId, note, approval) => { void answerApproval(id, optionId, note ?? '', approval ?? null); }}
+            onAnswerApproval={(id, optionId, note, approval) => { void answerApproval(id, optionId, note ?? '', approval); }}
             onAnswerDeckForm={(item, selections, notes, images) => {
                 // The filled form goes to main as one feature action — labels and one note per question; the form shows
                 // no overall note. A refusal (a question with neither an option nor a note, a label that is not an
@@ -2711,7 +2710,8 @@ function DesktopApp({ bridge }: AppProps) {
             }}
             deckFormRefusal={deckFormRefusal}
             deckBusy={deckBusy}
-            refusedAnswer={refusedAnswer}
+            // Answered in the chat, and the request asked instead stands in a notice: it is said there too (Tynn #1332).
+            refusedAnswer={approvalRefusal?.next && approvalRefusal.next !== refusedAnswer?.next ? { key: '', reason: approvalRefusal.reason, note: '', next: approvalRefusal.next } : refusedAnswer}
             onAnswerDeckItem={(item, optionId, note) => {
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
@@ -2745,8 +2745,8 @@ function DesktopApp({ bridge }: AppProps) {
                         }).finally(() => setDeckBusy(null));
                         return;
                     case 'provider':
-                        // A Deck row holds no approval to compare: the flight is keyed on the agent (one parked at a time).
-                        sendAnswer(item, note ?? '', answerApproval(route.agentId, optionId, route.note, null));
+                        // It answers the request the item is about, or its agent's one from a host that gives requests no id.
+                        sendAnswer(item, note ?? '', answerApproval(route.agentId, optionId, route.note, deckApproval(item)));
                         return;
                 }
             }}

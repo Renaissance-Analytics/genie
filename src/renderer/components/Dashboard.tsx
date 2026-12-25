@@ -601,7 +601,7 @@ export interface DashboardWaiting {
     items: readonly DeckItem[];
     signals: SignalState;
     /** The answer in flight, if any - which agent's (core/approval-answering.ts): only THAT agent's row refuses a second press. */
-    answering: ApprovalAnswering | null;
+    answering: readonly ApprovalAnswering[] | null;
     /** `note`: the person's words with an approval's answer; absent = none. */
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     /** Open the item's agent (its chat). */

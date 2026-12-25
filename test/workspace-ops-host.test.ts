@@ -54,6 +54,7 @@ function fakes(over: { entries?: Record<string, string[]>; files?: Record<string
             probe: (id) => ((over.running ?? []).includes(id) ? ({ running: true, turnState: 'idle', startedAt: 1, pendingApproval: null, failure: null } as unknown as LiveSession) : null),
             prompt: (id, text) => { calls.push(`prompt:${id}:${text.slice(0, 24)}`); return true; },
             stop: (id) => { calls.push(`stop:${id}`); return true; },
+            ended: async (id) => { calls.push(`ended:${id}`); return null; },
         },
         attention: { finished: () => finished },
         terminals: { list: () => [{ id: 'term_1', workspaceId: 'tynn' }, { id: 'term_2', workspaceId: 'fancy' }], close: (id) => { calls.push(`closeTerminal:${id}`); return true; } },
@@ -316,8 +317,14 @@ describe('remove from Genie', () => {
     it('stops its agents, forgets the workspace and its agents, and says plainly that the folder was not touched', async () => {
         const f = fakes({ running: ['agent_a'] });
         expect(await removeWorkspace(f.ports, 'tynn')).toEqual({ ok: true, agentsForgotten: 2, path: '/w/tynn', folderUntouched: true });
-        expect(f.calls).toEqual(['stop:agent_a', 'forgetWorkspace:tynn']);
+        expect(f.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'ended:agent_b', 'forgetWorkspace:tynn']);
         expect(f.agents().map((a) => a.id)).toEqual(['agent_c']);
         expect(await removeWorkspace(f.ports, 'tynn')).toEqual({ ok: false, reason: 'no workspace tynn' });
+    });
+    it('the keys of its agents could not be written down as owed: it stays, and is called by its name (Tynn #1016)', async () => {
+        const f = fakes();
+        const ports = { ...f.ports, registry: { ...f.ports.registry, nameOf: () => 'Field notes' }, leaveTynn: async () => { throw new Error('The disk is full.'); } };
+        expect(await removeWorkspace(ports, 'tynn')).toEqual({ ok: false, reason: 'Field notes stays here: Genie could not write down that the Tynn keys of its agents are to be taken back. The disk is full.' });
+        expect(f.agents()).toHaveLength(3);
     });
 });
