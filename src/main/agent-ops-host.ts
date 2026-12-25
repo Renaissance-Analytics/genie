@@ -1,5 +1,6 @@
 import { withSkill } from '../core/agent-skill-switches.js';
 import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
+import type { SyncAnswer, SyncChoice, SyncedHere, SyncKey } from '../core/agent-sync-state.js';
 import { permissionDecisionFor } from '../core/agent-ops.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -51,7 +52,8 @@ export interface AgentOpsPorts {
         setSkillsOff(id: AgentRecord['id'], skillsOff: readonly string[]): Promise<AgentRecord | null>;
         /** What its workspace has off by default. Absent = a registry with no workspace defaults. */
         workspaceMcpOff?(workspaceId: string): readonly string[];
-        setIssueWatch(id: AgentRecord['id'], setting: IssueWatchSetting): Promise<AgentRecord | null>;
+        /** `null` = none of its own. */
+        setIssueWatch(id: AgentRecord['id'], setting: IssueWatchSetting | null): Promise<AgentRecord | null>;
         setPermissions(id: AgentRecord['id'], permissions: AgentPermissions): Promise<AgentRecord | null>;
         setModel(id: AgentRecord['id'], model: string | null): Promise<AgentRecord | null>;
     };
@@ -123,6 +125,13 @@ export interface AgentOpsPorts {
     applyOnStart?(id: AgentRecord['id']): ApplyWhen;
     /** A new Tynn key for this agent, for this machine's person (Tynn #1289): the click on its page, and nothing else. `revokeUnused`: the button that says it. */
     renewTynnKey?(record: AgentRecord, revokeUnused: boolean): Promise<RenewTynnKeyAnswer>;
+    /** The choice between this machine's value of a setting and Tynn's (Tynn #1005, agent-sync-queue.ts). Absent = nothing is sent from here. */
+    tynnSync?: {
+        resolve(record: AgentRecord, key: SyncKey, choice: SyncChoice, seen: string, apply: (settings: SyncedHere) => Promise<SyncAnswer>): Promise<SyncAnswer>;
+        startAnew(): Promise<SyncAnswer>;
+    };
+    /** Write what an agent is for to its workspace's project.json. */
+    setPurpose?(record: AgentRecord, purpose: string): Promise<SyncAnswer>;
     /** Claude Code's .claude.json of the account in use (Tynn #1226): the plan, or the repair once `agreed` to. Absent = refused. */
     repairClaudeConfig?(agreed: string | null): Promise<ClaudeConfigRepair>;
     /** One line of Genie's in the agent's chat. Absent = nothing is said there. */
@@ -626,6 +635,43 @@ export async function renewTynnKey(ports: AgentOpsPorts, agentId: string, revoke
     const answer = await ports.renewTynnKey(record, revokeUnused);
     // The asker may be on another machine: only this crosses, never the key.
     return answer.ok ? { ok: true, made: answer.made } : { ok: false, reason: answer.reason, ...(answer.state ? { state: answer.state } : {}) };
+}
+
+/**
+ * TWO PEOPLE CHOSE DIFFERENTLY, AND THE PERSON SAYS WHICH (Tynn #1005): the buttons on the agent's page. What is taken from Tynn
+ * goes through the same doors as the agent's own settings, so a provider that is not set up here refuses with its reason.
+ * `anew`: Genie's list could not be read, and is begun again.
+ */
+export async function settleTynnSync(ports: AgentOpsPorts, agentId: string, choice: SyncChoice | 'anew', key: SyncKey | null, seen: string): Promise<SyncAnswer> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    if (!ports.tynnSync) return { ok: false, reason: 'This Genie sends no agent settings to Tynn.' };
+    if (choice === 'anew') return ports.tynnSync.startAnew();
+    if (key === null) return { ok: false, reason: 'Say which setting.' };
+    return ports.tynnSync.resolve(record, key, choice, seen, (settings) => putSettings(ports, record.id, settings));
+}
+
+/** Settings put on an agent one after another; the first that is refused ends it, with its reason. */
+async function putSettings(ports: AgentOpsPorts, agentId: AgentRecord['id'], put: SyncedHere): Promise<SyncAnswer> {
+    const steps: Array<() => Promise<{ ok: boolean; reason?: string }>> = [];
+    const kept = async (written: Promise<AgentRecord | null>) => ((await written) ? { ok: true } : UNKNOWN);
+    if (put.provider !== undefined) steps.push(() => switchDriver(ports, agentId, put.provider!));
+    if (put.model !== undefined) steps.push(() => setModel(ports, agentId, put.model!));
+    if (put.permissions !== undefined) steps.push(() => setPermissions(ports, agentId, put.permissions!));
+    if (put.mode !== undefined) steps.push(async () => (put.mode === 'automated' || put.mode === 'manual' ? setMode(ports, agentId, put.mode) : { ok: false, reason: 'This Genie does not know that mode.' }));
+    if (put.autoApprove !== undefined) steps.push(() => setAutoApprove(ports, agentId, put.autoApprove!));
+    if (put.accessScope !== undefined) steps.push(() => setAccessScope(ports, agentId, put.accessScope!));
+    if (put.skillsOff !== undefined) steps.push(() => kept(ports.registry.setSkillsOff(agentId, put.skillsOff!)));
+    // One this machine has switched on against its workspace is off now, as Tynn has it.
+    if (put.mcpOff !== undefined) steps.push(() => kept(ports.registry.setMcpOff(agentId, put.mcpOff!, (ports.registry.find(agentId)?.mcpOn ?? []).filter((name) => !put.mcpOff!.includes(name)))));
+    if (put.issueWatch !== undefined) steps.push(() => (put.issueWatch === null ? kept(ports.registry.setIssueWatch(agentId, null)) : setIssueWatch(ports, agentId, put.issueWatch)));
+    if (put.purpose !== undefined) steps.push(async () => { const record = ports.registry.find(agentId); return record && ports.setPurpose ? ports.setPurpose(record, put.purpose!) : UNKNOWN; });
+    if (steps.length === 0) return { ok: false, reason: 'This Genie does not know that value.' };
+    for (const step of steps) {
+        const done = await step();
+        if (!done.ok) return { ok: false, reason: done.reason ?? 'It was not changed.' };
+    }
+    return { ok: true };
 }
 
 export async function setAccessScope(ports: AgentOpsPorts, agentId: string, scope: AgentRecord['accessScope']): Promise<{ ok: true; record: AgentRecord } | Refusal> {

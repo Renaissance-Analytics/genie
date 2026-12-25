@@ -1,4 +1,5 @@
 import type { ActivityFeed } from '../../core/activity-feed.js';
+import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import type { McpRow } from '../../core/agent-mcp.js';
 import { pluginPaneState } from '../../core/catalog-projections.js';
 import { flushSync } from 'react-dom';
@@ -800,12 +801,12 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                                 </li>
                             ) : null}
                             {ops.defaultAgent ? (
-                                <li data-ws-default-agent="" className="flex items-center gap-3 py-1.5">
-                                    <div className="min-w-0 flex-1">
+                                <li data-ws-default-agent="" className={`${SETTING_ROW} gap-x-3 py-1.5`}>
+                                    <div className={SETTING_WORDS}>
                                         <div className="font-medium">Default agent</div>
                                         <div className="text-[var(--fg-3)]">The agent here that an action uses when it names none, and the one that hears GitHub by default.</div>
                                     </div>
-                                    <div data-setting-control="" className="flex w-64 shrink-0 items-center justify-end gap-2">
+                                    <div data-setting-control="" className={SETTING_CONTROL}>
                                         {/* The first or only agent IS the default (Tynn #1015): one of the agents, never "None" while there are any. */}
                                         <Select data-default-agent="" aria-label="Default agent" list={ops.defaultAgent.agents.length > 0 ? ops.defaultAgent.agents.map((a) => ({ value: a.id, label: a.name })) : [{ value: '', label: 'None' }]} value={ops.defaultAgent.current ?? ops.defaultAgent.agents[0]?.id ?? ''} onValueChange={(v) => ops.defaultAgent!.onSet(v === '' ? null : v)} />
                                     </div>
@@ -816,12 +817,12 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                                 const value = values[def.key] ?? def.default;
                                 const overridden = ops.settings!.overridden.includes(def.key);
                                 return (
-                                    <li key={def.key} data-ws-setting={def.key} {...(overridden ? { 'data-ws-overridden': def.key } : {})} className="flex items-center gap-3 py-1.5">
-                                        <div className="min-w-0 flex-1">
+                                    <li key={def.key} data-ws-setting={def.key} {...(overridden ? { 'data-ws-overridden': def.key } : {})} className={`${SETTING_ROW} gap-x-3 py-1.5`}>
+                                        <div className={SETTING_WORDS}>
                                             <div className="font-medium">{def.label}</div>
                                             <div className="text-[var(--fg-3)]">{def.description}</div>
                                         </div>
-                                        <div data-setting-control="" className="flex w-64 shrink-0 items-center justify-end gap-2">
+                                        <div data-setting-control="" className={SETTING_CONTROL}>
                                         {def.type === 'boolean' ? (
                                             <Switch checked={value === true} onCheckedChange={(checked) => ops.settings!.onSet(def.key, checked)} aria-label={def.label} />
                                         ) : def.type === 'enum' ? (
@@ -956,7 +957,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
             {/* HOME — the workspace dashboard. */}
             {onScreen === 'home' ? (
                 <div data-workspace-body="home" className="flex min-h-0 flex-1">
-                    <ErrorBoundary surface="Workspace dashboard" resetKeys={[workspace.id]}><WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} /></ErrorBoundary>
+                    <ErrorBoundary surface="Workspace dashboard" resetKeys={[workspace.id]}><WorkspaceDashboard name={label} workspaceId={workspace.id} root={workspace.path} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} /></ErrorBoundary>
                 </div>
             ) : null}
             {/* THE ARTBOARD — ITS OWN TAB, BESIDE FILES (Tynn #739): what agents made, every version and verdict kept; a link opens it on one item. */}
@@ -1022,7 +1023,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                                 );
                             }
                             if (p.kind === 'files') return files ? <FilesPanelContainer workspace={workspace} files={files} pinned={false} onPin={onPinFiles} onClose={() => {}} onPause={onPauseAgent} onResume={onResumeAgent} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">This window has no file host.</p>;
-                            if (p.kind === 'widget') return <WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} />;
+                            if (p.kind === 'widget') return <WorkspaceDashboard name={label} workspaceId={workspace.id} root={workspace.path} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} />;
                             if (p.kind === 'artboard') {
                                 const board = pluginPanels.find((pp) => pp.pluginId.includes('artboard'));
                                 return board ? <PluginPane panel={board} workspace={workspace} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">The ArtBoard plugin is not enabled in this workspace.</p>;

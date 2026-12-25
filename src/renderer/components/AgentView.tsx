@@ -39,6 +39,7 @@ import { agentShells } from '../../core/agent-shells.js';
 import { ShellsPanel } from './ShellsPanel.js';
 import { PlanColumn } from './PlanColumn.js';
 import type { GenieBridge } from '../bridge.js';
+import { FilePath } from './FilePath.js';
 import { FilesPanelContainer } from './FilesPanelContainer.js';
 import { agentOpsMenu } from '../../core/agent-ops-menu.js';
 import { controlOutcome, issueWatchGroups, removeControls, runControls, settingsSectionShown, settingsSections, type SettingsControl, type SettingsSection } from '../../core/agent-settings-view.js';
@@ -73,7 +74,7 @@ import { useCallsNow } from '../use-calls-now.js';
 import { Stream } from './Stream.js';
 import type { StreamMarkup } from './StreamRow.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
-import { openFileRoute } from '../../core/files-panel.js';
+import { nameAt, openFileRoute } from '../../core/files-panel.js';
 import { TurnCards } from './TurnCards.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { turnCards } from '../../core/turn-cards.js';
@@ -83,6 +84,8 @@ import { ProviderQuote } from './ProviderQuote.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import { TynnKeyStrip } from './TynnKeyStrip.js';
+import { TynnSyncMark, TynnSyncStrip, type SettleSync } from './TynnSync.js';
+import type { AgentSyncView } from '../../core/agent-sync-state.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../../core/tynn-key-state.js';
 import type { SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
@@ -186,6 +189,8 @@ export interface AgentOpsProps {
     readonly onSetMode: (mode: 'automated' | 'manual') => void;
     /** "Make a new key" (Tynn #1289). Absent = an older host. */
     readonly onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
+    /** Whose value of a setting is used, its own or Tynn's (Tynn #1005). Absent = this window may not say. */
+    readonly onSettleSync?: SettleSync | undefined;
     /** Its app wake cap (Tynn #1053): turns an hour an app's mail may give it, or no limit. Absent setter = no row. */
     readonly appWakeCap?: number | 'unlimited';
     readonly onSetAppWakeCap?: (cap: number | 'unlimited') => void;
@@ -384,6 +389,8 @@ export interface AgentViewProps {
     providerSignedOut?: boolean | undefined;
     /** What is the matter with its Tynn key here (`AgentDetail.tynnKey`). */
     tynnKey?: TynnKeyState | undefined;
+    /** How its settings stand with Tynn (`AgentDetail.tynnSync`). */
+    tynnSync?: AgentSyncView | undefined;
     /** The Settings tab's sub-tab — controlled, for tests that render server-side; otherwise the view keeps its own (General first). */
     settingsSection?: SettingsSection | undefined;
 }
@@ -445,7 +452,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
     chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
-    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
+    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
     // Tynn #1084: the fresh restart of an agent that cannot move is asked first.
@@ -668,6 +675,8 @@ function AgentViewBody({
      */
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
+            // Esc that closed a menu, a dialog or a part over the page did what it was pressed for (Tynn #1306).
+            if (e.key === 'Escape' && e.defaultPrevented) return;
             const target = e.target instanceof HTMLElement ? e.target : null;
             const typing = isTypingTarget(target);
             const action = agentViewAction({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, typing });
@@ -920,6 +929,7 @@ function AgentViewBody({
                         ) : null}
                         </span>
                     ) : null}
+                            <TynnSyncMark sync={tynnSync} />
                             {/* CHAT: the way to talk to this agent (the flyout); its destination rides data-nav. Not drawn when the chat is on the page. */}
                             {chatInView ? null : (
                                 <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="chat" data-nav={chatRoute} onClick={() => onNavigate(chatRoute)} aria-label="Chat" title="Chat (⌘J)" className={BAR_ACTION}>
@@ -996,6 +1006,7 @@ function AgentViewBody({
             {/* EVERYTHING UNDER THE BAR is the page's body: notices, then the content. */}
             <div data-view-body="" className="flex min-h-0 flex-1 flex-col">
             <TynnKeyStrip key={agent.id} state={tynnKey} onRenew={ops?.onRenewTynnKey} />
+            <TynnSyncStrip key={`${agent.id} sync`} agentId={agent.id} sync={tynnSync} onSettle={ops?.onSettleSync} />
             {ops?.lastOutcome ? (
                 <p data-ops-outcome className="shrink-0 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">{ops.lastOutcome}</p>
             ) : null}
@@ -1157,7 +1168,9 @@ function AgentViewBody({
                                         >
                                             <span className="flex w-full items-center gap-1.5 text-[12px] text-[var(--fg-1)]">
                                                 {item.live ? <span className={`size-1.5 shrink-0 animate-pulse rounded-full ${INDEX_LIVE[item.live]}`} /> : null}
-                                                <span className={`truncate ${item.mono ? 'font-mono' : ''}`}>{item.label}</span>
+                                                {item.id.startsWith('file:')
+                                                    ? <span title={item.label} className="flex min-w-0 flex-1 font-mono"><FilePath text={item.label} nameAt={nameAt(item.label)} /></span>
+                                                    : <span className={`truncate ${item.mono ? 'font-mono' : ''}`}>{item.label}</span>}
                                             </span>
                                             {item.meta ? <span className="w-full truncate font-mono text-[10px] text-[var(--fg-4)]">{item.meta}</span> : null}
                                         </Button>
@@ -1177,7 +1190,7 @@ function AgentViewBody({
 
                             <div className="min-h-0 flex-1">
                                 {cards ? (
-                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
+                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} root={workspace?.path} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
                                 ) : (
                                 <Stream
                                     rows={rows}
@@ -1191,6 +1204,7 @@ function AgentViewBody({
                                     cursorId={cursorId}
                                     onSelect={onSelect}
                                     agentName={agent.name}
+                                    root={workspace?.path}
                                     onPlan={onPlan}
                                     live={session?.running === true && session.turnState === 'working'}
                                     parked={parkedDivider(session, now ?? (() => Date.now()))}

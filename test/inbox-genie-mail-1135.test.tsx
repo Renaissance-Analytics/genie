@@ -126,6 +126,8 @@ describe('1. the page, live', () => {
 });
 
 describe('1+2. in the shell', () => {
+    // The whole sidebar: under 1068 px it is its icons (Tynn #1306), and the count is on the Inbox's dot, in words.
+    beforeEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 }); });
     const snapshot: GenieSnapshot = { ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws', path: '/w/orbit-api', name: 'orbit-api', agentsKnown: true }] };
     const agentToPerson: ThreadMail = { seq: 1, id: 'msg_agent', from: 'agent_atlas', to: 'human', text: 'agent words for the person', attachments: [], sentAt: '2026-12-18T10:00:00Z', readAt: null };
     const withMail = (mail: GenieMailSection | null): FeatureData => ({
