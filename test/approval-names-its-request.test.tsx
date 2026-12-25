@@ -154,12 +154,14 @@ describe('the window', () => {
         if (onPhone) phone.bridge = bridge;
         at(onPhone ? 'http://desk.example/mobile#pin=123456' : `http://desk.example/#genie://dashboard${where === 'notice' ? '' : `?chat=${agent.id}`}`);
         await act(async () => { root.render(onPhone ? <App /> : <App bridge={bridge} />); });
-        await settle();
+        // Its first read of the host, however long that takes here.
+        for (let i = 0; i < 100 && !page.querySelector('[data-approval-option]'); i += 1) await settle();
+        expect(page.querySelector('[data-approval-option]')).not.toBeNull();
     };
 
     for (const [how, press] of [
-        ['its button', () => act(async () => { button('allow')?.click(); })],
-        ['the A key', () => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); })],
+        ['its button', () => act(async () => { button('allow')!.click(); })],
+        ['the A key', () => act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); })],
     ] as const) {
         it(`${how}: pressed twice before the next picture, it answers its own request, and the next one is asked`, async () => {
             const a = ask('npm test');
@@ -188,6 +190,7 @@ describe('the window', () => {
         await open();
         await act(async () => { button('allow')!.click(); });
         await settle();
+        expect(sent).toHaveLength(1); // CONTROL: the press went
         expect([button('allow')?.disabled, button('deny')?.disabled]).toEqual([true, true]);
         expect(page.querySelector('[data-approval-sending]')).not.toBeNull();
         await act(async () => { button('allow')!.click(); });
@@ -202,7 +205,7 @@ describe('the window', () => {
         const notice = () => page.querySelector('[data-approval-toast]');
         const off = () => notice()?.querySelector<HTMLButtonElement>('[data-approval-option="allow"]')?.disabled;
         expect(off()).toBe(false); // CONTROL
-        await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); });
+        await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); });
         await settle();
         expect(sent).toHaveLength(1);
         expect(off()).toBe(true);
@@ -216,7 +219,7 @@ describe('the window', () => {
         await open('chat and notice');
         host.answerApproval(agent.id, 'deny', '', waiting()!.request);
         const b = ask('npm publish');
-        await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); });
+        await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); });
         await settle();
         await picture();
         expect(b.got).toBeNull();
