@@ -1,4 +1,5 @@
 import { readFile, rename } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { SyncFile } from './agent-sync-queue.js';
 import { preparePrivateCredential, writePrivateCredential } from './private-credentials.js';
 
@@ -15,6 +16,7 @@ export function agentSyncFile(path: string, now: () => number = Date.now): SyncF
             catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
         },
         write: (text) => writePrivateCredential(path, text),
-        async setAside() { await rename(path, `${path}.unreadable-${now()}`); },
+        // Beside its folder, not in it: that one holds this list alone, or its rights are not Genie's to set (private-credentials.ts).
+        async setAside() { await rename(path, `${dirname(path)}.json.corrupt-${now()}`); },
     };
 }

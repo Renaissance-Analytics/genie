@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentSyncView, SyncAnswer } from '../src/core/agent-sync-state.js';
+import { registerAppIcons } from '../src/renderer/icons.js';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
 import * as doors from '../src/renderer/share-door.js';
 
@@ -15,6 +17,7 @@ const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let place: HTMLDivElement;
 let root: Root;
 let n = 0;
+registerAppIcons();
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; n += 1; place = document.createElement('div'); document.body.appendChild(place); root = createRoot(place); });
 afterEach(() => { act(() => root.unmount()); place.remove(); });
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -45,6 +48,7 @@ describe('the mark', () => {
         const at = await mark(state);
         expect(at.textContent).toMatch(words);
         expect(at.textContent!.length).toBeLessThan(30);
+        expect(at.querySelector('svg'), 'its icon is one of the app’s').not.toBeNull();
         expect(at.getAttribute('aria-label')!.length).toBeGreaterThan(at.textContent!.length);
     });
     it('nothing is drawn when there is nothing to say', async () => {
@@ -115,7 +119,7 @@ describe('the door of a window', () => {
         expect(door(null, undefined)).toBeUndefined();
     });
     it('the pages have the mark, the lines and the door', () => {
-        const src = (path: string) => readFileSync(new URL(`../src/renderer/${path}`, import.meta.url), 'utf8');
+        const src = (path: string) => readFileSync(join(__dirname, '..', 'src', 'renderer', path), 'utf8');
         expect(src('Shell.tsx')).toContain('tynnSync={agentDetail.tynnSync}');
         expect(src('App.tsx').match(/settleSyncDoor\(remote\.state/g)).toHaveLength(2);
         for (const page of ['components/AgentView.tsx', 'components/MobileShell.tsx']) { expect(src(page)).toContain('<TynnSyncMark'); expect(src(page)).toContain('<TynnSyncStrip'); }

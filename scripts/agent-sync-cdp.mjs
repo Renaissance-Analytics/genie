@@ -339,17 +339,17 @@ try {
     asked.slow = 4000;
     await press('sync-mine', 'model');
     await sleep(600);
-    const busy = await ev(() => { const b = document.querySelector('[data-action="sync-mine"]'), o = document.querySelector('[data-action="sync-tynn"]'); return b ? { busy: b.getAttribute('aria-busy'), other: o?.disabled ?? null } : null; });
-    check(busy?.busy === 'true' && busy.other === true, 'C6-use-mine-shows-it-is-working', busy);
-    await shot('5-use-mine-working');
+    const busy = await shown();
+    check(busy.state === 'waiting' && busy.lines.length === 0 && remote().config.model === 'model-of-theirs-2', 'C6-use-mine-shows-at-once-and-is-on-its-way', busy);
+    await shot('5-use-mine-on-its-way');
     check(await quiet('synced') && remote().config.model === 'model-of-mine', 'C7-use-mine', { tynn: remote().config.model });
     asked.slow = 0;
-    await differ('setAccessScope', 'specific', { access_scope: 'none' });
+    await differ('setAccessScope', 'self', { access_scope: 'none' });
     await set('setAutoApprove', true);
     const narrower = await stands('clash');
     check(record('atlas').accessScope === 'none' && /in use now/.test(narrower?.lines[0] ?? ''), 'C8-a-narrower-access-is-in-use-at-once', { here: record('atlas').accessScope, narrower });
     await shot('6-narrower-in-use');
-    check(await press('sync-mine', 'access_scope') && await quiet('synced') && record('atlas').accessScope === 'specific' && remote().config.access_scope === 'specific', 'C9-and-the-persons-own-comes-back-with-one-click', { here: record('atlas').accessScope, tynn: remote().config.access_scope });
+    check(await press('sync-mine', 'access_scope') && await quiet('synced') && record('atlas').accessScope === 'self' && remote().config.access_scope === 'self', 'C9-and-the-persons-own-comes-back-with-one-click', { here: record('atlas').accessScope, tynn: remote().config.access_scope });
 
     // D. MAY NOT CHANGE, ARCHIVED, REFUSED
     tynn.state.maintainer = false;
@@ -414,8 +414,12 @@ try {
     check(same(unreadable?.buttons, ['Start a new list']) && readFileSync(LIST, 'utf8') === '{ not a list', 'F1-it-is-said-and-the-file-is-left', unreadable);
     await shot('11-list-unreadable');
     check(await press('sync-anew') && await quiet('synced'), 'F2-one-click-begins-a-new-one', await shown());
-    const aside = readdirSync(dirname(LIST)).filter((n) => n.includes('.unreadable-'));
-    check(aside.length === 1 && readFileSync(join(dirname(LIST), aside[0]), 'utf8') === '{ not a list', 'F3-the-old-one-is-put-aside', aside);
+    const aside = readdirSync(genieHome).filter((n) => n.startsWith('agent-sync.json.corrupt-'));
+    check(aside.length === 1 && readFileSync(join(genieHome, aside[0]), 'utf8') === '{ not a list', 'F3-the-old-one-is-put-aside', aside);
+    await endApp();
+    await launch('d');
+    await page();
+    check(await quiet('synced'), 'F3b-and-the-new-list-is-read-after-another-start', await shown());
     check(!/rpk_|gpk_/.test(readFileSync(LIST, 'utf8')) && (statSync(LIST).mode & 0o077) === 0, 'F4-the-list-holds-no-key-and-is-the-persons-alone');
 } catch (error) {
     check(false, 'the-run', error instanceof Error ? error.stack?.slice(0, 600) ?? error.message : String(error));

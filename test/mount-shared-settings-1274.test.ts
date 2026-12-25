@@ -129,6 +129,8 @@ describe('the record remembers which settings this machine keeps its own of', ()
 });
 
 describe('Tynn’s settings stay as they are when this machine keeps its own', () => {
+    /** As the machine that made the agent registered it: with its persona’s file. */
+    const HELD = { ...SHARED, instructions: '.agents/atlas/AGENT.md' };
     /** The agent bound to Tynn's here, and the queue that sends its changes, looked at once. */
     const bound = async (t: ReturnType<typeof fakeTynn>, agent: AgentRecord) => {
         const v = vault(); await v.ensure({ projectId: PROJECT, agent, tynn: t.tynn });
@@ -146,23 +148,23 @@ describe('Tynn’s settings stay as they are when this machine keeps its own', (
     const mounted = (over: Partial<AgentRecord> = {}) => atlas({ mode: 'automated', permissions: 'edits', model: 'opus', sharedKept: ['autoApprove', 'accessScope'], ...over });
 
     it('a later change here sends that change, and what Tynn holds now for the rest', async () => {
-        const t = fakeTynn();
+        const t = fakeTynn({ config: HELD });
         const m = await bound(t, mounted());
         expect(t.state.sent, 'what is kept aside is no change').toEqual([]);
         t.state.config = { ...t.state.config, access_scope: 'none' };
         await m.change({ model: 'sonnet' });
-        expect(t.state.sent).toEqual([{ ...SHARED, access_scope: 'none', model: 'sonnet' }]);
+        expect(t.state.sent).toEqual([{ ...HELD, access_scope: 'none', model: 'sonnet' }]);
     });
 
     it('CONTROL: a setting that is set here, and so no longer kept aside, is sent', async () => {
-        const t = fakeTynn();
+        const t = fakeTynn({ config: HELD });
         const m = await bound(t, mounted());
         await m.change({ sharedKept: ['accessScope'], autoApprove: false });
-        expect(t.state.sent).toEqual([{ ...SHARED, auto_approve: false }]);
+        expect(t.state.sent).toEqual([{ ...HELD, auto_approve: false }]);
     });
 
     it('Tynn cannot say what it holds: nothing is sent, and it is tried again later', async () => {
-        const t = fakeTynn();
+        const t = fakeTynn({ config: HELD });
         const m = await bound(t, mounted());
         t.state.up = false;
         await m.change({ model: 'sonnet' });
@@ -174,7 +176,7 @@ describe('Tynn’s settings stay as they are when this machine keeps its own', (
 
     // Tynn is there and would take the change: only what it holds now is not known.
     it.each([['answers its list with an error', { list: 503 }], ['no longer lists the agent', { listed: false }]])('Tynn %s: nothing is sent, and it does not count as sent', async (_name, over) => {
-        const t = fakeTynn();
+        const t = fakeTynn({ config: HELD });
         const m = await bound(t, mounted());
         Object.assign(t.state, over);
         await m.change({ model: 'sonnet' });

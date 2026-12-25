@@ -4,6 +4,7 @@ import { SIGN_IN_METHODS, type RemoteMethod } from '../core/remote-protocol.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
 import { agentDetailFor } from './agent-detail.js';
 import { ActivityFeeds, activityOfWorkspace } from './activity-feeds.js';
+import type { AgentSyncView } from '../core/agent-sync-state.js';
 import { agentOpsApi, agentOpsPorts, type AgentOpsWiring } from './agent-ops-api.js';
 import { restartAgent, retryPausedAgents, SettingApplier } from './agent-ops-host.js';
 import { wireInboxChatUpdates } from './agent-push.js';

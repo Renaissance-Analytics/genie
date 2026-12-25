@@ -26,13 +26,15 @@ describe('the list’s file', () => {
         await expect(agentSyncFile(join(dir, 'agent-sync', 'changes.json')).read()).rejects.toThrow();
     });
 
-    it('put aside, it is kept beside the new one', async () => {
+    it('put aside, it is kept, and a new list is begun beside it, also after a restart', async () => {
         const path = join(dir, 'agent-sync', 'changes.json');
         const file = agentSyncFile(path, () => 1_700_000_000_000);
         await file.write('{ broken');
         await file.setAside();
         expect(await file.read()).toBeNull();
-        expect(await readFile(`${path}.unreadable-1700000000000`, 'utf8')).toBe('{ broken');
+        expect(await readFile(join(dir, 'agent-sync.json.corrupt-1700000000000'), 'utf8')).toBe('{ broken');
+        await file.write('{"new":1}');
+        expect(await agentSyncFile(path).read()).toBe('{"new":1}');
     });
 });
 

@@ -16,7 +16,7 @@ export function TynnSyncMark({ sync }: { readonly sync: AgentSyncView | undefine
     const { short, long } = syncWords(sync.state);
     return (
         <Tooltip content={long} placement="bottom" className="max-w-xs">
-            <span data-tynn-sync={sync.state} role="img" aria-label={short === '' ? long : `${short}. ${long}`} tabIndex={0} className={`flex shrink-0 items-center gap-1 whitespace-nowrap text-xs ${TONE[sync.state] ?? 'text-[var(--warning)]'}`}>
+            <span data-tynn-sync={sync.state} role="img" aria-label={short === '' ? long : `${short}. ${long}`} tabIndex={0} className={`mx-1.5 flex shrink-0 items-center gap-1 whitespace-nowrap text-xs ${TONE[sync.state] ?? 'text-[var(--warning)]'}`}>
                 <Icon name={ICON[sync.state] ?? 'cloud-alert'} size="xs" className="shrink-0" />
                 {short}
             </span>
