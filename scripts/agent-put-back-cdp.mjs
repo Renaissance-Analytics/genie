@@ -299,21 +299,23 @@ async function takeOff(how, workspace = FIRST, picture) {
     await click('[data-delete-confirm] [data-action="confirm-delete"]', 'the confirm');
     return Boolean(await waitFor('the agent to be gone', async () => !record(workspace), 60_000));
 }
-/** A message starts it: which of Tynn's keys that start was given, and what its page says of Tynn. */
-async function start(workspace = FIRST) {
+/** A message starts it, or `restart` starts it anew: which of Tynn's keys that start was given, and what its page says of Tynn. */
+async function start(workspace = FIRST, restart = false) {
     const before = starts().length;
     await agentPage(workspace);
-    await ev(async (id) => { await (window.genieTest ?? window.genie).prompt(id, 'Say hello.'); return true; }, record(workspace).id);
+    if (restart) await ev((id) => (window.genieTest ?? window.genie).agents.restart(id, 'fresh').then(() => true), record(workspace).id);
+    // A restart starts it by itself; where it does not, the message does.
+    if (!restart || !(await waitFor('the restart to start it', async () => starts().length > before, 15_000))) await ev(async (id) => { await (window.genieTest ?? window.genie).prompt(id, 'Say hello.'); return true; }, record(workspace).id);
     const came = await waitFor('its start', async () => starts().length > before, 90_000);
     await sleep(2500);
     return { given: came ? nth(starts().at(-1)) : 'no start', said: await ev(() => /Tynn unavailable[^\n]*/.exec(document.body.innerText)?.[0] ?? null) };
 }
 const works = (r, n) => r.given === n && r.said === null;
-/** Dashboard, Add a workspace, Open existing folder, Choose, Add workspace. The folder dialog opens in the primary workspace. */
+/** The rail's +, Open existing folder, Choose, Add workspace. The folder dialog opens in the primary workspace. */
 async function openFolder(id) {
     await ev((path) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'primary_workspace', value: path }).then(() => true), folderOf(id));
     await go('genie://dashboard');
-    await click('[data-add-workspace]', 'Add a workspace');
+    await click('[data-rail-tool="add-workspace"]', 'Add workspace');
     await click('[data-add-source="existing"]', 'Open existing folder');
     await waitFor('the folder dialog', () => ev((leaf) => (document.querySelector('[data-host-path-picker] [data-picked]')?.textContent ?? '').endsWith(leaf), id));
     await click('[data-host-path-picker] [data-action="pick-path"]', 'Choose');
@@ -362,9 +364,7 @@ try {
     const back = await start();
     check(works(back, 2), 'B4-its-start-has-tynns-tools', back);
     await shot('3-reattached-with-its-tools');
-    await ev((id) => (window.genieTest ?? window.genie).agents.restart(id, 'fresh').then(() => true), record().id);
-    await sleep(4000);
-    const next = await start();
+    const next = await start(FIRST, true);
     check(works(next, 2) && tynn.minted === 2, 'B5-its-next-start-has-the-same-key', { ...next, minted: tynn.minted });
 
     // C. THE WORKSPACE REMOVED AND ADDED
@@ -404,11 +404,8 @@ try {
     await shot('10-both-here');
     check(await takeOff('unmount', FIRST), 'E3-done-as-it-says-the-first-is-unmounted');
     await agentPage(SECOND);
-    await ev((id) => (window.genieTest ?? window.genie).agents.restart(id, 'fresh').then(() => true), record(SECOND).id);
-    await sleep(4000);
-    const before = starts().length;
-    if (nth(starts().at(-1)) !== 5) await start(SECOND);
-    check(nth(starts().at(-1)) === 5, 'E4-the-second-has-tynns-tools', { given: nth(starts().at(-1)), starts: before });
+    const freed = await start(SECOND, true);
+    check(works(freed, 5), 'E4-the-second-has-tynns-tools', freed);
     await shot('11-the-second-has-its-tools');
 
     // F. WHAT IS KEPT
