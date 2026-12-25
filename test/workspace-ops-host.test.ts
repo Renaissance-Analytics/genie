@@ -211,7 +211,7 @@ describe('creating a new workspace', () => {
         expect(await createWorkspace(f.ports, 'acme', ' ')).toEqual({ ok: false, reason: 'Choose where the workspace should live.' });
         expect(await createWorkspace(f.ports, '!!!', '/w')).toEqual({ ok: false, reason: 'Give the workspace a name it can be a folder for.' });
         expect(await createWorkspace(f.ports, 'acme', '/w')).toMatchObject({ ok: false, reason: expect.stringMatching(/acme\.agi is not empty/) });
-        expect(await createWorkspace(f.ports, 'acme', '/nowhere')).toMatchObject({ ok: false, reason: expect.stringMatching(/\/nowhere does not exist/) });
+        expect(await createWorkspace(f.ports, 'acme', '/nowhere')).toMatchObject({ ok: false, reason: expect.stringContaining(`${normalize('/nowhere')} does not exist`) });
         // `tynn` is registered already (the fakes'): a second one of that id is refused, not silently dropped after the writes.
         expect(await createWorkspace(f.ports, 'tynn', '/w')).toMatchObject({ ok: false, reason: expect.stringMatching(/already a workspace named tynn/) });
         expect(f.calls).toEqual([]);
