@@ -69,7 +69,7 @@ try {
     for (const port of [PORT, INSPECT]) { let busy = false; try { await targets(port); busy = true; } catch (e) { if (e.name === 'TimeoutError') busy = true; } demand(!busy, `debugger port ${port} occupied; no app touched`); }
     root = mkdtempSync(join(tmpdir(), 'genie-narrow-window-')); const workspace = join(root, 'workspace'), runtime = join(root, '.genie', 'runtime'); mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
     const stub = join(root, 'stub-codex.mjs');
-    copyFileSync(resolve('scripts/stub-codex.mjs'), stub); chmodSync(stub, 0o755);
+    copyFileSync(resolve('scripts/stub-codex.mjs'), stub); copyFileSync(resolve('scripts/provider-ticks.mjs'), join(root, 'provider-ticks.mjs')); chmodSync(stub, 0o755);
     const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1', GENIE2_CODEX_BINARY: stub };
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
     const wren = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'wren' && a.provider === 'codex');
@@ -215,7 +215,11 @@ try {
     const places = await page.evaluate('window.places');
     check('no-jumping-at-the-limit', JSON.stringify(places) === JSON.stringify(['docked', 'folded']), 'six times back and forth over the limit: the chat folds once', places);
     code = checks.every((c) => c.ok) ? 0 : 1;
-} catch (e) { failure = e.stack ?? String(e); console.error(failure); }
+} catch (e) {
+    failure = e.stack ?? String(e); console.error(failure);
+    const last = await page?.send('Page.captureScreenshot', { format: 'png' }).catch(() => null);
+    if (last) writeFileSync(join(OUT, 'stopped-here.png'), Buffer.from(last.data, 'base64'));
+}
 finally {
     try { await main?.evaluate("process.getBuiltinModule('node:module').createRequire(process.execPath)('electron').app.exit(0);true"); } catch {}
     for (const s of sessions) try { s.socket.close(); } catch {}

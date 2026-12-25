@@ -301,7 +301,7 @@ function useTerminalOpener(onTerminal: (() => void | Promise<WindowOpened>) | un
     return { failed, open };
 }
 
-function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onFix, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, switchOffer }: {
+function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onFix, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
     row: AgentRow;
     /** The columns this board draws (core/dashboard-view.ts `dashboardColumns`): a cell is drawn for each, and only those. */
     columns: readonly DashboardColumn[];
