@@ -30,7 +30,7 @@ export interface AgentArchivePorts {
     placeOf(agentId: string): Promise<Place | null>;
     /** Has an agent of this computer that Tynn agent? */
     placeTaken(place: Place): Promise<boolean>;
-    /** The project a workspace is linked to. */
+    /** The project a workspace is linked to. null: none. Throws when that cannot be read. */
     projectOf(workspaceId: string): Promise<string | null>;
     /** Is an agent of this name on this computer's list, in that workspace? */
     registered(workspaceId: string, name: string): boolean;
@@ -261,7 +261,9 @@ export function agentArchive(ports: AgentArchivePorts) {
         /** THE RESTORE BUTTON: back in Tynn for everyone, and its files back in the workspace when this computer has them. */
         restore: (workspaceId: string, remoteId: string): Promise<ArchiveAnswer> => inTurn(async (): Promise<ArchiveAnswer> => {
             await open();
-            const user = signedIn(), projectId = await ports.projectOf(workspaceId);
+            const user = signedIn();
+            let projectId: string | null;
+            try { projectId = await ports.projectOf(workspaceId); } catch { return { ok: false, reason: 'The workspace’s link to Tynn (project.json) could not be read.' }; }
             if (projectId === null) return { ok: false, reason: 'This workspace is not linked to Tynn.' };
             if (user === null) return { ok: false, reason: RESTORE_SIGN_IN };
             try {

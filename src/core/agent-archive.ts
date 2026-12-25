@@ -31,6 +31,13 @@ export const LEAVING_CHOICES: readonly LeavingChoice[] = ['keep', 'archive', 'di
 
 export type ArchiveAnswer = { readonly ok: true; readonly note?: string } | { readonly ok: false; readonly reason: string };
 
+/** The project's agents after another look. One Tynn did not answer leaves what is on screen: a Restore can be pressed again (Tynn #1275). */
+export function lookedAgain<A, B>(was: { readonly inTynn: readonly A[]; readonly archived: readonly B[] }, now: { readonly inTynn?: readonly A[]; readonly archived?: readonly B[]; readonly unanswered?: true }): { readonly inTynn: readonly A[]; readonly archived: readonly B[]; readonly unanswered: boolean } {
+    return now.unanswered ? { inTynn: was.inTynn, archived: was.archived, unanswered: true } : { inTynn: now.inTynn ?? [], archived: now.archived ?? [], unanswered: false };
+}
+/** Looked at again after this long while Tynn does not answer and the list is on screen. */
+export const LOOK_AGAIN_MS = 15_000;
+
 const LATER = 'It waits in this workspace’s list of agents, where you can cancel.';
 /** What the question before a Delete says about Tynn, under what goes and what stays. */
 export function outlookWords(outlook: ArchiveOutlook): string | null {

@@ -60,7 +60,7 @@ async function sharedOf(ports: AgentAdoptionPorts, workspaceId: string): Promise
 }
 
 /** The agents a workspace brought and has not registered — each with its reason when it cannot be adopted. */
-export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId: string, /** `all`: one that is being deleted here too, for a mount by its name. */ options: { readonly all?: boolean } = {}): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: SharedOnly[]; archived?: ArchivedAgent[] } | Refusal> {
+export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId: string, /** `all`: one that is being deleted here too, for a mount by its name. */ options: { readonly all?: boolean } = {}): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: SharedOnly[]; archived?: ArchivedAgent[]; /** Tynn did not say: what it said last still stands. */ unanswered?: true } | Refusal> {
     const workspace = ports.workspace(workspaceId);
     if (!workspace) return { ok: false, reason: `no workspace ${workspaceId}` };
     // A move that cannot be made (no project.json, a newer schema) leaves the files as they are; the listing goes on.
@@ -93,6 +93,7 @@ export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId:
         agents: agents.filter((a) => options.all === true || !leaves(a.name)).map((a) => { const wider = a.refusal === null ? shared.wider(a.name, a.provider) : null; return wider ? { ...a, shared: wider } : a; }),
         ...(inTynn.length > 0 ? { inTynn } : {}),
         ...(shared.archived && shared.archived.length > 0 ? { archived: [...shared.archived] } : {}),
+        ...(shared.unanswered ? { unanswered: true as const } : {}),
     };
 }
 

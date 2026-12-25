@@ -191,6 +191,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         look: async () => { await prep.recovery(); await archive?.settle(); },
         names: () => prep.recovery(),
         /** What the workspace's list of agents shows. */
+        looked: () => readImportedAgents(both, 'ws'),
         list: async () => { const r = await readImportedAgents(both, 'ws') as { ok: true; agents: { name: string }[]; inTynn?: { name: string }[]; archived?: { remoteId: string; name: string }[] }; return { files: r.agents.map((a) => a.name), inTynn: (r.inTynn ?? []).map((a) => a.name), archived: (r.archived ?? []).map((a) => a.name) }; },
         waits: () => row()?.state ?? null,
         settle: async (choice: 'keep' | 'archive' | 'dismiss') => archive!.choose('ws', row()!.id, choice),
@@ -449,7 +450,11 @@ describe('Restore', () => {
         const { t, here } = await archived();
         t.away = true;
         expect(await here.restore()).toEqual({ ok: false, reason: 'Tynn did not answer. Try again.' });
-        t.away = false; t.maintainer = false;
+        expect(await here.looked(), 'the list is told that Tynn did not say').toMatchObject({ unanswered: true });
+        t.away = false;
+        expect(await here.looked()).not.toHaveProperty('unanswered');
+        t.maintainer = false;
+        expect(await here.looked(), 'it said no').not.toHaveProperty('unanswered');
         expect(await here.restore()).toMatchObject({ ok: false, reason: expect.stringMatching(/may not change its agents/) });
         t.signedIn = false;
         expect(await here.restore()).toMatchObject({ ok: false, reason: expect.stringMatching(/Sign in to Tynn/) });

@@ -18,7 +18,7 @@ export async function isOnlyMaintainer(input: { projectId: string; tynn: Asking;
 }
 
 /** What Tynn has for a project's agents, from one answer. `agents`: the active ones no agent of this computer is (Tynn #1016). `archived`: those it can restore (Tynn #1275). */
-export interface SharedAgents { readonly wider: WiderShared; readonly agents: readonly SharedOnly[]; readonly archived?: readonly ArchivedAgent[] }
+export interface SharedAgents { readonly wider: WiderShared; readonly agents: readonly SharedOnly[]; readonly archived?: readonly ArchivedAgent[]; /** Tynn was asked and did not say. */ readonly unanswered?: true }
 /** What a mounted agent of this name and provider would be asked about, or null. */
 export type WiderShared = (name: string, provider: AcpProvider) => WiderSettings | null;
 
@@ -31,12 +31,13 @@ export async function sharedAgentsOf(input: { projectId: string | null; tynn: As
     const none: SharedAgents = { wider: () => null, agents: [] };
     const { projectId, tynn } = input;
     if (projectId === null || !tynn?.status().signedIn) return none;
-    let agents: ReturnType<typeof remoteAgentsOf>;
+    let agents: ReturnType<typeof remoteAgentsOf>, away = false;
     try {
         const response = await tynn.request(`/api/v1/projects/${encodeURIComponent(projectId)}/agents`, { method: 'GET' });
         agents = response.ok ? remoteAgentsOf(await response.json(), projectId) : null;
-    } catch { return none; }
-    if (agents === null) return none;
+        away = response.ok || response.status >= 500 || response.status === 408 || response.status === 429;
+    } catch { return { ...none, unanswered: true }; }
+    if (agents === null) return away ? { ...none, unanswered: true } : none;
     const shown = (a: (typeof agents)[number]): SharedOnly => {
         const provider = (a.config as { provider?: unknown } | null | undefined)?.provider;
         return { name: a.name, provider: typeof provider === 'string' && isAcpProvider(provider) ? provider : null };

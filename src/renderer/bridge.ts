@@ -436,7 +436,7 @@ export interface GenieBridge {
         /** A Tynn project created from the optional picker (Genie 1's "New project"), in the project list's shape. */
         createTynnProject?(input: { name: string; slug: string; owner: { kind: TynnOwner['kind']; id: string } | null }): Promise<{ ok: true; project: TynnProject } | { ok: false; reason: string }>;
         /** "It came with agents" (Add workspace parity item 6): the `.agents/*` this workspace has not registered. Optional: an older host has none. */
-        importedAgents?(workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: import('../core/agent-adoption.js').SharedOnly[]; archived?: import('../core/agent-archive.js').ArchivedAgent[] } | { ok: false; reason: string }>;
+        importedAgents?(workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: import('../core/agent-adoption.js').SharedOnly[]; archived?: import('../core/agent-archive.js').ArchivedAgent[]; /** Tynn did not say. */ unanswered?: true } | { ok: false; reason: string }>;
         /** One archived in Tynn, back for everyone, its files too where this computer has them (Tynn #1275). Optional: an older host has none. */
         restoreAgent?(workspaceId: string, remoteId: string): Promise<import('../core/agent-archive.js').ArchiveAnswer>;
         /** One deleted here that is not archived in Tynn yet: taken back, archived all the same, or left. */

@@ -2603,7 +2603,11 @@ async function main(): Promise<void> {
         placeOf: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? agentKeys.placeOf(agent) : null; },
         // A record of one that is no longer on this computer holds no place.
         placeTaken: async ({ projectId, remoteId }) => (await agentKeys.whoIs(projectId, remoteId)).some((id) => hostRegistry.registered(id) !== false),
-        projectOf: async (id) => { const path = phoneRegistry.workspace(id)?.path; return tynnProjectIdOf(path ? await readFileText(join(path, 'project.json'), 'utf8').catch(() => null) : null); },
+        projectOf: async (id) => {
+            const path = phoneRegistry.workspace(id)?.path;
+            // Only a project.json that is not there says that there is no link: one that cannot be read is said.
+            return tynnProjectIdOf(path ? await readFileText(join(path, 'project.json'), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; }) : null);
+        },
         registered: (workspaceId, name) => phoneRegistry.agentsOf(workspaceId).some((a) => a.name.toLowerCase() === name.toLowerCase()),
         putBack: async (workspaceId, name) => { const path = phoneRegistry.workspace(workspaceId)?.path; return path ? putBackFromTrash(path, agentFiles(name)) : null; },
         restored: async (workspaceId, name) => {

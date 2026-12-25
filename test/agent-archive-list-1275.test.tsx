@@ -2,7 +2,7 @@ import { isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { importedAgents } from '../src/core/agent-adoption.js';
-import type { ArchivedAgent, LeavingAgent } from '../src/core/agent-archive.js';
+import { lookedAgain, type ArchivedAgent, type LeavingAgent } from '../src/core/agent-archive.js';
 import type { DeletePlan } from '../src/core/agent-ops.js';
 import { AgentRosterView, type AgentRosterViewProps } from '../src/renderer/components/ImportedAgents.js';
 import { RemoveAgentForm } from '../src/renderer/components/RemoveAgentForm.js';
@@ -83,6 +83,17 @@ describe('those archived in Tynn', () => {
         for (const b of findAll(ui, (p) => p['data-action'] === 'restore-agent')) (b.run as () => void)();
         expect(did).toEqual(['remote-9']);
         expect(html({ archived: [cobalt], onRestore: undefined })).not.toContain('restore-agent');
+    });
+});
+
+describe('another look at the list', () => {
+    const was = { inTynn: ['bolt'], archived: [cobalt] };
+    it('that Tynn did not answer leaves what is there, so a Restore that failed can be pressed again', () => {
+        expect(lookedAgain(was, { unanswered: true })).toEqual({ ...was, unanswered: true });
+    });
+    it('that it did answer is what counts, none too', () => {
+        expect(lookedAgain(was, {})).toEqual({ inTynn: [], archived: [], unanswered: false });
+        expect(lookedAgain({ inTynn: [], archived: [] }, { archived: [cobalt] })).toEqual({ inTynn: [], archived: [cobalt], unanswered: false });
     });
 });
 

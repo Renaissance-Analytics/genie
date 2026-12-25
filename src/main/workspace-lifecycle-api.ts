@@ -186,7 +186,7 @@ const NO_OFFER_OPS: CloneOfferOps = {
 
 export function workspaceLifecycleApi(
     parts: WorkspaceLifecycle,
-    wiring: Pick<WorkspaceLifecycleWiring, 'registry' | 'github' | 'recheckMissing'>,
+    wiring: Pick<WorkspaceLifecycleWiring, 'registry' | 'github' | 'recheckMissing' | 'archive'>,
     touch: () => void,
     setColor: (id: string, color: string) => Promise<unknown>,
     /** Save to repo (Tynn #756). Absent: the host refuses it in words. */
