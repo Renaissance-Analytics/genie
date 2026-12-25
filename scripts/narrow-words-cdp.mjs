@@ -3,12 +3,14 @@
  * WORDS AND BUTTONS IN A NARROW COLUMN (Tynn #1306), in the real app with a real mouse. CI/test VM only.
  *
  *   npm ci && node node_modules/electron/install.js && npm run build
- *   GENIE_TEST_MACHINE=1 node scripts/narrow-words-cdp.mjs queued|first-run [out-dir]
+ *   GENIE_TEST_MACHINE=1 node scripts/narrow-words-cdp.mjs queued|first-run|tabs [out-dir]
  *
  * With the chat open, at Genie's own window size (1280 x 820), 1024 x 768 and 960 x 768:
  *   queued     a message sent while the turn waits: Withdraw and Edit under it stand on one line each, whole
  *   first-run  nothing set up: "Pick a folder to work in" has room for its words and its buttons are whole (Tynn #1072), and
  *              Settings keeps 400 px beside the chat (Tynn #1025); both also with the chat pulled as wide as it goes
+ *   tabs       a workspace with eight agents at 1024, 1440 and 1920 px: the strip says how many tabs are out of view, a click lists
+ *              them by name and state and opens one, and the tab on screen is always wholly in view
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -63,15 +65,21 @@ let app, page, main, root, hostRecord, failure = null, code = 1;
 try {
     demand(process.env.CI === 'true' || process.env.GENIE_TEST_MACHINE === '1', 'refused: run only in CI or a test VM');
     demand(existsSync('dist/main/entry.js'), 'run from a built checkout');
-    demand(MODE === 'queued' || MODE === 'first-run', 'say which: queued or first-run');
+    demand(['queued', 'first-run', 'tabs'].includes(MODE), 'say which: queued, first-run or tabs');
     for (const port of [PORT, INSPECT]) { let busy = false; try { await targets(port); busy = true; } catch (e) { if (e.name === 'TimeoutError') busy = true; } demand(!busy, `debugger port ${port} occupied; no app touched`); }
     root = mkdtempSync(join(tmpdir(), 'genie-narrow-words-')); const workspace = join(root, 'workspace'), runtime = join(root, '.genie', 'runtime'); mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
     const stub = join(root, 'stub-codex.mjs');
     copyFileSync(resolve('scripts/stub-codex.mjs'), stub); copyFileSync(resolve('scripts/provider-ticks.mjs'), join(root, 'provider-ticks.mjs')); chmodSync(stub, 0o755);
     const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1', GENIE2_CODEX_BINARY: stub };
-    if (MODE === 'queued') execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
+    if (MODE !== 'first-run') execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
     const wren = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'wren' && a.provider === 'codex');
     demand(wren || MODE === 'first-run', 'the seeded codex agent');
+    // Eight agents, named for what they do: the seeded two and six more like the first.
+    const MORE = ['release-manager', 'docs-writer', 'api-reviewer', 'test-runner', 'support-triage', 'data-importer'].map((name, i) => ({ name, id: `agent_${String(i + 1).repeat(32)}` }));
+    if (MODE === 'tabs') {
+        const all = json(join(runtime, 'agents.json')), like = all.find((a) => a.name === 'atlas');
+        writeFileSync(join(runtime, 'agents.json'), JSON.stringify([...all, ...MORE.map((m) => ({ ...like, ...m }))]));
+    }
     const fd = openSync(join(OUT, 'electron.log'), 'w'), electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
     if (process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
@@ -123,6 +131,40 @@ try {
             check(`${width}-withdraw-and-edit-are-whole`, JSON.stringify(buttons.map((b) => [b.words, b.lines, b.whole])) === JSON.stringify([['Withdraw', 1, true], ['Edit', 1, true]]), 'each on one line, wholly in view', buttons);
             check(`${width}-why-it-waits`, words.length === 1 && words[0].whole && words[0].lines <= 2, 'why it waits, beside them', words);
             await shot(`queued-${width}`);
+        }
+    } else if (MODE === 'tabs') {
+        const at = MORE[5];
+        /** The strip as it is drawn: every tab and whether it is wholly in view, the one on screen, and what the button says. */
+        const strip = () => page.evaluate(() => {
+            const bar = document.querySelector('[data-surface="agent"] [data-top-bar], [data-top-bar]'), room = bar.querySelector('[data-bar-tabs]').getBoundingClientRect(), list = bar.querySelector('[role="tablist"]'), view = list.getBoundingClientRect(), more = bar.querySelector('[data-action="more-tabs"]');
+            const tabs = [...list.querySelectorAll('[data-workspace-tab]')].map((el) => { const b = el.getBoundingClientRect(); return { tab: el.getAttribute('data-workspace-tab'), on: el.getAttribute('aria-selected') === 'true', whole: b.left >= view.left - 1 && b.right <= view.right + 1 }; });
+            const m = more?.getBoundingClientRect();
+            return { tabs: tabs.length, on: tabs.find((t) => t.on) ?? null, away: tabs.filter((t) => !t.whole).map((t) => t.tab), says: more?.getAttribute('aria-label') ?? null, button: m ? m.width > 0 && m.left >= view.right - 1 && m.right <= room.right + 1 : null, scrollbar: list.offsetHeight - list.clientHeight > 2 };
+        });
+        const menu = () => page.evaluate(() => [...document.querySelectorAll('[data-hidden-tab]')].map((el) => { const b = el.getBoundingClientRect(); return { tab: el.getAttribute('data-hidden-tab'), words: el.innerText.replace(/\s+/g, ' ').trim(), seen: b.width > 0 && b.left >= 0 && b.right <= window.innerWidth && b.top >= 0 && b.bottom <= window.innerHeight }; }));
+        for (const [width, height] of [[1024, 768], [1440, 900], [1920, 1080]]) {
+            await size(width, height);
+            await page.evaluate((hash) => { window.location.hash = hash; return true; }, `#genie://agent/${at.id}?tab=stream`);
+            await until('its page', async () => (await strip()).on?.tab === `agent:${at.id}`, 30_000); await sleep(600);
+            const now = await strip();
+            check(`${width}-the-agents-tab-is-in-view`, now.tabs >= 13 && now.on.whole && !now.scrollbar, 'the tab on screen is wholly in view, with no scrollbar', now);
+            check(`${width}-the-strip-says-there-is-more`, now.away.length === 0 ? now.says === null : now.button === true && now.says?.startsWith(`${now.away.length} more tab`), 'how many tabs are out of view, or no button when none is', now);
+            check(`${width}-CONTROL-some-are-out-of-view`, now.away.length > 0, 'eight agents do not fit here', now.away);
+            await shot(`tabs-${width}`);
+            await press('[data-action="more-tabs"]');
+            await until('the menu', async () => (await menu()).length > 0); await sleep(300);
+            const listed = await menu();
+            check(`${width}-the-menu-lists-them`, JSON.stringify(listed.map((l) => l.tab)) === JSON.stringify(now.away) && listed.every((l) => l.seen && l.words !== ''), 'every tab out of view, in order, each in the window', listed);
+            await shot(`tabs-${width}-the-menu`);
+            const agent = now.away.find((t) => t.startsWith('agent:'));
+            demand(agent, 'an agent out of view');
+            await press(`[data-hidden-tab="${agent}"]`);
+            const there = await until('its page', async () => { const s = await strip(); return s.on?.tab === agent && s.on.whole ? s : null; }, 20_000).catch(strip);
+            check(`${width}-a-click-opens-an-agent`, there.on?.tab === agent && there.on.whole, 'its page is open and its tab in view', there.on);
+            if (there.away.includes('settings')) { await press('[data-action="more-tabs"]'); await press('[data-hidden-tab="settings"]'); } else await press('[data-workspace-tab="settings"]');
+            const last = await until('the workspace’s Settings', async () => { const s = await strip(); return s.on?.tab === 'settings' && s.on.whole ? s : null; }, 20_000).catch(strip);
+            check(`${width}-and-the-last-tab`, last.on?.tab === 'settings' && last.on.whole, 'the workspace’s Settings, by a click', { before: there.away.includes('settings') ? 'out of view' : 'in view', on: last.on });
+            await shot(`tabs-${width}-the-last`);
         }
     } else {
         await page.evaluate((hash) => { window.location.hash = hash; return true; }, '#genie://dashboard');
