@@ -455,18 +455,26 @@ try {
     await waitFor(cdp, `Boolean(document.querySelector('[data-action="provider-check-codex"]:not([disabled]):not([aria-busy="true"])'))`, 60_000);
     await part(cdp, '[data-provider="codex"]', '14-providers-could-not-check');
     await goTo('#genie://settings/toolchain');
-    // The page asks for itself as it opens: only once that is over is the program put right, so it is the press that finds it.
+    // THE PRESS DOES THE WORK, NOT THE PAGE'S OWN CHECK (it asks as it opens): once that is over the program is put right, and it
+    // writes down when it is started. For 5 s nobody starts it and the card stays as it was; its first start comes after the press.
     const now = '[data-tool-card="codex"] [data-action="toolchain-check-again"]';
     await sleep(1_500);
-    const free = await waitFor(cdp, [(sel) => Boolean(document.querySelector(`${sel}:not([disabled]):not([aria-busy="true"])`)), now], 60_000);
+    const free = await waitFor(cdp, idle, 60_000) && await waitFor(cdp, [(sel) => Boolean(document.querySelector(`${sel}:not([disabled]):not([aria-busy="true"])`)), now], 60_000);
+    const startsAt = join(root, 'codex-starts.txt');
+    const starts = () => { try { return readFileSync(startsAt, 'utf8').split('\n').filter(Boolean).map(Number); } catch { return []; } };
     unlinkSync(barred);
-    program(broken, 'codex', `setTimeout(() => console.log('codex-cli 0.180.0'), 6_000);`);
-    check(free && await click(cdp, now), '6e-check-now-clicked');
+    program(broken, 'codex', `require('node:fs').appendFileSync(${JSON.stringify(startsAt)}, Date.now() + '\\n'); setTimeout(() => console.log('codex-cli 0.180.0'), 6_000);`);
+    await sleep(5_000);
+    const left = await says('codex');
+    check(free && starts().length === 0 && /Could not check/.test(left.card ?? ''), '6i-nobody-looks-before-the-press', JSON.stringify({ free, starts: starts(), card: left.card }));
+    const pressedAt = Date.now();
+    check(await click(cdp, now), '6e-check-now-clicked');
     check(await waitFor(cdp, [(sel) => document.querySelector(sel)?.getAttribute('aria-busy') === 'true', now], 3_000, 50), '6f-it-works-from-the-press');
     await part(cdp, '[data-tool-card="codex"]', '15-card-checking');
     const open6 = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('0.180.0') === true`, 120_000);
     const well = await says('codex');
     check(open6 && !/Could not check|Not installed/i.test(well.card ?? ''), '6g-and-ends-in-its-version', JSON.stringify(well));
+    check(starts().length > 0 && starts()[0] >= pressedAt, '6j-the-press-started-it', JSON.stringify(starts().map((at) => `${at - pressedAt} ms after the press`)));
     await part(cdp, '[data-tool-card="codex"]', '16-card-installed');
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));
