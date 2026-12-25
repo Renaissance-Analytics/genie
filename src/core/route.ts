@@ -1,3 +1,4 @@
+import { isNoTynn, type NoTynn } from './take-over-tynn.js';
 import { formatRange, parseRange, type TimeRange } from './lanes.js';
 import { councilRoute } from './council-page.js';
 import { isPersonInbox, mailRoute } from './person-inbox.js';
@@ -106,7 +107,7 @@ export type Route =
           artboardItem?: string | undefined;
       } & Common)
     /** A Take Over window: one terminal, no chrome. `genie://takeover/<terminalId>`. */
-    | ({ surface: 'takeover'; terminalId: string; login?: string; switching?: boolean; choose?: string; account?: string } & Common)
+    | ({ surface: 'takeover'; terminalId: string; login?: string; switching?: boolean; choose?: string; account?: string; noTynn?: NoTynn } & Common)
     /** The file panel in its own window (§4.3): one workspace's panel, no chrome. `genie://files/<workspaceId>`. */
     | ({ surface: 'files'; workspaceId: string } & Common)
     /**
@@ -219,7 +220,7 @@ export function parseRoute(input: string): Route {
             if (!tail) return dashboard(common);
             // No chat and no pin: a TUI window has no chat to open. `login` names a provider's login window (its notice).
             const login = params.get('login');
-            return { surface: 'takeover', terminalId: tail, chat: null, pin: null, ...(login ? { login } : {}), ...(login && params.get('switch') === '1' ? { switching: true } : {}), ...(login && params.get('switch') === '1' && params.get('choose') ? { choose: params.get('choose')! } : {}), ...(login && params.get('account') ? { account: params.get('account')! } : {}) };
+            return { surface: 'takeover', terminalId: tail, chat: null, pin: null, ...(login ? { login } : {}), ...(login && params.get('switch') === '1' ? { switching: true } : {}), ...(login && params.get('switch') === '1' && params.get('choose') ? { choose: params.get('choose')! } : {}), ...(login && params.get('account') ? { account: params.get('account')! } : {}), ...(isNoTynn(params.get('tynn')) ? { noTynn: params.get('tynn') as NoTynn } : {}) };
         }
         case 'flow': {
             // No id is not a window; `new` is a new flow, in the workspace the link names.
@@ -346,6 +347,7 @@ export function formatRoute(route: Route): string {
             if (route.login && route.switching) params.set('switch', '1');
             if (route.login && route.switching && route.choose) params.set('choose', route.choose);
             if (route.login && route.account) params.set('account', route.account);
+            if (route.noTynn) params.set('tynn', route.noTynn);
             break;
         case 'files':
             break;

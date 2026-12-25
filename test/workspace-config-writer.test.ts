@@ -1,12 +1,13 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { TYNN_TOML_BEGIN, TYNN_TOML_END } from '../src/main/tynn-agent-token.js';
 import { configWriter, writeWorkspaceConfig, type WorkspaceConfigRequest } from '../src/main/workspace-config-sync.js';
 
 /**
- * ONE WRITER OF A WORKSPACE'S AGENT CONFIG (P3.4). The legacy cleanup and the normal sync read and rewrite the same three files, and shared one lock so a sync could not write
+ * ONE WRITER OF A WORKSPACE'S AGENT CONFIG (P3.4). The legacy cleanup and the normal sync read and rewrite the same files, and shared one lock so a sync could not write
  * a removed credential back. With the host split, the host cleaned up under no lock while a window synced under its own. Dropping the window's cleanup would not have fixed
  * that, since the window's sync is itself a writer. So with a host, the whole sync runs in the host, under the lock its agent preparation holds.
  */
@@ -21,14 +22,18 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries
 const request = (): WorkspaceConfigRequest => ({ workspacePath: dir, flags, endpoint });
 
 describe('writeWorkspaceConfig', () => {
-    it('removes the legacy credential, keeps what is the person\'s, and writes Genie\'s entry', async () => {
+    it('takes out Genie\'s own marked block, keeps every other entry, and writes Genie\'s own (Tynn #1230)', async () => {
         await writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { tynn: entry, keep: { command: 'user-server' } } }));
+        await mkdir(join(dir, '.codex'));
+        await writeFile(join(dir, '.codex', 'config.toml'), `${TYNN_TOML_BEGIN}\n[mcp_servers.tynn]\nurl = "${entry.url}"\nhttp_headers = { Authorization = "Bearer ${LEGACY}" }\n${TYNN_TOML_END}\nmodel = "user-model"\n`);
         const results = await writeWorkspaceConfig(request());
-        const text = await readFile(join(dir, '.mcp.json'), 'utf8');
-        expect(text).not.toContain(LEGACY);
-        expect(text).toContain('user-server');
-        expect(text).toContain(endpoint.url);
-        expect(results.every((r) => r.ok), JSON.stringify(results)).toBe(true);
+        const servers = JSON.parse(await readFile(join(dir, '.mcp.json'), 'utf8')).mcpServers;
+        expect(JSON.stringify(servers.tynn) === JSON.stringify(entry), 'the entry is as it was').toBe(true);
+        expect(servers.keep.command).toBe('user-server');
+        expect(servers.genie.url).toBe(endpoint.url);
+        const codex = await readFile(join(dir, '.codex', 'config.toml'), 'utf8');
+        expect(codex.includes(LEGACY)).toBe(false); expect(codex).toContain('user-model'); expect(codex).toContain(endpoint.url);
+        expect(results.every((r) => r.ok), JSON.stringify(results.map((r) => [r.id, r.ok]))).toBe(true);
     });
 
     it('a config it cannot read is left and named, and the others are written (Tynn #1230)', async () => {

@@ -94,7 +94,6 @@ import { DesignAuthBook } from '../core/design-auth.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import { TrustVerdicts } from './trust-verdict.js';
 import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
-import { claudeLaunchSettingsFile } from './claude-launch-settings.js';
 import { writeGenieInstructions } from './genie-instructions.js';
 import { SpawnLedger } from './spawn-ledger.js';
 import { startSpawnRelay, type SpawnRelay } from './spawn-relay.js';
@@ -127,6 +126,8 @@ import { restoreClone, watchNewWorkspaces, type CloneRestorePorts } from './work
 import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scratchArea } from './scratch-area.js';
+import { clearTakeOverLeftovers, takeOverLaunch } from './take-over-launch.js';
+import { codexConfigFiles } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
@@ -363,7 +364,6 @@ import { setThreadStoreSlowLog } from '../core/thread-store.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
 import { providerChoiceFile, setProviderChoiceFile } from './provider-choice.js';
 import { hostProviderPrograms } from './host-provider-programs.js';
-import { terminalCommand } from '../core/provider-program.js';
 import { ScratchTerminals, scratchTerminalFor } from './scratch-terminal.js';
 import { hostQuestionReads } from './host-question-reads.js';
 import { hostShellFor } from './host-shell.js';
@@ -943,7 +943,6 @@ async function main(): Promise<void> {
             trustForLaunch(account, cwd);
             return null;
         },
-        claudeSettings: () => claudeLaunchSettingsFile(join(runtime, 'claude-launch'), (line) => lifecycleLog(line)),
         chatReady: (record) => { const account = accounts.activeFor(record.provider); agentChats.ready(record, account, chatFolderFree(account) && account.configDir !== undefined && host.runningIn(account.configDir) === 0); },
         terminals: terminalHost,
         openWindow: () => {},
@@ -971,20 +970,34 @@ async function main(): Promise<void> {
     const ownTakeOver: Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> = {
         takeOver: async (args, context) => {
             const started = await takeOverService.open(args[0]);
-            if (started.ok) {
-                openCallersTerminalWindow(terminalWindowPorts, context, takeOverRouteOf(started.terminalId), {
-                    startedHere: started.started === true,
-                    ended: () => takeOverService.ended(started.terminalId),
-                });
-            }
-            return started;
+            if (!started.ok) return started;
+            // Its window says when the agent has no Tynn in it; another machine opens its own window on the same route.
+            const route = takeOverRouteOf(started.terminalId, started.noTynn);
+            openCallersTerminalWindow(terminalWindowPorts, context, route, {
+                startedHere: started.started === true,
+                ended: () => takeOverService.ended(started.terminalId),
+            });
+            return { ...started, route };
         },
     };
+    /** Where a Take Over's private files go: Genie's own folder, and one outside the profile for a batch file that cannot be given a path with the person's name in it. */
+    const takeOverPlaces = [join(runtime, 'claude-launch'), process.platform === 'win32' ? process.env['ProgramData'] ?? 'C:/ProgramData' : process.env['XDG_RUNTIME_DIR'] ?? ''].filter((place) => place !== '');
+    clearTakeOverLeftovers(takeOverPlaces);
     const takeOverService = new TakeOverService({
         host: takeOverHost,
         find: (id) => hostRegistry.find(id),
         workspacePath: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? null,
-        tuiFor: (record) => terminalCommand(record.provider, providerBinary(record.provider), realProgramPorts(process.env)),
+        launchFor: (record, caller) => takeOverLaunch(record, {
+            caller,
+            configured: providerBinary,
+            lookup: realProgramPorts(process.env),
+            tynn: (agent) => agentKeys.takeOver(agent),
+            genie: () => mcp?.endpoint()?.url ?? null,
+            codexFiles: (agent) => codexConfigFiles(hostRegistry.workspace(agent.workspaceId)?.path ?? '', accounts.activeFor('codex').configDir ?? legacyProviderHomes().codex),
+            places: takeOverPlaces,
+            restrict: (folder) => restrictPrivateDirectories([folder]),
+            log: (line) => lifecycleLog(line),
+        }),
         startRefusal: (id) => terminalHost.startRefusal(id),
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
@@ -3888,6 +3901,7 @@ async function main(): Promise<void> {
             // ITS TERMINALS (§7.1: nothing Genie spawned outlives it; Tynn #953): this host holds them, so it ends them, never
             // a window asking for it first. An upgrade once jammed on 31 orphaned OpenConsole.exe processes.
             terminalHost.closeAll();
+            takeOverHost.shutDown();
             // A CLI being replaced is given its end (bounded, under the launcher's own stall bound); one that is still cut off is
             // checked and repaired at the next start (cli-update-marks.ts).
             if (START_PROVIDERS.some((p) => providerHold.words(p) !== null)) {

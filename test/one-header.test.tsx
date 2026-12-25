@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,7 +7,6 @@ import { tabsFor } from '../src/core/agent-view.js';
 import { NO_FILES, NO_TERMINALS } from '../src/renderer/bridge.js';
 import { AgentView } from '../src/renderer/components/AgentView.js';
 import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Workspace.js';
-import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
 import { markupText } from './helpers/markup-text.js';
 
 /*
@@ -36,12 +35,10 @@ const ops = (list = [repo('api'), repo('web'), repo('docs'), repo('cli')]): Work
 });
 const agentTabs = [{ id: 'a1', name: 'atlas', state: 'working' }];
 const wsEl = (o: WorkspaceOpsProps = ops()) => <Workspace view="home" workspace={workspace} terminals={NO_TERMINALS} files={NO_FILES} ops={o} onTogglePanel={() => {}} agentTabs={agentTabs} onOpenScratchTerminal={async () => ({ ok: true as const })} />;
-/** The agent's page as Shell composes it: the workspace's strip handed to the agent view as its bar. */
-const strip = (trailing: ReactNode, path?: string) => (
-    <WorkspaceTabs designed={{ tabs: [] }} agents={agentTabs} current={{ kind: 'agent', id: 'a1' }} canDesign hasSettings onView={() => {}} onAdd={() => {}} onOpenAgent={() => {}} trailing={trailing} {...(path ? { path } : {})} />
-);
+/** The agent's page as Shell composes it: what its workspace's strip shows, handed to the agent view. */
+const strip = { designed: { tabs: [] }, agents: agentTabs, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} };
 const avEl = (props: Partial<Parameters<typeof AgentView>[0]> = {}) => (
-    <AgentView agent={agent} session={null} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} workspace={workspace} onTakeOver={() => {}} bar={(trailing) => strip(trailing, agent.cwd)} {...props} />
+    <AgentView agent={agent} session={null} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} workspace={workspace} onTakeOver={() => {}} strip={strip} {...props} />
 );
 const ws = (o?: WorkspaceOpsProps) => renderToStaticMarkup(wsEl(o));
 const av = (props?: Partial<Parameters<typeof AgentView>[0]>) => renderToStaticMarkup(avEl(props));
@@ -119,7 +116,7 @@ describe('one bar, on top, the same in both views', () => {
     });
 
     it('with no workspace strip (the Doctor window), the agent still gets the same bar, itself as its one tab', () => {
-        const html = av({ bar: undefined, workspace: undefined });
+        const html = av({ strip: undefined, workspace: undefined });
         expect(classOf(openTag(html))).toBe(classOf(openTag(ws())));
         expect(bar(html)).toContain('data-agent-subviews');
         expect(bar(html)).toMatch(/aria-selected="true"[^>]*>[^<]*atlas|>atlas</);
