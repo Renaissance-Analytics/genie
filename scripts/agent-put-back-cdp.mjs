@@ -5,9 +5,7 @@
  *
  *   npm ci && node node_modules/electron/install.js && npm run build
  *   Linux:   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/agent-put-back-cdp.mjs [out-dir]
- *   Windows: node scripts/agent-put-back-cdp.mjs --tls <dir>     (as an administrator: a test CA and tynn.ai's test certificate)
- *            certutil -addstore -f Root <dir>\ca.crt
- *            then, in the person's session, with PUT_BACK_TLS=<dir>:  node scripts/agent-put-back-cdp.mjs [out-dir]
+ *   Windows: node scripts/agent-put-back-cdp.mjs [out-dir]     (in the person's session)
  *
  * It starts the app itself: a signed-in Tynn pairing, one workspace linked to a Tynn project with one agent file, the stub
  * Codex (which writes down the MCP servers each start is really given), and Tynn as a small fake over real TLS. All names and
@@ -60,8 +58,6 @@ async function makeTls(dir) {
     writeFileSync(join(dir, 'leaf.crt'), leaf.certPem);
     writeFileSync(join(dir, 'leaf.key'), leaf.keyPem);
 }
-if (process.argv[2] === '--tls') { await makeTls(resolve(process.argv[3])); process.exit(0); }
-if (WIN && !process.env.PUT_BACK_TLS) { console.error('refused: on Windows a test CA has to be trusted first (PUT_BACK_TLS, see the top of this file)'); process.exit(2); }
 
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'put-back'));
 const PORT = Number(process.env.PUT_BACK_CDP_PORT ?? 9384);
@@ -244,6 +240,14 @@ async function launch(proxyPort, caFile) {
     for (const name of Object.keys(env)) if (drop.has(name) || ['NO_PROXY', 'HTTP_PROXY'].includes(name)) delete env[name];
     const path = Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
     env[path] = `${dirname(process.execPath)}${delimiter}${env[path] ?? ''}`;
+    if (WIN) {
+        // Genie reads the machine's own roots there: the test's is added to what it reads (as scripts/take-over-tynn-cdp.mjs does).
+        const roots = join(root, 'roots.cjs');
+        writeFileSync(roots, `const tls = require('node:tls'), real = tls.getCACertificates, own = require('node:fs').readFileSync(${JSON.stringify(caFile)}, 'utf8');
+if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 'system' ? [...real(kind), own] : real(kind)); require('node:module').syncBuiltinESMExports(); }
+`);
+        env.NODE_OPTIONS = `--require "${roots.replaceAll('\\', '/')}"`;
+    }
     const logFd = openSync(join(OUT, 'electron.log'), 'a');
     app = spawn(require('electron'), ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, windowsHide: true, stdio: ['ignore', logFd, logFd], detached: !WIN });
     const page = await waitFor('the window on its debugger port', async () => mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()), 180_000);
@@ -333,8 +337,8 @@ async function adopt(id) {
 }
 
 try {
-    const tls = process.env.PUT_BACK_TLS ? resolve(process.env.PUT_BACK_TLS) : join(root, 'tls');
-    if (!process.env.PUT_BACK_TLS) await makeTls(tls);
+    const tls = join(root, 'tls');
+    await makeTls(tls);
     const fake = createHttpsServer({ key: readFileSync(join(tls, 'leaf.key')), cert: readFileSync(join(tls, 'leaf.crt')) }, tynnAnswers);
     servers.push(fake);
     await new Promise((r) => fake.listen(0, '127.0.0.1', r));

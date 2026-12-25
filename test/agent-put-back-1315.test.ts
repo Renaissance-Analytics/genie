@@ -29,15 +29,15 @@ function tynnStandIn() {
     const agents: Remote[] = [];
     let minted = 0;
     let made = 0;
-    const line = { offline: false, project: PROJECT };
+    const line = { offline: false, project: PROJECT, signedIn: true, user: 'user-7' };
     const base = `/api/v1/projects/${PROJECT}/agents`;
     const answer = (status: number, body: unknown) => { const text = JSON.stringify(body); return { ok: status < 300, status, json: async () => JSON.parse(text) as unknown }; };
     const tynn = {
-        status: () => ({ signedIn: true }), userId: () => 'user-7', savedUserId: () => 'user-7',
+        status: () => ({ signedIn: line.signedIn }), userId: () => line.user, savedUserId: () => line.user,
         request: async (path: string, init: { method: string; body?: any }) => {
             if (line.offline) throw new Error('no answer');
             if (path === base && init.method === 'GET') return answer(200, { project_id: line.project, agents });
-            if (path === `/api/v1/projects/${PROJECT}/home?section=details`) return answer(200, { project_id: PROJECT, details: { identity: { owner_type: 'User' }, members: [{ id: 'user-7', role: 'owner' }] } });
+            if (path === `/api/v1/projects/${PROJECT}/home?section=details`) return answer(200, { project_id: PROJECT, details: { identity: { owner_type: 'User' }, members: [{ id: line.user, role: 'owner' }] } });
             if (path === base && init.method === 'POST') {
                 const row: Remote = { id: `remote-${++made}`, name: init.body.name, external_id: init.body.external_id, status: 'active', config: init.body.config, tokens: [] };
                 agents.push(row);
@@ -344,6 +344,26 @@ describe('one Tynn agent is never handed to two agents of this computer', () => 
         expect((await here.vault()).map((r) => r.state)).toEqual(['owed', 'ready']);
         expect(await here.sentTo(first)).toEqual([]);
         expect(await here.sentTo()).toEqual(['remote-1']);
+    });
+    it('both in a restored list: the one that has the place keeps it, the old one is refused, signed out of Tynn too', async () => {
+        const { here, first, t } = await begin();
+        await here.off('unmount'); await here.mount(); await here.start();
+        const now = here.agent(), rows = JSON.parse(await readFile(here.agentsFile, 'utf8')) as Array<{ id: string }>;
+        await writeFile(here.agentsFile, JSON.stringify([{ ...rows.find((r) => r.id === now.id)!, id: first.id }, ...rows])); await here.host.refresh();
+        for (const signedIn of [true, false]) {
+            t.signedIn = signedIn;
+            expect(await here.start('ws', now), `its place, signed in: ${signedIn}`).toEqual(TOOLS);
+            expect(await here.start('ws', first), `not its place, signed in: ${signedIn}`).toEqual(none(TWIN));
+        }
+        expect((await here.vault()).map((r) => r.state)).toEqual(['owed', 'ready']);
+    });
+    it('another person signs in here: the first, which they have no record of, still has the place', async () => {
+        const { here, t } = await twin();
+        t.user = 'user-8';
+        expect(await here.start('ws2')).toEqual(none(TWIN));
+        expect(t.agents[0]!.tokens, 'no key asked for').toHaveLength(1);
+        expect(await here.start(), 'control: the first gets this person’s own').toEqual(TOOLS);
+        expect(t.agents[0]!.tokens).toHaveLength(2);
     });
     it('and once the second is gone, it has its own key back', async () => {
         const { here, first, t } = await begin();
