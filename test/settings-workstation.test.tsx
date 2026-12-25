@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { NAV_GROUPS, NOT_DRAWN, type SectionId } from '../src/core/settings-nav.js';
+import { NAV_GROUPS, navGroupsFor, NOT_DRAWN, type SectionId } from '../src/core/settings-nav.js';
 import { SETTINGS } from '../src/core/settings.js';
 import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
@@ -27,7 +27,9 @@ const page = (section: SectionId | null) =>
 describe('the sidebar and its pages', () => {
     it('draws every group and section as a link to its page; the page shown is the route’s, General when none', () => {
         const html = page(null);
-        for (const g of NAV_GROUPS) {
+        // Without this machine's own answers there is no Who has access (Tynn #1292); test/who-has-access-1292.test.tsx has the window that does.
+        expect(html).not.toContain('data-settings-nav="access"');
+        for (const g of navGroupsFor(false)) {
             expect(html).toContain(`data-settings-nav-group="${g.label}"`);
             for (const i of g.items) expect(html).toMatch(new RegExp(`data-settings-nav="${i.id}"[^>]*data-nav-target="genie://settings/${i.id}"`));
         }

@@ -70,6 +70,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 
 const SECTIONS: readonly SectionId[] = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.id));
 
+export const navGroupsFor = (_own: boolean): readonly NavGroup[] => NAV_GROUPS;
+
 /** Kept, never drawn: bookkeeping and one workspace's own layout. (GitHub is no setting: its card reads GitHub itself.) */
 export const NOT_DRAWN: readonly string[] = [
     'whats_new_seen_version', 'tray_notice_shown',

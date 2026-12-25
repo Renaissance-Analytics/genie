@@ -171,7 +171,9 @@ describe('the capability table', () => {
         // 222 with `agents.settleTynnSync` (this host's value of a setting or Tynn's, Tynn #1005): a write, agent-scoped, with full control.
         expect(capabilityOf('agents.settleTynnSync')).toBe('write');
         expect(AGENT_SCOPED_METHODS).toContain('agents.settleTynnSync');
-        expect(REMOTE_METHODS.length).toBe(222);
+        // 226 with who has access to this machine (Tynn #1292): `access.read`, `.newLink`, `.endLink` and `.takeAway`, all local.
+        expect((['access.read', 'access.newLink', 'access.endLink', 'access.takeAway'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local', 'local']);
+        expect(REMOTE_METHODS.length).toBe(226);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);

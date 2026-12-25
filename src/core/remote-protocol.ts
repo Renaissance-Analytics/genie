@@ -68,6 +68,8 @@ export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
 export const COMPLIANCE_METHODS = ['compliance.scope', 'compliance.record', 'compliance.answer', 'compliance.reviews', 'compliance.report', 'compliance.guides', 'compliance.run', 'compliance.stop'] as const;
 export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
 
+export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink', 'access.takeAway'] as const;
+
 export const REMOTE_METHODS = [
     'snapshot',
     'agentDetail',
