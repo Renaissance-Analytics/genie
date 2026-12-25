@@ -5,6 +5,7 @@ import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId
 import type { IssueWatchSetting } from '../core/issue-watch.js';
 import { agentRowFor, type LiveSession } from '../core/roster.js';
 import type { ComingAgent } from '../core/restore-states.js';
+import type { LeavingAgent } from '../core/agent-archive.js';
 import type { AgentRow } from '../core/dashboard-view.js';
 import type { DeckItem, SignalState } from '../core/deck.js';
 import type { GenieSnapshot } from '../renderer/bridge.js';
@@ -69,6 +70,7 @@ export class Registry {
     #observed: (id: AgentId) => TakeOverProbe | null = () => null;
     #coming: (id: AgentId) => ComingAgent | null = () => null;
     #tynnMissing: (id: AgentId) => string | null = () => null;
+    #leaving: (workspaceId: string) => readonly LeavingAgent[] = () => [];
     #handoff: (id: AgentId) => { text: string; at: number } | null = () => null;
     #listeners = new Set<(snapshot: GenieSnapshot) => void>();
     #recordListeners = new Set<(agentId: AgentId) => void>();
@@ -293,6 +295,11 @@ export class Registry {
         this.#tynnMissing = missing;
     }
 
+    /** The agents of a workspace deleted here and not archived in Tynn yet (Tynn #1275): part of its row. */
+    setLeaving(leaving: (workspaceId: string) => readonly LeavingAgent[]): void {
+        this.#leaving = leaving;
+    }
+
     #withComing(row: AgentRow): AgentRow {
         const coming = row.state === 'stopped' ? this.#coming(row.id as AgentId) : null;
         return coming ? { ...row, coming } : row;
@@ -368,7 +375,7 @@ export class Registry {
             // are none" are different claims, and the Dashboard gives them different surfaces.
             workspaces: this.#loaded
                 // `governs` / `governedBy` appear only when they carry something: every other workspace literal stays exact.
-                ? this.listWorkspaces().map((w) => ({ id: w.id, path: w.path, name: this.#namer(w.path), agentsKnown: true, asleep: false, ...(w.governs && w.governs.length > 0 ? { governs: w.governs.filter((id) => !this.#isHibernated(id)) } : {}), ...(this.governorOf(w.id) ? { governedBy: this.governorOf(w.id) } : {}), ...(w.defaultAgentId ? { defaultAgentId: w.defaultAgentId } : {}), ...(w.mcpOff && w.mcpOff.length > 0 ? { mcpOff: w.mcpOff } : {}), ...(this.#workspaceMcpSeen(w.id).length > 0 ? { mcpSeen: this.#workspaceMcpSeen(w.id) } : {}), ...this.#colorOf(w.path), ...(this.#missing(w.id) ? { missing: true as const } : {}) }))
+                ? this.listWorkspaces().map((w) => ({ id: w.id, path: w.path, name: this.#namer(w.path), agentsKnown: true, asleep: false, ...(w.governs && w.governs.length > 0 ? { governs: w.governs.filter((id) => !this.#isHibernated(id)) } : {}), ...(this.governorOf(w.id) ? { governedBy: this.governorOf(w.id) } : {}), ...(w.defaultAgentId ? { defaultAgentId: w.defaultAgentId } : {}), ...(w.mcpOff && w.mcpOff.length > 0 ? { mcpOff: w.mcpOff } : {}), ...(this.#workspaceMcpSeen(w.id).length > 0 ? { mcpSeen: this.#workspaceMcpSeen(w.id) } : {}), ...this.#colorOf(w.path), ...(this.#leaving(w.id).length > 0 ? { leaving: this.#leaving(w.id) } : {}), ...(this.#missing(w.id) ? { missing: true as const } : {}) }))
                 : null,
             ...(this.#loaded && this.#workspaces.some((workspace) => workspace.asleep) ? {
                 hibernatedWorkspaces: this.#workspaces.filter((workspace) => workspace.asleep).map((workspace) => ({ id: workspace.id, path: workspace.path, name: workspace.hibernatedName ?? folderName(workspace.path), asleep: true as const })),

@@ -213,7 +213,10 @@ import { GithubAccountService } from './github-account-service.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
+import { agentArchive } from './agent-archive.js';
+import { agentFiles } from './agent-files.js';
 import { agentSyncQueue } from './agent-sync-queue.js';
+import { putBackFromTrash } from './agent-trash.js';
 import { hostAgentKeys } from './host-agent-keys.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
@@ -1168,6 +1171,8 @@ async function main(): Promise<void> {
         readAgainFor: (id) => hostRegistry.readAgainFor(id),
         current: (id) => (phoneRegistryNow ?? hostRegistry).find(id as AgentId),
         onSettled: () => { tynnRecovery?.kick(); },
+        // A mount that has no key yet is finished at the sign-in, also after Genie was started again (Tynn #1275).
+        unfinished: agentSyncFile(join(home, 'agent-mounts', 'unfinished.json')),
         log: (line) => { say(line); },
         // ...and a mounted one takes the settings Tynn holds for it, written before its first session gets its servers.
         onAdopted: async (agent, settings, kept) => {
@@ -2591,6 +2596,34 @@ async function main(): Promise<void> {
     phoneRegistry.setHandoffProbe((id) => own.attention.lastHandoff(id));
     phoneRegistry.setSafeMode(() => safeMode.view());
     phoneRegistry.setTynnMissing((id) => agentKeys.missing(id));
+    // DELETED FOR EVERYONE, AND RESTORED (Tynn #1275): what is owed to Tynn is looked at at start, at each sign-in and by its own clock.
+    const archive = agentArchive({
+        file: agentSyncFile(join(home, 'agent-archive', 'waiting.json')),
+        tynn: () => hostTynn,
+        placeOf: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? agentKeys.placeOf(agent) : null; },
+        // A record of one that is no longer on this computer holds no place.
+        placeTaken: async ({ projectId, remoteId }) => (await agentKeys.whoIs(projectId, remoteId)).some((id) => hostRegistry.registered(id) !== false),
+        projectOf: async (id) => { const path = phoneRegistry.workspace(id)?.path; return tynnProjectIdOf(path ? await readFileText(join(path, 'project.json'), 'utf8').catch(() => null) : null); },
+        registered: (workspaceId, name) => phoneRegistry.agentsOf(workspaceId).some((a) => a.name.toLowerCase() === name.toLowerCase()),
+        putBack: async (workspaceId, name) => { const path = phoneRegistry.workspace(workspaceId)?.path; return path ? putBackFromTrash(path, agentFiles(name)) : null; },
+        restored: async (workspaceId, name) => {
+            const agent = phoneRegistry.agentsOf(workspaceId).find((a) => a.name.toLowerCase() === name.toLowerCase());
+            if (!agent) return;
+            await agentKeys.restored(agent);
+            void tynnRecovery?.recover();
+        },
+        schedule: (ms, run) => { const timer = setTimeout(run, ms); timer.unref(); return () => clearTimeout(timer); },
+        now: Date.now,
+        newId: () => randomUUID(),
+        onChange: () => phoneRegistry.touch(),
+        log: lifecycleLog,
+    });
+    phoneRegistry.setLeaving((id) => archive.of(id));
+    void agentKeys.owedFromBefore().finally(() => phoneRegistry.touch());
+    void tynnOpening.then((account) => {
+        let was = account.status().signedIn;
+        account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
+    }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
     phoneRegistry.setComing((id) => restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
@@ -3230,6 +3263,7 @@ async function main(): Promise<void> {
             hasKey: (id) => agentKeys.hasKey(id),
             bound: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? ((await agentKeys.bindings(agent)) ?? []).map((b) => b.remoteId) : []; },
         },
+        archive,
         // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
         tynnSync: { view: settingsQueue.view, resolve: settingsQueue.resolve, startAnew: settingsQueue.startAnew },
         withConfig,

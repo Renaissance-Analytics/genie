@@ -1,6 +1,7 @@
 import { Button, Icon, Modal } from '@particle-academy/react-fancy';
 import { useState, type ReactNode } from 'react';
 import { importedAgentsOffer, NO_FILES_HERE, type ImportedAgent, type SharedOnly } from '../../core/agent-adoption.js';
+import { leavingChoices, leavingWords, type ArchivedAgent, type LeavingAgent, type LeavingChoice } from '../../core/agent-archive.js';
 import type { DeletePlan } from '../../core/agent-ops.js';
 import { LookOff } from '../only-look.js';
 import { widerLine, type WiderSettings } from '../../core/shared-agent-settings.js';
@@ -32,7 +33,7 @@ const Note = ({ text }: { readonly text: string | undefined }) => (text ? <p rol
 
 export type Mount = (name: string, accepted?: WiderSettings) => unknown;
 /** Called, not mounted: the views stay one tree a test can walk. `mounting`: the host is at it, wherever it was pressed. */
-function mountRow({ agent: a, of, mounting, note, onMount }: { readonly agent: ImportedAgent; readonly of: string; readonly mounting: boolean; readonly note?: string | undefined; readonly onMount: Mount }) {
+function mountRow({ agent: a, of, mounting, note, onMount, archived }: { readonly agent: ImportedAgent; readonly of: string; readonly mounting: boolean; readonly note?: string | undefined; readonly onMount: Mount; readonly archived?: ReactNode }) {
     return (
         <li key={a.name} data-agent-row={a.name} data-imported-agent={a.name} className={ROW}>
             <div className="flex items-center justify-between gap-3">
@@ -42,6 +43,7 @@ function mountRow({ agent: a, of, mounting, note, onMount }: { readonly agent: I
                 </div>
                 {a.refusal === null ? <LookOff><HostButton action="agent.mount" of={`${of}/${a.name}`} underWay={mounting} type="button" size="xs" data-action="mount-agent" data-agent={a.name} run={() => onMount(a.name)}>{mounting ? 'Mounting…' : 'Mount'}</HostButton></LookOff> : null}
             </div>
+            {archived}
             {/* What the shared agent may do more than a new one here (Tynn #1274): said once, taken with one click or not at all. */}
             {a.shared && !mounting ? (
                 <span data-shared-settings="" className="flex flex-wrap items-center gap-2 text-xs">
@@ -53,6 +55,27 @@ function mountRow({ agent: a, of, mounting, note, onMount }: { readonly agent: I
         </li>
     );
 }
+
+/** Archived in Tynn for everyone: one press brings it back (Tynn #1275). */
+const restoreButton = (a: ArchivedAgent, of: string, onRestore: (remoteId: string) => unknown) => (
+    <LookOff><HostButton action="agent.restore" of={`${of}/${a.remoteId}`} type="button" size="xs" data-action="restore-agent" data-agent={a.name} run={() => onRestore(a.remoteId)}>Restore</HostButton></LookOff>
+);
+/** One deleted here that is not archived in Tynn yet (Tynn #1275): what it waits for, and the way back. */
+const leavingRow = (a: LeavingAgent, of: string, onSettle: (id: string, choice: LeavingChoice) => unknown) => {
+    const choices = leavingChoices(a.state);
+    return (
+        <li key={a.name} data-agent-row={a.name} data-leaving-agent={a.name} data-leaving-state={a.state} className={ROW}>
+            <div className="flex items-center justify-between gap-3">
+                <span className="min-w-0 opacity-60">{Name({ name: a.name, provider: a.provider })}</span>
+                <LookOff><span className="flex shrink-0 flex-wrap justify-end gap-2">
+                    {choices.length === 0 ? <HostButton action="agent.settle-delete" of={`${of}/${a.id}`} underWay type="button" size="xs" run={() => true}>Archiving…</HostButton> : null}
+                    {choices.map(({ choice, label }) => <HostButton key={choice} action="agent.settle-delete" of={`${of}/${a.id}`} during={choice} type="button" size="xs" variant={choice === 'archive' ? 'default' : 'ghost'} data-action={`leaving-${choice}`} data-agent={a.name} run={() => onSettle(a.id, choice)}>{label}</HostButton>)}
+                </span></LookOff>
+            </div>
+            <span role="status" className="text-xs text-[var(--fg-2)]">{leavingWords(a.state)}</span>
+        </li>
+    );
+};
 
 export interface ImportedAgentsViewProps {
     readonly workspaceId: string;
@@ -105,6 +128,11 @@ export interface AgentRosterViewProps {
     readonly onDisk: readonly ImportedAgent[] | null;
     /** The agents of its Tynn project that are neither. */
     readonly inTynn?: readonly SharedOnly[] | undefined;
+    /** Those deleted here and not archived in Tynn yet, and those archived there that can be restored (Tynn #1275). */
+    readonly leaving?: readonly LeavingAgent[] | undefined;
+    readonly archived?: readonly ArchivedAgent[] | undefined;
+    readonly onSettleLeaving?: ((id: string, choice: LeavingChoice) => unknown) | undefined;
+    readonly onRestore?: ((remoteId: string) => unknown) | undefined;
     /** Being mounted now, by name: one is on the list a moment before it has its key. */
     readonly mounting?: readonly string[] | undefined;
     /** What a mounted agent is still missing, by name. */
@@ -122,8 +150,15 @@ export interface AgentRosterViewProps {
 }
 
 /** THE WORKSPACE'S AGENTS on its Settings page (agent management parity item 2; one list since Tynn #1016). */
-export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], mounting = [], notes = {}, error, onMount, onUnmount, asking, onConfirmUnmount, onCancelUnmount, onAddAgent }: AgentRosterViewProps) {
+export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], leaving = [], archived = [], onSettleLeaving, onRestore, mounting = [], notes = {}, error, onMount, onUnmount, asking, onConfirmUnmount, onCancelUnmount, onAddAgent }: AgentRosterViewProps) {
     const here = new Set(registered.map((a) => a.name.toLowerCase()));
+    const goes = onSettleLeaving ? leaving.filter((a) => !here.has(a.name.toLowerCase())) : [];
+    for (const a of goes) here.add(a.name.toLowerCase());
+    /** Its row is here already: the button that brings it back is on it. */
+    const restoreOf = (name: string): ReactNode => {
+        const a = onRestore ? archived.find((x) => x.name.toLowerCase() === name.toLowerCase()) : undefined;
+        return a && onRestore ? <span data-archived-here="" className="flex flex-wrap items-center gap-2 text-xs"><span>Archived in Tynn, for everyone.</span>{restoreButton(a, workspaceId, onRestore)}</span> : null;
+    };
     const files = (onDisk ?? []).filter((a) => !here.has(a.name.toLowerCase()));
     const rows: { readonly name: string; readonly row: ReactNode }[] = [
         ...registered.map((a) => {
@@ -137,16 +172,21 @@ export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], 
                     </div>
                     {asked && onConfirmUnmount && onCancelUnmount ? <LookOff><RemoveAgentForm agentId={a.id} agentName={a.name} running={a.running === true} plan={asked.plan} onConfirm={(also, handoff) => onConfirmUnmount(a.id, also, handoff)} onCancel={onCancelUnmount} className="border-t border-[var(--border-1)] pt-2" /></LookOff> : null}
                     {busy ? null : Note({ text: notes[a.name] })}
+                    {busy ? null : restoreOf(a.name)}
                 </li>
             ) };
         }),
-        ...files.map((a) => ({ name: a.name, row: mountRow({ agent: a, of: workspaceId, mounting: mounting.includes(a.name), onMount }) })),
+        ...goes.map((a) => ({ name: a.name, row: leavingRow(a, workspaceId, onSettleLeaving!) })),
+        ...files.map((a) => ({ name: a.name, row: mountRow({ agent: a, of: workspaceId, mounting: mounting.includes(a.name), note: notes[a.name], onMount, archived: mounting.includes(a.name) ? null : restoreOf(a.name) }) })),
         ...inTynn.filter((a) => !here.has(a.name.toLowerCase()) && !files.some((f) => f.name.toLowerCase() === a.name.toLowerCase())).map((a) => ({ name: a.name, row: (
             <li key={a.name} data-agent-row={a.name} data-in-tynn-only={a.name} className={ROW}>
                 <div className="flex items-center justify-between gap-3">{Name({ name: a.name, provider: a.provider })}<span className={muted}>{NO_FILES_HERE}</span></div>
+                {Note({ text: notes[a.name] })}
             </li>
         ) })),
     ];
+    const shown = new Set(rows.map((r) => r.name.toLowerCase()));
+    const put = onRestore ? archived.filter((a) => !shown.has(a.name.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)) : [];
     return (
         <div data-agent-roster="" className="flex flex-col gap-2">
             {onAddAgent ? <div><Button type="button" size="xs" icon="plus" data-action="add-agent" onClick={onAddAgent}>Add agent</Button></div> : null}
@@ -154,6 +194,18 @@ export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], 
             {rows.length > 0 ? <ul className="flex flex-col gap-1.5">{[...rows].sort((a, b) => a.name.localeCompare(b.name)).map((r) => r.row)}</ul> : null}
             {onDisk === null ? <span data-roster-loading="" className={muted}>Reading .agents/…</span>
                 : rows.length === 0 ? <span data-roster-empty="" className={muted}>No agents yet.</span> : null}
+            {put.length > 0 ? (
+                <details data-archived-agents="" className="text-xs">
+                    <summary className="cursor-pointer select-none py-1 text-[var(--fg-3)]">Archived ({put.length})</summary>
+                    <ul className="mt-1.5 flex flex-col gap-1.5">
+                        {put.map((a) => (
+                            <li key={a.remoteId} data-archived-agent={a.name} className={ROW}>
+                                <div className="flex items-center justify-between gap-3">{Name({ name: a.name, provider: a.provider })}{restoreButton(a, workspaceId, onRestore!)}</div>
+                            </li>
+                        ))}
+                    </ul>
+                </details>
+            ) : null}
         </div>
     );
 }

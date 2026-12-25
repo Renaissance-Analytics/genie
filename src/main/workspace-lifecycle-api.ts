@@ -6,6 +6,7 @@ import { parseEnvelopePlan } from '../core/envelope-plan.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { parseTynnProjectInput } from '../core/tynn.js';
 import { adoptAgent, readImportedAgents, type AgentAdoptionPorts } from './agent-adoption-host.js';
+import type { AgentArchive } from './agent-archive.js';
 import { nodeAgentConfigFs } from './agent-config-host.js';
 import type { AgentEngine } from './agent-engine.js';
 import { nodeEnvelopePorts } from './envelope-fs.js';
@@ -46,6 +47,8 @@ export interface WorkspaceLifecycleWiring {
     readonly leaveTynn?: WorkspaceOpsPorts['leaveTynn'];
     /** The Tynn agents an agent here is bound to, by their ids there. */
     readonly boundInTynn?: (agentId: string) => Promise<readonly string[]>;
+    /** Agents deleted for everyone and restored (agent-archive.ts, Tynn #1275). */
+    readonly archive?: Pick<AgentArchive, 'of' | 'isLeaving' | 'usedAgain' | 'choose' | 'restore'>;
     readonly defaultEnvFile: () => string;
     readonly stagingDirectory: () => string;
     /** Look at the workspaces' folders again (missing-workspaces.ts), after "Locate folder". Absent: this process keeps no missing flag. */
@@ -153,15 +156,16 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
         sharedSettings: async (workspaceId) => {
             const agents = w.registry()?.agentsOf(workspaceId) ?? [];
             const bound = new Set((await Promise.all(agents.map(async (a) => (await w.boundInTynn?.(a.id).catch(() => [])) ?? []))).flat());
-            return sharedAgentsOf({ projectId: await tynnProjectOf(workspaceId), tynn: w.tynn(), hasIt: (remoteId, externalId) => bound.has(remoteId) || agents.some((a) => a.id === externalId) });
+            return sharedAgentsOf({ projectId: await tynnProjectOf(workspaceId), tynn: w.tynn(), hasIt: (remoteId, externalId) => bound.has(remoteId) || agents.some((a) => a.id === externalId), ...(w.archive ? { isLeaving: w.archive.isLeaving } : {}) });
         },
         ...(w.mountInTynn ? { mountInTynn: w.mountInTynn } : {}),
+        ...(w.archive ? { usedAgain: w.archive.usedAgain, isLeaving: (id: string, name: string) => w.archive!.of(id).some((a) => a.name.toLowerCase() === name.toLowerCase()) } : {}),
         applyShared: async (id, wider) => { await registry().applyMountedSettings(id as AgentId, wider); },
     };
     return { workspaceOps, envelopePorts, adoptionPorts, repoOps: repoOpsPorts((id) => w.registry()?.workspace(id) ?? null) };
 }
 
-type LifecycleKeys = 'previewAdd' | 'previewAddFromGit' | 'tynnProjects' | 'tynnOwnerOptions' | 'createTynnProject' | 'importedAgents' | 'adoptAgent' | 'previewAddFromTynn' | 'locateRepo' | 'relocate' | 'confirmAdd' | 'create'
+type LifecycleKeys = 'previewAdd' | 'previewAddFromGit' | 'tynnProjects' | 'tynnOwnerOptions' | 'createTynnProject' | 'importedAgents' | 'adoptAgent' | 'restoreAgent' | 'settleLeaving' | 'previewAddFromTynn' | 'locateRepo' | 'relocate' | 'confirmAdd' | 'create'
     | 'confirmAddFromGit' | 'readSource' | 'stageFromGit' | 'registerExisting' | 'buildEnvelope' | 'discardStaged' | 'githubRepos' | 'confirmAddFromTynn' | 'hibernate' | 'wake' | 'remove' | 'listRepos' | 'addRepo'
     | 'removeRepo' | 'removeRepoLock' | 'commitsSince' | 'setGoverns' | 'setDefaultAgent' | 'setColor' | 'setMcpServer' | 'savePreview' | 'save' | 'cloneOffers' | 'applyOffer';
 
@@ -199,6 +203,7 @@ export function workspaceLifecycleApi(
         createTynnProject: (raw) => { const input = parseTynnProjectInput(raw); return input ? createTynnProject(workspaceOps, input) : Promise.resolve({ ok: false, reason: 'give the project a name' }); },
         importedAgents: (id) => readImportedAgents(adoptionPorts, id),
         adoptAgent: (id, name, accepted) => adoptAgent(adoptionPorts, id, name, accepted),
+        ...(wiring.archive ? { restoreAgent: wiring.archive.restore, settleLeaving: wiring.archive.choose } : {}),
         previewAddFromTynn: (projectId, parent) => previewAddFromTynn(workspaceOps, parent, projectId),
         locateRepo: (id, slug, path) => relocateRepoIn(repoOps, id, slug, path),
         // "Locate folder" (host split P7): only the record's path changes; the missing look runs again at once.

@@ -24,6 +24,9 @@ const opening: HostAction = { shows: 'progress', again: true };
 export const HOST_ACTIONS = {
     'agent.delete': answer,
     'agent.mount': answer,
+    // Tynn answers a second one as it did the first (Tynn #1275).
+    'agent.restore': check,
+    'agent.settle-delete': check,
     'agent.start': answer,
     'agent.stop': answer,
     'agent.stop-turn': progress,

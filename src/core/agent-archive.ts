@@ -1,0 +1,70 @@
+import { tynnKeyWords } from './tynn-key-state.js';
+
+/**
+ * AN AGENT DELETED HERE IS ARCHIVED IN TYNN FOR EVERYONE (Tynn #1275), and can be restored. The words of that, for the question
+ * before it, for the list of the workspace's agents, and for the button that brings one back.
+ */
+
+/** What a Delete does in Tynn, as far as Tynn says now. `null`: nothing, the agent has no place there. */
+export type ArchiveOutlook =
+    | 'archives'
+    /** It waits: nobody is signed in, no answer, or a Tynn whose archive is final. */
+    | 'signed-out' | 'no-answer' | 'cannot-restore'
+    /** Tynn has said that this person may not. */
+    | 'not-allowed'
+    | null;
+
+/** Where a deleted agent stands that is not archived yet. */
+export type LeavingState =
+    | 'sending' | 'signed-out' | 'no-answer' | 'cannot-restore'
+    /** Somebody has used it since it was deleted here: the person decides. */
+    | 'used-again'
+    | 'not-allowed';
+
+/** One of them, as its row in the workspace's list has it. */
+export interface LeavingAgent { readonly id: string; readonly name: string; readonly provider: string; readonly state: LeavingState }
+/** An agent archived in Tynn that can be restored. */
+export interface ArchivedAgent { readonly remoteId: string; readonly name: string; readonly provider: string | null }
+/** `keep`: the delete is taken back. `archive`: archive it all the same. `dismiss`: leave Tynn as it is and say no more of it. */
+export type LeavingChoice = 'keep' | 'archive' | 'dismiss';
+export const LEAVING_CHOICES: readonly LeavingChoice[] = ['keep', 'archive', 'dismiss'];
+
+export type ArchiveAnswer = { readonly ok: true; readonly note?: string } | { readonly ok: false; readonly reason: string };
+
+const LATER = 'It waits in this workspace’s list of agents, where you can cancel.';
+/** What the question before a Delete says about Tynn, under what goes and what stays. */
+export function outlookWords(outlook: ArchiveOutlook): string | null {
+    switch (outlook) {
+        case 'archives': return 'You can restore it under Archived in this workspace’s list of agents.';
+        case 'signed-out': return `Nobody is signed in to Tynn here, so it is archived there after you sign in. ${LATER}`;
+        case 'no-answer': return `Tynn does not answer now, so it is archived there once it does. ${LATER}`;
+        case 'cannot-restore': return `Tynn cannot restore an agent yet, so it is archived there once it can. ${LATER}`;
+        case 'not-allowed': return 'It is deleted on this computer only. Tynn has no such project for your account, or your account may not change its agents.';
+        default: return null;
+    }
+}
+/** Does everyone lose it, now or later? */
+export const forEveryone = (outlook: ArchiveOutlook): boolean => outlook !== null && outlook !== 'not-allowed';
+
+export function leavingWords(state: LeavingState): string {
+    switch (state) {
+        case 'sending': return 'Deleted here. It is being archived in Tynn.';
+        case 'signed-out': return 'Deleted here. It is archived in Tynn once the account that deleted it is signed in.';
+        case 'no-answer': return 'Deleted here. It is archived in Tynn once Tynn answers.';
+        case 'cannot-restore': return 'Deleted here. It is archived in Tynn once Tynn can restore agents.';
+        case 'used-again': return 'Deleted here, but somebody has set it up again since, so it is not archived.';
+        case 'not-allowed': return 'Deleted on this computer only. Tynn has no such project for your account, or your account may not change its agents.';
+    }
+}
+/** What can be pressed on its row. */
+export function leavingChoices(state: LeavingState): readonly { readonly choice: LeavingChoice; readonly label: string }[] {
+    // Asked for this moment: its row says that it works.
+    if (state === 'sending') return [];
+    if (state === 'used-again') return [{ choice: 'archive', label: 'Archive it for everyone' }, { choice: 'dismiss', label: 'Leave it' }];
+    if (state === 'not-allowed') return [{ choice: 'dismiss', label: 'OK' }];
+    return [{ choice: 'keep', label: 'Cancel' }];
+}
+
+export const RESTORE_SIGN_IN = 'Sign in to Tynn first (Settings → Accounts).';
+export const RESTORE_NO_ANSWER = 'Tynn did not answer. Try again.';
+export const RESTORE_REFUSED = tynnKeyWords('not-allowed').split(' So ')[0]!;

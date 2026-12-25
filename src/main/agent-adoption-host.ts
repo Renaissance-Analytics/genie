@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { importedAgents, type AgentFile, type ImportedAgent, type SharedOnly } from '../core/agent-adoption.js';
 import { agentConfigsOf } from '../core/agent-config.js';
+import type { ArchivedAgent } from '../core/agent-archive.js';
 import type { AcpProvider } from '../core/engine.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
 import { isWider, stillShared, type WiderSettings } from '../core/shared-agent-settings.js';
@@ -34,6 +35,10 @@ export interface AgentAdoptionPorts extends AgentConfigFs {
     /** What Tynn has for this workspace's project, asked once per listing: its agents (Tynn #1016), and what they may do more than a new agent here (Tynn #1274); and giving an adopted agent what the person took of it. */
     sharedSettings?(workspaceId: string): Promise<SharedAgents>;
     applyShared?(agentId: string, wider: WiderSettings): Promise<unknown>;
+    /** Deleted here and not archived in Tynn yet (Tynn #1275): such a name has a row of its own, whatever brings its files back. */
+    isLeaving?(workspaceId: string, name: string): boolean;
+    /** An agent of this name is about to be here: what is owed for the deleted one is not sent any more. */
+    usedAgain?(workspaceId: string, name: string): Promise<void>;
 }
 
 type Refusal = { ok: false; reason: string };
@@ -55,7 +60,7 @@ async function sharedOf(ports: AgentAdoptionPorts, workspaceId: string): Promise
 }
 
 /** The agents a workspace brought and has not registered — each with its reason when it cannot be adopted. */
-export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: SharedOnly[] } | Refusal> {
+export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId: string, /** `all`: one that is being deleted here too, for a mount by its name. */ options: { readonly all?: boolean } = {}): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: SharedOnly[]; archived?: ArchivedAgent[] } | Refusal> {
     const workspace = ports.workspace(workspaceId);
     if (!workspace) return { ok: false, reason: `no workspace ${workspaceId}` };
     // A move that cannot be made (no project.json, a newer schema) leaves the files as they are; the listing goes on.
@@ -81,11 +86,13 @@ export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId:
     const agents = importedAgents({ files, registered: ports.agentsOf(workspaceId), configs: agentConfigsOf(manifest), sacredName });
     // The project's agents that are neither here nor in this workspace's files (Tynn #1016): shown, with nothing to press.
     const known = new Set([...ports.agentsOf(workspaceId), ...agents].map((a) => a.name.trim().toLowerCase()));
-    const inTynn = shared.agents.filter((a) => !known.has(a.name.trim().toLowerCase()));
+    const leaves = (name: string): boolean => ports.isLeaving?.(workspaceId, name) === true;
+    const inTynn = shared.agents.filter((a) => !known.has(a.name.trim().toLowerCase()) && !leaves(a.name));
     return {
         ok: true,
-        agents: agents.map((a) => { const wider = a.refusal === null ? shared.wider(a.name, a.provider) : null; return wider ? { ...a, shared: wider } : a; }),
+        agents: agents.filter((a) => options.all === true || !leaves(a.name)).map((a) => { const wider = a.refusal === null ? shared.wider(a.name, a.provider) : null; return wider ? { ...a, shared: wider } : a; }),
         ...(inTynn.length > 0 ? { inTynn } : {}),
+        ...(shared.archived && shared.archived.length > 0 ? { archived: [...shared.archived] } : {}),
     };
 }
 
@@ -116,11 +123,12 @@ export async function adoptAgent(ports: AgentAdoptionPorts, workspaceId: string,
     inFlight.add(key);
     try {
         if (ports.agentsOf(workspaceId).some((a) => a.name.trim().toLowerCase() === name.toLowerCase())) return { ok: false, reason: `${workspaceId} already has an agent named ${name}` };
-        const read = await readImportedAgents(ports, workspaceId);
+        const read = await readImportedAgents(ports, workspaceId, { all: true });
         if (!read.ok) return read;
         const agent = read.agents.find((a) => a.name === name);
         if (!agent) return { ok: false, reason: `${workspaceId} has no unregistered agent ${name} in .agents/` };
         if (agent.refusal !== null || agent.provider === null) return { ok: false, reason: agent.refusal ?? `${name} cannot be adopted` };
+        await ports.usedAgain?.(workspaceId, agent.name);
         const record = await ports.register({ workspaceId, provider: agent.provider, name: agent.name, instructions: agent.instructions });
         // What project.json says of this agent comes with it: how it hears IssueWatch, and whether it is the workspace's default
         // agent (only where nobody chose one: a person's choice here is never replaced; the automatic first agent is). Never a capability grant.

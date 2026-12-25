@@ -436,7 +436,11 @@ export interface GenieBridge {
         /** A Tynn project created from the optional picker (Genie 1's "New project"), in the project list's shape. */
         createTynnProject?(input: { name: string; slug: string; owner: { kind: TynnOwner['kind']; id: string } | null }): Promise<{ ok: true; project: TynnProject } | { ok: false; reason: string }>;
         /** "It came with agents" (Add workspace parity item 6): the `.agents/*` this workspace has not registered. Optional: an older host has none. */
-        importedAgents?(workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: import('../core/agent-adoption.js').SharedOnly[] } | { ok: false; reason: string }>;
+        importedAgents?(workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: import('../core/agent-adoption.js').SharedOnly[]; archived?: import('../core/agent-archive.js').ArchivedAgent[] } | { ok: false; reason: string }>;
+        /** One archived in Tynn, back for everyone, its files too where this computer has them (Tynn #1275). Optional: an older host has none. */
+        restoreAgent?(workspaceId: string, remoteId: string): Promise<import('../core/agent-archive.js').ArchiveAnswer>;
+        /** One deleted here that is not archived in Tynn yet: taken back, archived all the same, or left. */
+        settleLeaving?(workspaceId: string, id: string, choice: import('../core/agent-archive.js').LeavingChoice): Promise<import('../core/agent-archive.js').ArchiveAnswer>;
         /** Adopt one: registered from its AGENT.md, which is read and never rewritten. `accepted`: the shared settings taken with it (Tynn #1274); `note`: what was not. */
         adoptAgent?(workspaceId: string, name: string, accepted?: WiderSettings): Promise<{ ok: true; id: string; name: string; note?: string; settingsNote?: string } | { ok: false; reason: string }>;
         /** The CHOSEN project: the parent picked on the host, then the plan before anything is written. */
