@@ -89,6 +89,11 @@ describe('the lines', () => {
         await draw({ state: 'clash', lines: [{ key: 'auto_approve', label: 'Approves by itself', here: 'yes', tynn: 'no', applied: true }] }, async () => ({ ok: true }));
         expect(text()).toMatch(/in use now/);
     });
+    it('a setting Tynn has none of, and that cannot be empty here: why, in place of a button that cannot work', async () => {
+        await draw({ state: 'clash', lines: [{ key: 'purpose', label: 'Purpose', here: 'Draws the maps.', tynn: 'not set', tynnEmpty: true } as never] }, async () => ({ ok: true }));
+        expect(all('button').map((b) => b.textContent)).toEqual(['Use mine']);
+        expect(text()).toContain('It cannot be empty here.');
+    });
     it('a setting that stays here is named with why, and has no button', async () => {
         await draw({ state: 'refused', refused: [{ key: 'purpose', label: 'What it is for', why: 'it holds a key' }] }, async () => ({ ok: true }));
         expect(text()).toMatch(/What it is for.*it holds a key/);

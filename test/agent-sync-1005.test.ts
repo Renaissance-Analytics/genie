@@ -397,6 +397,185 @@ describe('access: Tynn’s value wins', () => {
     });
 });
 
+describe('a setting whose narrower value from Tynn is in use, and the person sets it again', () => {
+    /** Each access setting with Tynn's narrower value in use here, and the person's next choice. */
+    const cases = [
+        ['access_scope', 'accessScope', 'none', 'specific', async () => {
+            const s = await start(agentTynn(), { accessScope: 'all' }, { access_scope: 'all' });
+            s.t.state.signedIn = false; await s.g.set('atlas', { accessScope: 'self' }); s.t.elsewhere(s.remote, { access_scope: 'none' }); await s.g.signIn();
+            return s;
+        }],
+        ['permissions', 'permissions', 'edits', 'all', async () => {
+            const s = await start();
+            s.t.state.signedIn = false; await s.g.set('atlas', { permissions: 'ask' }); s.t.elsewhere(s.remote, { permissions: ['edits'] }); await s.g.signIn();
+            return s;
+        }],
+        // Yes or no: two people differ only where Tynn had none yet and this machine's did not arrive.
+        ['auto_approve', 'autoApprove', false, true, async () => {
+            const t = agentTynn(), { auto_approve: _none, ...rest } = asRegistered();
+            const remote = t.add('atlas', rest), g = genie(t, [agent('atlas', { autoApprove: true })]);
+            t.state.patchStatus = 500; await g.sync.look('start');
+            t.state.patchStatus = null; t.elsewhere(remote, { auto_approve: false }); await g.signIn();
+            return { t, g, remote };
+        }],
+    ] as const;
+    const inTynn = (key: string, v: unknown) => (key === 'permissions' ? [v] : v);
+    const row = (g: ReturnType<typeof genie>) => g.roster[0] as unknown as Record<string, unknown>;
+
+    describe.each(cases)('%s', (key, field, theirs, again, make) => {
+        const begin = async () => {
+            const s = await make();
+            expect(s.g.view(), 'its narrower value is in use').toMatchObject({ state: 'clash', lines: [{ key, applied: true }] });
+            expect(row(s.g)[field]).toBe(theirs);
+            return { ...s, sent: s.t.patches().length };
+        };
+
+        it('on its settings page: that is the newer choice, so the line goes and it is sent', async () => {
+            const { g, remote, t, sent } = await begin();
+            await g.set('atlas', { [field]: again });
+            expect(remote.config?.[key]).toEqual(inTynn(key, again));
+            expect(row(g)[field]).toBe(again);
+            expect(g.view()).toEqual({ state: 'synced' });
+            expect(t.patches()).toHaveLength(sent + 1);
+        });
+
+        it('while signed out: no line says another value is in use, and it goes at the sign-in, also after a restart', async () => {
+            const { g, remote, t } = await begin();
+            t.state.signedIn = false;
+            await g.set('atlas', { [field]: again });
+            expect(g.view()).toEqual({ state: 'waiting' });
+            await g.restart(); await g.signIn();
+            expect(remote.config?.[key]).toEqual(inTynn(key, again));
+            expect(g.view()).toEqual({ state: 'synced' });
+        });
+
+        it('“Use Tynn’s” before Genie saw that change: Tynn’s value is on the record, and nothing is sent', async () => {
+            const { g, remote, t, sent } = await begin();
+            g.roster[0] = { ...g.roster[0]!, [field]: again };
+            expect(await g.resolve(key, 'tynn')).toEqual({ ok: true });
+            expect(row(g)[field]).toBe(theirs);
+            await g.sync.look('write'); await g.restart();
+            expect(remote.config?.[key]).toEqual(inTynn(key, theirs));
+            expect(row(g)[field]).toBe(theirs);
+            expect(t.patches()).toHaveLength(sent);
+            expect(g.view()).toEqual({ state: 'synced' });
+        });
+
+        it('“Use Tynn’s” that cannot be put here: it is refused, and the wider value is not sent instead', async () => {
+            const { g, remote, t, sent } = await begin();
+            const line = g.view()!.lines![0]!;
+            g.roster[0] = { ...g.roster[0]!, [field]: again };
+            expect(await g.sync.resolve(g.roster[0]!, key, 'tynn', line.tynn, async () => ({ ok: false, reason: 'Not now.' }))).toEqual({ ok: false, reason: 'Not now.' });
+            await g.sync.look('write'); await g.restart();
+            expect(t.patches()).toHaveLength(sent);
+            expect(remote.config?.[key]).toEqual(inTynn(key, theirs));
+            expect(g.view()?.state).toBe('clash');
+            expect(g.view()?.lines?.[0], 'what is in use is this machine’s now').not.toHaveProperty('applied');
+        });
+
+        it('“Use mine” before Genie saw that change: the newest choice stays and goes', async () => {
+            const { g, remote } = await begin();
+            g.roster[0] = { ...g.roster[0]!, [field]: again };
+            expect(await g.resolve(key, 'mine')).toEqual({ ok: true });
+            expect(row(g)[field]).toBe(again);
+            expect(remote.config?.[key]).toEqual(inTynn(key, again));
+            expect(g.view()).toEqual({ state: 'synced' });
+        });
+    });
+
+    it('and Tynn moved again meanwhile: both are shown, and neither is changed', async () => {
+        const { t, g, remote } = await cases[0][4]();
+        t.state.signedIn = false; await g.set('atlas', { accessScope: 'specific' }); t.elsewhere(remote, { access_scope: 'all' }); await g.signIn();
+        expect(g.view()).toEqual({ state: 'clash', lines: [{ key: 'access_scope', label: 'Takes messages from', here: 'chosen agents', tynn: 'every workspace' }] });
+        expect([g.roster[0]?.accessScope, remote.config?.access_scope]).toEqual(['specific', 'all']);
+    });
+
+    it('a change made here while Tynn is being asked is the one that counts: the line names it', async () => {
+        const { t, g, remote } = await start(agentTynn(), { accessScope: 'all' }, { access_scope: 'all' });
+        t.state.signedIn = false; await g.set('atlas', { accessScope: 'self' }); t.elsewhere(remote, { access_scope: 'none' });
+        const ask = t.tynn.request;
+        t.tynn.request = async (path, init) => { const answer = await ask(path, init); if (init.method === 'GET') g.roster[0] = { ...g.roster[0]!, accessScope: 'specific' }; return answer; };
+        await g.signIn();
+        expect(g.view()?.lines).toEqual([expect.objectContaining({ key: 'access_scope', here: 'chosen agents', tynn: 'nobody' })]);
+    });
+});
+
+describe('an ordinary difference, and the person sets it again', () => {
+    const begin = async () => {
+        const s = await start();
+        s.t.state.signedIn = false; await s.g.set('atlas', { model: 'opus' }); s.t.elsewhere(s.remote, { model: 'sonnet' }); await s.g.signIn();
+        return { ...s, sent: s.t.patches().length };
+    };
+    it('to another value: the line names it; “Use mine” before Genie saw it sends the newest', async () => {
+        const { g, remote } = await begin();
+        await g.set('atlas', { model: 'haiku' });
+        expect(g.view()?.lines).toEqual([expect.objectContaining({ here: 'haiku', tynn: 'sonnet' })]);
+        g.roster[0] = { ...g.roster[0]!, model: 'fable' };
+        expect(await g.resolve('model', 'mine')).toEqual({ ok: true });
+        expect([g.roster[0]?.model, remote.config?.model]).toEqual(['fable', 'fable']);
+        expect(g.view()).toEqual({ state: 'synced' });
+    });
+    it('“Use Tynn’s” before Genie saw it: Tynn’s is on the record, and nothing is sent', async () => {
+        const { t, g, sent } = await begin();
+        g.roster[0] = { ...g.roster[0]!, model: 'haiku' };
+        expect(await g.resolve('model', 'tynn')).toEqual({ ok: true });
+        await g.sync.look('write'); await g.restart();
+        expect(g.roster[0]?.model).toBe('sonnet');
+        expect(t.patches()).toHaveLength(sent);
+        expect(g.view()).toEqual({ state: 'synced' });
+    });
+    it('another setting changed in that same moment still goes', async () => {
+        const { g, remote } = await begin();
+        g.roster[0] = { ...g.roster[0]!, mode: 'automated' };
+        expect(await g.resolve('model', 'tynn')).toEqual({ ok: true });
+        expect(remote.config).toMatchObject({ model: 'sonnet', mode: 'automated' });
+    });
+    it('to Tynn’s own value: there is nothing left to choose', async () => {
+        const { t, g, sent } = await begin();
+        await g.set('atlas', { model: 'sonnet' });
+        expect(g.view()).toEqual({ state: 'synced' });
+        expect(t.patches()).toHaveLength(sent);
+    });
+    it('a provider set to Tynn’s, its model not: still one line for the two', async () => {
+        const { t, g, remote } = await start(agentTynn(), { model: 'opus' }, { model: 'opus' });
+        t.state.signedIn = false; await g.set('atlas', { provider: 'codex', model: 'gpt-5' }); t.elsewhere(remote, { model: 'sonnet' }); await g.signIn();
+        await g.set('atlas', { provider: 'claude', model: 'opus' });
+        expect(g.view()?.lines).toEqual([expect.objectContaining({ key: 'provider', here: 'Claude, opus', tynn: 'Claude, sonnet' })]);
+        await g.set('atlas', { model: 'sonnet' });
+        expect(g.view()).toEqual({ state: 'synced' });
+    });
+});
+
+describe('cleared in Tynn, changed here', () => {
+    it('what an agent is for cannot be empty here: the line says so, Tynn’s cannot be chosen, and mine can', async () => {
+        const purposes = { atlas: 'Keeps the maps.' };
+        const t = agentTynn(), remote = t.add('atlas', asRegistered(), { purpose: { description: 'Keeps the maps.' } });
+        const g = genie(t, [agent()], disk(), purposes);
+        await g.sync.look('start');
+        t.state.signedIn = false; purposes.atlas = 'Draws the maps.'; t.elsewhere(remote, {}, { purpose: null });
+        await g.restart(); await g.signIn();
+        expect(g.view()?.lines).toEqual([{ key: 'purpose', label: 'Purpose', here: 'Draws the maps.', tynn: 'not set', tynnEmpty: true }]);
+        expect(await g.resolve('purpose', 'tynn')).toEqual({ ok: false, reason: 'It cannot be empty here.' });
+        expect(g.applied).toEqual([]);
+        expect(await g.resolve('purpose', 'mine')).toEqual({ ok: true });
+        expect(remote.purpose).toEqual({ description: 'Draws the maps.' });
+        expect(g.view()).toEqual({ state: 'synced' });
+    });
+    it.each<[string, Partial<AgentRecord>, Partial<AgentRecord>, Config, Config, Record<string, unknown>]>([
+        ['issue_watch', { issueWatch: { delivery: 'push', kinds: ['prs'] } } as never, { issueWatch: { delivery: 'off', kinds: [] } } as never, { issue_watch: { delivery: 'push', kinds: ['prs'] } }, { issue_watch: null }, { issueWatch: null }],
+        ['skills_off', { skillsOff: ['draw'] }, { skillsOff: ['maps'] }, { skills_off: ['draw'] }, { skills_off: null }, { skillsOff: [] }],
+        ['mcp_off', { mcpOff: ['draw'] }, { mcpOff: ['maps'] }, { mcp_off: ['draw'] }, { mcp_off: null }, { mcpOff: [] }],
+        ['model', { model: 'opus' }, { model: 'haiku' }, { model: 'opus' }, { model: null }, { model: null }],
+    ])('%s can be empty here: “Use Tynn’s” clears it', async (key, had, changed, held, cleared, put) => {
+        const { t, g, remote } = await start(agentTynn(), had, held);
+        t.state.signedIn = false; await g.set('atlas', changed); t.elsewhere(remote, cleared); await g.signIn();
+        expect(g.view()?.lines?.map((l) => [l.key, 'tynnEmpty' in l])).toEqual([[key, false]]);
+        expect(await g.resolve(key, 'tynn')).toEqual({ ok: true });
+        expect(g.applied).toEqual([put]);
+        expect(g.view()).toEqual({ state: 'synced' });
+    });
+});
+
 describe('the first run after the upgrade', () => {
     it('where both have a value and they differ: nothing is sent, nothing changes on either side, one line per setting', async () => {
         const t = agentTynn();

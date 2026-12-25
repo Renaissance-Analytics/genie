@@ -65,6 +65,8 @@ describe('what is taken from Tynn', () => {
         ['its tools', { permissions: 'ask' } as SyncedHere, ['permissions', 'ask']],
         ['skills switched off', { skillsOff: ['draw'] }, ['skillsOff', ['draw']]],
         ['what it is for', { purpose: 'Keeps the maps' }, ['purpose', 'atlas', 'Keeps the maps']],
+        ['no IssueWatch choice of its own', { issueWatch: null } as SyncedHere, ['issueWatch', null]],
+        ['an IssueWatch choice', { issueWatch: { delivery: 'off', kinds: [] } } as SyncedHere, ['issueWatch', { delivery: 'off', kinds: [] }]],
     ])('%s is put here by its own door', async (_name, put, call) => {
         taken = put;
         expect(await settleTynnSync(ports(), atlas.id, 'tynn', 'mode', 'x')).toEqual({ ok: true });
