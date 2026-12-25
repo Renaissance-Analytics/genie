@@ -310,7 +310,7 @@ try {
     const OFFER = '[data-surface="agent"] [data-action="design-login"]';
     check('U11a', !(await call(has, OFFER)), 'before any refusal nothing offers the Claude Design login');
     await say('U1333 ask Claude Design');
-    check('U11b', await chatSays('Claude Design needs its login on this machine'), 'atlas\'s chat says the tool was refused for want of the login');
+    check('U11b', await chatSays('Claude Design login needed'), 'atlas\'s chat says that the Claude Design login is needed');
     check('U11c', await maybe('the offer', () => call(has, OFFER), 15_000) && await call(has, `${CHAT} [data-action="design-login"]`), 'its header and its chat offer Log in to Claude Design');
     await shot('12-design-login-offered');
     check('U11d', await press(OFFER), 'the offer takes a click');

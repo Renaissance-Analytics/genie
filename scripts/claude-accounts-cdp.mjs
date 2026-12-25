@@ -474,7 +474,8 @@ try {
         const codeField = `${ROW(WORK)} [data-sign-in-pending="${WORK}"] [data-sign-in-code] input`;
         check(await waitFor(cdp, [has, codeField], 30_000) && loginsOfWork() === 1, '35. its row says it is being signed in, in its own folder, and asks for the code the CLI asked for');
         await cdp.shot('claude-accounts-1181-settings-signing-in.png');
-        await click(cdp, codeField);
+        // The field itself, not a place on the page: the list of what is installed can still arrive above it and move it (Windows, 1225-173011-ef7c4d).
+        await cdp.evaluate((sel) => { document.querySelector(sel)?.focus(); return true; }, codeField);
         await cdp.send('Input.insertText', { text: 'stand-in-code-456' });
         check(await press(cdp, `${ROW(WORK)} [data-action="sign-in-send-code"]`), '36. Send takes a click');
         check(await waitFor(cdp, [(sel) => { const r = document.querySelector(sel); return Boolean(r) && !r.querySelector('[data-sign-in-pending]') && !r.querySelector('[data-account-signed-out]') && r.querySelector('[data-account-live]')?.getAttribute('data-account-live') !== 'signedOut'; }, ROW(WORK)], 30_000), '37. Work is signed in again');
