@@ -132,7 +132,7 @@ try {
             const end = row.querySelector('[data-meta]'), e = end?.getBoundingClientRect();
             const time = row.querySelector('[data-time]') ?? [...row.querySelectorAll('span')].find((s) => s.childElementCount === 0 && /^\d/.test(s.textContent));
             return {
-                kind: row.querySelector('[data-kind]')?.getAttribute('data-kind') ?? null, whole, letters: Math.min(whole.length, cut ? Math.max(0, letters - 2) : letters), of: whole.length, file, path: main.getAttribute('title'),
+                kind: row.querySelector('[data-kind]')?.getAttribute('data-kind') ?? null, whole, letters: Math.min(whole.length, cut ? Math.max(0, letters - 2) : letters), of: whole.length, file, lines: main.querySelector('[data-file]')?.getClientRects().length ? Math.round(main.querySelector('[data-file]').getBoundingClientRect().height / 16) : 0, path: main.getAttribute('title'),
                 time: time?.innerText.trim() ?? null, hover: time?.getAttribute('title') ?? null,
                 says: end?.textContent ?? null, seen: e ? [e.left + 1, e.right - 1].every((x) => drawn(end, x, e.top + e.height / 2)) : null,
             };
@@ -201,6 +201,11 @@ try {
     check('0-CONTROL-the-chat-and-the-plan-are-open', columns.plan && columns.chat && columns.account !== null, 'at 1920 the plan, the chat and the account’s words are on the page', columns);
     const all = await chips();
     check('1920-every-filter', all.length >= 6 && all.every((f) => f.seen), 'every filter is in view', all);
+    const touched = await page.evaluate(() => {
+        const card = document.querySelector('[data-index-item^="file:"]'), name = card?.querySelector('[data-file]'), b = name?.getBoundingClientRect(), c = card?.getBoundingClientRect();
+        return { says: card?.innerText.trim() ?? null, name: name?.textContent ?? null, seen: Boolean(b) && b.width > 0 && b.left >= c.left && b.right <= c.right && name.scrollWidth <= name.clientWidth + 1, hover: card?.querySelector('[title]')?.getAttribute('title')?.replaceAll(String.fromCharCode(92), '/') ?? null };
+    });
+    check('1920-files-touched', touched.name === NAME && touched.seen && touched.hover === EDITED, 'under Files touched the file’s name is in view, its path on hover', touched);
     await layout(1920); await shot('1920');
 
     for (const width of [1440, 1280, 1024, 720, 480]) {
@@ -215,7 +220,7 @@ try {
         check(`${width}-no-control-lost`, wide.controls.every((c) => top.controls.includes(c)), 'every control of 1920 is in the bar', top.controls);
         check(`${width}-every-filter`, filters.length >= 6 && filters.every((f) => f.seen), 'every filter is in view', filters);
         const edited = now.find((r) => r.kind === 'Edit');
-        check(`${width}-the-edited-file`, edited?.whole.replaceAll('\\', '/') === EDITED && edited.file === NAME.length && edited.path?.replaceAll('\\', '/').endsWith(`/workspace/${EDITED}`), 'its path from the workspace, its whole name in view, the whole path on hover', edited && { says: edited.whole, name: `${edited.file}/${NAME.length}`, hover: edited.path });
+        check(`${width}-the-edited-file`, edited?.whole.replaceAll('\\', '/') === EDITED && edited.file === NAME.length && edited.lines === 1 && edited.path?.replaceAll('\\', '/').endsWith(`/workspace/${EDITED}`), 'its path from the workspace, its whole name in view on one line, the whole path on hover', edited && { says: edited.whole, lines: edited.lines, name: `${edited.file}/${NAME.length}`, hover: edited.path });
         await shot(String(width));
     }
     await size(1280);

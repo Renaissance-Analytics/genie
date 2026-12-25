@@ -7,6 +7,7 @@ import { LedgerRowCache, ledgerRow, type TimedEvent } from '../src/core/stream-v
 import { activityFeed } from '../src/core/activity-feed.js';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import { workspaceDashboard } from '../src/core/workspace-dashboard.js';
+import { AgentView } from '../src/renderer/components/AgentView.js';
 import { Dashboard } from '../src/renderer/components/Dashboard.js';
 import { Stream } from '../src/renderer/components/Stream.js';
 import { TurnCards } from '../src/renderer/components/TurnCards.js';
@@ -74,9 +75,9 @@ describe('how it is drawn', () => {
     it('in the Stream: the folder gives way, the file’s name does not', () => {
         act(() => root.render(<Stream rows={[row]} lanes={null} at={null} selectedId={null} onSelect={() => {}} root="/w/docs" />));
         expect(parts()).toEqual(['src/core/', 'agent-columns.ts', '/w/docs/src/core/agent-columns.ts']);
-        expect(classes('[data-folder]')).toEqual(expect.arrayContaining(['truncate', 'min-w-0', 'shrink-[999]']));
-        // Longer than the whole column it goes on to a second line, never out of sight.
-        expect(classes('[data-file]')).toEqual(expect.arrayContaining(['whitespace-normal', '[overflow-wrap:anywhere]']));
+        expect(classes('[data-folder]')).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
+        // It gives up nothing while the folder still can (a hair less, and it broke at its hyphen); longer than the whole column it goes on to a second line, never out of sight.
+        expect(classes('[data-file]')).toEqual(expect.arrayContaining(['shrink-0', 'max-w-full', 'whitespace-normal', '[overflow-wrap:anywhere]']));
         expect(classes('[data-file]')).not.toContain('truncate');
         expect(classes('[data-main]')).not.toContain('truncate');
     });
@@ -84,6 +85,16 @@ describe('how it is drawn', () => {
     it('in a turn’s card the same', () => {
         act(() => root.render(<TurnCards cards={[{ n: 1, title: 'Turn 1', meta: '', at: 1_000, open: true, chips: [], rowIds: ['e1'] }] as never} rows={[row]} activity={[row]} durations={new Map()} agentName="atlas" selectedId={null} onSelect={() => {}} root="/w/docs" />));
         expect(parts()[0]).toBe('src/core/');
+    });
+
+    it('under Files touched the same, the whole path of the workspace on hover', () => {
+        const turn: TimedEvent = { id: 't1', at: 900, event: { kind: 'turn', n: 1, by: 'you' } as StreamEvent };
+        act(() => root.render(<AgentView agent={{ id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w/docs', instructions: null }} session={null} rows={[turn, row]} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 2_000} workspace={{ id: 'docs', name: 'docs', path: '/w/docs' }} />));
+        const card = host.querySelector('[data-index-item="file:src/core/agent-columns.ts"]')!;
+        expect([card.querySelector('[data-folder]')?.textContent, card.querySelector('[data-file]')?.textContent, card.querySelector('[title]')?.getAttribute('title')]).toEqual(['src/core/', 'agent-columns.ts', 'src/core/agent-columns.ts']);
+        expect(card.querySelector('[data-file]')!.className).not.toContain('truncate');
+        // A turn is no path: it is drawn as it was.
+        expect(host.querySelector('[data-index-item="turn:1"] [data-file]')).toBeNull();
     });
 
     const agent = { id: 'a1', name: 'atlas', provider: 'claude', workspaceId: 'docs', fidelity: 'declared', state: 'idle', duration: '1m', ask: null, reason: null, fixes: [], step: null, target: null, activity: null, collaborators: 0, commsAgeSeconds: null, contextUsed: null, contextSize: null, delivery: null } as AgentRow;
