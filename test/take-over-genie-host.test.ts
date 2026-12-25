@@ -28,6 +28,7 @@ import type { ClientTransport } from '../src/core/remote-protocol.js';
 interface TakeOverView { live: Record<string, TakeOverProbe>; callers: Record<string, { agentId: string; agentName: string; workspaceId: string; workspacePath: string }> }
 interface Service {
     start(agentId: unknown): Promise<{ ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string }>;
+    open(agentId: unknown): Promise<{ ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string }>;
     ended(terminalId: string): void;
     view(): TakeOverView;
     call(method: string, args: unknown[]): unknown;
@@ -165,47 +166,70 @@ describe('genie-host starts the TUI', () => {
 describe('the settings the TUI starts with', () => {
     const seen = { kind: 'found', name: 'own', where: '/w/tynn/.claude/skills/own' } as const;
 
-    it('the person’s only, and the chat says so, when the look says the project’s are left out', async () => {
-        const said: string[] = [], looked: unknown[] = [];
-        const r = await rig({ projectPlugin: async (record: AgentRecord, cwd: string) => { looked.push([record.id, cwd]); return seen; }, say: (_: AgentRecord, words: string) => { said.push(words); } });
-        expect(await r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: true });
-        expect([r.t.opened[0]!.command, looked]).toEqual(['claude --setting-sources user', [[atlas.id, '/w/tynn']]]);
+    /** What its launch is asked for, and whether what was made for it has gone again. */
+    const launches = () => {
+        const asked: boolean[] = [], ended = vi.fn();
+        return { asked, ended, launchFor: async (_: AgentRecord, __: string, own: boolean) => { asked.push(own); return { ok: true, command: own ? 'claude --setting-sources user' : 'claude', ended }; } };
+    };
+
+    it('the person’s only, and the chat says so once it runs, when the look says the project’s are left out', async () => {
+        const said: string[] = [], looked: unknown[] = [], l = launches();
+        const r = await rig({ launchFor: l.launchFor, startRefusal: async () => { looked.push(['runs', said.length]); return null; }, projectPlugin: async (record: AgentRecord, cwd: string) => { looked.push([record.id, cwd]); return seen; }, say: (_: AgentRecord, words: string) => { said.push(words); } });
+        expect(await r.service.open(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: true });
+        expect([r.t.opened[0]!.command, looked]).toEqual(['claude --setting-sources user', [[atlas.id, '/w/tynn'], ['runs', 0]]]);
         expect(said).toHaveLength(1);
         expect(said[0]).toMatch(/“own”.*your own settings only/s);
         // Found again, it is not looked at or said again.
-        expect(await r.service.start(atlas.id)).toMatchObject({ started: false });
-        expect([looked.length, said.length]).toEqual([1, 1]);
-    });
-
-    it('a program whose path has a space stays one word', async () => {
-        const r = await rig({ tuiFor: () => '/opt/my tools/claude', projectPlugin: async () => seen });
-        await r.service.start(atlas.id);
-        expect(r.t.opened[0]!.command).toBe('"/opt/my tools/claude" --setting-sources user');
+        expect(await r.service.open(atlas.id)).toMatchObject({ started: false });
+        expect([looked.filter((x) => (x as unknown[])[0] !== 'runs').length, said.length, l.asked, l.ended.mock.calls.length]).toEqual([1, 1, [true], 0]);
     });
 
     it('all of them when there is nothing to leave out, and nothing is said (CONTROL)', async () => {
-        const say = vi.fn(), r = await rig({ projectPlugin: async () => null, say });
-        await r.service.start(atlas.id);
-        expect(r.t.opened[0]!.command).toBe('claude');
+        const say = vi.fn(), l = launches(), r = await rig({ launchFor: l.launchFor, projectPlugin: async () => null, say });
+        await r.service.open(atlas.id);
+        expect([r.t.opened[0]!.command, l.asked]).toEqual(['claude', [false]]);
         expect(say).not.toHaveBeenCalled();
     });
 
-    it('nothing opens when the look fails, or the workspace is not trusted any more once it is over; two clicks open one', async () => {
-        const failed = await rig({ projectPlugin: () => Promise.reject(new Error('no answer')) });
-        expect(await failed.service.start(atlas.id)).toMatchObject({ ok: false });
+    it('settings that cannot be read: the reason, nothing is made or opened, and nothing is said', async () => {
+        const say = vi.fn(), l = launches(), r = await rig({ launchFor: l.launchFor, projectPlugin: () => Promise.reject(new Error('no answer')), say });
+        expect(await r.service.open(atlas.id)).toEqual({ ok: false, reason: 'Genie could not read the project’s Claude settings, so it opened nothing. Try again.' });
+        expect([l.asked, r.t.opened, say.mock.calls]).toEqual([[], [], []]);
+    });
+
+    it('a terminal that was not started: its reason, and the chat says nothing', async () => {
+        const say = vi.fn(), l = launches(), r = await rig({ launchFor: l.launchFor, projectPlugin: async () => seen, startRefusal: async () => 'the folder is gone', say });
+        const answer = await r.service.open(atlas.id);
+        expect(answer).toMatchObject({ ok: false, reason: expect.stringContaining('the folder is gone') });
+        expect(say).not.toHaveBeenCalled();
+        // The next click starts anew: what was left out of the first is not said of it.
+        r.t.exit('term_1');
+        expect(l.ended, 'what was made for it has gone').toHaveBeenCalledTimes(1);
+    });
+
+    it('trust that goes while it looks, or a start that is refused: what was made for it goes, and the chat says nothing', async () => {
         let untrusted = false;
-        const moved = await rig({ untrustedNow: () => untrusted, projectPlugin: async () => { untrusted = true; return null; } });
-        expect(await moved.service.start(atlas.id)).toMatchObject({ ok: false });
-        expect([failed.t.opened, moved.t.opened]).toEqual([[], []]);
-        const say = vi.fn(), twice = await rig({ projectPlugin: async () => seen, say });
-        const both = await Promise.all([twice.service.start(atlas.id), twice.service.start(atlas.id)]);
+        const say = vi.fn(), l = launches();
+        const moved = await rig({ launchFor: l.launchFor, untrustedNow: () => untrusted, projectPlugin: async () => { untrusted = true; return seen; }, say });
+        expect(await moved.service.open(atlas.id)).toMatchObject({ ok: false, reason: expect.stringContaining('not trusted') });
+        expect([moved.t.opened, l.ended.mock.calls.length]).toEqual([[], 1]);
+        const m = launches(), broken = await rig({ launchFor: m.launchFor, projectPlugin: async () => seen, say });
+        broken.t.api.open = () => { throw new Error('no terminal'); };
+        expect(await broken.service.open(atlas.id)).toMatchObject({ ok: false, reason: expect.stringContaining('no terminal') });
+        expect([m.ended.mock.calls.length, say.mock.calls]).toEqual([1, []]);
+    });
+
+    it('two clicks open one, and it is said once', async () => {
+        const say = vi.fn(), l = launches(), twice = await rig({ launchFor: l.launchFor, projectPlugin: async () => seen, say });
+        const both = await Promise.all([twice.service.open(atlas.id), twice.service.open(atlas.id)]);
         expect(both.map((b) => b.ok && b.started)).toEqual([true, false]);
-        expect([twice.t.opened.length, say.mock.calls.length]).toEqual([1, 1]);
+        expect([twice.t.opened.length, l.asked.length, say.mock.calls.length]).toEqual([1, 1, 1]);
     });
 
     it('genie-host looks by the agent’s setting and account, and says it in the agent’s chat', () => {
         const source = readFileSync('src/main/genie-host.ts', 'utf8'), at = source.indexOf('new TakeOverService({'), made = source.slice(at, source.indexOf('\n    });', at));
         expect(made).toMatch(/projectPlugin: \(record, cwd\) => takeOverPlugin\(record, cwd, accounts\.activeFor\(record\.provider\)\)/);
+        expect(made).toMatch(/launchFor: \(record, caller, ownSettingsOnly\) => takeOverLaunch\(record, \{\s*caller,\s*ownSettingsOnly,/);
         expect(made).toMatch(/say: \(record, words\) => \{ void host\.tell\(record\.id, words\)/);
     });
 });
