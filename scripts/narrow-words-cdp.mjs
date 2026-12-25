@@ -5,9 +5,10 @@
  *   npm ci && node node_modules/electron/install.js && npm run build
  *   GENIE_TEST_MACHINE=1 node scripts/narrow-words-cdp.mjs queued|first-run [out-dir]
  *
- * At 960 and at 1024 px, the chat open:
+ * With the chat open, at Genie's own window size (1280 x 820), 1024 x 768 and 960 x 768:
  *   queued     a message sent while the turn waits: Withdraw and Edit under it stand on one line each, whole
- *   first-run  nothing set up: "Pick a folder to work in" has room for its words, and its buttons are whole
+ *   first-run  nothing set up: "Pick a folder to work in" has room for its words and its buttons are whole (Tynn #1072), and
+ *              Settings keeps 400 px beside the chat (Tynn #1025); both also with the chat pulled as wide as it goes
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -83,7 +84,7 @@ try {
     await until('the page connection', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60_000);
     hostRecord = json(join(runtime, 'host.json'));
     await page.send('Page.enable');
-    const size = async (width) => { await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_200); };
+    const size = async (width, height = 768) => { await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(1_200); };
     await size(1440);
 
     await closeWhatsNew((expression) => page.evaluate(expression));
@@ -106,7 +107,7 @@ try {
         const b = el.getBoundingClientRect(), row = el.closest('li, [data-chat-queued]').getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
         return { words: el.textContent.trim(), lines: tops.length, width: Math.round(b.width), whole: b.left >= row.left - 1 && b.right <= row.right + 1 && b.right <= window.innerWidth && Boolean(hit) && (el === hit || el.contains(hit) || hit.contains(el)) };
     }), selector);
-    const WIDTHS = [1024, 960];
+    const SIZES = [[1280, 820], [1024, 768], [960, 768]];
 
     if (MODE === 'queued') {
         const BOX = `[data-chat="pinned"][data-chat-subject="${wren.id}"] [data-chat-composer]`, FIELD = `${BOX} [role="textbox"]`, SEND = `${BOX} [data-react-fancy-prompt-input-send]`;
@@ -116,8 +117,8 @@ try {
         await until('the approval', () => page.evaluate(() => Boolean(document.querySelector('[data-chat="pinned"] :is([data-approval], [data-approval-marker])'))), 90_000);
         await say('Then write it in the notes.');
         await until('the queued message', async () => (await drawn('[data-chat-queued] button')).length === 2, 60_000);
-        for (const width of WIDTHS) {
-            await size(width);
+        for (const [width, height] of SIZES) {
+            await size(width, height);
             const buttons = await drawn('[data-chat-queued] button'), words = await drawn('[data-chat-queued] > span');
             check(`${width}-withdraw-and-edit-are-whole`, JSON.stringify(buttons.map((b) => [b.words, b.lines, b.whole])) === JSON.stringify([['Withdraw', 1, true], ['Edit', 1, true]]), 'each on one line, wholly in view', buttons);
             check(`${width}-why-it-waits`, words.length === 1 && words[0].whole && words[0].lines <= 2, 'why it waits, beside them', words);
@@ -126,13 +127,37 @@ try {
     } else {
         await page.evaluate((hash) => { window.location.hash = hash; return true; }, '#genie://dashboard');
         await until('the two steps', async () => (await drawn('[data-step="pick-folder"] .flex-1')).length === 1, 60_000);
-        for (const width of WIDTHS) {
-            await size(width);
+        const step = async (name) => {
             const words = await drawn('[data-step="pick-folder"] .flex-1'), buttons = await drawn('[data-step] button');
-            check(`${width}-the-step-has-room`, words.length === 1 && words[0].whole && words[0].lines <= 2 && words[0].width >= 120, 'what the step asks, on two lines at most', words);
-            check(`${width}-its-buttons-are-whole`, buttons.length >= 3 && buttons.every((b) => b.whole && b.lines === 1), 'each on one line, wholly in its row', buttons);
-            await shot(`first-run-${width}`);
-        }
+            check(`${name}-the-step-has-room`, words.length === 1 && words[0].whole && words[0].lines <= 2 && words[0].width >= 128, 'what the step asks, on two lines at most', words);
+            check(`${name}-its-buttons-are-whole`, buttons.length >= 3 && buttons.every((b) => b.whole && b.lines === 1), 'each on one line, wholly in its row', buttons);
+            await shot(`first-run-${name}`);
+        };
+        const settings = async (name) => {
+            const now = await page.evaluate(() => {
+                const at = document.querySelector('main').getBoundingClientRect(), chat = document.querySelector('[data-chat="pinned"]');
+                const controls = [...document.querySelectorAll('[data-surface="settings"] :is(input, button, select, [role="switch"])')].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+                const words = [...document.querySelectorAll('[data-setting] > :first-child, [data-primary-workspace] > :first-child')].map((el) => Math.round(el.getBoundingClientRect().width));
+                return { page: Math.round(at.width), chat: chat.getAttribute('data-chat-place'), chatWidth: Math.round(chat.getBoundingClientRect().width), controls: controls.length, whole: controls.filter((r) => r.left >= at.left - 1 && r.right <= at.right + 1).length, words: Math.min(...words) };
+            });
+            check(`${name}-settings-keeps-its-width`, now.page >= 400 && now.chat === 'docked' && now.controls > 0 && now.whole === now.controls && now.words >= 144, 'at least 400 px beside the chat, every control in it, 9 rem for a setting’s words', now);
+            await shot(`settings-${name}`);
+        };
+        const to = async (hash, selector) => { await page.evaluate((h) => { window.location.hash = h; return true; }, hash); await until(selector, () => page.evaluate((sel) => Boolean(document.querySelector(sel)), selector), 20_000); await sleep(300); };
+        const both = async (name) => { await to('#genie://dashboard', '[data-step="pick-folder"]'); await step(name); await to('#genie://settings', '[data-primary-workspace]'); await settings(name); };
+        for (const [width, height] of SIZES) { await size(width, height); await both(String(width)); }
+
+        // The chat pulled as wide as it goes, by its edge.
+        await size(1280, 820);
+        const edge = await page.evaluate(() => { const r = document.querySelector('[data-chat-resize]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+        const before = await page.evaluate(() => document.querySelector('[data-chat="pinned"]').getBoundingClientRect().width);
+        await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...edge, button: 'left', buttons: 1, clickCount: 1 });
+        for (const x of [edge.x - 60, edge.x - 200, 60]) { await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: edge.y, button: 'left', buttons: 1 }); await sleep(120); }
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 60, y: edge.y, button: 'left', buttons: 0, clickCount: 1 });
+        await sleep(600);
+        const after = await page.evaluate(() => document.querySelector('[data-chat="pinned"]').getBoundingClientRect().width);
+        check('CONTROL-the-chat-is-wider', after > before + 40, 'pulled by its edge the chat is wider', { before, after });
+        await both('1280-widest-chat');
     }
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
