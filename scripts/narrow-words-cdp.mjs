@@ -3,7 +3,7 @@
  * WORDS AND BUTTONS IN A NARROW COLUMN (Tynn #1306), in the real app with a real mouse. CI/test VM only.
  *
  *   npm ci && node node_modules/electron/install.js && npm run build
- *   GENIE_TEST_MACHINE=1 node scripts/narrow-words-cdp.mjs queued|first-run|tabs [out-dir]
+ *   GENIE_TEST_MACHINE=1 node scripts/narrow-words-cdp.mjs queued|first-run|tabs|notice [out-dir]
  *
  * With the chat open, at Genie's own window size (1280 x 820), 1024 x 768 and 960 x 768:
  *   queued     a message sent while the turn waits: Withdraw and Edit under it stand on one line each, whole
@@ -11,6 +11,7 @@
  *              Settings keeps 400 px beside the chat (Tynn #1025); both also with the chat pulled as wide as it goes
  *   tabs       a workspace with eight agents at 1024, 1440 and 1920 px: the strip says how many tabs are out of view, a click lists
  *              them by name and state and opens one, and the tab on screen is always wholly in view
+ *   notice     an approval that arrives is said once (Tynn #1316): its card, or the open chat, and never the small notice as well
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -65,7 +66,7 @@ let app, page, main, root, hostRecord, failure = null, code = 1;
 try {
     demand(process.env.CI === 'true' || process.env.GENIE_TEST_MACHINE === '1', 'refused: run only in CI or a test VM');
     demand(existsSync('dist/main/entry.js'), 'run from a built checkout');
-    demand(['queued', 'first-run', 'tabs'].includes(MODE), 'say which: queued, first-run or tabs');
+    demand(['queued', 'first-run', 'tabs', 'notice'].includes(MODE), 'say which: queued, first-run, tabs or notice');
     for (const port of [PORT, INSPECT]) { let busy = false; try { await targets(port); busy = true; } catch (e) { if (e.name === 'TimeoutError') busy = true; } demand(!busy, `debugger port ${port} occupied; no app touched`); }
     root = mkdtempSync(join(tmpdir(), 'genie-narrow-words-')); const workspace = join(root, 'workspace'), runtime = join(root, '.genie', 'runtime'); mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
     const stub = join(root, 'stub-codex.mjs');
@@ -132,6 +133,29 @@ try {
             check(`${width}-why-it-waits`, words.length === 1 && words[0].whole && words[0].lines <= 2, 'why it waits, beside them', words);
             await shot(`queued-${width}`);
         }
+    } else if (MODE === 'notice') {
+        await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+        await size(1024);
+        await page.evaluate((hash) => { window.location.hash = hash; return true; }, `#genie://agent/${wren.id}?tab=stream`);
+        // Every small notice that is drawn from here on, however short it stands.
+        await page.evaluate(() => {
+            window.smallNotices = [];
+            const read = () => { for (const el of document.querySelectorAll('[data-alert-toast]')) if (!window.smallNotices.includes(el.innerText)) window.smallNotices.push(el.innerText); };
+            new MutationObserver(read).observe(document.body, { childList: true, subtree: true });
+            return true;
+        });
+        const said = () => page.evaluate(() => ({ cards: document.querySelectorAll('[data-approval-toast]').length, small: window.smallNotices, inFront: document.hasFocus(), chat: document.querySelector('[data-chat="pinned"]').getAttribute('data-chat-place'), inChat: document.querySelectorAll('[data-chat="pinned"] [data-approval]').length }));
+        const BOX = `[data-chat="pinned"][data-chat-subject="${wren.id}"] [data-chat-composer]`;
+        await press(`${BOX} [role="textbox"]`); await page.send('Input.insertText', { text: 'Bring the database up to date.' }); await press(`${BOX} [data-react-fancy-prompt-input-send]`);
+        await until('the approval', async () => (await said()).cards === 1, 90_000); await sleep(800);
+        let now = await said();
+        check('1024-the-card-alone', now.inFront && now.cards === 1 && !now.small.some((s) => /approval/i.test(s)), 'its card, and no small notice at any moment', now);
+        await shot('notice-1024');
+        await size(720); await press('[data-chat-strip]');
+        now = await until('the chat over the page', async () => { const n = await said(); return n.chat === 'over' && n.inChat === 1 ? n : null; }).catch(said); await sleep(800);
+        now = await said();
+        check('720-the-open-chat-alone', now.inFront && now.cards === 0 && now.inChat === 1 && !now.small.some((s) => /approval/i.test(s)), 'in the chat, with no card and no small notice', now);
+        await shot('notice-720-the-chat');
     } else if (MODE === 'tabs') {
         const at = MORE[5];
         /** The strip as it is drawn: every tab and whether it is wholly in view, the one on screen, and what the button says. */
