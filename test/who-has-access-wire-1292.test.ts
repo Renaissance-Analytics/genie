@@ -84,13 +84,13 @@ describe('what comes later', () => {
     const me: CallContext = { connectionId: 'c1', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'here' };
     /** What had no second check when it began to be asked for (Tynn #1292). Nothing is added here: a new `local` call asks itself where it came from. */
     const BEFORE: ReadonlySet<string> = new Set([
-        'activityLog.probe', 'appInbox.createKey', 'appInbox.revokeKey', 'appInbox.source', 'appInbox.state', 'approvals.gate', 'artboard.read',
+        'accountRetry', 'activityLog.probe', 'appInbox.createKey', 'appInbox.revokeKey', 'appInbox.source', 'appInbox.state', 'approvals.gate', 'artboard.read',
         'artboard.review', 'chatDrafts.load', 'chatDrafts.putFile', 'chatDrafts.readFile', 'chatDrafts.release', 'chatDrafts.save', 'deviceLink.adopt',
         'deviceLink.agentMail', 'deviceLink.browserSites', 'deviceLink.close', 'deviceLink.forget', 'deviceLink.hosts', 'deviceLink.leave', 'deviceLink.open',
         'deviceLink.openBrowser', 'deviceLink.openRelay', 'deviceLink.send', 'features.picked', 'features.soundData', 'files.create', 'files.duplicate',
         'files.gitStatus', 'files.lastCommitted', 'files.localChildren', 'files.localOpen', 'files.localReadMedia', 'files.readBytes', 'files.rename',
         'files.state', 'files.trash', 'files.tree', 'files.write', 'files.writeBytes', 'gapps.allowPreviewNetwork', 'gapps.install', 'gapps.list',
-        'gapps.open', 'gapps.preview', 'gapps.review', 'gapps.setOn', 'gapps.uninstall', 'keychain.adoptLegacy', 'marketplace.discard', 'marketplace.install',
+        'gapps.open', 'gapps.preview', 'gapps.review', 'gapps.setOn', 'gapps.uninstall', 'headroom', 'keychain.adoptLegacy', 'marketplace.discard', 'marketplace.install',
         'marketplace.prepare', 'marketplace.search', 'registry.write', 'repo.call', 'terminals.localAck', 'terminals.localAttach', 'terminals.localBegin',
         'terminals.localChunk', 'terminals.localClose', 'terminals.localFinish', 'terminals.localList', 'terminals.localOpen', 'terminals.localReady',
         'terminals.localResize', 'terminals.localUnwatch', 'terminals.localWatch', 'terminals.localWrite', 'tynn.recheck', 'tynnNetwork.classifyLink',

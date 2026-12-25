@@ -17,6 +17,8 @@ export interface HostSays {
     readonly accounts?: readonly { readonly id: string; readonly label: string; readonly active: boolean; readonly usage?: { readonly state: string } | undefined }[] | undefined;
     /** Why Genie's own tools do not serve. `null` = they do; absent = not known. */
     readonly mcp?: { readonly trying: boolean } | null | undefined;
+    /** The share links listed, and where: a workspace's own list is not the machine's. */
+    readonly links?: { readonly of: string; readonly ids: readonly string[] } | undefined;
     readonly update?: { readonly phase: string; readonly installing?: { readonly step: string } | undefined } | null | undefined;
 }
 
@@ -50,6 +52,11 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
     if (action === 'flow.stop') {
         const was = before?.flows?.find((f) => f.flowId === of);
         return was !== undefined && now.flows != null && !now.flows.some((f) => f.flowId === of && f.at === was.at);
+    }
+    // The link that was asked for is in the list it was asked from.
+    if (action === 'access.new-link') {
+        const was = before?.links, is = now.links;
+        return was?.of === of && is?.of === of && is.ids.some((id) => !was.ids.includes(id));
     }
     return outcome(action, of, now) === true && (before === null || outcome(action, of, before) !== true);
 }

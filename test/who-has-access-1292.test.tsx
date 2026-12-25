@@ -4,13 +4,14 @@ import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ACCESS_METHODS, capabilityOf, inMemoryPair, RESTRICTED_CALL_CONTEXT, type CallContext } from '../src/core/remote-protocol.js';
 import { navGroupsFor } from '../src/core/settings-nav.js';
 import { dayWords, linkEnds, linkTitle, machineAccessOf, personWords, reachWords, tynnUrlOf, type AccessReading, type LinkWithAccess, type NewLinkAnswer, type PersonWithAccess, type WhoHasAccessApi } from '../src/core/who-has-access.js';
 import { accessOwnAnswers, GONE, SIGNED_OUT, whoHasAccess } from '../src/main/who-has-access.js';
 import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { WhoHasAccess } from '../src/renderer/components/WhoHasAccess.js';
+import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { connectRemote } from '../src/renderer/remote-bridge.js';
 
 /**
@@ -197,7 +198,7 @@ describe('only this machine\'s own window', () => {
     });
     it('a client of another machine has no such calls at all; this window\'s own has', () => {
         const mine = connectRemote(inMemoryPair().client, { kind: 'local' }, 'own'), other = connectRemote(inMemoryPair().client, { kind: 'relay' }, 'other');
-        expect([mine.access !== undefined, other.access]).toEqual([true, undefined]);
+        expect([mine.bridge.access !== undefined, other.bridge.access]).toEqual([true, undefined]);
         mine.close(); other.close();
         // The window that shows another machine hands the page nothing.
         expect(readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8')).toMatch(/access=\{remote\.state\?\.connected === true \? undefined : ownWindowBridge\(\)\?\.access\}/);
@@ -230,7 +231,7 @@ describe('the page', () => {
     const press = (s: string) => act(async () => { q(s)!.click(); });
     const signIn = vi.fn();
     async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}, signedInAs: string | null = 'me@example.com') {
-        const api = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), ...over };
+        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), ...(over as object) };
         const draw = (as: string | null) => act(async () => { root.render(<WhoHasAccess api={api} signedInAs={as} onSignIn={signIn} now={() => NOW} workspaces={[{ id: 'shop', name: 'Shop front' }, { id: 'desk', name: 'Booking desk' }]} />); });
         await draw(signedInAs);
         return { api, draw };
@@ -281,6 +282,14 @@ describe('the page', () => {
         expect(api.read).toHaveBeenCalledTimes(2);
         await press('[data-action="share-link-done"]');
         expect(words()).not.toContain('invites/accept/tok');
+    });
+    it('a link made without its address: the refusal stays at the button, though the list has the link now', async () => {
+        let there: object[] = [];
+        await page(async () => reading({ links: there }), { newLink: vi.fn(async () => { there = [link()]; return { ok: false as const, reason: 'Tynn answered without the link.' }; }) });
+        await press('[data-action="new-share-link"]');
+        await press('[data-action="mint-share-link"]');
+        expect(q('[data-access-row="link"]')).not.toBeNull();
+        expect(document.querySelector('[data-action-refused="access.new-link"]')?.textContent).toContain('Tynn answered without the link.');
     });
     it.each([['locked', /Studio PC is locked/, /Unlock on tynn\.example/], ['suspended', /Studio PC is suspended/, /See tynn\.example/]] as const)('%s: no way in is made, and access can still be taken away', async (status, said, button) => {
         await page(reading({}, { status }));

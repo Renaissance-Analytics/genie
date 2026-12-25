@@ -1,10 +1,10 @@
 import { Button, Icon, Modal, Select } from '@particle-academy/react-fancy';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ConnectProgress } from '../../core/connect-machine.js';
 import type { ShareLink } from '../../main/tynn-share-links.js';
 import { dayWords, linkTitle, reachWords, type NewLinkAnswer, type NewLinkInput } from '../../core/who-has-access.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
-import { HostButton } from './HostButton.js';
+import { HostButton, hostSays } from './HostButton.js';
 import { LookOff, OnlyLookLine } from '../only-look.js';
 
 /**
@@ -80,7 +80,7 @@ export function NewShareLinkModal({ workspaces, machineName, onMake, onClose }: 
                     <MadeLink url={made.url} opens={made.link.whole ? null : reachWords(made.link, (id) => workspaces.find((w) => w.id === id)?.name ?? null)} machineName={machineName} onlyLooks={made.link.onlyLooks} endsAt={made.link.endsAt} />
                 ) : (
                     <div data-new-share-link="" className="flex flex-col gap-4 text-sm">
-                        <LinkFields opens={workspaces} onCreate={async (input) => { const answer = await onMake(input); if (answer.ok) setMade(answer); return answer; }} />
+                        <LinkFields of={THIS_MACHINE} opens={workspaces} onCreate={async (input) => { const answer = await onMake(input); if (answer.ok) setMade(answer); return answer; }} />
                     </div>
                 )}
             </Modal.Body>
@@ -90,7 +90,9 @@ export function NewShareLinkModal({ workspaces, machineName, onMake, onClose }: 
 }
 
 /** What a link gives: how much, for how long, and what it opens. `opens` empty: the whole machine is all there is to share. */
-function LinkFields({ opens, only = false, disabled = false, onCreate }: {
+function LinkFields({ of, opens, only = false, disabled = false, onCreate }: {
+    /** The list the new link will be in. */
+    of: string;
     opens: readonly { readonly id: string; readonly name: string }[];
     /** One workspace's own Share: it is named as "only" this one. */
     only?: boolean;
@@ -119,7 +121,7 @@ function LinkFields({ opens, only = false, disabled = false, onCreate }: {
                     <Select aria-label="Reaches" list={[...opens.map((w) => ({ value: w.id, label: only ? `${w.name} only` : w.name })), { value: WHOLE, label: 'The whole workstation' }]} value={reach} onValueChange={(v) => setReach(v)} />
                 </label>
                 )}
-                <HostButton action="access.new-link" size="xs" type="button" data-action="mint-share-link" disabled={disabled} run={() => onCreate({ workspaceId: whole ? null : reach, capability, expiresInDays: days })} className={button}>Create link</HostButton>
+                <HostButton action="access.new-link" of={of} size="xs" type="button" data-action="mint-share-link" disabled={disabled} run={() => onCreate({ workspaceId: whole ? null : reach, capability, expiresInDays: days })} className={button}>Create link</HostButton>
             </div>
             {whole && capability === 'control' ? (
                 <p data-share-full-control="" className="text-xs text-[var(--fg-2)]">Control of the whole workstation is full control of this computer: every workspace and agent, its settings, files, terminals and accounts. Give it only to someone you would let sit at it.</p>
@@ -129,6 +131,12 @@ function LinkFields({ opens, only = false, disabled = false, onCreate }: {
 }
 /** No workspace id: they never have a star in them. */
 const WHOLE = '*whole*';
+const THIS_MACHINE = '*this machine*';
+
+/** A list of links was read: a link asked for from it that is there now ends its press (core/press-over.ts). */
+export function useLinksSaid(links: readonly { readonly id: string }[] | null, of: string = THIS_MACHINE): void {
+    useEffect(() => { if (links !== null) hostSays({ links: { of, ids: links.map((l) => l.id) } }); }, [links, of]);
+}
 
 /** The link itself, shown this once, with what it gives in one sentence. */
 function MadeLink({ url, opens, machineName, onlyLooks, endsAt }: { url: string; opens: string | null; machineName?: string | undefined; onlyLooks: boolean; endsAt: string | null }) {
@@ -149,6 +157,8 @@ function MadeLink({ url, opens, machineName, onlyLooks, endsAt }: { url: string;
 }
 
 export function ShareWorkspaceForm({ workspaceName, workstation = false, links, minted, problem, busy, onMint, onRevoke }: ShareWorkspaceModalProps) {
+    const list = workstation ? WHOLE : workspaceName;
+    useLinksSaid(links, list);
     // Where each row's Revoke stands, and what the last one that worked did.
     const [revoking, setRevoking] = useState<Readonly<Record<string, ConnectProgress>>>({});
     const [revoked, setRevoked] = useState<string | null>(null);
@@ -170,7 +180,7 @@ export function ShareWorkspaceForm({ workspaceName, workstation = false, links, 
     return (
                 <div data-share-form="" className="flex flex-col gap-4 text-sm">
                     {minted?.url ? <MadeLink url={minted.url} opens={minted.whole ? null : workspaceName} onlyLooks={minted.capability === 'readonly'} endsAt={minted.expiresAt} />
-                        : <LinkFields opens={workstation ? [] : [{ id: 'workspace', name: workspaceName }]} only disabled={busy} onCreate={(i) => onMint({ capability: i.capability, expiresInDays: i.expiresInDays, whole: i.workspaceId === null })} />}
+                        : <LinkFields of={list} opens={workstation ? [] : [{ id: 'workspace', name: workspaceName }]} only disabled={busy} onCreate={(i) => onMint({ capability: i.capability, expiresInDays: i.expiresInDays, whole: i.workspaceId === null })} />}
                     {problem ? <p data-problem="share" className="text-xs text-[var(--danger)]">{problem}</p> : null}
                     <div className="flex flex-col gap-1">
                         <span className="text-xs font-medium text-[var(--fg-3)]">Links that reach {workspaceName}</span>

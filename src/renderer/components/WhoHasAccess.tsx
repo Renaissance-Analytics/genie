@@ -2,7 +2,7 @@ import { Avatar, Button, Card, Icon, Skeleton, Toast, useToast } from '@particle
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { linkEnds, linkTitle, nameOfPerson, personWords, reachWords, type AccessAnswer, type AccessReading, type LinkWithAccess, type PersonWithAccess, type Reach, type WhoHasAccessApi } from '../../core/who-has-access.js';
 import { HostButton } from './HostButton.js';
-import { NewShareLinkModal } from './ShareWorkspaceModal.js';
+import { NewShareLinkModal, useLinksSaid } from './ShareWorkspaceModal.js';
 
 /**
  * SETTINGS > NETWORK > WHO HAS ACCESS (Tynn #1292; the owner picked this page from the mockups, 2026-12-25). Everybody who may
@@ -67,6 +67,8 @@ function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasA
     const offline = reading?.state === 'offline';
     const shown = reading !== null && isShown(reading) ? reading : offline ? kept?.shown ?? null : null;
     const machine = shown?.state === 'read' ? shown.machine : null;
+    // Not while one is being made: a refusal there stays, though the link it could not hand over is in the list.
+    useLinksSaid(!making && reading !== null && isShown(reading) ? linksShown(reading) : null);
     const name = machine?.name ?? 'this machine';
     const nameOf = (id: string): string | null => workspaces.find((w) => w.id === id)?.name ?? null;
     /** Do it, say what became of it, and show the list as Tynn has it now, whether it was done or not. */

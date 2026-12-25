@@ -1650,7 +1650,7 @@ async function main(): Promise<void> {
     // Settings > Network > Who has access (Tynn #1292): this machine's people and share links, as Tynn has them.
     const accessPort = whoHasAccess({
         ready: () => tynnOpening,
-        account: () => { const a = tynnAccountNow; return a ? { host: () => a.host(), signedIn: () => a.status().signedIn === true, tooOld: () => a.status().tooOld?.reason ?? null, request: (path, init) => a.request(path, init) } : null; },
+        account: () => { const a = tynnAccountNow; return a ? { host: () => a.host(), signedIn: () => a.status().signedIn === true, tooOld: () => { const now = a.status(); return now.signedIn ? null : now.tooOld?.reason ?? null; }, request: (path, init) => a.request(path, init) } : null; },
         workstation: () => relayHostService.status().workstation,
         register: () => relayHostService.register(),
         endSessions: async () => { await relayHostService.call('revalidate', []); },

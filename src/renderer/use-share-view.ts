@@ -37,10 +37,9 @@ export function useShareView(shares: TynnNetworkBridge['shares']) {
         };
         setShare((s) => (s ? { ...s, busy: true, problem: null, minted: null } : s));
         try {
-            await shares.mint({ workspaceId: input.whole ? null : forWorkspace, capability: input.capability, expiresInDays: input.expiresInDays }).then((r) => {
-                setShare((s) => (s && s.workspaceId === forWorkspace ? { ...s, busy: false, minted: r.ok ? r.link : null, problem: r.ok ? null : r.reason } : s));
-                if (r.ok) readShares(forWorkspace);
-            }).catch(failed);
+            const r = await shares.mint({ workspaceId: input.whole ? null : forWorkspace, capability: input.capability, expiresInDays: input.expiresInDays });
+            setShare((s) => (s && s.workspaceId === forWorkspace ? { ...s, busy: false, minted: r.ok ? r.link : null, problem: r.ok ? null : r.reason } : s));
+            if (r.ok) readShares(forWorkspace);
         } catch (error) { failed(error); }
     };
     return { share, setShare, readShares, mintShare };
