@@ -1,0 +1,259 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AccountRecord } from '../src/core/accounts.js';
+import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
+import type { ClaudeAccountLive } from '../src/core/claude-accounts.js';
+import type { Headroom } from '../src/core/headroom.js';
+import { RefusedSignIns } from '../src/core/refused-sign-ins.js';
+import { switchTargets } from '../src/core/switch-offer.js';
+import { USAGE_FAILURE, usageFailureWords, UsageReadError } from '../src/core/usage-failure.js';
+import { UsageProbes } from '../src/core/usage-probe.js';
+import { accountsToOffer, ClaudeAccountsLive, CodexAccountsLive } from '../src/main/claude-accounts-live.js';
+import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
+import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
+
+/**
+ * A READ THAT ENDS IN SIGNED OUT IS SAID BY THE WHOLE CARD (Tynn #1325). The owner, on 69.1: an account with the green "Signed in" and,
+ * under it, "This account isn't signed in to Claude Code, so its usage can't be read. Sign in to this account." Its one button was Switch.
+ * Measured with Claude Code 2.1.330 and a made-up sign-in: the refused read ends as `authentication_failed`, and Claude Code then lets
+ * go of what it had saved. Fixtures name no person.
+ */
+const NOW = Date.UTC(2026, 11, 25, 9);
+const A = `account_${'a'.repeat(32)}`, B = `account_${'b'.repeat(32)}`;
+type Provider = 'claude' | 'codex';
+const record = (provider: Provider, id: string, label: string, over: Partial<AccountRecord> = {}): AccountRecord => ({
+    id, provider, label, labelEdited: true, home: `/h/.${provider}`, legacy: false, createdAt: '2026-12-01T00:00:00Z',
+    identity: { name: null, email: `${label.toLowerCase()}@example.invalid`, plan: 'Max' }, configDir: `/accounts/${label}`, ...(provider === 'claude' ? { method: 'subscription' as const } : {}), ...over,
+});
+const room = (left: number): Headroom => ({ plan: 'Max', window: '7d', leftPct: left, resetsAtMs: NOW + 9e7, over: false, windows: [{ window: '7d', usedPct: 100 - left, leftPct: left, resetsAtMs: NOW + 9e7, over: false }] });
+
+/** The host's parts as it joins them: the CLI's word for who is signed in, the reads, and the book between them. */
+function world(provider: Provider, options: { kept?: unknown; main?: boolean } = {}) {
+    const main = record(provider, A, 'Main'), aux = record(provider, B, 'Aux', options.main ? { configDir: undefined } : {});
+    const list = [main, aux];
+    // What `auth status` (or account/read) answers: signed in, signed out, or not at all.
+    const cli: Record<string, boolean | 'silent'> = { [A]: true, [B]: true };
+    let answer: () => Promise<Headroom> = async () => room(60);
+    let cannot: { code: string; detail: string } | null = null;
+    const saved: string[][] = [], cards: string[] = [];
+    let now = NOW;
+    const status = async (dir: string | null) => {
+        const a = list.find((x) => (x.configDir ?? null) === dir)!, said = cli[a.id];
+        if (said === 'silent') throw new Error('it did not answer');
+        return { signedIn: said, ...(said ? { email: a.identity.email } : {}), method: said ? 'claudeAi' : 'none', billing: said ? 'subscription' : 'unknown', loginExpiresAt: null, configDirectoryMatches: true, subscriptionType: said ? 'max' : undefined } as never;
+    };
+    const refused: RefusedSignIns = new RefusedSignIns({ load: () => options.kept, save: (ids) => { saved.push([...ids]); }, again: (id) => { probes.signedInAgain(id); }, changed: () => { look(); } });
+    const ports = { accounts: () => list, describe: status, recordIdentity: async () => {}, changed: () => { look(); }, signedOut: refused };
+    const live = provider === 'codex' ? new CodexAccountsLive(ports) : new ClaudeAccountsLive({ ...ports, defaultDir: () => null });
+    const probes: UsageProbes = new UsageProbes({
+        read: async (a) => (a.id === B ? answer() : room(40)), canRead: (a) => (a.id === B ? cannot : null), lastReadingAt: () => null,
+        begins: () => refused.mark(), signedOut: (a, by, since) => { refused.ended(a.id, by, since); void live.refresh(); },
+        offer: (a) => { refused.signedIn(a.id); }, changed: () => { look(); }, now: () => now,
+    });
+    const snapshot = (): AccountsSnapshot => ({ offers: [], providers: accountsView(list, [], { [provider]: A }, { ...live.view() }, { usage: probes.states() }) });
+    /** Every state a window is told of: the badge, and what the last read said. */
+    const look = () => { const a = snapshot().providers.find((p) => p.provider === provider)?.accounts.find((x) => x.id === B); const line = `${a?.live?.signedIn ?? 'unknown'} ${a?.usage?.state === 'failed' ? a.usage.code : a?.usage?.state ?? 'none'}`; if (cards.at(-1) !== line) cards.push(line); };
+    return {
+        list, aux, cli, live, probes, refused, saved, cards, snapshot, later: (ms: number) => { now += ms; },
+        ends: (by: { code: string } | null, how: 'cannot' | 'read' = 'read') => { cannot = by && how === 'cannot' ? { code: by.code, detail: 'said' } : null; answer = by && how === 'read' ? async () => { throw new UsageReadError(by.code, 'said'); } : async () => room(60); },
+        read: async () => { await probes.request(aux, { manual: true }); await live.refresh(); },
+        shown: () => live.view()[B]?.signedIn,
+        targets: () => switchTargets({ provider, accountId: A, window: '5h', leftPct: 2 }, [], accountsToOffer(list, { [provider]: live.view() })).map((t) => t.label),
+    };
+}
+const SIGNED_OUT = { code: USAGE_FAILURE.signedOut }, REFUSED = { code: 'authentication_failed' };
+
+describe.each(['claude', 'codex'] as const)('%s: the read ends in signed out', (provider) => {
+    it('the account is signed out at once, and no state in between has the one without the other', async () => {
+        const w = world(provider);
+        await w.live.refresh();
+        expect([w.shown(), w.targets()]).toEqual([true, ['Aux']]);
+        w.cards.length = 0;
+        w.ends(SIGNED_OUT, 'cannot'); w.cli[B] = false;
+        await w.read();
+        expect([w.shown(), w.targets()]).toEqual([false, []]);
+        expect(w.cards.filter((c) => /^true (signed-out|authentication)/.test(c) || /^(true|unknown) /.test(c) && !/reading|none/.test(c))).toEqual([]);
+        expect(w.cards.at(-1)).toBe(`false ${USAGE_FAILURE.signedOut}`);
+    });
+
+    it('signed in again by the person themselves: the next look shows it, and the old words are gone', async () => {
+        const w = world(provider);
+        w.ends(SIGNED_OUT, 'cannot'); w.cli[B] = false;
+        await w.read();
+        w.cli[B] = true;
+        await w.live.refresh();
+        expect([w.shown(), w.probes.state(B), w.targets()]).toEqual([true, null, ['Aux']]);
+        // And it may be read again, although it was asked less than 15 minutes ago.
+        w.ends(null);
+        expect(await w.probes.request(w.aux)).toBe('read');
+    });
+
+    it.each([USAGE_FAILURE.whoUnknown, USAGE_FAILURE.homeOtherAccount, USAGE_FAILURE.cannotAsk, USAGE_FAILURE.timeout, USAGE_FAILURE.ended, USAGE_FAILURE.noReading, 'server_error', 'overloaded', 'oauth_org_not_allowed', 'unknown'])('a read that could not be made (%s) signs nobody out', async (code) => {
+        const w = world(provider);
+        await w.live.refresh();
+        w.ends({ code });
+        await w.read();
+        expect([w.shown(), w.targets(), w.saved]).toEqual([true, ['Aux'], []]);
+        w.ends({ code }, 'cannot');
+        await w.read();
+        expect([w.shown(), w.targets()]).toEqual([true, ['Aux']]);
+    });
+});
+
+describe('the saved sign-in is refused, and the CLI still says signed in', () => {
+    it('counts, however often the CLI is asked, until a read works', async () => {
+        const w = world('claude');
+        w.ends(REFUSED);
+        await w.read();
+        for (let i = 0; i < 3; i += 1) await w.live.refresh();
+        expect([w.shown(), w.targets(), w.cards.at(-1)]).toEqual([false, [], 'false authentication_failed']);
+        w.ends(null);
+        await w.read();
+        expect([w.shown(), w.targets(), w.probes.state(B)]).toEqual([true, ['Aux'], null]);
+    });
+
+    it('a sign-in ends it', async () => {
+        const w = world('claude');
+        w.ends(REFUSED);
+        await w.read();
+        w.refused.signedIn(B);
+        expect([w.shown(), w.probes.state(B)]).toEqual([true, null]);
+    });
+
+    it('it is kept over a restart, and gone from there once it is over', async () => {
+        const w = world('claude');
+        w.ends(REFUSED);
+        await w.read();
+        expect(w.saved.at(-1)).toEqual([B]);
+        const after = world('claude', { kept: w.saved.at(-1) });
+        await after.live.refresh();
+        expect(after.shown()).toBe(false);
+        after.refused.signedIn(B);
+        expect([after.shown(), after.saved.at(-1)]).toEqual([true, []]);
+    });
+
+    it('a file with something else in it signs nobody out', async () => {
+        for (const kept of [undefined, null, { [B]: true }, 'x', [7]]) { const w = world('claude', { kept }); await w.live.refresh(); expect(w.shown()).toBe(true); }
+    });
+
+    it('Claude Code lets go of it, as it does: then its "signed in" is somebody who signed in', async () => {
+        const w = world('claude');
+        w.ends(REFUSED);
+        await w.read();
+        w.cli[B] = false; await w.live.refresh();
+        w.cli[B] = true; await w.live.refresh();
+        expect([w.shown(), w.probes.state(B)]).toEqual([true, null]);
+    });
+
+    it('the same in the main folder, where a signed-out one names nobody', async () => {
+        const w = world('claude', { main: true });
+        w.ends(REFUSED);
+        await w.read();
+        expect(w.shown()).toBe(false);
+        w.cli[B] = false; await w.live.refresh();
+        expect(w.shown()).toBe(false);
+        w.cli[B] = true; await w.live.refresh();
+        expect(w.shown()).toBe(true);
+    });
+
+    it('it is said also when the CLI does not answer at all', async () => {
+        const w = world('claude');
+        w.ends(REFUSED); w.cli[B] = 'silent';
+        await w.read();
+        expect(w.shown()).toBe(false);
+    });
+});
+
+describe('what was asked before counts for before', () => {
+    it('a read begun with the old sign-in does not sign out the new one', async () => {
+        const w = world('claude');
+        const since = w.refused.mark();
+        w.refused.signedIn(B);
+        w.refused.ended(B, 'refused', since);
+        expect(w.refused.has(B)).toBe(false);
+    });
+
+    it('a look begun before the read ended does not end it', () => {
+        const w = world('claude');
+        const since = w.refused.mark();
+        w.refused.ended(B, 'said', w.refused.mark());
+        w.refused.told(B, true, since);
+        expect(w.refused.has(B)).toBe(true);
+        w.refused.told(B, true, w.refused.mark());
+        expect(w.refused.has(B)).toBe(false);
+    });
+
+    it('signed in while its read is under way: it is read again after that one', async () => {
+        let fail: ((e: unknown) => void) | undefined, reads = 0;
+        const probes = new UsageProbes({ read: () => { reads += 1; return reads === 1 ? new Promise((_r, no) => { fail = no; }) : Promise.resolve(room(50)); }, canRead: () => null, lastReadingAt: () => null, offer: () => {}, changed: () => {}, now: () => NOW });
+        const one = record('claude', B, 'Aux'), old = probes.request(one);
+        await vi.waitFor(() => expect(fail).toBeTypeOf('function'));
+        const fresh = probes.request(one, { atOnce: true });
+        fail!(new UsageReadError('authentication_failed', 'said'));
+        expect([await old, await fresh, reads, probes.state(B)]).toEqual(['failed', 'read', 2, null]);
+    });
+});
+
+describe('a switch asks first', () => {
+    it('a refused account is not signed in for it, whatever the CLI says; one that was not refused is as the CLI says', async () => {
+        const w = world('claude');
+        const ask = vi.fn(async () => true as boolean | null);
+        expect(await w.refused.signedInNow(B, ask)).toBe(true);
+        w.refused.ended(B, 'refused', w.refused.mark());
+        expect(await w.refused.signedInNow(B, ask)).toBe(false);
+        ask.mockResolvedValue(null);
+        expect([await w.refused.signedInNow(B, ask), await w.refused.signedInNow(A, ask)]).toEqual([false, null]);
+    });
+
+    it('one its CLI only said was signed out is as the CLI says now', async () => {
+        const w = world('claude');
+        w.refused.ended(B, 'said', w.refused.mark());
+        expect(await w.refused.signedInNow(B, async () => true)).toBe(true);
+    });
+});
+
+describe('the panel and Settings', () => {
+    const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    let host: HTMLDivElement, root: Root;
+    beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+    afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+    const press = async (el: Element | null | undefined) => { await act(async () => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); };
+    const badge = (el: Element | null) => el?.querySelector('[data-account-live]')?.textContent;
+    const buttons = (el: Element | null) => [...(el?.querySelectorAll('[data-action="account-switch"], [data-action="account-sign-in"]') ?? [])].map((b) => b.textContent?.trim());
+
+    it.each([['claude', SIGNED_OUT], ['codex', SIGNED_OUT], ['claude', REFUSED]] as const)('%s (%o): open all the while, the card turns to Not signed in with Sign in again', async (provider, by) => {
+        const w = world(provider);
+        await w.live.refresh();
+        const acts: unknown[] = [], onAct = vi.fn(async (action: unknown) => { acts.push(action); return { ok: true as const }; });
+        const draw = () => { act(() => root.render(<><AccountsChip view={w.snapshot().providers.find((p) => p.provider === provider)!} offer={null} now={NOW} onAccountsAct={onAct} onSwitch={() => {}} /><AccountsSettings snapshot={w.snapshot()} offerWindows="both" onSetOfferWindows={() => {}} onAct={onAct} now={NOW} /></>)); };
+        draw();
+        await press(host.querySelector(`[data-account-chip="${provider}"]`));
+        const card = () => document.querySelector(`[data-account-popover="${provider}"] [data-account="${B}"]`);
+        const row = () => host.querySelector(`[data-settings-account="${B}"]`);
+        expect([badge(card()), buttons(card()), badge(row()), buttons(row())]).toEqual(['Signed in', ['Switch'], 'Signed in', ['Switch']]);
+
+        w.ends(by); if (by === SIGNED_OUT) w.cli[B] = false;
+        await act(async () => { await w.read(); });
+        draw();
+        expect([badge(card()), buttons(card()), badge(row()), buttons(row())]).toEqual(['Not signed in', ['Sign in again'], 'Not signed in', ['Sign in again']]);
+        expect(card()!.textContent).toContain(usageFailureWords(by.code, provider).words);
+        await press(card()!.querySelector('[data-action="account-sign-in"]'));
+        await press(row()!.querySelector('[data-action="account-sign-in"]'));
+        expect(acts.filter((x) => (x as { kind: string }).kind !== 'read-usage')).toEqual([{ kind: 'sign-in', id: B }, { kind: 'sign-in', id: B }]);
+    });
+
+    it('the active account of the main folder, once refused, can be signed in from the panel', () => {
+        const out: ClaudeAccountLive = { signedIn: false, method: 'none', billing: 'unknown', email: null, org: null, plan: null, loginExpiresAt: null, directoryMatched: true, check: { state: 'signedOut', differences: [] } };
+        const known = [{ id: A, provider: 'claude', label: 'Main', identity: { email: 'main@example.invalid', plan: null } }];
+        const draw = (live: Record<string, ClaudeAccountLive>) => { act(() => root.render(<AccountsChip view={accountsView(known, [], { claude: A }, live)[0]!} offer={null} now={NOW} onAccountsAct={async () => ({ ok: true })} onSwitch={() => {}} />)); };
+        draw({ [A]: out });
+        act(() => { host.querySelector('[data-account-chip="claude"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+        const pane = () => document.querySelector(`[data-account="${A}"]`);
+        expect(buttons(pane())).toEqual(['Sign in again']);
+        // CONTROL: not known, so nothing is offered: a new folder would take its place.
+        draw({});
+        expect(buttons(pane())).toEqual([]);
+    });
+});

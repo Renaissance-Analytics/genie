@@ -3,6 +3,7 @@ import { accountPayment, type PaymentFacts } from '../core/account-payment.js';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
 import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../core/plan-name.js';
+import type { RefusedSignIns } from '../core/refused-sign-ins.js';
 import type { KnownAccount } from '../core/switch-offer.js';
 
 /**
@@ -23,6 +24,7 @@ export interface ClaudeAccountsLivePorts {
     readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
     /** Something shown changed: windows re-read the accounts. */
     readonly changed: () => void;
+    readonly signedOut?: RefusedSignIns;
 }
 
 const sameEmail = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
@@ -177,6 +179,7 @@ export interface CodexAccountsLivePorts {
     readonly describe: (configDir: string | null) => Promise<CodexStatus>;
     readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
     readonly changed: () => void;
+    readonly signedOut?: RefusedSignIns;
 }
 interface CodexStatus { readonly signedIn: boolean; readonly email?: string | null; readonly subscriptionType?: string }
 
@@ -190,7 +193,7 @@ const codexLive = (status: CodexStatus): ClaudeAccountLive => ({
  * EACH CODEX ACCOUNT'S STATE (Tynn #1190), asked of Codex in its own folder, and once in the main home. That one holds ONE sign-in, so
  * every other account listed there from an earlier switch IS signed out and says so, with Sign in as its one action.
  */
-export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'changed'>): Promise<Record<string, ClaudeAccountLive>> {
+export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'changed' | 'signedOut'>): Promise<Record<string, ClaudeAccountLive>> {
     const codex = ports.accounts().filter((a) => a.provider === 'codex');
     const next: Record<string, ClaudeAccountLive> = {};
     const home = codex.filter((a) => a.configDir === undefined);

@@ -1,6 +1,7 @@
 import type { AccountRecord } from './accounts.js';
 import type { CliReading } from './cli-readings.js';
 import type { Headroom } from './headroom.js';
+import type { SignedOutBy } from './refused-sign-ins.js';
 import { USAGE_FAILURE, usageFailureCode, type UsageFailure } from './usage-failure.js';
 
 /** A reading of an account younger than this needs no probe; and no account is probed twice in it (Tynn #1084). */
@@ -36,6 +37,8 @@ export interface UsageProbePorts {
     readonly lastReadingAt: (accountId: string) => number | null;
     /** The reading, offered under THAT account (never another's, #1070). */
     readonly offer: (account: AccountRecord, room: Headroom) => void;
+    readonly begins?: () => number;
+    readonly signedOut?: (account: AccountRecord, by: SignedOutBy, since: number) => void;
     /** Something the panel shows changed. */
     readonly changed: () => void;
     readonly now: () => number;
@@ -146,6 +149,8 @@ export class UsageProbes {
         for (const id of new Set([...this.#running.keys(), ...this.#failed.keys()])) { const s = this.state(id); if (s) out[id] = s; }
         return out;
     }
+
+    signedInAgain(_accountId: string): void {}
 
     /** A forgotten account leaves (Tynn #484). */
     forget(accountId: string): void { this.#askedAt.delete(accountId); this.#failed.delete(accountId); }
