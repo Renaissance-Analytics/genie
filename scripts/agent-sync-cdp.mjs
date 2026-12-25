@@ -371,7 +371,7 @@ try {
     // Tynn has none, and an agent here must have one: only its own can be used.
     purpose('Keeps the maps.');
     await set('setMode', 'automated');
-    check(await quiet('synced') && remote().purpose?.description === 'Keeps the maps.', 'C10-what-it-is-for-goes-to-tynn', remote().purpose);
+    check(Boolean(await waitFor('what it is for in Tynn', async () => remote().purpose?.description === 'Keeps the maps.')) && await quiet('synced'), 'C10-what-it-is-for-goes-to-tynn', remote().purpose);
     tynn.state.down = true;
     purpose('Keeps the sea charts.');
     await set('setMode', 'manual');
