@@ -283,10 +283,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
 }
 
 /**
- * WHETHER THE ACTIVE ACCOUNT CAN SIGN IN HERE: one with a folder of its own that is not signed in, and Codex's main one once Codex says
- * it is signed out. While it may be signed in nothing is offered: a new folder would take its place.
+ * WHETHER THE ACTIVE ACCOUNT CAN SIGN IN HERE: one with a folder of its own that is not signed in, and the main one once it is known to
+ * be signed out (Codex says so; Claude refused it, Tynn #1325). While it may be signed in nothing is offered: a new folder would take its place.
  */
-const canSignIn = (a: AccountView): boolean => (a.ownDirectory === true ? a.live?.signedIn !== true : a.provider === 'codex' && a.live?.signedIn === false);
+const canSignIn = (a: AccountView): boolean => (a.ownDirectory === true ? a.live?.signedIn !== true : a.live?.signedIn === false);
 
 /** The plan chip, only when the plan is known (Tynn #988: a chip reading "unknown" told the person nothing). */
 export function PlanChip({ plan }: { plan: string | null }) {

@@ -3,7 +3,6 @@ import { accountPayment, type PaymentFacts } from '../core/account-payment.js';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
 import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../core/plan-name.js';
-import type { RefusedSignIns } from '../core/refused-sign-ins.js';
 import type { KnownAccount } from '../core/switch-offer.js';
 
 /**
@@ -24,7 +23,7 @@ export interface ClaudeAccountsLivePorts {
     readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
     /** Something shown changed: windows re-read the accounts. */
     readonly changed: () => void;
-    readonly signedOut?: RefusedSignIns;
+    readonly signedOut?: SignedOutBook;
 }
 
 const sameEmail = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
@@ -77,22 +76,33 @@ export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<P
     return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, signedIn: claudeSignedInByView(a, all, views[a.provider] ?? {}), payment: accountPayment({ live: views[a.provider]?.[a.id], plan: a.identity.plan, method: a.method }), ...(a.identity.email === null && a.configDir === undefined && views[a.provider]?.[a.id] === undefined ? { nobody: true as const } : {}) }));
 }
 
+/** The accounts whose last read ended in signed out, and what a look at them says of that (Tynn #1325). */
+export interface SignedOutBook {
+    readonly mark: () => number;
+    readonly told: (id: string, signedIn: boolean, since: number) => void;
+    readonly over: (view: Readonly<Record<string, ClaudeAccountLive>>, ids: readonly string[]) => Readonly<Record<string, ClaudeAccountLive>>;
+}
+
 /** What a read of every account of one provider says, kept and read again (the class below); `read` never rejects for one account. */
 abstract class AccountsLive {
-    protected abstract read(): Promise<Record<string, ClaudeAccountLive>>;
+    /** `since`: when it began, for the book of signed-out ones. */
+    protected abstract read(since: number): Promise<Record<string, ClaudeAccountLive>>;
+    protected abstract ids(): readonly string[];
+    readonly #out: SignedOutBook | undefined;
     readonly #changed: () => void;
     #view: Readonly<Record<string, ClaudeAccountLive>> = {};
     #running: Promise<void> | null = null;
     #at = 0;
 
-    constructor(changed: () => void) { this.#changed = changed; }
+    constructor(changed: () => void, out?: SignedOutBook) { this.#changed = changed; this.#out = out; }
 
-    view(): Readonly<Record<string, ClaudeAccountLive>> { return this.#view; }
+    /** One whose read ended in signed out is signed out here too, whatever the last look said (Tynn #1325). */
+    view(): Readonly<Record<string, ClaudeAccountLive>> { return this.#out ? this.#out.over(this.#view, this.ids()) : this.#view; }
 
     /** The view now, and a refresh behind it when it is older than `maxAgeMs`: a window reading the accounts is when to ask again. */
     current(maxAgeMs: number): Readonly<Record<string, ClaudeAccountLive>> {
         this.refreshIfOlder(maxAgeMs);
-        return this.#view;
+        return this.view();
     }
 
     /** Refresh when the last one is older than `maxAgeMs` (a window opening the popover asks for this). */
@@ -103,7 +113,7 @@ abstract class AccountsLive {
     /** The view, read again first unless that was done in the last `maxAgeMs` (0: always). What it costs is said before a switch (Tynn #1205). */
     async upToDate(maxAgeMs: number, now = Date.now()): Promise<Readonly<Record<string, ClaudeAccountLive>>> {
         if (this.#running !== null || now - this.#at >= maxAgeMs) await this.refresh();
-        return this.#view;
+        return this.view();
     }
 
     /**
@@ -127,9 +137,11 @@ abstract class AccountsLive {
     #again: Promise<void> | null = null;
 
     async #refresh(): Promise<void> {
-        const next = await this.read();
+        const since = this.#out?.mark() ?? 0;
+        const next = await this.read(since);
         const before = JSON.stringify(this.#view);
         this.#view = next;
+        for (const [id, live] of Object.entries(next)) this.#out?.told(id, live.signedIn, since);
         if (JSON.stringify(next) !== before) this.#changed();
     }
 }
@@ -137,9 +149,10 @@ abstract class AccountsLive {
 export class ClaudeAccountsLive extends AccountsLive {
     readonly #p: ClaudeAccountsLivePorts;
 
-    constructor(ports: ClaudeAccountsLivePorts) { super(ports.changed); this.#p = ports; }
+    constructor(ports: ClaudeAccountsLivePorts) { super(ports.changed, ports.signedOut); this.#p = ports; }
+    protected ids(): readonly string[] { return this.#p.accounts().filter((a) => a.provider === 'claude').map((a) => a.id); }
 
-    protected async read(): Promise<Record<string, ClaudeAccountLive>> {
+    protected async read(since: number): Promise<Record<string, ClaudeAccountLive>> {
         const claude = this.#p.accounts().filter((a) => a.provider === 'claude');
         const next: Record<string, ClaudeAccountLive> = {};
         const tell = async (account: AccountRecord, status: ClaudeAccountStatus & ClaudePlanFacts, configDir: string | null) => {
@@ -165,6 +178,8 @@ export class ClaudeAccountsLive extends AccountsLive {
             const dir = this.#p.defaultDir();
             try {
                 const status = await this.#p.describe(dir);
+                // Nobody at all: a refused sign-in of the main folder has been let go (Tynn #1325). No account is shown for it, as before.
+                if (!status.signedIn) for (const a of home) this.#p.signedOut?.told(a.id, false, since);
                 const owner = home.find((a) => sameEmail(a.identity.email, status.email));
                 if (owner) await tell(owner, status, dir);
             } catch { /* says nothing */ }
@@ -179,7 +194,7 @@ export interface CodexAccountsLivePorts {
     readonly describe: (configDir: string | null) => Promise<CodexStatus>;
     readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
     readonly changed: () => void;
-    readonly signedOut?: RefusedSignIns;
+    readonly signedOut?: SignedOutBook;
 }
 interface CodexStatus { readonly signedIn: boolean; readonly email?: string | null; readonly subscriptionType?: string }
 
@@ -222,6 +237,7 @@ export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'ch
 
 export class CodexAccountsLive extends AccountsLive {
     readonly #p: CodexAccountsLivePorts;
-    constructor(ports: CodexAccountsLivePorts) { super(ports.changed); this.#p = ports; }
+    constructor(ports: CodexAccountsLivePorts) { super(ports.changed, ports.signedOut); this.#p = ports; }
+    protected ids(): readonly string[] { return this.#p.accounts().filter((a) => a.provider === 'codex').map((a) => a.id); }
     protected read(): Promise<Record<string, ClaudeAccountLive>> { return codexAccountStates(this.#p); }
 }
