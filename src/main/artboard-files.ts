@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
-import { lstat, open, readFile, realpath } from 'node:fs/promises';
+import { lstat, open, realpath } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import { BOARD_DIR, BOARD_INDEX, mimeFor, parseBoard, versionsOf, wantsVerdict, type BoardPost, type TrailEntry } from '../core/artboard.js';
+import { BOARD_DIR, BOARD_INDEX, mimeFor, versionsOf, wantsVerdict, type BoardPost, type TrailEntry } from '../core/artboard.js';
 import { BLOB_READ_BYTES, type BlobSource } from '../core/local-blobs.js';
+import { boardPosts } from './artboard-index.js';
 import { beginArtboardBuildTiming } from './artboard-build-timing.js';
+import { LeftAlone, readPersonsFile } from './persons-file.js';
 
 interface ArtifactHandle {
     stat(options: { bigint: true }): Promise<BigIntStats>;
@@ -24,7 +26,7 @@ export interface ArtboardArtifact {
 /** One VERSION of an item (Tynn #739): the newest carries the verdict, pin and trail; `version`/`versionCount` only when there is more than one. */
 export interface ArtboardFilePost extends Omit<BoardPost, 'file' | 'agentId' | 'askVerdict' | 'versions' | 'trail' | 'agentName'> { askVerdict: boolean; artifact: ArtboardArtifact; version?: number; versionCount?: number; poster?: string; trail?: TrailEntry[] }
 export interface ArtboardFilesBoard { posts: ArtboardFilePost[]; error?: string }
-const IO: ArtifactIo = { readFile: path => readFile(path, 'utf8'), lstat: (path, options) => lstat(path, options), realpath, open };
+const IO: ArtifactIo = { readFile: async path => (await readPersonsFile(path)).text ?? '', lstat: (path, options) => lstat(path, options), realpath, open };
 const version = (stat: BigIntStats) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
 const changed = () => new Error('The ArtBoard artifact changed since the board was listed; refresh the board.');
 const inspectionError = (error: unknown): string => {
@@ -48,8 +50,11 @@ export async function readArtboardFiles(root: string, io: ArtifactIo = IO): Prom
         try {
             const index = join(directory, BOARD_INDEX), stat = await io.lstat(index, { bigint: true });
             if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('not a regular board index');
-            posts = parseBoard(await io.readFile(index));
-        } catch { return { posts: [] }; }
+            posts = boardPosts(await io.readFile(index));
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { posts: [] };
+            return { posts: [], error: error instanceof LeftAlone ? `The ArtBoard’s list .artboard/${error.message}` : 'The ArtBoard’s list could not be inspected.' };
+        }
         const out: ArtboardFilePost[] = [];
         for (const post of posts) for (const [index, revision] of versionsOf(post).entries()) {
             const versions = versionsOf(post), latest = index === versions.length - 1;

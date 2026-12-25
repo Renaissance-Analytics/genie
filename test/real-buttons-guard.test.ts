@@ -50,6 +50,12 @@ describe('the scanner (positive and negative controls: it can see each violation
         expect(rules("const A = () => <div className={['a', on ? 'cursor-pointer' : ''].filter(Boolean).join(' ')} />;")).toEqual(['pointer-without-handler']);
     });
 
+    it('takes `run` as the press of a HostButton, and of nothing else', () => {
+        expect(rules('const A = () => <HostButton action="whats-new.open" run={go} className="cursor-pointer">New</HostButton>;')).toEqual([]);
+        expect(rules('const A = () => <HostButton action="whats-new.open" className="cursor-pointer">New</HostButton>;')).toEqual(['pointer-without-handler']);
+        expect(rules('const A = () => <><Card run={go} className="cursor-pointer" /><div run={go} className="cursor-pointer" /></>;')).toEqual(['pointer-without-handler', 'pointer-without-handler']);
+    });
+
     it('does NOT count a <button> in a comment or a string, a fancy <Button>, or a click on a real control', () => {
         const src = [
             '// <button onClick={x}>old</button>',

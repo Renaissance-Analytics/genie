@@ -1,0 +1,50 @@
+import { turnStopOffered } from './agent-view.js';
+import type { HostActionName } from './host-actions.js';
+import type { LiveSession } from './roster.js';
+
+/** What the host says now, as much of it as ends a press. Anything not there is not known, and ends nothing. */
+export interface HostSays {
+    /** The agents on screen, by id. */
+    readonly sessions?: ReadonlyMap<string, LiveSession | null> | undefined;
+    /** Every agent's row: what holds it. */
+    readonly rows?: readonly { readonly id: string; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
+    /** The runs under way: when each started tells one from the next. `null` = not known. */
+    readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
+    /** The switch offers standing. `null` = not known. */
+    readonly offers?: readonly { readonly id: string }[] | null | undefined;
+    /** Why Genie's own tools do not serve. `null` = they do; absent = not known. */
+    readonly mcp?: { readonly trying: boolean } | null | undefined;
+    readonly update?: { readonly phase: string; readonly installing?: { readonly step: string } | undefined } | null | undefined;
+}
+
+/** `null`: this action is safe to repeat, and ends with its answer. */
+function outcome(action: HostActionName, of: string, now: HostSays): boolean | null {
+    const session = now.sessions?.get(of), row = now.rows?.find((r) => r.id === of), update = now.update;
+    switch (action) {
+        case 'agent.start': return session?.running === true;
+        case 'agent.stop': return session !== undefined && session?.running !== true;
+        case 'agent.stop-turn': return session !== undefined && !turnStopOffered(session);
+        case 'agent.resume-limit': return row !== undefined && (row.limit == null || row.limit.state === 'open');
+        case 'agent.account-retry': return row !== undefined && row.accountPaused == null;
+        case 'accounts.dismiss-offer': return now.offers != null && !now.offers.some((o) => o.id === of);
+        case 'mcp.retry': return now.mcp === null;
+        case 'update.download': return update != null && update.phase !== 'available';
+        case 'update.install': return update != null && update.phase === 'installing';
+        case 'update.force': return update != null && update.installing?.step !== 'waiting';
+        default: return null;
+    }
+}
+
+/**
+ * WHAT ENDS A PRESS WITHOUT ITS ANSWER (Tynn #1285): the host shows the outcome, and did not when it last spoke. For everything
+ * that is not safe to repeat (core/host-actions.ts), so no button stays held by a press whose work is over.
+ */
+export function pressOver(action: HostActionName, of: string, before: HostSays | null, now: HostSays): boolean {
+    // A try that began has ended, or the run that was stopped is not the one there now.
+    if (action === 'mcp.retry' && before?.mcp?.trying === true && now.mcp?.trying === false) return true;
+    if (action === 'flow.stop') {
+        const was = before?.flows?.find((f) => f.flowId === of);
+        return was !== undefined && now.flows != null && !now.flows.some((f) => f.flowId === of && f.at === was.at);
+    }
+    return outcome(action, of, now) === true && (before === null || outcome(action, of, before) !== true);
+}

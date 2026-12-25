@@ -1,3 +1,4 @@
+import type { CallsNow } from './call-state.js';
 import { turnsOf } from './agent-index.js';
 import type { LiveSession } from './roster.js';
 import type { TimedEvent } from './stream-view.js';
@@ -37,8 +38,8 @@ export interface TurnCard {
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 const thousands = (n: number): string => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n));
 
-export function turnCards(rows: readonly TimedEvent[], session: LiveSession | null, root: string | null): readonly TurnCard[] | null {
-    const walked = turnsOf(rows, root);
+export function turnCards(rows: readonly TimedEvent[], session: LiveSession | null, root: string | null, calls?: CallsNow): readonly TurnCard[] | null {
+    const walked = turnsOf(rows, root, calls);
     if (walked === null) return null;
     const { turns, deltas } = walked;
     const latest = turns.at(-1)!;

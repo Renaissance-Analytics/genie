@@ -7,7 +7,7 @@ import { ensureEnvelopeDirty, nodeDirtyFs } from './envelope-dirty.js';
 import { writeAgentRouters } from './agent-routers.js';
 import { writeAgentSkills } from './agent-skills.js';
 import { writeAgentProtocol } from './config-sync-targets.js';
-import { CHANGE_TRIES, ChangedMeanwhile, inTurn, readPersonsFile, replacePersonsFile, type Seen } from './persons-file.js';
+import { CHANGE_TRIES, ChangedMeanwhile, inTurn, readPersonsFile, replacePersonsFile, saidInWords, type Seen } from './persons-file.js';
 import type { SettingsStore } from './settings-store.js';
 
 const NOTHING: Seen = { bytes: null, text: null };
@@ -21,32 +21,42 @@ const whereThereIs = async <T>(look: () => Promise<T>, otherwise: T): Promise<T>
 
 /**
  * The files of one step. What lies directly in the workspace (AGENTS.md, CLAUDE.md, RULES.md) is the person's: read and replaced as
- * persons-file.ts says, and known by what this step read of it. The rest, under `.agents` and `.claude`, is Genie's own.
+ * persons-file.ts says, and known by what this step read of it. The rest, under `.agents` and `.claude`, is Genie's own: written as it
+ * always was, and what the system refuses is said in the same words (Tynn #1308).
  */
 function nodeFs(workspacePath: string, touched: (path: string) => void) {
     const seen = new Map<string, Seen>();
     const persons = (p: string): boolean => resolve(dirname(p)) === resolve(workspacePath);
-    const isFolder = (p: string) => whereThereIs(async () => (await stat(p)).isDirectory(), false);
+    const look = <T>(p: string, run: () => Promise<T>, otherwise: T): Promise<T> => saidInWords('read', p, () => whereThereIs(run, otherwise));
+    const isFolder = (p: string) => look(p, async () => (await stat(p)).isDirectory(), false);
     return {
         read: async (p: string) => {
-            if (!persons(p)) return whereThereIs<string | null>(() => readFile(p, 'utf8'), null);
+            if (!persons(p)) return look<string | null>(p, () => readFile(p, 'utf8'), null);
             const found = await readPersonsFile(p);
             seen.set(p, found);
             return found.text;
         },
         write: async (p: string, text: string) => {
             if (persons(p)) await replacePersonsFile(workspacePath, p, seen.get(p) ?? NOTHING, text);
-            else { await mkdir(dirname(p), { recursive: true }); await writeFile(p, text, 'utf8'); }
+            else await saidInWords('written', p, async () => { await mkdir(dirname(p), { recursive: true }); await writeFile(p, text, 'utf8'); });
             touched(p);
         },
-        copy: async (from: string, to: string) => { await mkdir(dirname(to), { recursive: true }); await copyFile(from, to); touched(to); },
-        remove: async (p: string) => { if (await whereThereIs(async () => { await unlink(p); return true; }, false)) touched(p); },
-        unlink: async (p: string) => { await unlink(p); touched(p); },
-        list: async (d: string) => ((await isFolder(d)) ? readdir(d) : []),
+        copy: async (from: string, to: string) => {
+            await saidInWords('written', to, () => mkdir(dirname(to), { recursive: true }));
+            // One call reads one file and writes the other, and does not say which failed: only a disk that takes nothing is about the copy.
+            await copyFile(from, to).catch((error: NodeJS.ErrnoException) => {
+                const full = ['ENOSPC', 'EDQUOT', 'EROFS'].includes(error.code ?? '');
+                return saidInWords(full ? 'written' : 'read', full ? to : from, () => Promise.reject(error));
+            });
+            touched(to);
+        },
+        remove: async (p: string) => { if (await saidInWords('written', p, () => whereThereIs(async () => { await unlink(p); return true; }, false))) touched(p); },
+        unlink: async (p: string) => { await saidInWords('written', p, () => unlink(p)); touched(p); },
+        list: async (d: string) => ((await isFolder(d)) ? saidInWords('read', d, () => readdir(d)) : []),
         removeDir: async (d: string) => { try { await rmdir(d); } catch { /* not empty or not there: left as it is */ } },
         isFolder,
-        isSymlink: (p: string) => whereThereIs(async () => (await lstat(p)).isSymbolicLink(), false),
-        exists: (p: string) => whereThereIs(async () => { await lstat(p); return true; }, false),
+        isSymlink: (p: string) => look(p, async () => (await lstat(p)).isSymbolicLink(), false),
+        exists: (p: string) => look(p, async () => { await lstat(p); return true; }, false),
     };
 }
 

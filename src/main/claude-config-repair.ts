@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
 import type { ClaudeConfigRepair } from '../core/claude-config-repair.js';
+import { couldNotBe, LeftAlone } from './persons-file.js';
 
 /**
  * PUTTING A DAMAGED .claude.json RIGHT (Tynn #1226). Claude Code quits at every start while its own global settings file is not
@@ -63,7 +64,7 @@ async function keep(bytes: Buffer, path: string, mode: number): Promise<void> {
     } catch (error) {
         if (codeOf(error) !== 'EEXIST') { await rm(path, { force: true }).catch(() => {}); throw error; }
     }
-    if (!(await readFile(path)).equals(bytes)) throw new Error(`${path} is already there with something else in it`);
+    if (!(await readFile(path)).equals(bytes)) throw new Error(`${basename(path)} is already there with something else in it.`);
 }
 
 /**
@@ -71,6 +72,7 @@ async function keep(bytes: Buffer, path: string, mode: number): Promise<void> {
  * `agreed` it is done. A file that can be read, or is not there, needs nothing.
  */
 export async function repairClaudeConfig(place: ClaudeConfigPlace, agreed: string | null): Promise<ClaudeConfigRepair> {
+    let doing: 'read' | 'written' = 'read';
     try {
         // A link is followed to the file it names: that file is put right, and the link stays.
         const real = await realpath(place.file);
@@ -82,6 +84,7 @@ export async function repairClaudeConfig(place: ClaudeConfigPlace, agreed: strin
         if (agreed !== plan.agreed) return { ok: true, done: false, plan };
 
         const mode = (await stat(real)).mode & 0o777;
+        doing = 'written';
         await keep(bytes, join(dirname(real), kept), mode);
         const temp = `${real}.genie-${randomBytes(4).toString('hex')}.tmp`;
         if (copy) {
@@ -97,6 +100,7 @@ export async function repairClaudeConfig(place: ClaudeConfigPlace, agreed: strin
         return { ok: true, done: true, put: copy ? 'copy' : 'defaults' };
     } catch (error) {
         if (codeOf(error) === 'ENOENT') return { ok: true, done: true, put: null };
-        return { ok: false, reason: `Genie could not repair ${place.file}, and left it as it was: ${reasonOf(error)}` };
+        // The person reads why in words; the code and the path are in the log (Tynn #1308).
+        return { ok: false, reason: codeOf(error) === undefined ? `Genie left ${NAME} as it is: ${reasonOf(error)}` : new LeftAlone(place.file, couldNotBe(doing, place.file, error)).message };
     }
 }

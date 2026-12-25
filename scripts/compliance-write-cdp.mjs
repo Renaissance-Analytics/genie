@@ -23,16 +23,14 @@
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { signInToGithub, startFakeGithub } from './fake-github.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer as createHttpServer } from 'node:http';
-import { createServer as createHttpsServer } from 'node:https';
 import { createRequire } from 'node:module';
-import { connect as netConnect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 process.env.GENIE_PAGE_PROBE ??= '1';
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and writes a keychain entry; it runs only on CI or a test machine'); process.exit(2); }
@@ -89,23 +87,12 @@ writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(Object.entries(fo
 writeFileSync(join(runtime, 'agents.json'), '[]');
 writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
 seedWhatsNewSeen(genieHome);
-writeFileSync(join(genieHome, 'github.json'), JSON.stringify({ version: 1, state: 'signed-in', login: 'example', name: null, source: 'sign-in' }), { mode: 0o600 });
 
 // ── THE FAKE GITHUB: two public repos; of `notes` it says what GitHub says of a repo this sign-in does not see ──
-const asked = [];
 /** How long GitHub takes to answer: what Genie shows meanwhile can be looked at. */
 let slow = 0;
-const PUBLIC = ['storefront', 'ledger', 'catalog', 'blocked', 'archive', 'gallery'].map((name) => `/repos/example/${name}`);
-function githubAnswers(req, res) {
-    const path = (req.url ?? '/').split('?')[0];
-    const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
-    if (req.headers.authorization !== `Bearer ${TOKEN}`) return reply(401, { message: 'Bad credentials' });
-    if (path === '/user') return reply(200, { login: 'example', name: null });
-    if (path === '/user/installations') return reply(200, { total_count: 0, installations: [] });
-    if (path.startsWith('/repos/')) asked.push(path);
-    if (PUBLIC.includes(path)) { setTimeout(() => reply(200, { private: false }), slow); return; }
-    return reply(404, { message: 'Not Found' });
-}
+const PUBLIC = ['storefront', 'ledger', 'catalog', 'blocked', 'archive', 'gallery'].map((name) => `example/${name}`);
+let github = null;
 
 class Cdp {
     #socket; #next = 1; #pending = new Map();
@@ -143,7 +130,6 @@ class Cdp {
 let phone = null;
 let app = null;
 let cdp = null;
-const servers = [];
 const ev = (expression, ...args) => cdp.evaluate(expression, ...args);
 async function until(label, read, ms = 60_000) {
     const end = Date.now() + ms;
@@ -184,7 +170,7 @@ async function endApp() {
 }
 async function finish() {
     if (!(await endApp())) check(false, 'z-everything-started-is-ended');
-    for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* gone */ } }
+    github?.close();
     if (failures.length > 0) {
         try { for (const line of readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8').split('\n').slice(-60)) console.log(line.slice(0, 240)); }
         catch (error) { console.log(`--- no host log: ${error instanceof Error ? error.message : String(error)}`); }
@@ -195,18 +181,14 @@ async function finish() {
 }
 setTimeout(() => { check(false, 'the-7-min-cap'); void finish(); }, 7 * 60_000).unref();
 
-let proxyPort = 0;
-let caFile = '';
 async function launch(tag) {
-    const env = {
+    const env = github.environment({
         ...process.env,
         HOME: home, GENIE_HOME: genieHome,
         XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
         TMPDIR: temp, GENIE_PAGE_PROBE: '1',
-        HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`, SSL_CERT_FILE: caFile,
         PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
-    };
-    for (const name of ['https_proxy', 'NO_PROXY', 'no_proxy', 'HTTP_PROXY', 'http_proxy']) delete env[name];
+    });
     const logFd = openSync(join(OUT, `electron-${tag}.log`), 'a');
     app = spawn(require('electron'), ['.', '--no-sandbox', '--password-store=basic', `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: true });
     const page = await (async () => { const end = Date.now() + 90_000; while (Date.now() < end) { try { const p = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
@@ -255,34 +237,8 @@ const ignored = (workspace) => { try { return readFileSync(join(folders[workspac
 const saved = (workspace) => { try { return JSON.parse(readFileSync(join(folders[workspace], PROFILE), 'utf8')).answers; } catch { return null; } };
 
 try {
-    // A CA and a leaf for GitHub's API, by Genie's own builder.
-    const out = join(root, 'x509.mjs');
-    require('esbuild').buildSync({ entryPoints: [join(ROOT, 'src/main/x509.ts')], bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'silent' });
-    const { issueCa, issueLeaf } = await import(pathToFileURL(out).href);
-    const notBefore = new Date(Date.now() - 86_400_000);
-    const notAfter = new Date(Date.now() + 30 * 86_400_000);
-    const ca = issueCa({ commonName: 'Compliance Write Test CA', organization: 'Genie Test', notBefore, notAfter });
-    const leaf = issueLeaf(ca, ['api.github.com'], notBefore, notAfter);
-    caFile = join(root, 'ca.crt');
-    writeFileSync(caFile, ca.certPem);
-    const fake = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, githubAnswers);
-    servers.push(fake);
-    await new Promise((r) => fake.listen(0, '127.0.0.1', r));
-    const fakePort = fake.address().port;
-    const proxy = createHttpServer();
-    servers.push(proxy);
-    proxy.on('connect', (req, client, head) => {
-        client.on('error', () => client.destroy());
-        if (req.url !== 'api.github.com:443') { client.end('HTTP/1.1 502 Only GitHub Here\r\n\r\n'); return; }
-        const up = netConnect(fakePort, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
-        up.on('error', () => client.destroy());
-        client.on('error', () => up.destroy());
-    });
-    await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
-    proxyPort = proxy.address().port;
-
-    const { AsyncEntry } = require('@napi-rs/keyring');
-    await new AsyncEntry('Genie', 'github/access', { linux: { store: 'secret-service' } }).setPassword(TOKEN);
+    github = await startFakeGithub({ dir: root, token: TOKEN, publicRepos: PUBLIC, slow: () => slow });
+    await signInToGithub(genieHome, TOKEN);
 
     say('launching');
     await launch('a');
@@ -293,7 +249,7 @@ try {
 
     // 1. A PUBLIC REPO: held, with the warning.
     const first = await until('the host to answer for compliance', async () => { const r = await answer('storefront', { 'Q-CARD-DATA': 'no' }); return r && (r.ok || r.held) ? r : null; });
-    check(first?.ok === false && first.held === 'public' && asked.includes('/repos/example/storefront'), '1a-github-says-public-and-the-write-is-held', JSON.stringify(first));
+    check(first?.ok === false && first.held === 'public' && github.asked.includes('/repos/example/storefront'), '1a-github-says-public-and-the-write-is-held', JSON.stringify(first));
     const warned = await shown('This repo is public. A gap review committed here publishes its weak spots.');
     check(warned?.cls === 'action' && warned.text.includes('storefront') && ['Add to .gitignore', 'Write anyway', 'Don’t save'].every((b) => warned.buttons.includes(b)), '1b-one-card-says-the-warning-names-the-workspace-and-has-the-three-answers', JSON.stringify(warned));
     check(!existsSync(join(folders.storefront, '.ai')), '1c-nothing-is-written');
