@@ -18,6 +18,7 @@ import { PACKAGE_TRACKS, type PackageTrack } from '../src/core/track-manifest.js
 import {
     fingerprintAssetName, fingerprintOf, hostOnlyFiles, lastPublished, parseRoundTag, tracksToRelease, type ReleaseListing, type TrackFingerprints,
 } from '../src/core/track-release-plan.js';
+import { HOST_IDENTITY_FILE, readHostIdentity } from './host-identity.mjs';
 import { APP_NOTICES, BROWSER_NOTICES, THIRD_PARTY_FILE } from './third-party-notices.mjs';
 import { BROWSER_JSON, LICENCE_FILES } from './track-packages.mjs';
 
@@ -45,11 +46,14 @@ function fingerprints(): TrackFingerprints {
     if (!existsSync('dist/main/host.js')) throw new Error('dist/main/host.js is not built: npm run build first');
     const dist = walk('dist');
     const read = (p: string) => (existsSync(p) && statSync(p).isFile() ? readFileSync(p, 'utf8') : null);
-    const mainEntries = dist.filter((p) => /^dist\/main\/[^/]+\.js$/.test(p) && p !== 'dist/main/host.js');
-    const hostOnly = new Set(hostOnlyFiles('dist/main/host.js', mainEntries, read));
+    // What the host is, as the updater knows it (Tynn #1318). A file the window uses too counts for both.
+    const hostFiles = Object.keys(readHostIdentity('dist/main/host.js').files).map((name) => `dist/main/${name}`);
+    const windowFiles = dist.filter((p) => /^dist\/main\/[^/]+\.js$/.test(p) && !hostFiles.includes(p));
+    const identity = `dist/main/${HOST_IDENTITY_FILE}`;
+    const notTheWindows = new Set([...hostOnlyFiles(hostFiles, windowFiles, read), identity]);
     const shared = ['package.json', 'package-lock.json', 'scripts/track-packages.mjs', 'scripts/build-track-packages.mjs'];
-    const client = [...dist.filter((p) => !hostOnly.has(p)), ...shared, 'electron-builder.yml', 'scripts/after-pack.cjs', ...walk('build')];
-    const host = [...hostOnly, ...shared, 'scripts/fetch-caddy.ts', 'scripts/caddy-licence.ts', APP_NOTICES, 'src/core/engine-protocol.ts'];
+    const client = [...dist.filter((p) => !notTheWindows.has(p) && !notTheWindows.has(p.replace(/\.map$/, ''))), ...shared, 'electron-builder.yml', 'scripts/after-pack.cjs', ...walk('build')];
+    const host = [...hostFiles, identity, ...shared, 'scripts/fetch-caddy.ts', 'scripts/caddy-licence.ts', APP_NOTICES, 'src/core/engine-protocol.ts'];
     // In every package (Tynn #1202): a changed licence releases every track.
     const licences = LICENCE_FILES.map(entry);
     const launcher = walk('native/launcher', (rel) => /^native\/launcher\/target[^/]*$/.test(rel)).concat('build/tray-icon.png',

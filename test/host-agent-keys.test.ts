@@ -236,6 +236,7 @@ describe('the host holds, and what a window can ask of it', () => {
             probe: async () => ({ ok: true }),
             get: async (name) => { const value = held.get(name); return value === undefined ? { kind: 'missing' } : { kind: 'value', value }; },
             set: async (name, value) => { held.set(name, value); return { ok: true }; },
+            delete: async (name) => { held.delete(name); return { ok: true }; },
         };
     };
 

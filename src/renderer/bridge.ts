@@ -1,3 +1,4 @@
+import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ComplianceBridge } from '../core/compliance-view.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import type { ApplyWhen, BudgetDecision, DeletePlan, SwitchDecision } from '../core/agent-ops.js';
@@ -370,8 +371,10 @@ export interface GenieBridge {
      * The host's reply ENDS the answer's flight (core/approval-answering.ts): `ok` = the session resolved the request;
      * a refusal names its reason (nothing parked, an option not offered, the agent not running) and the card says it.
      * Fire-and-forget left the card locked on a refusal nobody saw (the owner, 2026-10-22).
+     *
+     * `request`: the one the card shows (Approval.request), so that one is answered (Tynn #1332); `null` = its host gave none.
      */
-    answerApproval(agentId: string, optionId: string, note?: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+    answerApproval(agentId: string, optionId: string, note: string, request: string | null): Promise<ApprovalAnswered>;
     /** The New agent form's answer (renderer/components/NewAgentModal.tsx): created, or the host's refusal in words. */
     addAgent(workspaceId: string, input: { name: string; purpose: string; provider: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
     /**
@@ -436,9 +439,9 @@ export interface GenieBridge {
         /** A Tynn project created from the optional picker (Genie 1's "New project"), in the project list's shape. */
         createTynnProject?(input: { name: string; slug: string; owner: { kind: TynnOwner['kind']; id: string } | null }): Promise<{ ok: true; project: TynnProject } | { ok: false; reason: string }>;
         /** "It came with agents" (Add workspace parity item 6): the `.agents/*` this workspace has not registered. Optional: an older host has none. */
-        importedAgents?(workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[] } | { ok: false; reason: string }>;
+        importedAgents?(workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: import('../core/agent-adoption.js').SharedOnly[] } | { ok: false; reason: string }>;
         /** Adopt one: registered from its AGENT.md, which is read and never rewritten. `accepted`: the shared settings taken with it (Tynn #1274); `note`: what was not. */
-        adoptAgent?(workspaceId: string, name: string, accepted?: WiderSettings): Promise<{ ok: true; id: string; name: string; note?: string } | { ok: false; reason: string }>;
+        adoptAgent?(workspaceId: string, name: string, accepted?: WiderSettings): Promise<{ ok: true; id: string; name: string; note?: string; settingsNote?: string } | { ok: false; reason: string }>;
         /** The CHOSEN project: the parent picked on the host, then the plan before anything is written. */
         previewAddFromTynn(projectId: string, parent: string): Promise<{ ok: true; source: 'tynn'; project: TynnProject; host: string; parent: string; path: string; kind: FolderKind; content?: TynnContent; steps: PlanStep[] } | { ok: false; reason: string; workspaceId?: string }>;
         confirmAddFromTynn(parent: string, projectId: string): Promise<{ ok: true; id: string; kind: FolderKind; stamped: { from: string | null; backup: string } | null } | { ok: false; reason: string }>;

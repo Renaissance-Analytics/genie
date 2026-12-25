@@ -13,7 +13,11 @@ export type TynnKeyState =
      */
     | 'unused-key' | 'unused-keys'
     /** Tynn has the agent put away: it gets no key at all. */
-    | 'suspended' | 'archived';
+    | 'suspended' | 'archived'
+    /** The person signed in here may not change the project's agents, or Tynn has no such project for them: it answers both with the same 404, so the words are true for both (Tynn #1016). */
+    | 'not-allowed'
+    /** Mounted with no key yet (Tynn #1016): nobody is signed in to Tynn here, or Tynn did not answer. It comes by itself. */
+    | 'signed-out' | 'no-answer';
 
 export const RENEW_BUSY = 'Making a new key…';
 
@@ -23,7 +27,7 @@ export const renewLabel = (state: TynnKeyState): string =>
     revokesUnused(state) ? `Revoke the unused ${state === 'unused-key' ? 'key' : 'keys'} and make a new one` : 'Make a new key';
 
 /** Is a new key the answer? Not while Tynn has the agent put away. */
-export const renewable = (state: TynnKeyState): boolean => state !== 'suspended' && state !== 'archived';
+export const renewable = (state: TynnKeyState): boolean => state !== 'suspended' && state !== 'archived' && state !== 'not-allowed' && state !== 'signed-out' && state !== 'no-answer';
 
 /** The agent's page. */
 export function tynnKeyWords(state: TynnKeyState): string {
@@ -31,6 +35,9 @@ export function tynnKeyWords(state: TynnKeyState): string {
     if (state === 'unconfirmed') return 'Genie asked Tynn for a new key for this agent and got no answer, so it has no Tynn tools.';
     if (state === 'unused-key') return 'This agent has no Tynn tools. Genie got no answer to its request for a key, and Tynn has an unused key for this agent: that one, or one another computer just got.';
     if (state === 'unused-keys') return 'This agent has no Tynn tools. Genie got no answer to its request for a key, and Tynn has unused keys for this agent: that one, or ones another computer just got.';
+    if (state === 'not-allowed') return 'Tynn has no such project for your account, or your account may not change its agents. So this agent has no Tynn key here and no Tynn tools.';
+    if (state === 'signed-out') return 'This agent gets its Tynn key when you sign in to Tynn (Settings → Accounts).';
+    if (state === 'no-answer') return 'Tynn did not answer. This agent gets its Tynn key as soon as it does.';
     return `This agent is ${state} in Tynn, so it has no Tynn tools.`;
 }
 
@@ -39,6 +46,8 @@ export function tynnKeyNote(state: TynnKeyState): string {
     if (state === 'revoked') return `This agent’s Tynn key on this computer no longer works, so it started without its Tynn tools. Press “${renewLabel(state)}” on this agent’s page.`;
     if (state === 'unconfirmed') return `An earlier request for a Tynn key is unconfirmed, so this agent started without its Tynn tools. Press “${renewLabel(state)}” on this agent’s page.`;
     if (revokesUnused(state)) return `Genie got no answer to its request for a Tynn key, so this agent started without its Tynn tools. Press “${renewLabel(state)}” on this agent’s page.`;
+    if (state === 'not-allowed') return 'Tynn has no such project for your account, or your account may not change its agents. So this agent started without its Tynn tools.';
+    if (state === 'signed-out' || state === 'no-answer') return tynnKeyWords(state);
     return `This agent is ${state} in Tynn, so it started without its Tynn tools.`;
 }
 

@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
@@ -470,6 +470,7 @@ function Row-accounts-popover { Need-Build; Need-TestMachine; Run 'accounts-popo
 function Row-claude-accounts { Need-Build; Need-TestMachine; Run 'claude-accounts-cdp' { node scripts/claude-accounts-cdp.mjs } }
 # Tynn #1190: more than one Codex account: add, switch there and back with an agent's conversation, Take Over, remove.
 function Row-codex-accounts { Need-Build; Need-TestMachine; Run 'codex-accounts-cdp' { node scripts/codex-accounts-cdp.mjs } }
+function Row-signed-out-says-so { Need-Build; Need-TestMachine; Run 'signed-out-says-so-cdp' { node scripts/signed-out-says-so-cdp.mjs } }
 function Row-sound-picker { Need-Build; Need-TestMachine; Run 'sound-picker-cdp' { node scripts/sound-picker-cdp.mjs } }
 # EVERY SOUND HAS A SIGHT (Tynn #1057): the sidebar's rows, the Dashboard's activity and a workspace dashboard's, photographed.
 function Row-sound-cues { Need-Build; Need-TestMachine; Run 'sound-cues-cdp' { node scripts/sound-cues-cdp.mjs } }
@@ -793,6 +794,7 @@ function Ceiling([string]$name) {
         'php-card-shots' { return 3000 }
         'claude-accounts' { return 300 }
         'codex-accounts' { return 540 }
+        'signed-out-says-so' { return 540 }
         'sound-picker' { return 300 }
         'sound-cues' { return 480 }
         'question-maximize' { return 300 }

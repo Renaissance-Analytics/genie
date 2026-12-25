@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld('genieDoctor', {
     detail: () => ipcRenderer.invoke('doctor:detail'),
     prompt: (text: string, files?: unknown) => ipcRenderer.invoke('doctor:prompt', text, files ?? []),
     start: () => ipcRenderer.invoke('doctor:start'),
-    answerApproval: (optionId: string, note?: string) => ipcRenderer.invoke('doctor:answer-approval', optionId, note ?? ''),
+    answerApproval: (optionId: string, note: string, request: string | null) => ipcRenderer.invoke('doctor:answer-approval', optionId, note, request),
     onChange: (listener: () => void) => {
         const handler = () => listener();
         ipcRenderer.on('doctor:changed', handler);

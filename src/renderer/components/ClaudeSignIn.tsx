@@ -34,9 +34,10 @@ export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onA
     );
 }
 
-/** What Claude Code reports for the account now (prism-acp): ready, not signed in, or a typed mismatch with what was chosen. */
+/** What Claude Code reports for the account now (prism-acp): ready, not signed in, somebody else's sign-in in its place (Tynn #1325), or a typed mismatch with what was chosen. */
 export function LiveBadge({ live }: { live: ClaudeAccountLive }) {
     const { state, differences } = live.check;
+    if (live.elsewhere) return <Badge size="sm" variant="outline" color="zinc" data-account-live="elsewhere">On another account now</Badge>;
     if (state === 'mismatch') {
         return <Badge size="sm" variant="soft" color="amber" data-account-live="mismatch" data-differences={differences.join(' ')} title={`Not what was chosen: ${mismatchWords(differences)}.`}>Mismatch</Badge>;
     }

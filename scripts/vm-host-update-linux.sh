@@ -152,7 +152,7 @@ run bump-base.log npm version "$BASE" --no-git-tag-version --allow-same-version
 # The base carries no mark.
 unset GENIE_TEST_HOST_MARK
 run build-base.log npm run build
-BASE_HASH="$(sha256sum dist/main/host.js | cut -c1-12)"
+BASE_HASH="$(node scripts/host-identity.mjs dist/main/host.js)" || fail 'the build says no host'
 echo "the base build's genie-host: $BASE_HASH"
 # A BUILD MADE AS ONE THAT SHIPS (no GENIE_TEST_HOST_MARK) CARRIES NO MARK: its host.js has no row mark in it.
 grep -qF 'host-update-' dist/main/host.js && fail 'the base build, made with no mark, carries a host-update mark in host.js'
@@ -168,7 +168,7 @@ step "package $NEXT as the update, with another genie-host"
 if [ "$BREAK" = client-only ]; then MARK=''; else MARK="host-update-$NEXT"; fi
 run bump-next.log npm version "$NEXT" --no-git-tag-version
 GENIE_TEST_HOST_MARK="$MARK" run build-next.log npm run build
-NEXT_HASH="$(sha256sum dist/main/host.js | cut -c1-12)"
+NEXT_HASH="$(node scripts/host-identity.mjs dist/main/host.js)" || fail 'the build says no host'
 echo "the update's genie-host: $NEXT_HASH (mark '$MARK')"
 # The control for the base's absence: the same search finds the mark in a build made with one.
 if [ -n "$MARK" ] && ! grep -qF "$MARK" dist/main/host.js; then fail "the update's host.js does not carry its mark '$MARK'"; fi

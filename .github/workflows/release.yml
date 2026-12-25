@@ -584,7 +584,7 @@ jobs:
         run: |
           mkdir -p bridge-launcher bridge-host
           tar --zstd -xf "bridge-packages/launcher-$build-linux-x64.tar.zst" -C bridge-launcher genie
-          tar --zstd -xf "bridge-packages/host-$build-linux-x64.tar.zst" -C bridge-host app/dist/main/host.js
+          tar --zstd -xf "bridge-packages/host-$build-linux-x64.tar.zst" -C bridge-host app/dist/main
           node scripts/build-track-packages.mjs bridge --version "$bridge" --launcher bridge-launcher/genie --from bridge-packages --host-script bridge-host/app/dist/main/host.js
           if [ "$(gh release view "v$bridge" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != true ]; then
             echo "::error::Linux upload requires an existing draft release"

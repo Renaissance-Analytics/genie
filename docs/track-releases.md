@@ -78,7 +78,7 @@ Do **not** push the `v<version>` tag. The round makes it (below). A `v*` tag pus
    prerelease flag matches the channel.
 5. **bridge-linux** (a bridge only; no environment, no secret) builds the AppImage from the round's own Linux packages
    (the `tracks-linux` artifact, the same bytes that went into the track drafts) and their signatures. The launcher it
-   carries is the launcher package's own `genie`, and `latest-linux.yml` names the host package's `host.js`. It uploads
+   carries is the launcher package's own `genie`, and `latest-linux.yml` names the host package's host (its `host-identity.json`). It uploads
    both into the bridge's draft.
 6. **bridge-verify** (no environment) writes the bridge's notes again and reads its draft back: still a draft, its notes,
    every updater asset, and the prerelease flag its version says.
@@ -98,7 +98,8 @@ anything.
 | `Genie-<version>-setup.exe` (+ `.blockmap`, `latest.yml`) | the launcher's installer (`build/launcher-installer.nsh`), carrying the round's client, browser and host packages | runs it `/S --updated --force-run`: the launcher is put at `Programs\Genie\Genie.exe`, installs the packages, replaces the logon entry, and opens Genie |
 | `Genie-<version>.AppImage` (+ `latest-linux.yml`) | an AppImage of the round's launcher and its four Linux packages | puts it at the old AppImage's path and runs it: it installs what it carries, then only ever starts the installed launcher |
 
-Each feed names the round's host (`genieHostHash`). An outgoing Genie whose host is a different build drains its agents,
+Each feed names the round's host (`genieHostHash`, the hash of every file and package the host runs, which the build writes to
+`dist/main/host-identity.json`). An outgoing Genie whose host is a different build drains its agents,
 installs, and the launcher's host restores each one once. One whose host is the same build keeps its host running, and the
 launcher adopts it (`host.current = adopted`).
 

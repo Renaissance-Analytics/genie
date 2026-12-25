@@ -1,3 +1,4 @@
+import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { StreamEvent } from '../core/stream-event.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { StartRefused } from '../core/start-refused.js';
@@ -905,8 +906,8 @@ export class SessionEngineClient {
         return this.#value('engine.deliver', [agentId, text, by], false);
     }
 
-    answerApproval(agentId: AgentId, optionId: string, note = ''): Promise<{ ok: true } | { ok: false; reason: string }> {
-        return this.#value('engine.answerApproval', [agentId, optionId, note], { ok: false, reason: NOT_CONNECTED });
+    answerApproval(agentId: AgentId, optionId: string, note = '', request?: string | null): Promise<ApprovalAnswered> {
+        return this.#value('engine.answerApproval', [agentId, optionId, note, ...(request ? [request] : [])], { ok: false, reason: NOT_CONNECTED });
     }
 
     settleParked(agentId: AgentId, decision: 'allow' | 'deny'): Promise<boolean> {

@@ -1,3 +1,4 @@
+import type { ApprovalAnswered } from '../core/approval-answering.js';
 import { Button, Skeleton } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { chatThreadFrom } from '../core/chat-view.js';
@@ -35,7 +36,7 @@ export interface DoctorBridge {
     /** Your message, with the composer's files (picked, dropped or pasted) — sent as content blocks, as in Genie. */
     prompt(text: string, attachments?: readonly Attachment[]): Promise<boolean>;
     start(): Promise<{ ok: true } | { ok: false; reason: string }>;
-    answerApproval(optionId: string, note?: string): Promise<boolean>;
+    answerApproval(optionId: string, note: string, request: string | null): Promise<ApprovalAnswered>;
     onChange(listener: () => void): () => void;
 }
 
@@ -49,7 +50,7 @@ const FACT_LABEL: Readonly<Record<TextFact, string>> = {
     userData: 'Per-user app folder',
 };
 
-export function DoctorApp({ facts, connect, detail, onSend, onStart, onAnswerApproval, answeringApproval = null }: {
+export function DoctorApp({ facts, connect, detail, onSend, onStart, onAnswerApproval, answeringApproval = null, approvalRefusal = null }: {
     facts: OsaFacts | null;
     connect: string | null;
     /** `null` before the first read: a skeleton, never "not running". */
@@ -58,6 +59,7 @@ export function DoctorApp({ facts, connect, detail, onSend, onStart, onAnswerApp
     onStart: () => void;
     onAnswerApproval: (optionId: string, note?: string) => void;
     answeringApproval?: string | null;
+    approvalRefusal?: string | null;
 }) {
     // The composer taking the caret unasked is logged with its cause (genie#1235), as in Genie's own window.
     useComposerFocusLog();
@@ -119,6 +121,7 @@ export function DoctorApp({ facts, connect, detail, onSend, onStart, onAnswerApp
                         approval={detail.session?.pendingApproval ?? null}
                         commands={detail.session?.extensions?.commands ?? null}
                         answeringApproval={answeringApproval}
+                        approvalRefusal={approvalRefusal}
                         onAnswerApproval={onAnswerApproval}
                         onSend={onSend}
                     />

@@ -1092,6 +1092,7 @@ function ChatFlyoutBody({
             ) : approval ? (
                 <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
                     <ApprovalCard
+                        key={approval.request}
                         approval={approval}
                         answering={answeringApproval ?? null}
                         refusal={approvalRefusal ?? null}

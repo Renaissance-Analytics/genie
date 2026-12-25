@@ -1,4 +1,5 @@
-import type { AcpProvider } from '../core/engine.js';
+import type { SharedOnly } from '../core/agent-adoption.js';
+import { isAcpProvider, type AcpProvider } from '../core/engine.js';
 import { isWider, onlyMaintainerIn, splitShared, type WiderSettings } from '../core/shared-agent-settings.js';
 import { remoteAgentsOf, settingsFrom } from './tynn-agent-identities.js';
 import type { TynnSessionPort } from './tynn-agent-token.js';
@@ -15,6 +16,8 @@ export async function isOnlyMaintainer(input: { projectId: string; tynn: Asking;
     } catch { return false; }
 }
 
+/** What Tynn has for a project's agents, from one answer. `agents`: the active ones no agent of this computer is (Tynn #1016). */
+export interface SharedAgents { readonly wider: WiderShared; readonly agents: readonly SharedOnly[] }
 /** What a mounted agent of this name and provider would be asked about, or null. */
 export type WiderShared = (name: string, provider: AcpProvider) => WiderSettings | null;
 
@@ -23,8 +26,8 @@ export type WiderShared = (name: string, provider: AcpProvider) => WiderSettings
  * do more here than a new agent may. None when nobody is signed in, Tynn does not answer, or the settings are the
  * person's own (the project's only maintainer): the mount step then has no line, and the first start applies the rule itself.
  */
-export async function widerSharedSettings(input: { projectId: string | null; tynn: Asking | null }): Promise<WiderShared> {
-    const none: WiderShared = () => null;
+export async function sharedAgentsOf(input: { projectId: string | null; tynn: Asking | null; /** Has an agent here this one, by its id there or by the id Genie gave it? */ hasIt?(remoteId: string, externalId: string | null): boolean }): Promise<SharedAgents> {
+    const none: SharedAgents = { wider: () => null, agents: [] };
     const { projectId, tynn } = input;
     if (projectId === null || !tynn?.status().signedIn) return none;
     let agents: ReturnType<typeof remoteAgentsOf>;
@@ -33,6 +36,10 @@ export async function widerSharedSettings(input: { projectId: string | null; tyn
         agents = response.ok ? remoteAgentsOf(await response.json(), projectId) : null;
     } catch { return none; }
     if (agents === null) return none;
+    const others = agents.filter((a) => a.status === 'active' && input.hasIt?.(a.id, a.external_id) !== true).map((a): SharedOnly => {
+        const provider = (a.config as { provider?: unknown } | null | undefined)?.provider;
+        return { name: a.name, provider: typeof provider === 'string' && isAcpProvider(provider) ? provider : null };
+    });
     const wider: WiderShared = (name, provider) => {
         // Exactly the agent a first start mounts (tynn-agent-identities.ts): one of that name, registered elsewhere, active.
         const named = agents!.filter((a) => a.name.toLowerCase() === name.toLowerCase());
@@ -41,6 +48,6 @@ export async function widerSharedSettings(input: { projectId: string | null; tyn
         const found = splitShared(settingsFrom(same.config, { provider }), { provider, accessScope: 'self' }).wider;
         return isWider(found) ? found : null;
     };
-    if (!agents.some((a) => wider(a.name, 'claude') !== null)) return none;
-    return (await isOnlyMaintainer({ projectId, tynn })) ? none : wider;
+    const asks = agents.some((a) => wider(a.name, 'claude') !== null) && !(await isOnlyMaintainer({ projectId, tynn }));
+    return { wider: asks ? wider : none.wider, agents: others };
 }

@@ -98,6 +98,9 @@ describe('a press the host never answered ends when the host shows its outcome',
     // Every action that is not safe to repeat: what the host said before, and what it says when the press is over.
     const row = (r: object): HostSays => ({ rows: [{ id: 'a', ...r }] });
     const ENDS: Partial<Record<HostActionName, readonly [HostSays, HostSays]>> = {
+        'agent.mount': [{ rows: [] }, { rows: [{ id: 'agent_1', workspaceId: 'ws', name: 'a' }] }],
+        'agent.unmount': [row({}), { rows: [] }],
+        'agent.delete': [row({}), { rows: [] }],
         'agent.start': [agentSays('a', null), agentSays('a', session({}))],
         'agent.stop': [agentSays('a', session({})), agentSays('a', session({ running: false }))],
         'agent.stop-turn': [agentSays('a', session({})), agentSays('a', session({ turnState: 'idle' }))],
@@ -118,12 +121,14 @@ describe('a press the host never answered ends when the host shows its outcome',
     });
 
     it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
-        expect(pressOver(action, 'a', before, now)).toBe(true);
-        expect(pressOver(action, 'a', before, before)).toBe(false);
+        // An agent is mounted by its workspace and name: it has no id before.
+        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : id);
+        expect(pressOver(action, of('a'), before, now)).toBe(true);
+        expect(pressOver(action, of('a'), before, before)).toBe(false);
         // Pressed while it already read so: that is not this press's outcome.
-        expect(pressOver(action, 'a', now, now)).toBe(false);
-        expect(pressOver(action, 'a', before, {})).toBe(false);
-        if (!action.startsWith('update.') && action !== 'mcp.retry') expect(pressOver(action, 'b', before, now)).toBe(false);
+        expect(pressOver(action, of('a'), now, now)).toBe(false);
+        expect(pressOver(action, of('a'), before, {})).toBe(false);
+        if (!action.startsWith('update.') && action !== 'mcp.retry') expect(pressOver(action, of('b'), before, now)).toBe(false);
     });
 
     it('what one part of the window passes on leaves what another said as it was', async () => {

@@ -570,7 +570,7 @@ export class SessionEngineServer {
             case 'engine.deliver':
                 return host.deliver(id(), str(1), by(2));
             case 'engine.answerApproval':
-                return host.answerApproval(id(), str(1), str(2));
+                return host.answerApproval(id(), str(1), str(2), by(3));
             case 'engine.settleParked':
                 return host.settleParked(id(), args[1] === 'allow' ? 'allow' : 'deny');
             case 'engine.notice':

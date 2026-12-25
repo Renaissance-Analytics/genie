@@ -1,3 +1,4 @@
+import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
 import type { VisualContentField } from '../core/question-visual-parts.js';
 import type { NativeTerminalPort } from './local-terminal-native.js';
@@ -135,7 +136,7 @@ export interface HostApiDeps {
         start(record: AgentRecord, cwd: string): ({ ok: true } | { ok: false; reason: string }) | Promise<{ ok: true } | { ok: false; reason: string }>;
         stop(agentId: AgentRecord['id']): boolean | Promise<boolean>;
         resolvePrompt?(agentId: AgentRecord['id'], id: string, action: import('../core/prompt-delivery.js').PromptAction): Promise<{ ok: true } | { ok: false; reason: string }>;
-        answerApproval(agentId: AgentRecord['id'], optionId: string, note?: string): ({ ok: true } | { ok: false; reason: string }) | Promise<{ ok: true } | { ok: false; reason: string }>;
+        answerApproval(agentId: AgentRecord['id'], optionId: string, note?: string, request?: string | null): ApprovalAnswered | Promise<ApprovalAnswered>;
         /** `Stop this turn`: the current turn ends, the agent keeps running (`SessionHost.cancel`). Never `stop`. */
         cancel(agentId: AgentRecord['id'], intent?: CancelIntent): CancelOutcome | Promise<CancelOutcome>;
         /** `Stop this call` (Tynn #855): one running call's processes end, the turn goes on (`SessionHost.stopToolCall`). Absent = refused. */
@@ -152,7 +153,7 @@ export interface HostApiDeps {
      */
     saveUploads?(record: AgentRecord, files: readonly Attachment[]): Promise<{ ok: true; files: Attachment[] } | { ok: false; reason: string }>;
     /** The New agent form, created on this host (main/agent-create-host.ts): its AGENT.md written, then registered. */
-    registerAgent(workspaceId: string, input: { name: string; purpose: string; provider: string }): Promise<{ ok: true; id: string; name: string } | { ok: false; reason: string }>;
+    registerAgent(workspaceId: string, input: { name: string; purpose: string; provider: string }): Promise<{ ok: true; id: string; name: string; note?: string } | { ok: false; reason: string }>;
     /**
      * TAKE OVER FROM ANOTHER MACHINE (Tynn #529 part A): the TUI started here with NO window here (main/take-over-host.ts
      * `window: false`); the person's machine opens its own window on it. `ended`: that window closed. Absent = Take over
@@ -561,13 +562,13 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 // Every refusal names its reason: the card that pressed says it (core/approval-answering.ts).
                 if (!r) return { ok: false, reason: 'Genie does not know this agent' };
                 if (typeof args[1] !== 'string') return { ok: false, reason: 'no option was chosen' };
-                return deps.host.answerApproval(r.id, args[1], typeof args[2] === 'string' ? args[2] : '');
+                return deps.host.answerApproval(r.id, args[1], typeof args[2] === 'string' ? args[2] : '', typeof args[3] === 'string' ? args[3] : null);
             }
             case 'addAgent': {
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'no workspace named' };
                 const raw = (typeof args[1] === 'object' && args[1] !== null ? args[1] : {}) as Record<string, unknown>;
                 const created = await deps.registerAgent(str(args[0]), { name: str(raw['name']), purpose: str(raw['purpose']), provider: str(raw['provider']) });
-                return created.ok ? { ok: true, id: created.id } : created;
+                return created.ok ? { ok: true, id: created.id, ...(created.note ? { note: created.note } : {}) } : created;
             }
             case 'agents.restart':
                 if (typeof args[0] !== 'string' || (args[1] !== 'graceful' && args[1] !== 'fresh')) return { ok: false, reason: 'a restart names an agent and a kind: graceful or fresh' };
