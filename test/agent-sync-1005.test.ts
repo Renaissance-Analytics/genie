@@ -604,12 +604,16 @@ describe('when it does not go', () => {
 
     it('an agent asleep in a hibernated workspace keeps its waiting change, and it goes when the workspace is open again', async () => {
         const { t, g, remote } = await start();
-        t.state.signedIn = false; await g.set('atlas', { model: 'opus' });
+        t.state.signedIn = false; await g.set('atlas', { model: 'opus', autoApprove: true });
         g.asleep.add(g.roster[0]!.id);
         await g.sync.look('write'); await g.restart();
+        expect(g.disk.text, 'still in Genie’s list while it sleeps').toContain('remote-atlas');
         g.asleep.clear();
         await g.signIn();
         expect(remote.config?.model).toBe('opus');
+        // Tynn held another value of this one: a change Genie had forgotten would come back as a difference, not be sent.
+        expect(remote.config?.auto_approve).toBe(true);
+        expect(g.view()?.state).toBe('synced');
         expect(t.revisionsOf(remote.id)).toBe(1);
     });
 
