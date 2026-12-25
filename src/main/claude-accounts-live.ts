@@ -3,6 +3,7 @@ import { accountPayment, type PaymentFacts } from '../core/account-payment.js';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
 import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../core/plan-name.js';
+import { signedOutLive } from '../core/refused-sign-ins.js';
 import type { KnownAccount } from '../core/switch-offer.js';
 import { USAGE_FAILURE, type UsageFailure } from '../core/usage-failure.js';
 
@@ -166,7 +167,7 @@ abstract class AccountsLive {
         const next = await this.read(since);
         const before = JSON.stringify(this.#view);
         this.#view = next;
-        for (const [id, live] of Object.entries(next)) this.#out?.told(id, live.signedIn, since);
+        for (const [id, live] of Object.entries(next)) { if (live.elsewhere) this.#out?.replaced(id, since); else this.#out?.told(id, live.signedIn, since); }
         if (JSON.stringify(next) !== before) this.#changed();
     }
 }
@@ -207,8 +208,8 @@ export class ClaudeAccountsLive extends AccountsLive {
                 if (owner) await tell(owner, status, dir);
                 // Nobody at all: every account of the main folder is signed out (Tynn #1325). One nobody has named yet never was signed in.
                 if (!status.signedIn) for (const a of home) { this.#p.signedOut?.told(a.id, false, since); if (a.identity.email !== null) await tell(a, status, dir); }
-                // Somebody else: that nobody was signed in there, or that its sign-in was refused, is over.
-                else for (const a of home) if (a !== owner) this.#p.signedOut?.replaced(a.id, since);
+                // Somebody else: each account it is not says so; of one nobody has named yet, what was said before is over.
+                else for (const a of home) if (a !== owner) { if (a.identity.email !== null) next[a.id] = signedOutLive(undefined, true); else this.#p.signedOut?.replaced(a.id, since); }
             } catch { /* says nothing */ }
         }
         return next;
@@ -255,7 +256,7 @@ export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'ch
                 const status = await ports.describe(null);
                 const owner = codexHomeOwner(home, status);
                 if (owner === 'unknown') return;
-                for (const account of home) next[account.id] = codexLive(account.id === owner?.id ? status : { signedIn: false });
+                for (const account of home) next[account.id] = account.id === owner?.id ? codexLive(status) : signedOutLive(undefined, status.signedIn);
             } catch { /* says nothing */ }
         })(),
     ]);

@@ -7,13 +7,15 @@ import { USAGE_FAILURE } from './usage-failure.js';
  *  - `said`: the provider's CLI said nobody is signed in there. A later look that finds somebody ends it.
  *  - `refused`: the provider refused the saved sign-in. The CLI may go on saying "signed in" to it, so that word alone does not end it:
  *    only a sign-in, a read that worked, or the CLI having said signed out in between.
- * A read that could not be made (offline, not asked, the main folder is somebody else's) is neither, and changes nothing here.
+ *  - `other`: somebody else is signed in to the provider's main folder, where this account was. A later look says whose it is now.
+ * A read that could not be made (offline, not asked) is none of these, and changes nothing here.
  */
-export type SignedOutBy = 'said' | 'refused';
+export type SignedOutBy = 'said' | 'refused' | 'other';
 
 /** What a failed read says of the sign-in itself; `null`: nothing. */
 export function signedOutBy(code: string): SignedOutBy | null {
     if (code === USAGE_FAILURE.signedOut) return 'said';
+    if (code === USAGE_FAILURE.homeOtherAccount) return 'other';
     // Claude Code's own reason (its `error`); an organization that does not allow it is not cured by signing in.
     return code === 'authentication_failed' ? 'refused' : null;
 }
@@ -66,7 +68,8 @@ export class RefusedSignIns {
     told(id: string, signedIn: boolean, since: number): void {
         const now = this.#out.get(id);
         if (!now || since < now.at) return;
-        if (signedIn && now.by === 'said') { this.#p.again?.(id); this.#drop(id); }
+        // Nobody's now, where it was somebody else's: the look itself says signed out.
+        if (signedIn ? now.by !== 'refused' : now.by === 'other') { this.#p.again?.(id); this.#drop(id); }
         // The CLI has let go of it: if it ever says signed in again, somebody signed in.
         if (!signedIn && now.by === 'refused') { this.#out.set(id, { by: 'said', at: now.at }); this.#save(); }
     }
@@ -74,13 +77,14 @@ export class RefusedSignIns {
     /** Somebody else's sign-in took its place, seen by a look begun at `since`. */
     replaced(id: string, since: number): void {
         const now = this.#out.get(id);
-        if (now && since >= now.at) { this.#p.again?.(id); this.#drop(id); }
+        if (now && now.by !== 'other' && since >= now.at) { this.#p.again?.(id); this.#drop(id); }
     }
 
     /** Its CLI asked, for a switch or a sign-in: a refused sign-in is none, whatever the CLI still says of it. */
     async signedInNow(id: string, ask: () => Promise<boolean | null>): Promise<boolean | null> {
         const since = this.mark(), signedIn = await ask();
-        if (signedIn !== null) this.told(id, signedIn, since);
+        // Not this account's says nothing of whose it is, so somebody else's stays that.
+        if (signedIn === true || (signedIn === false && this.#out.get(id)?.by !== 'other')) this.told(id, signedIn, since);
         return this.has(id) ? false : signedIn;
     }
 
@@ -89,7 +93,7 @@ export class RefusedSignIns {
     /** The last look at a provider's accounts, with these ones signed out. */
     over(view: Readonly<Record<string, ClaudeAccountLive>>, ids: readonly string[]): Readonly<Record<string, ClaudeAccountLive>> {
         const out = ids.filter((id) => this.has(id) && view[id]?.signedIn !== false);
-        return out.length === 0 ? view : { ...view, ...Object.fromEntries(out.map((id) => [id, signedOutLive(view[id])])) };
+        return out.length === 0 ? view : { ...view, ...Object.fromEntries(out.map((id) => [id, signedOutLive(view[id], this.#out.get(id)?.by === 'other')])) };
     }
 
     #drop(id: string): void {
@@ -104,7 +108,7 @@ export class RefusedSignIns {
 }
 
 /** Who it was stays; how it was signed in, who paid and until when do not. */
-const signedOutLive = (was: ClaudeAccountLive | undefined): ClaudeAccountLive => ({
-    signedIn: false, method: 'none', billing: 'unknown', email: was?.email ?? null, org: was?.org ?? null, plan: was?.plan ?? null,
+export const signedOutLive = (was: ClaudeAccountLive | undefined, elsewhere = false): ClaudeAccountLive => ({
+    signedIn: false, ...(elsewhere ? { elsewhere: true as const } : {}), method: 'none', billing: 'unknown', email: was?.email ?? null, org: was?.org ?? null, plan: was?.plan ?? null,
     loginExpiresAt: null, directoryMatched: true, check: { state: 'signedOut', differences: [] },
 });

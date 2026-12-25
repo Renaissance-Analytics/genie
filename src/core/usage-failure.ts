@@ -73,7 +73,7 @@ const WORDS: Readonly<Record<string, UsageFailureWords>> = {
     [USAGE_FAILURE.cannotAsk]: { words: "Genie couldn't start Claude Code to read this account's usage.", next: 'Check that Claude Code is installed, then Check usage now.' },
     [USAGE_FAILURE.noReading]: { words: "Claude Code answered but didn't report this account's usage.", next: CHECK_AGAIN },
     [USAGE_FAILURE.whoUnknown]: { words: "Genie couldn't ask Claude Code which account is signed in, so this one wasn't read.", next: CHECK_AGAIN },
-    [USAGE_FAILURE.homeOtherAccount]: { words: "Claude Code's default sign-in is on another account now, so this one can't be read.", next: 'Switch to this account to read its usage.' },
+    [USAGE_FAILURE.homeOtherAccount]: { words: "Claude Code's default sign-in is on another account now, so this one can't be read.", next: 'Sign in to this account to read its usage.' },
     [USAGE_FAILURE.signedOut]: { words: "This account isn't signed in to Claude Code, so its usage can't be read.", next: 'Sign in to this account.' },
 };
 
@@ -86,7 +86,7 @@ const CODEX_WORDS: Readonly<Record<string, UsageFailureWords>> = {
     [USAGE_FAILURE.cannotAsk]: { words: "Genie couldn't start Codex to read this account's usage.", next: 'Check that Codex is installed, then Check usage now.' },
     [USAGE_FAILURE.noReading]: { words: "Codex answered but didn't report this account's usage.", next: CHECK_AGAIN },
     [USAGE_FAILURE.whoUnknown]: { words: "Genie couldn't ask Codex which account is signed in, so this one wasn't read.", next: CHECK_AGAIN },
-    [USAGE_FAILURE.homeOtherAccount]: { words: "Codex's main sign-in is on another account now, so this one can't be read.", next: 'Sign in to this account.' },
+    [USAGE_FAILURE.homeOtherAccount]: { words: "Codex's main sign-in is on another account now, so this one can't be read.", next: 'Sign in to this account to read its usage.' },
     [USAGE_FAILURE.signedOut]: { words: "This account isn't signed in to Codex, so its usage can't be read.", next: 'Sign in to this account.' },
 };
 const CODEX_GENERIC: UsageFailureWords = { words: "Codex couldn't read this account's usage.", next: GENERIC.next };
