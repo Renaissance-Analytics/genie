@@ -2088,7 +2088,7 @@ function DesktopApp({ bridge }: AppProps) {
                   // The handoff wait is bounded (45 s) but not instant: say what is happening while it runs.
                   if (handoff) setOpsView((v) => ({ ...v, lastOutcome: `asking ${detail?.agent.name ?? 'the agent'} for a handoff first — up to 45 s` }));
                   const gone = whenDeleted({ record: agentId });
-                return resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
+                    return resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
                       if (r.ok) { gone(); setOpsView({ deletePreview: null, diagnosis: null, lastOutcome: null }); navigate(DEFAULT_ROUTE); }
                       else setOpsView((v) => ({ ...v, lastOutcome: null }));
                       return r;
