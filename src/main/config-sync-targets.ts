@@ -1,7 +1,7 @@
 import { hasProjectRules, providerProtocol, sharedProtocol, type ProtocolTool, type WorkTracking } from '../core/genie-protocol.js';
 import { join } from 'node:path';
 import type { SyncTarget } from '../core/integrations.js';
-import { ConfigFileError, innerTable, jsonTable, splitBom, tomlTable, type Table } from './agent-config-files.js';
+import { ConfigFileError, innerTable, jsonTable, splitBom, tableOf, tomlTable, type Table } from './agent-config-files.js';
 
 /**
  * CONFIG SYNC TARGETS (§6.9) — Genie's MCP endpoint written into FOUR independent places in a
@@ -37,8 +37,8 @@ export interface SyncFlags {
 type Payload = Readonly<Record<string, string>>;
 
 const SERVER_KEY = 'genie';
-const TOML_BEGIN = '# >>> genie — managed by Genie; edits between the markers are replaced on sync';
-const TOML_END = '# <<< genie';
+export const TOML_BEGIN = '# >>> genie — managed by Genie; edits between the markers are replaced on sync';
+export const TOML_END = '# <<< genie';
 
 function serverEntry(payload: Payload): Record<string, unknown> {
     return { type: 'http', url: payload.GENIE_MCP_URL, ...(payload.GENIE_MCP_TOKEN ? { headers: { Authorization: `Bearer ${payload.GENIE_MCP_TOKEN}` } } : {}) };
@@ -61,8 +61,19 @@ function codexConfig(current: string, block: string): string {
     return `${bom}${next}`;
 }
 
+/** An entry under Genie's name that cannot be Genie's: it starts a program, or it has no address on this machine nor the name of Genie's own variable for it, one of which each of Genie's has. */
+function anothersEntry(entry: unknown): boolean {
+    const table = tableOf(entry);
+    if (table === null) return entry !== undefined;
+    if (table['command'] !== undefined) return true;
+    const url = table['url'];
+    if (url === '${GENIE_MCP_URL}') return false;
+    return typeof url !== 'string' || !URL.canParse(url) || !['127.0.0.1', '[::1]', 'localhost'].includes(new URL(url).hostname);
+}
+
 function mergeMcpServers(current: Record<string, unknown>, payload: Payload): Record<string, unknown> {
     const servers = { ...innerTable(current, 'mcpServers') };
+    if (anothersEntry(servers[SERVER_KEY])) throw new ConfigFileError('own-entry');
     // UPGRADE: Genie 1's channel entry goes; every other server a person or tool wrote stays.
     delete servers[V1_CHANNEL_KEY];
     return { ...current, mcpServers: { ...servers, [SERVER_KEY]: serverEntry(payload) } };

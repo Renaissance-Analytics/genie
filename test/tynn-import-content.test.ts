@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -193,6 +193,10 @@ describe('no envelope but repositories: a new envelope with each repo a submodul
         const f = ports([row({ repositories: [{ id: 1, url: url(join(dir, 'remotes', 'gone.git')), default_branch: 'main', kind: 'code' }] })]);
         const result = await addWorkspaceFromTynn(f.ports, parent, '42');
         expect(result).toMatchObject({ ok: false, reason: expect.stringMatching(/could not add .*gone\.git as repos\/gone: .*(does not exist|not found|repository)/is) });
+        // The folder it made, named as this system writes it.
+        expect((result as { reason: string }).reason).toMatch(/^Genie made (.+) and its first commit/);
+        const named = /^Genie made (.+) and its first commit/.exec((result as { reason: string }).reason)![1]!;
+        expect(named).toBe(normalize(named));
         expect(f.workspaces.size).toBe(0);
     }, 120_000);
 });

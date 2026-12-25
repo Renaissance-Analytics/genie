@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
+import { agentSyncQueue } from '../src/main/agent-sync-queue.js';
 import { tynnAgentIdentities } from '../src/main/tynn-agent-identities.js';
 
 /*
@@ -66,7 +67,7 @@ function machine(name: string, local: AgentRecord[] = []) {
         get: async (n: string) => { const v = held.get(n); return v === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value: v }; },
         set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; },
     };
-    const vault = tynnAgentIdentities({ file: join(dir, name, 'agents.json'), secrets, isLocalAgent: (id: string) => local.some((a) => a.id === id) } as never);
+    const vault = tynnAgentIdentities({ file: join(dir, name, 'agents.json'), secrets, whereabouts: ({ id }: { id: string }) => local.some((a) => a.id === id) } as never);
     return { vault, local };
 }
 const atlas = (over: Partial<AgentRecord> = {}): AgentRecord => ({ ...agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude', instructions: '.agents/atlas/AGENT.md' }), ...over });
@@ -123,9 +124,9 @@ describe('an agent with no Tynn binding mounts Tynn’s agent of the same name (
         const t = fakeTynn();
         const a = atlas(); const b = atlas(); const twin = atlas();
         await ensure(machine('A', [a]), a, t);
-        const onB = machine('B', [b]); // the vault knows b's binding; twin is not in the registry list given
+        const onB = machine('B', [b]); // Tynn has A's id on it: only the vault says that b, which is still here, has it
         await ensure(onB, b, t);
-        onB.local.splice(0, onB.local.length, twin);
+        onB.local.push(twin);
         expect(await ensure(onB, twin, t)).toMatchObject({ status: 'failed', code: 'conflict' });
         expect(t.state.minted).toBe(2);
     });
@@ -148,26 +149,53 @@ describe('an agent with no Tynn binding mounts Tynn’s agent of the same name (
     });
 });
 
-describe('later setting changes go to Tynn (Tynn #1001)', () => {
+describe('later setting changes go to Tynn (Tynn #1001, #1005)', () => {
+    /** The queue over this machine's vault, as the host has it. */
+    const queue = (m: ReturnType<typeof machine>, t: ReturnType<typeof fakeTynn>, roster: AgentRecord[]) => {
+        let text: string | null = null, n = 0;
+        return agentSyncQueue({
+            file: { read: async () => text, write: async (next) => { text = next; }, setAside: async () => { text = null; } },
+            agents: () => roster, registered: (id) => roster.some((a) => a.id === id), bindings: (a) => m.vault.bindings(a.id), purposeOf: async () => null,
+            tynn: () => t.tynn as never, applyNarrower: async () => { throw new Error('nothing to apply'); }, schedule: () => () => {}, newId: () => `change-${++n}00000`,
+        });
+    };
+
     it('a bound agent’s settings are sent to its Tynn agent; on B they reach the same shared agent', async () => {
         const t = fakeTynn();
         const a = atlas(); const onA = machine('A', [a]);
         await ensure(onA, a, t);
-        expect(await onA.vault.push({ projectId: PROJECT, agent: { ...a, permissions: 'edits', autoApprove: true }, tynn: t.tynn as never })).toBe('sent');
+        const rosterA = [a]; const syncA = queue(onA, t, rosterA);
+        await syncA.look('start');
+        expect(t.calls.filter((c) => c.method === 'PATCH'), 'registered with its settings: nothing to send').toHaveLength(0);
+        rosterA[0] = { ...a, permissions: 'edits', autoApprove: true };
+        await syncA.look('write');
         expect(t.calls.at(-1)).toMatchObject({ path: `/api/v1/projects/${PROJECT}/agents/remote-1`, method: 'PATCH' });
         expect(t.agents[0]?.config).toMatchObject({ permissions: ['edits'], auto_approve: true, access_scope: 'self' });
 
-        const b = atlas(); const onB = machine('B', [b]);
+        const b = atlas({ permissions: 'edits', autoApprove: true }); const onB = machine('B', [b]);
         await ensure(onB, b, t);
-        expect(await onB.vault.push({ projectId: PROJECT, agent: { ...b, accessScope: 'all' }, tynn: t.tynn as never })).toBe('sent');
-        expect(t.agents[0]?.config).toMatchObject({ access_scope: 'all' });
+        const rosterB = [b]; const syncB = queue(onB, t, rosterB);
+        await syncB.look('start');
+        rosterB[0] = { ...b, accessScope: 'all' };
+        await syncB.look('write');
+        expect(t.agents[0]?.config).toMatchObject({ access_scope: 'all', permissions: ['edits'], auto_approve: true });
     });
 
     it('an agent with no binding on this machine sends nothing', async () => {
         const t = fakeTynn();
-        const a = atlas();
-        expect(await machine('A', [a]).vault.push({ projectId: PROJECT, agent: a, tynn: t.tynn as never })).toBe('unbound');
+        const a = atlas(); const m = machine('A', [a]);
+        expect(await m.vault.bindings(a.id)).toEqual([]);
+        await queue(m, t, [a]).look('start');
         expect(t.calls).toHaveLength(0);
+    });
+
+    it('an agent whose key was asked for and never came has no binding yet', async () => {
+        const t = fakeTynn();
+        const a = atlas(); const m = machine('A', [a]);
+        const ask = t.tynn.request;
+        t.tynn.request = async (path: string, init: { method: string; body?: any }) => { if (path === '/api/v1/projects/agent-token') throw new Error('fetch failed'); return ask(path, init); };
+        await ensure(m, a, t);
+        expect(await m.vault.bindings(a.id)).toEqual([]);
     });
 });
 
@@ -193,7 +221,7 @@ describe('the host applies a mounted agent’s settings and sends later changes'
             secrets: { probe: async () => ({ ok: true as const }), get: async (n: string) => { const v = held.get(n); return v === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value: v }; }, set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; } },
             tynn: () => t.tynn as never,
             workspaces: () => [{ id: 'ws', path: ws }],
-            isLocalAgent: (id: string) => id === b.id,
+            whereabouts: ({ id }: { id: string }) => id === b.id,
             onAdopted: async (agent: AgentRecord, settings: unknown) => { order.push(`adopted ${agent.id} ${JSON.stringify(settings)}`); },
         } as never);
         const servers = await prep.prepare(b, new AbortController().signal);
@@ -202,31 +230,6 @@ describe('the host applies a mounted agent’s settings and sends later changes'
         expect(order).toEqual([`adopted ${b.id} ${JSON.stringify({ permissions: 'edits', mode: 'manual', autoApprove: true, accessScope: 'none' })}`, 'servers']);
     });
 
-    it('agentTynnSync sends a changed agent, not an unchanged one, and tries a failed send again', async () => {
-        const { agentTynnSync } = await import('../src/main/agent-tynn-sync.js');
-        let roster: AgentRecord[] = [atlas(), atlas({ name: 'bolt' })];
-        const sent: string[] = [];
-        let answer: 'sent' | 'failed' = 'sent';
-        const sync = agentTynnSync({ agents: () => roster, push: async (agent) => { sent.push(`${agent.name}:${agent.permissions ?? 'all'}:${agent.autoApprove === true}:${agent.accessScope}`); return answer; } });
-        sync.prime();
-        await sync.changed();
-        expect(sent, 'nothing changed, nothing sent').toEqual([]);
-        roster = [{ ...roster[0]!, permissions: 'ask' }, roster[1]!];
-        answer = 'failed';
-        await sync.changed();
-        expect(sent).toEqual(['atlas:ask:false:self']);
-        answer = 'sent';
-        await sync.changed();
-        expect(sent, 'a send that failed is tried again').toEqual(['atlas:ask:false:self', 'atlas:ask:false:self']);
-        await sync.changed();
-        expect(sent).toHaveLength(2);
-        roster = [roster[0]!, { ...roster[1]!, autoApprove: true, accessScope: 'all' }, atlas({ name: 'cleo' })];
-        await sync.changed();
-        expect(sent, 'a new agent is registered with its settings when it is first bound, not sent here').toEqual(['atlas:ask:false:self', 'atlas:ask:false:self', 'bolt:all:true:all']);
-        roster = [roster[0]!, roster[1]!, { ...roster[2]!, lastUsedAt: new Date().toISOString(), threadId: 't1' }];
-        await sync.changed();
-        expect(sent, 'what is not a setting is not sent').toHaveLength(3);
-    });
 });
 
 /*

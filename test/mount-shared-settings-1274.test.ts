@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import { adoptAgent, readImportedAgents, type AgentAdoptionPorts } from '../src/main/agent-adoption-host.js';
+import { agentSyncQueue } from '../src/main/agent-sync-queue.js';
 import { agentTynnPrep } from '../src/main/agent-tynn-prep.js';
 import { buildHostApi } from '../src/main/host-api.js';
 import { Registry } from '../src/main/registry.js';
@@ -51,7 +52,7 @@ function keychain() {
         set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; },
     };
 }
-const vault = () => tynnAgentIdentities({ file: join(dir, 'vault', 'agents.json'), secrets: keychain() as never, isLocalAgent: () => false });
+const vault = () => tynnAgentIdentities({ file: join(dir, 'vault', 'agents.json'), secrets: keychain() as never, whereabouts: () => false });
 
 describe('at its first start a mounted agent takes what applies by itself', () => {
     it('what would let it do more here is kept aside, not applied', async () => {
@@ -128,47 +129,61 @@ describe('the record remembers which settings this machine keeps its own of', ()
 });
 
 describe('Tynn’s settings stay as they are when this machine keeps its own', () => {
-    const bound = async (t: ReturnType<typeof fakeTynn>, agent: AgentRecord) => { const v = vault(); await v.ensure({ projectId: PROJECT, agent, tynn: t.tynn }); return v; };
+    /** As the machine that made the agent registered it: with its persona’s file. */
+    const HELD = { ...SHARED, instructions: '.agents/atlas/AGENT.md' };
+    /** The agent bound to Tynn's here, and the queue that sends its changes, looked at once. */
+    const bound = async (t: ReturnType<typeof fakeTynn>, agent: AgentRecord) => {
+        const v = vault(); await v.ensure({ projectId: PROJECT, agent, tynn: t.tynn });
+        const roster = [agent];
+        let text: string | null = null;
+        const sync = agentSyncQueue({
+            file: { read: async () => text, write: async (next) => { text = next; }, setAside: async () => { text = null; } },
+            agents: () => roster, registered: () => true, bindings: (a) => v.bindings(a.id), purposeOf: async () => null, tynn: () => t.tynn,
+            applyNarrower: async () => { throw new Error('nothing to apply'); }, schedule: () => () => {}, newId: () => 'change-0001',
+        });
+        await sync.look('start');
+        return { sync, change: (over: Partial<AgentRecord>) => { roster[0] = { ...roster[0]!, ...over }; return sync.look('write'); } };
+    };
+    /** As it stands once it mounted Tynn's agent: the plain settings taken, the wider ones kept aside. */
+    const mounted = (over: Partial<AgentRecord> = {}) => atlas({ mode: 'automated', permissions: 'edits', model: 'opus', sharedKept: ['autoApprove', 'accessScope'], ...over });
 
     it('a later change here sends that change, and what Tynn holds now for the rest', async () => {
-        const t = fakeTynn();
-        const b = atlas({ mode: 'automated' });
-        const v = await bound(t, b);
+        const t = fakeTynn({ config: HELD });
+        const m = await bound(t, mounted());
+        expect(t.state.sent, 'what is kept aside is no change').toEqual([]);
         t.state.config = { ...t.state.config, access_scope: 'none' };
-        expect(await v.push({ projectId: PROJECT, agent: { ...b, model: 'sonnet', sharedKept: ['autoApprove', 'accessScope'] }, tynn: t.tynn })).toBe('sent');
-        expect(t.state.sent).toEqual([expect.objectContaining({ model: 'sonnet', auto_approve: true, access_scope: 'none' })]);
+        await m.change({ model: 'sonnet' });
+        expect(t.state.sent).toEqual([{ ...HELD, access_scope: 'none', model: 'sonnet' }]);
     });
 
-    it('CONTROL: with nothing kept aside this machine’s settings are sent, with no question first', async () => {
-        const t = fakeTynn();
-        const b = atlas();
-        const v = await bound(t, b);
-        t.state.calls.length = 0;
-        expect(await v.push({ projectId: PROJECT, agent: b, tynn: t.tynn })).toBe('sent');
-        expect(t.state.sent).toEqual([expect.objectContaining({ auto_approve: false, access_scope: 'self' })]);
-        expect(t.state.calls).toEqual([`PATCH /api/v1/projects/${PROJECT}/agents/remote-1`]);
+    it('CONTROL: a setting that is set here, and so no longer kept aside, is sent', async () => {
+        const t = fakeTynn({ config: HELD });
+        const m = await bound(t, mounted());
+        await m.change({ sharedKept: ['accessScope'], autoApprove: false });
+        expect(t.state.sent).toEqual([{ ...HELD, auto_approve: false }]);
     });
 
     it('Tynn cannot say what it holds: nothing is sent, and it is tried again later', async () => {
-        const t = fakeTynn();
-        const b = atlas();
-        const v = await bound(t, b);
+        const t = fakeTynn({ config: HELD });
+        const m = await bound(t, mounted());
         t.state.up = false;
-        expect(await v.push({ projectId: PROJECT, agent: { ...b, sharedKept: ['autoApprove'] }, tynn: t.tynn })).toBe('failed');
+        await m.change({ model: 'sonnet' });
         expect(t.state.sent).toEqual([]);
+        t.state.up = true;
+        await m.sync.look('retry');
+        expect(t.state.sent).toHaveLength(1);
     });
 
     // Tynn is there and would take the change: only what it holds now is not known.
     it.each([['answers its list with an error', { list: 503 }], ['no longer lists the agent', { listed: false }]])('Tynn %s: nothing is sent, and it does not count as sent', async (_name, over) => {
-        const t = fakeTynn();
-        const b = atlas();
-        const v = await bound(t, b);
-        const kept = { projectId: PROJECT, agent: { ...b, sharedKept: ['autoApprove' as const] }, tynn: t.tynn };
+        const t = fakeTynn({ config: HELD });
+        const m = await bound(t, mounted());
         Object.assign(t.state, over);
-        expect(await v.push(kept)).toBe('failed');
+        await m.change({ model: 'sonnet' });
         expect(t.state.sent).toEqual([]);
         Object.assign(t.state, { list: 200, listed: true });
-        expect(await v.push(kept)).toBe('sent');
+        await m.sync.look('signed-in');
+        expect(t.state.sent).toHaveLength(1);
     });
 });
 

@@ -7,7 +7,7 @@ import { livenessOf } from '../core/liveness.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import type { AgentStores } from './agent-stores-host.js';
 import { genieToolDeps } from './genie-tool-deps.js';
-import { CallerBook, genieMcpServers, sessionCallerOf } from './mcp-callers.js';
+import { CallerBook, genieMcpServers, sessionCallerOf, withCallerDisagreements } from './mcp-callers.js';
 import { allGenieTools } from './mcp-registrations.js';
 import type { GenieMcpWait } from '../core/genie-mcp-wait.js';
 import { McpListening } from './mcp-listening.js';
@@ -232,7 +232,8 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             if (!servedAll.some((r) => r.definition.name === name)) ports.log(`mcp: the plugin tool ${name} was left out: ${reasons.get(name) ?? 'its plugin does not fit Genie’s catalog'}`);
         }
         // Every call this server answers is the calling agent's to have ended by its Interrupt (Tynn #702), forwarded ones too.
-        const served = ports.toolCalls ? withInterruptibleCalls(servedAll, resolveCaller, ports.toolCalls) : servedAll;
+        const known = withCallerDisagreements(servedAll, resolveCaller, ports.log);
+        const served = ports.toolCalls ? withInterruptibleCalls(known, resolveCaller, ports.toolCalls) : known;
         tools = served.map((r) => describeMcpTool(r.definition.name, r.definition.description ?? '', r.visible !== undefined));
         servedNow = served;
         return served;

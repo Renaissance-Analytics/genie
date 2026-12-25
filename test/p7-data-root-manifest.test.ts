@@ -92,7 +92,7 @@ describe('the two lists', () => {
         const { classifyDataPath } = await dataRoot();
         const travels = (p: string): boolean | undefined => classifyDataPath(p)?.travels;
         const stays = ['accounts/claude/acct-1/.credentials.json', 'accounts/claude/acct-1/.genie-follow.json', 'accounts/claude/acct-1/plugins/installed_plugins.json', 'runtime/gen-ca/ca.key', 'runtime/services.json', 'browser/ws-1/main/Cookies', 'secrets/ab.secret', 'credentials/tynn.json', 'github.json',
-            'agent-credentials/agents.json', 'runtime/device-hosts.json', 'runtime/remote-devices.json', 'runtime/mail-inboxes.json', 'runtime/workspace-trust.json'];
+            'agent-credentials/agents.json', 'agent-sync/changes.json', 'runtime/device-hosts.json', 'runtime/remote-devices.json', 'runtime/mail-inboxes.json', 'runtime/workspace-trust.json'];
         const goes = ['runtime/agents.json', 'runtime/sessions/0123abcd.jsonl', 'runtime/inbox/mail.json', 'runtime/flows.json', 'runtime/knowledge.db'];
         expect(stays.filter((p) => travels(p) !== false)).toEqual([]);
         expect(goes.filter((p) => travels(p) !== true)).toEqual([]);
@@ -118,7 +118,7 @@ describe('the two lists', () => {
     it('what a write leaves half-done is machine, whatever it was writing; a database’s own side files are the database’s', async () => {
         const { classifyDataPath } = await dataRoot();
         for (const left of ['runtime/agents.json.4242.17.tmp', 'runtime/ptys.json.4242.tmp', 'github.json.tmp', 'marketplace-publisher-keys.json.0f8fad5b-d9cb-469f-a165-70867728950e.tmp',
-            'runtime/workspace-trust.json.unreadable', 'keychain-migration.json.corrupt-1700000000000']) {
+            'runtime/workspace-trust.json.unreadable', 'keychain-migration.json.corrupt-1700000000000', 'agent-sync.json.corrupt-1700000000000']) {
             expect(classifyDataPath(left)?.kind, left).toBe('machine');
         }
         expect(classifyDataPath('runtime/knowledge.db-wal')?.path).toBe('runtime/knowledge.db');
@@ -171,7 +171,7 @@ describe('what a lock or a write leaves inside a state folder is machine, not st
         expect(classifyDataPath('browser/ws-1/main/LOCK.lock')?.kind).toBe('state');
         // Said by state FOLDER rules only, each pattern anchored at the end of a name.
         const saying = DATA_ROOT_RULES.filter((r) => r.transient !== undefined);
-        expect(saying.map((r) => r.path).sort()).toEqual(['agent-credentials/', 'credentials/', 'runtime/inbox/', 'runtime/sessions/']);
+        expect(saying.map((r) => r.path).sort()).toEqual(['agent-credentials/', 'agent-sync/', 'credentials/', 'runtime/inbox/', 'runtime/sessions/']);
         for (const r of saying) { expect(r.kind).toBe('state'); for (const pattern of r.transient!) { expect(pattern.endsWith('$'), pattern).toBe(true); expect(() => new RegExp(pattern)).not.toThrow(); } }
     });
 });
@@ -329,6 +329,7 @@ const NOT_THE_ROOTS: ReadonlyArray<{ readonly why: string; readonly names: reado
         names: ['project.json', 'profile.json', '.mcp.json', '.lsp.json', 'mcp.json', 'settings.local.json', 'scheduled_tasks.json', 'config.toml', 'tabs.json', 'genie-trash.json', 'index.json', 'history.jsonl', 'index.lock'] },
     { why: 'a project’s package files, read to learn what it runs', names: ['package.json', 'package-lock.json', 'yarn.lock'] },
     { why: 'inside a plugin or GApp package, or the plugin Genie generates for an agent', names: ['genie-package.json', 'plugin.json'] },
+    { why: 'Codex’s own hooks, in its main home or a plugin’s package: looked for and never written (Tynn #1187)', names: ['hooks.json'] },
     { why: 'files of a runtime Genie installed (under genie2-toolchain/, machine) or of the OS', names: ['php.ini', 'Thumbs.db'] },
     { why: 'Genie 1’s database and its CA files, in Genie 1’s own folder: read once for the import, never written', names: ['genie.db', 'gen-ca.crt', 'gen-ca.key'] },
     { why: 'a protocol method’s name (host.lock, remote.lock), not a file', names: ['host.lock', 'remote.lock'] },

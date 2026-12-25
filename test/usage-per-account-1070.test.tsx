@@ -41,7 +41,9 @@ const acct = (suffix: string, configDir: string): AccountRecord => ({
 const A = acct('1', '/genie/accounts/claude/a');
 const B = acct('2', '/genie/accounts/claude/b');
 const C = acct('3', '/genie/accounts/claude/c');
-const known = (a: AccountRecord): KnownAccountRecord => ({ id: a.id, provider: a.provider, label: a.label, identity: { email: a.identity.email, plan: a.identity.plan }, configDir: a.configDir! });
+const known = (a: AccountRecord): KnownAccountRecord => ({ id: a.id, provider: a.provider, label: a.label, identity: { email: a.identity.email, plan: a.identity.plan }, configDir: a.configDir!, ...(a.method ? { method: a.method } : {}) });
+/** As the host hands them to the offers: signed in, on a subscription. */
+const offered = (...all: AccountRecord[]) => all.map((a) => ({ ...a, payment: 'subscription' as const }));
 
 /** A Claude rate-limit frame as prism-acp carries it: the windows THIS account's provider reported, nothing else. */
 const frame = (status: 'allowed' | 'rejected', binding: string, windows: Record<string, { utilization: number; resetsAtMs: number }>) => ({
@@ -212,14 +214,14 @@ const D = acct('4', '/genie/accounts/claude/d');
 describe('the switch offer\'s numbers are the bars\', and its words read', () => {
     it('a target is judged by ALL its own windows: B with no 5 h window but a free week has room; D whose model cap is spent has none', () => {
         const readings = [reading(A.id, [live('5h', 3)]), reading(B.id, [live('7d', 95), live('7d fable', 50)]), reading(D.id, [live('7d', 80), live('7d fable', 0, NOW + 10 * HOUR, true)])];
-        const targets = switchTargets({ provider: 'claude', accountId: A.id, window: '5h', leftPct: 3 }, readings, [A, B, C, D]);
+        const targets = switchTargets({ provider: 'claude', accountId: A.id, window: '5h', leftPct: 3 }, readings, offered(A, B, C, D));
         // B: its tightest window is the fable cap at 50 %; C was never read; D's spent cap would stop it at once.
         expect(targets.map((t) => [t.accountId, t.room, t.leftPct, t.window])).toEqual([[B.id, 'reported', 50, '7d fable'], [C.id, 'unknown', null, null]]);
     });
 
     it('a standing offer says the figure the bar says now, not the one it was made with', () => {
         let readings = [reading(A.id, [live('5h', 8)])];
-        const service = new SwitchOfferService({ readings: () => readings, known: () => [A, B], active: () => ({ claude: A.id }), choice: () => 'both', now: () => NOW });
+        const service = new SwitchOfferService({ readings: () => readings, known: () => offered(A, B), active: () => ({ claude: A.id }), choice: () => 'both', now: () => NOW });
         service.check();
         expect(service.offers()[0]!.leftPct).toBe(8);
         readings = [reading(A.id, [live('5h', 2)])];
@@ -246,7 +248,7 @@ describe('the Accounts popover draws each account\'s own windows', () => {
     it('A shows 5 h and week; B shows its week and its model cap and no 5 h; C, never read, says unknown; the offer reads', () => {
         const readings = [reading(A.id, [live('5h', 0), live('7d', 64)]), reading(B.id, [live('7d', 95), live('7d fable', 50)])];
         const offers: SwitchOffer[] = [{ id: 'o', provider: 'claude', accountId: A.id, label: 'Account 1', window: '5h', leftPct: 0, over: false, resetsAtMs: NOW + HOUR,
-            targets: switchTargets({ provider: 'claude', accountId: A.id, window: '5h', leftPct: 0 }, readings, [A, B, C]) }];
+            targets: switchTargets({ provider: 'claude', accountId: A.id, window: '5h', leftPct: 0 }, readings, offered(A, B, C)) }];
         const snapshot: AccountsSnapshot = { providers: accountsView([A, B, C].map(known), readings, { claude: A.id }), offers };
         act(() => root.render(<RateLimitPills limits={{}} accounts={snapshot} now={NOW} />));
         act(() => { el.querySelector('[data-account-chip="claude"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -300,6 +302,6 @@ describe('ONE meaning of a figure, said on screen, the provider’s own: the sha
         const chip = el.querySelector('[data-account-chip="claude"]')!;
         expect(chip.textContent).toBe('Account 295% used7d');
         // And the offer's suggestion names it: B's room is its 7d at 5 % left, too near to suggest at all.
-        expect(switchTargets({ provider: 'claude', accountId: A.id, window: '5h', leftPct: 0 }, readings, [A, B])).toEqual([]);
+        expect(switchTargets({ provider: 'claude', accountId: A.id, window: '5h', leftPct: 0 }, readings, offered(A, B))).toEqual([]);
     });
 });

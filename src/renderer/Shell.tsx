@@ -18,12 +18,16 @@ import { deviceExpiryAlert } from '../core/device-expiry.js';
 import { PairPrompt } from './components/PairPrompt.js';
 import type { MailSignal } from '../core/mail-signals.js';
 import { chatDockDrawnWidth, readChatDockWidth } from '../core/chat-width.js';
+import { CHAT_FOLDED, chatKeep, RAIL_FOLDED, RAIL_WIDTH } from '../core/narrow-window.js';
+import { useNarrowParts } from './use-narrow-parts.js';
 import { useViewportWidth } from './use-viewport-width.js';
 import { formatLanes, parseLanes } from '../core/lanes.js';
 import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
 import { folderName } from '../core/workspace-name.js';
-import { Button, Icon } from '@particle-academy/react-fancy';
+import { Button, Icon, useEscapeKey } from '@particle-academy/react-fancy';
+import type { TakeOverAsk } from './use-take-overs.js';
+import { TakeOverNotice } from './components/TakeOverNotice.js';
 import { type DockPanel, type DockNotice, type PinnedPanel } from '../core/dock.js';
 import { chatScope, followChat } from '../core/chat-scope.js';
 import { composerMeter } from '../core/composer.js';
@@ -42,12 +46,14 @@ import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view
 import { AgentView, type AgentOpsProps } from './components/AgentView.js';
 import type { ProviderProgramChosen } from './components/ProviderProgramChoice.js';
 import { ChatFlyout, type ChatThread } from './components/ChatFlyout.js';
+import { ChatStrip } from './components/ChatStrip.js';
 import { useNow } from './use-now.js';
 import { Dashboard } from './components/Dashboard.js';
 import { DeckRow } from './components/DeckRow.js';
 import { Onboarding } from './components/Onboarding.js';
-import { Sidebar } from './components/Sidebar.js';
+import { readRailCollapsed, Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
+import { AgentTabsProvider } from './agent-tabs-context.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
@@ -59,7 +65,6 @@ import { PanelHostContext } from './components/PluginPane.js';
 import { useArtboardWaiting } from './artboard-waiting.js';
 import { rememberGone, withoutGone } from '../core/waiting.js';
 import { answerGoing, useWithLeftAnswers } from './kept-answers.js';
-import { WorkspaceTabs } from './components/WorkspaceTabs.js';
 import { readPlanOpen, writePlanOpen } from '../core/plan-column.js';
 import { addTab, agentTabsOf, parseTabs, serializeTabs, workspaceViewRoute } from '../core/workspace-tabs.js';
 import { FilesPanelContainer } from './components/FilesPanelContainer.js';
@@ -152,6 +157,8 @@ function useUpdateState(updates: GenieBridge['updates']): UpdateState | null {
 
 export interface ShellProps {
     route: string;
+    /** How often the person asked for the chat with its key: a chat folded away in a narrow window opens (Tynn #1306). */
+    chatAsked?: number | undefined;
     /** What the title bar shows: the ADDRESS (genie://{workstation}/{workspace-slug}/{tab}, core/address.ts); the route when absent. */
     address?: string | undefined;
     snapshot: GenieSnapshot;
@@ -334,6 +341,9 @@ export interface ShellProps {
     /** This window's own build, when it reads this machine's host: compared with that host's (Tynn #1129). */
     clientBuild?: string | null;
     onTakeOver?: ((agentId: string) => void) | undefined;
+    /** The Take Overs being opened, and those that did not open, until read (use-take-overs.ts). */
+    takeOvers?: readonly TakeOverAsk[] | undefined;
+    onDismissTakeOver?: ((agentId: string) => void) | undefined;
     /** The safe-mode banner's "Send a crash report" (Tynn #386 part 4). Absent = this window cannot send one. */
     crashReport?: import('./components/SafeModeBanner.js').CrashReportPort | undefined;
     /** The workspace header's Terminal button (Tynn story #378): a throwaway terminal in a window. Absent = no button. */
@@ -542,6 +552,7 @@ function ShellBody({
     onChatWindowLines,
     onChatRetryEarlier,
     openedThreads,
+    chatAsked,
     chatSession = null, chatRefusal = null,
     onNavigate,
     councils,
@@ -578,6 +589,8 @@ function ShellBody({
     windowChrome,
     clientBuild = null,
     onTakeOver,
+    takeOvers = [],
+    onDismissTakeOver,
     crashReport,
     onOpenScratchTerminal,
     onChooseProviderProgram,
@@ -645,7 +658,7 @@ function ShellBody({
     const hiddenWorkspaces = new Set([...(snapshot.hibernatedWorkspaces ?? []).map((w) => w.id), ...(snapshot.workspaces ?? []).filter((w) => w.asleep).map((w) => w.id)]);
     const agentDetail = suppliedAgentDetail?.agent.workspaceId && hiddenWorkspaces.has(suppliedAgentDetail.agent.workspaceId) ? null : suppliedAgentDetail;
     // Without the window's pick (a test, a remote window) a Dashboard row opens the agent's page, as before.
-    const onChatAgent = onChatAgentProp ?? onOpenAgent;
+    const pickChat = onChatAgentProp ?? onOpenAgent;
     // What a card is about: a council's opens in the councils (Tynn #867), any other its agent's chat.
     const openItem = (item: DeckItem): void => { if (isCouncilRoute(item.link)) onNavigate(item.link); else if (item.agentId) onChatAgent(item.agentId); };
     // A workspace window shows its workspace's page or one of its agents' and nothing else (Tynn #690): any other route —
@@ -656,6 +669,25 @@ function ShellBody({
     const lookWords = useOnlyLook();
     // What is the machine's own takes full control of it: one that may only look, or was given one workspace, is told who can.
     const startInstead = (failure: StartFailure | undefined) => failure && insteadOfButton(failure, remote?.host ?? 'the other machine', readOnly ? 'look' : scoped ? 'workspace' : 'all');
+    /*
+     * A NARROW WINDOW (Tynn #1306): the sidebar and the chat fold so the page keeps room, and open over it one at a time. The chat
+     * says at that moment whether the person is in it. Fancy's own Esc layers: a menu or dialog opened since takes Esc first.
+     */
+    const chatInUse = useRef<() => boolean>(() => false);
+    const takeInUse = useCallback((read: () => boolean): void => { chatInUse.current = read; }, []);
+    const narrow = useNarrowParts(scoped === null, () => chatInUse.current());
+    const { over } = narrow.parts, openFolded = narrow.open, closeFolded = narrow.close;
+    useEscapeKey(closeFolded, over !== null);
+    /** A page picked in the sidebar or in the title bar: a sidebar open over the page has done its work. */
+    const toPage = (to: string): void => { if (over === 'sidebar') closeFolded(); onNavigate(to); };
+    /** A person's pick of a chat, from anywhere: folded away, it opens. */
+    const onChatAgent = (agentId: string): void => { pickChat(agentId); openFolded('chat'); };
+    const askedBefore = useRef(chatAsked);
+    useEffect(() => {
+        if (askedBefore.current === chatAsked) return;
+        askedBefore.current = chatAsked;
+        openFolded('chat');
+    }, [chatAsked, openFolded]);
     /*
      * GENIE'S NOTICES AS TOASTS (Tynn #1068): Genie's own items, and anything with no agent row on the Dashboard to sit on, in
      * the same column. The board's agents: the roster's, less the hibernated or sleeping workspaces' (the Dashboard draws none
@@ -675,7 +707,9 @@ function ShellBody({
     // page says so itself (on-page.ts), and no stack below is given it.
     const councilWaiting = parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS;
     const { onPage, tell } = useDrawnOnPage();
-    const cardItems = useMemo(() => (onPage.size === 0 ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id))), [snapshot.deckItems, onPage]);
+    // A chat open over the page has its agent's approval in it, so no card lies behind it for the same one (Tynn #1306).
+    const inOpenChat = over === 'chat' && chatThread ? `approval:${chatThread.agentId}` : null;
+    const cardItems = useMemo(() => (onPage.size === 0 && inOpenChat === null ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id) && i.id !== inOpenChat)), [snapshot.deckItems, onPage, inOpenChat]);
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !onPage.has(t.deckId));
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
@@ -818,6 +852,7 @@ function ShellBody({
     const insertInto = (agentId: string, insert: (seq: number) => ChatInsert): void => {
         insertSeq.current += 1;
         setChatInsert(insert(insertSeq.current));
+        openFolded('chat');
         if (chatThread?.agentId !== agentId && !(parsed.surface === 'agent' && parsed.agentId === agentId)) onNavigate(`genie://agent/${encodeURIComponent(agentId)}`);
     };
     const discussStep = (agentId: string, step: string): void => insertInto(agentId, (seq) => planStepInsert(agentId, step, seq));
@@ -853,7 +888,10 @@ function ShellBody({
     // never written back (Tynn #787: the dock opened at 520 in a 1024 px window and squeezed the view under its 560 px).
     const [chatDockWidth, setChatDockWidth] = useState(() => readChatDockWidth(typeof window === 'undefined' ? null : (() => { try { return window.localStorage; } catch { return null; } })()));
     const viewportWidth = useViewportWidth();
-    const chatDockDrawn = chatDockDrawnWidth(chatDockWidth, viewportWidth);
+    const [railCollapsed, setRailCollapsed] = useState(() => readRailCollapsed(typeof window === 'undefined' ? null : (() => { try { return window.localStorage; } catch { return null; } })()));
+    const chatKeeps = chatKeep(scoped !== null ? 0 : railCollapsed || narrow.parts.sidebarFolded ? RAIL_FOLDED : RAIL_WIDTH);
+    const chatDockDrawn = chatDockDrawnWidth(chatDockWidth, viewportWidth, chatKeeps);
+    const chatPlace = !narrow.parts.chatFolded ? 'docked' : over === 'chat' ? 'over' : 'folded';
 
     /**
      * The approval the FLYOUT may answer — only when this chat is the composer for the agent
@@ -924,7 +962,7 @@ function ShellBody({
                 remote={remoteShown}
                 scopedHome={scoped ? workspaceHome(scoped.workspaceId) : undefined}
                 share={onShareWorkstation && !scoped ? { onShare: onShareWorkstation } : undefined}
-                onNavigate={onNavigate}
+                onNavigate={toPage}
                 onOpenPalette={onOpenPalette}
                 paletteKey={bindingsFrom(features.settings.values).commandWindow ?? undefined}
                 update={scoped ? null : updateNotice}
@@ -989,6 +1027,8 @@ function ShellBody({
                 </div>
             ) : null}
 
+            {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onClose={onDismissTakeOver} />)}
+
             {/* SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726): on the machine being reached, never on a window driving another. */}
             {remote ? null : <ConnectedHereBanner remote={features.remote} onAction={onFeature} onNavigate={onNavigate} />}
 
@@ -1046,6 +1086,8 @@ function ShellBody({
                     // Genie 1's row: the pulse from the agents' sessions, and the process / site indicators from Hosting.
                     workspaces={[...railWorkspaces(snapshot.workspaces ?? [], snapshot.agents, { processes: features.hosting?.processes ?? [], sites: features.hosting?.sites ?? [] }), ...(snapshot.hibernatedWorkspaces ?? []).map((workspace) => ({ ...workspace, count: null, alert: null }))]}
                     onWakeWorkspace={onWakeWorkspace}
+                    narrow={narrow.parts.sidebarFolded ? { over: over === 'sidebar', onOver: (open) => { if (open) openFolded('sidebar'); else closeFolded(); } } : undefined}
+                    onCollapse={setRailCollapsed}
                     onOpenProcesses={(workspaceId) => setRuntimeModal({ kind: 'processes', workspaceId })}
                     onOpenSites={(workspaceId) => setRuntimeModal({ kind: 'sites', workspaceId })}
                     // On an agent's page its workspace stays the highlighted row (Tynn #805).
@@ -1054,7 +1096,7 @@ function ShellBody({
                     pulsing={pulsingWorkspaces}
                     // The mail is read through the host's own action, which a window that may only look is refused (Tynn #1265).
                     available={readOnly ? railSurfacesFor(servable).filter((s) => s !== 'mail') : railSurfacesFor(servable)}
-                    onNavigate={onNavigate}
+                    onNavigate={toPage}
                     // Add a workspace from the rail, any time (Tynn #283): the same flow as the Dashboard's.
                     onAddWorkspace={onAddWorkspace}
                     onOpenBrowser={onOpenBrowser}
@@ -1076,6 +1118,8 @@ function ShellBody({
                     unreadMail={features.mail?.unread ?? null}
                 />
                 </ErrorBoundary>
+                {/* A press beside the open sidebar closes it, over a hosted site too: a press inside one never reaches this window. */}
+                {over === 'sidebar' ? <Button data-narrow-cover="" variant="ghost" labelClassName="contents" type="button" tabIndex={-1} aria-hidden="true" onMouseDown={(e) => e.preventDefault()} onClick={closeFolded} className="absolute inset-y-0 left-12 z-20 h-auto cursor-default rounded-none p-0 hover:bg-transparent active:bg-transparent" style={{ width: `calc(100% - 3rem - ${narrow.parts.chatFolded ? CHAT_FOLDED : chatDockDrawn}px)` }} /> : null}
                 {/* "Pair this device?" — on every page, never focused (q_8c07b142). A remote window's snapshot carries none. */}
                 <ErrorBoundary surface="Pair prompt">
                 <PairPrompt
@@ -1232,40 +1276,33 @@ function ShellBody({
                         // workspace's strip — Dashboard, every agent of the workspace, your tabs, +, Settings — one click from each.
                         <div data-agent-in-workspace={agentWorkspace?.id ?? ''} className="flex h-full min-h-0 flex-col">
                             <ErrorBoundary surface="Agent view" resetKeys={[parsed.agentId]}>
+                            <AgentTabsProvider agents={agentWorkspace ? agentTabsOf(snapshot.agents, agentWorkspace.id) : []}>
                             <AgentView
                                 // ITS WORKSPACE'S STRIP IS ITS BAR (TopBar.tsx; the owner on beta.64: one bar for every view): the agent puts
                                 // its state, its own views and its actions at the strip's right end; nothing is drawn above or below it.
-                                bar={agentWorkspace ? (trailing) => (
-                                    <ErrorBoundary surface="Tab strip" resetKeys={[parsed.agentId]}>
-                                    <WorkspaceTabs
-                                        designed={parseTabs(typeof workspaceOps?.settings?.values?.['workspace_tabs'] === 'string' ? (workspaceOps.settings.values['workspace_tabs'] as string) : '{"tabs":[]}')}
-                                        agents={agentTabsOf(snapshot.agents, agentWorkspace.id)}
-                                        current={{ kind: 'agent', id: parsed.agentId }}
-                                        onShare={scoped || readOnly ? undefined : workspaceOps?.onShare}
-                                        color={agentWorkspace.color ?? null}
-                                        canDesign={!readOnly && Boolean(workspaceOps?.settings && workspaceOps.settings.values !== null)}
-                                        hasSettings={Boolean(workspaceOps?.settings || workspaceOps?.governs || workspaceOps?.repos)}
-                                        artboardWaiting={agentArtboardWaiting}
-                                        github={features.issueWatch?.[agentWorkspace.id]?.linked === true}
-                                        // The same strip as the workspace's own views (Tynn #545): the Tynn tab is there whatever is selected.
-                                        tynn={features.issueWatch?.[agentWorkspace.id]?.linked === true && tynnBoard !== undefined}
-                                        // Storage too, as on the workspace's own views (Tynn #697): one strip whatever is selected.
-                                        storage={Boolean(features.storage)}
-                                        onView={(v) => onNavigate(workspaceViewRoute(agentWorkspace.id, v))}
-                                        onAdd={() => {
-                                            const raw = workspaceOps?.settings?.values?.['workspace_tabs'];
-                                            const made = addTab(parseTabs(typeof raw === 'string' ? raw : '{"tabs":[]}'));
-                                            workspaceOps?.settings?.onSet('workspace_tabs', serializeTabs(made.state));
-                                            onNavigate(workspaceViewRoute(agentWorkspace.id, `tab:${made.id}`));
-                                        }}
-                                        onOpenAgent={onOpenAgent}
-                                        // The Active Plan column's toggle, at the strip's right end — only where the column exists.
-                                        {...(agentDetail.agent.fidelity !== 'observed' ? { planToggle: { open: planOpen, onToggle: () => setPlanColumn(!planOpen) } } : {})}
-                                        trailing={trailing}
-                                        path={agentDetail.agent.cwd ?? null}
-                                    />
-                                    </ErrorBoundary>
-                                ) : undefined}
+                                strip={agentWorkspace ? {
+                                    designed: parseTabs(typeof workspaceOps?.settings?.values?.['workspace_tabs'] === 'string' ? (workspaceOps.settings.values['workspace_tabs'] as string) : '{"tabs":[]}'),
+                                    onShare: scoped || readOnly ? undefined : workspaceOps?.onShare,
+                                    color: agentWorkspace.color ?? null,
+                                    canDesign: !readOnly && Boolean(workspaceOps?.settings && workspaceOps.settings.values !== null),
+                                    hasSettings: Boolean(workspaceOps?.settings || workspaceOps?.governs || workspaceOps?.repos),
+                                    artboardWaiting: agentArtboardWaiting,
+                                    github: features.issueWatch?.[agentWorkspace.id]?.linked === true,
+                                    // The same strip as the workspace's own views (Tynn #545): the Tynn tab is there whatever is selected.
+                                    tynn: features.issueWatch?.[agentWorkspace.id]?.linked === true && tynnBoard !== undefined,
+                                    // Storage too, as on the workspace's own views (Tynn #697): one strip whatever is selected.
+                                    storage: Boolean(features.storage),
+                                    onView: (v) => onNavigate(workspaceViewRoute(agentWorkspace.id, v)),
+                                    onAdd: () => {
+                                        const raw = workspaceOps?.settings?.values?.['workspace_tabs'];
+                                        const made = addTab(parseTabs(typeof raw === 'string' ? raw : '{"tabs":[]}'));
+                                        workspaceOps?.settings?.onSet('workspace_tabs', serializeTabs(made.state));
+                                        onNavigate(workspaceViewRoute(agentWorkspace.id, `tab:${made.id}`));
+                                    },
+                                    onOpenAgent,
+                                    // The Active Plan column's toggle, at the strip's right end — only where the column exists.
+                                    ...(agentDetail.agent.fidelity !== 'observed' ? { onPlanToggle: () => setPlanColumn(!planOpen) } : {}),
+                                } : undefined}
                                 chatRefs={chatRefs}
                                 planOpen={planOpen}
                                 onPlanCollapse={() => setPlanColumn(false)}
@@ -1278,6 +1315,7 @@ function ShellBody({
                                 coming={comingOf(snapshot, agentDetail.agent.id)}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
                                 tynnKey={agentDetail.tynnKey}
+                                tynnSync={agentDetail.tynnSync}
                                 rows={agentDetail.rows}
                                 tab={parsed.tab}
                                 lanes={parseLanes(parsed.lane)}
@@ -1302,6 +1340,7 @@ function ShellBody({
                                 onRange={(next) => onNavigate(formatRoute({ ...parsed, range: next }))}
                                 // Take over is the host owner's (main/remote-host.ts), never a shared workspace's.
                                 onTakeOver={scoped ? undefined : onTakeOver}
+                                takingOver={takeOvers.some((t) => t.agentId === agentDetail.agent.id && t.refused === null)}
                                 approvalInToast={inToast(agentDetail.agent.id)}
                                 answeringApproval={answeringFor(answeringApproval, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
                                 approvalRefusal={refusalFor(approvalRefusal, agentDetail.agent.id, agentDetail.session?.pendingApproval ?? null)}
@@ -1328,6 +1367,7 @@ function ShellBody({
                                 terminals={shownTerminals}
                                 terminalsReadOnly={readOnly}
                             />
+                            </AgentTabsProvider>
                             </ErrorBoundary>
                             {agentProblem || agentDetail.rowsPending === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
                         </div>
@@ -1513,8 +1553,20 @@ function ShellBody({
                     </ErrorBoundary>
                 ) : null}
 
-                {/* THE CHAT, always: a column of this row, after the page — never over it, never closed. */}
-                <div data-dock-frame="chat" className="flex min-h-0 shrink-0" style={{ width: chatDockDrawn }}>
+                {/* THE CHAT, always: a column of this row, after the page. In a narrow window the column is a strip that says what
+                    waits in it, and the chat, still the same one, opens over the page (Tynn #1306). */}
+                <div data-dock-frame="chat" className="flex min-h-0 shrink-0" style={{ width: chatPlace === 'docked' ? chatDockDrawn : CHAT_FOLDED }}>
+                    {chatPlace === 'docked' ? null : (
+                        <ChatStrip
+                            name={chatThread?.name ?? 'genie'}
+                            approvals={chatApproval && !readOnly ? 1 : 0}
+                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || chatSession?.designLogin || (chatSession?.signedOut && !chatSession.failure?.start))}
+                            unread={chatThread?.unread ?? 0}
+                            working={chatSession?.running === true && chatSession.turnState === 'working' && !chatApproval}
+                            hidden={chatPlace === 'over'}
+                            onOpen={() => openFolded('chat')}
+                        />
+                    )}
                     <ErrorBoundary surface="Chat" resetKeys={[chatThread?.agentId ?? null]}>
                     <ChatFlyout
                         // Mid-turn: a message typed now waits out the undo window first (Tynn #745).
@@ -1532,6 +1584,10 @@ function ShellBody({
                         onRetryEarlier={onChatRetryEarlier}
                         readProblem={chatProblem}
                         dockWidth={chatDockDrawn}
+                        dockKeep={chatKeeps}
+                        place={chatPlace}
+                        onInUse={takeInUse}
+                        onClose={chatPlace === 'over' ? closeFolded : undefined}
                         onDockWidth={setChatDockWidth}
                         contextUsage={chatThread ? composerMeter(chatSession) : null}
                         approval={readOnly ? null : chatApproval}

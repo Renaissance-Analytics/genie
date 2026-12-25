@@ -7,6 +7,7 @@ import type { CommandRunRef } from '../../core/command-run.js';
 import { chatLinkTarget, type ChatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
 import { ChatProse } from './ChatProse.js';
 import { personText } from '../../core/person-text.js';
+import { FilePath } from './FilePath.js';
 
 /**
  * ONE LEDGER ROW — time, icon, main, meta.
@@ -37,6 +38,12 @@ const CLOCK = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: 'num
 function timeOf(at: number | null): string | null {
     if (at === null) return null;
     return CLOCK.format(at);
+}
+
+/** A clock's words up to its minutes, and the seconds with what stands before them. */
+export function splitSeconds(time: string): [string, string] {
+    const m = /^(.+?)([^\p{Nd}]+\p{Nd}+[^\p{Nd}]*)$/u.exec(time);
+    return m ? [m[1]!, m[2]!] : [time, ''];
 }
 
 export interface StreamRowProps {
@@ -84,6 +91,9 @@ export const StreamRow = memo(function StreamRow({ row, selected, live = false, 
     const control: 'inspect' | 'expand' | null = row.inspectable ? 'inspect' : row.expandable && (row.full !== undefined || answer !== undefined) ? 'expand' : null;
     const rowClass = [
         'flex items-start gap-3 px-5 py-1 text-[13px] leading-5',
+        // IN A NARROW WORK COLUMN (Tynn #1297; WORK_NARROW_BELOW): the time to its minutes, the icon, what happened on up to two
+        // lines, and how it ended under it, so both are in view.
+        '@max-[520px]/work:grid @max-[520px]/work:grid-cols-[auto_auto_minmax(0,1fr)] @max-[520px]/work:gap-x-2 @max-[520px]/work:gap-y-0 @max-[520px]/work:px-3',
         cursor ? 'ring-1 ring-inset ring-[var(--border-2)]' : '',
         // The edit row is tinted so a file change is findable by scanning rather than
         // by reading, and a SELECTED edit gets the emerald left border from the board.
@@ -107,12 +117,14 @@ export const StreamRow = memo(function StreamRow({ row, selected, live = false, 
              * timestamps. An absent time renders as EMPTY, never as `--:--:--`, which reads as
              * a clock that stopped.
              */}
-            <span className="w-[62px] shrink-0 pt-0.5 font-mono text-[11px] text-[var(--fg-4)]">{time}</span>
+            <span data-time="" {...(time ? { title: time } : {})} className="w-[62px] shrink-0 pt-0.5 font-mono text-[11px] text-[var(--fg-4)] @max-[520px]/work:w-9">
+                {time ? <>{splitSeconds(time)[0]}<span data-seconds="" className="@max-[520px]/work:hidden">{splitSeconds(time)[1]}</span></> : null}
+            </span>
 
             <Icon name={row.icon} size="sm" className={`mt-0.5 shrink-0 ${row.who ? WHO_TONE[row.who.tone] : TONE[row.tone]}`} />
 
             {/* The board's kind column, 40px mono — the tool's name, or the row's own kind. Empty for a message. */}
-            <span {...(row.kind ? { 'data-kind': row.kind } : {})} className="w-10 shrink-0 truncate pt-0.5 font-mono text-[11px] text-[var(--fg-4)]">{row.kind ?? ''}</span>
+            <span {...(row.kind ? { 'data-kind': row.kind } : {})} className="w-10 shrink-0 truncate pt-0.5 font-mono text-[11px] text-[var(--fg-4)] @max-[520px]/work:hidden">{row.kind ?? ''}</span>
 
             {row.prose ? (
                 // An agent's words, drawn as the chat draws them (genie#1263): Markdown, copy buttons, cards, pills. A
@@ -134,6 +146,7 @@ export const StreamRow = memo(function StreamRow({ row, selected, live = false, 
                 </div>
             ) : (
             <span
+                data-main=""
                 title={row.title}
                 className={[
                     'min-w-0 flex-1',
@@ -142,7 +155,9 @@ export const StreamRow = memo(function StreamRow({ row, selected, live = false, 
                     // A thought is ONE line and stays one line. Not on click, not while
                     // streaming — content that grows and reflows as reasoning arrives is the
                     // worst reading experience in agent UIs.
-                    row.clamp ? 'truncate' : 'whitespace-pre-wrap',
+                    // In a narrow column a line holds too few letters: two, once it has stopped growing (Tynn #1297).
+                    // An edited file (Tynn #1306): the folder gives way to its end; the name does not, it takes a second line first.
+                    row.fileAt !== undefined ? 'flex' : row.clamp ? (live || expanded ? 'truncate' : 'truncate @max-[520px]/work:line-clamp-2 @max-[520px]/work:whitespace-normal @max-[520px]/work:[overflow-wrap:anywhere]') : 'whitespace-pre-wrap',
                 ]
                     .filter(Boolean)
                     .join(' ')}
@@ -150,10 +165,15 @@ export const StreamRow = memo(function StreamRow({ row, selected, live = false, 
                 {/* WHO spoke, on a message: a field in its colour, never a role word. */}
                 {row.who ? <span data-who={row.who.tone} className={`mr-2 font-mono text-[11px] ${WHO_TONE[row.who.tone]}`}>{personText(row.who.label)}</span> : null}
                 {/* No internal id in what the person reads (Tynn #696); a mono row (a command, a figure) is verbatim, like code. */}
-                {expanded && row.full !== undefined ? <span data-thought-full="" className="block whitespace-pre-wrap">{personText(row.full)}</span> : row.mono ? row.main : personText(row.main)}
+                {expanded && row.full !== undefined ? <span data-thought-full="" className="block whitespace-pre-wrap">{personText(row.full)}</span> : row.fileAt !== undefined ? (
+                    <FilePath text={row.main} nameAt={row.fileAt} />
+                ) : row.mono ? row.main : personText(row.main)}
             </span>
             )}
 
+            {/* HOW IT ENDED, one group: cells of the row as ever, and a line of its own in a narrow column (Tynn #1297). */}
+            {live || row.plus !== null || row.minus !== null || row.note || row.meta ? (
+            <span data-row-end="" className="contents @max-[520px]/work:col-start-3 @max-[520px]/work:flex @max-[520px]/work:min-w-0 @max-[520px]/work:flex-wrap @max-[520px]/work:gap-x-2">
             {/*
              * THE LIVE THOUGHT: a pulsing bar and the word, while the thought is still arriving. No running token
              * figure — ACP carries no per-thought count; the Δ appears once a usage report brackets the thought.
@@ -187,6 +207,8 @@ export const StreamRow = memo(function StreamRow({ row, selected, live = false, 
                 >
                     {personText(row.meta)}
                 </span>
+            ) : null}
+            </span>
             ) : null}
         </>
     );
@@ -264,7 +286,7 @@ function useWholeOutput(answer: LedgerRow['toolOutput'], loadFull: StreamRowProp
 function ToolOutputPanel({ answer, fetched }: { answer: NonNullable<LedgerRow['toolOutput']>; fetched: Fetched }) {
     const text = fetched?.state === 'done' ? fetched.text : answer.text;
     return (
-        <div data-tool-panel="" className="px-5 pb-2 pl-[4.5rem]">
+        <div data-tool-panel="" className="px-5 pb-2 pl-[4.5rem] @max-[520px]/work:pl-3 @max-[520px]/work:pr-3">
             <pre data-tool-output="" className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--bg-2)] p-2 font-mono text-[11px] leading-4 text-[var(--fg-2)]">{text}</pre>
             {fetched?.state === 'loading' ? (
                 <span data-tool-output-loading="" className="mt-1 block font-mono text-[11px] text-[var(--fg-4)]">Loading the whole output…</span>
