@@ -212,7 +212,8 @@ import { GithubAccount } from './github-account.js';
 import { GithubAccountService } from './github-account-service.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
-import { agentTynnSync } from './agent-tynn-sync.js';
+import { agentSyncFile } from './agent-sync-file.js';
+import { agentSyncQueue } from './agent-sync-queue.js';
 import { hostAgentKeys } from './host-agent-keys.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
@@ -1149,6 +1150,7 @@ async function main(): Promise<void> {
     // THE HOST PREPARES ITS AGENTS (P3.4 cut c), with a window open or not. A start waits for the account: opening has its own deadline.
     // One writer of a workspace's agent config: preparing an agent and syncing hold the same lock.
     const withConfig = configWriter();
+    let agentSettings: ReturnType<typeof agentSyncQueue> | null = null;
     const agentKeys = hostAgentKeys({
         withConfig,
         vaultFile: join(home, 'agent-credentials', 'agents.json'),
@@ -1157,7 +1159,8 @@ async function main(): Promise<void> {
         workspaces: () => hostRegistry.listWorkspaces(),
         ready: () => tynnOpening.catch(() => null),
         settled: () => stores.registrySettled(),
-        onPrepared: () => tynnRecovery?.kick(),
+        onPrepared: () => { tynnRecovery?.kick(); void agentSettings?.look('bound'); },
+        onTakeOverAsked: () => { void agentSettings?.look('bound'); },
         onKeyState: (id) => phoneRegistryNow?.touchAgent(id as AgentId),
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
         isLocalAgent: (id) => hostRegistry.listAgents().some((a) => a.id === id),
@@ -2551,11 +2554,31 @@ async function main(): Promise<void> {
     const phoneRegistry = phoneRegistryNow = new Registry(new HostRegistryStore({ call: (store, method, args) => stores.call(store, method, args), registryDropped: () => registryStore.dropped }));
     await phoneRegistry.load({ name: hostname(), healthy: true });
     await phoneRegistry.assignMissingDefaults();
-    // AN AGENT'S SETTINGS FOLLOW IT TO TYNN (Tynn #1001): after each registry write, and when the account signs in again.
-    const agentSettingsSync = agentTynnSync({ agents: () => hostRegistry.listAgents(), push: (agent) => agentKeys.push(agent), log: lifecycleLog });
-    agentSettingsSync.prime();
-    stores.onEvent((event) => { if (event.store === 'registry') void agentSettingsSync.changed(); });
-    void tynnOpening.then((account) => { account.onChange(() => { if (account.status().signedIn) void agentSettingsSync.changed(); }); }, () => {});
+    // AN AGENT'S SETTINGS FOLLOW IT TO TYNN (Tynn #1005): after each registry write, at start, and when the account signs in again.
+    const settingsQueue = agentSettings = agentSyncQueue({
+        file: agentSyncFile(join(home, 'agent-sync', 'changes.json')),
+        agents: () => hostRegistry.listAgents(),
+        registered: (id) => hostRegistry.registered(id),
+        bindings: (agent) => agentKeys.bindings(agent),
+        purposeOf: (agent) => agentKeys.purposeOf(agent),
+        tynn: () => hostTynn,
+        // One door for each: what this machine keeps its own of (Tynn #1274) stays as it is for the others.
+        applyNarrower: async (id, settings) => {
+            if (settings.permissions) await phoneRegistry.setPermissions(id as AgentId, settings.permissions);
+            if (settings.autoApprove !== undefined) await phoneRegistry.setAutoApprove(id as AgentId, settings.autoApprove);
+            if (settings.accessScope) await phoneRegistry.setAccessScope(id as AgentId, settings.accessScope);
+            phoneRegistry.touch();
+        },
+        schedule: (ms, run) => { const timer = setTimeout(run, ms); timer.unref(); return () => clearTimeout(timer); },
+        newId: () => randomUUID(),
+        log: lifecycleLog,
+        onView: (id) => phoneRegistry.touchAgent(id as AgentId),
+    });
+    stores.onEvent((event) => { if (event.store === 'registry') void settingsQueue.look('write'); });
+    void tynnOpening.then((account) => {
+        let was = account.status().signedIn;
+        account.onChange(() => { const now = account.status().signedIn; if (now && !was) void settingsQueue.look('signed-in'); was = now; });
+    }, () => {}).finally(() => { void settingsQueue.look('start'); });
     phoneRegistry.setWorkspaceNamer(workspaceNameFor);
     // The Dashboard's comms (Tynn #956): this machine's window has been served from this registry since Tynn #898 2d-4b, and
     // the SessionHost's probe carries none, so the rows take them from the host's own inbox (main/dashboard-comms.ts).
@@ -3190,6 +3213,9 @@ async function main(): Promise<void> {
             if (answer.ok) void tynnRecovery?.recover();
             return answer;
         },
+        // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
+        tynnSync: { view: settingsQueue.view, resolve: settingsQueue.resolve, startAnew: settingsQueue.startAnew },
+        withConfig,
         // The sign-ins (Tynn #896): the provider's own login, started here for the caller, whose window shows it.
         signIns,
         // A PROVIDER'S PROGRAM (Tynn #577; #897 2c-3): the .exe the owner picked on this host's disk, from any of their

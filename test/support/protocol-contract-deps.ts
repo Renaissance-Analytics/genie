@@ -45,6 +45,7 @@ export function protocolContractDeps(root: string): HostApiDeps {
             setIssueWatch: async () => ({ ok: true }), setPermissions: async () => ({ ok: true }), setModel: async () => ({ ok: true }),
             models: async () => ({ ok: true }),
             renewTynnKey: async () => ({ ok: true, made: true }),
+            settleTynnSync: async () => ({ ok: true }),
             diagnose: async () => ({ ok: true, diagnosis: { state: 'healthy', fault: false, cause: null, repair: null } }),
         },
         features: { snapshot: async () => ({ knowledge: { hits: null } }) as never, act: async () => ({ knowledge: { hits: null } }) as never, onChange: off },
