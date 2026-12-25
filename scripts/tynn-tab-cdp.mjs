@@ -142,7 +142,7 @@ function homeBody(section) {
     const details = {
         can_edit: true,
         identity: { name: 'Sample Project', slug: 'sample-project', status: 'active', owner_name: 'Sample Team', owner_type: 'team', visibility: 'private', mcp_slug: 'sample-project', mcp_url: 'https://tynn.ai/mcp/tynn' },
-        vision: 'A small, dependable app that keeps a team\'s exports and reports honest.',
+        vision: tynn.vision ?? 'A small, dependable app that keeps a team\'s exports and reports honest.',
         ai_guidance: 'Write the failing test first. Keep pull requests to one Slice.',
         knowledge: { technologies: [{ name: 'TypeScript' }, { name: 'PostgreSQL' }], constraints: [{ name: 'No personal data in fixtures' }] },
         repositories: [{ id: REPO, url: 'https://github.com/example/sample-app', short: 'example/sample-app', is_primary: true, default_branch: 'main', rules_url: RULES_URL, can_open_rules: true }],
@@ -756,6 +756,35 @@ try {
     const claimish = [...rules.fields, ...rules.controls].filter((w) => /claim|approval|review|wip/i.test(w));
     check(rules.fields.length > 0 && claimish.length === 0, 'A7-home-details-has-no-claim-settings', `workflow fields ${rules.fields.join(',')}; controls ${rules.controls.length}${claimish.length ? `; claim-like ${JSON.stringify(claimish)}` : ''}`);
     await shot('2-home-details');
+
+    // WHAT IS TYPED IS KEPT (Tynn #1287): the vision half rewritten, Genie closed, the vision changed in Tynn meanwhile, Genie opened again.
+    const VISION = '[data-home-field="vision"]';
+    const toDetails = async () => {
+        await ev(`(() => { const el = document.querySelector('[data-home-section="details"]'); el?.click(); return Boolean(el); })()`);
+        await waitFor('Home Details', `Boolean(document.querySelector('[data-home-details]'))`, 30_000);
+        await ev(`document.querySelector('[data-home-edit="vision"]')?.click(); true`);
+        return waitFor('the vision to edit', [(sel) => Boolean(document.querySelector(`${sel} textarea`)), VISION], 15_000);
+    };
+    const visionNow = () => ev((sel) => { const at = document.querySelector(sel); at?.scrollIntoView({ block: 'center' }); return { typed: at?.querySelector('textarea')?.value ?? null, offered: at?.querySelector('[data-form-newer]')?.innerText ?? null }; }, VISION);
+    await toDetails();
+    await ev((sel) => { const t = document.querySelector(`${sel} textarea`); t.focus(); t.select(); return true; }, VISION);
+    await cdp.send('Input.insertText', { text: 'Exports a team can trust, and nobody has to check twice.' });
+    await sleep(1_000);
+    const typedVision = await visionNow();
+    check(typedVision.typed === 'Exports a team can trust, and nobody has to check twice.' && typedVision.offered === null, 'A7b-CONTROL-a-vision-half-rewritten-and-nothing-newer', typedVision);
+    await endApp();
+    tynn.vision = 'Reports people believe.';
+    await launch('a-again');
+    await openTynnTab();
+    await settled('Home');
+    await toDetails();
+    const keptVision = await visionNow();
+    check(keptVision.typed === typedVision.typed && (keptVision.offered ?? '').includes('Reports people believe.'), 'A7c-after-a-restart-the-words-are-there-and-the-newer-ones-beside-them', keptVision);
+    await shot('2b-vision-kept-and-a-newer-one');
+    await ev((sel) => { document.querySelector(`${sel} [data-action="take-newer"]`)?.click(); return true; }, VISION);
+    await sleep(300);
+    const taken = await visionNow();
+    check(taken.typed === 'Reports people believe.' && taken.offered === null, 'A7d-use-that-puts-the-newer-one-in', taken);
 
     await section('releases');
     const rel = await waitFor('Releases', `Boolean(document.querySelector('[data-tynn-page="releases"]'))`, 30_000);

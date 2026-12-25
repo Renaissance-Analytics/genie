@@ -8,6 +8,7 @@
  * The built Genie, real presses and typing, a real git and the host's own refusals. One picture a state:
  *   1 a number being typed while the same number is changed elsewhere   2 a repo that was refused: its name and folder stay
  *   3 it was added: the form is empty   4 a commit git refused: the message stays, with git's words   5 it was made: the field is empty
+ *   6 a customer's questions, half answered   7 Genie's window process killed and Genie opened again: they are there
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -73,10 +74,12 @@ try {
     const agents = json(join(runtime, 'agents.json')) ?? [], atlas = agents.find((a) => a.name === 'atlas'), wren = agents.find((a) => a.name === 'wren');
     demand(atlas && wren, 'the two seeded agents');
     git('add', 'project.json');
-    const fd = openSync(join(OUT, 'electron.log'), 'w'), electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
+    const electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
     if (process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
     const xvfb = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+    const boot = async () => {
+    const fd = openSync(join(OUT, 'electron.log'), 'a');
     app = spawn(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1440x900x24', electron, ...args] : args, { env, windowsHide: true, detached: !WIN, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(e.message));
     const target = await until('the main window', async () => mainWindow(await targets(PORT)), 240_000);
     page = await Cdp.connect(target.webSocketDebuggerUrl);
@@ -87,6 +90,8 @@ try {
     await page.send('Page.enable');
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await closeWhatsNew((expression) => page.evaluate(expression));
+    };
+    await boot();
     await page.evaluate((path) => window.genieTest.features.act({ kind: 'workspace.trust', workspaceId: 'tynn', workspacePath: path }).then(() => true), workspace);
 
     /** What a field holds, and whether a person sees it on the picture. */
@@ -172,6 +177,47 @@ try {
     const yes = { summary: await field(SUMMARY), text: await field(TEXT), said: await words(ERROR), made };
     check('5-a-made-commit-empties-the-field', yes.summary?.value === '' && yes.text?.value === '' && yes.said === null && made === ['List the handbook', '', 'The new folder is part of the project now.'].join(String.fromCharCode(10)), 'git made it', yes);
     await shot('5-a-commit-made');
+
+    // 6, 7. A CUSTOMER'S QUESTIONS: half answered, the page left, then the window's process killed. Only this device has them.
+    const ASKED = '[data-review="builtin:customer-questionnaire"]', QUESTIONS = `${ASKED} textarea`, SAYS = `${ASKED} [data-form-question="1"] input`;
+    const LINES = ['Do you encrypt data at rest?', 'Who can read the logs?'].join(String.fromCharCode(10));
+    const openForm = async () => {
+        await go('genie://workspace/tynn?view=compliance');
+        await press('[data-compliance-tab="runs"]');
+        await until('the questionnaire', () => show(ASKED));
+        await press(`${ASKED} [data-action="fill-review"]`);
+        await until('its form', () => show(QUESTIONS));
+    };
+    const form = () => page.evaluate((sel) => {
+        const at = document.querySelector(sel), text = at?.querySelector('textarea'), first = at?.querySelector('[data-form-question="1"] input');
+        return at ? { questions: text?.value ?? null, listed: at.querySelectorAll('[data-form-question]').length, says: first?.value ?? null } : null;
+    }, ASKED);
+    await openForm();
+    check('6-CONTROL-it-starts-empty', (await form())?.questions === '', 'nothing was typed here before', await form());
+    await type(QUESTIONS, LINES);
+    await until('both questions', async () => (await form())?.listed === 2, 15_000).catch(() => null);
+    await show(`${ASKED} [data-form-question="1"]`);
+    await press(`${ASKED} [data-form-question="1"] [role="combobox"], ${ASKED} [data-form-question="1"] select, ${ASKED} [data-form-question="1"] button`);
+    // The way a list is picked from with the keys, whichever way it is drawn.
+    for (const key of ['ArrowDown', 'Enter']) for (const kind of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type: kind, key, code: key, windowsVirtualKeyCode: key === 'Enter' ? 13 : 40, nativeVirtualKeyCode: key === 'Enter' ? 13 : 40 });
+    await until('a place for the answer', () => show(SAYS), 15_000);
+    await type(SAYS, 'Yes, with keys we hold');
+    const whole = (f) => f?.questions === LINES && f.listed === 2 && f.says === 'Yes, with keys we hold';
+    await go('genie://workspace/tynn?view=settings');
+    await until('the other page', () => show('[data-form="add-repo"] button[type="submit"]'));
+    await openForm();
+    check('6-left-and-come-back', whole(await form()), 'the questions and the answer are there', await form());
+    await shot('6-questions-half-answered');
+    await sleep(1_000);
+    const pid = await main.evaluate('process.pid');
+    process.kill(pid, 'SIGKILL');
+    await until('the window to be gone', async () => { try { await targets(PORT); return false; } catch { return true; } });
+    await sleep(1_500);
+    await boot();
+    demand((await main.evaluate('process.pid')) !== pid, 'Genie was opened again');
+    await openForm();
+    check('7-genie-killed-and-opened-again', whole(await form()), 'the questions and the answer are there', await form());
+    await shot('7-after-genie-was-opened-again');
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
     failure = e.stack ?? String(e); console.error(failure);
