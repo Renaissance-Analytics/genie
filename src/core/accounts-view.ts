@@ -1,3 +1,4 @@
+import { accountPayment } from './account-payment.js';
 import type { MoveAfter } from './account-move.js';
 import type { AccountHeadroom } from './headroom-board.js';
 import type { Headroom, WindowReading } from './headroom.js';
@@ -38,6 +39,8 @@ export interface AccountView {
     readonly method?: 'subscription' | 'console';
     /** Tynn #1011: what Claude Code reports for it now (prism-acp `describe` + `compare`); absent = not known now. */
     readonly live?: ClaudeAccountLive;
+    /** Tynn #1205: it is paid per use, or (`unknown`) Genie does not know how it is paid and treats it so. Absent: a subscription. */
+    readonly perUse?: 'known' | 'unknown';
     /** Tynn #1084: its usage is being read now, or why the last read failed. Absent: nothing to say. */
     readonly usage?: UsageProbeState;
 }
@@ -104,7 +107,12 @@ export function accountsView(known: readonly KnownAccountRecord[], readings: rea
             const r = readingOf(a.id);
             const windows: AccountWindowRow[] = [...(r?.windows ?? [])];
             const own = a.configDir !== undefined ? { ownDirectory: true as const, ...(a.method ? { method: a.method } : {}) } : {};
-            return { id: a.id, provider, label: a.label, email: a.identity.email, plan: planName(a.identity.plan ?? r?.room.plan), active: active[provider] === a.id, read: r !== undefined, windows, ...own, ...(live[a.id] ? { live: live[a.id]! } : {}), ...(extras.usage?.[a.id] ? { usage: extras.usage[a.id]! } : {}) };
+            // From the plan as it was SAID, never its name: a plan billed by use and one that is not have the same name (Tynn #1236).
+            // Nothing is said of one that is signed out, or that nobody has signed in to yet, unless it is known to be paid per use.
+            const pays = accountPayment({ live: live[a.id], plan: a.identity.plan ?? r?.room.plan, method: a.method });
+            const nobody = live[a.id] ? live[a.id]!.signedIn === false : !listed(a);
+            const perUse = pays === 'perUse' ? { perUse: 'known' as const } : pays === 'unknown' && !nobody ? { perUse: 'unknown' as const } : {};
+            return { id: a.id, provider, label: a.label, email: a.identity.email, plan: planName(a.identity.plan ?? r?.room.plan), active: active[provider] === a.id, read: r !== undefined, windows, ...own, ...perUse, ...(live[a.id] ? { live: live[a.id]! } : {}), ...(extras.usage?.[a.id] ? { usage: extras.usage[a.id]! } : {}) };
         });
         const stillOn = (extras.stillOn?.[provider] ?? []).filter((s) => s.count > 0 && s.accountId !== active[provider]);
         out.push({ provider, accounts: [...accounts.filter((a) => a.active), ...accounts.filter((a) => !a.active)], ...(stillOn.length > 0 ? { stillOn } : {}) });

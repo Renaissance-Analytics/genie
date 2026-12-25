@@ -5,13 +5,17 @@ import { agentConfigsOf } from '../core/agent-config.js';
 import type { AgentRecord } from '../core/identity.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
+import { isNoTynn, type NoTynn } from '../core/take-over-tynn.js';
 import type { SyncBinding } from './agent-sync-queue.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
 import type { AgentSecrets, TynnAgentSettings } from './tynn-agent-identities.js';
 import { tynnAgentTokens, tynnUnavailableNote, type TynnAgentToken, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
-import { nodeTynnConfigFs, reconcileLegacyTynnConfig, tynnHeldByFileNote, type AgentMcpFile } from './tynn-config-cleanup.js';
+import { nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
+
+/** What a Take Over is given (Tynn #1230): the agent's own server, or why there is none; `null` when its workspace is not linked to Tynn. */
+export interface TakeOverKey { readonly server: McpServer | null; readonly why: NoTynn | null }
 
 /**
  * PREPARING AN AGENT'S TYNN SERVER: its own key, minted the first time, asked after at each start, held in the keychain. genie-host does
@@ -21,15 +25,9 @@ import { nodeTynnConfigFs, reconcileLegacyTynnConfig, tynnHeldByFileNote, type A
  * OFF GRID (genie#1234, the owner 2026-10-26: "Genie must work off grid"). An agent whose credential could not be prepared starts WITHOUT the
  * `tynn` server and is told why, and a sign-in brings the server back. It never starts on a shared workspace credential.
  *
- * WHAT THE WORKSPACE'S OWN FILES HOLD STOPS NO AGENT (Tynn #1230), and each provider's start looks at its own file only:
- *
- * - CODEX merges a server it is handed into the entry of that name in its own file. Genie's key beside an address, a command or
- *   headers Genie did not write could go elsewhere, so then no key is made or handed out: the agent starts without Tynn's
- *   tools, that entry off (session-host.ts mcpPolicyOptions), and its chat says so.
- * - CLAUDE CODE documents that it takes one whole entry of a name and merges none, so it is always handed Genie's.
+ * WHAT THE WORKSPACE'S OWN FILES HOLD STOPS NO AGENT AND CHANGES NOTHING HERE (Tynn #1230): Claude Code takes one whole entry of a
+ * name, Genie's, and Codex is given Genie's under a name no file of its has (codex-server-names.ts).
  */
-const MERGED_FROM: Readonly<Partial<Record<string, AgentMcpFile>>> = { codex: '.codex/config.toml' };
-
 export interface AgentTynnPrepOptions {
     readonly vaultFile: string;
     readonly secrets: AgentSecrets;
@@ -51,6 +49,8 @@ export interface AgentTynnPrepOptions {
      * `kept`: those that would let it do more here than it may, which are not applied (Tynn #1274). Awaited BEFORE its servers are handed back, so its first session already runs under them.
      */
     readonly onAdopted?: (agent: AgentRecord, settings: TynnAgentSettings, kept: WiderSettings) => Promise<void>;
+    /** A Take Over's asking is over, also when the person no longer waited for it: it may have mounted the agent (Tynn #1005). */
+    readonly onTakeOverAsked?: () => void;
     /** What is the matter with an agent's key here changed: its page is told (Tynn #1289). */
     readonly onKeyState?: (agentId: string) => void;
 }
@@ -70,10 +70,18 @@ const projectText = async (workspacePath: string): Promise<string | null> => {
     }
 };
 
+const tynnServer = (mcp: { readonly url: string; readonly token: string }): McpServer => ({ type: 'http', name: 'tynn', url: mcp.url, headers: [{ name: 'Authorization', value: `Bearer ${mcp.token}` }] });
+/** Reading the key from the keychain, once the wait for Tynn is over. */
+const HELD_KEY_MS = 5_000;
+/** What it answers, or `null` once this long has gone by. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([work, new Promise<null>((done) => { timer = setTimeout(() => done(null), ms); })]); } finally { clearTimeout(timer); }
+}
+
 export function agentTynnPrep(options: AgentTynnPrepOptions) {
     const tokens = tynnAgentTokens({ file: options.vaultFile, secrets: options.secrets, ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}) });
     const withConfig = options.withConfig ?? (<T>(_path: string, run: () => Promise<T>) => run());
-    const without = new Map<string, TynnFailure>();
     /** What is the matter with an agent's own key here, as Tynn last said it (Tynn #1289): for its page and its chat. */
     const keys = new Map<string, TynnKeyState>();
     const keep = (id: string, state: TynnKeyState | null): void => {
@@ -81,17 +89,22 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         if (state) keys.set(id, state); else keys.delete(id);
         options.onKeyState?.(id);
     };
-    const heard = (id: string, result: TynnAgentToken): void => keep(id, result.status === 'failed' ? result.key ?? null : null);
-    /** The agents their provider's own file keeps Tynn's tools from, and what their chat says of it. */
-    const heldByFile = new Map<string, string>();
-    /** What each of them needs to ask again. */
-    const prepared = new Map<string, { agent: AgentRecord; path: string; text: string | null }>();
-    const unverified = new Map<string, { agent: AgentRecord; path: string; text: string | null }>();
-    const restart = new Set<string>();
+    /** `null`: its workspace is not linked to Tynn. */
+    const heard = (id: string, result: TynnAgentToken | null): void => keep(id, result?.status === 'failed' ? result.key ?? null : null);
+    /** What an agent's session goes by: its note, and whether a sign-in restarts it. */
+    const book = (hears: typeof heard) => ({
+        hears,
+        without: new Map<string, TynnFailure>(),
+        /** What each of them needs to ask again. */
+        prepared: new Map<string, { agent: AgentRecord; path: string; text: string | null }>(),
+        unverified: new Map<string, { agent: AgentRecord; path: string; text: string | null }>(),
+        restart: new Set<string>(),
+    });
+    type Book = ReturnType<typeof book>;
+    const sessions = book(heard);
+    const { without, prepared, unverified, restart } = sessions;
 
     const note = (agentId: string): string | null => {
-        const held = heldByFile.get(agentId);
-        if (held !== undefined) return held;
         const code = without.get(agentId);
         return code ? tynnUnavailableNote(code, code === 'offline' ? options.tynn()?.unreachableThrough?.() ?? null : null, keys.get(agentId)) : null;
     };
@@ -136,7 +149,36 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         return [...named];
     };
 
-    const prepare = async (agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
+    const prepare = (agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => prepareIn(sessions, agent, signal);
+    /**
+     * FOR A TAKE OVER (Tynn #1230), beside the agent's session, whose own book it never touches. A person waits, so only for
+     * `waitMs`; then the key the agent already has is used. The asking itself is never cut off: a session's start may be waiting
+     * for the same answer, and a key Tynn is just making would be left unconfirmed.
+     */
+    const takeOver = async (agent: AgentRecord, waitMs: number): Promise<TakeOverKey> => {
+        // Its page hears what is the matter with the key; only the session's own start may say that nothing is.
+        const own = book((id, result) => { if (result?.status === 'failed' && result.key) keep(id, result.key); });
+        const asked = prepareIn(own, agent, new AbortController().signal).then(
+            ([server]): TakeOverKey => ({ server: server ?? null, why: server ? null : own.without.get(agent.id) ?? null }),
+            (error: unknown): TakeOverKey => ({ server: null, why: error instanceof McpPreparationError && isNoTynn(error.code) ? error.code : 'failed' }),
+        );
+        void asked.then(() => options.onTakeOverAsked?.());
+        return (await within(asked, waitMs)) ?? (await within(alreadyHeld(agent), HELD_KEY_MS)) ?? { server: null, why: 'offline' };
+    };
+    const alreadyHeld = async (agent: AgentRecord): Promise<TakeOverKey | null> => {
+        const path = options.workspaces()?.find((w) => w.id === agent.workspaceId)?.path;
+        const projectId = path === undefined ? null : tynnProjectIdOf(await projectText(path).catch(() => null));
+        const key = projectId === null ? null : await tokens.held({ projectId, agent, tynn: options.tynn() ?? null });
+        return key?.status === 'already' ? { server: tynnServer(key.mcp), why: null } : null;
+    };
+    /** Agents being prepared, for a session or a Take Over: one that mounts a shared agent has its key a moment before it has that agent's settings. */
+    const preparing = new Map<string, number>();
+    const prepareIn = async (of: Book, agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
+        preparing.set(agent.id, (preparing.get(agent.id) ?? 0) + 1);
+        try { return await prepareNow(of, agent, signal); }
+        finally { const left = preparing.get(agent.id)! - 1; if (left > 0) preparing.set(agent.id, left); else preparing.delete(agent.id); }
+    };
+    const prepareNow = async ({ hears, without, prepared, unverified, restart }: Book, agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
         const checkStop = () => { if (signal.aborted) throw new McpPreparationError('cancelled'); };
         checkStop();
         if (agent.workspaceId === OS_WORKSPACE) return [];
@@ -146,19 +188,10 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         if (!workspace || workspace.asleep) throw new McpPreparationError('workspace');
         const here = workspace;
         const text = await projectText(here.path);
-        const files = await withConfig(here.path, () => reconcileLegacyTynnConfig({ workspacePath: here.path, fs: nodeTynnConfigFs(here.path) }));
+        await withConfig(here.path, () => reconcileLegacyTynnConfig({ workspacePath: here.path, fs: nodeTynnConfigFs(here.path) }));
         checkStop();
-        heldByFile.delete(agent.id);
         const projectId = tynnProjectIdOf(text);
-        if (projectId === null) { keep(agent.id, null); return []; }
-        const file = MERGED_FROM[agent.provider];
-        const state = file === undefined ? 'clear' : files[file];
-        if (file !== undefined && state !== 'clear') {
-            // Nothing of an earlier start waits for a sign-in: none can change this.
-            without.delete(agent.id); prepared.delete(agent.id); restart.delete(agent.id); unverified.delete(agent.id); keep(agent.id, null);
-            heldByFile.set(agent.id, tynnHeldByFileNote(file, state));
-            return [];
-        }
+        if (projectId === null) { hears(agent.id, null); return []; }
         await options.ready?.();
         const ensure = (tynn: TynnSessionPort | null) => tokens.ensure({
             workspacePath: here.path, agent, signal, tynn,
@@ -175,7 +208,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             result = await ensure(now);
             checkStop();
         }
-        restart.delete(agent.id); unverified.delete(agent.id); heard(agent.id, result);
+        restart.delete(agent.id); unverified.delete(agent.id); hears(agent.id, result);
         // No credential: the agent starts WITHOUT the tynn server (genie#1234), never on a shared workspace credential.
         if (result.status === 'failed') { without.set(agent.id, result.code ?? 'refused'); prepared.set(agent.id, { agent, path: here.path, text }); return []; }
         if (result.status === 'unlinked') throw new McpPreparationError('workspace');
@@ -186,19 +219,12 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         without.delete(agent.id);
         prepared.delete(agent.id);
         if (result.unverified) unverified.set(agent.id, { agent, path: here.path, text });
-        return [{ type: 'http', name: 'tynn', url: result.mcp.url, headers: [{ name: 'Authorization', value: `Bearer ${result.mcp.token}` }] }];
+        return [tynnServer(result.mcp)];
     };
 
     /** Is an agent running without what Tynn answering would give it: no key for want of Tynn, or a key nobody has checked? */
     const waiting = (): boolean => unverified.size > 0 || [...without.values()].includes('offline');
 
-    /** Agents being prepared: one that mounts a shared agent has its key a moment before it has that agent's settings. */
-    const preparing = new Map<string, number>();
-    const prepareOne = async (agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => {
-        preparing.set(agent.id, (preparing.get(agent.id) ?? 0) + 1);
-        try { return await prepare(agent, signal); }
-        finally { const left = preparing.get(agent.id)! - 1; if (left > 0) preparing.set(agent.id, left); else preparing.delete(agent.id); }
-    };
     const linkedText = async (agent: AgentRecord): Promise<string | null> => {
         const workspace = options.workspaces()?.find((w) => w.id === agent.workspaceId);
         return agent.workspaceId === OS_WORKSPACE || !workspace || workspace.asleep ? null : projectText(workspace.path);
@@ -236,5 +262,5 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
     const keyState = (agentId: string): TynnKeyState | null => keys.get(agentId) ?? null;
 
-    return { prepare: prepareOne, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
+    return { prepare, takeOver, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
 }

@@ -379,6 +379,12 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
                 const work = writes.then(run, run); writes = work.catch(() => {}); return work;
             },
         },
+        /** The key this agent already has here, with nothing asked of Tynn, or `null`: for one who waited for `ensure` long enough. */
+        async held(input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null }): Promise<TynnAgentToken | null> {
+            const userId = input.tynn?.status().signedIn === true ? input.tynn.userId?.() : input.tynn?.savedUserId?.();
+            if (!userId) return null;
+            return stored(input, userId, JSON.stringify([userId, input.projectId, input.agent.id])).catch(() => null);
+        },
         ensure(input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal; /** The person asked for a new key (Tynn #1289): `decide`. */ renew?: boolean; revokeUnused?: boolean }): Promise<TynnAgentToken> {
             // Signed in: Tynn is asked first, as always. Not (yet) signed in: only the saved account's stored key (genie#1234).
             const signedIn = input.tynn?.status().signedIn === true;

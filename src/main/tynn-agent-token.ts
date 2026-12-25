@@ -64,6 +64,8 @@ export function tynnAgentTokens(credentials?: AgentCredentialPorts) {
         /** The Tynn agents this agent is bound to here, one for each person (Tynn #1005). */
         bindings: async (agentId: string) => identities?.bindings(agentId) ?? [],
         lostKeys: { ids: async (): Promise<string[]> => identities?.lostKeys.ids() ?? [], forget: async (): Promise<number> => identities?.lostKeys.forget() ?? 0 },
+        /** The key this agent already has here, nothing asked of Tynn (tynn-agent-identities.ts `held`). */
+        held: async (input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null }): Promise<TynnAgentToken | null> => identities?.held(input) ?? null,
         async ensure(input: {
             workspacePath: string; fs: SyncFs; agent: AgentRecord; tynn: TynnSessionPort | null; signal?: AbortSignal;
             // Accepted for older callers of the identity module; config switches never govern private credentials.

@@ -2,7 +2,7 @@ import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
 import type { SyncBinding } from './agent-sync-queue.js';
-import { agentTynnPrep, type AgentTynnPrepOptions } from './agent-tynn-prep.js';
+import { agentTynnPrep, type AgentTynnPrepOptions, type TakeOverKey } from './agent-tynn-prep.js';
 import type { AgentSecrets } from './tynn-agent-identities.js';
 
 /**
@@ -21,18 +21,27 @@ export interface HostAgentKeysOptions {
     readonly withConfig?: <T>(path: string, run: () => Promise<T>) => Promise<T>;
     /** An agent was prepared: whoever keeps asking for Tynn looks again. */
     readonly onPrepared?: () => void;
+    /** A Take Over asked for an agent's key and may have mounted the agent: its settings can now go to Tynn (Tynn #1005). */
+    readonly onTakeOverAsked?: AgentTynnPrepOptions['onTakeOverAsked'];
     /** This machine's agents, by id: a Tynn agent one of them registered is never mounted by another (Tynn #1016). */
     readonly isLocalAgent?: AgentTynnPrepOptions['isLocalAgent'];
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
+    /** How long a Take Over waits for Tynn. Absent = {@link TAKE_OVER_KEY_MS}. */
+    readonly takeOverWaitMs?: number;
     /** What is the matter with an agent's key here changed (Tynn #1289). */
     readonly onKeyState?: AgentTynnPrepOptions['onKeyState'];
 }
+/** A click does not wait longer than this for Tynn: the TUI opens with the key the agent already has, or without one and the name denied. */
+const TAKE_OVER_KEY_MS = 20_000;
+
 export interface HostAgentKeysResult {
     readonly servers: readonly McpServer[];
     readonly note: string | null;
 }
 export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSignal) => Promise<HostAgentKeysResult>) & {
+    /** The agent's own Tynn server for a Take Over (Tynn #1230), or why there is none. What its session goes by, its note and its restarts, is left alone. */
+    takeOver(agent: AgentRecord): Promise<TakeOverKey>;
     recovery(options?: { readonly secretsMoved?: boolean }): Promise<string[]>;
     waiting(): boolean;
     /** The keys the keychain lost: their ids on record, and forgetting them so each agent's next start mints one (P7.3). */
@@ -58,6 +67,7 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.settled ? { settled: options.settled } : {}),
         ...(options.isLocalAgent ? { isLocalAgent: options.isLocalAgent } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
+        ...(options.onTakeOverAsked ? { onTakeOverAsked: options.onTakeOverAsked } : {}),
         ...(options.onKeyState ? { onKeyState: options.onKeyState } : {}),
     });
     const read = async (agent: AgentRecord, _cwd: string, signal: AbortSignal = new AbortController().signal): Promise<HostAgentKeysResult> => {
@@ -65,5 +75,6 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         options.onPrepared?.();
         return { servers, note: prep.note(agent.id) };
     };
-    return Object.assign(read, { recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
+    const takeOver = (agent: AgentRecord): Promise<TakeOverKey> => prep.takeOver(agent, options.takeOverWaitMs ?? TAKE_OVER_KEY_MS);
+    return Object.assign(read, { takeOver, recovery: prep.recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
 }
