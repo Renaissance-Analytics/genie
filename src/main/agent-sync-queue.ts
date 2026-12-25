@@ -1,6 +1,6 @@
-import type { AgentSyncState, AgentSyncView, SyncAnswer, SyncChoice, SyncedHere, SyncKey, SyncRefused } from '../core/agent-sync-state.js';
+import { NEVER_EMPTY, type AgentSyncState, type AgentSyncView, type SyncAnswer, type SyncChoice, type SyncedHere, type SyncKey, type SyncRefused } from '../core/agent-sync-state.js';
 import {
-    KNOWN_KEYS, changeBody, chosen, heldValues, keptOf, keysNamed, labelOf, linesOf, narrowed, observed, pendingKeys, privateKind, reconciled, sameValue, toPutHere, valuesOf,
+    KNOWN_KEYS, asPressed, changeBody, chosen, heldValues, keptOf, keysNamed, labelOf, linesOf, narrowed, observed, pendingKeys, privateKind, reconciled, sameValue, toPutHere, valuesOf,
     type Standing, type Values,
 } from '../core/agent-sync.js';
 import type { AgentRecord } from '../core/identity.js';
@@ -190,7 +190,8 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 if (remote.status === 'archived') { n.outcome = 'archived'; return true; }
                 const agent = ports.agents().find((a) => a.id === e.agentId);
                 if (!agent) return true;
-                const { next, narrower } = reconciled(e, heldValues(remote), agent);
+                // As it is now: Tynn's answer took a moment, and the person may have set something in it.
+                const { next, narrower } = reconciled(observed(e, valuesOf(agent, (e.seen.purpose ?? null) as string | null), keptOf(agent), true), heldValues(remote), agent);
                 set(next);
                 if (narrower) {
                     try { await ports.applyNarrower(e.agentId, narrower); set(narrowed(all[key]!)); log(`agent=${e.agentId} narrower applied ${Object.keys(narrower).join(',')}`); }
@@ -340,11 +341,20 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
             const line = found ? linesOf(found[1]).find((l) => l.key === key) : undefined;
             if (!found || !line) return { ok: false, reason: 'This is settled already.' };
             if (line.tynn !== seen) return { ok: false, reason: 'It was changed in Tynn again. Look at the new value first.' };
-            const [id, e] = found, put = toPutHere(e, key, choice);
-            if (put !== null) { const done = await apply(put); if (!done.ok) return done; }
-            entries![id] = { ...e, ...chosen(e, key, choice) };
-            await pass('write', choice === 'mine' ? new Set([id]) : new Set());
-            return { ok: true };
+            // The record may have been set since the page showed this line, a moment before the press.
+            const [id, shown] = found;
+            looked.delete(agent.id);
+            const changed = await observe('write'), now = entries![id];
+            if (!now || now.remoteId !== shown.remoteId) return { ok: false, reason: 'This is settled already.' };
+            // "Use mine" where that change is the newer one: it stays, and goes.
+            const settled = choice === 'mine' && now.clash[key] === undefined;
+            const e: Entry = settled ? now : { ...now, ...asPressed(shown, now, key) };
+            const put = settled ? null : toPutHere(e, key, choice);
+            const done: SyncAnswer = put === null ? { ok: true } : put === 'empty' ? { ok: false, reason: NEVER_EMPTY } : await apply(put);
+            // Refused: the difference stays, so what is here is not sent as if it had been chosen.
+            entries![id] = done.ok && !settled ? { ...e, ...chosen(e, key, choice) } : e;
+            await pass('write', new Set([...changed, ...(done.ok && choice === 'mine' ? [id] : [])]));
+            return done;
         }),
         /** The list cannot be read: put it aside and begin again. What differs is then shown, never guessed. */
         startAnew: (): Promise<SyncAnswer> => inTurn(async () => {

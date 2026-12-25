@@ -1,6 +1,6 @@
 import { Icon, Tooltip } from '@particle-academy/react-fancy';
 import { useState } from 'react';
-import { syncWords, type AgentSyncState, type AgentSyncView, type SyncAnswer, type SyncChoice, type SyncKey, type SyncLine } from '../../core/agent-sync-state.js';
+import { NEVER_EMPTY, syncWords, type AgentSyncState, type AgentSyncView, type SyncAnswer, type SyncChoice, type SyncKey, type SyncLine } from '../../core/agent-sync-state.js';
 import { Acts } from '../only-look.js';
 import { HostButton } from './HostButton.js';
 
@@ -52,7 +52,7 @@ function Differs({ agentId, line, onSettle, touch }: { readonly agentId: string;
     return (
         <div data-sync-line={line.key} className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="flex min-w-0 flex-1 basis-64 flex-wrap gap-x-3 gap-y-1"><span className="font-semibold">{line.label}</span>{value('Mine', line.here, line.applied !== true)}{value('Tynn', line.tynn, line.applied === true)}</p>
-            {onSettle ? <Acts><span className="flex shrink-0 gap-2">{button('mine', 'Use mine')}{button('tynn', 'Use Tynn’s')}</span></Acts> : null}
+            {onSettle ? <Acts><span className="flex shrink-0 gap-2">{button('mine', 'Use mine')}{line.tynnEmpty ? <span className="self-center text-[var(--fg-3)]">{NEVER_EMPTY}</span> : button('tynn', 'Use Tynn’s')}</span></Acts> : null}
         </div>
     );
 }

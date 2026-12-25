@@ -26,17 +26,18 @@ export type AgentSyncState =
     | 'unreadable';
 
 /** One setting two people chose differently. `applied`: Tynn's narrower one is already in force here. */
-export interface SyncLine { readonly key: SyncKey; readonly label: string; readonly here: string; readonly tynn: string; readonly applied?: true }
+export interface SyncLine { readonly key: SyncKey; readonly label: string; readonly here: string; readonly tynn: string; readonly applied?: true; /** Tynn has none, and this machine must have one: only `mine` can be chosen. */ readonly tynnEmpty?: true }
 export interface SyncRefused { readonly key: SyncKey; readonly label: string; readonly why: string }
 export interface AgentSyncView { readonly state: AgentSyncState; readonly lines?: readonly SyncLine[]; readonly refused?: readonly SyncRefused[] }
+export const NEVER_EMPTY = 'It cannot be empty here.';
 export type SyncChoice = 'mine' | 'tynn';
 export type SyncAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
-/** Settings as an agent's record has them, to put here. `null` takes a model off. */
+/** Settings as an agent's record has them, to put here. `null` takes a model, or an IssueWatch choice, off. */
 export interface SyncedHere {
     readonly provider?: string; readonly model?: string | null; readonly permissions?: AgentPermissions; readonly mode?: AgentRecord['mode'];
     readonly autoApprove?: boolean; readonly accessScope?: AgentRecord['accessScope']; readonly skillsOff?: readonly string[]; readonly mcpOff?: readonly string[];
-    readonly issueWatch?: AgentRecord['issueWatch']; readonly purpose?: string;
+    readonly issueWatch?: AgentRecord['issueWatch'] | null; readonly purpose?: string;
 }
 
 /** The mark's few words (none where all is well), and the whole of it, on hover and for a screen reader. */

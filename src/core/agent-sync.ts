@@ -67,14 +67,27 @@ export interface Standing {
 /** The settings changed here that Tynn does not have yet. */
 export const pendingKeys = (s: Standing): SyncKey[] => SYNC_KEYS.filter((k) => s.clash[k] === undefined && !s.kept.includes(k) && !sameValue(s.seen[k], s.here[k]));
 
-/** This machine's settings looked at again. `own`: what changed since the last look was changed under this entry's account. */
+const PAIR: readonly SyncKey[] = ['provider', 'model'];
+
+/**
+ * This machine's settings looked at again. `own`: what changed since the last look was changed under this entry's account.
+ * One set here while Tynn's narrower value was in use is the person's newer choice: it goes to Tynn like any other change.
+ */
 export function observed(s: Standing, now: Values, kept: readonly SyncKey[], own: boolean): Standing {
     const here: Record<string, unknown> = { ...s.here };
     const clash: Partial<Record<SyncKey, Clash | undefined>> = { ...s.clash };
     for (const k of SYNC_KEYS) {
         // Kept aside until now and set here since: what Tynn has was known, and this is the person's own.
         if (s.kept.includes(k) && !kept.includes(k) && s.tynn) here[k] = s.tynn[k] ?? null;
-        if (own || sameValue(now[k], s.seen[k])) continue;
+        if (sameValue(now[k], s.seen[k])) continue;
+        if (own && !clash[k]?.applied) continue;
+        here[k] = (own ? s.tynn?.[k] : now[k]) ?? null;
+        delete clash[k];
+    }
+    // Set to what Tynn has: nothing is left to choose. A provider and its model are one choice.
+    for (const k of SYNC_KEYS) {
+        const both = PAIR.includes(k) ? PAIR : [k];
+        if (!clash[k] || clash[k].applied || !s.tynn || !both.every((b) => sameValue(now[b], s.tynn![b]))) continue;
         here[k] = now[k] ?? null;
         delete clash[k];
     }
@@ -134,7 +147,20 @@ export function narrowed(s: Standing): Standing {
 }
 
 /** The settings one line stands for. */
-const lineKeys = (key: SyncKey, s: Standing): SyncKey[] => (key === 'provider' && s.clash.model ? ['provider', 'model'] : [key]);
+const lineKeys = (key: SyncKey, s: Standing): readonly SyncKey[] => (key === 'provider' && s.clash.model ? PAIR : [key]);
+/** What this machine can do without. */
+const MAY_BE_EMPTY: readonly SyncKey[] = ['model', 'skills_off', 'mcp_off', 'issue_watch'];
+const tynnEmpty = (key: SyncKey, s: Standing): boolean => lineKeys(key, s).some((k) => !MAY_BE_EMPTY.includes(k) && (s.tynn?.[k] ?? null) === null);
+
+/**
+ * THE LINE THE PERSON PRESSED, WITH THIS MACHINE'S SETTINGS AS THEY ARE NOW (`now`): what was set here since the page showed it may
+ * have ended its difference, and "Use Tynn's" still means Tynn's value.
+ */
+export function asPressed(shown: Standing, now: Standing, key: SyncKey): Standing {
+    const clash: Partial<Record<SyncKey, Clash | undefined>> = { ...now.clash };
+    for (const k of lineKeys(key, shown)) clash[k] ??= sameValue(now.seen[k], now.tynn?.[k]) ? shown.clash[k] : {};
+    return { ...now, clash };
+}
 
 /** The person chose. `mine`: theirs goes next. `tynn`: Tynn's is what this machine has now. */
 export function chosen(s: Standing, key: SyncKey, choice: 'mine' | 'tynn'): Standing {
@@ -149,9 +175,10 @@ export function chosen(s: Standing, key: SyncKey, choice: 'mine' | 'tynn'): Stan
     return { ...s, here, seen, clash };
 }
 
-/** What a choice puts on this machine's record; null = nothing changes here. */
-export function toPutHere(s: Standing, key: SyncKey, choice: 'mine' | 'tynn'): SyncedHere | null {
-    if ((s.clash[key]?.applied === true) === (choice === 'tynn')) return null;
+/** What a choice puts on this machine's record; null = nothing changes here. 'empty': Tynn has none, and this machine must have one. */
+export function toPutHere(s: Standing, key: SyncKey, choice: 'mine' | 'tynn'): SyncedHere | 'empty' | null {
+    if (choice === 'mine' && s.clash[key]?.applied !== true) return null;
+    if (choice === 'tynn' && tynnEmpty(key, s)) return 'empty';
     const put: Record<string, unknown> = {};
     for (const k of lineKeys(key, s)) {
         const v = choice === 'tynn' ? s.tynn?.[k] ?? null : s.clash[k]?.was ?? null;
@@ -223,7 +250,7 @@ export function linesOf(s: Standing): SyncLine[] {
     return SYNC_KEYS.filter((k) => s.clash[k] !== undefined && !(k === 'model' && s.clash.provider)).map((key) => {
         const words = (v: Values) => lineKeys(key, s).map((k) => said(k, v[k])).join(', ');
         const clash = s.clash[key];
-        return { key, label: LABEL[key], here: clash?.applied ? said(key, clash.was) : words(s.seen), tynn: words(s.tynn ?? {}), ...(clash?.applied ? { applied: true as const } : {}) };
+        return { key, label: LABEL[key], here: clash?.applied ? said(key, clash.was) : words(s.seen), tynn: words(s.tynn ?? {}), ...(clash?.applied ? { applied: true as const } : {}), ...(tynnEmpty(key, s) ? { tynnEmpty: true as const } : {}) };
     });
 }
 export const labelOf = (key: SyncKey): string => LABEL[key];

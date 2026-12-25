@@ -52,7 +52,8 @@ export interface AgentOpsPorts {
         setSkillsOff(id: AgentRecord['id'], skillsOff: readonly string[]): Promise<AgentRecord | null>;
         /** What its workspace has off by default. Absent = a registry with no workspace defaults. */
         workspaceMcpOff?(workspaceId: string): readonly string[];
-        setIssueWatch(id: AgentRecord['id'], setting: IssueWatchSetting): Promise<AgentRecord | null>;
+        /** `null` = none of its own. */
+        setIssueWatch(id: AgentRecord['id'], setting: IssueWatchSetting | null): Promise<AgentRecord | null>;
         setPermissions(id: AgentRecord['id'], permissions: AgentPermissions): Promise<AgentRecord | null>;
         setModel(id: AgentRecord['id'], model: string | null): Promise<AgentRecord | null>;
     };
@@ -663,7 +664,7 @@ async function putSettings(ports: AgentOpsPorts, agentId: AgentRecord['id'], put
     if (put.skillsOff !== undefined) steps.push(() => kept(ports.registry.setSkillsOff(agentId, put.skillsOff!)));
     // One this machine has switched on against its workspace is off now, as Tynn has it.
     if (put.mcpOff !== undefined) steps.push(() => kept(ports.registry.setMcpOff(agentId, put.mcpOff!, (ports.registry.find(agentId)?.mcpOn ?? []).filter((name) => !put.mcpOff!.includes(name)))));
-    if (put.issueWatch !== undefined) steps.push(() => setIssueWatch(ports, agentId, put.issueWatch));
+    if (put.issueWatch !== undefined) steps.push(() => (put.issueWatch === null ? kept(ports.registry.setIssueWatch(agentId, null)) : setIssueWatch(ports, agentId, put.issueWatch)));
     if (put.purpose !== undefined) steps.push(async () => { const record = ports.registry.find(agentId); return record && ports.setPurpose ? ports.setPurpose(record, put.purpose!) : UNKNOWN; });
     if (steps.length === 0) return { ok: false, reason: 'This Genie does not know that value.' };
     for (const step of steps) {

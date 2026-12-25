@@ -432,7 +432,7 @@ describe('a setting whose narrower value from Tynn is in use, and the person set
 
         it('on its settings page: that is the newer choice, so the line goes and it is sent', async () => {
             const { g, remote, t, sent } = await begin();
-            await g.set('atlas', { [field]: again });
+            await g.set('atlas', { [field]: again } as Partial<AgentRecord>);
             expect(remote.config?.[key]).toEqual(inTynn(key, again));
             expect(row(g)[field]).toBe(again);
             expect(g.view()).toEqual({ state: 'synced' });
@@ -442,7 +442,7 @@ describe('a setting whose narrower value from Tynn is in use, and the person set
         it('while signed out: no line says another value is in use, and it goes at the sign-in, also after a restart', async () => {
             const { g, remote, t } = await begin();
             t.state.signedIn = false;
-            await g.set('atlas', { [field]: again });
+            await g.set('atlas', { [field]: again } as Partial<AgentRecord>);
             expect(g.view()).toEqual({ state: 'waiting' });
             await g.restart(); await g.signIn();
             expect(remote.config?.[key]).toEqual(inTynn(key, again));
@@ -451,7 +451,7 @@ describe('a setting whose narrower value from Tynn is in use, and the person set
 
         it('“Use Tynn’s” before Genie saw that change: Tynn’s value is on the record, and nothing is sent', async () => {
             const { g, remote, t, sent } = await begin();
-            g.roster[0] = { ...g.roster[0]!, [field]: again };
+            g.roster[0] = { ...g.roster[0]!, [field]: again } as AgentRecord;
             expect(await g.resolve(key, 'tynn')).toEqual({ ok: true });
             expect(row(g)[field]).toBe(theirs);
             await g.sync.look('write'); await g.restart();
@@ -464,7 +464,7 @@ describe('a setting whose narrower value from Tynn is in use, and the person set
         it('“Use Tynn’s” that cannot be put here: it is refused, and the wider value is not sent instead', async () => {
             const { g, remote, t, sent } = await begin();
             const line = g.view()!.lines![0]!;
-            g.roster[0] = { ...g.roster[0]!, [field]: again };
+            g.roster[0] = { ...g.roster[0]!, [field]: again } as AgentRecord;
             expect(await g.sync.resolve(g.roster[0]!, key, 'tynn', line.tynn, async () => ({ ok: false, reason: 'Not now.' }))).toEqual({ ok: false, reason: 'Not now.' });
             await g.sync.look('write'); await g.restart();
             expect(t.patches()).toHaveLength(sent);
@@ -475,7 +475,7 @@ describe('a setting whose narrower value from Tynn is in use, and the person set
 
         it('“Use mine” before Genie saw that change: the newest choice stays and goes', async () => {
             const { g, remote } = await begin();
-            g.roster[0] = { ...g.roster[0]!, [field]: again };
+            g.roster[0] = { ...g.roster[0]!, [field]: again } as AgentRecord;
             expect(await g.resolve(key, 'mine')).toEqual({ ok: true });
             expect(row(g)[field]).toBe(again);
             expect(remote.config?.[key]).toEqual(inTynn(key, again));
