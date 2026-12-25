@@ -11,7 +11,7 @@
  *   can be read in the bar, nothing in the bar touches or covers anything else, and every control of 1920 is there; the edited file's name
  *   is in view, and its whole path is said on hover
  *   the ⋯ menu, opened with a click at 1280: the account's words are in it
- *   1920: the boxes of every part of the view, written to layout-<width>.json, to be held against the same file of main
+ *   1920: every filter is in view; the boxes of every part of the view, written to layout-<width>.json, to be held against the same file of main
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -199,6 +199,8 @@ try {
     await size(1920);
     const wide = await bar(), columns = await page.evaluate(() => ({ plan: Boolean(document.querySelector('[data-plan-column]')), chat: Boolean(document.querySelector('[data-chat="pinned"]')), account: document.querySelector('[data-agent-runs-on]')?.textContent.trim() ?? null }));
     check('0-CONTROL-the-chat-and-the-plan-are-open', columns.plan && columns.chat && columns.account !== null, 'at 1920 the plan, the chat and the account’s words are on the page', columns);
+    const all = await chips();
+    check('1920-every-filter', all.length >= 6 && all.every((f) => f.seen), 'every filter is in view', all);
     await layout(1920); await shot('1920');
 
     for (const width of [1440, 1280, 1024, 720, 480]) {

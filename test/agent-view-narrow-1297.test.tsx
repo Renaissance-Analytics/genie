@@ -107,7 +107,7 @@ describe('a stream row in a narrow column', () => {
 
 it('the filters are all in view in a narrow column, under the find box, and go to a second line at any width before one is cut', () => {
     act(() => root.render(<ChipsRow chips={[{ id: 'all', label: 'All', n: 4, on: true }, { id: 'tools', label: 'Tools', n: 3, on: false }]} selected={null} onChange={() => {}} />));
-    expect(classes('[data-chips]')).toEqual(expect.arrayContaining([`${FILTERS}h-auto`, `${FILTERS}flex-wrap`]));
+    expect(classes('[data-chips]')).toEqual(expect.arrayContaining(['h-auto', `${FILTERS}flex-wrap`]));
     expect(classes('[data-chip-lane]')).toEqual(expect.arrayContaining(['flex-wrap', `${FILTERS}basis-full`]));
     expect(classes('[data-chip-lane]')).not.toContain('overflow-x-auto');
     // The row grows with them, and is as high as ever with one line.

@@ -108,6 +108,9 @@ export function pathFrom(root: string | undefined, path: string): string {
     return tail.replaceAll('\\', '/') === inside ? tail : inside;
 }
 
+/** {@link pathFrom} for an edit's words as they were put together elsewhere: a file, one `and 2 more files`, a move `from → to`. */
+export const editFrom = (root: string | undefined, words: string): string => words.split(' → ').map((path) => pathFrom(root, path)).join(' → ');
+
 /** {@link confine} for one root and many paths: the root is normalised once. */
 function confiner(root: string): (path: string) => string | null {
     const rootN = normalise(root);

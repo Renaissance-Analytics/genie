@@ -20,15 +20,18 @@ export interface AgentColumns {
 }
 
 /**
- * THE LIMITS ARE WHAT FITS, NOT A WINDOW'S SIZE (Tynn #1297, #1306), and all three lie between what 1440 and 1920 px give with the
- * chat and the plan open (the work 400 and 717, the view 712 and 1192).
+ * THE LIMITS ARE WHAT FITS, NOT A WINDOW'S SIZE (Tynn #1297, #1306). With the chat and the plan open the work has 400 px at 1440 and
+ * 717 at 1920, the view 712 and 1192.
  *
  * The work draws its rows for a narrow column: on one line, 25 letters beside the time, the icon, the kind and the longest end
  * (`+128 −45 applied`) take 502. The same number is in the classes of the rows and the turn cards.
  */
 export const WORK_NARROW_BELOW = 520;
-/** Narrower than this, the find box has a line of its own and the filters stand under it (Tynn #1306). The same number is in ChipsRow's classes. */
-export const WORK_FILTERS_BELOW = 700;
+/**
+ * Narrower than this, the find box has a line of its own and the filters stand under it (Tynn #1306): beside it, with a figure of one
+ * digit each, they take 754. With longer figures they go to a second line at any width. The same number is in ChipsRow's classes.
+ */
+export const WORK_FILTERS_BELOW = 770;
 /**
  * Narrower than this, the bar folds what does not fit into its ⋯ menu: its right end with every word takes 416, and the tabs need
  * the rest for the agent's name between the views' icons. The same number is in TopBar's classes.

@@ -1,4 +1,5 @@
 import { updateAction } from '../../core/host-actions.js';
+import { editFrom } from '../../core/files-panel.js';
 import { HostButton } from './HostButton.js';
 import { trayOf } from '../../core/row-tray.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
@@ -165,7 +166,7 @@ const DELIVERY_ICON: Record<Delivery['kind'], string> = {
  * counts appear only when they came from a real diff, which is why they are nullable rather
  * than defaulted to zero.
  */
-function DeliveryCell({ delivery }: { delivery: Delivery | null }) {
+function DeliveryCell({ delivery, root }: { delivery: Delivery | null; root?: string | undefined }) {
     // No delivery renders an EMPTY cell — not a dash, not "none", not a synthesised
     // timestamp. The agent has produced nothing yet, and every one of those alternatives
     // would be an invention the reader would believe.
@@ -175,7 +176,7 @@ function DeliveryCell({ delivery }: { delivery: Delivery | null }) {
     return (
         <div data-delivery={delivery.kind} title={delivery.sub ? `${delivery.main} · ${delivery.sub}` : delivery.main} className="flex min-w-0 items-center gap-2">
             <Icon name={DELIVERY_ICON[delivery.kind]} size="sm" className="shrink-0 text-[var(--fg-3)]" />
-            <span className={`truncate text-xs ${mono ? 'font-mono' : ''}`}>{delivery.main}</span>
+            <span className={`truncate text-xs ${mono ? 'font-mono' : ''}`}>{delivery.kind === 'file' ? editFrom(root, delivery.main) : delivery.main}</span>
             {delivery.sub ? (
                 <span className="min-w-0 flex-1 truncate text-xs text-[var(--fg-3)]">{delivery.sub}</span>
             ) : null}
@@ -242,7 +243,7 @@ function WaitingItems({ owner, items, row }: { owner: string; items: readonly De
  * THE ROW TRAY (§4.1 `Space`): under its row, read-only plus three doors. Sections the row did not measure are not
  * drawn. Nothing here approves, denies or composes — the Deck resolves; the Dashboard shows.
  */
-function RowTrayView({ row, onNavigate, onTerminal }: { row: AgentRow; onNavigate: (route: string) => void; onTerminal?: (() => void | Promise<WindowOpened>) | undefined }) {
+function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; root?: string | undefined; onNavigate: (route: string) => void; onTerminal?: (() => void | Promise<WindowOpened>) | undefined }) {
     const tray = trayOf(row);
     // `Terminal →` (Tynn #857) opens a shell in the workspace through the row's terminal opener; absent = disabled, never a page.
     const terminal = useTerminalOpener(onTerminal);
@@ -258,7 +259,7 @@ function RowTrayView({ row, onNavigate, onTerminal }: { row: AgentRow; onNavigat
             {tray.delivered ? (
                 <div data-tray-section="delivered" className="flex flex-col gap-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Delivered</span>
-                    <DeliveryCell delivery={row.delivery} />
+                    <DeliveryCell delivery={row.delivery} root={root} />
                 </div>
             ) : null}
             {tray.context ? (
@@ -325,6 +326,8 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     waiting?: { badges: readonly WaitingBadge[]; open: boolean; onToggle: () => void } | undefined;
     /** The windows column (Tynn #706): absent = this row has none (Genie's own, or a workspace this window may not open). */
     windows?: { onTerminal?: (() => void | Promise<WindowOpened>) | undefined; onFiles?: (() => void) | undefined } | undefined;
+    /** Its workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     /** Its provider's standing switch offer (Tynn #483): one click starts the switch. Absent = none. */
     switchOffer?: { offer: SwitchOffer; onSwitch: (provider: string, choose?: string) => void } | undefined;
 }) {
@@ -435,7 +438,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 ) : null}
             </div> : null}
 
-            {has('delivery') ? <div data-column="delivery" className="min-w-0"><DeliveryCell delivery={row.delivery} /></div> : null}
+            {has('delivery') ? <div data-column="delivery" className="min-w-0"><DeliveryCell delivery={row.delivery} root={root} /></div> : null}
 
             {/*
              * Comms. Absent for observed and remote agents, and absent when the count could
@@ -987,8 +990,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             </div>
             <div data-dashboard-list="" className={SUBGRID}>
                 {shown.map((row) => <Fragment key={row.id}>
-                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: waitingBadges(groups.byAgent.get(row.id)!), open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
-                    {openTray === row.id ? <RowTrayView row={row} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
+                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: waitingBadges(groups.byAgent.get(row.id)!), open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
+                    {openTray === row.id ? <RowTrayView row={row} root={workspaceOf(row)?.path} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}
             </div>
