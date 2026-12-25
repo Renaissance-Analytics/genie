@@ -247,11 +247,11 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                         disabled={answering !== null || off}
                         loading={answering === option.id}
                         onClick={() => onAnswer(option.id, note)}
-                        // What turns lies over the label, not beside it: the button stays as wide, and none beside it moves (Tynn #1332).
+                        // What turns stands in the label's place, not beside it: the button stays as wide, and none beside it moves (Tynn #1332).
                         className={`relative rounded-md border px-2.5 py-1 text-xs disabled:opacity-50 [&>.animate-spin]:absolute ${TONE[option.tone]}`}
                     >
-                        <span className={answering === option.id ? 'opacity-30' : undefined}>{option.label}</span>
-                        {letterOf(option.id) ? <span data-key-hint={letterOf(option.id)} className="ml-1.5 rounded-sm border border-current/30 px-1 font-mono text-[10px] opacity-70">{letterOf(option.id)}</span> : null}
+                        <span className={answering === option.id ? 'opacity-0' : undefined}>{option.label}</span>
+                        {letterOf(option.id) ? <span data-key-hint={letterOf(option.id)} className={`ml-1.5 rounded-sm border border-current/30 px-1 font-mono text-[10px] ${answering === option.id ? 'opacity-0' : 'opacity-70'}`}>{letterOf(option.id)}</span> : null}
                     </Button>
                 )))}
                 {read}
