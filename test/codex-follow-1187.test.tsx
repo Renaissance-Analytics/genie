@@ -14,7 +14,9 @@ import { codexRulesOf } from '../src/core/codex-rules.js';
 import { SettingsFollow } from '../src/main/account-settings-follow-host.js';
 import { prepareCodexAccountDir, removeCodexAccountDir } from '../src/main/codex-account-dirs.js';
 import { applyCodexFollow, findCodexSettings, RULES_FILE } from '../src/main/codex-settings-follow.js';
+import { AccountSettingsFollow } from '../src/renderer/components/AccountSettingsFollow.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
+import { NO_ANSWER_MS } from '../src/renderer/working.js';
 
 /**
  * CODEX'S SETTINGS FOLLOW A SWITCH; KEYS, HOOKS AND MCP SERVERS DO NOT (Tynn #1187). Every secret below is planted in the MAIN folder and
@@ -510,5 +512,59 @@ describe('in Settings', () => {
         expect([row.textContent, row.getAttribute('data-on')]).toEqual(['notes from pack', 'false']);
         await act(async () => { row.querySelector<HTMLElement>('button, input, [role="switch"]')!.click(); await Promise.resolve(); });
         expect(onAct.mock.calls.map((c) => c[0]).filter((a) => a.kind !== 'read-usage')).toEqual([{ kind: 'plugin-server', provider: 'codex', id: 'pack@m/notes', on: true }]);
+    });
+
+    // A SWITCH THAT ASKS THE HOST SHOWS IT (Tynn #1285), as every action does.
+    const serverSwitches = (answer: () => Promise<AccountsActResult>) => {
+        const onAct = vi.fn<(action: AccountsAction) => Promise<AccountsActResult>>(answer);
+        const draw = (on: boolean) => act(async () => { tree.render(<AccountSettingsFollow provider="codex" onAct={onAct} view={{ mode: 'same', main: 'Main', parts: [], servers: [{ id: 'pack@m/notes', plugin: 'pack@m', server: 'notes', on }, { id: 'pack@m/other', plugin: 'pack@m', server: 'other', on: false }] }} />); });
+        const row = (id = 'pack@m/notes') => place.querySelector(`[data-follow-server="${id}"]`)!;
+        const control = (id?: string) => row(id).querySelector<HTMLButtonElement>('button, input, [role="switch"]')!;
+        const click = (el: HTMLElement) => act(async () => { el.click(); await Promise.resolve(); });
+        const says = () => row().querySelector('[role="status"]')?.textContent ?? null;
+        return { onAct, draw, row, control, click, says };
+    };
+    it('a server switched on works from the press, takes one press, and shows what the host has, not what was hoped', async () => {
+        let answer: (r: AccountsActResult) => void = () => {};
+        const { onAct, draw, row, control, click, says } = serverSwitches(() => new Promise((ok) => { answer = ok; }));
+        await draw(false);
+        expect([says(), control().disabled]).toEqual([null, false]);
+        await click(control()); await click(control());
+        expect(onAct).toHaveBeenCalledTimes(1);
+        expect([says(), control().disabled, row().getAttribute('data-on'), row().querySelector('.animate-spin') !== null]).toEqual(['Saving…', true, 'false', true]);
+        // Both are one setting on the host: the other waits as well, and does not say that it is the one at work.
+        expect([control('pack@m/other').disabled, row('pack@m/other').querySelector('[role="status"]')]).toEqual([true, null]);
+        // Its yes comes a moment before the list that shows it: until then the old value is not shown as the result.
+        await act(async () => { answer({ ok: true }); await Promise.resolve(); });
+        expect([says(), row().getAttribute('data-on')]).toEqual(['Saving…', 'false']);
+        await draw(true);
+        expect([says(), control().disabled, control('pack@m/other').disabled, row().getAttribute('data-on')]).toEqual([null, false, false, 'true']);
+    });
+    it('a server the host refuses to switch stays as it was, says why, and its Retry works the same way', async () => {
+        const answers: Array<(r: AccountsActResult) => void> = [];
+        const { onAct, draw, row, control, click, says } = serverSwitches(() => new Promise((ok) => { answers.push(ok); }));
+        await draw(false); await click(control());
+        await act(async () => { answers[0]!({ ok: false, reason: 'The disk is full.' }); await Promise.resolve(); });
+        expect([says(), control().disabled, row().getAttribute('data-on')]).toEqual([null, false, 'false']);
+        const refused = place.querySelector('[data-account-refused="plugin-server"]')!;
+        expect(refused.textContent).toContain('The disk is full.');
+        await click(refused.querySelector<HTMLElement>('[data-action="account-retry"]')!);
+        expect([onAct.mock.calls.length, says(), control().disabled, place.querySelector('[data-account-refused]')]).toEqual([2, 'Saving…', true, null]);
+    });
+    it('a server whose switch gets no answer says so after 30 s and can be pressed again', async () => {
+        vi.useFakeTimers();
+        try {
+            const { onAct, draw, row, control, click, says } = serverSwitches(() => new Promise(() => {}));
+            await draw(false); await click(control());
+            await act(async () => { await vi.advanceTimersByTimeAsync(NO_ANSWER_MS - 100); });
+            expect(says()).toBe('Saving…');
+            await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+            expect([says(), control().disabled, row().getAttribute('data-on')]).toEqual(['No answer yet', false, 'false']);
+            await click(control());
+            expect([onAct.mock.calls.length, says()]).toEqual([2, 'Saving…']);
+            // The host has it after all: over, with or without an answer.
+            await draw(true);
+            expect([says(), control().disabled]).toEqual([null, false]);
+        } finally { vi.useRealTimers(); }
     });
 });
