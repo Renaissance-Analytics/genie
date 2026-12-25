@@ -89,13 +89,24 @@ describe('a program that is there and cannot be opened', () => {
     } as ProviderHealthPorts);
 
     it('the check comes to no answer, and names the file', async () => {
-        await expect(checkProviderHealth('claude', ports({ '/opt/bin/claude': 'EACCES' }))).rejects.toThrow('This computer did not let Genie open /opt/bin/claude (EACCES).');
+        await expect(checkProviderHealth('claude', ports({ '/opt/bin/claude': 'EACCES' }))).rejects.toThrow('This computer did not let Genie open /opt/bin/claude: you have no permission to open it.');
     });
     it('…and so does one its link leads to', async () => {
         const at = { ...ports({ '/data/claude': 'EIO' }, ['/opt/bin/claude']), realpath: () => '/data/claude' };
-        await expect(checkProviderHealth('claude', at)).rejects.toThrow('This computer did not let Genie open /data/claude (EIO).');
+        await expect(checkProviderHealth('claude', at)).rejects.toThrow('This computer did not let Genie open /data/claude: the disk reported an error.');
     });
-    it('CONTROL: none there is still "not installed", and one further along the PATH is the one that runs', async () => {
+    it.each([
+        ['EPERM', ': you have no permission to open it.'], ['ELOOP', ': it is a link that leads to itself.'],
+        // One nobody has words for: no code on the screen, and nothing made up.
+        ['EWHATEVER', '.'],
+    ])('why is said in plain words (%s), and the code goes to the log alone', async (code, ending) => {
+        const log: string[] = [];
+        const book = new ProviderHealthBook((provider) => checkProviderHealth(provider, ports({ '/opt/bin/claude': code })), (line) => { log.push(line); });
+        await book.refresh('claude');
+        expect(book.unchecked('claude')).toBe(`This computer did not let Genie open /opt/bin/claude${ending}`);
+        expect(log).toEqual([`claude could not be checked: This computer did not let Genie open /opt/bin/claude${ending} [${code}]`]);
+    });
+    it('CONTROL: none there is still "not installed\", and one further along the PATH is the one that runs', async () => {
         expect(await checkProviderHealth('claude', ports({}))).toMatchObject({ installed: false, fault: 'missing' });
         expect(await checkProviderHealth('claude', ports({ '/usr/bin/claude': 'EACCES' }, ['/opt/bin/claude']))).toMatchObject({ installed: true, program: '/opt/bin/claude' });
     });
@@ -199,6 +210,17 @@ describe('the Toolchain page', () => {
         // CONTROL: "Check and repair", over all of them, stays; no button of its own says Repair.
         expect(host.textContent).not.toMatch(/Repair/);
         expect(q('[data-action="toolchain-install"], [data-action="toolchain-repair-cli"]')).toBeNull();
+    });
+    it('after a check the card says it once: no "Failed" beside "Could not check"', async () => {
+        const ran = (t: ToolStatus, reason: string) => ({ ...section(t), checkRun: { running: false, rows: { [t.tool]: { state: 'failed', reason } } } }) as unknown as NonNullable<FeatureData['toolchain']>;
+        await toolchain(ran(unchecked, 'it could not be checked'));
+        expect(card().querySelector('[data-check-state]')).toBeNull();
+        expect(card().textContent!.match(/could not (be )?check/gi)).toHaveLength(1);
+        // CONTROL: where nothing else says it the line stays, with no gap before its colon.
+        await toolchain(ran(tool({ tone: 'up-to-date', installed: '2.1.300' } as Partial<ToolStatus>), 'no source could name its newest version'));
+        const line = card().querySelector('[data-check-state="failed"]')!;
+        expect(line.textContent).toBe('Failed: no source could name its newest version');
+        expect([...line.childNodes].filter((n) => n.textContent !== '')).toHaveLength(1);
     });
     it('its panel claims neither', async () => {
         await toolchain(section(unchecked), 'claude-code');

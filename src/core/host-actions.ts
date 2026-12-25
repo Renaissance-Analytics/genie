@@ -22,6 +22,8 @@ const progress: HostAction = { shows: 'progress', again: false };
 const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
+    'agent.delete': answer,
+    'agent.mount': answer,
     'agent.start': answer,
     'agent.stop': answer,
     'agent.stop-turn': progress,
@@ -30,6 +32,8 @@ export const HOST_ACTIONS = {
     // Asked again it is "settled already": safe.
     'agent.tynn-setting': check,
     'agent.take-over': opening,
+    // It may wait 45 s for a handoff.
+    'agent.unmount': answer,
     'accounts.dismiss-offer': answer,
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,

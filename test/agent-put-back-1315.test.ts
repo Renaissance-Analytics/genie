@@ -80,6 +80,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         secrets: {
             probe: async () => ({ ok: true as const }), set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; },
             get: async (n: string) => { const v = held.get(n); return v === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value: v }; },
+            delete: async (n: string) => { held.delete(n); return { ok: true as const }; },
         } as never,
         tynn: () => t.tynn as never,
         // Its folder may be away: the workspace is still open here.
@@ -93,7 +94,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         register: async (input: never) => { const r = await registry.register(input); return { id: r.id, name: r.name }; },
     };
     const ops = {
-        registry, host: { stop: () => true, probe: () => null }, linkedSystems: () => [], workspacePathFor: () => ws, realPath: async () => null,
+        registry, host: { stop: () => true, ended: async () => null, probe: () => null }, linkedSystems: () => [], workspacePathFor: () => ws, realPath: async () => null,
         removeDir: async () => {}, removeHandoff: async () => {},
     } as unknown as AgentOpsPorts;
     const agent = (workspace = 'ws'): AgentRecord => registry.agentsOf(workspace).find((a) => a.name === 'atlas')!;
@@ -397,7 +398,7 @@ describe('what the chat says when the two are not both here', () => {
     it('Tynn no longer has this agent: put back here, it is made there again', async () => {
         const { t, here } = await begin();
         t.agents.splice(0);
-        expect(await here.start()).toEqual(none(/Tynn no longer has the agent.*Unmount this agent, then reattach it/));
+        expect(await here.start()).toEqual(none(/Tynn no longer has the agent.*Unmount this agent, then mount it again/));
         await here.off('unmount'); await here.mount();
         expect(await here.start()).toEqual(TOOLS);
         expect(t.agents).toHaveLength(1);

@@ -68,6 +68,7 @@ export class Registry {
     #probe: SessionProbe = () => null;
     #observed: (id: AgentId) => TakeOverProbe | null = () => null;
     #coming: (id: AgentId) => ComingAgent | null = () => null;
+    #tynnMissing: (id: AgentId) => string | null = () => null;
     #handoff: (id: AgentId) => { text: string; at: number } | null = () => null;
     #listeners = new Set<(snapshot: GenieSnapshot) => void>();
     #recordListeners = new Set<(agentId: AgentId) => void>();
@@ -287,6 +288,11 @@ export class Registry {
         this.#coming = coming;
     }
 
+    /** What an agent is missing of Tynn here, in words (Tynn #1016): part of its row, so a window draws it again when only that changed. */
+    setTynnMissing(missing: (id: AgentId) => string | null): void {
+        this.#tynnMissing = missing;
+    }
+
     #withComing(row: AgentRow): AgentRow {
         const coming = row.state === 'stopped' ? this.#coming(row.id as AgentId) : null;
         return coming ? { ...row, coming } : row;
@@ -344,7 +350,8 @@ export class Registry {
                 .map((record) => {
                     const observed = this.#observed(record.id);
                     const row = observed ? observedRowFor(record, observed, now()) : this.#withComing(agentRowFor(record, this.#probe(record.id), now));
-                    return { ...row, handoff: this.#handoff(record.id) };
+                    const tynnMissing = this.#tynnMissing(record.id);
+                    return { ...row, handoff: this.#handoff(record.id), ...(tynnMissing === null ? {} : { tynnMissing }) };
                 }),
             // GENIE'S OWN ROW, beside the workspace agents (the design mockup's `genie · default agent · not in a workspace`
             // group): the Dashboard draws it in a group of its own, so the census that counts it has its row.
@@ -415,6 +422,7 @@ export class Registry {
                 agentName: record.name,
                 workspaceId: record.workspaceId,
                 title: approval.question,
+                ...(approval.request ? { request: approval.request } : {}),
                 blocking: true,
                 // The protocol carries no priority for a permission request, so this is NOT a
                 // guess dressed as one: `normal` is the absence of a claim, and `blocking`

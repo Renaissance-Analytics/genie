@@ -27,6 +27,12 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Location).Path
 Start-Transcript -Path (Join-Path $root 'update.log') -Force | Out-Null
 function Step($n) { Write-Output ""; Write-Output "=== $n ===" }
+# Which genie-host the build carries, as the build wrote it (scripts/host-identity.mjs).
+function Host-Hash() {
+    $said = (& node scripts/host-identity.mjs dist/main/host.js | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $said -notmatch '^[0-9a-f]{12}$') { throw 'the build says no host' }
+    return $said
+}
 function Run($cmd, $log = $null) {
     if ($log) {
         & cmd /c "$cmd > $log 2>&1"
@@ -107,7 +113,7 @@ try {
     Step "package $current and install it"
     if (Test-Path release) { Remove-Item -Recurse -Force release }
     Run 'npm run build' 'build-current.log'
-    $baseHostHash = (Get-FileHash -Algorithm SHA256 'dist\main\host.js').Hash.ToLower().Substring(0, 12)
+    $baseHostHash = Host-Hash
     Write-Output ("the base build's genie-host: " + $baseHostHash)
     Run 'npx electron-builder --publish never --config.win.signExecutable=false' 'package-current.log'
     $setup = @(Get-ChildItem "release\Genie-$current-setup.exe")[0]
@@ -143,7 +149,7 @@ try {
     }
     $nextSetup = @(Get-ChildItem "release\Genie-$Next-setup.exe")[0]
     if (-not $nextSetup) { throw "no release\Genie-$Next-setup.exe" }
-    $nextHostHash = (Get-FileHash -Algorithm SHA256 'dist\main\host.js').Hash.ToLower().Substring(0, 12)
+    $nextHostHash = Host-Hash
     Write-Output ("the update's genie-host: " + $nextHostHash)
     if ($nextHostHash -ne $baseHostHash) { Write-Output '### client-only=NOT-CLIENT-ONLY'; throw "the two builds carry different hosts ($baseHostHash, $nextHostHash): the version reaches host.js, so no update is client-only" }
     Run 'node scripts\feed-host-identity.mjs release\latest.yml' 'feed-host.log'
@@ -281,6 +287,35 @@ try {
     $said = Select-String -Path @($hostLog, (Join-Path $env:USERPROFILE '.genie\runtime\lifecycle.log')) -Pattern 'only the window is updated, so this host stays' -ErrorAction SilentlyContinue
     if (-not $said) { Get-Content $hostLog -Tail 40 -ErrorAction SilentlyContinue; throw 'genie-host did not log a client-only install' }
     Write-Output ("genie-host said: " + ($said | Select-Object -Last 1).Line)
+
+    Step "the host says its own version, $Base, beside a window of $Next"
+    $lifecycle = Join-Path $env:USERPROFILE '.genie\runtime\lifecycle.log'
+    function Said-Versions() { return @(Select-String -Path $lifecycle -Pattern 'host genie version: (\S+)' | ForEach-Object { $_.Matches[0].Groups[1].Value }) }
+    $saidVersions = @(Said-Versions)
+    if ($saidVersions.Count -lt 1) { throw 'the host said no version' }
+    Write-Output ("said by the kept host: " + $saidVersions[-1])
+    if ($saidVersions[-1] -ne $Base) { throw "the kept host says $($saidVersions[-1]), not its own $Base" }
+    # The same host, started again by the newer window, from the same copy: the window's version is not the host's.
+    node scripts/end-own-tree.mjs --since "$($script:began)" --tree "$($script:viewer.Id)" --root "$($hostAfter.Id)"
+    if ($LASTEXITCODE -ne 0) { throw 'the window and the host could not be ended (scripts/end-own-tree.mjs named them above)' }
+    $script:viewer = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput again-out.log -RedirectStandardError again-err.log
+    $again = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $deadline -and -not $again) {
+        Start-Sleep 2
+        try { $p = Get-Process -Id (Get-Content $hostRecord -Raw | ConvertFrom-Json).pid -ErrorAction Stop } catch { $p = $null }
+        if ($p -and $p.Id -ne $hostAfter.Id -and @(Said-Versions).Count -gt $saidVersions.Count) { $again = $p }
+    }
+    if (-not $again) { Get-Content again-err.log -Tail 20 -ErrorAction SilentlyContinue; throw "no genie-host was started again by the window of $Next" }
+    $hostAfter = $again
+    $boot = @(Select-String -Path $lifecycle -Pattern "host boot pid=$($again.Id) build=$Next+$baseHostHash " -SimpleMatch)
+    if ($boot.Count -lt 1) { throw "the host was not started by $Next" }
+    Write-Output $boot[-1].Line
+    $againLine = [string](Get-CimInstance Win32_Process -Filter "ProcessId=$($again.Id)").CommandLine
+    if ($againLine -notlike "*\host\$baseHostHash\dist\main\host.js*") { throw "the host started again does not run the same copy (host\$baseHostHash): $againLine" }
+    $nowSaid = @(Said-Versions)[-1]
+    Write-Output ("said by the same host started again by ${Next}: " + $nowSaid)
+    if ($nowSaid -ne $Base) { throw "the host started by $Next says $nowSaid, not its own $Base" }
 
     Step 'tear down: the window, genie-host and what they started (scripts/end-own-tree.mjs), then uninstall'
     $script:ended = $true

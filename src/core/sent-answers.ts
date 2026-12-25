@@ -13,10 +13,11 @@ export const SETTLE_MS = 5_000;
 export const SILENT_MS = 60_000;
 
 /**
- * What was pressed. An agent's own request has the same id each time it asks, so what it says is part of it: the next one is
- * not hidden by the answer to the last. A council's item is renamed by an answer that failed, and is still the same one.
+ * What was pressed. An agent's own request has the same item id each time it asks, so its request is part of it (or what it says,
+ * from a host that gives requests no id): the next one is not hidden by the answer to the last. A council's item is renamed by an answer that failed, and is still the same one.
  */
-export function sentKey(item: Pick<DeckItem, 'id' | 'title' | 'at' | 'revision'>): string {
+export function sentKey(item: Pick<DeckItem, 'id' | 'title' | 'at' | 'revision' | 'request'>): string {
+    if (item.request) return JSON.stringify([item.id, item.request]);
     return item.id.startsWith(COUNCIL_DECK_PREFIX) ? firstCouncilDeckId(item.id) : JSON.stringify([item.id, item.title, item.at, item.revision ?? 0]);
 }
 
@@ -40,11 +41,18 @@ export function stillSent(sent: Sent, items: readonly DeckItem[]): Sent {
 }
 
 /** The last answer the host refused: which item, why, and what the person had written with it. */
-export interface RefusedAnswer { readonly key: string; readonly reason: string; readonly note: string }
+export interface RefusedAnswer {
+    readonly key: string;
+    readonly reason: string;
+    readonly note: string;
+    /** The request that waits instead: said on its card, without the note, which was about the other (Tynn #1332). */
+    readonly next?: string;
+}
 /** What its card is given: why, and the note as it was. */
 export function refusedOn(refused: RefusedAnswer | null | undefined, item: DeckItem): { refusal?: string; initialNote?: string } {
     const own = refusedAnswer(refused, item);
-    return own ? { refusal: own.reason, initialNote: own.note } : {};
+    if (own) return { refusal: own.reason, initialNote: own.note };
+    return refused?.next !== undefined && item.request === refused.next ? { refusal: refused.reason } : {};
 }
 /** Why the item asks, without the refusal its host wrote into it: the card says that once, as the refusal. */
 export function whyBesides(item: DeckItem, refused: RefusedAnswer | null | undefined): string | null {

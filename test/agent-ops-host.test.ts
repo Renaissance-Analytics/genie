@@ -110,7 +110,7 @@ describe('delete', () => {
     it('unmount stops and forgets, keeps the folder; delete also removes .agents/<name> and the handoff; the record is gone either way', async () => {
         const u = fakes();
         expect(await deleteAgent(u.ports, 'agent_a', 'unmount', [])).toMatchObject({ ok: true, plan: { outcome: 'unmount' } });
-        expect(u.calls).toEqual(['stop:agent_a', 'forget:agent_a']);
+        expect(u.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'forget:agent_a']);
         expect(u.current()).toBeNull();
         // What its ledger last showed goes with it (Tynn #647): nothing stands in for a deleted agent's history.
         expect(u.unshown).toEqual(['agent_a']);
@@ -118,7 +118,7 @@ describe('delete', () => {
         const d = fakes({ linked: ['tynn'] });
         expect(await deleteAgent(d.ports, 'agent_a', 'delete', ['tynn'])).toMatchObject({ ok: true, plan: { outcome: 'delete', external: [{ system: 'tynn', action: 'removed' }] } });
         // The host joins the persona folder with the OS's separator; on Windows that is backslashes.
-        expect(d.calls).toEqual(['stop:agent_a', 'forget:agent_a', `rmdir:${join('/w/tynn', '.agents', 'atlas')}`, 'rmhandoff:atlas']);
+        expect(d.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'forget:agent_a', `rmdir:${join('/w/tynn', '.agents', 'atlas')}`, 'rmhandoff:atlas']);
         expect(d.unshown).toEqual(['agent_a']);
     });
 });
@@ -216,7 +216,7 @@ describe('delete only ever removes a folder inside the workspace’s .agents/', 
     it('UNMOUNT removes no file, so a bad name does not stop an unmount', async () => {
         const f = fakes({ record: record({ name: '..' } as Partial<AgentRecord>) });
         expect(await deleteAgent(f.ports, 'agent_a', 'unmount', [])).toMatchObject({ ok: true });
-        expect(f.calls).toEqual(['stop:agent_a', 'forget:agent_a']);
+        expect(f.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'forget:agent_a']);
     });
 });
 
@@ -228,7 +228,7 @@ describe('ask for a handoff first (Genie 1’s AgentDeleteModal)', () => {
         const r = await deleteAgent(f.ports, 'agent_a', 'delete', [], { handoff: true });
         expect(r).toMatchObject({ ok: true, handoff: 'landed' });
         // The note it just wrote (.ai/handoff/atlas.md) is the point of asking: the delete keeps it, and its plan says so.
-        expect(f.calls).toEqual(['ask-handoff:agent_a', 'stop:agent_a', 'forget:agent_a', `rmdir:${join('/w/tynn', '.agents', 'atlas')}`]);
+        expect(f.calls).toEqual(['ask-handoff:agent_a', 'stop:agent_a', 'ended:agent_a', 'forget:agent_a', `rmdir:${join('/w/tynn', '.agents', 'atlas')}`]);
         expect(r.ok && r.plan.keeps).toContain('its stored handoff');
         expect(r.ok && r.plan.removes).not.toContain('its stored handoff');
         expect(f.asked[0]).toMatch(/imDone/);
@@ -241,7 +241,7 @@ describe('ask for a handoff first (Genie 1’s AgentDeleteModal)', () => {
     it('the wait is BOUNDED: no handoff in time, and the unmount still happens — said as missing, never as landed', async () => {
         const f = fakes({ probe: running, handoffLandsAfterMs: null });
         expect(await deleteAgent(f.ports, 'agent_a', 'unmount', [], { handoff: true })).toMatchObject({ ok: true, handoff: 'missing' });
-        expect(f.calls).toEqual(['ask-handoff:agent_a', 'stop:agent_a', 'forget:agent_a']);
+        expect(f.calls).toEqual(['ask-handoff:agent_a', 'stop:agent_a', 'ended:agent_a', 'forget:agent_a']);
         expect(f.asked[0]).toMatch(/unmounted/);
         expect(f.clock() - 1_000).toBeGreaterThanOrEqual(45_000);
         expect(f.clock() - 1_000).toBeLessThan(47_000);
@@ -250,14 +250,14 @@ describe('ask for a handoff first (Genie 1’s AgentDeleteModal)', () => {
     it('an agent that is not running has nobody to ask: no prompt, no wait', async () => {
         const f = fakes({ probe: null, handoffLandsAfterMs: 0 });
         expect(await deleteAgent(f.ports, 'agent_a', 'unmount', [], { handoff: true })).toMatchObject({ ok: true, handoff: 'not-running' });
-        expect(f.calls).toEqual(['stop:agent_a', 'forget:agent_a']);
+        expect(f.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'forget:agent_a']);
         expect(f.clock()).toBe(1_000);
     });
 
     it('not asked for → not asked; and a REFUSED delete asks nobody', async () => {
         const f = fakes({ probe: running, handoffLandsAfterMs: 0 });
         expect(await deleteAgent(f.ports, 'agent_a', 'unmount', [])).toMatchObject({ ok: true, handoff: 'not-asked' });
-        expect(f.calls).toEqual(['stop:agent_a', 'forget:agent_a']);
+        expect(f.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'forget:agent_a']);
 
         const bad = fakes({ record: record({ name: '..' } as Partial<AgentRecord>), probe: running, handoffLandsAfterMs: 0 });
         expect(await deleteAgent(bad.ports, 'agent_a', 'delete', [], { handoff: true })).toMatchObject({ ok: false });

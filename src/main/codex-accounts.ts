@@ -102,7 +102,18 @@ const text = (value: unknown): string | undefined => (typeof value === 'string' 
 
 /** Who is signed in there now. `refreshToken: false`: asking never changes the sign-in. */
 async function read(peer: JsonRpcPeer): Promise<CodexAccountStatus> {
-    const account = (await ask(peer, 'account/read', { refreshToken: false }) as { account?: Record<string, unknown> | null } | null)?.account ?? null;
+    const answer = () => ask(peer, 'account/read', { refreshToken: false }) as Promise<{ account?: Record<string, unknown> | null } | null>;
+    /*
+     * A SIGN-IN CODEX WAS REFUSED IS NONE (Tynn #1325). Measured with Codex 0.180.0 and a made-up sign-in: the first question in a process
+     * is answered with an error that has no code of its own (-32603, "… Please log out and sign in again."), and the next one with
+     * `account: null`. With no network every one is an error. So it is asked once more, and what Codex then says counts, not its words;
+     * an error again is no answer, and signs nobody out.
+     */
+    const first = await answer().catch((error: unknown) => {
+        if (!(error instanceof RpcError)) throw error;
+        return answer().catch(() => { throw error; });
+    });
+    const account = first?.account ?? null;
     if (account === null) return { signedIn: false };
     const email = text(account['email']), plan = text(account['planType']);
     return { signedIn: true, ...(email !== undefined ? { email } : {}), ...(plan !== undefined ? { subscriptionType: plan } : {}) };
@@ -116,7 +127,12 @@ export function describeCodexAccount(configDir: string, cli: CodexCliOptions = {
 export async function readCodexUsage(configDir: string, cli: CodexCliOptions = {}, signal?: AbortSignal): Promise<Headroom> {
     return withServer(configDir, cli, { timeoutMs: ANSWER_MS, signal }, async (peer) => {
         if (!(await read(peer)).signedIn) throw new UsageReadError(USAGE_FAILURE.signedOut, 'Codex says this account is not signed in');
-        const limit = readCodexRateLimit(await ask(peer, 'account/rateLimits/read', {}));
+        const limits = await ask(peer, 'account/rateLimits/read', {}).catch(async (error: unknown) => {
+            // Refused only here: who is signed in is asked again (Tynn #1325). Not signed in any more is why.
+            if (error instanceof RpcError && (await read(peer).catch(() => null))?.signedIn === false) throw new UsageReadError(USAGE_FAILURE.signedOut, 'Codex was refused, and says this account is not signed in now');
+            throw error;
+        });
+        const limit = readCodexRateLimit(limits);
         const room = limit.ok ? headroomFromMeta(limit.limit) : null;
         if (room === null) throw new UsageReadError(USAGE_FAILURE.noReading, limit.ok ? 'Codex reported no limit for this account' : limit.reason);
         return room;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmod, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { readHostIdentity } from './host-identity.js';
 
 /**
  * THE HOST RUNS FROM A COPY (the host split, P6; Genie 1's beta.174 and .181: an installer kills a process that holds a file
@@ -99,12 +100,18 @@ const sha256 = async (file: string): Promise<string | null> => readFile(file).th
 
 /**
  * WHAT THE HOST'S COPY MUST HOLD, checked before its marker is written and again at every start (so a bad copy is never
- * made permanent by its marker): the host's entry, and on Windows prism-acp's supervisor for THIS architecture, byte for
- * byte the install's. Its pinned digest is prism-acp's own check at every use (an Authenticode hash: a signed build's file
+ * made permanent by its marker): the host's entry, every built file the install's identity names (Tynn #1318), and on
+ * Windows prism-acp's supervisor for THIS architecture, byte for byte the install's. Its pinned digest is prism-acp's own check at every use (an Authenticode hash: a signed build's file
  * is not the manifest's raw bytes), so it is not repeated here. `null` = good; otherwise why not, in words.
  */
 async function appProblem(app: string, input: HostRuntimeInput): Promise<string | null> {
     if (!(await exists(join(app, 'dist', 'main', 'host.js')))) return 'the host’s entry (dist/main/host.js) is not in it';
+    const install = readHostIdentity(join(input.appRoot, 'dist', 'main', 'host.js'));
+    if (!('problem' in install)) {
+        const copy = readHostIdentity(join(app, 'dist', 'main', 'host.js'));
+        if ('problem' in copy) return copy.problem;
+        if (copy.hash !== install.hash) return `it is another host (${copy.hash}, the install's is ${install.hash})`;
+    }
     if (input.platform !== 'win32') return null;
     const rel = [...SUPERVISOR, `win32-${input.arch ?? process.arch}`, 'prism-acp-supervisor.exe'];
     const shipped = await sha256(join(input.unpackedRoot, ...rel));

@@ -101,6 +101,10 @@ export interface AgentOpsPorts {
     /** Where `path` really is on disk, symlinks followed (`fs.realpath`); `null` when nothing is there. */
     realPath(path: string): Promise<string | null>;
     removeHandoff(record: AgentRecord): Promise<void>;
+    /** Their Tynn keys on this computer are taken back (Tynn #1016). Throws when that could not be written down. Absent = none here. */
+    leaveTynn?(ids: readonly string[]): Promise<LeftTynn | void>;
+    /** Has it a Tynn key on this computer? Throws when that cannot be read. Absent = none here. */
+    hasTynnKey?(id: string): Promise<boolean>;
     /**
      * Asking a running agent for a handoff before it is unmounted or deleted (Genie 1's AgentDeleteModal): the ask is a
      * prompt; `landedSince` is whether its `imDone` handoff arrived at or after `sinceMs`; the wait is bounded by `waitMs`.
@@ -230,9 +234,12 @@ export async function repairClaudeConfigFor(ports: Pick<AgentOpsPorts, 'log' | '
     return answer;
 }
 
-function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): { ok: true; plan: DeletePlan } | Refusal {
+async function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | Refusal> {
+    let tynnKey: boolean;
+    // What cannot be read cannot be given back either: said before anything is stopped.
+    try { tynnKey = await ports.hasTynnKey?.(record.id) ?? false; } catch (error) { return { ok: false, reason: notLeft(record.name, error) }; }
     try {
-        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${record.name}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom }) };
+        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${record.name}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom, tynnKey }) };
     } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
@@ -300,19 +307,34 @@ async function askForHandoff(ports: AgentOpsPorts, record: AgentRecord, outcome:
     return 'landed';
 }
 
+/** Agents were taken off this computer: `done` once they are off its list (agent-tynn-prep.ts `leave`, Tynn #1016). */
+export interface LeftTynn { done(): void }
+export const notLeft = (name: string, error: unknown, keys = 'its Tynn key is'): string => `${name} stays here: Genie could not write down that ${keys} to be taken back. ${error instanceof Error ? error.message : String(error)}`;
+
+/** Why a stopped agent cannot leave yet: something of it still runs. It then stays listed, and keeps its key. */
+export async function stillRunning(host: Pick<AgentOpsPorts['host'], 'ended'>, record: Pick<AgentRecord, 'id' | 'name'>): Promise<string | null> {
+    const verdict = await host.ended(record.id);
+    return verdict && !verdict.verified && verdict.survivors.length > 0 ? `${record.name} did not stop, so it stays here: ${verdict.reason}` : null;
+}
+
 export async function deleteAgent(ports: AgentOpsPorts, agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], options: { handoff?: boolean } = {}): Promise<{ ok: true; plan: DeletePlan; handoff: HandoffAsk } | Refusal> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
-    const planned = planFor(ports, record, outcome, alsoRemoveFrom);
+    const planned = await planFor(ports, record, outcome, alsoRemoveFrom);
     if (!planned.ok) return planned;
     // Checked BEFORE the stop: a refused delete leaves the agent running and registered, exactly as it was.
     const folder = outcome === 'delete' ? await personaFolderToRemove(ports, record) : ({ ok: true, folder: null } as const);
     if (!folder.ok) return folder;
     const handoff = options.handoff === true ? await askForHandoff(ports, record, outcome) : 'not-asked';
     ports.host.stop(record.id);
+    const alive = await stillRunning(ports.host, record);
+    if (alive !== null) return { ok: false, reason: alive };
+    // Its Tynn key here is owed before it is off the list (Tynn #1016): a crash between the two loses neither.
+    let left: LeftTynn | void;
+    try { left = await ports.leaveTynn?.([record.id]); } catch (error) { return { ok: false, reason: notLeft(record.name, error) }; }
     // Nothing of it stands in for its history again (Tynn #647): the host drops what its ledger last showed.
     await ports.host.forgetShown?.(record.id);
-    await ports.registry.forget(record.id);
+    try { await ports.registry.forget(record.id); } finally { left?.done(); }
     // A handoff asked for and written is the one thing a delete keeps: Genie 1's "that note survives even though its
     // .agents/ files do not". Without a fresh one, an old note goes with the agent as before.
     const keepNote = handoff === 'landed';

@@ -196,7 +196,7 @@ async function workspace(t: ReturnType<typeof fakeTynn>) {
         workspace: () => ({ id: 'ws', path: dir }), agentsOf: (id) => registry.agentsOf(id),
         listDirs: async () => ['atlas', 'bolt'], readText: async (p) => files[rel(p)] ?? null, writeTextAtomic: async () => {},
         register: async (input) => registry.register(input as never),
-        sharedSettings: async () => (await import('../src/main/tynn-shared-settings.js')).widerSharedSettings({ projectId: PROJECT, tynn: t.tynn }),
+        sharedSettings: async () => (await import('../src/main/tynn-shared-settings.js')).sharedAgentsOf({ projectId: PROJECT, tynn: t.tynn }),
         applyShared: async (id, wider) => { await registry.applyMountedSettings(id as never, wider); },
     };
     return { registry, ports, listed: async () => { const r = await readImportedAgents(ports, 'ws'); return r.ok ? r.agents : []; } };

@@ -32,7 +32,7 @@ function fakes() {
             cancel: (id, intent) => { calls.push(`cancel:${id}:${intent ?? '-'}`); return { ok: true }; },
             resumeLimit: (provider) => { calls.push(`resume-limit:${provider}`); },
             prompt: (id, text) => { calls.push(`prompt:${id}:${text}`); return true; },
-            answerApproval: (id, opt, note) => { calls.push(`approve:${id}:${opt}${note ? `:${note}` : ''}`); return { ok: true as const }; },
+            answerApproval: (id, opt, note, request) => { calls.push(`approve:${id}:${opt}${note ? `:${note}` : ''}${request ? ` for ${request}` : ''}`); return { ok: true as const }; },
             subscribe: (cb) => { listeners.agent.add(cb); return () => listeners.agent.delete(cb); },
         },
         registerAgent: async (workspaceId, input) => { calls.push(`register:${workspaceId}:${input.name}:${input.provider}`); return { ok: true, id: 'agent_new', name: input.name }; },
@@ -120,9 +120,11 @@ describe('invoke', () => {
         expect(await api.invoke('answerApproval', ['agent_a', 'allow'])).toEqual({ ok: true });
         // An approval's note crosses the wire too (beta.33 item 16): a remote window's rejection reaches the agent.
         expect(await api.invoke('answerApproval', ['agent_a', 'deny', 'not that file'])).toEqual({ ok: true });
+        // And the request it was shown for (Tynn #1332).
+        expect(await api.invoke('answerApproval', ['agent_a', 'allow', '', 'req_1'])).toEqual({ ok: true });
         expect(await api.invoke('addAgent', ['tynn', { name: 'scout', purpose: 'Triage', provider: 'codex' }])).toEqual({ ok: true, id: 'agent_new' });
         // Opening starts nothing any more (q_04ce323c): no `start:` before the stop.
-        expect(f.calls).toEqual(['stop:agent_a', 'prompt:agent_a:hi', 'approve:agent_a:allow', 'approve:agent_a:deny:not that file', 'register:tynn:scout:codex']);
+        expect(f.calls).toEqual(['stop:agent_a', 'prompt:agent_a:hi', 'approve:agent_a:allow', 'approve:agent_a:deny:not that file', 'approve:agent_a:allow for req_1', 'register:tynn:scout:codex']);
         expect(api.workspaceOfAgent('agent_a')).toBe('tynn');
         expect(api.workspaceOfAgent('nope')).toBeNull();
     });

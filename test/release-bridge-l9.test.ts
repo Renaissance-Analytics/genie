@@ -45,7 +45,7 @@ describe('the bridge release (Tynn #1058 L9, #1132): the round builds its bridge
         expect(linux).toMatch(/name: tracks-linux\n\s+path: bridge-packages/);
         expect(linux).toMatch(/name: bridge-signatures\n\s+path: bridge-packages/);
         expect(linux).toMatch(/tar --zstd -xf "bridge-packages\/launcher-\$build-linux-x64\.tar\.zst" -C bridge-launcher genie/);
-        expect(linux).toMatch(/tar --zstd -xf "bridge-packages\/host-\$build-linux-x64\.tar\.zst" -C bridge-host app\/dist\/main\/host\.js/);
+        expect(linux).toMatch(/tar --zstd -xf "bridge-packages\/host-\$build-linux-x64\.tar\.zst" -C bridge-host app\/dist\/main\n/);
         expect(linux).toMatch(/node scripts\/build-track-packages\.mjs bridge --version "\$bridge" --launcher bridge-launcher\/genie --from bridge-packages --host-script bridge-host\/app\/dist\/main\/host\.js\n/);
         expect(linux).toMatch(/gh release upload "v\$bridge" --repo "\$GITHUB_REPOSITORY" "release\/tracks\/bridge\/Genie-\$bridge\.AppImage" release\/tracks\/bridge\/latest-linux\.yml --clobber/);
         expect(linux).toMatch(/bridge: \$\{\{ needs\.tracks-guard\.outputs\.bridge \}\}/);

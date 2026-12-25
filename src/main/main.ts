@@ -975,6 +975,7 @@ const NO_KEYCHAIN_HERE: AgentSecrets = {
     probe: async () => ({ ok: false, reason: 'this window keeps no keychain' }),
     get: async () => ({ kind: 'unavailable', reason: 'this window keeps no keychain' }),
     set: async () => ({ ok: false, reason: 'this window keeps no keychain' }),
+    delete: async () => ({ ok: false, reason: 'this window keeps no keychain' }),
 };
 /**
  * WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b; legacy-unsealer.ts): the agents' keys in agents.json, the Tynn pairing,

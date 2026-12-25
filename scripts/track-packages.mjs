@@ -46,6 +46,8 @@ export function hostRuntimeFiles(platform) {
 }
 
 export const HOST_ENTRY = 'app/dist/main/host.js';
+/** Which host it is (scripts/host-identity.mjs): the bridge's feed names the host from its package. */
+const HOST_NAMED = 'app/dist/main/host-identity.json';
 const CADDY = ['caddy', 'caddy.exe'];
 /** Caddy's own licence, beside it (scripts/caddy-licence.ts), and its NOTICE should it ever have one. */
 export const CADDY_LICENCE = 'LICENSE.caddy.txt';
@@ -65,7 +67,7 @@ export function clientBuilderConfig(base) {
     // Third-party sourcemaps are not shipped: nothing loads them at runtime (the Linux breakdown, item 1126-110558-adb0a2:
     // lucide-react's maps alone were 13 MiB). Genie's own dist maps stay, for its stack traces.
     // The client's own exclusions: the host bundle, and third-party sourcemaps (nothing loads them at runtime).
-    const own = ['!dist/main/host.js', '!dist/main/host.js.map', '!**/node_modules/**/*.map'];
+    const own = ['!dist/main/host.js', '!dist/main/host.js.map', '!dist/main/host-identity.json', '!**/node_modules/**/*.map'];
     const top = c.files ?? [];
     c.files = [...top, ...own];
     // A platform's own `files` TAKE THE PLACE of the top-level list for the app's files (electron-builder 26.15.3, measured:
@@ -288,7 +290,7 @@ function programsOf(track, platform, arch) {
     if (track === 'client') return [programName(track, platform), 'resources/app.asar'];
     if (track === 'browser') return ['browser.json'];
     if (track === 'launcher') return [programName('launcher', platform)];
-    const base = [programName('host', platform), ...hostRuntimeFiles(platform), HOST_ENTRY, 'app/package.json', `resources/runtime/${platform === 'win32' ? 'caddy.exe' : 'caddy'}`];
+    const base = [programName('host', platform), ...hostRuntimeFiles(platform), HOST_ENTRY, HOST_NAMED, 'app/package.json', `resources/runtime/${platform === 'win32' ? 'caddy.exe' : 'caddy'}`];
     // Every terminal is one of these (Tynn #1303).
     const helper = `app/node_modules/@particle-academy/fancy-pty/bin/${own}/fancy-pty-helper${platform === 'win32' ? '.exe' : ''}`;
     if (platform !== 'win32') return [...base, helper];

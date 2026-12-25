@@ -317,13 +317,15 @@ describe('TynnAccount speaks the dated contract', () => {
         expect(account.mismatch()).toMatch(/needs Genie 2\.0\.0-beta\.66 or newer.*Update Genie/s);
     });
 
-    it('the host gives the account the Genie version it was built as', async () => {
+    it('the host gives the account the Genie version it runs as (read where it runs, never built in: Tynn #1318)', async () => {
         const { hostTynnPorts } = await import('../src/main/host-tynn-account.js');
-        const { GENIE_BUILD_VERSION } = await import('../src/main/genie-build-version.js');
-        const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
-        expect(GENIE_BUILD_VERSION).toBe(pkg.version);
-        const ports = hostTynnPorts({ file: 'x', host: () => HOST, secrets: fakeTynnStorage().secrets, fetch: async () => { throw new Error('no network in this test'); } });
-        expect(ports.genieVersion).toBe(pkg.version);
+        const ports = (genieVersion: string | null) => hostTynnPorts({ file: 'x', host: () => HOST, genieVersion, secrets: fakeTynnStorage().secrets, fetch: async () => { throw new Error('no network in this test'); } });
+        expect(ports('2.0.0-beta.70').genieVersion).toBe('2.0.0-beta.70');
+        expect(ports(null)).not.toHaveProperty('genieVersion');
+        // The host's own: the package.json two folders above its bundle, in the folder it runs from.
+        const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
+        expect(host).toContain("const hostGenieVersion = runningGenieVersion(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json'), build);");
+        expect(host).toContain('genieVersion: hostGenieVersion,');
     });
 
     it('the verdict clears when Tynn speaks the date again', async () => {

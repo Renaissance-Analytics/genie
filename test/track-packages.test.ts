@@ -233,7 +233,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
 describe('what each package must hold, and must not', () => {
     const winHostRequired = [
         'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources/runtime/LICENSE.caddy.txt',
-        'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/package.json', 'resources/runtime/caddy.exe',
+        'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/dist/main/host-identity.json', 'app/package.json', 'resources/runtime/caddy.exe',
         'app/node_modules/@particle-academy/fancy-pty/bin/win32-x64/fancy-pty-helper.exe',
         'app/node_modules/@napi-rs/keyring-win32-x64-msvc/keyring.win32-x64-msvc.node',
         'app/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe',
@@ -246,6 +246,8 @@ describe('what each package must hold, and must not', () => {
             .toEqual([expect.objectContaining({ file: 'resources/app.asar', why: expect.stringMatching(/app\.asar/) })]);
         expect(trackTreeProblems({ track: 'host', platform: 'win32', arch: 'x64', files: winHostRequired.filter((f) => f !== 'app/dist/main/host.js') }))
             .toEqual([expect.objectContaining({ file: 'app/dist/main/host.js', why: 'missing' })]);
+        expect(trackTreeProblems({ track: 'host', platform: 'win32', arch: 'x64', files: winHostRequired.filter((f) => f !== 'app/dist/main/host-identity.json') }))
+            .toEqual([expect.objectContaining({ file: 'app/dist/main/host-identity.json', why: 'missing' })]);
     });
 
     it('a host package holds no other platform\'s binaries and no build leftovers (Tynn #437\'s rule, under app/)', () => {
