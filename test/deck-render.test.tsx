@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { DeckOnDashboard } from './helpers/deck-on-dashboard.js';
+import { markupText } from './helpers/markup-text.js';
 import type { DeckItem, SignalState } from '../src/core/deck.js';
 
 /**
@@ -53,7 +54,7 @@ describe('clearing the band without navigating', () => {
 
     it('says what an approval asks once: on its card, and in the row where the card is elsewhere (Tynn #1332)', () => {
         const long = `Allow npm run build? ${'--mode production '.repeat(12)}`;
-        const said = (html: string) => html.replace(/<[^>]*>/g, ' ').split('Allow npm run build?').length - 1;
+        const said = (html: string) => markupText(html, ' ').split('Allow npm run build?').length - 1;
         for (const over of [{}, { initiallyExpanded: ['i1'] }]) {
             const html = render({ items: [item({ title: long })], ...over });
             expect(html).toContain('data-approval-question');

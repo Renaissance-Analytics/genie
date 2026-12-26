@@ -188,8 +188,16 @@ try {
         check(`${name}-keeps-its-name`, said?.startsWith('Allow once'), 'the button that turns still has its name for a screen reader', said);
 
         // The next picture comes, and the second half of the press with it: where the mouse is, or the key.
-        await page.evaluate((s) => { window.seen = []; window.holdPictures = false; for (const tell of window.heldPictures.splice(0)) tell();
-            const end = performance.now() + 1_500, look = () => { const el = document.querySelector(s); window.seen.push([Math.round(performance.now()), el?.querySelector('[data-approval-question]')?.textContent.length ?? 0, [...el?.querySelectorAll('[data-approval-option]') ?? []].map((x) => x.disabled)]); if (performance.now() < end) requestAnimationFrame(look); }; look(); return true; }, sel);
+        // Looked at as the page changes, so a slow frame shortens nothing; the frames are kept beside it.
+        await page.evaluate((s) => {
+            window.seen = []; window.frames = [];
+            const look = () => { const el = document.querySelector(s); window.seen.push([Math.round(performance.now()), el?.querySelector('[data-approval-question]')?.textContent.length ?? 0, [...el?.querySelectorAll('[data-approval-option]') ?? []].map((x) => x.disabled)]); };
+            const watch = new MutationObserver(look), end = performance.now() + 1_500;
+            watch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['disabled'] });
+            const frame = () => { window.frames.push(Math.round(performance.now())); if (performance.now() < end) requestAnimationFrame(frame); else watch.disconnect(); };
+            frame(); window.holdPictures = false; for (const tell of window.heldPictures.splice(0)) tell();
+            return true;
+        }, sel);
         let again = null;
         if (mouse) {
             await click(spot, 2);
@@ -198,9 +206,11 @@ try {
             again = { movedDown: Math.round(to.places[0][1] - before.places[0][1]), at: await page.evaluate(() => Math.round(performance.now())) };
         } else { await keyA(); await keyA(); }
         await sleep(2_000);
-        const seen = (await page.evaluate(() => window.seen)).filter(([, length]) => length > 40), rests = seen.filter(([, , off]) => off.some(Boolean));
+        const { seen: all, frames } = await page.evaluate(() => ({ seen: window.seen, frames: window.frames })), seen = all.filter(([, length]) => length > 40);
+        const drawn = seen[0]?.[0] ?? null, liveAt = seen.find(([, , off]) => off.length === 4 && off.every((o) => !o))?.[0] ?? null, off = drawn !== null && liveAt !== null ? liveAt - drawn : null;
+        const slowest = Math.max(...frames.slice(1).map((t, i) => t - frames[i]));
         const longer = await card(sel), now = await waits();
-        check(`${name}-the-next-one`, now?.request === b.request && longer?.asks.includes(BEGINS) && live(longer) && rests.length > 0 && rests.at(-1)[0] - rests[0][0] >= 400 && (!mouse || again.at - rests[0][0] < 500) && (!lies || same(before, longer)), 'pressed again as it came: it still waits, was off for about half a second, and is live now', { waits: now?.request === b.request, ...(again ? { movedDown: again.movedDown, clickedAfter: again.at - rests[0]?.[0] } : {}), off: rests.length ? rests.at(-1)[0] - rests[0][0] : null, longer });
+        check(`${name}-the-next-one`, now?.request === b.request && longer?.asks.includes(BEGINS) && live(longer) && off !== null && off >= 480 && (!mouse || again.at - drawn < 500) && (!lies || same(before, longer)), 'pressed again as it came: it still waits, was off for about half a second, and is live now', { waits: now?.request === b.request, ...(again ? { movedDown: again.movedDown, clickedAfter: again.at - drawn } : {}), off, slowestFrame: slowest, longer });
         await shot(`${name}-3-the-next-one`);
 
         // Answered in another window while this one still draws it, and pressed here.
