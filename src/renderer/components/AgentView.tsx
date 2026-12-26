@@ -842,8 +842,9 @@ function AgentViewBody({
                                 </Button>
                             ) : null}
                             {/* STOP THIS TURN: the TURN ends, the agent keeps running ("Stop agent" is in More). Its slot is kept while
-                                nothing runs, so the icons beside it do not move as turns start and end. */}
-                            {onCancelTurn ? (actions.stop ? <TurnStop iconOnly of={agent.id} turn={turnNamed(session)} onStop={() => onCancelTurn(agent.id)} stopping={session?.stopAsked} agentName={agent.name} /> : <span aria-hidden="true" data-stop-slot="" className="size-6 shrink-0" />) : null}
+                                nothing runs, so the icons beside it do not move as turns start and end. An agent that offers Start runs none: Start
+                                stands in that place, and the bar of one never started stays on one line at 1280px with the chat open. */}
+                            {onCancelTurn ? (actions.stop ? <TurnStop iconOnly of={agent.id} turn={turnNamed(session)} onStop={() => onCancelTurn(agent.id)} stopping={session?.stopAsked} agentName={agent.name} /> : actions.start && onStart ? null : <span aria-hidden="true" data-stop-slot="" className="size-6 shrink-0" />) : null}
                     {/* SIGNED OUT (the owner, 2026-10-18): the provider's own login, in a window of its own, with what to do. */}
                     {actions.login && onProviderLogin ? (
                         <Button size="xs" labelClassName="contents"
