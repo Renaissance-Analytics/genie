@@ -1,3 +1,4 @@
+import type { WaitingBadge } from './waiting.js';
 import { accountLine, type MoveAfter } from './account-move.js';
 import type { AccountPause } from './account-pause.js';
 import { minutesWords, type StalledTurn } from './hung-call.js';
@@ -432,6 +433,13 @@ export function fitColumns(columns: readonly DashboardColumn[], { width, names }
         kept = kept.filter((column) => column !== drop);
     }
     return kept;
+}
+
+/** What a row's Status cell must show whole: its word, and a badge for each kind of thing that waits. */
+export interface StatusParts { readonly word: string; readonly badges: readonly WaitingBadge[] }
+
+export function fitBoard(columns: readonly DashboardColumn[], { width, names }: { width: number | null; names: readonly string[]; status: readonly StatusParts[] }): { columns: readonly DashboardColumn[]; short: boolean } {
+    return { columns: fitColumns(columns, { width, names }), short: false };
 }
 
 /** The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). */
