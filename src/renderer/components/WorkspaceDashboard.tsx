@@ -4,6 +4,7 @@ import type { FeedKind } from '../../core/activity-feed.js';
 import { editFrom } from '../../core/files-panel.js';
 import type { DashLane, WorkspaceDashboardView } from '../../core/workspace-dashboard.js';
 import { FidelityDot } from './Dashboard.js';
+import { HostButton } from './HostButton.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { SoundActivity } from './SoundCues.js';
 
@@ -79,7 +80,7 @@ export interface WorkspaceDashboardProps {
     /** What the repo brings that this machine lacks (Tynn #756): the count, and the click that opens them. Absent or 0 = no badge. */
     offers?: { count: number; onOpen: () => void } | undefined;
     /** Start a stopped agent (the session host's start-or-reattach). Absent = no Start is offered. */
-    onStartAgent?: ((agentId: string) => void) | undefined;
+    onStartAgent?: ((agentId: string) => unknown) | undefined;
 }
 
 /** A control inside a lane does its own thing; it does not also open the agent. */
@@ -152,7 +153,8 @@ function Lane({ lane, root, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane:
                 {lane.stopped ? (
                     <div className="flex items-center gap-2 text-[12px] text-[var(--fg-3)]">
                         {lane.lastActive ? <span data-lane-last="">Last active {lane.lastActive === 'now' ? 'just now' : `${lane.lastActive} ago`}</span> : <span>No recorded activity</span>}
-                        {onStartAgent ? <Button type="button" size="xs" className="ml-auto" data-lane-start={lane.id} onClick={own(() => onStartAgent(lane.id))}>Start</Button> : null}
+                        {/* What is said at Start is not the lane it stands over. */}
+                        {onStartAgent ? <span className="ml-auto" onClick={(event) => event.stopPropagation()}><HostButton action="agent.start" of={lane.id} type="button" size="xs" data-lane-start={lane.id} run={() => onStartAgent(lane.id)}>Start</HostButton></span> : null}
                     </div>
                 ) : null}
             </div>

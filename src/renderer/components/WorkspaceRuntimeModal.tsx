@@ -1,5 +1,6 @@
-import { Button, Modal } from '@particle-academy/react-fancy';
-import type { FeatureAction, FeatureData, HostedSite } from '../features.js';
+import { Modal } from '@particle-academy/react-fancy';
+import type { FeatureData, HostedSite } from '../features.js';
+import { ActButton, type AskFeature } from './ActButton.js';
 import { AddSiteForm } from './AddForms.js';
 import { ProcessesPanel, SiteList } from './FeatureSurfaces.js';
 import type { SiteGuest } from './hosting-rows.js';
@@ -14,7 +15,7 @@ export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose
     workspace: { id: string; path: string; name?: string | undefined };
     data: FeatureData;
     /** App.tsx's answers with its outcome (see FeatureSurfaces' SurfaceProps), which SiteList reads. */
-    onAction: (action: FeatureAction) => void;
+    onAction: AskFeature;
     onClose: () => void;
     /** A share link's guest (Tynn #1261): Open, or nothing at all. */
     guest?: SiteGuest | undefined;
@@ -38,7 +39,7 @@ export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose
                         <>
                             <div className="flex items-center gap-3 px-5 py-2 text-sm">
                                 {sites.length === 0 && !shared?.refusal ? <span className="text-[var(--fg-3)]">No sites in {name} yet.</span> : null}
-                                {guest === undefined ? <Button size="xs" type="button" data-action="add-site" className="ml-auto rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]" onClick={() => onAction({ kind: 'hosting.addSite', workspaceId: workspace.id, repoPath: workspace.path })}>Add a site</Button> : null}
+                                {guest === undefined ? <ActButton ask={{ kind: 'hosting.addSite', workspaceId: workspace.id, repoPath: workspace.path }} onAction={onAction} size="xs" type="button" data-action="add-site" className="ml-auto rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]">Add a site</ActButton> : null}
                             </div>
                             {shared?.refusal ? <p data-shared-sites-refusal="" className="px-5 py-2 text-sm text-[var(--fg-3)]">{shared.refusal}</p> : null}
                             {adding ? (

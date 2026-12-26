@@ -15,9 +15,11 @@ export interface WorkspaceColorPickerProps {
     /** The colour now (`#rrggbb`); `null` = none known yet. */
     readonly current: string | null;
     readonly onSet: (color: string) => void;
+    /** One is being saved. */
+    readonly busy?: boolean | undefined;
 }
 
-export function WorkspaceColorPicker({ current, onSet }: WorkspaceColorPickerProps) {
+export function WorkspaceColorPicker({ current, onSet, busy = false }: WorkspaceColorPickerProps) {
     const now = current && isWorkspaceColor(current) ? current.toLowerCase() : null;
     const faint = now ? lowContrastThemes(now) : [];
     return (
@@ -32,20 +34,28 @@ export function WorkspaceColorPicker({ current, onSet }: WorkspaceColorPickerPro
                         aria-pressed={on ? 'true' : 'false'}
                         aria-label={color}
                         title={color}
+                        disabled={busy}
                         onClick={() => onSet(color)}
                         style={wsStyle(color)}
                         className={`size-5 rounded-full bg-[var(--ws)] ${on ? 'ring-2 ring-[var(--fg-1)] ring-offset-2 ring-offset-[var(--bg-0)]' : 'hover:ring-2 hover:ring-[var(--border-2)]'}`}
                     />
                 );
             })}
-            {/* The custom colour: the system's own picker, holding the colour now. */}
+            {/* The custom colour: the system's own picker, holding the colour now. Taken when the picker is closed, not for every shade passed on the way. */}
             <input
+                key={now}
                 type="color"
                 data-ws-color-custom=""
                 aria-label="Custom colour"
                 title="Custom colour"
-                value={now ?? WORKSPACE_PALETTE[0]!}
-                onChange={(e) => { if (isWorkspaceColor(e.target.value)) onSet(e.target.value.toLowerCase()); }}
+                disabled={busy}
+                defaultValue={now ?? WORKSPACE_PALETTE[0]!}
+                ref={(el) => {
+                    if (!el) return;
+                    const taken = () => { if (isWorkspaceColor(el.value)) onSet(el.value.toLowerCase()); };
+                    el.addEventListener('change', taken);
+                    return () => el.removeEventListener('change', taken);
+                }}
                 className="size-6 cursor-pointer rounded border border-[var(--border-1)] bg-transparent p-0"
             />
             {faint.map((theme) => (

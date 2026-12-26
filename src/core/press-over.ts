@@ -1,5 +1,6 @@
 import { askedOf } from './account-settings.js';
 import { turnStopOffered } from './agent-view.js';
+import { workspacePress } from './feature-press.js';
 import type { AtWork } from './at-work.js';
 import type { HostActionName } from './host-actions.js';
 import type { LiveSession } from './roster.js';
@@ -44,6 +45,8 @@ function outcome(action: HostActionName, of: string, now: HostSays): boolean | n
         case 'accounts.dismiss-offer': return now.offers != null && !now.offers.some((o) => o.id === of);
         case 'accounts.switch': return now.accounts !== undefined && now.accounts.some((a) => (a.id === of ? a.active : askedOf({ kind: 'use-another', method: 'console', label: a.label }) === of));
         case 'accounts.read-usage': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.usage?.state === 'reading');
+        case 'workspace.hibernate': return now.workspaces !== undefined && now.workspaces.some((w) => w.asleep === true && workspacePress(action, w.id).of === of);
+        case 'workspace.remove': return now.workspaces !== undefined && !now.workspaces.some((w) => workspacePress(action, w.id).of === of);
         case 'mcp.retry': return now.mcp === null;
         case 'update.download': return update != null && update.phase !== 'available';
         case 'update.install': return update != null && update.phase === 'installing';

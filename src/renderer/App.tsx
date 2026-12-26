@@ -1604,7 +1604,7 @@ function DesktopApp({ bridge }: AppProps) {
     const { detail: chatDetail, problem: chatProblem } = useAgentDetail(resolvedBridge, chatSubject, false);
     // What was pressed is over once the host shows its outcome, answered or not (Tynn #1285).
     const knownAccounts = useMemo(() => accountsSnapshot?.providers.flatMap((p) => p.accounts), [accountsSnapshot]);
-    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined, featuresAtWork: features.atWork ?? NO_WORK, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
+    useHostSays({ rows: snapshot.agents, workspaces: snapshot.workspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined, featuresAtWork: features.atWork ?? NO_WORK, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
 
     useLetGo((kind, { action, of }) => (resolvedBridge?.features ?? NO_FEATURES).act({ kind, action, of }).then((data) => { setFeatures((cur) => newestSnapshot(cur, data)); }));
 
@@ -1896,14 +1896,14 @@ function DesktopApp({ bridge }: AppProps) {
               settings: {
                   values: wsSettings?.values ?? null,
                   overridden: wsSettings?.overridden ?? [],
-                  onSet: (key, value) => { void resolvedBridge.workspaces.setSetting(workspaceId, key, value).then((r) => { if (r.ok) reloadWsSettings(resolvedBridge, workspaceId); else setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
-                  onReset: (key) => { void resolvedBridge.workspaces.resetSetting(workspaceId, key).then((r) => { if (r.ok) reloadWsSettings(resolvedBridge, workspaceId); else setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                  onSet: (key, value) => resolvedBridge.workspaces.setSetting(workspaceId, key, value).then((r) => { if (r.ok) reloadWsSettings(resolvedBridge, workspaceId); return r; }),
+                  onReset: (key) => resolvedBridge.workspaces.resetSetting(workspaceId, key).then((r) => { if (r.ok) reloadWsSettings(resolvedBridge, workspaceId); return r; }),
               },
               // Genie 1's default agent: this workspace's agents, the designated one, and the registry's answer (the snapshot redraws).
               defaultAgent: {
                   agents: snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => ({ id: a.id, name: a.name })),
                   current: workspaceRow.defaultAgentId ?? null,
-                  onSet: (agentId) => { void resolvedBridge.workspaces.setDefaultAgent(workspaceId, agentId).then((r) => { if (!r.ok) setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                  onSet: (agentId) => resolvedBridge.workspaces.setDefaultAgent(workspaceId, agentId),
               },
               ...(resolvedBridge.workspaces.importedAgents && resolvedBridge.workspaces.adoptAgent && roster && roster.workspaceId === workspaceId
                   ? {
@@ -1942,20 +1942,20 @@ function DesktopApp({ bridge }: AppProps) {
                   ? {
                         color: {
                             current: workspaceRow.color ?? null,
-                            onSet: (color: string) => { void resolvedBridge.workspaces.setColor?.(workspaceId, color).then((r) => { if (!r.ok) setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                            onSet: (color: string) => resolvedBridge.workspaces.setColor?.(workspaceId, color),
                         },
                     }
                   : {}),
               governs: {
                   children: workspaceRow.governs ?? [],
                   candidates: (snapshot.workspaces ?? []).filter((w) => w.id !== workspaceId).map((w) => ({ id: w.id, name: workspaceLabel(snapshot.workspaces, w.id) })),
-                  onSet: (childIds) => { void resolvedBridge.workspaces.setGoverns(workspaceId, childIds).then((r) => { if (!r.ok) setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                  onSet: (childIds) => resolvedBridge.workspaces.setGoverns(workspaceId, childIds),
               },
               repos: {
                   list: repos,
                   onAdd: (input) => { void resolvedBridge.workspaces.addRepo(workspaceId, input).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); else setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
-                  onRemove: (slug) => { void resolvedBridge.workspaces.removeRepo(workspaceId, slug).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); else setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
-                  onRemoveLock: (slug) => { void resolvedBridge.workspaces.removeRepoLock(workspaceId, slug).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); else setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                  onRemove: (slug) => resolvedBridge.workspaces.removeRepo(workspaceId, slug).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); return r; }),
+                  onRemoveLock: (slug) => resolvedBridge.workspaces.removeRepoLock(workspaceId, slug).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); return r; }),
                   // Open: the files panel of this workspace (the repo's folder is in its tree). A per-folder deep link is a later row.
                   onOpen: () => navigate(`genie://workspace/${workspaceId}?files=`),
               },
@@ -1970,8 +1970,9 @@ function DesktopApp({ bridge }: AppProps) {
                         },
                     }
                   : {}),
-              onHibernate: () => { void resolvedBridge.workspaces.hibernate(workspaceId).then((r) => setWsView((v) => ({ ...v, lastOutcome: r.ok ? `hibernated; handoffs landed from ${r.handoffs.landed.length === 0 ? 'nobody' : r.handoffs.landed.join(', ')}; ${r.handoffs.missing.length === 0 ? 'none missing' : `missing from ${r.handoffs.missing.join(', ')}`}` : r.reason }))); },
-              onWake: () => { void resolvedBridge.workspaces.wake(workspaceId).then((r) => setWsView((v) => ({ ...v, lastOutcome: r.ok ? 'awake' : r.reason }))); },
+              // What came of it is said at the top; why not, at its button (Tynn #1285).
+              onHibernate: () => resolvedBridge.workspaces.hibernate(workspaceId).then((r) => { if (r.ok) setWsView((v) => ({ ...v, lastOutcome: `hibernated; handoffs landed from ${r.handoffs.landed.length === 0 ? 'nobody' : r.handoffs.landed.join(', ')}; ${r.handoffs.missing.length === 0 ? 'none missing' : `missing from ${r.handoffs.missing.join(', ')}`}` })); return r; }),
+              onWake: () => resolvedBridge.workspaces.wake(workspaceId).then((r) => { if (r.ok) setWsView((v) => ({ ...v, lastOutcome: 'awake' })); return r; }),
               ...(appInboxBridge && appInboxView && appInboxView.workspaceId === workspaceId
                   ? {
                         appInbox: {
@@ -1992,12 +1993,8 @@ function DesktopApp({ bridge }: AppProps) {
               onPreviewRemove: () => setWsView((v) => ({ ...v, removePreview: true })),
               ...(shares ? { onShare: () => { setShare({ workspaceId, name: workspaceLabel(snapshot.workspaces, workspaceId), links: null, minted: null, problem: null, busy: false }); readShares(workspaceId); } } : {}),
               onCancelRemove: () => setWsView((v) => ({ ...v, removePreview: false })),
-              onConfirmRemove: () => {
-                  void resolvedBridge.workspaces.remove(workspaceId).then((r) => {
-                      if (r.ok) navigate(DEFAULT_ROUTE);
-                      else setWsView((v) => ({ ...v, removePreview: false, lastOutcome: r.reason }));
-                  });
-              },
+              // The question stays with a no, and says it (Tynn #1285).
+              onConfirmRemove: () => resolvedBridge.workspaces.remove(workspaceId).then((r) => { if (r.ok) navigate(DEFAULT_ROUTE); return r; }),
           }
         : undefined;
 
@@ -2648,13 +2645,8 @@ function DesktopApp({ bridge }: AppProps) {
             route={route}
             address={shownAddress}
             snapshot={snapshot}
-            onWakeWorkspace={(workspaceId) => {
-                if (!resolvedBridge) return;
-                void resolvedBridge.workspaces.wake(workspaceId).then((result) => {
-                    if (result.ok) navigate(`genie://workspace/${workspaceId}`);
-                    else showAlert({ title: 'Could not redock workspace', body: result.reason });
-                }, (error: unknown) => showAlert({ title: 'Could not redock workspace', body: error instanceof Error ? error.message : String(error) }));
-            }}
+            // Why not is said at the row that was pressed (Tynn #1285).
+            onWakeWorkspace={(workspaceId) => resolvedBridge?.workspaces.wake(workspaceId).then((r) => { if (r.ok) navigate(`genie://workspace/${workspaceId}`); return r; })}
             chatDrafts={keptDrafts}
             onTyping={typing.onTyping}
             peerTyping={typing.peer}
@@ -2828,7 +2820,7 @@ function DesktopApp({ bridge }: AppProps) {
             {...(cloneOfferCount && cloneOfferCount.count > 0 ? { cloneOffers: { workspaceId: cloneOfferCount.workspaceId, count: cloneOfferCount.count, onOpen: () => setOffersFor(cloneOfferCount.workspaceId) } } : {})}
             onAddWorkspace={previewAdd}
             // The Genie browser window: this machine's sites, or — in a window driving a Tynn workstation — that workstation's.
-            onOpenBrowser={resolvedBridge?.browserWindow ? () => { void resolvedBridge.browserWindow?.open().catch((error: unknown) => showAlert({ title: 'The browser did not open', body: refusalReason(error) })); } : undefined}
+            onOpenBrowser={resolvedBridge?.browserWindow ? () => resolvedBridge.browserWindow?.open().then((r) => (r.ok ? r : { ok: false as const, reason: r.error })) : undefined}
             addFromGit={addFromGit}
             onAddWorkspaceFromGit={startAddFromGit}
             onCancelAddGit={() => setAddFromGit(false)}

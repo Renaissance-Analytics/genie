@@ -1,6 +1,6 @@
 import { updateAction } from '../../core/host-actions.js';
 import { editFrom } from '../../core/files-panel.js';
-import { pressOfFeature } from '../../core/feature-press.js';
+import { pressOfFeature, workspacePress } from '../../core/feature-press.js';
 import { HostButton } from './HostButton.js';
 import { HostItem, HostMenu } from './HostMenu.js';
 import { trayOf } from '../../core/row-tray.js';
@@ -370,7 +370,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 ) : <span className="max-w-[16rem] truncate text-xs text-[var(--fg-3)]" title={workspaceName}>{workspaceName}</span>}
                 {workspaceFault && looking ? <span data-workspace-fault-seen="" role="img" aria-label={workspaceFault.text} title={workspaceFault.text} className="shrink-0 text-[var(--warning)]"><Icon name="triangle-alert" size="xs" /></span>
                     : workspaceFault?.kind === 'folder'
-                    ? <HostButton action="workspace.locate" of={row.workspaceId} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateFolder?.(row.workspaceId, theirs)} />
+                    ? <HostButton {...workspacePress('workspace.locate', row.workspaceId)} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateFolder?.(row.workspaceId, theirs)} />
                     : workspaceFault ? <HostButton action="repo.locate" of={`${row.workspaceId}/${workspaceFault.repo}`} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateRepo?.(row.workspaceId, workspaceFault.repo, theirs)} /> : null}
             </div> : null}
             <div data-column="status" className="flex min-w-0 items-center gap-1.5">
@@ -991,7 +991,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 ); })() : null}
                 {looking ? null : <span data-workspace-actions={workspace.id} className={`flex shrink-0 items-center gap-2${faults?.[workspace.id]?.kind === 'folder' ? ' ml-auto' : ''}`}>
                     <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent?.(workspace.id)}>Add an agent</Button>
-                    {faults?.[workspace.id]?.kind === 'folder' ? <HostButton action="workspace.locate" of={workspace.id} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" run={(theirs) => onLocateFolder?.(workspace.id, theirs)}>Locate folder</HostButton> : null}
+                    {faults?.[workspace.id]?.kind === 'folder' ? <HostButton {...workspacePress('workspace.locate', workspace.id)} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" run={(theirs) => onLocateFolder?.(workspace.id, theirs)}>Locate folder</HostButton> : null}
                 </span>}
                 {faults?.[workspace.id]?.kind === 'folder' ? null
                     : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Acts><HostButton action="repo.locate" of={`${workspace.id}/${faults[workspace.id]!.repo}`} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" run={(theirs) => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo, theirs)}>Locate repo</HostButton></Acts></> : null}

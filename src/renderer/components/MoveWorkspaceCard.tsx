@@ -1,4 +1,7 @@
 import { Button, Modal } from '@particle-academy/react-fancy';
+import { workspacePress } from '../../core/feature-press.js';
+import type { Theirs } from '../working.js';
+import { HostButton, useHostWork } from './HostButton.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { parentOf } from '../../core/host-path.js';
 import { bytesWords, movePhaseWords, moveStepWords, moveSteps, type MovePreview, type MoveStatus } from '../../core/workspace-move.js';
@@ -80,7 +83,7 @@ export function MoveWorkspaceCard({ workspaceId, workspaceName, path, ops, pollM
             <span className="ml-auto" />
             <Button data-action="ws-move-open" size="sm" icon="folder-open" onClick={() => setOpen(true)}>Move workspace…</Button>
             {open || followed ? (
-                <MoveDialog workspaceName={workspaceName} path={path} ops={ops} pollMs={pollMs} following={Boolean(followed)}
+                <MoveDialog of={key} workspaceName={workspaceName} path={path} ops={ops} pollMs={pollMs} following={Boolean(followed)}
                     onStarted={() => follow(key, { workspaceName, path, ops })} onClose={close} />
             ) : null}
         </section>
@@ -93,13 +96,15 @@ export function MoveWorkspaceFollowers({ pollMs = 700 }: { readonly pollMs?: num
     return (
         <>
             {[...follows].filter(([key]) => !cardsOnScreen.has(key)).map(([key, f]) => (
-                <MoveDialog key={key} workspaceName={f.workspaceName} path={f.path} ops={f.ops} pollMs={pollMs} following onStarted={() => {}} onClose={() => unfollow(key)} />
+                <MoveDialog key={key} of={key} workspaceName={f.workspaceName} path={f.path} ops={f.ops} pollMs={pollMs} following onStarted={() => {}} onClose={() => unfollow(key)} />
             ))}
         </>
     );
 }
 
 interface MoveDialogProps {
+    /** Which workspace: its id. */
+    readonly of: string;
     readonly workspaceName: string;
     readonly path: string;
     readonly ops: MoveWorkspaceOps;
@@ -110,7 +115,7 @@ interface MoveDialogProps {
     readonly onClose: () => void;
 }
 
-function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen, onStarted, onClose }: MoveDialogProps) {
+function MoveDialog({ of, workspaceName, path, ops, pollMs, following: followAtOpen, onStarted, onClose }: MoveDialogProps) {
     const pick = useHostPathPicker();
     const [destination, setDestination] = useState('');
     const [preview, setPreview] = useState<MovePreview | null>(null);
@@ -121,6 +126,8 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
     const [cancelling, setCancelling] = useState(false);
     const looking = useOnlyLook() !== null;
     const asked = useRef(0);
+    // Enter in the field is the press of Check (Tynn #1285).
+    const checks = workspacePress('workspace.move-check', of), checkWork = useHostWork(checks.action, checks.of);
     // The ops of the latest render: the window redraws with a new object, and a poll must not restart for it.
     const opsNow = useRef(ops);
     opsNow.current = ops;
@@ -150,7 +157,7 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
         return () => { gone = true; if (timer) clearTimeout(timer); };
     }, [following, pollMs]);
 
-    const check = (d: string): void => {
+    const check = async (d: string): Promise<void> => {
         const dest = d.trim();
         setDestination(dest);
         setPreview(null);
@@ -158,31 +165,31 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
         if (dest === '') return;
         const n = ++asked.current;
         setChecking(true);
-        void ops.preview(dest).then(
+        await ops.preview(dest).then(
             (p) => { if (n !== asked.current) return; setChecking(false); if (p.ok) { setPreview(p); setProblem(p.problem); } else setProblem(p.reason); },
             (e: unknown) => { if (n !== asked.current) return; setChecking(false); setProblem(e instanceof Error ? e.message : String(e)); },
         );
     };
-    const browse = (): void => {
+    const browse = async (theirs: Theirs): Promise<void> => {
         if (!pick) return;
-        void pick({ mode: 'directory', title: 'Move this workspace into…', initialPath: parentOf(path) ?? '/' }).then((picked) => { if (typeof picked === 'string') check(picked); });
+        const picked = await theirs(pick({ mode: 'directory', title: 'Move this workspace into…', initialPath: parentOf(path) ?? '/' }));
+        if (typeof picked === 'string') await check(picked);
     };
-    const confirm = (): void => {
+    const confirm = async (): Promise<void> => {
         if (!preview || !preview.ok || preview.problem !== null) return;
         setProblem(null);
-        void ops.start(destination).then(
+        await ops.start(destination).then(
             (r) => { if (r.ok) { setStatus(null); setFollowing(true); onStarted(); } else setProblem(r.reason); },
             (e: unknown) => setProblem(e instanceof Error ? e.message : String(e)),
         );
     };
     const reset = (): void => { setStatus(null); setPreview(null); setProblem(null); setDestination(''); setCancelling(false); };
-    const abort = (): void => {
+    const abort = async (): Promise<void> => {
         if (!ops.cancel) return;
-        setCancelling(true);
         setProblem(null);
-        void ops.cancel().then(
-            (r) => { if (!r.ok) { setCancelling(false); setProblem(r.reason); } },
-            (e: unknown) => { setCancelling(false); setProblem(e instanceof Error ? e.message : String(e)); },
+        await ops.cancel().then(
+            (r) => { if (r.ok) setCancelling(true); else setProblem(r.reason); },
+            (e: unknown) => { setProblem(e instanceof Error ? e.message : String(e)); },
         );
     };
 
@@ -207,12 +214,13 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
                                         data-move-destination=""
                                         value={destination}
                                         placeholder={parentOf(path) ?? '/'}
-                                        onChange={(e) => { setDestination(e.target.value); setPreview(null); setProblem(null); }}
-                                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); check(destination); } }}
+                                        // What was checked was another folder: an answer still on its way is not this one's.
+                                        onChange={(e) => { setDestination(e.target.value); setPreview(null); setProblem(null); asked.current += 1; setChecking(false); }}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (destination.trim() !== '') checkWork.start(() => check(destination)); } }}
                                         className="min-w-0 flex-1 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 font-mono text-[12px]"
                                     />
-                                    {pick ? <Button size="xs" type="button" data-action="move-browse" onClick={browse}>Browse…</Button> : null}
-                                    <Button size="xs" type="button" data-action="move-check" disabled={destination.trim() === '' || checking} onClick={() => check(destination)}>Check</Button>
+                                    {pick ? <HostButton {...checks} during="browse" size="xs" type="button" data-action="move-browse" run={browse}>Browse…</HostButton> : null}
+                                    <HostButton {...checks} size="xs" type="button" data-action="move-check" disabled={destination.trim() === '' || checking} run={() => check(destination)}>Check</HostButton>
                                 </div>
                             </label>
                             {checking ? <p data-move-checking="" className="text-[var(--fg-3)]">Measuring the workspace and the destination…</p> : null}
@@ -252,10 +260,10 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
                 ) : (
                     <>
                         {moving && ops.cancel && (status?.cancellable === true || cancelling) ? (
-                            <Button size="sm" color="red" type="button" data-action="move-abort" disabled={cancelling || looking} onClick={abort}>{cancelling ? 'Cancelling…' : 'Cancel move'}</Button>
+                            <HostButton {...workspacePress('workspace.move-cancel', of)} size="sm" color="red" type="button" data-action="move-abort" underWay={cancelling} busyWords="Cancelling…" disabled={looking} run={abort}>Cancel move</HostButton>
                         ) : null}
                         <Button size="sm" type="button" data-action="move-cancel" onClick={onClose}>{moving ? 'Hide' : 'Cancel'}</Button>
-                        {moving ? null : <LookOff><Button size="sm" color="blue" type="button" data-action="move-confirm" disabled={!canMove} onClick={confirm}>Move</Button></LookOff>}
+                        {moving ? null : <LookOff><HostButton {...workspacePress('workspace.move', of)} size="sm" color="blue" type="button" data-action="move-confirm" disabled={!canMove} run={confirm}>Move</HostButton></LookOff>}
                     </>
                 )}
             </Modal.Footer>

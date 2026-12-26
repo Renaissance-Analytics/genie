@@ -289,9 +289,9 @@ export interface ShellProps {
     cloneOffers?: { workspaceId: string; count: number; onOpen: () => void } | undefined;
     /** The first-run invitation. Without it that button is a control that does nothing. */
     onAddWorkspace: (() => void) | undefined;
-    onWakeWorkspace?: ((workspaceId: string) => void) | undefined;
+    onWakeWorkspace?: ((workspaceId: string) => unknown) | undefined;
     /** The rail's Browser row opens the Genie browser window (beta.35 item 36); absent = the browser surface, as before. */
-    onOpenBrowser?: (() => void) | undefined;
+    onOpenBrowser?: (() => unknown) | undefined;
     /** The terminal half of the bridge, handed to the Workspace surface. Keyed by workspace, never agent. */
     terminals?: GenieBridge['terminals'];
     /** The file panel's half of the bridge (§4.3); the Workspace surface mounts it for `?panel=files`. */
@@ -323,7 +323,7 @@ export interface ShellProps {
     /** Workspaces whose file panel is in its own window (§4.3): the dock holds a bar, not the panel. */
     filesPopped?: readonly string[] | undefined;
     onPopOutFiles?: ((workspaceId: string) => unknown) | undefined;
-    onBringBackFiles?: ((workspaceId: string) => void) | undefined;
+    onBringBackFiles?: ((workspaceId: string) => unknown) | undefined;
     /** An agent is writing a file you have dirty (§4.3): the ask, and its lifting. */
     onPauseAgent?: ((agent: string, path: string) => void) | undefined;
     onResumeAgent?: ((agent: string, path: string) => void) | undefined;
