@@ -191,6 +191,8 @@ try {
     await sleep(5_000);
     check(!(await arrived('Sent while blocked')) && await phone.evaluate(() => document.querySelector('[data-mobile-composer] textarea').value) === 'Sent while blocked', '1c2-it-did-not-reach-the-agent-and-the-words-are-kept');
     await click(phone, '[data-action="back"]');
+    // Going back takes a moment, and a reload before it is done ends it: the phone would open in the chat again.
+    check(await has(phone, `[data-mobile-agent="${ATLAS}"]`, 20_000), '1c2b-CONTROL-the-phone-is-back-at-its-list');
     // Opened again, it says so by itself.
     await phone.send('Page.reload');
     check(/Changes are blocked on/.test(await until(() => text(phone, '[data-locked]'), 30_000) ?? '') && await until(async () => (await inside(mine)).length === 2, 20_000) && await words(phone) === '', '1c3-opened-again-it-says-so-and-is-let-in', await text(phone, '[data-locked]'));
