@@ -79,12 +79,16 @@ async function machine(book: MainErrorBook, options: { older?: boolean; olderWin
 
     const open = async (preAuth: PreAuth, main: boolean) => {
         const pair = inMemoryPair();
-        for (const l of doors) l({ ...pair.server, remoteAddress: 'local-window', preAuth });
+        // The window's own door reads its connection's id out of the welcome as it passes it on (main/local-protocol-door.ts).
+        const send = (text: string): void => {
+            const r = parseMessage(text);
+            if (main && r.ok && r.message.kind === 'welcome') mains.add(r.message.connectionId);
+            pair.server.send(text);
+        };
+        for (const l of doors) l({ ...pair.server, send, remoteAddress: 'local-window', preAuth });
         const page = listen(pair.client);
-        if (main) page.onWelcome((id) => mains.add(id));
         pair.client.send(JSON.stringify({ kind: 'hello', auth: { kind: 'local' }, label: 'this Genie window' }));
         await settle();
-        if (main) { bridge.refreshWindow(); await settle(); }
         return page;
     };
     return {
@@ -103,17 +107,14 @@ async function machine(book: MainErrorBook, options: { older?: boolean; olderWin
 
 function listen(t: ClientTransport) {
     const frames: WireMessage[] = [];
-    const welcomed: ((id: string) => void)[] = [];
     let closed = false, id = 0;
     t.onMessage((text) => {
         const r = parseMessage(text);
         if (!r.ok) return;
-        if (r.message.kind === 'welcome') for (const l of welcomed) l(r.message.connectionId);
         frames.push(r.message);
     });
     t.onClose(() => { closed = true; });
     return {
-        onWelcome: (l: (id: string) => void) => { welcomed.push(l); },
         closed: () => closed,
         close: () => t.close(),
         /** The Deck as the page reads it when it opens. */
