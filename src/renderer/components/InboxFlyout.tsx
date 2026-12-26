@@ -12,6 +12,7 @@ import { personLine, personText } from '../../core/person-text.js';
 import type { AskedRecord } from '../../main/attention-store.js';
 import type { InboxMessage } from '../../main/inbox-store.js';
 import type { InboxSearchResult, InboxSection, InboxThreadView } from '../features.js';
+import type { AddedLater } from '../adding.js';
 import { formatSize, type InboxCompose } from './FeatureSurfaces.js';
 import { readAppSender, type AppSourceKind } from '../../core/app-inbox.js';
 
@@ -566,6 +567,8 @@ export interface InboxFlyoutProps {
     value: string | null;
     inbox: InboxSection | null;
     compose?: InboxCompose | undefined;
+    pickFiles?: (() => Promise<string[]>) | undefined;
+    onLater?: ((said: AddedLater) => void) | undefined;
     /** Ask main for a window of a thread (the `inbox.thread` action's answer). */
     loadThread: (req: { key?: string; messageId?: string; limit: number; beforeSeq?: number; fromSeq?: number }) => Promise<InboxThreadView | null>;
     /** Search one thread's stored mail host-side (the `inbox.search` action's answer). */
