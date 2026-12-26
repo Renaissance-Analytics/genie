@@ -101,12 +101,16 @@ export class MailDb {
     }
 
     /**
-     * The mail, moved in or taken over when there is something to. `null`, or no `db`: it cannot be moved, and mail.json stays the
+     * The mail, moved in or taken over when there is something to. `null`: it cannot be moved, and mail.json stays the
      * mail. Thrown: there is a mail and it cannot be opened now.
      */
     static async open(ports: MailDbPorts): Promise<OpenedMail | null> {
         for (const wait of ports.waits ?? OPEN_WAITS) {
-            try { return await MailDb.#open(ports); } catch { await new Promise((r) => { setTimeout(r, wait); }); }
+            try { return await MailDb.#open(ports); } catch (error) {
+                // No wait helps there.
+                if (error instanceof MailDamaged) throw error;
+                await new Promise((r) => { setTimeout(r, wait); });
+            }
         }
         return MailDb.#open(ports);
     }
@@ -136,41 +140,25 @@ export class MailDb {
         } catch (error) {
             db?.close();
             if (!damaged(error)) throw error;
-            // SET ASIDE, never removed: the copy goes back at most a quarter of an hour, and what can still be read of the
-            // damaged one is taken over on top of it.
-            const aside = `${file}.damaged-${stamp(ports.now())}`;
-            for (const end of ['', '-wal', '-shm']) if (existsSync(file + end)) renameSync(file + end, aside + end);
-            ports.say(`the mail database is damaged and was set aside as ${aside} (${(error as Error).message}); the mail is taken from its copy`);
-            try {
-                return await MailDb.#fromCopy(file, ports, read);
-            } catch (failed) {
-                if (read.length > 0) ports.say(`${read.length} messages could still be read from the damaged one and are NOT in the mail (${(failed as Error).message}); they are in ${aside}`);
-                throw failed;
+            // mail.json FIRST, while the damaged one is still in its place: when it cannot be read or written now, the next try has
+            // everything again. What only the damaged one had is in it before anything is moved: a crash in between loses nothing.
+            const { mail, mark } = await readMail(ports);
+            const more = takeOver(mail, { messages: read, cursors: {} }, { moved: { db: '', rev: 0, lastSeq: 0 }, addedAt: () => Infinity, gone: () => false, now: ports.now(), partial: true });
+            if (more.added.length + more.updated.length > 0) {
+                if (fileMark(join(ports.dir, 'mail.json')) !== mark) throw new Error('mail.json was written meanwhile; it is read again');
+                await ports.writeJson(more.next);
             }
+            // SET ASIDE, never removed. Its log goes first: one left behind would be taken for the next database's.
+            const aside = `${file}.damaged-${stamp(ports.now())}`;
+            for (const end of ['-wal', '-shm', '']) if (existsSync(file + end)) renameSync(file + end, aside + end);
+            ports.say(`the mail database is damaged and was set aside as ${aside} (${(error as Error).message}); the mail is taken from its copy, and with it ${more.added.length} messages its copy did not have`);
+            return await MailDb.#move(file, ports);
         }
-    }
-
-    /** The mail from its copy again, with what could still be read of the damaged database (`read`) on top of it. */
-    static async #fromCopy(file: string, ports: MailDbPorts, read: InboxMessage[]): Promise<OpenedMail | null> {
-        const made = await MailDb.#move(file, ports);
-        if (read.length === 0) return made;
-        if (made?.db == null) {
-            // No database can be made now: they go into mail.json, which is the mail until one can.
-            const { next } = takeOver(await ports.readJson(), { messages: read, cursors: {} }, { moved: { db: '', rev: 0, lastSeq: 0 }, addedAt: () => Infinity, gone: () => false, now: ports.now(), partial: true });
-            await ports.writeJson(next).catch((failed: unknown) => { ports.say(`they are in Genie and not in mail.json yet, which cannot be written (${(failed as Error).message}): the next change writes them`); });
-            return { db: null, mail: next };
-        }
-        const more = takeOver(made.mail, { messages: read, cursors: {} }, { ...made.db.#facts(ports.now()), partial: true });
-        try { made.db.write(more.next, { put: [...more.added, ...more.updated], removed: [] }); } catch (error) { made.db.close(); throw error; }
-        ports.say(`${more.added.length} messages the copy did not have yet were still read from the damaged one and are in the mail`);
-        return { db: made.db, mail: more.next };
     }
 
     /** The database made, mail.json moved into it and compared, as one transaction. */
     static async #move(file: string, ports: MailDbPorts): Promise<OpenedMail | null> {
-        const json = join(ports.dir, 'mail.json');
-        const seen = fileMark(json);
-        const { copy: _mark, ...mail } = await ports.readJson();
+        const { mail: { copy: _mark, ...mail }, mark: seen } = await readMail(ports);
         let db: MailDb | null = null;
         let mine = false;
         try {
@@ -218,24 +206,16 @@ export class MailDb {
         const mark = fileMark(json);
         if (mark === this.#seen) return null;
         if (mark === null) { this.sawCopy(null, 0); return null; }
-        let theirs: MailState;
-        try {
-            theirs = await ports.readJson();
-            if (!Array.isArray(theirs?.messages) || typeof theirs.cursors !== 'object' || theirs.cursors === null) throw new Error('it holds no mail');
-        } catch (error) {
-            const why = (error as Error).message;
-            // Read, and not what it should be, and nobody is writing it: it is damaged. Everything else passes.
-            const damagedFile = (error as NodeJS.ErrnoException).code === undefined && fileMark(json) === mark && Date.now() - statSync(json).mtimeMs >= SETTLED_MS;
-            if (!damagedFile) throw new Error(`mail.json cannot be read now, so it is left as it is and looked at again (${why})`);
-            const aside = `${json}.damaged-${stamp(ports.now())}`;
-            renameSync(json, aside);
-            ports.say(`the mail.json an older Genie left is damaged and was set aside as ${aside}; nothing was taken over from it (${why})`);
+        let theirs: { mail: MailState; mark: string | null };
+        try { theirs = await readMail(ports); } catch (error) {
+            if (!(error instanceof MailDamaged)) throw error;
+            ports.say(`the mail.json an older Genie left is damaged and was set aside as ${putAside(json, ports.now())}; nothing was taken over from it (${error.message})`);
             this.sawCopy(null, 0);
             return null;
         }
         // AFTER the last wait: what is sent meanwhile is in it.
-        const over = takeOver(typeof mail === 'function' ? mail() : mail, theirs, this.#facts(ports.now()));
-        this.write(over.next, { put: [...over.updated, ...over.added], removed: over.removed.map((m) => m.id) }, mark);
+        const over = takeOver(typeof mail === 'function' ? mail() : mail, theirs.mail, this.#facts(ports.now()));
+        this.write(over.next, { put: [...over.updated, ...over.added], removed: over.removed.map((m) => m.id) }, theirs.mark);
         if (over.added.length + over.updated.length + over.removed.length > 0) {
             ports.say(`mail an older Genie kept was taken over: ${over.added.length} new, ${over.updated.length} read or settled there, ${over.removed.length} deleted there`);
         }
@@ -375,7 +355,46 @@ export class MailDb {
     }
 }
 
-export interface OpenedMail { readonly db: MailDb | null; readonly mail: MailState }
+export interface OpenedMail { readonly db: MailDb; readonly mail: MailState }
+
+/** mail.json could be read, it is no mail, and nobody is writing it. `mark` = which file that was. */
+export class MailDamaged extends Error {
+    constructor(message: string, readonly mark: string | null) { super(message); }
+}
+
+/**
+ * mail.json, and which one it is. Thrown when it cannot be read now, or is not whole and may still be being written: that passes. A
+ * {@link MailDamaged} does not.
+ */
+async function readMail(ports: Pick<MailDbPorts, 'dir' | 'readJson'>): Promise<{ mail: MailState; mark: string | null }> {
+    const json = join(ports.dir, 'mail.json');
+    const mark = fileMark(json);
+    try {
+        const mail = await ports.readJson();
+        if (!Array.isArray(mail?.messages) || typeof mail.cursors !== 'object' || mail.cursors === null) throw new Error('it holds no mail');
+        return { mail, mark };
+    } catch (error) {
+        const why = (error as Error).message, code = (error as NodeJS.ErrnoException).code;
+        if (code === undefined && fileMark(json) === mark && Date.now() - statSync(json).mtimeMs >= SETTLED_MS) throw new MailDamaged(why, mark);
+        throw Object.assign(new Error(`mail.json cannot be read now, so it is left as it is and looked at again (${why})`), code === undefined ? {} : { code });
+    }
+}
+
+/** Renamed, never removed; under which name. */
+function putAside(json: string, now: string): string {
+    const aside = `${json}.damaged-${stamp(now)}`;
+    renameSync(json, aside);
+    return aside;
+}
+
+/** The person starts with an empty mailbox: the damaged mail.json they were told of (`mark`) is set aside. Thrown, in words, when it is no longer that. */
+export async function setMailAside(ports: Pick<MailDbPorts, 'dir' | 'readJson' | 'now' | 'say'>, mark: string): Promise<void> {
+    const found = await readMail(ports).then(() => null, (error: unknown) => error);
+    if (found === null) throw new Error('The file with the mail can be read again, so nothing was set aside. Genie opens it by itself.');
+    const json = join(ports.dir, 'mail.json');
+    if (!(found instanceof MailDamaged) || found.mark !== mark || fileMark(json) !== mark) throw new Error('The file with the mail has changed since, so nothing was set aside. Look again.');
+    ports.say(`the person started with an empty mailbox; the damaged mail.json was set aside as ${putAside(json, ports.now())} (${found.message})`);
+}
 
 const stamp = (now: string): string => now.replace(/[^0-9]/g, '');
 const codeOf = (error: unknown): number => ((error as { errcode?: number }).errcode ?? 0) % 256;
@@ -384,11 +403,13 @@ const busy = (error: unknown): boolean => codeOf(error) === 5 || codeOf(error) =
 
 /** Why the mail cannot be opened, for the person. */
 export function whyClosed(error: unknown): string {
+    if (error instanceof MailDamaged) return 'the file with the mail is damaged';
     const code = codeOf(error), errno = (error as NodeJS.ErrnoException).code;
     if (busy(error) || errno === 'EBUSY') return 'another program is using the file, for example a backup or a virus scanner';
     if (code === 13 || errno === 'ENOSPC') return 'the disk is full';
     if (code === 3 || code === 8 || code === 14 || errno === 'EACCES' || errno === 'EPERM' || errno === 'EROFS') return 'Genie is not allowed to open the file';
-    return (error as Error).message;
+    // Its own words may name folders, and this is told to other machines' agents too: those are in the log.
+    return 'the file with the mail cannot be read now';
 }
 
 /** SQLite's own words for a file that is not whole (SQLITE_CORRUPT 11, SQLITE_NOTADB 26), or a row that is no message any more. */

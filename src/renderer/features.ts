@@ -56,6 +56,8 @@ export interface InboxSection {
     readonly peers: readonly { address: string; agentId?: string | undefined; name: string; reachable: boolean }[];
     readonly recent: readonly InboxMessage[];
     readonly threads?: readonly ThreadSummary[] | undefined;
+    /** Why the mail cannot be opened now (Tynn #1257): it is empty for that reason and no other. Absent = it is open. */
+    readonly closed?: string | undefined;
     /** Mail every agent has not collected (Genie 1's lag badge). */
     readonly uncollected?: number | undefined;
     readonly thread?: InboxThreadView | null | undefined;

@@ -5,8 +5,21 @@ import type { DeckItem } from './deck.js';
  * is the one place that says why agents hear nothing: it waits on the person and stays until the mail is open.
  */
 export const MAIL_CLOSED_DECK_ID = 'mail-closed';
+export const MAIL_EMPTY_OPTION = 'empty';
 
-export function mailClosedDeckItem(closed: { readonly why: string; readonly since: number }): DeckItem {
+export interface MailClosed {
+    /** For the person: no file name, no program's own words. */
+    readonly why: string;
+    readonly since: number;
+    /** Set when the file could be read and is no mail: asking again cannot help. Which file that was. */
+    readonly damaged?: string;
+}
+
+/** What everybody is told who asks the mailbox for something meanwhile. */
+export const mailClosedWords = (why: string): string => `the agents’ mail cannot be opened now: ${why}; nothing was sent, read or changed, and Genie tries again by itself`;
+
+export function mailClosedDeckItem(closed: MailClosed): DeckItem {
+    const damaged = closed.damaged !== undefined;
     return {
         id: MAIL_CLOSED_DECK_ID,
         source: 'genie',
@@ -18,8 +31,10 @@ export function mailClosedDeckItem(closed: { readonly why: string; readonly sinc
         blocking: false,
         priority: 'high',
         at: closed.since,
-        answer: { kind: 'inline', options: [{ id: 'open', label: 'Try again', tone: 'ok' }] },
+        answer: { kind: 'inline', options: [{ id: 'open', label: 'Try again', tone: 'ok' }, ...(damaged ? [{ id: MAIL_EMPTY_OPTION, label: 'Start with an empty mailbox', tone: 'neutral' as const }] : [])] },
         forwardedFrom: null,
-        detail: `Reason: ${closed.why}.\nUntil it opens, agents get no messages and cannot send any. What they already have is not lost. Genie also tries again by itself.`,
+        detail: `Reason: ${closed.why}.\nUntil it opens, agents get no messages and cannot send any. ${damaged
+            ? 'You can start with an empty mailbox. The damaged file is kept beside it.'
+            : 'What they already have is not lost. Genie also tries again by itself.'}`,
     };
 }

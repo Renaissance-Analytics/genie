@@ -7,10 +7,11 @@ import { basename, dirname, join } from 'node:path';
 import { appSenderId, isAppSender, readAppSender, type AppMessageMeta } from '../core/app-inbox.js';
 import { ATTACHMENT_LIMITS, HUMAN, attachmentRefusal, isExecutableName, pausedAgentReply, type InboxSessionProbe, type Participant } from '../core/inbox.js';
 import { asAgentId } from '../core/identity.js';
+import { mailClosedWords, type MailClosed } from '../core/mail-closed.js';
 import { DELETED_KEYS_KEPT, type DeletedKey, type MailState } from '../core/mail-take-over.js';
 import { sequenceV1Mail, type V1InboxPlan } from '../core/v1-inbox.js';
 import { MailCopier, type MailCopyPorts } from './mail-copy.js';
-import { MailDb, whyClosed, type OpenedMail } from './mail-db.js';
+import { MailDamaged, MailDb, setMailAside, whyClosed } from './mail-db.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
 import { confineRead, confineWrite } from './workspace-confine.js';
@@ -217,9 +218,10 @@ export class InboxStore {
     #db: MailDb | null = null;
     #copier: MailCopier | null = null;
     /** Why the mail is not open, for the person; `null` = it is. Until then this holds none, and every write and `receive` is refused with it. */
-    #closed: { readonly why: string; readonly since: number } | null = null;
+    #closed: MailClosed | null = null;
     #again: (() => Promise<void>) | null = null;
-    readonly #openListeners = new Set<() => void>();
+    #setAside: ((mark: string) => Promise<void>) | null = null;
+    readonly #openListeners = new Set<(open: boolean) => void>();
     /** What is in memory and not on disk yet: the message, or the one that was deleted. A write that failed leaves it for the next. */
     readonly #owed = new Map<string, { readonly message: InboxMessage; readonly gone: boolean }>();
     #mail: MailState;
@@ -267,8 +269,8 @@ export class InboxStore {
         const readMail = (): Promise<MailState> => readJson<MailState>(join(dir, 'mail.json'), { messages: [], cursors: {} });
         const store = new InboxStore(dir, { messages: [], cursors: {} }, now, sessionOf);
         const writeJson = (mail: MailState): Promise<void> => writeJsonAtomic(join(dir, 'mail.json'), mail);
-        const read = async (waits?: readonly number[]): Promise<OpenedMail> => (await MailDb.open({ dir, readJson: readMail, writeJson, now, say, ...(waits ? { waits } : {}) })) ?? { db: null, mail: await readMail() };
-        const adopt = ({ db, mail }: OpenedMail): void => {
+        const read = async (waits?: readonly number[]): Promise<{ db: MailDb | null; mail: MailState }> => (await MailDb.open({ dir, readJson: readMail, writeJson, now, say, ...(waits ? { waits } : {}) })) ?? { db: null, mail: await readMail() };
+        const adopt = ({ db, mail }: { db: MailDb | null; mail: MailState }): void => {
             store.#mail = mail;
             store.#origins = null;
             store.#db = db;
@@ -276,7 +278,8 @@ export class InboxStore {
         };
         try { adopt(await read(options.openWaits)); } catch (error) {
             // GENIE STARTS WITHOUT ITS MAIL rather than not at all, says so, and goes on asking. It never begins another mailbox meanwhile.
-            const say1 = (failed: unknown): void => { store.#closed = { why: whyClosed(failed), since: store.#closed?.since ?? Date.now() }; };
+            const say1 = (failed: unknown): void => { store.#closed = { why: whyClosed(failed), since: store.#closed?.since ?? Date.now(), ...(failed instanceof MailDamaged && failed.mark !== null ? { damaged: failed.mark } : {}) }; };
+            store.#setAside = (mark) => setMailAside({ dir, readJson: readMail, now, say }, mark);
             say1(error);
             say(`the mail cannot be opened, so none is sent or handed on until it can: ${(error as Error).message}`);
             let asking: Promise<void> | null = null;
@@ -293,7 +296,7 @@ export class InboxStore {
                     store.#told({ put: [...store.#mail.messages], removed: [] });
                 } catch (failed) { say1(failed); throw failed; } finally {
                     asking = null;
-                    for (const l of store.#openListeners) l();
+                    for (const l of store.#openListeners) l(store.#closed === null);
                 }
             })());
             store.#endAgain = () => { clearInterval(timer); store.#again = null; };
@@ -303,11 +306,11 @@ export class InboxStore {
     #endAgain: () => void = () => {};
 
     /** Why there is no mail now, and since when; `null` when there is. */
-    closed(): { readonly why: string; readonly since: number } | null {
+    closed(): MailClosed | null {
         return this.#closed;
     }
-    /** The mail opened after all, or is refused for another reason. */
-    onOpen(listener: () => void): () => void {
+    /** Asked for again: `open` = the mail is there now; else why it is not may be another reason. */
+    onOpen(listener: (open: boolean) => void): () => void {
         this.#openListeners.add(listener);
         return () => { this.#openListeners.delete(listener); };
     }
@@ -317,8 +320,22 @@ export class InboxStore {
         return this.#closed === null ? { ok: true } : { ok: false, reason: `The agents’ mail still cannot be opened: ${this.#closed.why}.` };
     }
 
+    /**
+     * The person's "Start with an empty mailbox", for a damaged file only: it is set aside, never removed, and the mail opens. Refused
+     * when the file is not the damaged one they were told of any more.
+     */
+    async startEmpty(): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+        if (this.#closed === null) return { ok: false, reason: 'The agents’ mail is open again, so nothing was set aside.' };
+        if (this.#closed.damaged === undefined) return { ok: false, reason: `Nothing was set aside: ${this.#closed.why}.` };
+        try { await this.#setAside!(this.#closed.damaged); } catch (error) { return { ok: false, reason: (error as Error).message }; }
+        // A try that began before the file was set aside says it is damaged; the next one does not.
+        const opened = await this.openNow();
+        return opened.ok ? opened : this.openNow();
+    }
+
+    /** Thrown while the mail cannot be opened: what is in memory is empty then, and nobody may decide anything by it. */
     #ready(): void {
-        if (this.#closed !== null) throw new Error(`the agents’ mail cannot be opened now: ${this.#closed.why}; nothing was sent, read or changed, and Genie tries again by itself`);
+        if (this.#closed !== null) throw new Error(mailClosedWords(this.#closed.why));
     }
 
     /** An older Genie wrote mail.json while this one runs (it was not quite gone): what it did is taken over, and its new mail arrives. */
@@ -385,6 +402,7 @@ export class InboxStore {
      * already reads every thread; an agent's access stays `attachmentBytes`, party-checked.
      */
     async attachmentForPerson(attachmentId: string): Promise<{ name: string; bytes: Buffer }> {
+        this.#ready();
         for (const message of this.#mail.messages) {
             if (this.#visible?.(message) === false) continue;
             const attachment = message.attachments.find((a) => a.id === attachmentId);
@@ -420,6 +438,7 @@ export class InboxStore {
 
     /** Whether `from` authored mail to `to`; generated status is not consent to open a conversation. Durable across restarts. */
     hasWritten(from: Participant, to: Participant): boolean {
+        this.#ready();
         return hasWrittenIn(this.#mail, from, to);
     }
 
@@ -693,6 +712,7 @@ export class InboxStore {
 
     /** What `from` sent, newest first, with whether each was read. */
     receipts(from: Participant, limit = 20): Receipt[] {
+        this.#ready();
         return receiptsOf({ ...this.#mail, messages: this.all() }, from, limit);
     }
 
@@ -826,6 +846,7 @@ export class InboxStore {
     }
 
     #attachmentFor(participant: Participant, attachmentId: string): { message: InboxMessage; attachment: StoredAttachment } {
+        this.#ready();
         for (const message of this.#mail.messages) {
             if (this.#visible?.(message) === false) continue;
             const attachment = message.attachments.find((a) => a.id === attachmentId);
