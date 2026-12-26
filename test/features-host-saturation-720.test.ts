@@ -56,7 +56,7 @@ describe('feature queues refuse overflow and dispose work that has not started (
         const held = f.holdSetting(), first = held.start(); await held.entered;
         const second = f.invoke({ kind: 'settings.set', key: 'publisher_checks_off', value: true });
         f.service.releaseCaller(CALLER_A); held.release(); expect((await first).ok).toBe(true);
-        expect(await second).toMatchObject({ ok: false, reason: expect.stringContaining('disconnected before its action began') });
+        expect(await second).toMatchObject({ ok: false, reason: expect.stringContaining('It was not started') });
         expect(f.settings.get('publisher_checks_off')).toBe(false);
     });
     it('CONTROL: reconnecting with a fresh cell cannot release an old queued mutation', async () => {

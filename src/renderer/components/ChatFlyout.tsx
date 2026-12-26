@@ -373,8 +373,8 @@ export interface ChatFlyoutProps {
     onAccountRetry?: (() => unknown) | undefined;
     /** A tool was refused for want of Claude Design's login (#1081): `Log in to Claude Design` on the context line. */
     onDesignLogin?: (() => unknown) | undefined;
-    /** The program the host is updating or installing now (Tynn #1285): the start's own button says so. */
-    programAtWork?: string | undefined;
+    /** The programs the host is updating or installing now (Tynn #1285): the start's own button says so. */
+    programsAtWork?: readonly string[] | undefined;
     /** Its chat is not being saved (Tynn #1251): said above the composer, with the button when this window may save it. */
     notSaved?: NotSaved | null | undefined;
     onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
@@ -494,7 +494,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, programAtWork, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, programsAtWork, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
     dockKeep, place = 'docked', onInUse,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
@@ -1043,7 +1043,7 @@ function ChatFlyoutBody({
                 {/* The board's error rule: a broken session ends the transcript with the failure, in red. */}
                 {thread?.context?.start ? (
                     <div data-chat-error="" className="border-y border-[var(--danger)] py-2">
-                        <StartFailureCard key={thread.agentId} agentId={thread.agentId} programAtWork={programAtWork} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} instead={startInstead} />
+                        <StartFailureCard key={thread.agentId} agentId={thread.agentId} programsAtWork={programsAtWork} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} instead={startInstead} />
                     </div>
                 ) : thread?.context?.tone === 'bad' ? (
                     <div data-chat-error="" className="flex items-center gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">

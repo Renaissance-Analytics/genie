@@ -61,7 +61,7 @@ export class WorkLanes {
     readonly #inside = new AsyncLocalStorage<readonly Job[]>();
 
     /** `said`: called for each one who asked, in the context it asked in. */
-    constructor(private readonly said: (says: LaneSays) => void = () => {}) {}
+    constructor(private readonly said: (says: LaneSays) => void = () => {}, _log: (line: string) => void = () => {}) {}
 
     run<T>(work: LaneWork<T>): Promise<T> {
         const inside = (this.#inside.getStore() ?? []).filter((job) => !job.over);

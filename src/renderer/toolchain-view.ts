@@ -407,6 +407,11 @@ export function nextInFlight(current: InFlight | null, tc: { readonly busy?: str
     return now - current.at > NEVER_STARTED_MS ? null : current;
 }
 
+/** The tools being worked on now. */
+export function toolsAtWork(tc: ToolchainSection | null | undefined): readonly string[] {
+    return tc?.updating ? [tc.updating.tool] : [];
+}
+
 /** What is at work on one card, and since when this window has seen it (Tynn #1369). */
 export function cardsAtWork(running: ToolchainSection['running'], since: Map<string, number>, now: number): ReadonlyMap<string, NonNullable<ToolchainSection['running']>[number] & { readonly since: number }> {
     const at = new Map<string, NonNullable<ToolchainSection['running']>[number] & { readonly since: number }>();

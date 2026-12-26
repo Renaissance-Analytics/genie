@@ -52,6 +52,7 @@ export async function nodeGoVersionsFixture() {
             const lang = destination?.startsWith(roots.node) ? 'node' : destination?.startsWith(roots.go) ? 'go' : null;
             if (!lang || !destination) throw new Error('unexpected inert archive destination');
             const top = join(destination, lang === 'node' ? nodeTopFolder(versions.node, 'linux', 'x64') : 'go');
+            await unpacking[lang]?.(top);
             files.add(join(top, lang === 'node' ? nodeBinaryRel('linux') : join('bin', 'go')));
             if (lang === 'node') files.add(join(top, nodeNpmCliRel('linux')));
             return { stdout: '', exitCode: 0 };
@@ -65,6 +66,8 @@ export async function nodeGoVersionsFixture() {
         if (executable === binary('go') && args[0] === 'version') return { stdout: `go version go${proofVersion.go} linux/amd64\n`, exitCode: 0 };
         throw new Error(`unexpected inert version command ${executable}`);
     };
+    /** What the unpack of an archive does before it is over. */
+    const unpacking: Record<Lang, ((top: string) => Promise<void>) | null> = { node: null, go: null };
     const portsFor = (lang: Lang) => ({ platform: 'linux' as const, arch: 'x64' as const, root: roots[lang], fs, run,
         fetchBytes: async (url: string) => {
             if (url !== urls[lang]) throw new Error('unexpected fixture archive URL');
@@ -102,7 +105,7 @@ export async function nodeGoVersionsFixture() {
         files.add(binary(lang, version)); if (lang === 'node') files.add(join(roots.node, version, nodeNpmCliRel('linux')));
     };
     return { ...base, managers, versions, otherVersions, roots, archives, urls, bytes, hashes, binary, seed, files, fs, removals,
-        writtenBytes, downloads, metadata, versionCommands: commands, versionProgress: progress, badHash, proofVersion, defaults,
+        writtenBytes, downloads, metadata, versionCommands: commands, versionProgress: progress, badHash, proofVersion, defaults, unpacking,
         defaultTarget: (lang: Lang) => links.get(currentLinkDir(toolchainDir, lang)) };
 }
 export type NodeGoVersionsFixture = Awaited<ReturnType<typeof nodeGoVersionsFixture>>;

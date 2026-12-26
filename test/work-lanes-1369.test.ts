@@ -121,10 +121,12 @@ describe('work inside work', () => {
         expect(await Promise.race([lanes.run(work(['php'], () => lanes.run(work(['php'], () => 'ended', same)), same)), steps().then(() => 'still waiting')])).toBe('ended');
     });
     it('may wait for the packages, the last lane; anything else inside a lane is refused, never waited for', async () => {
-        const lanes = new WorkLanes();
+        const log: string[] = [], lanes = new WorkLanes(() => {}, (line) => { log.push(line); });
         expect(await lanes.run(work(['php'], () => lanes.run(work([LAST_LANE], () => 'installed'))))).toBe('installed');
-        await expect(lanes.run(work(['php'], () => lanes.run(work(['node'], () => {}))))).rejects.toThrow('cannot be asked for');
-        await expect(lanes.run(work([LAST_LANE], () => lanes.run(work(['php'], () => {}))))).rejects.toThrow('cannot be asked for');
+        await expect(lanes.run(work(['php'], () => lanes.run(work(['node'], () => {}))))).rejects.toThrow(/^Genie could not do this now$/);
+        await expect(lanes.run(work([LAST_LANE], () => lanes.run(work(['php'], () => {}))))).rejects.toThrow(/^Genie could not do this now$/);
+        // Our own words for it are the log's.
+        expect(log).toEqual(['node was asked for by work that holds php: refused', `php was asked for by work that holds ${LAST_LANE}: refused`]);
     });
     it('what it left running after it was over takes its place like any other', async () => {
         const lanes = new WorkLanes(), later = held(); const done: string[] = []; let left!: Promise<void>;

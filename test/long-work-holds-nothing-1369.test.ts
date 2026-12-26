@@ -153,7 +153,8 @@ describe('what has gone on for too long', () => {
         const removing = f.act({ kind: 'toolchain.removeNode', version: f.otherVersions.node }, CALLER_B); await shown();
         expect(await at(f.install('node'))).toMatchObject({ stops: true });
         await letGo('work.end', f.install('node'));
-        expect(await installing).toContain('it was stopped');
+        expect(await installing).toBe('done');
+        expect((await refusals()).map((r) => r.reason)).toContain(`Node ${f.versions.node} was stopped. Nothing was installed`);
         expect((await removing).toolchain?.node?.managed).toEqual([]);
     });
 });

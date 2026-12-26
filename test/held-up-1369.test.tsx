@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,7 +10,7 @@ import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js'
 import { ActButton } from '../src/renderer/components/ActButton.js';
 import { hostSays, HostButton, useLetGo, type LetGo } from '../src/renderer/components/HostButton.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
-import { cardsAtWork } from '../src/renderer/toolchain-view.js';
+import { cardsAtWork, toolsAtWork } from '../src/renderer/toolchain-view.js';
 
 /** WHAT IS HELD UP SAYS SO (Tynn #1369): at its own button, for what it waits, with its way back; and each tool's card is its own. */
 let root: Root; let box: HTMLElement;
@@ -65,6 +66,23 @@ describe('the Toolchain page', () => {
     it('CONTROL: an older host names none, and the page waits for its one thing as before', () => {
         render({ busy: 'Installing git', updating: { tool: 'git', step: 'Installing' } });
         expect([off('composer'), box.querySelector<HTMLButtonElement>('[aria-label="Check and repair"]')?.disabled]).toEqual([true, true]);
+    });
+    it('what can be ended has its Stop on its card from the start', async () => {
+        const letGo = vi.fn(async () => undefined), git: AtWork = { action: 'feature.once', of: 'git' };
+        const draw = () => act(async () => { root.render(<><Page ask={INSTALL} letGo={letGo} /><ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools, checkedAt: 1, running: [{ tool: 'git', step: 'Installing', work: { action: git.action, of: git.of } }] } }} onAction={() => {}} onNavigate={() => {}} /></>); });
+        await act(async () => { hostSays({ featuresAtWork: [git] }); }); await draw();
+        expect(card('git').querySelector('[data-work-let-go]')).toBeNull();
+        await act(async () => { hostSays({ featuresAtWork: [{ ...git, stops: true }] }); });
+        const end = card('git').querySelector<HTMLButtonElement>('[data-work-let-go="work.end"]');
+        expect([end?.textContent, card('git').querySelector('[data-card-progress]')?.textContent?.includes('Installing'), card('git').querySelector('[data-card-held]')]).toEqual(['Stop', true, null]);
+        await act(async () => { end!.click(); }); expect(letGo).toHaveBeenCalledWith('work.end', expect.objectContaining(git));
+    });
+    it('every program at work is known to a start that waits for one, not the latest alone', () => {
+        expect(toolsAtWork({ tools, updating: { tool: 'php', step: 'x' }, running: [{ tool: 'claude-code', step: 'x' }, { tool: 'php', step: 'x' }] })).toEqual(['claude-code', 'php']);
+        // An older host names its one update.
+        expect([toolsAtWork({ tools, updating: { tool: 'codex', step: 'x' } }), toolsAtWork({ tools }), toolsAtWork(null)]).toEqual([['codex'], [], []]);
+        const shell = readFileSync(new URL('../src/renderer/Shell.tsx', import.meta.url), 'utf8');
+        expect(shell.match(/programsAtWork=[{]toolsAtWork[(]features[.]toolchain[)][}]/g)).toHaveLength(2);
     });
     it('two on one card: it shows the one that began first', () => {
         const now = cardsAtWork([{ tool: 'node', version: '24', step: 'Downloading' }, { tool: 'node', version: '22', step: 'Removing' }], new Map(), 1);

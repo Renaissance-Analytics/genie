@@ -117,6 +117,7 @@ import { dndHeader, dndToggleAction } from '../core/dnd-header.js';
 import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
 import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
 import { insteadOfButton } from './start-fix.js';
+import { toolsAtWork } from './toolchain-view.js';
 import type { StartFailure } from '../core/claude-start-failure.js';
 
 
@@ -1374,7 +1375,7 @@ function ShellBody({
                                 onStopToolCall={readOnly ? undefined : onStopToolCall}
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
-                                onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(agentDetail.session?.failure?.start)}
+                                onFixStart={onFixStart} programsAtWork={toolsAtWork(features.toolchain)} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onDesignLogin={scoped ? undefined : onDesignLogin}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
@@ -1637,7 +1638,7 @@ function ShellBody({
                         loadAttachment={loadAttachment}
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
-                        onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(chatSession?.failure?.start)}
+                        onFixStart={onFixStart} programsAtWork={toolsAtWork(features.toolchain)} startInstead={startInstead(chatSession?.failure?.start)}
                         entriesOff={entriesOff} onPutBackEntry={scoped || readOnly ? undefined : onPutBackEntry}
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}
