@@ -9,10 +9,12 @@ import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { leavingWords, outlookWords } from '../src/core/agent-archive.js';
 import { TynnVersionMismatch } from '../src/core/tynn-api-version.js';
 import { TynnTooOldError } from '../src/core/tynn-too-old.js';
+import { isNoTynn } from '../src/core/take-over-tynn.js';
 import { agentArchive } from '../src/main/agent-archive.js';
 import { hostAgentKeys } from '../src/main/host-agent-keys.js';
 import { NO_TERMINALS, NO_UPDATES, type GenieBridge, type UpdateState } from '../src/renderer/bridge.js';
 import { TakeOverWindow } from '../src/renderer/components/TakeOverWindow.js';
+import { guardMismatch, TynnMismatchNotice } from '../src/renderer/components/TynnMismatchNotice.js';
 import { TynnKeyStrip } from '../src/renderer/components/TynnKeyStrip.js';
 import { TynnTooOldContext } from '../src/renderer/components/TynnTooOldNotice.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
@@ -26,6 +28,7 @@ const APART = [
     ['this Tynn is older', () => new TynnVersionMismatch('update-tynn', 'older'), 'update-tynn', /Tynn is too old for this Genie/],
     ['this Tynn is newer', () => new TynnVersionMismatch('update-genie', 'newer'), 'update-genie', /This Genie is too old for Tynn|this Genie is too old for Tynn/],
     ['Tynn no longer takes this Genie', () => new TynnTooOldError({ minGenie: '2.0.0', reason: 'too old' }), 'update-genie', /[Tt]his Genie is too old for Tynn/],
+    ['the version could not be checked', () => new TynnVersionMismatch('unchecked-403', 'a page'), 'unchecked-403', /Genie could not check Tynn’s version \(status 403\)/],
 ] as const;
 const NO_ANSWER = /did not answer|could not be reached|does not answer|once Tynn answers/;
 
@@ -125,6 +128,18 @@ describe('the Take Over window', () => {
         expect(button()).toBeNull();
     });
 
+    it('the version could not be checked: said with the status, no side is called too old, and there is no button', async () => {
+        await open('unchecked-403', updates());
+        expect(box.textContent).toContain('Genie could not check Tynn’s version (status 403).');
+        expect(box.textContent).not.toMatch(/too old|Update Genie/);
+        expect(button()).toBeNull();
+    });
+
+    it('CONTROL: only a status is taken from the window’s address', () => {
+        expect(['unchecked-403', 'update-tynn', 'offline'].every(isNoTynn)).toBe(true);
+        expect(['unchecked-', 'unchecked-4030', 'unchecked-<b>', 'unchecked', 'unchecked-999'].some(isNoTynn)).toBe(false);
+    });
+
     it('CONTROL: no answer has no button, nor has a window with no update of its own', async () => {
         await open('offline', updates());
         expect(box.textContent).toContain('Tynn did not answer');
@@ -144,7 +159,21 @@ describe('the agent’s page', () => {
         await strip('update-tynn');
         expect(box.textContent).toMatch(/Tynn is too old for this Genie/); expect(button()).toBeNull();
         expect(box.querySelector('[data-action="renew-tynn-key"]')).toBeNull();
+        await strip('unchecked-403');
+        expect(box.textContent).toMatch(/could not check Tynn’s version \(status 403\)/); expect(button()).toBeNull();
+        expect(box.querySelector('[data-action="renew-tynn-key"]')).toBeNull();
     });
+});
+
+it('the Tynn tab: the version could not be checked has its own title, Check again, and no update', async () => {
+    const seen: unknown[] = [], shown = { kind: 'unchecked-403' as const, reason: 'Genie could not check Tynn’s version: 403' };
+    const host = guardMismatch({ read: async () => ({ ok: false, state: 'mismatch', ...shown }) }, (m) => seen.push(m));
+    await host.read();
+    expect(seen).toEqual([shown]);
+    await show(<TynnMismatchNotice shown={shown} updates={{ state: null, check: () => {}, download: () => {}, install: () => {} }} onRecheck={() => {}} />);
+    expect(box.querySelector('h2')!.textContent).toBe('Tynn’s version is not known');
+    expect(box.querySelector('[data-tynn-recheck]')).not.toBeNull();
+    expect(button()).toBeNull();
 });
 
 it('the window is newer than the host that runs the agent: it is the host that is updated, from the Updates window', async () => {
