@@ -1,3 +1,4 @@
+import { approvalKey, deckApproval } from './approval-answering.js';
 import { COUNCIL_DECK_PREFIX, firstCouncilDeckId } from './council-deck.js';
 import type { DeckItem } from './deck.js';
 
@@ -20,6 +21,9 @@ export function sentKey(item: Pick<DeckItem, 'id' | 'title' | 'at' | 'revision' 
     if (item.request) return JSON.stringify([item.id, item.request]);
     return item.id.startsWith(COUNCIL_DECK_PREFIX) ? firstCouncilDeckId(item.id) : JSON.stringify([item.id, item.title, item.at, item.revision ?? 0]);
 }
+
+/** Which request its card draws, for `renderer/approval-hold.ts`: an agent's own by its request, as in its chat and on its page. */
+export const heldAs = (item: DeckItem): string => (item.request ? approvalKey(deckApproval(item)) : sentKey(item));
 
 /** What was pressed and is on its way, by its key. The value tells one press from a later one on the same item. */
 export type Sent = ReadonlyMap<string, object>;

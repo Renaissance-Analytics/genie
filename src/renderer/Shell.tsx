@@ -1349,6 +1349,8 @@ function ShellBody({
                                 // Take over is the host owner's (main/remote-host.ts), never a shared workspace's.
                                 onTakeOver={scoped ? undefined : onTakeOver}
                                 takingOver={takeOvers.some((t) => t.agentId === agentDetail.agent.id && t.refused === null)}
+                                // A and D follow the chat: while another agent's request stands there, they answer that one alone.
+                                approvalKeys={chatApproval === null || chatThread?.agentId === agentDetail.agent.id}
                                 approvalInToast={inToast(agentDetail.agent.id)}
                                 answeringApproval={answeringFor(answeringApproval, agentDetail.agent.id, pageSession?.pendingApproval ?? null)}
                                 approvalRefusal={refusalFor(approvalRefusal, agentDetail.agent.id, pageSession?.pendingApproval ?? null)}
