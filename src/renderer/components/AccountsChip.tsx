@@ -13,13 +13,11 @@ import { AccountFailure } from './AccountFailure.js';
 import { SettingsLeftBehind } from './AccountSettingsFollow.js';
 import { AddAccountForm } from './AddAccountForm.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
-import { DesignAuthRow } from './DesignAuthRow.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
 import { PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
 import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
-import type { DesignAuthView } from '../../core/design-auth.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { Acts } from '../only-look.js';
 import { UsageFailureNote } from './UsageFailureNote.js';
@@ -39,9 +37,6 @@ export interface AccountsChipProps {
     readonly now: number;
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onDismissOffer?: ((id: string) => unknown) | undefined;
-    /** Claude Design's authorization on the active account (Tynn #480): shown in Claude's popover. */
-    readonly design?: DesignAuthView | undefined;
-    readonly onDesignSignIn?: (() => void) | undefined;
     /** Tynn #1011: add a Claude account of its own, or make one active (one click, no terminal). */
     readonly onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult> | void) | undefined;
     /** Tynn #1011: the sign-ins running now, both providers' (in the browser, or waiting for a code the CLI asked for). */
@@ -71,7 +66,7 @@ function tightest(account: AccountView): LiveWindow | null {
     return live.reduce((a, b) => ((b.over ? -1 : b.leftPct) < (a.over ? -1 : a.leftPct) ? b : a));
 }
 
-export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, design, onDesignSignIn, onAccountsAct: perform, signIns, signInFailures, onOpenSettings }: AccountsChipProps) {
+export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAccountsAct: perform, signIns, signInFailures, onOpenSettings }: AccountsChipProps) {
     const [open, setOpen] = useState(false);
     // Tynn #1084: the fresh restart of agents that cannot move is asked first.
     const [askFresh, setAskFresh] = useState(false);
@@ -237,7 +232,6 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                         </Callout>
                     ) : null}
                     <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: active.id, manual: true }) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
-                    {design && provider === 'claude' ? <DesignAuthRow design={design} account={active.label} onSignIn={onDesignSignIn} /> : null}
                     </>}
                 </div>
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">

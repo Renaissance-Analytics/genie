@@ -71,8 +71,8 @@ export interface RelayMemberTransport extends ClientTransport {
 /**
  * RENEWING THE GRANT DURING A LIVE SESSION (genie#1401). Tynn's grants live 15 minutes and the host ends a session whose
  * grant has expired, so the member fetches a fresh one (bound to the SAME proof key) before then and hands it to the host
- * as a control `grant-renew`. For a share link that is also what keeps its one session alive at Tynn (tynn.ai #394): Tynn
- * re-mints from a link pass only while the session is live. Renew this long before the grant in use expires, or after a
+ * as a control `grant-renew`. For a share link that is also what tells Tynn it is in use (tynn.ai #394, Tynn #1319): Tynn
+ * gives no fresh one once the link has expired or was cancelled. Renew this long before the grant in use expires, or after a
  * third of its life when it is short; a refused renewal is tried again every RENEW_RETRY_MS until that grant expires.
  */
 const RENEW_LEAD_MS = 5 * 60_000;

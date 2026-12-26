@@ -816,7 +816,6 @@ export class SessionHost {
     readonly #onTurnEnd: ((agentId: AgentId, cause: 'interrupted' | 'restarted') => void) | undefined;
     readonly #onPersonTurn: ((agentId: AgentId) => void) | undefined;
     readonly #onHeadroom: ((provider: string, headroom: Headroom, stamp?: ReadingStamp) => void) | undefined;
-    readonly #onDesignAuth: ((agentId: string, event: import('../core/design-auth.js').DesignAuthEvent, accountId: string) => void) | undefined;
     readonly #onMcpServers: ((agentId: AgentId, reports: readonly McpServerReport[]) => void) | undefined;
     /** The workspace's managed-service variables now, for a session starting (serviceEnvDriverOptions). Absent = none. */
     readonly #serviceEnvFor: ((workspaceId: string) => Readonly<Record<string, string>>) | undefined;
@@ -985,8 +984,6 @@ export class SessionHost {
         onPersonTurn?: (agentId: AgentId) => void;
         /** Each agent's headroom reading, with its provider: the Dashboard header's one-per-provider indicator (main buffers). */
         onHeadroom?: (provider: string, headroom: Headroom, stamp?: ReadingStamp) => void;
-        /** Claude Design's authorization, as each Claude agent's calls show it (Tynn #480), and the account that run is on (Tynn #1161). */
-        onDesignAuth?: (agentId: string, event: import('../core/design-auth.js').DesignAuthEvent, accountId: string) => void;
         /** Each MCP server's state as an agent's provider reports it (genie#1202): main decides whether one is missing. */
         onMcpServers?: (agentId: AgentId, reports: readonly McpServerReport[]) => void;
         serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
@@ -1067,7 +1064,6 @@ export class SessionHost {
         this.#onTurnEnd = options.onTurnEnd;
         this.#onPersonTurn = options.onPersonTurn;
         this.#onHeadroom = options.onHeadroom;
-        this.#onDesignAuth = options.onDesignAuth;
         this.#onMcpServers = options.onMcpServers;
         this.#serviceEnvFor = options.serviceEnvFor;
         this.#prepareAccount = options.prepareAccount;
@@ -1617,7 +1613,6 @@ export class SessionHost {
             // Whose limit a rate-limit row is (Tynn #1084): the account this run is on when the reading comes.
             ...(entry.account ? { readingAccountLabel: () => this.#accountOn(entry)?.label ?? null } : {}),
             onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
-            ...(this.#onDesignAuth && record.provider === 'claude' ? { onDesignAuth: (event: import('../core/design-auth.js').DesignAuthEvent) => this.#onDesignAuth!(record.id, event, this.#readingAccount(entry).accountId) } : {}),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
             // An overloaded agent that exited during the wait (Tynn #1060): reloaded on the same conversation, the failed prompt resent.
             onOverloadExited: (failed) => this.#restartToResend(record, cwd, failed),

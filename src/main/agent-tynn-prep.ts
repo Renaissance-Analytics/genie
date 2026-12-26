@@ -7,7 +7,7 @@ import type { Doubt, LookedFor } from '../core/agent-whereabouts.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
 import { isNoTynn, type NoTynn } from '../core/take-over-tynn.js';
-import type { SyncBinding } from './agent-sync-queue.js';
+import type { SyncBinding, SyncFile } from './agent-sync-queue.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import { tynnConflictWords, type TynnConflict } from '../core/tynn-conflict.js';
@@ -62,6 +62,11 @@ export interface AgentTynnPrepOptions {
     readonly onAdopted?: (agent: AgentRecord, settings: TynnAgentSettings, kept: WiderSettings) => Promise<void>;
     /** A Take Over's asking is over, also when the person no longer waited for it: it may have mounted the agent (Tynn #1005). */
     readonly onTakeOverAsked?: () => void;
+    /**
+     * WHERE THE UNFINISHED MOUNTS ARE KEPT (Tynn #1275): the agents a click mounted that have no key yet, so the next sign-in brings
+     * it also after Genie was started again. Ids alone. Never an agent nobody mounted. Absent = remembered until Genie ends.
+     */
+    readonly unfinished?: SyncFile;
     /** What is the matter with an agent's key here changed: its page is told (Tynn #1289). */
     readonly onKeyState?: (agentId: string) => void;
 }
@@ -198,12 +203,48 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
     /** Mounted by a click, and still without a key that a sign-in (another person's too) or Tynn's answer would bring. */
     const owing = new Map<string, { readonly held: Held; readonly code: TynnFailure }>();
+    const comesByItself = (result: TynnAgentToken): boolean => result.status === 'failed' && (!result.key || result.key === 'not-allowed') && SIGN_IN_CURES.has(result.code ?? 'refused');
     const mounted = (held: Held, result: TynnAgentToken): void => {
         const id = held.agent.id;
         heard(id, result);
-        if (result.status === 'failed' && (!result.key || result.key === 'not-allowed') && SIGN_IN_CURES.has(result.code ?? 'refused')) owing.set(id, { held, code: result.code ?? 'refused' });
-        else owing.delete(id);
+        if (result.status === 'failed' && comesByItself(result)) owing.set(id, { held, code: result.code ?? 'refused' });
+        else { owing.delete(id); finished(id); }
         tell(id);
+    };
+    /** The same on disk, from the click until the key is there or will not come by itself. */
+    const unfinished = new Set<string>();
+    let kept: Promise<unknown> = Promise.resolve();
+    /** Has the list of the last run been read? Until then it is not written over: those in it would be lost. */
+    let known = false, unread = false;
+    const keepUnfinished = (): Promise<unknown> => (kept = kept.then(async () => {
+        if (!known) return;
+        await options.unfinished?.write(JSON.stringify({ version: 1, agents: [...unfinished] }));
+    }).catch((error: unknown) => { options.log?.(`the unfinished mounts could not be written down: ${error instanceof Error ? error.message : String(error)}`); }));
+    const begun = async (id: string): Promise<void> => { if (options.unfinished && !unfinished.has(id)) { await resumed(); unfinished.add(id); await keepUnfinished(); } };
+    const finished = (id: string): void => { if (unfinished.delete(id)) void keepUnfinished(); };
+    let resuming: Promise<void> | null = null;
+    /** Those of the last run of Genie, once. A list that cannot be read now is read the next time it is asked for. */
+    const resumed = (): Promise<void> => (resuming ??= (async () => {
+        const file = options.unfinished, text = await file?.read();
+        if (!file || !text) { known = true; return; }
+        let ids: unknown = null;
+        try { ids = (JSON.parse(text) as { agents?: unknown }).agents; } catch { ids = null; }
+        if (!Array.isArray(ids)) await file.setAside();
+        else for (const id of ids) if (typeof id === 'string') unfinished.add(id);
+        known = true;
+    })().then(() => { if (unread) { unread = false; void keepUnfinished(); } }).catch((error: unknown) => { resuming = null; unread = true; options.log?.(`the unfinished mounts could not be read: ${error instanceof Error ? error.message : String(error)}`); }));
+    /** Owed again, as they were before Genie ended: not an agent that is gone, nor yet one whose workspace is asleep or cannot be read. */
+    const owedFromBefore = async (): Promise<void> => {
+        await resumed();
+        for (const id of [...unfinished]) {
+            if (owing.has(id) || without.has(id) || mounting.has(id) || preparing.has(id)) continue;
+            const agent = options.current?.(id) ?? null, path = agent && options.workspaces()?.find((w) => w.id === agent.workspaceId)?.path;
+            if (!agent || !path) continue;
+            const text = await linkedText(agent).catch(() => null);
+            if (text === null || tynnProjectIdOf(text) === null || owing.has(id) || without.has(id)) continue;
+            owing.set(id, { held: { agent, path, text }, code: 'refused' });
+            tell(id);
+        }
     };
     /**
      * A CLICK'S MOUNT: the agent is on this computer; this finds or registers it in Tynn and gets this person's key. Nothing is
@@ -216,6 +257,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             const text = await linkedText(agent);
             if (tynnProjectIdOf(text) === null) return null;
             const held = about.held = { agent, path: options.workspaces()!.find((w) => w.id === agent.workspaceId)!.path, text };
+            await begun(agent.id);
             await options.ready?.();
             await options.readAgainFor?.(agent.id);
             return keyOf(held, options.tynn() ?? null);
@@ -242,7 +284,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             await Promise.allSettled(ids.flatMap((id) => mounting.get(id)?.work ?? []));
             await tokens.release(ids);
         } catch (error) { stay(); throw error; }
-        for (const id of ids) { owing.delete(id); without.delete(id); prepared.delete(id); unverified.delete(id); restart.delete(id); heard(id, null); }
+        for (const id of ids) { owing.delete(id); finished(id); without.delete(id); prepared.delete(id); unverified.delete(id); restart.delete(id); heard(id, null); }
         return { done: () => { stay(); void settleOwed().then(() => options.onSettled?.()); } };
     };
     /** Has this agent a key on this computer, for anyone (Tynn #1016)? */
@@ -263,13 +305,14 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
      * be found there.
      */
     const recovery = async (asked: { readonly secretsMoved?: boolean } = {}): Promise<string[]> => {
+        await owedFromBefore();
         const tynn = options.tynn() ?? null;
         const signedIn = tynn?.status().signedIn === true;
         const named = new Set<string>(signedIn ? restart : []);
         // Mounts that are still owed: nothing needs to run for them.
         if (signedIn) for (const [id, { held: was }] of [...owing]) {
             const held = now(was);
-            if (held) mounted(held, await keyOf(held, tynn)); else owing.delete(id);
+            if (held) mounted(held, await keyOf(held, tynn)); else { owing.delete(id); finished(id); }
         }
         for (const [id, code] of [...without]) {
             if (!(signedIn && SIGN_IN_CURES.has(code)) && !(asked.secretsMoved && code === 'storage')) continue;
@@ -279,6 +322,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             heard(id, result);
             if (result.status === 'failed') without.set(id, result.code ?? 'refused');
             else if (result.status !== 'unlinked' && !result.unverified) named.add(id);
+            if (!comesByItself(result)) finished(id);
         }
         await settleOwed();
         if (!signedIn) return [...named];
@@ -359,6 +403,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         restart.delete(agent.id); unverified.delete(agent.id); hears(agent.id, result);
         // A Take Over's own asking ends no wait but by an answer.
         if (without === sessions.without || result.status !== 'failed') { owing.delete(agent.id); tell(agent.id); }
+        if (!comesByItself(result)) finished(agent.id);
         // No credential: the agent starts WITHOUT the tynn server (genie#1234), never on a shared workspace credential.
         if (result.status === 'failed') { without.set(agent.id, result.code ?? 'refused'); prepared.set(agent.id, { agent, path: here.path, text }); return []; }
         if (result.status === 'unlinked') throw new McpPreparationError('workspace');
@@ -383,6 +428,24 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         if (preparing.has(agent.id) || mounting.has(agent.id)) return null;
         const projectId = tynnProjectIdOf(await linkedText(agent));
         return projectId === null ? [] : (await tokens.bindings(agent.id)).filter((b) => b.projectId === projectId);
+    };
+    /** Which Tynn agent this one is, in the project its workspace is linked to: this person's when they have one. */
+    const placeOf = async (agent: AgentRecord): Promise<SyncBinding | null> => {
+        const projectId = tynnProjectIdOf(await linkedText(agent));
+        if (projectId === null) return null;
+        const tynn = options.tynn(), me = tynn?.status().signedIn === true ? tynn.userId?.() : tynn?.savedUserId?.();
+        const places = (await tokens.places(agent.id)).filter((p) => p.projectId === projectId);
+        return places.find((p) => p.userId === me) ?? places[0] ?? null;
+    };
+    /**
+     * TYNN HAS IT AGAIN (Tynn #1275): an agent that went without because it was archived asks for its key, and is named by
+     * `recovery` if it gets it, so a running one has its tools at its next idle.
+     */
+    const restored = async (agent: AgentRecord): Promise<void> => {
+        const wasWithout = without.has(agent.id);
+        await mount(agent);
+        if (!wasWithout || missing(agent.id) !== null || !(await hasKey(agent.id))) return;
+        without.delete(agent.id); prepared.delete(agent.id); restart.add(agent.id);
     };
     /** What the agent is for, as its workspace's project.json says it. */
     const purposeOf = async (agent: AgentRecord): Promise<string | null> => {
@@ -410,5 +473,5 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         return { ok: true, made };
     };
 
-    return { mount, missing, leave, hasKey, settleOwed, prepare, takeOver, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
+    return { mount, missing, leave, hasKey, placeOf, whoIs: tokens.whoIs, restored, owedFromBefore, settleOwed, prepare, takeOver, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
 }

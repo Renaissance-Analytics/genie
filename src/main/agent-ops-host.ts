@@ -4,7 +4,8 @@ import type { SyncAnswer, SyncChoice, SyncedHere, SyncKey } from '../core/agent-
 import { permissionDecisionFor } from '../core/agent-ops.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { applyWhen, budgetDecision, deletePlan, restartPlan, RESUME_AFTER_USER_RESTART, switchDriverDecision, type ApplyWhen, type BudgetDecision, type DeletePlan, type SwitchDecision } from '../core/agent-ops.js';
+import type { ArchiveOutlook } from '../core/agent-archive.js';
+import { applyWhen, budgetDecision, deletePlan, KEY_HERE, STORED_HANDOFF, restartPlan, RESUME_AFTER_USER_RESTART, switchDriverDecision, type ApplyWhen, type BudgetDecision, type DeletePlan, type SwitchDecision } from '../core/agent-ops.js';
 import { ACCOUNT_BACK, providerLogin } from '../core/provider-login.js';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import { buildCarryOver, type CarryOver } from '../core/carry-over.js';
@@ -19,6 +20,7 @@ import { parseIssueWatchSetting, type IssueWatchSetting } from '../core/issue-wa
 import type { LiveSession } from '../core/roster.js';
 import type { StopVerdict } from '../core/session.js';
 import { switchTiming, type ModelChoices, type SessionModelState } from '../core/provider-models.js';
+import { agentFiles, type Trashed } from './agent-files.js';
 import { diagnoseAgent, type Diagnosis } from '../core/workspace-model.js';
 
 /**
@@ -97,10 +99,16 @@ export interface AgentOpsPorts {
      * new provider (Tynn story #380). Absent = nothing is carried.
      */
     history?(record: AgentRecord): Promise<readonly { readonly event: StreamEvent; readonly at: number | null }[]>;
-    removeDir(path: string): Promise<void>;
+    /** An agent's files, workspace-relative, to the workspace's .trash (agent-trash.ts, Tynn #1275): all of them or none. */
+    toTrash(record: AgentRecord, rels: readonly string[]): Promise<Trashed>;
+    /** A deleted agent is archived in Tynn for everyone (agent-archive.ts, Tynn #1275). Absent = only here. */
+    archive?: {
+        outlook(agentId: string): Promise<ArchiveOutlook>;
+        /** Written down, before it leaves the list. Throws when it could not be. */
+        begin(record: AgentRecord): Promise<{ done(): void; undo(): Promise<void> }>;
+    };
     /** Where `path` really is on disk, symlinks followed (`fs.realpath`); `null` when nothing is there. */
     realPath(path: string): Promise<string | null>;
-    removeHandoff(record: AgentRecord): Promise<void>;
     /** Their Tynn keys on this computer are taken back (Tynn #1016). Throws when that could not be written down. Absent = none here. */
     leaveTynn?(ids: readonly string[]): Promise<LeftTynn | void>;
     /** Has it a Tynn key on this computer? Throws when that cannot be read. Absent = none here. */
@@ -235,11 +243,13 @@ export async function repairClaudeConfigFor(ports: Pick<AgentOpsPorts, 'log' | '
 }
 
 async function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | Refusal> {
-    let tynnKey: boolean;
+    let tynnKey: boolean, outlook: ArchiveOutlook = null;
     // What cannot be read cannot be given back either: said before anything is stopped.
     try { tynnKey = await ports.hasTynnKey?.(record.id) ?? false; } catch (error) { return { ok: false, reason: notLeft(record.name, error) }; }
+    // Tynn's word on it is for the question: a delete goes on without it, and what is owed waits.
+    if (outcome === 'delete') outlook = await ports.archive?.outlook(record.id).catch(() => 'no-answer' as const) ?? null;
     try {
-        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${record.name}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom, tynnKey }) };
+        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${record.name}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom, tynnKey, outlook }) };
     } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
@@ -252,7 +262,7 @@ function strictlyInside(root: string, candidate: string): boolean {
 }
 
 /**
- * THE FOLDER A DELETE MAY REMOVE (Genie 1's `resolveAgentDeletion`, main/agents/deletion.ts). Delete is `rm -rf`, so
+ * THE FOLDER A DELETE MAY TAKE AWAY (Genie 1's `resolveAgentDeletion`, main/agents/deletion.ts). It is moved to .trash whole, so
  * the persona folder must be strictly inside the workspace's `.agents/` — by its name (`..`, `.`, an empty name would
  * be the workspace or every agent's files) AND where it really is on disk (a symlinked folder is judged at its
  * target). Anything else is REFUSED before the agent is stopped or forgotten, so a refused delete has changed nothing.
@@ -317,6 +327,11 @@ export async function stillRunning(host: Pick<AgentOpsPorts['host'], 'ended'>, r
     return verdict && !verdict.verified && verdict.survivors.length > 0 ? `${record.name} did not stop, so it stays here: ${verdict.reason}` : null;
 }
 
+/**
+ * UNMOUNT AND DELETE. An unmount takes the agent off this computer. A delete moves its files to the workspace's .trash first: when
+ * that fails (a file in use on Windows) nothing is deleted or archived, and the person reads why. Then what Tynn is owed is written
+ * down, its key here and its archive for everyone (Tynn #1275), and only then it leaves the list.
+ */
 export async function deleteAgent(ports: AgentOpsPorts, agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], options: { handoff?: boolean } = {}): Promise<{ ok: true; plan: DeletePlan; handoff: HandoffAsk } | Refusal> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
@@ -329,27 +344,45 @@ export async function deleteAgent(ports: AgentOpsPorts, agentId: string, outcome
     ports.host.stop(record.id);
     const alive = await stillRunning(ports.host, record);
     if (alive !== null) return { ok: false, reason: alive };
-    // Its Tynn key here is owed before it is off the list (Tynn #1016): a crash between the two loses neither.
-    let left: LeftTynn | void;
-    try { left = await ports.leaveTynn?.([record.id]); } catch (error) { return { ok: false, reason: notLeft(record.name, error) }; }
-    // Nothing of it stands in for its history again (Tynn #647): the host drops what its ledger last showed.
-    await ports.host.forgetShown?.(record.id);
-    try { await ports.registry.forget(record.id); } finally { left?.done(); }
     // A handoff asked for and written is the one thing a delete keeps: Genie 1's "that note survives even though its
     // .agents/ files do not". Without a fresh one, an old note goes with the agent as before.
     const keepNote = handoff === 'landed';
-    if (outcome === 'delete') {
-        if (folder.folder) await ports.removeDir(folder.folder);
-        if (!keepNote) await ports.removeHandoff(record);
+    const trashed: Trashed = outcome === 'delete' && folder.folder !== null
+        ? await ports.toTrash(record, agentFiles(record.name).slice(0, keepNote ? 1 : undefined))
+        : { ok: true, undo: async () => {} };
+    if (!trashed.ok) return { ok: false, reason: `${record.name} is stopped but was not deleted. ${trashed.reason}` };
+    /** It stays after all: its files are put back where they were. */
+    const stays = async (reason: string): Promise<Refusal> => {
+        try { await trashed.undo(); return { ok: false, reason }; }
+        catch (error) { return { ok: false, reason: `${reason} Its files are in the workspace’s .trash: ${error instanceof Error ? error.message : String(error)}` }; }
+    };
+    let archived: { done(): void; undo(): Promise<void> } | undefined;
+    try { if (outcome === 'delete') archived = await ports.archive?.begin(record); }
+    catch (error) { return stays(`${record.name} stays here: Genie could not write down that it is to be archived in Tynn. ${error instanceof Error ? error.message : String(error)}`); }
+    // Its Tynn key here is owed before it is off the list (Tynn #1016): a crash between the two loses neither.
+    let left: LeftTynn | void;
+    try { left = await ports.leaveTynn?.([record.id]); }
+    catch (error) { await archived?.undo().catch(() => {}); return stays(notLeft(record.name, error)); }
+    try { await ports.registry.forget(record.id); }
+    catch (error) {
+        // Off the list already, and only something after that failed: it is gone, as asked.
+        if (ports.registry.find(record.id)) {
+            await archived?.undo().catch(() => {});
+            // Its key is owed to Tynn by now and is taken back; an agent on the list gets another one when it starts.
+            left?.done();
+            const key = left && planned.plan.removes.includes(KEY_HERE) ? ' Its Tynn key here is taken back, and it gets a new one at its next start.' : '';
+            return stays(`${record.name} stays here: Genie could not take it off this computer’s list. ${error instanceof Error ? error.message : String(error)}${key}`);
+        }
     }
+    // Its key first: Tynn then lists none of this computer's among those that still work.
+    left?.done(); archived?.done();
+    // Nothing of it stands in for its history again (Tynn #647): the host drops what its ledger last showed.
+    await ports.host.forgetShown?.(record.id);
     const plan = keepNote && outcome === 'delete'
-        ? { ...planned.plan, removes: planned.plan.removes.filter((r) => r !== STORED_HANDOFF), keeps: [...planned.plan.keeps, STORED_HANDOFF] }
+        ? { ...planned.plan, removes: planned.plan.removes.filter((r) => r !== STORED_HANDOFF), keeps: [...planned.plan.keeps, 'its stored handoff'] }
         : planned.plan;
     return { ok: true, plan, handoff };
 }
-
-/** The delete plan's own words for the handoff note (core/agent-ops `deletePlan`). */
-const STORED_HANDOFF = 'its stored handoff';
 
 export async function switchDriver(ports: AgentOpsPorts, agentId: string, to: string): Promise<SwitchDecision> {
     const record = ports.registry.find(agentId);

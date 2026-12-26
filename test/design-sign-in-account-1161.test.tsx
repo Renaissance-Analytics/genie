@@ -3,15 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
-import { accountsView } from '../src/core/accounts-view.js';
 import { addressOf, routeOfAddress } from '../src/core/address.js';
-import { DESIGN_AUTH_UNKNOWN, designAuthView } from '../src/core/design-auth.js';
 import { DESIGN_LOGIN } from '../src/core/design-login.js';
 import { formatRoute, parseRoute } from '../src/core/route.js';
 import { hostSignIns } from '../src/main/host-sign-ins.js';
 import { LoginHost } from '../src/main/login-host.js';
 import { NO_TERMINALS } from '../src/renderer/bridge.js';
-import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
 import { TakeOverWindow } from '../src/renderer/components/TakeOverWindow.js';
 
 /**
@@ -102,12 +99,5 @@ describe('the account is named where the person looks', () => {
         const html = renderToStaticMarkup(<TakeOverWindow terminalId="t1" terminals={NO_TERMINALS} login={DESIGN_LOGIN} />);
         expect(html).toContain('/design-login');
         expect(html).not.toContain('data-design-account');
-    });
-
-    it('the Design row, before the click, says which account it opens with', () => {
-        const id = WORK.id;
-        const snapshot = { providers: accountsView([{ id, provider: 'claude', label: 'Work', identity: { email: null, plan: null }, configDir: '/g/accounts/work' }], [], { claude: id }), offers: [], design: designAuthView(DESIGN_AUTH_UNKNOWN) };
-        const html = renderToStaticMarkup(<AccountsSettings snapshot={snapshot} offerWindows="both" onSetOfferWindows={() => {}} now={0} />);
-        expect(html).toMatch(/data-design-account="Work"[^>]*>Opens with Work</);
     });
 });

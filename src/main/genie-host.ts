@@ -92,7 +92,6 @@ import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
 import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
-import { DesignAuthBook } from '../core/design-auth.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import { accountPayment, usageReadCosts } from '../core/account-payment.js';
 import { TrustVerdicts } from './trust-verdict.js';
@@ -215,7 +214,10 @@ import { GithubAccountService } from './github-account-service.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
+import { agentArchive } from './agent-archive.js';
+import { agentFiles } from './agent-files.js';
 import { agentSyncQueue } from './agent-sync-queue.js';
+import { putBackFromTrash } from './agent-trash.js';
 import { hostAgentKeys } from './host-agent-keys.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
@@ -348,6 +350,7 @@ import { PRIVATE_FILE, Store, writeJsonAtomic } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
+import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
 import { makeCouncil } from './council-maker.js';
 import { CouncilRequests } from './council-requests.js';
 import { CouncilError } from '../core/council/types.js';
@@ -1180,6 +1183,8 @@ async function main(): Promise<void> {
         readAgainFor: (id) => hostRegistry.readAgainFor(id),
         current: (id) => (phoneRegistryNow ?? hostRegistry).find(id as AgentId),
         onSettled: () => { tynnRecovery?.kick(); },
+        // A mount that has no key yet is finished at the sign-in, also after Genie was started again (Tynn #1275).
+        unfinished: agentSyncFile(join(home, 'agent-mounts', 'unfinished.json')),
         log: (line) => { say(line); },
         // ...and a mounted one takes the settings Tynn holds for it, written before its first session gets its servers.
         onAdopted: async (agent, settings, kept) => {
@@ -1661,6 +1666,15 @@ async function main(): Promise<void> {
         agentFor: (workspaceId) => { const id = hostRegistry.defaultAgentOf(workspaceId); const agent = id === null ? undefined : hostRegistry.find(id); return agent ? { id: agent.id, name: agent.name } : null; } });
     // What the repo does not answer about what applies is asked of the person, as the running agent's question (Tynn #515).
     const complianceAsking = new ComplianceAsking({ compliance, folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, attention: own.attention, tell: complianceTell, file: join(home, 'compliance-questions.json'), log: say });
+    // Settings > Network > Who has access (Tynn #1292): this machine's people and share links, as Tynn has them.
+    const accessPort = whoHasAccess({
+        ready: () => tynnOpening,
+        account: () => { const a = tynnAccountNow; return a ? { host: () => a.host(), signedIn: () => a.status().signedIn === true, tooOld: () => { const now = a.status(); return now.signedIn ? null : now.tooOld?.reason ?? null; }, request: (path, init) => a.request(path, init) } : null; },
+        workstation: () => relayHostService.status().workstation,
+        register: () => relayHostService.register(),
+        endSessions: async () => { await relayHostService.call('revalidate', []); },
+        log: say,
+    });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
         hostName: hostname(),
@@ -1688,6 +1702,8 @@ async function main(): Promise<void> {
                 ...activityLogOwnAnswers(activityPort),
                 // The councils (Tynn #867), for every client that may see them.
                 ...councilsOwnAnswers(() => councilPageNow),
+                // Who has access to this machine (Tynn #1292), for its own window alone.
+                ...accessOwnAnswers(() => accessPort),
                 // What concerns each workspace (Tynn #510): this host reads its profile, for every client.
                 ...complianceOwnAnswers(compliance) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
@@ -1772,7 +1788,6 @@ async function main(): Promise<void> {
     let activeOutHost: SessionHost | null = null;
     let headroomFeedNow: HeadroomFeed | null = null;
     let saveBoardNow: (() => void) | null = null;
-    let designAuthNow: DesignAuthBook | null = null;
     // Settings → Providers → Accounts (Tynn #484): rename, or forget (the signed-in account refused, saying so); a forgotten
     // account's readings leave the board. Only the book changes; no credential is touched.
     // Each Claude account's live state, asked of Claude Code in its own directory (Tynn #1011, prism-acp `describe`/`compare`).
@@ -1865,7 +1880,7 @@ async function main(): Promise<void> {
             readLive(provider);
         },
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
-        forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); designAuthNow?.forget(id); saveBoardNow?.(); },
+        forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.(); },
         open: async (url, context) => {
             const ui = context ? featureCallers.presentation(context) : null;
             if (!ui?.openExternal) throw new Error('Open Genie on this machine to sign in: the sign-in page opens in this machine\'s browser.');
@@ -1999,7 +2014,7 @@ async function main(): Promise<void> {
                 if (moved === 0) return { ok: false, reason: 'No agent is waiting to move to the active account.' };
                 accountsChangedNow?.();
             }
-            else { await accounts.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); refusedSignIns.forget(action.id); designAuthNow?.forget(action.id); saveBoardNow?.(); }
+            else { await accounts.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); refusedSignIns.forget(action.id); saveBoardNow?.(); }
             return { ok: true };
         } catch (error) {
             return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -2008,7 +2023,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(accounts.activeFor('claude').id), signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2262,15 +2277,6 @@ async function main(): Promise<void> {
     // A reading as shown: to this board and to the window's (main's), stamped with whose it is (readingAttribution above).
     const offerReading = (provider: string, room: Headroom, stamp?: ReadingStamp): void => { headroomFeed.offer(provider, room, stamp); engineHostOptions.onHeadroom(provider, room, stamp); };
     offerReadingNow = offerReading;
-    // CLAUDE DESIGN'S AUTHORIZATION, EACH ACCOUNT'S OWN (Tynn #480, #1161, core/design-auth.ts): Authorized only after the call
-    // that needed it succeeds on that account. Kept on disk; a change tells the windows to read the accounts again.
-    const designAuthFile = join(home, 'claude-design-state.json');
-    const designAuth = new DesignAuthBook(
-        () => { try { return JSON.parse(readFileSync(designAuthFile, 'utf8')); } catch { return undefined; } },
-        (saved) => { try { writeFileSync(designAuthFile, JSON.stringify(saved)); } catch (error) { say(`Claude Design: could not save its state: ${error instanceof Error ? error.message : String(error)}`); } },
-    );
-    designAuthNow = designAuth;
-    designAuth.onChange(() => { engine.callback({ name: 'toolSignal', signal: { kind: 'accounts-changed' } }); });
     // MAIL BETWEEN AGENTS ON THE BOARD (genie#1209, Tynn #766 C2a): this host keeps the inbox, so it says each send and read to
     // every window (Tynn #998, 2g-4b1); main only checks what it is sent.
     own.inbox.onSend((to, message) => { for (const mail of mailSignalsOfSend(to, message)) engine.callback({ name: 'toolSignal', signal: { kind: 'mail', mail } }); });
@@ -2420,7 +2426,6 @@ async function main(): Promise<void> {
             if ((kind === 'limited' || kind === 'replied') && activeOutNow) void activeOutNow.check().catch((error: unknown) => say(`when the active account runs out: ${error instanceof Error ? error.message : String(error)}`));
         },
         onTurnEnd: (agentId, cause) => { planKeepalive?.turnEnded(agentId, cause); },
-        onDesignAuth: (_agentId, event, accountId) => designAuth.apply(event, accountId),
         onPersonTurn: (agentId) => { planKeepalive?.personTurn(agentId); },
         serviceEnvFor: (workspaceId) => ({ ...engineHostOptions.serviceEnvFor(workspaceId), ...playwrightHost.envFor(workspaceId) }),
         // Interrupt or Stop this turn ends the agent's own Genie tool calls at once (Tynn #702).
@@ -2569,7 +2574,7 @@ async function main(): Promise<void> {
             });
         },
         // CLAUDE DESIGN (#1081): no status to ask, so the agents that waited are told it was RUN and to retry.
-        onDesignLoginEnded: (accountId) => { designAuth.apply({ kind: 'login-ended' }, accountId ?? accounts.activeFor('claude').id); tellDesignLoginRan(host); },
+        onDesignLoginEnded: () => { tellDesignLoginRan(host); },
     });
     const phoneRegistry = phoneRegistryNow = new Registry(new HostRegistryStore({ call: (store, method, args) => stores.call(store, method, args), registryDropped: () => registryStore.dropped }));
     await phoneRegistry.load({ name: hostname(), healthy: true });
@@ -2606,6 +2611,38 @@ async function main(): Promise<void> {
     phoneRegistry.setHandoffProbe((id) => own.attention.lastHandoff(id));
     phoneRegistry.setSafeMode(() => safeMode.view());
     phoneRegistry.setTynnMissing((id) => agentKeys.missing(id));
+    // DELETED FOR EVERYONE, AND RESTORED (Tynn #1275): what is owed to Tynn is looked at at start, at each sign-in and by its own clock.
+    const archive = agentArchive({
+        file: agentSyncFile(join(home, 'agent-archive', 'waiting.json')),
+        tynn: () => hostTynn,
+        placeOf: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? agentKeys.placeOf(agent) : null; },
+        // A record of one that is no longer on this computer holds no place.
+        placeTaken: async ({ projectId, remoteId }) => (await agentKeys.whoIs(projectId, remoteId)).some((id) => hostRegistry.registered(id) !== false),
+        projectOf: async (id) => {
+            const path = phoneRegistry.workspace(id)?.path;
+            // Only a project.json that is not there says that there is no link: one that cannot be read is said.
+            return tynnProjectIdOf(path ? await readFileText(join(path, 'project.json'), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; }) : null);
+        },
+        registered: (workspaceId, name) => phoneRegistry.agentsOf(workspaceId).some((a) => a.name.toLowerCase() === name.toLowerCase()),
+        putBack: async (workspaceId, name) => { const path = phoneRegistry.workspace(workspaceId)?.path; return path ? putBackFromTrash(path, agentFiles(name)) : null; },
+        restored: async (workspaceId, name) => {
+            const agent = phoneRegistry.agentsOf(workspaceId).find((a) => a.name.toLowerCase() === name.toLowerCase());
+            if (!agent) return;
+            await agentKeys.restored(agent);
+            void tynnRecovery?.recover();
+        },
+        schedule: (ms, run) => { const timer = setTimeout(run, ms); timer.unref(); return () => clearTimeout(timer); },
+        now: Date.now,
+        newId: () => randomUUID(),
+        onChange: () => phoneRegistry.touch(),
+        log: lifecycleLog,
+    });
+    phoneRegistry.setLeaving((id) => archive.of(id));
+    void agentKeys.owedFromBefore().finally(() => phoneRegistry.touch());
+    void tynnOpening.then((account) => {
+        let was = account.status().signedIn;
+        account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
+    }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
     phoneRegistry.setComing((id) => restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
@@ -3245,6 +3282,7 @@ async function main(): Promise<void> {
             hasKey: (id) => agentKeys.hasKey(id),
             bound: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? ((await agentKeys.bindings(agent)) ?? []).map((b) => b.remoteId) : []; },
         },
+        archive,
         // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
         tynnSync: { view: settingsQueue.view, resolve: settingsQueue.resolve, startAnew: settingsQueue.startAnew },
         withConfig,

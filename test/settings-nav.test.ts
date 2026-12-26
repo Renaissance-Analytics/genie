@@ -15,7 +15,7 @@ const SECTIONS = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.id));
 describe('the sidebar', () => {
     it('Genie, Accounts, Agents, Network, System — each section once', () => {
         expect(NAV_GROUPS.map((g) => g.label)).toEqual(['Genie', 'Accounts', 'Agents', 'Network', 'System']);
-        expect(SECTIONS).toEqual(['general', 'notifications', 'keyboard', 'appearance', 'tynn', 'github', 'providers', 'workspace-defaults', 'prompts', 'agent-mcp', 'plugins', 'remote', 'terminals', 'toolchain']);
+        expect(SECTIONS).toEqual(['general', 'notifications', 'keyboard', 'appearance', 'tynn', 'github', 'providers', 'workspace-defaults', 'prompts', 'agent-mcp', 'plugins', 'remote', 'access', 'terminals', 'toolchain']);
         expect(new Set(SECTIONS).size).toBe(SECTIONS.length);
         for (const g of NAV_GROUPS) for (const i of g.items) expect(i.label.trim(), i.id).not.toBe('');
     });

@@ -419,6 +419,15 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
         return Object.values(await load()).filter((r) => object(r) && r.genieId === genieId && r.state === 'ready' && typeof r.remoteAgentId === 'string')
             .map((r) => ({ userId: r.userId, projectId: r.projectId, remoteId: r.remoteAgentId }));
     }
+    /** Which Tynn agent an agent here is (Tynn #1275), one for each person who has or asked for a key for it, also one whose key never came. */
+    async function places(genieId: string): Promise<{ userId: string; projectId: string; remoteId: string }[]> {
+        return Object.values(await load()).filter((r) => object(r) && r.genieId === genieId && r.state !== 'owed' && typeof r.remoteAgentId === 'string')
+            .map((r) => ({ userId: r.userId, projectId: r.projectId, remoteId: r.remoteAgentId }));
+    }
+    /** The agents this vault says are that Tynn agent, by their ids here. They may be long gone from this computer. */
+    async function whoIs(projectId: string, remoteId: string): Promise<string[]> {
+        return Object.values(await load()).filter((r) => object(r) && r.state !== 'owed' && r.projectId === projectId && r.remoteAgentId === remoteId).map((r) => r.genieId);
+    }
 
     /**
      * TAKEN OFF THIS COMPUTER (Tynn #1016): the keys these agents have here are owed to Tynn from now on, in one write. The key
@@ -515,6 +524,8 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
 
     return {
         bindings,
+        places,
+        whoIs,
         release,
         settleOwed,
         /** The keys an older Genie sealed with safeStorage, for the one-time move (keychain-migration.ts). Only a window can open them. */
