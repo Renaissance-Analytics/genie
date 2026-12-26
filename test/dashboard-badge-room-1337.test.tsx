@@ -53,6 +53,11 @@ describe('the row', () => {
         expect(as(draw(300))).toEqual(as(draw(1_200)));
         expect(draw(300).className).toContain('text-[var(--warning)]');
     });
+    it('what opens under it is as wide as the board, and says nothing of how wide the columns are', () => {
+        const opened = markupRoot(renderToStaticMarkup(<DeckOnDashboard items={[asks]} signals={{ flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false } as DeckOnDashboardProps['signals']} answering={null} onAnswer={() => {}} onOpenItem={() => {}} boardWidth={300} />)).querySelector('[data-waiting-items="kai"]')!;
+        expect(opened.querySelector('[data-approval]')).not.toBeNull();
+        expect([...opened.classList]).toEqual(expect.arrayContaining(['col-span-full', 'contain-inline-size']));
+    });
     it('CONTROL: with room it is in words', () => {
         expect(draw(1_200).textContent).toBe('1 approval');
         expect(draw().textContent).toBe('1 approval');

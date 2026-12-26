@@ -114,6 +114,8 @@ const NO_ITEMS: readonly DeckItem[] = [];
  * columns this board has), not a styling choice a class could name.
  */
 const SUBGRID = 'col-span-full grid grid-cols-subgrid';
+/** What opens under a row is as wide as the board and says nothing of how wide the columns are: a long command made the page scroll sideways (Tynn #1337). */
+const OPENED = 'col-span-full contain-inline-size';
 const ROW_EDGE = 'border-l-2 pl-7 pr-5';
 
 /** Dot colour carries STATE. Shape (below) carries what Genie can see. */
@@ -233,7 +235,7 @@ function WaitingBadges({ owner, badges, open, short, onToggle }: { owner: string
 /** An agent's items (or the Genie row's), opened under its row: the Deck's own rows, with their own actions. */
 function WaitingItems({ owner, items, row }: { owner: string; items: readonly DeckItem[]; row: RowProps }) {
     return (
-        <div data-waiting-items={owner} className="col-span-full border-b border-[var(--border-1)] bg-[var(--bg-1)]">
+        <div data-waiting-items={owner} className={`${OPENED} border-b border-[var(--border-1)] bg-[var(--bg-1)]`}>
             <div className="ml-5 border-l-2 border-[var(--accent)]/50">
                 {items.map((item) => <DeckRow key={item.id} item={item} {...row} />)}
             </div>
@@ -251,7 +253,7 @@ function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; roo
     const terminal = useTerminalOpener(onTerminal);
     const k = (n: number) => `${Math.round(n / 1000)}k`;
     return (
-        <div data-row-tray={row.id} className="col-span-full flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]">
+        <div data-row-tray={row.id} className={`${OPENED} flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]`}>
             {tray.target ? (
                 <div data-tray-section="target" className="flex flex-col gap-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Target</span>

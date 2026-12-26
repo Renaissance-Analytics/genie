@@ -175,6 +175,13 @@ try {
         await press(BADGE); await sleep(400);
         const opened = await page.evaluate((id) => document.querySelector(`[data-waiting-items="${id}"] [data-approval-question]`)?.textContent.trim() ?? null, wren.id);
         check(`the-badge-opens-what-waits-${how}`, (text === '1') === (how === 'count') && opened === 'npm run lint', 'one press on it, and the request is under the row', { at: found[0], text, opened });
+        const fits = await page.evaluate((id) => {
+            const items = document.querySelector(`[data-waiting-items="${id}"]`), list = items.closest('[data-surface="dashboard"]').querySelector('[data-dashboard-list]'), edge = document.querySelector('main').getBoundingClientRect().right;
+            let wide = 0;
+            for (let el = items; el; el = el.parentElement) wide = Math.max(wide, el.scrollWidth - el.clientWidth);
+            return { wide, past: [...items.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().right > edge).map((b) => b.textContent), board: Math.round(list.getBoundingClientRect().right), edge: Math.round(edge) };
+        }, wren.id);
+        check(`what-opens-stays-in-the-board-${how}`, fits.wide <= 1 && fits.past.length === 0, 'every answer is in view, and nothing scrolls sideways', fits);
         await shot(`opened-${how}`);
         await press(BADGE); await sleep(400);
     }
