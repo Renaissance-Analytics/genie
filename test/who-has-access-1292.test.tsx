@@ -215,6 +215,8 @@ describe('Settings', () => {
         const mine = settings({ read: () => new Promise<AccessReading>(() => {}) } as unknown as WhoHasAccessApi);
         expect(mine).toMatch(/data-settings-nav="access"[^>]*aria-current="page"/);
         expect(mine).toContain('data-who-has-access="reading"');
+        // Settings writes the page's name above it: once.
+        expect(mine.match(/<h[1-6][^>]*>Who has access</g)).toHaveLength(1);
         const other = settings(undefined);
         expect(other).not.toMatch(/data-who-has-access|data-settings-nav="access"/);
         expect(other).toContain('data-settings-page="remote"');

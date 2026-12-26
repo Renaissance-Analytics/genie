@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deviceLinkProtocol } from '../src/main/device-link-protocol.js';
 import { connectableWorkstations, mintConnectGrant } from '../src/main/tynn-network.js';
 import { listShareLinks, type ShareLink } from '../src/main/tynn-share-links.js';
 import { ConnectMenu } from '../src/renderer/components/ConnectMenu.js';
@@ -53,6 +54,11 @@ describe('the person who opened a link', () => {
     it('another refusal is still what Tynn said, and ends nothing', async () => {
         expect(await grant(410, { error: 'something_else', message: 'Gone for now.' })).toEqual({ ok: false, reason: 'Gone for now.' });
         expect(await grant(500, { error: 'link_expired', message: 'Not now.' })).toEqual({ ok: false, reason: 'Not now.' });
+    });
+    it('the window is told that it is over, and only then', async () => {
+        const opened = (refusal: object) => deviceLinkProtocol({ link: { openRelay: async () => ({ ok: false, stage: 'tynn', refusal: { ok: false, reason: 'Said.', ...refusal } }) } } as unknown as Parameters<typeof deviceLinkProtocol>[0]).call('w', 'openRelay', ['ws_1']);
+        expect([await opened({ accessEnded: true }), await opened({}), await opened({ refusedByTynn: true })]).toEqual([
+            { ok: false, reason: 'Said.', stage: 'tynn', over: true }, { ok: false, reason: 'Said.', stage: 'tynn' }, { ok: false, reason: 'Said.', stage: 'tynn' }]);
     });
 });
 
