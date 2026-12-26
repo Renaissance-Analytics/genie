@@ -1052,7 +1052,10 @@ function ChatFlyoutBody({
                                 <ProviderQuote message={thread.context.stop.providerMessage} details={thread.context.stop.providerDetails} />
                             </div>
                         ) : (
-                            <span>{thread.context.text.replace(/^Broken · /, '')}</span>
+                            <div className="min-w-0">
+                                <span>{thread.context.text.replace(/^Broken · /, '')}</span>
+                                {thread.context.note ? <p data-failure-note="" className="mt-1 whitespace-normal font-sans text-[12px] text-[var(--fg-1)] [overflow-wrap:anywhere]">{thread.context.note}</p> : null}
+                            </div>
                         )}
                     </div>
                 ) : null}

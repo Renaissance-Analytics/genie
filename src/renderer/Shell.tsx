@@ -362,10 +362,10 @@ export interface ShellProps {
     /** `Resume now` while the agent's provider login is held for its rate limit (Tynn #794). */
     onResumeLimit?: ((agentId: string) => unknown) | undefined;
     onProviderLogin?: ((agentId: string) => void) | undefined;
-    /** Claude Code did not start (Tynn #1218): the button of its card. */
     /** An entry of a .codex/config.toml that Genie switched off, put back (Tynn #1246); `entriesOff`: those of the chat's agent, off now. */
     onPutBackEntry?: ((agentId: string, id: string) => Promise<import('../core/codex-not-used.js').CodexPutBack>) | undefined;
     entriesOff?: string | undefined;
+    /** Claude Code did not start (Tynn #1218): the button of its card. */
     onFixStart?: ((agentId: string, fix: import('../core/claude-start-failure.js').StartFix) => Promise<import('./components/StartFailureCard.js').StartFixAnswer>) | undefined;
     /** `Try again` for an agent whose account the provider paused (core/account-pause.ts). */
     onAccountRetry?: ((agentId: string) => unknown) | undefined;

@@ -171,6 +171,8 @@ export interface ChatContext {
     stop?: ProviderStopView;
     /** Claude Code did not start (Tynn #1218): the card with its own words and the button that fixes it. */
     start?: StartFailure;
+    /** What Genie does not do about a failure, and why (Tynn #1246): under its reason. */
+    note?: string;
     /** An overload's retry waiting (Tynn #1060): when it fires, epoch ms, so the line counts down. Absent = none. */
     retryAt?: number;
 }
@@ -246,7 +248,7 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     if (s.failure !== null) {
         // A failure the PROVIDER's stop explains (Tynn #859): the red line says what it means and how often, not the bare code.
         const stop = s.providerStop && s.providerStop.code === s.failure.reason ? s.providerStop : null;
-        return { text: `Broken · ${s.failure.reason}`, tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}) };
+        return { text: `Broken · ${s.failure.reason}`, tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}), ...(s.failure.note ? { note: s.failure.note } : {}) };
     }
     // COMING UP (q_04ce323c): its first message waits for the start, and the line says why.
     // A move to another account (Tynn #1248): between its two processes it is coming up, not stopped.
