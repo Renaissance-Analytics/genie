@@ -2468,7 +2468,7 @@ async function main(): Promise<void> {
         onMcpServers: withMcpRecovery(engineHostOptions.onMcpServers, mcpRecovery),
         // What Codex would not start with (Tynn #1246): the entries left out, on the agent's record, and whether a damaged one can go off.
         noteLeftOut: async (id, left) => (await phoneRegistryNow?.noteMcpLeftOut(id, left)) ?? left,
-        codexSwitchOffered: (record) => { const place = codexPlaceOf(record); return place !== null && codexOff.offered(place); },
+        codexSwitchOffered: (record) => { const place = codexPlaceOf(record); return place === null ? { may: false, why: null } : { may: codexOff.offered(place), why: codexOff.whyNot(place) }; },
         // A reading is stamped with whose it is; one after a while with no read of who is signed in asks again first (#854).
         onHeadroom: headroomArrival({ watch: identityWatch, attribution: readingAttribution, offer: offerReading }),
         // Doctor mode beside Genie holds the workspace it runs an agent in (core/genie-running.ts): a file read, here.

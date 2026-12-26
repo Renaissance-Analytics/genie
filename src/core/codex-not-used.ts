@@ -38,6 +38,17 @@ export type CodexPutBack = { readonly ok: true; readonly words: string } | { rea
 
 export const PUT_IT_BACK = 'Put it back';
 
+/**
+ * Why Genie does not offer to switch a damaged entry off: it limits the agent; it is off already; another file has one of its name;
+ * what would go off is not known for sure; another file cannot be read either; the file is not this workspace's; Genie's own list
+ * cannot be read.
+ */
+export type WhyNotOff = 'limit' | 'off' | 'elsewhere' | 'lines' | 'unsure' | 'other-file' | 'list';
+/** `entry` null: which one it is cannot be told, or is not what stands in the way. */
+export interface NotSwitchedOff { readonly why: WhyNotOff; readonly entry: CodexEntryName | null }
+/** Whether the card has the button; `why` null beside `may` false: nothing is damaged (any more). */
+export interface CodexSwitchOffered { readonly may: boolean; readonly why: string | null }
+
 /** `the server "keep"`, `the setting "model"`. */
 export const entryNamed = ({ name, setting }: CodexEntryName): string => `the ${setting ? 'setting' : 'server'} "${name}"`;
 export const inWords = (list: readonly string[]): string => (list.length < 2 ? list[0] ?? '' : `${list.slice(0, -1).join(', ')} and ${list.at(-1)!}`);
@@ -60,6 +71,20 @@ export function switchOffAsk(plan: CodexSwitchOffPlan): { readonly words: string
         words: `Genie will put # before the lines of ${inWords(plan.entries.map(entryNamed))} in ${plan.file}, so that Codex starts without ${one ? 'it' : 'them'}. Nothing else in it changes, and you can put ${one ? 'it' : 'them'} back.`,
         yes: one ? 'Switch it off' : 'Switch them off',
     };
+}
+
+/** The same as a sentence, on the card where the button would be. */
+export function notSwitchedOffWords({ why, entry }: NotSwitchedOff): string {
+    if (why === 'other-file') return 'Genie leaves this file as it is: it never changes your own Codex settings, nor a file outside this workspace.';
+    const because: Readonly<Record<Exclude<WhyNotOff, 'other-file'>, string>> = {
+        limit: entry !== null && !entry.setting ? 'it also limits what this agent may do' : 'it limits what this agent may do',
+        off: 'it is switched off in that file already',
+        elsewhere: 'another of Codex’s files has a server of the same name, and that one would come in its place',
+        lines: 'it cannot tell for sure which lines are its own and what they do',
+        unsure: 'another of Codex’s files cannot be read either',
+        list: 'it could not read its list of what it switched off before',
+    };
+    return `Genie does not switch ${entry === null ? 'this entry off' : `off ${entryNamed(entry)}`}: ${because[why]}.`;
 }
 
 /** What was done, on the card. */

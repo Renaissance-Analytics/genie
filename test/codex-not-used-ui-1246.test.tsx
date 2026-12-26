@@ -215,7 +215,7 @@ describe('what an agent’s page and its card are given', () => {
 
     const TURN = 'The turn did not finish. The last tool call has no result.';
     const page = (failure: NonNullable<LiveSession['failure']>) => {
-        const session: LiveSession = { running: false, turnState: 'failed', startedAt: 1, pendingApproval: null, failure, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null };
+        const session: LiveSession = { running: false, turnState: 'failed', startedAt: 1, pendingApproval: null, failure, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null };
         act(() => root.render(<AgentView agent={{ id: 'a1', name: 'atlas', provider: 'codex', fidelity: 'declared', cwd: '/w' }} session={session} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} />));
         return q('[data-stream-error]')!.textContent;
     };

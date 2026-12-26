@@ -18,7 +18,7 @@ import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-li
 import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
 import { codexConfigFiles, codexFileInvalid, codexFileProblem, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven, type CodexGiven } from './codex-server-names.js';
-import { leftOutWords, type McpLeftOut } from '../core/codex-not-used.js';
+import { leftOutWords, type CodexSwitchOffered, type McpLeftOut } from '../core/codex-not-used.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { Comms } from '../core/comms.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
@@ -818,7 +818,7 @@ export class SessionHost {
     readonly #onPersonTurn: ((agentId: AgentId) => void) | undefined;
     readonly #onHeadroom: ((provider: string, headroom: Headroom, stamp?: ReadingStamp) => void) | undefined;
     readonly #noteLeftOut: ((agentId: AgentId, left: readonly McpLeftOut[]) => Promise<readonly McpLeftOut[]>) | undefined;
-    readonly #codexSwitchOffered: ((record: AgentRecord) => boolean) | undefined;
+    readonly #codexSwitchOffered: ((record: AgentRecord) => CodexSwitchOffered) | undefined;
     readonly #onMcpServers: ((agentId: AgentId, reports: readonly McpServerReport[]) => void) | undefined;
     /** The workspace's managed-service variables now, for a session starting (serviceEnvDriverOptions). Absent = none. */
     readonly #serviceEnvFor: ((workspaceId: string) => Readonly<Record<string, string>>) | undefined;
@@ -992,7 +992,7 @@ export class SessionHost {
         /** The entries of Codex's files an agent was started without (Tynn #1246), kept on its record; back come those not said yet. */
         noteLeftOut?: (agentId: AgentId, left: readonly McpLeftOut[]) => Promise<readonly McpLeftOut[]>;
         /** Whether the damaged entry of a workspace's .codex/config.toml can be switched off (codex-config-off.ts). */
-        codexSwitchOffered?: (record: AgentRecord) => boolean;
+        codexSwitchOffered?: (record: AgentRecord) => CodexSwitchOffered;
         serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
         /** Make that account's folder ready for a launch in it (Tynn #1182). Never throws. */
         prepareAccount?: (account: AccountRecord) => void;
@@ -1601,8 +1601,11 @@ export class SessionHost {
             cliMissing: () => missingCli(record.provider),
             problemWords: (problem) => {
                 const words = given === null ? null : codexFileProblem(problem, given.broken);
-                // One of the workspace's own files that is not valid TOML: the card can switch the damaged entry off (Tynn #1246).
-                return words !== null && codexFileInvalid(problem) && this.#codexSwitchOffered?.(record) === true ? { cause: 'unknown', words, said: [], ended: null, switchOff: 'codex-entry' } : words;
+                if (words === null || !codexFileInvalid(problem)) return words;
+                // One of the workspace's own files that is not valid TOML: the card can switch the damaged entry off, or says why not (Tynn #1246).
+                const offered = this.#codexSwitchOffered?.(record);
+                if (offered?.may === true) return { cause: 'unknown', words, said: [], ended: null, switchOff: 'codex-entry' };
+                return offered?.why == null ? words : { words, note: offered.why };
             },
             runId,
             clock: () => this.#clock(),
@@ -3629,6 +3632,8 @@ export class SessionHost {
                       at: session.failedAt,
                       // Claude Code did not start (Tynn #1218): the card's cause, its words and how it ended.
                       ...startReasonOf(session),
+                      ...(session.failedAtStart ? { atStart: true as const } : {}),
+                      ...(session.failureNote === null ? {} : { note: session.failureNote }),
                   }
                 : null;
 

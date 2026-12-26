@@ -1059,7 +1059,9 @@ function AgentViewBody({
                                 <span>{session.failure.reason}</span>
                                 {session.providerStop?.code === session.failure.reason && session.providerStop.count > 1 ? <span data-stream-stop-count="">{session.providerStop.count} times</span> : null}
                             </div>
-                            <p className="mt-1 text-[var(--fg-3)]">{session.providerStop?.code === session.failure.reason ? session.providerStop.words : 'The turn did not finish. The last tool call has no result.'}</p>
+                            {session.failure.note ? <p data-failure-note="" className="mt-1 text-[13px] text-[var(--fg-1)] [overflow-wrap:anywhere]">{session.failure.note}</p> : null}
+                            {/* No turn had begun where the start itself failed (Tynn #1246): nothing is said of one. */}
+                            {session.providerStop?.code === session.failure.reason ? <p className="mt-1 text-[var(--fg-3)]">{session.providerStop.words}</p> : session.failure.atStart ? null : <p className="mt-1 text-[var(--fg-3)]">The turn did not finish. The last tool call has no result.</p>}
                             {session.providerStop?.code === session.failure.reason ? <ProviderQuote message={session.providerStop.providerMessage} details={session.providerStop.providerDetails} /> : null}
                         </div>
                     ) : null}

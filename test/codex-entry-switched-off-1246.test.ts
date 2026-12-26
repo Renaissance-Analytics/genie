@@ -232,7 +232,7 @@ describe('why there is no button, in a sentence', () => {
 
     it('the file is not this workspace’s: the person’s own', async () => {
         put(join(home, 'config.toml'), file(BAD));
-        expect(await said()).toBe('Genie leaves this file as it is: it changes only this workspace’s own .codex/config.toml.');
+        expect(await said()).toBe('Genie leaves this file as it is: it never changes your own Codex settings, nor a file outside this workspace.');
     });
 
     it('its own list cannot be read', async () => {

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { putBackWords, type CodexNotUsed, type CodexPutBack, type CodexSwitchOff, entryNamed } from '../core/codex-not-used.js';
+import { notSwitchedOffWords, putBackWords, type NotSwitchedOff, type CodexNotUsed, type CodexPutBack, type CodexSwitchOff, entryNamed } from '../core/codex-not-used.js';
 import { splitBom, tableOf, tomlTable } from './agent-config-files.js';
 import { putBackIn, stillOff, switchOffPlan, type SwitchedEntry, type SwitchPlan } from './codex-config-switch.js';
 import { inTurn, leftAsItIs, readPersonsFile, readPersonsFileSync, replacePersonsFile } from './persons-file.js';
@@ -63,8 +63,8 @@ export class CodexConfigOff {
         return self;
     }
 
-    /** The workspace's file that is damaged, and what can be switched off in it. `plan` null = it cannot be. */
-    #damaged(place: CodexPlace): { readonly file: string; readonly text: string; readonly plan: SwitchPlan | null } | 'elsewhere' | null {
+    /** The workspace's file that is damaged, and what can be switched off in it; or why nothing can be. `null`: none is damaged. */
+    #damaged(place: CodexPlace): { readonly file: string; readonly text: string; readonly plan: SwitchPlan } | NotSwitchedOff | null {
         const own = real(join(place.home, 'config.toml')), taken = new Set<string>();
         let found: { file: string; text: string } | null = null, unsure = false;
         for (const file of [...new Set([...place.files, ...(place.over === null ? [] : [place.over])])]) {
@@ -75,9 +75,10 @@ export class CodexConfigOff {
             if (found === null && text !== 'unreadable' && this.#mayWrite(place, file, own)) found = { file, text };
             else unsure = true;
         }
-        if (found === null) return unsure ? 'elsewhere' : null;
+        if (found === null) return unsure ? { why: 'other-file', entry: null } : null;
         // Another file that nobody here can read may have the same entry.
-        return { ...found, plan: unsure ? null : switchOffPlan(found.text, (name) => taken.has(name)) };
+        const plan = unsure ? { why: 'unsure' as const, entry: null } : switchOffPlan(found.text, (name) => taken.has(name));
+        return plan === null || 'why' in plan ? plan : { ...found, plan };
     }
 
     /** A file of this workspace, not one a link leads to elsewhere, nor the person's own. */
@@ -93,7 +94,15 @@ export class CodexConfigOff {
     offered(place: CodexPlace): boolean {
         if (!this.#known) return false;
         const found = this.#damaged(place);
-        return found !== null && found !== 'elsewhere' && found.plan !== null;
+        return found !== null && 'plan' in found;
+    }
+
+    /** Why it is not, in a sentence; `null`: it is, or nothing is damaged. */
+    whyNot(place: CodexPlace): string | null {
+        const found = this.#damaged(place);
+        if (found === null) return null;
+        if ('why' in found) return notSwitchedOffWords(found);
+        return this.#known ? null : notSwitchedOffWords({ why: 'list', entry: null });
     }
 
     /** `agreed` null, or for another file than is there now: only says what would be done. */
@@ -102,7 +111,7 @@ export class CodexConfigOff {
             if (!this.#known) return { ok: false, reason: NOT_KNOWN };
             const found = this.#damaged(place);
             if (found === null) return { ok: true, done: true, off: [] };
-            if (found === 'elsewhere' || found.plan === null) return { ok: false, reason: 'Genie cannot tell for sure what it may switch off here, so it changed nothing.' };
+            if ('why' in found) return { ok: false, reason: notSwitchedOffWords(found) };
             const { file, plan } = found;
             const mark = createHash('sha256').update(found.text).update(plan.text).digest('hex').slice(0, 16);
             const entries = plan.entries.map(({ name, setting }) => ({ name, setting }));

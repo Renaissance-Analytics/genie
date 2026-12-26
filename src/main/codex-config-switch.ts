@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { CodexEntryName } from '../core/codex-not-used.js';
+import type { CodexEntryName, NotSwitchedOff, WhyNotOff } from '../core/codex-not-used.js';
 import { splitBom, tableOf, tomlTable, type Table } from './agent-config-files.js';
 
 /**
@@ -9,7 +9,7 @@ import { splitBom, tableOf, tomlTable, type Table } from './agent-config-files.j
  * There is a plan only where Genie can show two things. Every other entry keeps its value: each is read by itself, and the file
  * without the damaged entry reads the same as the file with it switched off. And nothing that LIMITS the agent goes off with it (an
  * approval, the sandbox, a permission, a list of tools, a hook, trust, `enabled = false`): what cannot be read well enough to know that
- * is not touched.
+ * is not touched. Then the answer is why, which the card says.
  */
 /** Lines of an entry that stand together, as they were and as they are while it is off. */
 export interface SwitchedPiece { readonly was: string; readonly off: string }
@@ -57,31 +57,42 @@ function blocksOf(lines: readonly string[]): Block[] {
 function read(text: string): Table | null { try { return tomlTable(text); } catch { return null; } }
 const textOf = (lines: readonly string[], { from, to }: Pick<Block, 'from' | 'to'>): string => lines.slice(from, to).join('');
 
-/** A key that limits the agent, anywhere in what a line says. */
-function limits(table: Table): boolean {
-    return Object.entries(table).some(([key, value]) => {
-        if (key === 'enabled') return value !== true;
-        if (key === TIME_LIMIT) return false;
-        if (LIMIT.test(key)) return true;
+type Why = Extract<WhyNotOff, 'lines' | 'limit' | 'off'>;
+/** Of several reasons the one that is true of all: what is not known for sure is not said to be a limit. */
+const first = (reasons: readonly (Why | null)[]): Why | null => (['lines', 'limit', 'off'] as const).find((why) => reasons.includes(why)) ?? null;
+
+/** A key that limits the agent, anywhere in what a line says; `own`: a key of the entry itself. */
+function limits(table: Table, own: boolean): Why | null {
+    return first(Object.entries(table).map(([key, value]) => {
+        if (key === 'enabled') return value === true ? null : own && value === false ? 'off' : 'lines';
+        if (key === TIME_LIMIT) return null;
+        if (LIMIT.test(key)) return 'limit';
         const inner = NAMES.includes(key) ? null : tableOf(value);
-        return inner !== null && limits(inner);
-    });
+        return inner === null ? null : limits(inner, false);
+    }));
 }
 
-/** Whether a line of the entry may go off: what it is is known, and it is no limit. `under`: the header it is under. */
-function mayGo(line: string, under: readonly string[]): boolean {
+/** The key of a line that does not read, when it is a limit by its name. */
+function limitKey(line: string): string | null {
+    const key = /^[ \t]*([A-Za-z0-9_-]+)[ \t]*=/.exec(bare(line))?.[1];
+    return key !== undefined && key !== TIME_LIMIT && LIMIT.test(key) ? key : null;
+}
+
+/** Why a line of the entry may not go off; `null`: what it is is known, and it is no limit. `under`: the header it is under. */
+function whyStays(line: string, under: readonly string[]): Why | null {
     const text = bare(line);
     // A comment holds no control character either, and what stands across lines cannot be told from its neighbours.
-    if (/[\x00-\x08\x0b-\x1f\x7f]/.test(text) || text.includes('"""') || text.includes("'''")) return false;
+    if (/[\x00-\x08\x0b-\x1f\x7f]/.test(text) || text.includes('"""') || text.includes("'''")) return 'lines';
     const head = headerOf(line);
-    if (head !== null) return !head.path.slice(2).some((part) => LIMIT.test(part));
+    if (head !== null) return head.path.slice(2).some((part) => LIMIT.test(part)) ? 'limit' : null;
     const alone = read(text);
-    if (alone !== null) return NAMES.includes(under[2] ?? '') || !limits(alone);
+    if (alone !== null) return NAMES.includes(under[2] ?? '') ? null : limits(alone, under.length === 2);
     // A header nobody can read: whose the lines after it are is not known.
-    if (/^[ \t]*\[/.test(text) || text.includes('mcp_servers') || (!text.includes('=') && !PART.test(text))) return false;
+    if (/^[ \t]*\[/.test(text) || text.includes('mcp_servers') || (!text.includes('=') && !PART.test(text))) return 'lines';
     // Written with an escape, a key's name could hide what it is.
-    if ((text.split('=')[0] ?? '').includes('\\') || (text.includes('{') && text.includes('\\'))) return false;
-    return !LIMIT.test(text.replaceAll(TIME_LIMIT, '')) && !/\benabled\b/.test(text);
+    if ((text.split('=')[0] ?? '').includes('\\') || (text.includes('{') && text.includes('\\'))) return 'lines';
+    if (limitKey(text) !== null) return 'limit';
+    return LIMIT.test(text.replaceAll(TIME_LIMIT, '')) || /\benabled\b/.test(text) ? 'lines' : null;
 }
 
 function settingOf(line: string): string | null {
@@ -89,31 +100,48 @@ function settingOf(line: string): string | null {
     return key !== undefined && SETTINGS.includes(key) ? key : null;
 }
 
-/** The damaged entry nearest the top, and its lines; `null` = it cannot be told, or it may not go off. */
-function damaged(lines: readonly string[], elsewhere: (name: string) => boolean): { entry: CodexEntryName; at: number[] } | null {
+const UNKNOWN: NotSwitchedOff = { why: 'lines', entry: null };
+
+/** A damaged part that is no server, nor a setting that may go off: whether it is known to be a limit. */
+function limitOf(lines: readonly string[], block: Block): NotSwitchedOff {
+    if (/"""|'''/.test(textOf(lines, block))) return UNKNOWN;
+    if (block.path.some((part) => LIMIT.test(part))) return { why: 'limit', entry: null };
+    // The first line that does not read by itself; one that opens a list over several lines may be right.
+    const line = lines.slice(block.from, block.to).find((one) => !blank(one) && headerOf(one) === null && read(bare(one)) === null);
+    const key = line === undefined || /[[{][ \t]*(?:#.*)?$/.test(bare(line)) ? null : limitKey(line);
+    return key === null ? UNKNOWN : { why: 'limit', entry: block.path.length === 0 ? { name: key, setting: true } : null };
+}
+
+/** The damaged entry nearest the top, and its lines; or why it does not go off. */
+function damaged(lines: readonly string[], elsewhere: (name: string) => boolean): { entry: CodexEntryName; at: number[] } | NotSwitchedOff {
     const blocks = blocksOf(lines);
-    if (blocks.some(({ quoted }) => quoted)) return null;
+    if (blocks.some(({ quoted }) => quoted)) return UNKNOWN;
     // Each may be right by itself: then it is one that is there twice, or fits none of those before it.
     const bad = blocks.find((block) => block.open || read(textOf(lines, block)) === null)
         ?? blocks.find((block) => read(textOf(lines, { from: 0, to: block.to })) === null);
-    if (bad === undefined) return null;
+    if (bad === undefined) return UNKNOWN;
     if (bad.path.length === 0) {
         const at = Array.from({ length: bad.to }, (_, n) => n).find((n) => settingOf(lines[n]!) !== null && read(bare(lines[n]!)) === null);
-        if (at === undefined || /[[{\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|"""|'''/.test(lines[at]!)) return null;
+        if (at === undefined) return limitOf(lines, bad);
+        if (/[[{\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|"""|'''/.test(lines[at]!)) return UNKNOWN;
         return { entry: { name: settingOf(lines[at]!)!, setting: true }, at: [at] };
     }
     const name = bad.path[0] === 'mcp_servers' ? bad.path[1] : undefined;
     // Off here, one that another file has too would still be there: with other values, or without what this one limits.
-    if (name === undefined || !/^[A-Za-z0-9_-]+$/.test(name) || elsewhere(name)) return null;
-    const at: number[] = [];
+    if (name === undefined) return limitOf(lines, bad);
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) return UNKNOWN;
+    const entry: CodexEntryName = { name, setting: false };
+    if (elsewhere(name)) return { why: 'elsewhere', entry };
+    const at: number[] = [], stays: (Why | null)[] = [];
     for (const block of blocks.filter(({ path }) => path[0] === 'mcp_servers' && path[1] === name)) {
         for (let n = block.from; n < block.to; n += 1) {
             if (blank(lines[n]!)) continue;
-            if (!mayGo(lines[n]!, block.path)) return null;
+            stays.push(whyStays(lines[n]!, block.path));
             at.push(n);
         }
     }
-    return { entry: { name, setting: false }, at };
+    const why = first(stays);
+    return why === null ? { entry, at } : why === 'lines' ? UNKNOWN : { why, entry };
 }
 
 /** Everything `part` says is in `whole`, with the same value. */
@@ -129,28 +157,30 @@ function within(part: unknown, whole: unknown): boolean {
     return Array.isArray(part) && part.length === 1 && tableOf(part[0]) !== null && Array.isArray(whole) && whole.some((one) => within(part[0], one));
 }
 
-/** `elsewhere`: whether another of Codex's files has a server of that name. `null`: there is nothing to switch off, or Genie may not. */
-export function switchOffPlan(text: string, elsewhere: (name: string) => boolean): SwitchPlan | null {
+/** `elsewhere`: whether another of Codex's files has a server of that name. `null`: the file reads, there is nothing to switch off. */
+export function switchOffPlan(text: string, elsewhere: (name: string) => boolean): SwitchPlan | NotSwitchedOff | null {
     const { bom, body } = splitBom(text);
-    if (read(body) !== null || /\r(?!\n)/.test(body)) return null;
+    if (read(body) !== null) return null;
+    if (/\r(?!\n)/.test(body)) return UNKNOWN;
     const was = linesOf(body), now = [...was], gone = new Set<number>(), found: { entry: CodexEntryName; at: number[] }[] = [];
     while (read(now.join('')) === null) {
-        const next = found.length === MOST ? null : damaged(now, elsewhere);
-        if (next === null || next.at.length === 0) return null;
+        const next = found.length === MOST ? UNKNOWN : damaged(now, elsewhere);
+        if ('why' in next) return next;
+        if (next.at.length === 0) return UNKNOWN;
         for (const n of next.at) { now[n] = `# ${now[n]!}`; gone.add(n); }
         found.push(next);
     }
     const result = read(now.join(''))!, left = read(was.map((line, n) => (gone.has(n) ? '' : line)).join(''));
-    if (left === null || !isDeepStrictEqual(result, left)) return null;
+    if (left === null || !isDeepStrictEqual(result, left)) return UNKNOWN;
     // It is named in another way too: a part of it would stay.
-    if (found.some(({ entry }) => has(result, entry))) return null;
+    if (found.some(({ entry }) => has(result, entry))) return UNKNOWN;
     for (const block of blocksOf(was)) {
         const alone = read(was.slice(block.from, block.to).filter((_, n) => !gone.has(block.from + n)).join(''));
-        if (alone === null || !within(alone, result)) return null;
+        if (alone === null || !within(alone, result)) return UNKNOWN;
     }
     const whole = now.join(''), entries = found.map(({ entry, at }) => ({ ...entry, pieces: piecesOf(at, was, now) }));
     // Two that read alike could not be told apart when they are put back.
-    if (entries.some(({ pieces }) => pieces.some(({ off }) => placesOf(whole, off).length !== 1))) return null;
+    if (entries.some(({ pieces }) => pieces.some(({ off }) => placesOf(whole, off).length !== 1))) return UNKNOWN;
     return { entries, text: `${bom}${whole}` };
 }
 
