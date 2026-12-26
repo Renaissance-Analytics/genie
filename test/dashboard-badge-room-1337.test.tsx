@@ -32,7 +32,7 @@ describe('the columns that fit, with what waits', () => {
     });
     it('CONTROL: where nothing waits the board is as it was, and an unmeasured one draws all', () => {
         const none = [{ word: 'Working', badges: [] }];
-        for (const width of [1_000, 552, 402, 300]) expect(view.fitBoard(DRAWN, { width, names, status: none })).toEqual({ columns: view.fitColumns(DRAWN, { width, names }), short: false });
+        for (const width of [1_000, 552, 402, 200]) expect(view.fitBoard(DRAWN, { width, names, status: none })).toEqual({ columns: view.fitColumns(DRAWN, { width, names }), short: false });
         expect(view.fitBoard(DRAWN, { width: null, names, status: waits })).toEqual({ columns: DRAWN, short: false });
     });
     it('the Status column is never narrower than what it must show whole', () => {
