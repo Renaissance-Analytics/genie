@@ -135,6 +135,20 @@ function replyScript() {
         return typeof script.text === 'string' ? script : null;
     } catch { return null; }
 }
+/**
+ * LIMITS MODE (scripts/notices-letters-cdp.mjs, Tynn #1342): while `<tmpdir>/genie-stub-codex-limits` holds `{ owner, usedPercent,
+ * resetsAt }` with a live owner pid, a turn first says that much of the 5-hour window is used, as Codex does. Read at each turn.
+ * Without the file nothing below changes.
+ */
+function limitsScript() {
+    const marker = join(tmpdir(), 'genie-stub-codex-limits');
+    if (!existsSync(marker)) return null;
+    try {
+        const script = JSON.parse(readFileSync(marker, 'utf8'));
+        process.kill(script.owner, 0);
+        return typeof script.usedPercent === 'number' && typeof script.resetsAt === 'number' ? script : null;
+    } catch { return null; }
+}
 /** The `genie` MCP server this provider was given (thread/start or thread/resume): `{ url, headers }`, or null. */
 let genieServer = null;
 function keepGenieServer(params) {
@@ -456,6 +470,8 @@ function handle(frame) {
             const command = commandScript();
             const quiet = command === null && !existsSync(RECORD_SERVERS) && askScript() === null && quietAfterAsk();
             respond(id, { turn: { id: TURN_ID } });
+            const limits = limitsScript();
+            if (limits) send({ jsonrpc: '2.0', method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: limits.usedPercent, windowDurationMins: 300, resetsAt: limits.resetsAt }, secondary: null } } });
 
             if (command !== null) {
                 setTimeout(() => askForApproval(command), 50);
