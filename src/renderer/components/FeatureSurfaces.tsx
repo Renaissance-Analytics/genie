@@ -3311,7 +3311,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         makes this machine reachable through the Tynn relay (main.ts relayAfterSwitch), so it says Tynn first. */}
                     <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
                         <Switch checked={remote.enabled} onCheckedChange={(checked) => onAction({ kind: 'settings.set', key: 'remote_access', value: checked })} aria-label="Let your other machines reach this Genie" />
-                        <span>{remote.enabled
+                        <span>{remote.enabled && remote.machineLock ? `Remote access is on, but nothing can reach ${remote.host} while it is locked.` : remote.enabled
                             // Too old for Tynn (Tynn #1106): the relay is off until Genie is updated; the tailnet is not Tynn's.
                             ? tynnTooOld.tooOld ? `Remote access is on, but your other machines cannot reach ${remote.host} through Tynn until Genie is updated. Devices on your tailnet still can.` : `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.`
                             : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
@@ -3333,7 +3333,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                                 <>
                                     <span>This machine is registered with <span className="font-mono">{remote.tynnWorkstation.host.replace(/^https?:\/\//, '')}</span> as workstation <span className="font-mono text-xs">{remote.tynnWorkstation.workstationId}</span></span>
                                     {/* Reachable over the Tynn relay (Tynn #838), or why not — Tynn's own words. */}
-                                    {remote.tynnWorkstation.relay ? (
+                                    {remote.tynnWorkstation.relay && !remote.machineLock ? (
                                         <span data-tynn-relay={remote.tynnWorkstation.relay.state} className="basis-full text-xs text-[var(--fg-3)]">
                                             {remote.tynnWorkstation.relay.state === 'reachable' ? `Reachable through the Tynn relay (${remote.tynnWorkstation.relay.relay.replace(/^wss?:\/\//, '')}).`
                                                 : remote.tynnWorkstation.relay.state === 'reconnecting' ? <>Reconnecting to the Tynn relay since <time dateTime={new Date(remote.tynnWorkstation.relay.since).toISOString()}>{sinceWords(remote.tynnWorkstation.relay.since, now)}</time>: {remote.tynnWorkstation.relay.reason}.</>

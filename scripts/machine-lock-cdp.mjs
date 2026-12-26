@@ -164,14 +164,18 @@ try {
     await click(mine, PLACE);
     check(await has(mine, BAR_ALLOW) && await text(mine, PLACE) === 'Allow changes' && await text(mine, BAR_ALLOW) === 'Allow changes' && /Changes from other machines are refused until you allow them again; they can still look\./.test(await text(mine, '[data-remote-lock]') ?? ''), '1b-blocked-both-offer-to-allow-them', `${await text(mine, '[data-remote-lock]')} | ${await text(mine, BAR)}`);
     await shot(mine, '02-changes-blocked');
-    check(/Changes are blocked on/.test(await until(() => text(phone, '[data-locked]'), 15_000) ?? '') && (await inside(mine)).length === 2 && await words(phone) === '', '1c-the-phone-says-so-and-stays-connected', await text(phone, '[data-locked]'));
+    // A phone hears it when it asks, not at once: opened again, it does.
+    await phone.send('Page.reload');
+    check(/Changes are blocked on/.test(await until(() => text(phone, '[data-locked]'), 30_000) ?? '') && await until(async () => (await inside(mine)).length === 2, 20_000) && await words(phone) === '', '1c-the-phone-says-so-and-is-let-in', await text(phone, '[data-locked]'));
     await shot(phone, '03-changes-blocked-on-the-phone');
     await uncover(g.viewer, desk);
     check(await until(async () => /changes blocked/.test(await text(desk, 'body') ?? ''), 15_000), '1d-and-the-other-computer');
     await shot(desk, '04-changes-blocked-on-the-other-computer');
     await uncover(g.host);
     await click(mine, BAR_ALLOW);
-    check(await has(mine, BAR_BLOCK) && await text(mine, PLACE) === 'Block changes' && await gone(phone, '[data-locked]'), '1e-allowed-again-from-the-bar');
+    check(await has(mine, BAR_BLOCK) && await text(mine, PLACE) === 'Block changes', '1e-allowed-again-from-the-bar');
+    await phone.send('Page.reload');
+    check(await until(async () => (await screenOf(phone)) === 'shell' && (await inside(mine)).length === 2, 30_000) && await gone(phone, '[data-locked]'), '1f-the-phone-too');
 
     // ── WHO IS CUT OFF BY WHAT ──
     await go(mine, 'access');

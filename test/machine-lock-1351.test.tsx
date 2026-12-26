@@ -463,6 +463,13 @@ describe('Remote access on the machine itself', () => {
         expect(html).toContain(`href="${MANAGE}"`);
         expect(html).toContain('Unlock on tynn.example');
     });
+    it('and nothing there says that it can be reached', () => {
+        const tynnWorkstation = { registered: true, host: HOST, workstationId: 'ws_own', role: null, relay: { state: 'reachable', relay: 'wss://relay.example' } } as unknown as NonNullable<RemoteSection['tynnWorkstation']>;
+        const open = page(remote({ tynnWorkstation })), locked = page(remote({ tynnWorkstation, machineLock: VIEW }));
+        expect(open).toMatch(/Your other machines can reach studio through Tynn[\s\S]*Reachable through the Tynn relay/);
+        expect(locked).not.toMatch(/can reach studio through Tynn|Reachable through/);
+        expect(locked).toContain('Remote access is on, but nothing can reach studio while it is locked.');
+    });
     it.each<[string, RemoteSection, boolean, RegExp, string | null]>([
         ['signed-out', remote({ machineLock: { ...VIEW, signedOut: true } }), false, /Sign in to Tynn to unlock it/, 'machine-lock-sign-in'],
         ['removed', remote({ machineLock: VIEW, tynnWorkstation: { registered: false, removed: true, reason: 'removed' } }), false, /Add it again under Who has access/, 'machine-lock-access'],
