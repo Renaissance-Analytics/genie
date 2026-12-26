@@ -1469,8 +1469,8 @@ function DesktopApp({ bridge }: AppProps) {
         // A window that drives another machine keeps a refusal under its title bar.
         saidElsewhere: () => remote.state?.connected === true,
     });
-    const switchAccount = useCallback((provider: string, choose?: string): void => {
-        void resolvedBridge?.switchAccount?.(provider, choose).then((r) => { if (!r.ok) { showAlert({ title: 'The switch could not start', body: r.reason, action: { label: 'Retry', run: () => switchAccount(provider, choose) } }); return; } openCompanion(r, 'Switch account'); }, () => {});
+    const switchAccount = useCallback(async (provider: string, choose?: string): Promise<void> => {
+        await resolvedBridge?.switchAccount?.(provider, choose).then((r) => { if (!r.ok) { showAlert({ title: 'The switch could not start', body: r.reason, action: { label: 'Retry', run: () => { void switchAccount(provider, choose); } } }); return; } openCompanion(r, 'Switch account'); }, () => {});
     }, [resolvedBridge, showAlert, openCompanion]);
     const accountsAct = useCallback(async (action: AccountsAction): Promise<AccountsActResult> => {
         const r = (await resolvedBridge?.accountsAct?.(action)) ?? { ok: false as const, reason: 'Genie’s host is not connected yet.' };
@@ -1602,7 +1602,7 @@ function DesktopApp({ bridge }: AppProps) {
     const { detail: chatDetail, problem: chatProblem } = useAgentDetail(resolvedBridge, chatSubject, false);
     // What was pressed is over once the host shows its outcome, answered or not (Tynn #1285).
     const knownAccounts = useMemo(() => accountsSnapshot?.providers.flatMap((p) => p.accounts), [accountsSnapshot]);
-    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
+    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
 
     // The selected stream row — the Inspector's subject. Deliberately NOT in the URL: the
     // design says the Inspector is closed on arrival and does not remember being open across
@@ -2927,7 +2927,7 @@ function DesktopApp({ bridge }: AppProps) {
             }}
             onAccountRetry={(agentId) => resolvedBridge?.accountRetry?.(agentId)}
             onDesignLogin={(agentId) => resolvedBridge?.designLogin?.(agentId).then((r) => { if (r.ok) openCompanion(r, 'Design sign-in'); return r; })}
-            onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: chatAgents.find((a) => a.id === agentId)?.provider ?? 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}
+            onMoveNow={(agentId, options) => accountsAct({ kind: 'move-now', provider: chatAgents.find((a) => a.id === agentId)?.provider ?? 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) })}
             onChooseProviderProgram={chooseProviderProgram ?? undefined}
             onStartAgent={startSaid}
             onSafeModeStartAgent={restartOne}

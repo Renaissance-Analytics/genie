@@ -382,7 +382,7 @@ export interface AgentViewProps {
     /** `Resume now` while the agent's provider login is held for its rate limit (Tynn #794). */
     onResumeLimit?: ((agentId: string) => unknown) | undefined;
     /** Tynn #1084: `Restart on <active> now` for one that stays on another account than the active one. */
-    onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => void) | undefined;
+    onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => unknown) | undefined;
     /** `Log in to <provider>` for a signed-out agent (the owner, 2026-10-18). */
     onProviderLogin?: ((agentId: string) => unknown) | undefined;
     /** `Try again` for an agent whose ACCOUNT the provider paused (the owner, 2026-10-21): every agent on that login comes back. */
@@ -937,7 +937,7 @@ function AgentViewBody({
                                 </Button>
                                 {askFresh ? (
                                     <span className="absolute right-0 top-full z-50 mt-1 block w-72">
-                                        <MoveFreshConfirm to={session.account.stays.label} onConfirm={() => { setAskFresh(false); onMoveNow(agent.id, { fresh: true }); }} onCancel={() => setAskFresh(false)} />
+                                        <MoveFreshConfirm of={agent.id} to={session.account.stays.label} onConfirm={() => Promise.resolve(onMoveNow(agent.id, { fresh: true })).then((r) => { if (!isNo(r)) setAskFresh(false); return r; })} onCancel={() => setAskFresh(false)} />
                                     </span>
                                 ) : null}
                             </span>

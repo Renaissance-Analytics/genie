@@ -1,7 +1,8 @@
-import { Badge, Button, Callout, Icon, Input } from '@particle-academy/react-fancy';
+import { Badge, Callout, Icon, Input } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { Acts } from '../only-look.js';
-import type { AccountsAction } from '../../core/account-settings.js';
+import { pressOf, type AccountsAction } from '../../core/account-settings.js';
+import { HostButton } from './HostButton.js';
 import { mismatchWords, type ClaudeAccountLive, type ClaudeSignInView } from '../../core/claude-accounts.js';
 
 /**
@@ -12,9 +13,9 @@ export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onA
     const [code, setCode] = useState('');
     const send = () => {
         const value = code.trim();
-        if (!value || !signIn.requestId) return;
+        if (!value || !signIn.requestId) return undefined;
         setCode('');
-        void onAct?.({ kind: 'submit-code', requestId: signIn.requestId, code: value });
+        return onAct?.({ kind: 'submit-code', requestId: signIn.requestId, code: value });
     };
     return (
         <Callout color="blue" icon={<Icon name="log-in" size="sm" />} data-sign-in-pending={signIn.accountId}>
@@ -24,11 +25,11 @@ export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onA
             <Acts>{signIn.state === 'code' ? (
                 <div data-sign-in-code="" className="mt-1.5 flex items-center gap-1.5">
                     <Input size="sm" value={code} onValueChange={setCode} aria-label={`Sign-in code for ${signIn.label}`} autoComplete="off" className="flex-1" />
-                    <Button type="button" size="xs" data-action="sign-in-send-code" disabled={!code.trim()} onClick={send}>Send</Button>
+                    <HostButton action="accounts.send-code" of={signIn.requestId} type="button" size="xs" data-action="sign-in-send-code" disabled={!code.trim()} run={send}>Send</HostButton>
                 </div>
             ) : null}
             <div className="mt-1.5 flex gap-1.5">
-                <Button type="button" size="xs" variant="ghost" data-action="sign-in-cancel" onClick={() => { void onAct?.({ kind: 'cancel-sign-in', id: signIn.accountId }); }}>Cancel</Button>
+                <HostButton {...pressOf({ kind: 'cancel-sign-in', id: signIn.accountId })} type="button" size="xs" variant="ghost" data-action="sign-in-cancel" run={() => onAct?.({ kind: 'cancel-sign-in', id: signIn.accountId })}>Cancel</HostButton>
             </div></Acts>
         </Callout>
     );

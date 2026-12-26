@@ -18,6 +18,9 @@ export interface HostChoiceProps<V> {
     children: (at: { change: (value: V) => void; busy: boolean }) => ReactNode;
 }
 
+/** An answer for `run`: no, and why is said elsewhere on the page already. */
+export const SAID = Symbol('said');
+
 /** An answer that says no. */
 export const isNo = (answer: unknown): boolean => answer === false || (answer !== null && typeof answer === 'object' && 'ok' in answer && answer.ok === false);
 
@@ -29,7 +32,7 @@ const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || JSON.string
  * 30 s is too, and then it can be changed again.
  */
 export function HostChoice<V>({ action, of, value, run, className = '', children }: HostChoiceProps<V>) {
-    const work = useHostWork(action, of), busy = work.on && !work.late;
+    const work = useHostWork(action, of), late = work.late && !work.theirs, busy = work.theirs || (work.on && !late);
     const now = useRef(value), shown = useRef<(() => void) | null>(null);
     useEffect(() => {
         if (same(now.current, value)) return;
@@ -43,7 +46,7 @@ export function HostChoice<V>({ action, of, value, run, className = '', children
         const before = now.current;
         work.start(async () => {
             const answer = await run(to);
-            if (!isNo(answer) && same(now.current, before)) await new Promise<void>((done) => { shown.current = done; });
+            if (answer !== SAID && !isNo(answer) && same(now.current, before)) await new Promise<void>((done) => { shown.current = done; });
             return answer;
         });
     };
@@ -52,7 +55,7 @@ export function HostChoice<V>({ action, of, value, run, className = '', children
             <Popover.Trigger className={`inline-flex min-w-0 max-w-full items-center gap-2 ${className}`}>
                 {children({ change, busy })}
                 {busy ? <span data-choice-saving="" role="status" className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Saving…</span> : null}
-                {work.late ? <span data-choice-late="" role="status" className="shrink-0 text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
+                {late ? <span data-choice-late="" role="status" className="shrink-0 text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
             </Popover.Trigger>
             <HostSaid action={action} me={work.me} refused={work.refused} onDismiss={work.clear} />
         </Popover>

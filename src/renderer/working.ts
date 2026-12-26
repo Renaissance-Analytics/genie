@@ -66,7 +66,7 @@ export class Working {
         const before = this.#said;
         // Each part of the window passes on what it reads; what it does not name stays as it was.
         const now: HostSays = this.#said = { ...before, ...Object.fromEntries(Object.entries(says).filter(([, said]) => said !== undefined)) };
-        let ended = false;
+        let ended = now.atWork !== before?.atWork;
         for (const kept of [this.#on, this.#failed]) for (const [key, press] of kept) if (press.over?.(before, now)) { kept.delete(key); ended = true; }
         if (ended) this.#emit();
     }
@@ -89,6 +89,8 @@ export class Working {
     }
 
     on(key: string): boolean { return this.#on.has(key); }
+    /** The host says it is at it (HostSays.atWork), whoever asked. */
+    theirs(action: string, of: string): boolean { return this.#said?.atWork?.some((w) => w.action === action && w.of === of) === true; }
     /** No answer came for NO_ANSWER_MS, and none has since. */
     late(key: string): boolean { return this.#on.get(key)?.late === true; }
     /** The person read why it failed and put it away. */

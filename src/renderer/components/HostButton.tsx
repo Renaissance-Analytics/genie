@@ -30,10 +30,10 @@ export function hostSays(says: HostSays): void { work.look(says); }
 type OnScreen = { readonly agent: { readonly id: string }; readonly session: LiveSession | null } | null;
 const NONE: readonly OnScreen[] = [];
 /** Passed on each time it changes, by what reads it: the window, its shell, the phone. `onScreen`: the agents shown, always as many. */
-export function useHostSays({ rows, flows, offers, accounts, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE): void {
+export function useHostSays({ rows, flows, offers, accounts, atWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE): void {
     useEffect(() => {
-        hostSays({ ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, mcp, update });
-    }, [rows, flows, offers, accounts, mcp, update, ...onScreen]);
+        hostSays({ ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, atWork, mcp, update });
+    }, [rows, flows, offers, accounts, atWork, mcp, update, ...onScreen]);
 }
 
 /** What a remote bridge answers for every call it was still waiting on when its connection went (remote-bridge.ts). */
@@ -51,7 +51,10 @@ export function useHostWork(action: HostActionName, of: string | undefined, duri
     const key = keyOf({ action, of, during }), me = useId();
     useLayoutEffect(() => work.draw(key, me), [key, me]);
     return {
-        me, on: work.on(key), late: work.late(key), refused: work.says(key) === me ? work.failed(key) : null,
+        me, on: work.on(key), late: work.late(key),
+        /** The host is at it, whoever asked: in this window, in another, on another machine. */
+        theirs: work.theirs(action, of ?? ''),
+        refused: work.says(key) === me ? work.failed(key) : null,
         clear: () => work.clear(key),
         heard: () => work.heard(key),
         /** Asks it; its answer is shown. */
@@ -63,6 +66,13 @@ export function useHostWork(action: HostActionName, of: string | undefined, duri
 export interface HostAsk { readonly action: HostActionName; readonly of?: string | undefined; readonly during?: string | number | null | undefined }
 const keyOf = ({ action, of, during }: HostAsk): string => `${action} ${of ?? ''} ${during ?? ''}`;
 
+/** Whether something is under way, asked for here or anywhere: for a control that has to wait for another one. */
+export function useAtWork(): (ask: HostAsk) => boolean {
+    const [, draw] = useReducer((n: number) => n + 1, 0);
+    useLayoutEffect(() => work.subscribe(draw), []);
+    return (ask) => work.theirs(ask.action, ask.of ?? '') || (work.on(keyOf(ask)) && !work.late(keyOf(ask)));
+}
+
 /** What a menu's items asked, shown at the button that opens it: the menu closes with the press (HostMenu.tsx). */
 export function useMenuWork(asks: readonly HostAsk[]) {
     const [, draw] = useReducer((n: number) => n + 1, 0);
@@ -70,7 +80,9 @@ export function useMenuWork(asks: readonly HostAsk[]) {
     const me = useId(), keys = asks.map(keyOf);
     useLayoutEffect(() => { const gone = keys.map((key) => work.draw(key, me)); return () => { for (const go of gone) go(); }; }, [keys.join('|'), me]);
     const said = asks.find((ask) => work.says(keyOf(ask)) === me && work.failed(keyOf(ask)) !== null) ?? null;
-    return { me, busy: keys.some((key) => work.on(key) && !work.late(key)), late: keys.some((key) => work.late(key)), said, refused: said === null ? null : work.failed(keyOf(said)), clear: () => { if (said !== null) work.clear(keyOf(said)); } };
+    /** An entry's press, when the entry is gone with its menu. */
+    const start = (ask: HostAsk, run: (theirs: Theirs) => unknown) => work.start(keyOf(ask), run, { again: HOST_ACTIONS[ask.action].again, by: me, over: (before, now) => pressOver(ask.action, ask.of ?? '', before, now) });
+    return { me, start, busy: asks.some((ask) => work.theirs(ask.action, ask.of ?? '')) || keys.some((key) => work.on(key) && !work.late(key)), late: asks.some((ask) => work.late(keyOf(ask)) && !work.theirs(ask.action, ask.of ?? '')), said, refused: said === null ? null : work.failed(keyOf(said)), clear: () => { if (said !== null) work.clear(keyOf(said)); } };
 }
 
 /** What is said at the control: why not, or that no answer came. Only its own button closes it. */
@@ -88,9 +100,10 @@ export function HostSaid({ action, me, refused, onDismiss }: { action: HostActio
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, during, run, underWay = false, busyWords, disabled, children, className, ...button }: HostButtonProps) {
+export function HostButton({ action, of, during, run, underWay: said = false, busyWords, disabled, children, className, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
     const asked = useHostWork(action, of, during), { me, refused } = asked;
+    const underWay = said || asked.theirs;
     const late = !underWay && asked.late, busy = (asked.on || underWay) && !late;
     const bare = !hasWords(children), label = button['aria-label'];
     // No longer under way by the host's own word, and not answered yet: the wait starts from here.

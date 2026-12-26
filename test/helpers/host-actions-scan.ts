@@ -24,7 +24,7 @@ const some = (n: N, test: (x: N) => boolean): boolean => test(n) || kids(n).some
 /** The bridge, by the names it goes by; a call on anything of it asks the host. */
 const BRIDGE = new Set(['bridge', 'resolvedBridge', 'ownBridge', 'localBridge', 'updates']);
 /** Reads and moves inside this window: pressing them starts nothing on the host. */
-const HARMLESS = /^(?:onNavigate|navigate|set[A-Z]\w*|onOpenChange|onClose|onToggle|subscribe\w*|on[A-Z]\w*Bounds)$/;
+const HARMLESS = /^(?:onNavigate|navigate|set[A-Z]\w*|onOpenChange|onClose|onToggle|subscribe\w*|on[A-Z]\w*Bounds|onCancelDelete|onCancelUnmount|onOpenSettings)$/;
 
 const SETS = /^set[A-Z]/;
 

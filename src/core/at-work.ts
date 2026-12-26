@@ -8,7 +8,14 @@ export interface AtWork { readonly action: HostActionName; readonly of: string }
  * window and on another machine that looks at this one, so the host says it, from when it begins until it has answered.
  */
 export class WorkBook {
+    readonly #on = new Map<string, { readonly work: AtWork; times: number }>();
     constructor(private readonly changed: () => void) {}
-    async during<T>(_work: AtWork, run: () => Promise<T>): Promise<T> { return run(); }
-    list(): readonly AtWork[] { void this.changed; return []; }
+
+    async during<T>(work: AtWork, run: () => Promise<T>): Promise<T> {
+        const key = `${work.action} ${work.of}`, at = this.#on.get(key) ?? { work, times: 0 };
+        at.times += 1; this.#on.set(key, at); this.changed();
+        try { return await run(); } finally { at.times -= 1; if (at.times === 0) this.#on.delete(key); this.changed(); }
+    }
+
+    list(): readonly AtWork[] { return [...this.#on.values()].map((at) => at.work); }
 }

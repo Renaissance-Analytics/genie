@@ -374,7 +374,7 @@ export interface ShellProps {
     /** Save now a chat that is not being saved (Tynn #1251). */
     onSaveChat?: ((agentId: string) => Promise<import('../core/not-saved.js').SaveAnswer>) | undefined;
     /** Tynn #1084: `Restart on <active> now` for an agent still on another account. */
-    onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => void) | undefined;
+    onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => unknown) | undefined;
     /** Tynn #1089: Send all with a result each, how far it is, and the active-out line's `Switch to`. */
     onSendAllKept?: ((items: readonly import('../core/send-all.js').SendAllItem[]) => unknown) | undefined;
     sendAll?: import('../core/send-all.js').SendAllState | null | undefined;

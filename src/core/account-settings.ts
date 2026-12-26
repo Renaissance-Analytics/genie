@@ -60,7 +60,20 @@ export function askedOf(action: AccountsAction): string {
 }
 /** Which press an action is, by its name on the list and what it is about: the same one, wherever its button is (Tynn #1285). */
 export function pressOf(action: AccountsAction): { readonly action: HostActionName; readonly of: string } {
-    throw new Error(`not yet: ${action.kind}`);
+    switch (action.kind) {
+        case 'switch': case 'set-active': case 'use-another': return { action: 'accounts.switch', of: askedOf(action) };
+        case 'sign-in': return { action: 'accounts.sign-in', of: action.id };
+        case 'cancel-sign-in': return { action: 'accounts.cancel-sign-in', of: action.id };
+        // Which question the code answers; never the code.
+        case 'submit-code': return { action: 'accounts.send-code', of: action.requestId };
+        case 'rename': return { action: 'accounts.rename', of: action.id };
+        case 'forget': case 'sign-out': return { action: 'accounts.remove', of: action.id };
+        case 'read-usage': return { action: 'accounts.read-usage', of: action.id ?? action.provider };
+        case 'move-now': return { action: 'accounts.move-now', of: action.agentId ?? action.provider };
+        case 'follow': return { action: 'accounts.setting', of: `follow ${action.provider}` };
+        case 'plugin-server': return { action: 'accounts.setting', of: `server ${action.id}` };
+        case 'dismiss-left': return { action: 'accounts.dismiss-left', of: action.provider };
+    }
 }
 /** Whether an action is the person's yes, and to `asked` when that is given (Tynn #1205). */
 export function isYes(action: AccountsAction, asked?: AccountsAction): boolean {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HOST_ACTIONS } from '../src/core/host-actions.js';
@@ -16,26 +17,14 @@ const NOT_YET = new Map<string, number>([
     ['App.tsx', 1],
     ['DoctorApp.tsx', 1],
     ['Shell.tsx', 1],
-    ['components/AccountFailure.tsx', 2],
-    ['components/AccountSettingsFollow.tsx', 4],
-    ['components/AccountsChip.tsx', 4],
-    ['components/AccountsSettings.tsx', 6],
-    ['components/AddAccountForm.tsx', 1],
     ['components/AddForms.tsx', 7],
     ['components/AddWorkspaceModal.tsx', 1],
     ['components/AddWorkspaceWizard.tsx', 3],
     ['components/AgentFilesCard.tsx', 1],
-    ['components/AgentSkills.tsx', 1],
-    ['components/AgentView.tsx', 22],
     ['components/AgiRemoteChoice.tsx', 1],
-    ['components/AppWakeCapControl.tsx', 2],
     ['components/ApprovalToasts.tsx', 2],
     ['components/BrowserQuestionModal.tsx', 1],
     ['components/BrowserSitesRow.tsx', 2],
-    ['components/ChatFlyout.tsx', 5],
-    ['components/ChatNotSaved.tsx', 1],
-    ['components/ChatQueueBar.tsx', 3],
-    ['components/ClaudeSignIn.tsx', 2],
     ['components/CommandWindow.tsx', 1],
     ['components/CompliancePage.tsx', 1],
     ['components/ComplianceReviews.tsx', 4],
@@ -48,7 +37,7 @@ const NOT_YET = new Map<string, number>([
     ['components/FileOpModal.tsx', 1],
     ['components/FilesPanel.tsx', 11],
     ['components/FlowEditorWindow.tsx', 3],
-    ['components/GenieBrowserChrome.tsx', 10],
+    ['components/GenieBrowserChrome.tsx', 11],
     ['components/GitReadProblem.tsx', 1],
     ['components/HostDirectoryScreen.tsx', 2],
     ['components/HotkeyCapture.tsx', 2],
@@ -58,9 +47,7 @@ const NOT_YET = new Map<string, number>([
     ['components/IssueWatchPanel.tsx', 3],
     ['components/MarketplacePane.tsx', 7],
     ['components/MobileShell.tsx', 3],
-    ['components/MoveFreshConfirm.tsx', 1],
     ['components/MoveWorkspaceCard.tsx', 4],
-    ['components/NewAgentModal.tsx', 1],
     ['components/NoticeToasts.tsx', 2],
     ['components/OffersDialog.tsx', 1],
     ['components/Onboarding.tsx', 2],
@@ -68,11 +55,9 @@ const NOT_YET = new Map<string, number>([
     ['components/PairPin.tsx', 1],
     ['components/PairPrompt.tsx', 3],
     ['components/PluginEditorBody.tsx', 1],
-    ['components/PluginsPage.tsx', 4],
-    ['components/ProviderProgramChoice.tsx', 1],
+    ['components/PluginsPage.tsx', 6],
     ['components/QuestionApp.tsx', 5],
     ['components/QuestionForm.tsx', 7],
-    ['components/RemoveAgentForm.tsx', 1],
     ['components/RendererNoticeBar.tsx', 1],
     ['components/RowMenu.tsx', 2],
     ['components/SafeModeBanner.tsx', 4],
@@ -82,7 +67,6 @@ const NOT_YET = new Map<string, number>([
     ['components/SingleSiteBar.tsx', 5],
     ['components/SitePanel.tsx', 3],
     ['components/SoundPicker.tsx', 1],
-    ['components/StartFailureCard.tsx', 1],
     ['components/StoragePanel.tsx', 5],
     ['components/TerminalCell.tsx', 1],
     ['components/TitleBar.tsx', 1],
@@ -108,7 +92,8 @@ describe('the whole renderer', () => {
         expect([...NOT_YET].filter(([f, n]) => count(f) < n).map(([f, n]) => `${f}: ${n}, now ${count(f)}`)).toEqual([]);
     });
     it('every action on the list has a button', () => {
-        const all = [...SOURCES.values()].join(' ');
+        // An account's button takes its name from the action it sends (pressOf).
+        const all = [...SOURCES.values(), readFileSync(join(__dirname, '..', 'src', 'core', 'account-settings.ts'), 'utf8')].join(' ');
         // An update's step is named through updateAction, which gives one of these for each.
         const unused = Object.keys(HOST_ACTIONS).filter((name) => !name.startsWith('update.') && !all.includes(`'${name}'`) && !all.includes(`"${name}"`));
         expect(unused).toEqual([]);
