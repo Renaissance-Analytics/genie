@@ -93,6 +93,8 @@ let relay: ReturnType<typeof fakeRelay>;
 let link: ReturnType<typeof relayHostLink>;
 let tynn: ReturnType<typeof fakeTynn>;
 let connections: ServerConnection[];
+/** Tynn's last word on this machine: it lets only its owner's machines and share links in (Tynn #1293). */
+let narrow = false;
 const ended: string[] = [];
 
 /** Let queued frames land (microtasks), without moving the clock. */
@@ -103,6 +105,7 @@ beforeEach(async () => {
     relay = fakeRelay(verifyHost);
     tynn = fakeTynn();
     connections = [];
+    narrow = false;
     ended.length = 0;
     link = relayHostLink({
         socket: relay.socket,
@@ -111,6 +114,7 @@ beforeEach(async () => {
         hello: async () => buildTicketHostHello({ ticket: 'ticket-1', workstationId: WS_ID, fingerprint: hostFingerprint, sign: (d) => sign(null, d, hostKey.privateKey) }),
         fingerprint: hostFingerprint, sign: (d) => sign(null, d, hostKey.privateKey),
         signedInHere: () => 'user_1',
+        restrictedNow: () => narrow,
         validateGrant: async (token) => {
             const check = verifyMemberGrant(token, { keys: [tynnJwk], workstationId: WS_ID });
             if (!check.ok) return check;
@@ -210,6 +214,36 @@ describe('a share-link session past its first grant (genie#1401)', () => {
         await link.revalidate();
         await settle();
         expect(transport.closedBecause()).toBe('grant is no longer active');
+    });
+});
+
+describe('a machine that now lets fewer people in (Tynn #1293)', () => {
+    const from = (over: Record<string, unknown>) => tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, ...over }));
+    it.each<[string, Record<string, unknown>]>([
+        ['somebody whose access did not come by a share link', { share_origin: 'member' }],
+        ['somebody invited by email', { share_origin: 'invite' }],
+        ['the owner on a device that is not one of their machines', { sub: 'user_1', src: 'owner', share_origin: undefined, scope: ['host:all'] }],
+    ])('%s is cut off when it is looked at again, though Tynn still calls the grant active', async (_name, claims) => {
+        from(claims);
+        const { transport } = await guest();
+        await link.revalidate(); await settle();
+        expect(transport.closedBecause()).toBeNull();
+        narrow = true;
+        await link.revalidate(); await settle();
+        expect(transport.closedBecause()).toMatch(/share link/);
+    });
+    it.each<[string, Record<string, unknown>]>([['a share link', {}], ['one of the owner’s machines', { sub: 'user_1', src: 'owner', src_ws: 'ws_laptop', share_origin: undefined, scope: ['host:all'] }]])('%s stays', async (_name, claims) => {
+        from(claims);
+        const { transport } = await guest();
+        narrow = true;
+        await link.revalidate(); await settle();
+        expect(transport.closedBecause()).toBeNull();
+    });
+    it('a grant signed just before is judged by what holds now', async () => {
+        from({ share_origin: 'member' });
+        narrow = true;
+        await expect(guest()).rejects.toThrow(/share link/);
+        expect(connections).toHaveLength(0);
     });
 });
 

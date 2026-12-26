@@ -22,7 +22,7 @@ export type RelayConnect =
      * `skew` (Tynn #651): the host runs a Genie older than this client needs: its build (`null`: it did not say) and this
      * client's, to update it to. Said in place of the reason, which is the host's protocol words.
      */
-    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; readonly skew?: { readonly host: string | null; readonly client: string | null } }
+    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; readonly skew?: { readonly host: string | null; readonly client: string | null } }
     /** The host went away after it was up (an upgrade's restart, a quit): the window dials again by itself (Tynn #651). */
     | { readonly kind: 'reconnecting' };
 export interface RelayConnectView {
@@ -34,6 +34,13 @@ export interface RelayConnectView {
 }
 
 const ORDER: readonly RelayStep[] = ['tynn', 'relay', 'host'];
+
+/** The machine's refusal of somebody it does not let in any more, in words for that person; `null` for any other reason. */
+export function notLetIn(reason: string): string | null {
+    // As relay-grant.ts `principalOf` says it, on this Genie and on older ones.
+    if (/^this workstation admits a guest only through a share link/.test(reason)) return 'This machine does not let you in any more. Ask its owner for a share link.';
+    return /^this workstation accepts only its owner/.test(reason) ? 'This machine lets you in only from your own machines in Tynn, and this is not one of them.' : null;
+}
 
 /** A machine with no name we know is "your workstation" — never its id. */
 const shown = (name: string | null): string => (name && name.trim() !== '' ? name.trim() : 'your workstation');
@@ -76,7 +83,7 @@ export function relayConnectView(name: string | null, state: RelayConnect): Rela
             label: labels[step],
             status: i < at ? 'done' : i > at ? 'waiting' : state.kind === 'failed' ? 'failed' : 'working',
         })),
-        problem: state.kind !== 'failed' ? null : state.skew ? skewSentence(name, state.skew) : state.offline ? offlineSentence(name) : state.reason,
+        problem: state.kind !== 'failed' ? null : state.skew ? skewSentence(name, state.skew) : state.offline ? offlineSentence(name) : notLetIn(state.reason) ?? state.reason,
         notice: state.kind === 'working' && state.asking === true ? `Waiting for ${who} to let you in…` : null,
     };
 }

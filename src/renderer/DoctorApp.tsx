@@ -123,6 +123,8 @@ export function DoctorApp({ facts, connect, detail, onSend, onStart, onAnswerApp
                         answeringApproval={answeringApproval}
                         approvalRefusal={approvalRefusal}
                         onAnswerApproval={onAnswerApproval}
+                        // No letter answers in this window.
+                        approvalKeys={false}
                         onSend={onSend}
                     />
                 </div>
