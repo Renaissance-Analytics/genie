@@ -187,7 +187,7 @@ export class HostFeatures {
     #closed = false;
     readonly #busy = new Map<symbol, string>();
     /** What is under way, for the buttons of every window (Tynn #1285). */
-    readonly #atWork = new WorkBook(() => this.#changed(), (line, work) => { this.ports.lifecycleLog?.(work ? `${line} (${work.of.split(' ')[0]})` : line); }, WORK_SHOWN_AFTER_MS);
+    readonly #atWork = new WorkBook(() => { this.#changed(); this.ports.atWorkChanged?.(this.#atWork.list()); }, (line, work) => { this.ports.lifecycleLog?.(work ? `${line} (${work.of.split(' ')[0]})` : line); }, WORK_SHOWN_AFTER_MS);
     /** What each press waits for (Tynn #1369): only what was asked before it, of the same thing, by anybody. The Toolchain's own work waits in its lanes. */
     readonly #lanes = new WorkLanes((says) => { this.#said(says, false); }, (line) => { this.ports.lifecycleLog?.(line); });
     /** The presses under way, by their work. `began`: a part of it was done, so it is taken back no more. */

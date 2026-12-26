@@ -266,11 +266,16 @@ export function pressOfFeature(action: FeatureAction): AtWork {
 }
 
 /** The site `host` in the person's own browser, as an action: one piece of work with its row's in Hosting, which knows it by its id. */
-export function openYours(_sites: readonly { readonly id: string; readonly host: string }[], host: string): Extract<FeatureAction, { kind: 'hosting.openInYourBrowser' }> {
-    return { kind: 'hosting.openInYourBrowser', host };
+export function openYours(sites: readonly { readonly id: string; readonly host: string }[], host: string): Extract<FeatureAction, { kind: 'hosting.openInYourBrowser' }> {
+    const site = sites.find((s) => s.host.toLowerCase() === host.toLowerCase());
+    return site ? { kind: 'hosting.openInYourBrowser', siteId: site.id } : { kind: 'hosting.openInYourBrowser', host };
 }
 /** Of these sites, those that `work` lists as being opened in the person's own browser. */
-export function openedYours(_sites: readonly { readonly id: string; readonly host: string }[], _work: readonly AtWork[]): string[] { return []; }
+export function openedYours(sites: readonly { readonly id: string; readonly host: string }[], work: readonly AtWork[]): string[] {
+    const named = new Set(work.map((w) => `${w.action} ${w.of}`));
+    // By its id, and by its name as a window from before this asks.
+    return sites.filter((site) => [openYours([site], site.host), openYours([], site.host.toLowerCase())].some((action) => { const press = pressOfFeature(action); return named.has(`${press.action} ${press.of}`); })).map((site) => site.host.toLowerCase());
+}
 
 /** What the host lists as under way, and for how long at most. `null`: nothing for the other windows, or not an action it knows. */
 export function listedFeature(action: FeatureAction): { readonly work: AtWork; readonly most: number | undefined; readonly stays: boolean } | null {

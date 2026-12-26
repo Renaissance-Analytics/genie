@@ -119,9 +119,10 @@ describe('a window of the Genie browser', () => {
     const snapshot = (over: Partial<BrowserSnapshot> = {}): BrowserSnapshot => ({ notice: null, tabs: [SHOP], active: 't1', presetId: 'fit', presets: [{ id: 'fit', label: 'Fit' }], sites: ['moic.gen'], ...over });
     const OPEN = '[data-browser-nav="open-in-your-browser"]', SAID = '[data-browser-error], [data-browser-refusal]', AWAY = '[data-action="browser-refusal-dismiss"]';
     let push: (s: BrowserSnapshot) => void = () => {};
+    let room = 1200;
     // The sites row shows what its width has room for, and nothing is laid out here.
     const wide = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
-    beforeEach(() => { Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1200 }); });
+    beforeEach(() => { Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => room }); room = 1200; });
     afterEach(() => { if (wide) Object.defineProperty(HTMLElement.prototype, 'clientWidth', wide); else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth; });
     async function start(over: Record<string, unknown> = {}, first = snapshot(), search = '') {
         vi.resetModules();
@@ -184,6 +185,12 @@ describe('a window of the Genie browser', () => {
     ])('%s that could not be done is said, never nothing', async (_what, call, press) => {
         await start({ [call]: failing('That did not work.') }, snapshot({ notice: 'Locked', noticeRestart: true }));
         await click(press);
+        expect(text(SAID)).toBe('That did not work.');
+    });
+    it('and so is a list of the other sites that did not open', async () => {
+        room = 5;
+        await start({ sitesMenu: failing('That did not work.') });
+        await click('[data-action="more-sites"]');
         expect(text(SAID)).toBe('That did not work.');
     });
     it('and so is the answer to its question', async () => {

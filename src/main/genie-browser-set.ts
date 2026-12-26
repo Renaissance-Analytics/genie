@@ -1,3 +1,4 @@
+import { WorkBook } from '../core/at-work.js';
 import { THIS_COMPUTER, type BrowserMachine } from '../core/browser-machines.js';
 import type { Rect } from '../core/browser-placement.js';
 import type { Activation } from '../core/window-activation.js';
@@ -59,6 +60,9 @@ export class GenieBrowserSet {
     #connected: readonly BrowserMachine[] = [];
     #notice: string | null = null;
     #noticeRestart = false;
+    /** Opened in the person's own browser: asked for in a window here, and what the host says of all of Genie's windows (Tynn #1285). */
+    readonly #yours = new WorkBook(() => { this.#sayOpening(); });
+    #told: readonly string[] = [];
 
     constructor(ports: BrowserSetPorts) {
         this.#ports = ports;
@@ -76,10 +80,13 @@ export class GenieBrowserSet {
     }
 
     /** The sites the host is opening in the person's own browser, asked for in any of Genie's windows (Tynn #1285). */
-    openingYours(_hosts: readonly string[]): void {}
+    openingYours(hosts: readonly string[]): void { this.#told = hosts; this.#sayOpening(); }
 
     /** The same, asked for in a window here: every one of them says so until it is over. */
-    openYours<T>(_host: string, run: () => Promise<T>): Promise<T> { return run(); }
+    openYours<T>(host: string, run: () => Promise<T>): Promise<T> { return this.#yours.during({ action: 'site.open-yours', of: host.toLowerCase() }, run); }
+
+    #opening(): readonly string[] { return [...new Set([...this.#yours.list().map((work) => work.of), ...this.#told])]; }
+    #sayOpening(): void { for (const { browser } of this.#windows.values()) browser.setOpeningYours(this.#opening()); }
 
     /** The machines connected now. One that came back is not asked about any more: the pages kept for the question stay. */
     machines(connected: readonly BrowserMachine[]): void {
@@ -237,6 +244,7 @@ export class GenieBrowserSet {
         const entry = { shell, browser };
         this.#windows.set(key, entry);
         browser.setNotice(this.#notice, this.#noticeRestart);
+        browser.setOpeningYours(this.#opening());
         if (key.startsWith(SINGLE)) return entry;
         this.#used.push(key);
         browser.setMachines(this.#connected);

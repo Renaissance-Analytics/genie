@@ -97,6 +97,7 @@ import type { AddedLater } from './adding.js';
 import { GenieMailPage, mailCame } from './components/PersonInbox.js';
 import { MAIL_KEPT_KEY } from '../core/genie-mail-keep.js';
 import { mailRoute } from '../core/person-inbox.js';
+import { openYours, pressOfFeature } from '../core/feature-press.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { pressMailSetup } from './mail-setup.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
@@ -1477,6 +1478,7 @@ function ShellBody({
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
                             sitePanels={sitePanels}
                             onOpenSiteInYourBrowser={onOpenSiteInYourBrowser}
+                            yoursOf={(host) => pressOfFeature(openYours(features.hosting?.sites ?? [], host))}
                             feeds={activityFeeds}
                             onStartAgent={readOnly ? undefined : onStartAgent}
                             panel={parsed.panel}

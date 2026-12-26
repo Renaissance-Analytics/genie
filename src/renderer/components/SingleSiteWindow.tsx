@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import type { BrowserSnapshot } from '../../main/genie-browser-window.js';
+import { BrowserRefusal } from './BrowserRefusal.js';
 import { SingleSiteBar } from './SingleSiteBar.js';
 
 /**
@@ -31,10 +32,12 @@ export function SingleSiteWindow(p: {
                 onForward={p.onForward}
                 onReload={p.onReload}
                 onPop={p.onPop}
+                openingYours={(p.snapshot.openingYours ?? []).includes(host.toLowerCase())}
                 {...(p.onOpenInYourBrowser && host ? { onOpenInYourBrowser: () => p.onOpenInYourBrowser!(host) } : {})}
             />
             {p.snapshot.notice ? <div data-browser-notice="" className="shrink-0 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-1 text-[11px] text-[var(--fg-2)]">{p.snapshot.notice}</div> : null}
             {tab?.error ? <div data-browser-error="" className="shrink-0 border-b border-[var(--danger)] bg-[var(--bg-1)] px-3 py-1 text-[11px]">{tab.error}</div> : null}
+            {p.refusal ? <BrowserRefusal data-browser-refusal="" words={p.refusal} onDismiss={p.onDismissRefusal} /> : null}
             <div ref={p.pageRef} data-browser-page="" className="relative min-h-0 flex-1" />
         </div>
     );

@@ -192,7 +192,7 @@ export function HeldUp({ held }: { held: AtWork }) {
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, refusedAtFoot, listed, quietly: _quietly, disabled, children, className, ref, ...button }: HostButtonProps) {
+export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, refusedAtFoot, listed, quietly = false, disabled, children, className, ref, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
     const asked = useHostWork(action, of, during, refusedOf, listed), { me, refused } = asked;
     const underWay = said || asked.theirs;
@@ -206,7 +206,7 @@ export function HostButton({ action, of, refusedOf, during, run, underWay: said 
     const waits = late && bare && !away;
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
-        <Popover open={(refused !== null && refusedAtFoot === undefined) || (waits && asked.held === null)} onOpenChange={() => {}} placement="bottom">
+        <Popover open={!quietly && ((refused !== null && refusedAtFoot === undefined) || (waits && asked.held === null))} onOpenChange={() => {}} placement="bottom">
             <SaidAtButton own={ref}>{(place) => (
                 <Button {...button} {...(asked.waits !== undefined ? { title: waitsWords(asked.waits) } : {})} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 max-w-full shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
@@ -215,7 +215,7 @@ export function HostButton({ action, of, refusedOf, during, run, underWay: said 
             )}</SaidAtButton>
             {refused !== null && refusedAtFoot !== undefined
                 ? <PageRefusals><div data-action-refused={action} className="max-w-full"><PageRefusal action="refusal-dismiss" onPutAway={asked.clear}><span id={`${me}why`}>{refusedAtFoot}: {refusalWords(refused)}</span></PageRefusal></div></PageRefusals>
-                : <HostSaid action={action} me={me} refused={refused} held={asked.held} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />}
+                : <HostSaid action={action} me={me} refused={refused} held={quietly ? null : asked.held} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />}
         </Popover>
     );
 }

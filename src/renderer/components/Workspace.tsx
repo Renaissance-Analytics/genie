@@ -22,7 +22,7 @@ import { useCallback, useContext, useEffect, useRef, useState, type ComponentTyp
 import { DesignedTab } from './DesignedTab.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
 import { SitePanel } from './SitePanel.js';
-import { siteWebviewLayerFor, tabsChanged, type SeenTabs } from '../site-webview-layer.js';
+import { popBackInto, popOutOf, siteWebviewLayerFor, tabsChanged, type SeenTabs } from '../site-webview-layer.js';
 import { TerminalCell } from './TerminalCell.js';
 import { TrustStep } from './TrustStep.js';
 import { AgentFilesCard } from './AgentFilesCard.js';
@@ -323,7 +323,7 @@ function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ compliance, missing = null, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesLineAsked, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, filesWaiting, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ compliance, missing = null, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, yoursOf, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesLineAsked, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, filesWaiting, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
@@ -340,10 +340,10 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
     // What is saved with nothing to press, a panel placed, a split dragged, a field left: why not is said at the top (Tynn #1285).
     const [notSaved, setNotSaved] = useState<string | null>(null);
     useEffect(() => { setNotSaved(null); }, [workspace.id]);
-    const keep = (key: string, value: string): void => {
-        void (async () => ops?.settings?.onSet(key, value))().then((r) => { setNotSaved(isNo(r) ? String((r as { reason?: unknown }).reason ?? 'It was not saved.') : null); }, (error: unknown) => { setNotSaved(error instanceof Error ? error.message : String(error)); });
+    const keep = (key: string, value: string): Promise<void> => {
+        return (async () => ops?.settings?.onSet(key, value))().then((r) => { setNotSaved(isNo(r) ? String((r as { reason?: unknown }).reason ?? 'It was not saved.') : null); }, (error: unknown) => { setNotSaved(error instanceof Error ? error.message : String(error)); });
     };
-    const saveTabs = (next: TabsState): void => { keep('workspace_tabs', serializeTabs(next)); };
+    const saveTabs = (next: TabsState): Promise<void> => keep('workspace_tabs', serializeTabs(next));
     /** One of its settings, as one piece of work. */
     const saving = (key: string) => workspacePress('workspace.setting', workspace.id, key);
     // A terminal panel's new terminal, placed in its cell. Two panels starting at once each build on the other's placement
@@ -1103,19 +1103,16 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 onBack: (key: string) => { siteWebviewLayerFor(sitePanels).back(key); },
                                 onForward: (key: string) => { siteWebviewLayerFor(sitePanels).forward(key); },
                                 onState: (key: string, listener: (state: { canGoBack: boolean; canGoForward: boolean; loading: boolean }) => void) => siteWebviewLayerFor(sitePanels).onState(key, listener),
-                                onOpenInWindow: (host: string) => {
-                                    const key = panelKey(workspace.id, tab.id, at);
-                                    siteWebviewLayerFor(sitePanels).setPopped(key, true);
-                                    void sitePanels.popOut(key, host).catch(() => { siteWebviewLayerFor(sitePanels).setPopped(key, false); });
-                                },
+                                onOpenInWindow: (host: string) => popOutOf(siteWebviewLayerFor(sitePanels), panelKey(workspace.id, tab.id, at), () => sitePanels.popOut(panelKey(workspace.id, tab.id, at), host)),
                                 popped: siteWebviewLayerFor(sitePanels).isPopped(panelKey(workspace.id, tab.id, at)),
-                                onPopBack: (key: string) => { void sitePanels.popBack(key); },
+                                onPopBack: (key: string) => popBackInto(siteWebviewLayerFor(sitePanels), key, () => sitePanels.popBack(key)),
                                 onRefused: (key: string, listener: (why: { readonly error: string; readonly locked?: boolean } | null) => void) => siteWebviewLayerFor(sitePanels).onRefused(key, listener),
                                 onRestart: () => { void sitePanels.restart(); },
                                 onPopped: (key: string, listener: (out: boolean) => void) => siteWebviewLayerFor(sitePanels).onPopped(key, listener),
                                 ...(onOpenSiteInYourBrowser ? { onOpenInYourBrowser: onOpenSiteInYourBrowser } : {}),
+                                ...(yoursOf && p.ref !== null ? { yours: yoursOf(p.ref) } : {}),
                             } : undefined;
-                            return <SitePanel host={p.ref} live={live} onPick={(host) => { if (at >= 0) saveTabs(placePanel(designed, tab.id, at, { kind: 'site', ref: host })); }} />;
+                            return <SitePanel host={p.ref} live={live} onPick={(host) => (at >= 0 ? saveTabs(placePanel(designed, tab.id, at, { kind: 'site', ref: host })) : undefined)} />;
                         }}
                     />
                     </ErrorBoundary>

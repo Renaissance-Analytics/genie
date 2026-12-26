@@ -1,7 +1,9 @@
 import { Button, Icon, Input, Select } from '@particle-academy/react-fancy';
 import { machineLabel } from '../../core/browser-machines.js';
 import { BrowserQuestionModal } from './BrowserQuestionModal.js';
+import { BrowserRefusal } from './BrowserRefusal.js';
 import { BrowserSitesRow } from './BrowserSitesRow.js';
+import { YourBrowserButton } from './YourBrowserButton.js';
 import type { CSSProperties, RefObject } from 'react';
 import { useAddress } from '../typed.js';
 import type { BrowserSnapshot } from '../../main/genie-browser-window.js';
@@ -57,7 +59,6 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
     const { snapshot: s } = p;
     const active = s.tabs.find((t) => t.id === s.active) ?? null;
     const onScreenHost = active ? hostOf(active.url) : null;
-    const error = active?.error ?? p.refusal;
     const machines = s.machines ?? [];
     return (
         <div data-genie-browser="" className="flex h-screen flex-col overflow-hidden bg-[var(--bg-0)] text-[var(--fg-2)]">
@@ -123,10 +124,7 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                 {/* One field for each tab: it shows where the view IS (a link, a redirect, back), and keeps what is being typed. */}
                 <AddressField key={`${s.machine ?? ''}:${active?.id ?? ''}`} url={active?.url ?? ''} onNavigate={p.onNavigate} />
                 {p.onOpenInYourBrowser && s.elsewhere !== true && onScreenHost && /\.gen$/i.test(onScreenHost) ? (
-                    <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-nav="open-in-your-browser" aria-label="Open in your browser" title={`Open ${onScreenHost} in your normal browser (Genie asks your computer once if it needs to)`} onClick={() => { void p.onOpenInYourBrowser!(onScreenHost); }} className={`${chromeButton} flex items-center gap-1 text-xs`}>
-                        <Icon name="globe" size="xs" />
-                        Open in your browser
-                    </Button>
+                    <YourBrowserButton host={onScreenHost} open={() => p.onOpenInYourBrowser!(onScreenHost)} underWay={(s.openingYours ?? []).includes(onScreenHost.toLowerCase())} quietly variant="ghost" data-browser-nav="open-in-your-browser" className={`${chromeButton} flex items-center gap-1 text-xs`} />
                 ) : null}
                 <div data-browser-presets="" className="w-36 shrink-0">
                     <Select list={s.presets.map((x) => ({ value: x.id, label: x.label }))} value={s.presetId} onValueChange={p.onPreset} aria-label="Device viewport" />
@@ -138,13 +136,11 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
             {s.notice ? (
                 <div data-browser-notice="" className="shrink-0 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-1 text-[11px] text-[var(--fg-2)]">{s.notice}{s.noticeRestart ? <Button size="xs" type="button" data-browser-restart="" className="ml-2" onClick={p.onRestart}>Restart</Button> : null}</div>
             ) : null}
-            {error ? (
-                <div data-browser-error="" className="shrink-0 border-b border-[var(--danger)] bg-[var(--bg-1)] px-3 py-1 text-xs text-[var(--danger)]">{error}</div>
-            ) : null}
-            {/* What was typed and not opened, beside what is wrong with the page in front (localhost, with another machine chosen). */}
-            {p.refusal !== null && p.refusal !== error ? (
-                <div data-browser-refusal="" className="shrink-0 border-b border-[var(--danger)] bg-[var(--bg-1)] px-3 py-1 text-xs text-[var(--danger)]">{p.refusal}</div>
-            ) : null}
+            {active?.error ? (
+                <div data-browser-error="" className="shrink-0 border-b border-[var(--danger)] bg-[var(--bg-1)] px-3 py-1 text-xs text-[var(--danger)]">{active.error}</div>
+            ) : p.refusal !== null ? <BrowserRefusal data-browser-error="" words={p.refusal} onDismiss={p.onDismissRefusal} /> : null}
+            {/* What was pressed or typed and not done, beside what is wrong with the page in front (localhost, with another machine chosen). */}
+            {active?.error && p.refusal !== null && p.refusal !== active.error ? <BrowserRefusal data-browser-refusal="" words={p.refusal} onDismiss={p.onDismissRefusal} /> : null}
 
             {/* The page box: main places the active tab's view over it. */}
             <div ref={p.pageRef} data-browser-page="" className="relative min-h-0 flex-1">

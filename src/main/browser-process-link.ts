@@ -49,6 +49,8 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
     let stopped = false;
     let client: BrowserLinkClient | null = null;
     let known = false;
+    /** What is being opened was said since the link was made: newer than the answer that is on its way. */
+    let said = false;
     const held: Array<() => void> = [];
     let firstLink: () => void = () => {};
     const linked = new Promise<void>((resolve) => { firstLink = resolve; });
@@ -70,6 +72,7 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
         else if (event.kind === 'machines') ports.machines?.(event.machines);
         else if (event.kind === 'remoteRefused') ports.remoteRefused?.(event.key, event.host, event.reason);
         else if (event.kind === 'remoteLeft') ports.remoteLeft?.(event.key, event.removed);
+        else if (event.kind === 'opening') { said = true; ports.opening?.(event.hosts); }
         else if (event.kind === 'remoteVia') ports.remoteVia?.(event.key, event.port, event.ca);
         else {
             const open = (): void => {
@@ -88,11 +91,13 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
                 client = null;
                 if (stopped) return;
                 ports.door(false);
+                ports.opening?.([]);
                 ports.log('browser: the link to the host dropped; trying again');
                 void link();
             }).catch((error: unknown) => { ports.log(`browser: no host: ${error instanceof Error ? error.message : String(error)}`); return null; });
             if (found === null) { await ports.sleep(RETRY_MS); continue; }
             client = found;
+            said = false;
             found.onBrowserEvent(onEvent);
             const answer = await found.browserCall('register', []) as { facts: BrowserFacts | null; doorUp: boolean; machines?: readonly BrowserMachine[] };
             // Linked first: what a held open starts (a store asking for its cookies) needs the link.
@@ -101,6 +106,8 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
             ports.machines?.(answer.machines ?? []);
             if (answer.facts !== null) onFacts(answer.facts);
             ports.door(answer.doorUp);
+            // An older host does not know the question: each window then shows its own.
+            if (ports.opening) void found.browserCall('opening', []).then((hosts) => { if (!said && client === found && Array.isArray(hosts)) ports.opening?.(hosts.map(String)); }, () => {});
             firstLink();
             return;
         }
