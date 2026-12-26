@@ -212,6 +212,12 @@ describe('its colour', () => {
         await h.answer(NO);
         expect(refusal()).toBe(NO.reason);
     });
+    it('a custom one that was not saved is not shown: the box holds the workspace’s own again', async () => {
+        const h = held(); await color(h);
+        await act(async () => { const el = document.querySelector<HTMLInputElement>(OWN)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, '#333333'); el.dispatchEvent(new Event('change', { bubbles: true })); });
+        await h.answer(NO);
+        expect([h.asked, refusal(), document.querySelector<HTMLInputElement>(OWN)!.value]).toEqual([[['#333333']], NO.reason, ONE]);
+    });
 });
 
 describe('its tabs', () => {
@@ -321,14 +327,38 @@ describe('moving it', () => {
         await h.answer(PREVIEW as never);
         expect([state(CHECK), document.querySelector('[data-move-target]')?.textContent]).toEqual([FREE, '/mnt/big/orbit']);
     });
-    it('Browse does not work while the person picks, and does while the folder is looked at', async () => {
+    it('Browse only picks: the folder that was picked is the one Check looks at', async () => {
         const h = held(), p = held(); await dialog({ preview: h.ask }, p.ask);
         await click(BROWSE);
-        expect(find(BROWSE)?.getAttribute('aria-busy')).toBeNull();
+        expect([find(BROWSE)?.getAttribute('aria-busy'), h.asked]).toEqual([null, []]);
         await p.answer('/mnt/big' as never);
-        expect([find(BROWSE)?.getAttribute('aria-busy'), h.asked]).toEqual(['true', [['/mnt/big']]]);
+        expect([state(BROWSE), state(CHECK), h.asked]).toEqual([FREE, WORKS, [['/mnt/big']]]);
         await h.answer(PREVIEW as never);
-        expect(state(BROWSE)).toEqual(FREE);
+        expect([state(CHECK), document.querySelector('[data-move-target]')?.textContent]).toEqual([FREE, '/mnt/big/orbit']);
+    });
+    it('another folder typed while the first is still looked at: Check and Enter work at once, and the late answer changes nothing', async () => {
+        const h = held(), found = () => document.querySelector('[data-move-target]')?.textContent; await dialog({ preview: h.ask });
+        await type('/mnt/big'); await click(CHECK); await type('/mnt/small');
+        expect(state(CHECK)).toEqual(FREE);
+        await enter();
+        expect([state(CHECK), h.asked]).toEqual([WORKS, [['/mnt/big'], ['/mnt/small']]]);
+        await h.answer(PREVIEW as never);
+        expect([state(CHECK), found()]).toEqual([WORKS, undefined]);
+        await h.answer({ ...PREVIEW, target: '/mnt/small/orbit' } as never);
+        expect([state(CHECK), found()]).toEqual([FREE, '/mnt/small/orbit']);
+    });
+    it('typed back to the folder still looked at, its answer is the one shown', async () => {
+        const h = held(); await dialog({ preview: h.ask }); await type('/mnt/big'); await click(CHECK); await type('/mnt/bigger'); await type('/mnt/big');
+        expect([state(CHECK), h.asked.length]).toEqual([WORKS, 1]);
+        await h.answer(PREVIEW as never);
+        expect([state(CHECK), document.querySelector('[data-move-target]')?.textContent]).toEqual([FREE, '/mnt/big/orbit']);
+    });
+    it('no answer for 30 s: Check can be pressed again', async () => {
+        vi.useFakeTimers(); const h = held(); await dialog({ preview: h.ask }); await type('/mnt/big'); await click(CHECK);
+        await act(async () => { vi.advanceTimersByTime(NO_ANSWER_MS); });
+        expect([find(CHECK)?.textContent, state(CHECK)]).toEqual(['No answer yet', FREE]);
+        await click(CHECK);
+        expect([state(CHECK), h.asked.length]).toEqual([WORKS, 2]);
     });
     it('what was found about one folder is not said of another typed since', async () => {
         const h = held(); await dialog({ preview: h.ask }); await type('/mnt/big'); await click(CHECK); await type('/mnt/small'); await h.answer(PREVIEW as never);
