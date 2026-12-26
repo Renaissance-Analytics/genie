@@ -63,7 +63,7 @@ describe('the page', () => {
     it('says which workspace hibernates, by its name, with Wake and Dashboard', async () => {
         const went: string[] = []; await shell({ onNavigate: (r) => { went.push(r); } });
         expect(text(PAGE)).toContain(`${NAME} is hibernated. Nothing starts here until you wake it.`);
-        expect([text(PAGE)?.includes(WS), text(WAKE), find(SAID)]).toEqual([false, 'Wake', null]);
+        expect([text(PAGE)?.includes(WS), text(WAKE), find(SAID), find('[data-surface="workspace-unknown"]')]).toEqual([false, 'Wake', null, null]);
         await click(DASHBOARD);
         expect(went).toEqual(['genie://dashboard']);
     });
