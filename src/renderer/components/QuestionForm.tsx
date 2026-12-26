@@ -68,13 +68,17 @@ export interface QuestionFormProps {
     /** The key that does what the cancel button does (the FTQ window's Esc is Later); named in its title. */
     readonly cancelKey?: string | undefined;
     /** Dismiss without an answer, with the notes written so far (one per question); absent = not offered here. */
-    readonly onDismiss?: ((notes: string[], read?: DeckItem) => void) | undefined;
+    readonly onDismiss?: ((notes: string[], read?: DeckItem) => unknown) | undefined;
     /** A question no longer asked (Tynn #1250): send what was written to its agent as a message. Absent = only to copy. */
-    readonly onTell?: ((text: string) => void) | undefined;
+    readonly onTell?: ((text: string) => unknown) | undefined;
     /** A question no longer asked: the person closes it, and what was written with it. */
     readonly onLetGo?: (() => void) | undefined;
     /** Why main refused the last answer — said beside the buttons. */
     readonly refusal?: string | null;
+    /** No answer came to the last one sent (Tynn #1285): it can be sent again. */
+    readonly late?: boolean;
+    /** It is being put aside: not answered meanwhile. */
+    readonly off?: boolean;
     /** A starting draft (tests render a filled-in form with it). */
     readonly initial?: QuestionDraft;
     /** Show each question's header chip. The Deck hides it for a single question: the row's title is that header. */
@@ -100,7 +104,7 @@ const startFrom = (initial: QuestionDraft | undefined, item: DeckItem): Question
 /** A line above the questions about the question itself; the first one stays in view while the form scrolls. */
 const NOTICE = 'm-0 rounded-md border border-[var(--border-2)] bg-[var(--bg-2)] px-3 py-2 text-[12px] text-[var(--fg-2)]';
 
-export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, files, onDraft, onTell, onLetGo, wide = false, fill = false, submitLabel = 'Answer' }: QuestionFormProps) {
+export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, late = false, off = false, initial, showHeaders = true, files, onDraft, onTell, onLetGo, wide = false, fill = false, submitLabel = 'Answer' }: QuestionFormProps) {
     // What the person has written, with the version of the question they wrote it on (core/question-drafts.ts). A draft kept
     // for another version, without that version, has only its places to go by.
     const [draft, setDraft] = useState<QuestionDraft>(() => startFrom(initial, item));
@@ -229,7 +233,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     };
     const submit = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        if (remaining > 0 || sending || leftOver) return;
+        if (remaining > 0 || sending || off || leftOver) return;
         const sent = images.map(({ question, name, bytes }) => ({ question, name, bytes }));
         // AN ANSWER TO AN OLDER VERSION IS SENT AS THAT (Tynn #1250), so its agent knows which wording was answered.
         if (changed) onSubmit(selections.map((s) => [...s]), [...notes], sent.length > 0 ? sent : undefined, read);
@@ -345,16 +349,17 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
             ))}
             {leftOver ? (
                 <div data-question-left-actions="" className="flex flex-wrap items-center gap-2">
-                    {onTell ? <Button size="xs" type="button" icon="message-square" data-action="question-tell" loading={sending} disabled={sending || !draftWritten(draft)} onClick={() => { setTelling(true); onTell(draftMessage(item, written.current)); }} title={`${who} gets what you wrote as a message${images.length > 0 ? '; the images stay here' : ''}`} className="rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)] disabled:opacity-60">{`Send to ${who}`}</Button> : null}
+                    {onTell && item.agentId !== null ? <HostButton {...pressOfFeature({ kind: 'inbox.send', to: item.agentId, text: '' })} size="xs" type="button" icon="message-square" data-action="question-tell" disabled={sending || !draftWritten(draft)} run={() => { setTelling(true); return onTell(draftMessage(item, written.current)); }} title={`${who} gets what you wrote as a message${images.length > 0 ? '; the images stay here' : ''}`} className="rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)] disabled:opacity-60">{`Send to ${who}`}</HostButton> : null}
                     <Button size="xs" type="button" icon="copy" data-action="question-copy" disabled={!draftWritten(draft)} onClick={() => { void copyText(draftMessage(item, written.current)).then((ok) => { setCopied(ok ? 'copied' : 'failed'); setTimeout(() => setCopied('idle'), 2_000); }); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{copyWords(copied, 'Copy')}</Button>
                     {onLetGo ? <Button size="xs" type="button" icon="x" data-action="question-let-go" disabled={sending} onClick={onLetGo} title="Close this question and what you wrote in it" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Close</Button> : null}
                 </div>
             ) : <div className="flex flex-wrap items-center gap-2">
-                <Button size="xs" type="submit" data-action="deck-submit" loading={sending} disabled={sending || remaining > 0} className="rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-60">{submitLabel}</Button>
+                <Button size="xs" type="submit" data-action="deck-submit" loading={sending} disabled={sending || off || remaining > 0} className="rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-60">{submitLabel}</Button>
                 {onCancel ? <Button size="xs" type="button" data-action="question-cancel" onClick={onCancel} {...(cancelKey ? { title: `${cancelLabel} (${cancelKey})`, 'aria-keyshortcuts': cancelKey === 'Esc' ? 'Escape' : cancelKey } : {})} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{cancelLabel}</Button> : null}
                 {onDismiss ? (
-                    <Button size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={sending} onClick={() => (changed ? onDismiss([...notes], read) : onDismiss([...notes]))} title="Put this question aside without an answer; the agent is told, with any note you wrote" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-60">Dismiss</Button>
+                    <HostButton {...pressOfFeature({ kind: 'deck.dismiss', item })} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={sending} run={() => (changed ? onDismiss([...notes], read) : onDismiss([...notes]))} title="Put this question aside without an answer; the agent is told, with any note you wrote" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-60">Dismiss</HostButton>
                 ) : null}
+                {late && !sending ? <span data-question-late="" role="status" className="text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
                 {remaining > 0 ? (
                     <span data-question-remaining={remaining} className="text-[11px] text-[var(--fg-3)]">
                         {`${remaining} of ${count} still ${remaining === 1 ? 'needs' : 'need'} an option or a note`}

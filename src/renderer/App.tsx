@@ -1709,16 +1709,14 @@ function DesktopApp({ bridge }: AppProps) {
         });
     };
     // "Locate folder" on a workspace whose own folder is not there (host split P7): the host's picker, then its registry is
-    // told where the folder is. A refusal is said in the host's words.
-    const locateFolder = (workspaceId: string) => {
-        const workspace = snapshot.workspaces?.find((w) => w.id === workspaceId);
-        const name = workspace?.name ?? workspaceId;
-        const failed = (reason: string) => showAlert({ title: 'Could not locate folder', body: reason });
-        void pickFolder(`Where is ${name} now? Pick its folder`).then((path) => {
-            if (!path || !resolvedBridge) return;
-            const asked = resolvedBridge.workspaces.relocate?.(workspaceId, path);
-            if (!asked) { failed('this host cannot locate a workspace’s folder'); return; }
-            void asked.then((r) => { if (r.ok) setFaultsTick((t) => t + 1); else failed(r.reason); }, (error: unknown) => failed(error instanceof Error ? error.message : String(error)));
+    // told where the folder is. Its answer goes back to the button (Tynn #1285).
+    const locateFolder = (workspaceId: string, theirs: Theirs) => {
+        const name = snapshot.workspaces?.find((w) => w.id === workspaceId)?.name ?? workspaceId;
+        return theirs(pickFolder(`Where is ${name} now? Pick its folder`)).then(async (path) => {
+            if (!path || !resolvedBridge) return undefined;
+            const r = await (resolvedBridge.workspaces.relocate?.(workspaceId, path) ?? { ok: false as const, reason: 'This host cannot locate a workspace’s folder.' });
+            if (r.ok) setFaultsTick((t) => t + 1);
+            return r;
         });
     };
     // The workspace-scoped settings (§6.1) of the workspace on screen: its effective values and which it overrides.
@@ -2249,8 +2247,6 @@ function DesktopApp({ bridge }: AppProps) {
      * click the answer button but nothing happens" — a refusal that only reached the console was nothing happening).
      */
     const [deckFormRefusal, setDeckFormRefusal] = useState<{ itemId: string; reason: string } | null>(null);
-    // The action running on one of Genie's own Deck items (Tynn #693): its button shows progress until it ends either way.
-    const [deckBusy, setDeckBusy] = useState<{ itemId: string; optionId: string } | null>(null);
 
     /**
      * The chat subject comes from the ROUTE, so a link can open a conversation. Navigation carries it (`carryChat`):
@@ -2766,7 +2762,7 @@ function DesktopApp({ bridge }: AppProps) {
                 // option) comes back as the reason and is said beside the Answer button, never only in the console.
                 setDeckFormRefusal(null);
                 const went = answerGoing(item.id);
-                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then((data) => { went(true); setFeatures((cur) => newestSnapshot(cur, data)); }).catch((error: unknown) => {
+                return answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then((data) => { went(true); setFeatures((cur) => newestSnapshot(cur, data)); }).catch((error: unknown) => {
                     went(false);
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
                     const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
@@ -2775,10 +2771,10 @@ function DesktopApp({ bridge }: AppProps) {
                 });
             }}
             deckFormRefusal={deckFormRefusal}
-            deckBusy={deckBusy}
             // Answered in the chat, and the request asked instead stands in a notice: it is said there too (Tynn #1332).
             refusedAnswer={approvalRefusal?.next && approvalRefusal.next !== refusedAnswer?.next ? { key: '', reason: approvalRefusal.reason, note: '', next: approvalRefusal.next } : refusedAnswer}
-            onAnswerDeckItem={(item, optionId, note) => {
+            // What is not an approval says that it is under way at its button, until this is over (Tynn #1285).
+            onAnswerDeckItem={(item, optionId, note): void | Promise<void> => {
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
                 // item rather than from the URL — and the item's id says which channel it takes.
@@ -2786,8 +2782,7 @@ function DesktopApp({ bridge }: AppProps) {
                 switch (route.kind) {
                     case 'copy':
                         // Copy the block (Tynn #753): in this window, through main's clipboard; nothing is answered.
-                        void copyText(route.text).then((copied) => { if (!copied) setDeckFormRefusal({ itemId: item.id, reason: 'Copy failed' }); });
-                        return;
+                        return copyText(route.text).then((copied) => { if (!copied) setDeckFormRefusal({ itemId: item.id, reason: 'Copy failed' }); });
                     case 'refused':
                         console.error('[genie] deck answer refused:', route.reason);
                         return;
@@ -2802,14 +2797,12 @@ function DesktopApp({ bridge }: AppProps) {
                             }));
                             return;
                         }
-                        if (item.source === 'genie') setDeckBusy({ itemId: item.id, optionId });
-                        void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then(setFeatures).catch((error: unknown) => {
+                        return (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then(setFeatures).catch((error: unknown) => {
                             // Said on its item, never only in the console (Tynn #600).
                             const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
                             console.error('[genie] deck answer refused:', reason);
                             setDeckFormRefusal({ itemId: item.id, reason });
-                        }).finally(() => setDeckBusy(null));
-                        return;
+                        });
                     case 'provider':
                         // It answers the request the item is about, or its agent's one from a host that gives requests no id.
                         sendAnswer(item, note ?? '', answerApproval(route.agentId, optionId, route.note, deckApproval(item)));

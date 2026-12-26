@@ -1,6 +1,8 @@
 import { updateAction } from '../../core/host-actions.js';
 import { editFrom } from '../../core/files-panel.js';
+import { pressOfFeature } from '../../core/feature-press.js';
 import { HostButton } from './HostButton.js';
+import { HostItem, HostMenu } from './HostMenu.js';
 import { trayOf } from '../../core/row-tray.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
 import { ageLabel, revealOf, type Reveal } from '../../core/reveal.js';
@@ -249,8 +251,6 @@ function WaitingItems({ owner, items, row }: { owner: string; items: readonly De
  */
 function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; root?: string | undefined; onNavigate: (route: string) => void; onTerminal?: (() => void | Promise<WindowOpened>) | undefined }) {
     const tray = trayOf(row);
-    // `Terminal →` (Tynn #857) opens a shell in the workspace through the row's terminal opener; absent = disabled, never a page.
-    const terminal = useTerminalOpener(onTerminal);
     const k = (n: number) => `${Math.round(n / 1000)}k`;
     return (
         <div data-row-tray={row.id} className={`${OPENED} flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]`}>
@@ -274,11 +274,10 @@ function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; roo
                 </div>
             ) : null}
             <div className="flex gap-2">
+                {/* `Terminal →` (Tynn #857) opens a shell in the workspace through the row's terminal opener; absent = disabled, never a page. */}
                 {tray.doors.map((d) => d.door === 'terminal' ? (
-                    <Button key={d.door} type="button" size="xs" data-door={d.door} disabled={!terminal.open}
-                        title={terminal.failed === null ? 'Open a terminal in this workspace, in a new window' : `The terminal did not open: ${terminal.failed}`}
-                        data-terminal-failed={terminal.failed !== null ? '' : undefined} className={terminal.failed !== null ? 'text-[var(--danger)]' : undefined}
-                        onClick={(e) => { e.stopPropagation(); terminal.open?.(); }}>{d.label}</Button>
+                    <HostButton key={d.door} action="terminal.open" of={row.workspaceId} type="button" size="xs" data-door={d.door} disabled={!onTerminal}
+                        title="Open a terminal in this workspace, in a new window" run={() => onTerminal?.()}>{d.label}</HostButton>
                 ) : (
                     <Button key={d.door} type="button" size="xs" data-door={d.door} onClick={(e) => { e.stopPropagation(); onNavigate(d.route); }}>{d.label}</Button>
                 ))}
@@ -287,25 +286,7 @@ function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; roo
     );
 }
 
-/**
- * A terminal opener with its last failure (Tynn #851, #857): `open` starts it and clears the last failure; an answer of
- * `{ ok: false }` or a throw is kept as `failed`, the reason the button says. No opener = no `open` (the button is disabled).
- */
-function useTerminalOpener(onTerminal: (() => void | Promise<WindowOpened>) | undefined): { failed: string | null; open: (() => void) | undefined } {
-    const [failed, setFailed] = useState<string | null>(null);
-    const open = onTerminal ? () => {
-        setFailed(null);
-        let answer: void | Promise<WindowOpened>;
-        try { answer = onTerminal(); } catch (error) { setFailed(error instanceof Error ? error.message : String(error)); return; }
-        void Promise.resolve(answer).then(
-            (r) => { if (r && !r.ok) setFailed(r.reason); },
-            (error: unknown) => setFailed(error instanceof Error ? error.message : String(error)),
-        );
-    } : undefined;
-    return { failed, open };
-}
-
-function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onFix, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
+function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onOpenPage, onFix, takingOver = false, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
     row: AgentRow;
     /** The columns this board draws (core/dashboard-view.ts `dashboardColumns`): a cell is drawn for each, and only those. */
     columns: readonly DashboardColumn[];
@@ -318,7 +299,9 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     onOpenWorkspace?: ((workspaceId: string) => void) | undefined;    /** What the agent just did with Genie (genie#1209), shown beside its name for a moment. */
     emoji?: string | undefined;
     onOpen: (id: string) => void;
+    onOpenPage?: ((id: string) => void) | undefined;
     onFix?: ((route: FixRoute) => unknown) | undefined;
+    takingOver?: boolean | undefined;
     focused?: boolean | undefined;
     /** The board's collaborator reveal, when one is shown. */
     reveal?: Reveal | null | undefined;
@@ -329,7 +312,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     /** What waits on this agent: its badges, and whether its items are open under the row. Absent = nothing waits (or no Deck). */
     waiting?: { badges: readonly WaitingBadge[]; open: boolean; short: boolean; onToggle: () => void } | undefined;
     /** The windows column (Tynn #706): absent = this row has none (Genie's own, or a workspace this window may not open). */
-    windows?: { onTerminal?: (() => void | Promise<WindowOpened>) | undefined; onFiles?: (() => void) | undefined } | undefined;
+    windows?: { onTerminal?: (() => void | Promise<WindowOpened>) | undefined; onFiles?: (() => unknown) | undefined } | undefined;
     /** Its workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
     root?: string | undefined;
     /** Its provider's standing switch offer (Tynn #483): one click starts the switch. Absent = none. */
@@ -345,8 +328,6 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     const has = (column: DashboardColumn) => columns.includes(column);
     // One that may only look (Tynn #1265): what is wrong is said, without the button that mends it.
     const looking = useOnlyLook() !== null;
-    // A Terminal that did not open is said on the row's windows button (Tynn #851), never a dead click; the next try clears it.
-    const { failed: terminalFailed, open: openTerminal } = useTerminalOpener(windows?.onTerminal);
 
     return (
         <div
@@ -357,7 +338,8 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
             {...(focused ? { 'data-focused': 'true' } : {})}
             {...(role ? { 'data-reveal': role } : {})}
             // The windows column's button and its menu (portalled, still React children of this row) open windows, not the agent.
-            onClick={(event) => { if (event.target instanceof Element && event.target.closest('[data-column="windows"],[data-react-fancy-dropdown]')) return; onOpen(row.id); }}
+            // Nor does what is said at a button of the row, which stands outside it.
+            onClick={(event) => { if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target) || event.target.closest('[data-column="windows"]')) return; onOpen(row.id); }}
             className={`${SUBGRID} ${ROW_EDGE} relative h-8 cursor-pointer items-center border-b border-[var(--border-1)] text-[13px] transition-opacity border-l-[var(--agent-status)] bg-[color-mix(in_srgb,var(--agent-status)_9%,transparent)] hover:bg-[color-mix(in_srgb,var(--agent-status)_15%,transparent)] ${focused ? 'bg-[var(--bg-2)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
             // The reveal: the rest dims to .32; the row and its peers carry a 2px violet left border (the board).
             style={{ ...stateStyle(shownState(row)), ...(shownState(row) === 'sleeping' ? { opacity: 0.5 } : {}), ...(role === 'dim' ? { opacity: 0.32 } : role ? { boxShadow: 'inset 2px 0 0 var(--violet-400)' } : {}) }}
@@ -388,7 +370,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 ) : <span className="max-w-[16rem] truncate text-xs text-[var(--fg-3)]" title={workspaceName}>{workspaceName}</span>}
                 {workspaceFault && looking ? <span data-workspace-fault-seen="" role="img" aria-label={workspaceFault.text} title={workspaceFault.text} className="shrink-0 text-[var(--warning)]"><Icon name="triangle-alert" size="xs" /></span>
                     : workspaceFault?.kind === 'folder'
-                    ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateFolder?.(row.workspaceId); }} />
+                    ? <HostButton action="workspace.locate" of={row.workspaceId} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateFolder?.(row.workspaceId, theirs)} />
                     : workspaceFault ? <HostButton action="repo.locate" of={`${row.workspaceId}/${workspaceFault.repo}`} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateRepo?.(row.workspaceId, workspaceFault.repo, theirs)} /> : null}
             </div> : null}
             <div data-column="status" className="flex min-w-0 items-center gap-1.5">
@@ -426,19 +408,15 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 {/* Broken: the target is replaced by the ROUTE TO FIX IT. */}
                 {target?.kind === 'fixes' && !looking ? (
                     <div className="flex min-w-0 gap-1.5">
-                        {target.fixes.map((f) => (
-                            <Button
-                                key={f}
-                                type="button"
-                                size="xs"
-                                data-fix={f}
-                                data-fix-for={row.id}
-                                onClick={(e) => { e.stopPropagation(); (onFix ?? ((r) => onOpen(r.agentId)))(fixRoute(row.id, f)); }}
-                                className="shrink-0 py-px"
-                            >
-                                {f}
-                            </Button>
-                        ))}
+                        {target.fixes.map((f) => {
+                            const fix = fixRoute(row.id, f), at = { type: 'button', size: 'xs', 'data-fix': f, 'data-fix-for': row.id, className: 'shrink-0 py-px' } as const;
+                            // Two of them Genie does itself; any other is on the agent's page.
+                            return fix.kind !== 'open' && onFix ? (
+                                <HostButton key={f} {...at} action={fix.kind === 'restart' ? 'agent.restart' : 'agent.take-over'} of={row.id} underWay={fix.kind === 'takeover' && takingOver} run={() => onFix(fix)}>{f}</HostButton>
+                            ) : (
+                                <Button key={f} {...at} onClick={(e) => { e.stopPropagation(); (onOpenPage ?? onOpen)(row.id); }}>{f}</Button>
+                            );
+                        })}
                     </div>
                 ) : null}
             </div> : null}
@@ -499,23 +477,23 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
             {/* The windows column (Tynn #706): an icon Button and a menu of Terminal / Files, each in a NEW window; this one stays. */}
             {has('windows') ? <div data-column="windows" className="flex items-center justify-end">
                 {windows ? (
-                    <Dropdown placement="bottom-end">
-                        <Dropdown.Trigger>
-                            <Button type="button" variant="ghost" size="xs" icon="app-window" data-windows-menu={row.id} aria-label={`Open ${row.name} in a new window`}
-                                title={terminalFailed === null ? 'Open in a new window' : `The terminal did not open: ${terminalFailed}`} data-terminal-failed={terminalFailed !== null ? '' : undefined}
-                                disabled={!windows.onTerminal && !windows.onFiles} className={`px-1 ${terminalFailed !== null ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]'}`} />
-                        </Dropdown.Trigger>
-                        <Dropdown.Items>
-                            {WINDOW_ENTRIES.map((entry) => {
-                                const open = entry.kind === 'terminal' ? openTerminal : windows.onFiles;
-                                return (
-                                    <Dropdown.Item key={entry.kind} disabled={!open} onClick={() => open?.()}>
-                                        <span data-windows-entry={entry.kind} className="flex items-center gap-2 text-xs"><Icon name={entry.icon} size="xs" />{entry.label}</span>
-                                    </Dropdown.Item>
-                                );
-                            })}
-                        </Dropdown.Items>
-                    </Dropdown>
+                    <HostMenu asks={[{ action: 'terminal.open', of: row.workspaceId }, { action: 'files.window', of: row.workspaceId }]}>{({ busy }) => (
+                        <Dropdown placement="bottom-end">
+                            <Dropdown.Trigger>
+                                <Button type="button" variant="ghost" size="xs" icon={busy ? 'loader' : 'app-window'} data-windows-menu={row.id} aria-label={`Open ${row.name} in a new window`} aria-busy={busy ? true : undefined}
+                                    title="Open in a new window" disabled={!windows.onTerminal && !windows.onFiles} className={`px-1 text-[var(--fg-3)]${busy ? ' [&_svg]:animate-spin' : ''}`} />
+                            </Dropdown.Trigger>
+                            <Dropdown.Items>
+                                {WINDOW_ENTRIES.map((entry) => {
+                                    const open = entry.kind === 'terminal' ? windows.onTerminal : windows.onFiles;
+                                    const words = <span data-windows-entry={entry.kind} className="flex items-center gap-2 text-xs"><Icon name={entry.icon} size="xs" />{entry.label}</span>;
+                                    return open
+                                        ? <HostItem key={entry.kind} action={entry.kind === 'terminal' ? 'terminal.open' : 'files.window'} of={row.workspaceId} run={() => open()}>{words}</HostItem>
+                                        : <Dropdown.Item key={entry.kind} disabled>{words}</Dropdown.Item>;
+                                })}
+                            </Dropdown.Items>
+                        </Dropdown>
+                    )}</HostMenu>
                 ) : null}
             </div> : null}
         </div>
@@ -618,7 +596,7 @@ export interface DashboardWaiting {
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => unknown) | undefined;
     /** What was written in a question no longer asked goes to its agent as a message (Tynn #1250). */
     onTell?: ((item: DeckItem, text: string) => unknown) | undefined;
-    /** The last refused action, said beside THAT item (or under the header for the two bulk dismissals). */
+    /** The last refused action, said beside THAT item. */
     formRefusal?: { itemId: string; reason: string } | null | undefined;
     /** The last approval the host would not take (Tynn #1255): its card says why. */
     refusedAnswer?: RefusedAnswer | null | undefined;
@@ -633,8 +611,6 @@ export interface DashboardWaiting {
     onTrustWorkspace?: ((workspaceId: string) => Promise<unknown>) | undefined;
     /** The signal strip's update door (download, then install). */
     onSignalAction?: ((action: SignalAction) => unknown) | undefined;
-    /** The action in flight on one of Genie's own items: that button shows progress, its row takes no second press. */
-    busy?: { itemId: string; optionId: string } | null | undefined;
     /** The approvals a toast carries (core/approval-toasts.ts): the toast answers them, their rows show a marker. */
     toastIds?: ReadonlySet<string> | undefined;
     /** The item the reader was SENT to (`?item=<id>`): its agent's row is open on it, marked and scrolled to. */
@@ -741,7 +717,7 @@ const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px]
 const SIGNAL_ICON: Readonly<Record<SignalKind, string>> = { flows: 'workflow', mail: 'mail', github: 'triangle-alert', 'os-agent': 'bot', update: 'download' };
 const TAB_PILL = 'rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
 
-export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
+export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onOpenAgentPage, takingOver, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
     const looking = useOnlyLook() !== null;
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
     const hibernatedIds = new Set((knownWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
@@ -776,7 +752,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const rowProps: RowProps | null = waiting ? {
         answering: waiting.answering, onAnswer: waiting.onAnswer, onOpenItem: waiting.onOpenItem, onAnswerForm: waiting.onAnswerForm, onTell: waiting.onTell,
         formRefusal: waiting.formRefusal ?? null, refusedAnswer: waiting.refusedAnswer, focusId: focusItem, focusRef: focusRef as RefObject<HTMLDivElement | null>,
-        onDismiss: waiting.onDismiss, now: waiting.now ?? Date.now(), busy: waiting.busy, onTrustWorkspace: waiting.onTrustWorkspace, toastIds: waiting.toastIds, initiallyExpanded: waiting.initiallyExpanded,
+        onDismiss: waiting.onDismiss, now: waiting.now ?? Date.now(), onTrustWorkspace: waiting.onTrustWorkspace, toastIds: waiting.toastIds, initiallyExpanded: waiting.initiallyExpanded,
     } : null;
     const [ownFocus, setOwnFocus] = useState<string | null>(null);
     const focused = focusedId ?? ownFocus;
@@ -907,15 +883,15 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 {tab === 'agents' ? <>
                 {/* The questions nobody waits for any more: exactly the ones on screen, put aside in one go (the Deck's, kept). */}
                 {!looking && waiting?.onDismissStale && staleItems.length > 0 ? (
-                    <Button size="xs" type="button" data-action="deck-dismiss-stale" data-deck-stale={staleItems.length} onClick={() => waiting.onDismissStale?.(staleItems.map((i) => i.id))} title="Every question whose agent no longer waits; each agent is told" className={HEADER_BUTTON}>
+                    <HostButton {...pressOfFeature({ kind: 'deck.dismissStale', ids: [] })} size="xs" type="button" data-action="deck-dismiss-stale" data-deck-stale={staleItems.length} run={() => waiting.onDismissStale?.(staleItems.map((i) => i.id))} title="Every question whose agent no longer waits; each agent is told" className={HEADER_BUTTON}>
                         {`Dismiss all stale (${staleItems.length})`}
-                    </Button>
+                    </HostButton>
                 ) : null}
                 {/* The questions nobody is going to answer: put aside in one go, each agent told. Only when there are such. */}
                 {!looking && waiting?.onDismissOlder && olderItems.length > 0 ? (
-                    <Button size="xs" type="button" data-action="deck-dismiss-older" data-deck-older={olderItems.length} onClick={() => waiting.onDismissOlder?.(DAY_MS)} title="Each agent is told its question was dismissed without an answer" className={HEADER_BUTTON}>
+                    <HostButton {...pressOfFeature({ kind: 'deck.dismissOlder', olderThanMs: DAY_MS })} size="xs" type="button" data-action="deck-dismiss-older" data-deck-older={olderItems.length} run={() => waiting.onDismissOlder?.(DAY_MS)} title="Each agent is told its question was dismissed without an answer" className={HEADER_BUTTON}>
                         {`Dismiss all older than 1 day (${olderItems.length})`}
-                    </Button>
+                    </HostButton>
                 ) : null}
                 {/* NEEDS YOU (Tynn #730): only the agents with something waiting, beside the status filters, in the same store. */}
                 {waiting ? (
@@ -977,10 +953,6 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             ) : null}
             </div>
             {tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
-            {/* "Dismiss all stale" or "Dismiss all older" refused: said under the header (Tynn #600). */}
-            {waiting?.formRefusal && (waiting.formRefusal.itemId === 'deck:stale' || waiting.formRefusal.itemId === 'deck:older') ? (
-                <p data-deck-refusal={waiting.formRefusal.itemId} role="alert" className="px-7 pb-2 text-xs text-[var(--danger)]">{waiting.formRefusal.reason}</p>
-            ) : null}
             {legend ? <div data-legend="" className="flex shrink-0 flex-wrap gap-5 border-b border-[var(--border-1)] px-7 py-2 text-xs text-[var(--fg-3)]">
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full bg-[var(--fg-3)]" />Declared — reports plan, deliveries, comms, usage</span>
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-[var(--fg-3)]" />Observed — terminal activity, commits and file writes only</span>
@@ -1000,7 +972,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             </div>
             <div data-dashboard-list="" className={SUBGRID}>
                 {shown.map((row) => <Fragment key={row.id}>
-                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
+                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onOpenPage={onOpenAgentPage} onFix={onFix} takingOver={takingOver?.has(row.id)} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
                     {openTray === row.id ? <RowTrayView row={row} root={workspaceOf(row)?.path} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}
@@ -1019,7 +991,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 ); })() : null}
                 {looking ? null : <span data-workspace-actions={workspace.id} className={`flex shrink-0 items-center gap-2${faults?.[workspace.id]?.kind === 'folder' ? ' ml-auto' : ''}`}>
                     <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent?.(workspace.id)}>Add an agent</Button>
-                    {faults?.[workspace.id]?.kind === 'folder' ? <Button type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" onClick={() => onLocateFolder?.(workspace.id)}>Locate folder</Button> : null}
+                    {faults?.[workspace.id]?.kind === 'folder' ? <HostButton action="workspace.locate" of={workspace.id} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" run={(theirs) => onLocateFolder?.(workspace.id, theirs)}>Locate folder</HostButton> : null}
                 </span>}
                 {faults?.[workspace.id]?.kind === 'folder' ? null
                     : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Acts><HostButton action="repo.locate" of={`${workspace.id}/${faults[workspace.id]!.repo}`} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" run={(theirs) => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo, theirs)}>Locate repo</HostButton></Acts></> : null}

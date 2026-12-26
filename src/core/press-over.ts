@@ -63,6 +63,9 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
     }
     // The run it had is over: another one is coming up, or up.
     if (action === 'agent.restart') {
+        // On the Dashboard only its row is known: broken when it was asked, and no longer.
+        const row = now.rows?.find((r) => r.id === of);
+        if (row !== undefined && row.state !== 'broken' && before?.rows?.find((r) => r.id === of)?.state === 'broken') return true;
         const was = before?.sessions?.get(of), is = now.sessions?.get(of);
         return is != null && was !== undefined && ((is.starting === true && was?.starting !== true) || (is.running && is.startedAt !== (was?.startedAt ?? null)));
     }
