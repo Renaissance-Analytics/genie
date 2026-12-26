@@ -78,7 +78,7 @@ describe('cut off by a machine that lets fewer people in now (Tynn #1293)', () =
     };
     const problem = (reason: string) => relayConnectView('Aionima', { kind: 'failed', step: 'host', reason }).problem;
     it.each([['member'], ['invite'], [null]] as const)('somebody without a share link (%s) reads why, and what to ask for', (shareOrigin) => {
-        expect(problem(said({ shareOrigin }))).toBe('This machine does not let you in any more: only its owner and people with a share link. Ask its owner for one.');
+        expect(problem(said({ shareOrigin }))).toBe('This machine does not let you in any more. Ask its owner for a share link.');
     });
     it('its owner on a phone or a browser reads why', () => {
         expect(problem(said({ source: 'owner' }))).toBe('This machine lets you in only from your own machines in Tynn, and this is not one of them.');

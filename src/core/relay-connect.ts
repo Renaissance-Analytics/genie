@@ -38,7 +38,7 @@ const ORDER: readonly RelayStep[] = ['tynn', 'relay', 'host'];
 /** The machine's refusal of somebody it does not let in any more, in words for that person; `null` for any other reason. */
 export function notLetIn(reason: string): string | null {
     // As relay-grant.ts `principalOf` says it, on this Genie and on older ones.
-    if (/^this workstation admits a guest only through a share link/.test(reason)) return 'This machine does not let you in any more: only its owner and people with a share link. Ask its owner for one.';
+    if (/^this workstation admits a guest only through a share link/.test(reason)) return 'This machine does not let you in any more. Ask its owner for a share link.';
     return /^this workstation accepts only its owner/.test(reason) ? 'This machine lets you in only from your own machines in Tynn, and this is not one of them.' : null;
 }
 

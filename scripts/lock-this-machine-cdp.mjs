@@ -160,7 +160,7 @@ try {
     await sleep(35_000);
     check((await isIn(guest)) && !(await isIn(other)), '5h-35-s-later-it-is-still-so');
     await uncover(g.second, other);
-    check(await until(async () => /This machine does not let you in any more: only its owner and people with a share link\. Ask its owner for one\./.test(await text(other, 'body') ?? ''), 20_000) && !/is restarting/.test(await text(other, 'body') ?? ''), '5i-their-window-says-why', await text(other, 'body'));
+    check(await until(async () => /This machine does not let you in any more\. Ask its owner for a share link\./.test(await text(other, 'body') ?? ''), 20_000) && !/is restarting/.test(await text(other, 'body') ?? ''), '5i-their-window-says-why', await text(other, 'body'));
     await shot(other, '07-the-one-cut-off');
 
     // ── LOCKED ──
