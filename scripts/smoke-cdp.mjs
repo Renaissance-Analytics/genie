@@ -1342,7 +1342,7 @@ if (!approvalEnabled) {
         await waitFor(cdp, `Boolean(document.querySelector('[data-take-over-notice="refused"]'))`, 'why Take over did not open');
         const why = await notice(), none = (await takeoverTargets()).length;
         const said = await cdp.send('Page.captureScreenshot', { format: 'png' });
-        if (said.result?.data) writeFileSync(shotPath('smoke-take-over.png'), Buffer.from(said.result.data, 'base64'));
+        if (said.result?.data) writeFileSync(dockShotPath('smoke-take-over.png'), Buffer.from(said.result.data, 'base64'));
         check(none === 0 && why?.is === 'refused' && why.says.includes(`: Take Over did not open: "claude" was not found on this machine's PATH, so nothing was started.`) && why.again,
             '40. "Take over" with no Claude Code on the machine opens no window, and the page says why, with Try again', `${none} target(s), ${JSON.stringify(why)}`);
 
