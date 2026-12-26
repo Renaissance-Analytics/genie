@@ -12,14 +12,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * of it. It is cleared now, and only when its write is known to be over: a copy a living process may be writing is left alone,
  * and is never read or taken for the file.
  */
-const fault = vi.hoisted(() => ({ rename: false, remove: false }));
+const fault = vi.hoisted(() => ({ rename: false, remove: false, read: '' }));
 vi.mock('../src/core/atomic-rename.js', async (original) => {
     const real = await original<typeof import('../src/core/atomic-rename.js')>();
     return { ...real, renameOver: async (...args: Parameters<typeof real.renameOver>) => { if (fault.rename) throw new Error('no rename'); return real.renameOver(...args); } };
 });
 vi.mock('node:fs/promises', async (original) => {
     const real = await original<typeof import('node:fs/promises')>();
-    return { ...real, rm: async (...args: Parameters<typeof real.rm>) => { if (fault.remove && String(args[0]).endsWith('.tmp')) throw new Error('held'); return real.rm(...args); } };
+    return { ...real, readFile: async (...args: Parameters<typeof real.readFile>) => { if (fault.read !== '' && String(args[0]) === fault.read) throw Object.assign(new Error('held'), { code: 'EBUSY' }); return real.readFile(...args); }, rm: async (...args: Parameters<typeof real.rm>) => { if (fault.remove && String(args[0]).endsWith('.tmp')) throw new Error('held'); return real.rm(...args); } };
 });
 const { preparePrivateCredential, stagedCopyOf, writePrivateCredential, writesEnded } = await import('../src/main/private-credentials.js');
 const { noteEndedWrites, writerLives } = await import('../src/main/ended-writes.js');
@@ -37,7 +37,7 @@ beforeEach(async () => {
     warn = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { if (args[0] === 'PRIVATE_CREDENTIAL_ACL_FAILURE') aclFailures.push(args); });
 });
 afterEach(async () => {
-    Object.assign(fault, { rename: false, remove: false });
+    Object.assign(fault, { rename: false, remove: false, read: '' });
     for (const child of children.splice(0)) if (child.exitCode === null && child.signalCode === null) { const gone = once(child, 'exit'); child.kill('SIGKILL'); await gone; }
     await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     warn.mockRestore();
@@ -203,7 +203,19 @@ describe('whose write is over, when a host starts', () => {
         expect(await readFile(moving, 'utf8')).toBe(sealed);
     }, 120_000);
 
-    it('a living window and a file that cannot be read: it is not said to be over', async () => {
+    it('a living window and a file another process holds: not said to be over. No file at all: a window writes none, so it is', async () => {
+        const window = { window: { pid: 77, at: 1 }, lives: async () => true };
+        await leave();
+        fault.read = file;
+        expect(await hostStarts(window)).toEqual({ ended: 0, left: 1 });
+        fault.read = '';
+        await rm(file);
+        expect(await hostStarts(window)).toEqual({ ended: 1, left: 0 });
+        await preparePrivateCredential(file);
+        expect(await names()).toEqual([]);
+    }, 120_000);
+
+    it('a living window and something that is no file in its place: it is not said to be over', async () => {
         await mkdir(join(home, 'odd', 'x.json'), { recursive: true });
         await leave(join(home, 'odd', 'x.json'));
         expect(await hostStarts({ window: { pid: 77, at: 1 }, lives: async () => true })).toEqual({ ended: 0, left: 1 });

@@ -474,6 +474,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'doctor-data.ts': [1, LOOKED],
     'doctor-run.ts': [1, LOOKED],
     'doctor.ts': [2, OWN],
+    'ended-writes.ts': [1, LOOKED],
     'engine-launch.ts': [1, OWN],
     'feature-native-toolchain.ts': [1, OWN],
     'feature-personal.ts': [1, LOOKED],

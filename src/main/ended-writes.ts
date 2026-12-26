@@ -54,9 +54,10 @@ export async function noteEndedWrites(ports: EndedWritesPorts): Promise<{ readon
     return say(ended, 'a window may be writing them');
 }
 
-/** Does it still hold a key an older Genie sealed? One that cannot be read may. */
+/** Does it still hold a key an older Genie sealed? One that is not there does not, one that cannot be read may. */
 async function holdsSealed(file: string): Promise<boolean> {
-    try { return !(await lstat(file)).isFile() || (await readFile(file, 'utf8')).includes('"tokenEnc"'); } catch { return true; }
+    try { return !(await lstat(file)).isFile() || (await readFile(file, 'utf8')).includes('"tokenEnc"'); }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
 }
 
 /**

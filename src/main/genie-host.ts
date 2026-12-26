@@ -4007,23 +4007,22 @@ async function main(): Promise<void> {
             await gappServer?.close().catch(() => undefined);
             await takeOverFilesGone();
             // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
-            // so it ends now, whatever fails on the way.
+            // so a record that cannot be removed does not stop it from ending.
+            server.close();
             try {
-                try {
-                    server.close();
-                    // Only this host's record: a newer host may already have written its own.
-                    const current = parseHostRecord(readOrNull(recordFile));
-                    if (current?.pid === process.pid) {
-                        rmSync(recordFile, { force: true });
-                        rmSync(tokenFile, { force: true });
-                    }
-                    stopping.step('exit');
-                } catch (error) {
-                    lifecycleLog(`host shutdown: its record could not be removed: ${error instanceof Error ? error.message : String(error)}`);
+                // Only this host's record: a newer host may already have written its own.
+                const current = parseHostRecord(readOrNull(recordFile));
+                if (current?.pid === process.pid) {
+                    rmSync(recordFile, { force: true });
+                    rmSync(tokenFile, { force: true });
                 }
-                // THE CLEAN-EXIT MARKER, LAST (Tynn #386): everything above ended; its absence at the next boot is safe mode.
-                safeMode.writeCleanExit(why);
-            } finally { process.exit(0); }
+            } catch (error) {
+                lifecycleLog(`host shutdown: its record could not be removed: ${error instanceof Error ? error.message : String(error)}`);
+            }
+            stopping.step('exit');
+            // THE CLEAN-EXIT MARKER, LAST (Tynn #386): everything above ended; its absence at the next boot is safe mode.
+            safeMode.writeCleanExit(why);
+            process.exit(0);
         } finally {
             // Normal exit never returns. If teardown throws or an exit hook returns, this host
             // must not retain a permanent work hold or an updater stuck in installing.
