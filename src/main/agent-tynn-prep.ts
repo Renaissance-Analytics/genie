@@ -94,7 +94,9 @@ const tynnServer = (mcp: { readonly url: string; readonly token: string }): McpS
 const HELD_KEY_MS = 5_000;
 /** A click does not wait longer than this for Tynn to give an agent its first key; a session's start waits less (start-wait.ts). The key it then makes is kept. */
 const MOUNT_WAIT_MS = 20_000;
-const NO_ANSWER: TynnAgentToken = { status: 'failed', code: 'offline', reason: 'Tynn did not answer in time.' };
+const NO_ANSWER: Extract<TynnAgentToken, { status: 'failed' }> = { status: 'failed', code: 'offline', reason: 'Tynn did not answer in time.' };
+/** Tynn's own no to the key an agent has here. */
+const REFUSED: ReadonlySet<TynnKeyState> = new Set<TynnKeyState>(['revoked', 'suspended', 'archived']);
 /** What an agent goes by: its workspace, as it was read. */
 interface Held { readonly agent: AgentRecord; readonly path: string; readonly text: string | null }
 /** What it answers, or `null` once this long has gone by. */
@@ -194,6 +196,13 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
      * already has, not checked, as when Tynn cannot be reached; one with none starts without its tools, and `recovery` brings them.
      */
     const keyForStart = async (held: Held, tynn: TynnSessionPort | null, signal: AbortSignal): Promise<TynnAgentToken> => {
+        const refused = keys.get(held.agent.id);
+        const result = await keyInTime(held, tynn, signal);
+        // Nobody asked Tynn again, and it had refused this key: that stands until Tynn says otherwise.
+        const stands = (result.status === 'already' && result.unverified === true) || (result.status === 'failed' && result.code === 'offline' && !result.key);
+        return stands && refused && REFUSED.has(refused) ? { ...NO_ANSWER, code: tynn?.status().signedIn === true ? 'offline' : 'refused', key: refused } : result;
+    };
+    const keyInTime = async (held: Held, tynn: TynnSessionPort | null, signal: AbortSignal): Promise<TynnAgentToken> => {
         const work = keyOf(held, tynn, { signal });
         // Signed out, nothing is asked of Tynn: only the keychain is.
         const said = await (tynn?.status().signedIn === true ? starts.within(work) : within(work, HELD_KEY_MS));
