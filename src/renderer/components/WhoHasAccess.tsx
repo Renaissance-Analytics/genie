@@ -82,11 +82,8 @@ function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasA
 
     return (
         <div data-who-has-access={reading?.state ?? 'reading'} className="flex flex-col">
-            <section className="flex flex-col gap-3 px-6 pt-4">
-                <div>
-                    <h2 className="text-base font-semibold">Who has access</h2>
-                    <p className="text-xs text-[var(--fg-3)]">{machine ? <>To <strong className="font-semibold text-[var(--fg-2)]">{machine.name}</strong>, the machine this Genie runs on.</> : 'To the machine this Genie runs on.'}</p>
-                </div>
+            <section className="flex flex-col gap-3 px-6 pt-0.5">
+                <p className="text-xs text-[var(--fg-3)]">{machine ? <>To <strong className="font-semibold text-[var(--fg-2)]">{machine.name}</strong>, the machine this Genie runs on.</> : 'To the machine this Genie runs on.'}</p>
                 {reading === null ? <div data-skeleton="" className="flex flex-col gap-2 pb-4">{[70, 62, 54].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div> : null}
                 {reading?.state === 'signed-out' ? <Notice title="You are signed out of Tynn" text="Tynn knows who has access to this machine. Sign in to see it." action={<Button size="sm" data-action="access-sign-in" onClick={onSignIn}>Sign in to Tynn</Button>} /> : null}
                 {reading?.state === 'not-registered' ? <Notice title="This machine is not on Tynn yet" text={sentence(reading.why)} action={again} /> : null}
@@ -94,7 +91,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasA
                 {reading?.state === 'offline' ? <Notice title="Tynn could not be reached" text={`${sentence(reading.why)}${kept ? ` This is what it said at ${new Date(kept.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : ''}`} action={again} /> : null}
                 {shown?.state === 'links-only' ? <Notice title={`${hostOf(shown.tynnUrl)} cannot show everybody with access here yet`} text={<>These are its share links. See everybody on <OnTynn url={shown.tynnUrl}>{hostOf(shown.tynnUrl)}</OnTynn>.</>} /> : null}
                 {machine?.held && shown ? (
-                    <Card data-access-held={machine.held} className="mb-1 flex flex-wrap items-center gap-3 border-[var(--warning)] px-3.5 py-3">
+                    <Card padding="none" data-access-held={machine.held} style={{ borderColor: 'var(--warning)' }} className="mb-1 flex flex-wrap items-center gap-3 px-3.5 py-3">
                         <Icon name="lock" size="sm" className="text-[var(--warning)]" />
                         <div className="min-w-0 flex-1">
                             <p className="text-[13px] font-semibold">{machine.name} is {machine.held}</p>
@@ -144,7 +141,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasA
 
 function Notice({ title, text, action }: { title: string; text: ReactNode; action?: ReactNode }) {
     return (
-        <Card data-access-notice="" className="mb-1 flex flex-wrap items-center gap-3 px-3.5 py-3">
+        <Card padding="none" data-access-notice="" className="mb-1 flex flex-wrap items-center gap-3 px-3.5 py-3">
             <div className="min-w-0 flex-1">
                 <p className="text-[13px] font-semibold">{title}</p>
                 <p className="text-xs text-[var(--fg-3)]">{text}</p>

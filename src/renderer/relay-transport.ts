@@ -32,9 +32,10 @@ export interface TynnNetworkBridge {
     workstations(): Promise<TynnWorkstationList>;
     /**
      * Main mints a grant and dials the relay; the channel is this connection's. A failure says at which step (`tynn`: the
-     * way in; `relay`: reaching the machine) and whether the relay said the machine is not connected (`offline`).
+     * way in; `relay`: reaching the machine) and whether the relay said the machine is not connected (`offline`),
+     * or Tynn that this person's way in there is over (`over`, Tynn #1320): asking again by itself brings nothing.
      */
-    open(workstationId: string): Promise<{ ok: true; channel: string } | { ok: false; reason: string; stage?: 'tynn' | 'relay'; offline?: boolean }>;
+    open(workstationId: string): Promise<{ ok: true; channel: string } | { ok: false; reason: string; stage?: 'tynn' | 'relay'; offline?: boolean; over?: boolean }>;
     /** Main says when Tynn gave the way in and it is reaching the machine. */
     onOpenStep?(listener: (workstationId: string, step: 'relay') => void): () => void;
     /**

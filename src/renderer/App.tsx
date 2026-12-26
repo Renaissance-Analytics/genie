@@ -519,6 +519,8 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
     };
     useEffect(() => { void prepare(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+    // The last dial's answer was Tynn's that the way in is over (Tynn #1320): it is said, not dialled again.
+    const wayInOver = useRef(false);
     // `entered`: the address the person typed in the form. A window opened on a machine, or a link made again, has none.
     const connectWith = ({ host, pin, label, entered }: { host: string; pin: string; label: string; entered?: string }): Promise<boolean> => {
             const url = remoteUrl(host);
@@ -529,12 +531,14 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
             if (workstationId !== null) {
                 if (!net) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: 'Tynn workstations open from Genie on a desktop' })); return Promise.resolve(false); }
                 last.current = { url: url.url, label };
+                wayInOver.current = false;
                 setRelayConnect({ kind: 'working', step: 'tynn' });
                 // Main says when Tynn gave the way in and it is reaching the machine.
                 const offStep = net.onOpenStep?.((id, step) => { if (id === workstationId) setRelayConnect({ kind: 'working', step }); });
                 return net.open(workstationId).then((opened) => {
                     offStep?.();
                     if (!opened.ok) {
+                        wayInOver.current = opened.over === true;
                         setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason: opened.reason, ...(opened.offline ? { offline: true } : {}) });
                         setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason }));
                         return false;
@@ -722,7 +726,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
     const [hostRedial] = useState(() => hostReconnect({
         dial: async () => {
             const ok = await dialAgain.current();
-            return ok ? 'connected' : hostHoldNow.current === 'skew' ? 'skew' : 'failed';
+            return ok ? 'connected' : wayInOver.current ? 'over' : hostHoldNow.current === 'skew' ? 'skew' : 'failed';
         },
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
         now: () => Date.now(),

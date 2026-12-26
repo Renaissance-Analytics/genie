@@ -237,6 +237,7 @@ try {
         && /sana@example\.com invited by email, since .* Whole machine Only looks Take away/.test(all.join('\n')) && /Not opened yet ends .* Booking desk Only looks End link/.test(all.join('\n')) && all.some((r) => r.startsWith(inUse) && /Shop front Full control End link$/.test(r)), '3a-everybody-is-on-it', all.join(' | '));
     check(/To Studio PC, the machine this Genie runs on/.test(await text(mine, PAGE) ?? '') && /Your other machines are managed on tynn\.ai/.test(await text(mine, '[data-access-others]') ?? ''), '3b-it-is-this-machine-and-says-where-the-others-are');
     check(tynn.asked.every((a) => a === `GET ${OWN}` || a.includes(OLDER)) && tynn.asked.includes(`GET ${OWN}`), '3c-no-machine-is-named-to-tynn', tynn.asked.join(', '));
+    check(await mine.evaluate(() => [...document.querySelectorAll('h1, h2, h3')].filter((h) => h.textContent === 'Who has access').length) === 1, '3d-its-name-stands-there-once');
     await shot(mine, '02-who-has-access');
     const theme = (to) => mine.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), to);
     await theme('light'); await until(() => mine.evaluate(() => !document.documentElement.classList.contains('dark')), 10_000);
@@ -276,6 +277,7 @@ try {
     check(await gone(mine, '[data-share-minted]') && (await rows(mine)).filter((r) => r.includes('Not opened yet')).length === 2 && !(await mine.evaluate((u) => document.documentElement.innerHTML.includes(u), url)), '5e-then-it-is-in-the-list-and-its-address-nowhere');
 
     // ENDING A LINK WHILE ITS GUEST IS CONNECTED.
+    const WHY = 'The owner of this machine cancelled the share link that opened it. Ask them for a new one.';
     tynn.guestLink = await rowId(mine, 'In use');
     check(await isIn(there), '6-CONTROL-the-guest-is-connected');
     await click(mine, `[data-access-id="${tynn.guestLink}"] [data-action="end-link"]`);
@@ -285,6 +287,7 @@ try {
     check(cut === true && Date.now() - pressed < 15_000, '6b-the-guest-is-cut-off-at-once', `${Date.now() - pressed} ms after the press`);
     check(await gone(mine, `[data-access-id="${tynn.guestLink}"]`), '6c-the-link-is-gone-from-the-page');
     await mine.shot(join(OUT, '09-link-ended.png'));
+    check(await until(() => there.evaluate((w) => document.body.innerText.includes(w) && !document.body.innerText.includes('is restarting'), WHY), 30_000), '6d-and-their-window-says-why', await text(there, 'body'));
     await shot(there, '10-the-guest-is-cut-off');
     await there.evaluate('setTimeout(() => window.close(), 50); true'); there.close();
     await until(async () => (await visits(g)).length === 0, 20_000);
@@ -298,7 +301,6 @@ try {
     await click(theirs, '[data-share-link-input]');
     await theirs.send('Input.insertText', { text: `genie://workstation/open?id=${HOST_WORKSTATION}&workspace=${WORKSPACE}&name=${HOST_NAME}` });
     await click(theirs, '[data-action="open-share-link"]');
-    const WHY = 'The owner of this machine cancelled the share link that opened it. Ask them for a new one.';
     const told = await until(async () => { for (const t of (await g.viewer.targets()).filter((x) => x.type === 'page')) { const p = await Page.connect(t.webSocketDebuggerUrl); const yes = await p.evaluate((w) => document.body.innerText.includes(w), WHY).catch(() => false); if (yes) return p; p.close(); } return null; }, 60_000, 1_000);
     check(told !== null, '7b-the-cancelled-link-says-so-in-plain-words');
     if (told) { await shot(told, '11-the-cancelled-link'); told.close(); }
@@ -308,6 +310,7 @@ try {
     if (REAL) check((await real('POST', `${OWN}/lock`, null))[0] === 200, '8-CONTROL-locked-at-tynn'); else tynn.status = 'locked';
     check(await reopen(mine, 'read') && /Studio PC is locked/.test(await text(mine, '[data-access-held]') ?? ''), '8b-a-locked-machine-says-so', await text(mine, '[data-access-held]'));
     check(await off(mine, 'new-share-link') && /Unlock on tynn\.ai/.test(await text(mine, '[data-access-held]') ?? ''), '8c-no-link-is-made-and-it-says-where-to-unlock');
+    check(await mine.evaluate(() => (document.querySelector('[data-access-held] svg')?.getBoundingClientRect().width ?? 0) >= 12), '8f-with-its-lock');
     await shot(mine, '12-locked');
     const ines = `[data-access-id="${await rowId(mine, 'Ines Okafor')}"]`;
     await click(mine, `${ines} [data-action="take-away"]`); await click(mine, '[data-action="access-confirm"]');
