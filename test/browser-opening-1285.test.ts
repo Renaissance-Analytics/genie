@@ -65,7 +65,10 @@ describe('the browser service', () => {
         await s.call('register', [], 'older');
         s.opening(['moic.gen']);
         expect(told()).toEqual([]);
-        await s.call('opening', [], 'older'); s.dropped('older'); await s.call('register', [], 'next');
+        // Nor the one after a browser that did: gone meanwhile, or put in its place.
+        await s.call('opening', [], 'older'); s.dropped('older');
+        s.opening(['docs.gen']);
+        await s.call('register', [], 'next'); await s.call('opening', [], 'next'); await s.call('register', [], 'last');
         s.opening([]);
         expect(told()).toEqual([]);
     });
