@@ -470,6 +470,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'claude-account-dirs.ts': [1, LOOKED],
     'claude-config-repair.ts': [1, LOOKED],
     'clipboard-ipc.ts': [1, LOOKED],
+    'codex-config-off.ts': [1, LOOKED],
     'council-requests.ts': [1, OWN],
     'doctor-data.ts': [1, LOOKED],
     'doctor-run.ts': [1, LOOKED],

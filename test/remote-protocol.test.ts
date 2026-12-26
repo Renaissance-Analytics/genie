@@ -171,7 +171,9 @@ describe('the capability table', () => {
         // 222 with `agents.settleTynnSync` (this host's value of a setting or Tynn's, Tynn #1005): a write, agent-scoped, with full control.
         expect(capabilityOf('agents.settleTynnSync')).toBe('write');
         expect(AGENT_SCOPED_METHODS).toContain('agents.settleTynnSync');
-        expect(REMOTE_METHODS.length).toBe(222);
+        // 224 with an entry of a workspace's .codex/config.toml switched off and put back (Tynn #1246): writes, agent-scoped, with full control.
+        for (const method of ['agents.switchOffCodexEntry', 'agents.putBackCodexEntry'] as const) { expect(capabilityOf(method)).toBe('write'); expect(AGENT_SCOPED_METHODS).toContain(method); }
+        expect(REMOTE_METHODS.length).toBe(224);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);
