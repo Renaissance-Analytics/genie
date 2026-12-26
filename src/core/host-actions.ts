@@ -83,6 +83,8 @@ export const HOST_ACTIONS = {
     'feature.act': check,
     // ...one that may not run twice: a second install, run or restart is not the first one's answer.
     'feature.once': answer,
+    // Its own window, brought up when it is open already.
+    'files.window': check,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
@@ -101,6 +103,8 @@ export const HOST_ACTIONS = {
     'repo.locate': check,
     // Set again to the same, it is the same. `of` is the setting's key.
     'setting.save': check,
+    // A shell in the workspace, in a window of its own. One more is only one more.
+    'terminal.open': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,
@@ -108,6 +112,8 @@ export const HOST_ACTIONS = {
     'update.install': progress,
     'update.open-launcher': check,
     'whats-new.open': check,
+    // Where its folder is now. Told again, it is there already.
+    'workspace.locate': check,
 } as const satisfies Record<string, HostAction>;
 
 export type HostActionName = keyof typeof HOST_ACTIONS;

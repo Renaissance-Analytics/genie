@@ -47,17 +47,17 @@ import { previewFullClass } from '../../core/preview-full.js';
 export interface RowProps {
     answering: readonly ApprovalAnswering[] | null;
     /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. */
-    onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
+    onAnswer: (item: DeckItem, optionId: string, note?: string) => unknown;
     onOpenItem: (item: DeckItem) => void;
-    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => unknown) | undefined;
     /** What was written in a question no longer asked goes to its agent as a message (Tynn #1250). Absent = only to copy. */
-    onTell?: ((item: DeckItem, text: string) => void) | undefined;
+    onTell?: ((item: DeckItem, text: string) => unknown) | undefined;
     formRefusal: { itemId: string; reason: string } | null;
     /** The last approval the host would not take (Tynn #1255): its card says why, and holds the note again. */
     refusedAnswer?: RefusedAnswer | null | undefined;
     focusId: string | null;
     focusRef: RefObject<HTMLDivElement | null>;
-    onDismiss?: ((item: DeckItem, notes: string[]) => void) | undefined;
+    onDismiss?: ((item: DeckItem, notes: string[]) => unknown) | undefined;
     now: number;
     initiallyExpanded?: readonly string[] | undefined;
     busy?: { itemId: string; optionId: string } | null | undefined;

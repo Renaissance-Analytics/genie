@@ -314,11 +314,11 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     workspaceFault?: WorkspaceFault | null | undefined;
     workspacePulsed?: boolean | undefined;
     onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
-    onLocateFolder?: ((workspaceId: string) => void) | undefined;
+    onLocateFolder?: ((workspaceId: string, theirs: Theirs) => unknown) | undefined;
     onOpenWorkspace?: ((workspaceId: string) => void) | undefined;    /** What the agent just did with Genie (genie#1209), shown beside its name for a moment. */
     emoji?: string | undefined;
     onOpen: (id: string) => void;
-    onFix?: ((route: FixRoute) => void) | undefined;
+    onFix?: ((route: FixRoute) => unknown) | undefined;
     focused?: boolean | undefined;
     /** The board's collaborator reveal, when one is shown. */
     reveal?: Reveal | null | undefined;
@@ -548,9 +548,13 @@ export interface DashboardProps {
     /** The fault's fix: the workspace's registry, where the path is edited. */
     onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
     /** The fix for a workspace whose own folder is not there (host split P7): the host's picker, then its registry is told. */
-    onLocateFolder?: ((workspaceId: string) => void) | undefined;
-    /** A broken row's fix button (`core/dashboard-view.ts` `fixRoute`); absent = the button opens the agent. */
-    onFix?: ((route: FixRoute) => void) | undefined;
+    onLocateFolder?: ((workspaceId: string, theirs: Theirs) => unknown) | undefined;
+    /** A broken row's fix button that Genie does itself (`core/dashboard-view.ts` `fixRoute`): Restart, or the agent's terminal. */
+    onFix?: ((route: FixRoute) => unknown) | undefined;
+    /** Any other fix is on the agent's page. Absent = its chat. */
+    onOpenAgentPage?: ((agentId: string) => void) | undefined;
+    /** The agents whose terminal is being opened. */
+    takingOver?: ReadonlySet<string> | undefined;
     /** Genie's own agent's row; `null` = none. Alphabetical alongside workspace agents. */
     genie?: AgentRow | null | undefined;
     /** `Chat ⌘J` — the composer, on genie, one click from the board. */
@@ -586,7 +590,7 @@ export interface DashboardProps {
      * view), or its Files, in a NEW window. The terminal's answer, when given, says whether it opened. Absent = disabled.
      */
     onOpenTerminalWindow?: ((workspaceId: string) => void | Promise<WindowOpened>) | undefined;
-    onOpenFilesWindow?: ((workspaceId: string) => void) | undefined;
+    onOpenFilesWindow?: ((workspaceId: string) => unknown) | undefined;
     /** A workspace-share window's workspace (Tynn #690/#691): the column offers that workspace only. Absent = a workstation window. */
     scopeWorkspaceId?: string | null | undefined;
     /** The board's width, controlled - for server-side tests (Tynn #769). Otherwise the table measures its own. */
@@ -608,12 +612,12 @@ export interface DashboardWaiting {
     /** The answer in flight, if any - which agent's (core/approval-answering.ts): only THAT agent's row refuses a second press. */
     answering: readonly ApprovalAnswering[] | null;
     /** `note`: the person's words with an approval's answer; absent = none. */
-    onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
+    onAnswer: (item: DeckItem, optionId: string, note?: string) => unknown;
     /** Open the item's agent (its chat). */
     onOpenItem: (item: DeckItem) => void;
-    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => unknown) | undefined;
     /** What was written in a question no longer asked goes to its agent as a message (Tynn #1250). */
-    onTell?: ((item: DeckItem, text: string) => void) | undefined;
+    onTell?: ((item: DeckItem, text: string) => unknown) | undefined;
     /** The last refused action, said beside THAT item (or under the header for the two bulk dismissals). */
     formRefusal?: { itemId: string; reason: string } | null | undefined;
     /** The last approval the host would not take (Tynn #1255): its card says why. */
@@ -621,11 +625,11 @@ export interface DashboardWaiting {
     /** Items the host answered as no longer waiting (core/waiting.ts `rememberGone`, Tynn issue #770): not drawn. */
     gone?: ReadonlySet<string> | undefined;
     /** Dismiss an agent's question without an answer, with the notes written in its form. Absent = not offered. */
-    onDismiss?: ((item: DeckItem, notes: string[]) => void) | undefined;
+    onDismiss?: ((item: DeckItem, notes: string[]) => unknown) | undefined;
     /** "Dismiss all older than 1 day": the age, in ms. Absent = not offered. */
-    onDismissOlder?: ((olderThanMs: number) => void) | undefined;
+    onDismissOlder?: ((olderThanMs: number) => unknown) | undefined;
     /** "Dismiss all stale": exactly the ids shown marked stale. Absent = not offered. */
-    onDismissStale?: ((ids: string[]) => void) | undefined;
+    onDismissStale?: ((ids: string[]) => unknown) | undefined;
     onTrustWorkspace?: ((workspaceId: string) => Promise<unknown>) | undefined;
     /** The signal strip's update door (download, then install). */
     onSignalAction?: ((action: SignalAction) => unknown) | undefined;

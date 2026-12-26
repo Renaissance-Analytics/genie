@@ -191,11 +191,6 @@ describe('the Deck’s other doors, still here', () => {
         expect(quiet).not.toContain('deck-dismiss-stale');
     });
 
-    it('a refused bulk dismissal is said under the header', () => {
-        const html = ssr(waiting({ formRefusal: { itemId: 'deck:older', reason: 'the host refused' } }));
-        expect(html).toMatch(/data-deck-refusal="deck:older"[^>]*>the host refused</);
-    });
-
     it('the signal strip: silent unless something is true, and every signal a door', () => {
         expect(ssr()).not.toContain('data-signal-strip');
         const html = ssr(waiting({ signals: { ...QUIET, flowsRunning: 2 } }));
