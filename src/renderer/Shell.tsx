@@ -290,6 +290,8 @@ export interface ShellProps {
     /** The first-run invitation. Without it that button is a control that does nothing. */
     onAddWorkspace: (() => void) | undefined;
     onWakeWorkspace?: ((workspaceId: string) => unknown) | undefined;
+    /** What came of asking its agents for a handoff, on the page of a workspace this window hibernated (Tynn #1285). */
+    hibernateSaid?: string | null | undefined;
     /** The rail's Browser row opens the Genie browser window (beta.35 item 36); absent = the browser surface, as before. */
     onOpenBrowser?: (() => unknown) | undefined;
     /** The terminal half of the bridge, handed to the Workspace surface. Keyed by workspace, never agent. */
