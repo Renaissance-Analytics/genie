@@ -221,6 +221,9 @@ try {
         const slowest = Math.max(...frames.slice(1).map((t, i) => t - frames[i]));
         const longer = await card(sel), now = await waits();
         check(`${name}-the-next-one`, now?.request === b.request && longer?.asks.includes(BEGINS) && live(longer) && off !== null && off >= 480 && liveAt - cameAt < 1_600 && (!mouse || (again.at >= cameAt && again.at < liveAt)) && (!lies || same(before, longer)), 'pressed again as it came: it still waits, was off for about half a second, and is live now', { waits: now?.request === b.request, ...(again ? { movedDown: again.movedDown, clickedAfter: again.at - cameAt } : {}), off, liveAfter: liveAt - cameAt, slowestFrame: slowest, longer });
+        // Do Not Disturb is on everywhere but in the notice's own place: no notice flashes, and the card that came up stays.
+        const held = cards.map(([, drawn]) => drawn), came = all.findIndex(([, length]) => length > 40);
+        check(`${name}-comes-once`, came >= 0 && all.slice(came).every(([, length]) => length > 40) && (name === 'notice' || !held.some((drawn) => drawn.some(([where]) => where === 'notice'))), 'the next request comes up once there, and stays', { wentAway: all.slice(Math.max(came, 0)).filter(([, length]) => length <= 40).length });
         await shot(`${name}-3-the-next-one`);
 
         // Answered in another window while this one still draws it, and pressed here.
