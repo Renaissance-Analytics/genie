@@ -16,11 +16,11 @@ type TynnRequest = Parameters<typeof readWorkstationRole>[0];
 export interface RelayHostServicePorts {
     /** The Tynn account in use, once it is open. */
     readonly account: () => { host(): string; status(): { signedIn: boolean; tooOld?: { readonly reason: string } }; readonly request: TynnRequest } | null;
-    readonly workstation: Pick<WorkstationPort, 'identity' | 'ensure' | 'legacyDone'>;
+    readonly workstation: Pick<WorkstationPort, 'identity' | 'ensure' | 'legacyDone' | 'markRemoved' | 'addAgain'>;
     /** The `remote_access` setting. */
     readonly enabled: () => boolean;
     /** Tynn's role for this sign-in. `unbound`: Tynn answered, and this sign-in is not bound to a workstation (its own null). */
-    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean }>;
+    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean; /** Tynn's answer says the machine of this sign-in is removed; its id when it names one. */ readonly removed?: { readonly workstationId: string | null } | undefined }>;
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
     readonly start: (input: { host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }) => RelayHostHandle;
     readonly onChange: () => void;
@@ -119,11 +119,45 @@ export class RelayHostService {
             const result = await this.#ports.workstation.ensure({ host, legacy: legacy && legacy.workstationId !== settled ? legacy : null })
                 .catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) }));
             // Not registered (a key that could not be read, Tynn not reached): tried again by itself, backing off.
-            if (!result.ok) this.#registerLater(); else { this.#registerRetries = 0; if (this.#legacy === legacy) this.#legacy = null; }
-            this.#workstation = result.ok ? { registered: true, host, workstationId: result.workstationId, role: this.#said } : { registered: false, reason: result.reason, role: this.#said };
+            // One that was removed is not (Tynn #1293): only a person adds it again.
+            const removed = !result.ok && 'removed' in result && result.removed === true;
+            if (removed) this.#registerRetries = 0; else if (!result.ok) this.#registerLater(); else { this.#registerRetries = 0; if (this.#legacy === legacy) this.#legacy = null; }
+            this.#workstation = result.ok ? { registered: true, host, workstationId: result.workstationId, role: this.#said } : { registered: false, reason: result.reason, ...(removed ? { removed: true as const } : {}), role: this.#said };
         }
         await this.readRole();
         await this.apply();
+        this.#changed();
+    }
+
+    /** Tynn said that this machine, by this id, is removed (Tynn #1293): kept, its link to Tynn ends, and it is not registered again by itself. */
+    async removed(workstationId: string): Promise<void> {
+        const host = this.#ports.account()?.host();
+        if (host === undefined) return;
+        await this.#ports.workstation.markRemoved?.(host, workstationId);
+        await this.#registerAnew();
+    }
+
+    async addAgain(): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+        const account = this.#ports.account();
+        if (!account || !account.status().signedIn) return { ok: false, reason: 'Sign in to Tynn to add this machine again.' };
+        const added = await this.#ports.workstation.addAgain?.(account.host());
+        if (!added?.ok) return { ok: false, reason: added?.reason ?? 'This Genie cannot add it again.' };
+        await this.#registerAnew();
+        return { ok: true };
+    }
+
+    /** A registration that began before what was just learned does not have the last word. */
+    async #registerAnew(): Promise<void> {
+        this.#again = this.#registering !== null;
+        await this.register();
+    }
+
+    /** Tynn has just made this machine one that lets fewer in (Tynn #1293): known without asking, so no failed read keeps anybody in. */
+    nowRestricted(): void {
+        this.#role = TYNN_ROLE_RESTRICTED;
+        this.#said = TYNN_ROLE_RESTRICTED;
+        this.#unbound = false;
+        if (this.#workstation) this.#workstation = { ...this.#workstation, role: TYNN_ROLE_RESTRICTED };
         this.#changed();
     }
 
@@ -139,6 +173,9 @@ export class RelayHostService {
         // Signed in and unanswered: read again by itself, backing off, so a slow or failed first read is not the session's.
         if (signedIn && role === null) this.#readRoleLater();
         else { this.#retries = 0; this.#cancelRetry(); this.#cancelRetry = () => {}; this.#retryWaiting = false; }
+        const gone = answer !== null && typeof answer === 'object' ? answer.removed : undefined, here = this.#workstation?.registered ? this.#workstation.workstationId : null;
+        // Not waited for: a registration that is under way reads the role itself.
+        if (gone && here !== null && (gone.workstationId === null || gone.workstationId === here)) void this.removed(here).catch(() => {});
         if (next === this.#role && role === this.#said && unbound === this.#unbound) return;
         this.#role = next;
         this.#said = role;

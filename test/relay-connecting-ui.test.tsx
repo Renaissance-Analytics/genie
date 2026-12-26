@@ -52,4 +52,14 @@ describe('RelayConnecting', () => {
         expect(html).not.toContain('workstation not connected');
         expect(html).toMatch(/<button[^>]*data-action="retry-connect"/);
     });
+
+    it('a way in that is gone for good (Tynn #1293): the machines instead of a Retry that cannot help; every other failure keeps Retry', () => {
+        const over = renderToStaticMarkup(<RelayConnecting name="Aionima" state={{ kind: 'failed', step: 'tynn', reason: 'The owner of this machine cancelled the share link that opened it.', over: true }} onRetry={() => {}} onMachines={() => {}} />);
+        expect(over).toContain('cancelled the share link');
+        expect(over).toMatch(/<button[^>]*data-action="your-machines"/);
+        expect(over).not.toContain('retry-connect');
+        const other = renderToStaticMarkup(<RelayConnecting name="Aionima" state={{ kind: 'failed', step: 'tynn', reason: 'Tynn could not be reached' }} onRetry={() => {}} onMachines={() => {}} />);
+        expect(other).toContain('retry-connect');
+        expect(other).not.toContain('your-machines');
+    });
 });
