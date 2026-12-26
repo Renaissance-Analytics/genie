@@ -185,7 +185,7 @@ export function accessOwnAnswers(port: () => WhoHasAccessApi | null): Partial<Re
         if (!api) throw new Error(STARTING);
         return perform(api, arg);
     };
-    const no = { ok: false as const, reason: 'Nobody was named.' };
+    const no: AccessAnswer = { ok: false, reason: 'Nobody was named.' };
     return {
         'access.read': here((api) => api.read()),
         'access.newLink': here((api, arg) => {

@@ -163,10 +163,12 @@ describe('the page', () => {
     const q = (s: string) => document.body.querySelector<HTMLButtonElement>(s);
     const press = (s: string) => act(async () => { q(s)!.click(); });
     const type = (s: string, value: string) => act(async () => { const i = document.body.querySelector<HTMLInputElement>(s)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(i, value); i.dispatchEvent(new Event('input', { bubbles: true })); });
+    let opened = 0;
+    /** Opened anew each time, as it is when a person comes back to it. */
     async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}, pairedDevices?: () => void) {
         const yes = () => vi.fn(async (): Promise<AccessAnswer> => ({ ok: true }));
         const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(), endLink: yes(), takeAway: yes(), lock: yes(), letFewerIn: yes(), remove: yes(), addAgain: yes(), ...over } as never;
-        await act(async () => { root.render(<WhoHasAccess api={api} signedInAs="me@example.com" onSignIn={() => {}} pairedDevices={pairedDevices} workspaces={[{ id: 'desk', name: 'Booking desk' }]} />); });
+        await act(async () => { root.render(<WhoHasAccess key={opened += 1} api={api} signedInAs="me@example.com" onSignIn={() => {}} pairedDevices={pairedDevices} workspaces={[{ id: 'desk', name: 'Booking desk' }]} />); });
         return api;
     }
     const waits = () => { let answer!: (a: AccessAnswer) => void; return { fn: vi.fn(() => new Promise<AccessAnswer>((r) => { answer = r; })), answer: (a: AccessAnswer) => act(async () => { answer(a); }) }; };
