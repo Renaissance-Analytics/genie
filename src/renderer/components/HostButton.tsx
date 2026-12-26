@@ -41,19 +41,40 @@ const wordsFor = (reason: string): string => (reason === CLOSED ? 'The connectio
 /** Whether a button says anything: one with an icon alone has no room for a spinner beside it, nor for words in it. */
 const hasWords = (node: ReactNode): boolean => Children.toArray(node).some((child) => (isValidElement<{ children?: ReactNode }>(child) ? hasWords(child.props.children) : String(child).trim() !== ''));
 
+/** One piece of work with the host, as this control shows it: what HostButton and HostChoice have in common. */
+export function useHostWork(action: HostActionName, of: string | undefined, during?: string | number | null) {
+    const [, draw] = useReducer((n: number) => n + 1, 0);
+    // Before it is counted as on screen: that may make it the one that says why.
+    useLayoutEffect(() => work.subscribe(draw), []);
+    const key = `${action} ${of ?? ''} ${during ?? ''}`, me = useId();
+    useLayoutEffect(() => work.draw(key, me), [key, me]);
+    return {
+        me, on: work.on(key), late: work.late(key), refused: work.says(key) === me ? work.failed(key) : null,
+        clear: () => work.clear(key),
+        /** Asks it; its answer is shown. */
+        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, by: me, over: (before, now) => pressOver(action, of ?? '', before, now) }),
+    };
+}
+
+/** What is said at the control: why not, or that no answer came. Only its own button closes it. */
+export function HostSaid({ action, me, refused, onDismiss }: { action: HostActionName; me: string; refused: string | null; onDismiss: () => void }) {
+    return (
+        <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
+            <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : wordsFor(refused)}</span>
+            <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); onDismiss(); }} />
+        </Popover.Content>
+    );
+}
+
 /**
  * A BUTTON THAT ASKS THE HOST (Tynn #1285; the owner: "ALL ACTIONS NEED FEEDBACK"). It works from the press, takes one press,
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
 export function HostButton({ action, of, during, run, underWay = false, disabled, children, className, ...button }: HostButtonProps) {
-    const [, draw] = useReducer((n: number) => n + 1, 0);
-    // Before it is counted as on screen: that may make it the one that says why.
-    useLayoutEffect(() => work.subscribe(draw), []);
     const { again } = HOST_ACTIONS[action];
-    const key = `${action} ${of ?? ''} ${during ?? ''}`, me = useId();
-    useLayoutEffect(() => work.draw(key, me), [key, me]);
-    const late = !underWay && work.late(key), busy = (work.on(key) || underWay) && !late, refused = work.says(key) === me ? work.failed(key) : null;
+    const asked = useHostWork(action, of, during), { me, refused } = asked;
+    const late = !underWay && asked.late, busy = (asked.on || underWay) && !late;
     const bare = !hasWords(children), label = button['aria-label'];
     const [away, putAway] = useState(false);
     useEffect(() => { if (!late) putAway(false); }, [late]);
@@ -63,14 +84,11 @@ export function HostButton({ action, of, during, run, underWay = false, disabled
         <Popover open={refused !== null || waits} onOpenChange={() => {}} placement="bottom">
             <Popover.Trigger className="inline-flex min-w-0 shrink-0">
                 <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
-                    onClick={(event) => { event.stopPropagation(); if (!underWay) work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again, by: me, over: (before, now) => pressOver(action, of ?? '', before, now) }); }}>
+                    onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : children}
                 </Button>
             </Popover.Trigger>
-            <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
-                <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : wordsFor(refused)}</span>
-                <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); if (refused === null) putAway(true); else work.clear(key); }} />
-            </Popover.Content>
+            <HostSaid action={action} me={me} refused={refused} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />
         </Popover>
     );
 }

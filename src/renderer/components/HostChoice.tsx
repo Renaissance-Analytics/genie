@@ -1,7 +1,56 @@
-import type { ReactNode } from 'react';
+import { Icon, Popover } from '@particle-academy/react-fancy';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { HostActionName } from '../../core/host-actions.js';
+import { HostSaid, useHostWork } from './HostButton.js';
 
-export interface HostChoiceProps<V> { action: HostActionName; of: string; value: V; run: (value: V) => unknown; children: (at: { change: (value: V) => void; busy: boolean }) => ReactNode }
+export interface HostChoiceProps<V> {
+    /** What a change asks of the host, by its name on the list (src/core/host-actions.ts). */
+    action: HostActionName;
+    /** Which one of several alike: an agent's mode, a plugin's server. */
+    of: string;
+    /** What the host has now. The control always shows this, never what was only asked for. */
+    value: V;
+    /** Ask it. Its answer is shown here, so it is returned, never dropped. */
+    run: (value: V) => unknown;
+    /** Draws the control: `change` with the new value, and off while `busy`. */
+    children: (at: { change: (value: V) => void; busy: boolean }) => ReactNode;
+}
 
-/** Tynn #1285: not written yet. */
-export function HostChoice<V>({ run, children }: HostChoiceProps<V>) { return <>{children({ change: (value) => { void run(value); }, busy: false })}</>; }
+const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * A SWITCH, A CHECKBOX OR A LIST THAT ASKS THE HOST (Tynn #1285): "Saving…" from the change, one change at a time, until the host
+ * SHOWS what was asked for: its yes comes first, and the control would jump back in between. A no is said beside it; no answer for
+ * 30 s is too, and then it can be changed again.
+ */
+export function HostChoice<V>({ action, of, value, run, children }: HostChoiceProps<V>) {
+    const work = useHostWork(action, of), busy = work.on && !work.late;
+    const now = useRef(value), shown = useRef<(() => void) | null>(null);
+    useEffect(() => {
+        if (same(now.current, value)) return;
+        now.current = value;
+        shown.current?.(); shown.current = null;
+    }, [value]);
+    // Closed, there is nothing left to show it: opened again it reads what the host has.
+    useEffect(() => () => { shown.current?.(); shown.current = null; }, []);
+    const change = (to: V) => {
+        if (same(now.current, to)) return;
+        const before = now.current;
+        work.start(async () => {
+            const answer = await run(to);
+            const no = answer === false || (answer !== null && typeof answer === 'object' && 'ok' in answer && answer.ok === false);
+            if (!no && same(now.current, before)) await new Promise<void>((done) => { shown.current = done; });
+            return answer;
+        });
+    };
+    return (
+        <Popover open={work.refused !== null} onOpenChange={() => {}} placement="bottom">
+            <Popover.Trigger className="inline-flex min-w-0 max-w-full items-center gap-2">
+                {children({ change, busy })}
+                {busy ? <span data-choice-saving="" role="status" className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Saving…</span> : null}
+                {work.late ? <span data-choice-late="" role="status" className="shrink-0 text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
+            </Popover.Trigger>
+            <HostSaid action={action} me={work.me} refused={work.refused} onDismiss={work.clear} />
+        </Popover>
+    );
+}
