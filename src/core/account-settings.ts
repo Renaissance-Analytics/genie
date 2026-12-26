@@ -1,6 +1,7 @@
 import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowPartId } from './account-settings-follow.js';
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
+import type { HostActionName } from './host-actions.js';
 
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). The person renames a known account and forgets one they no longer
@@ -56,6 +57,10 @@ export function confirmedAction(action: AccountsAction): AccountsAction {
 /** Which account an action is about: its id, or the name of the one it adds. */
 export function askedOf(action: AccountsAction): string {
     return 'id' in action && action.id !== undefined ? action.id : `add ${'label' in action ? action.label ?? '' : ''}`;
+}
+/** Which press an action is, by its name on the list and what it is about: the same one, wherever its button is (Tynn #1285). */
+export function pressOf(action: AccountsAction): { readonly action: HostActionName; readonly of: string } {
+    throw new Error(`not yet: ${action.kind}`);
 }
 /** Whether an action is the person's yes, and to `asked` when that is given (Tynn #1205). */
 export function isYes(action: AccountsAction, asked?: AccountsAction): boolean {

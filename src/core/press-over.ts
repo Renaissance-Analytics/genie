@@ -1,5 +1,6 @@
 import { askedOf } from './account-settings.js';
 import { turnStopOffered } from './agent-view.js';
+import type { AtWork } from './at-work.js';
 import type { HostActionName } from './host-actions.js';
 import type { LiveSession } from './roster.js';
 
@@ -19,6 +20,8 @@ export interface HostSays {
     readonly mcp?: { readonly trying: boolean } | null | undefined;
     /** The share links listed, and where: a workspace's own list is not the machine's. */
     readonly links?: { readonly of: string; readonly ids: readonly string[] } | undefined;
+    /** What it is doing with the accounts now, asked here or anywhere else (core/at-work.ts). */
+    readonly atWork?: readonly AtWork[] | undefined;
     readonly update?: { readonly phase: string; readonly installing?: { readonly step: string } | undefined } | null | undefined;
 }
 

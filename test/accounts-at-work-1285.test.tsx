@@ -1,0 +1,193 @@
+// @vitest-environment happy-dom
+import type { Root } from 'react-dom/client';
+import type { ComponentType } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pressOf, type AccountsAction, type AccountsActResult } from '../src/core/account-settings.js';
+import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
+import { WorkBook, type AtWork } from '../src/core/at-work.js';
+import { HOST_ACTIONS } from '../src/core/host-actions.js';
+import type { AccountsSettingsProps } from '../src/renderer/components/AccountsSettings.js';
+import type { AccountsChipProps } from '../src/renderer/components/AccountsChip.js';
+
+/**
+ * ACCOUNTS ANSWER AT THE BUTTON, IN EVERY WINDOW (Tynn #1285). A switch, a sign-in or a name works from the press at every button that
+ * starts it; the host says what it is doing, so a second window, or another machine that looks at this one, shows the same and
+ * takes no second press; and all of them are over together.
+ */
+const A = 'account_a', B = 'account_b';
+const NOW = Date.UTC(2026, 11, 26, 12);
+type Live = NonNullable<AccountsSnapshot['providers'][number]['accounts'][number]['live']>;
+const live = (signedIn: boolean): Live => ({ signedIn, check: { state: signedIn ? 'ready' : 'signedOut', differences: [] } }) as unknown as Live;
+const snapshot = (atWork: readonly AtWork[] | undefined, active = A): AccountsSnapshot => ({
+    providers: accountsView([
+        { id: A, provider: 'claude', label: 'Main', identity: { email: 'main@example.invalid', plan: 'max' } },
+        { id: B, provider: 'claude', label: 'Weekly', identity: { email: 'weekly@example.invalid', plan: 'max' }, configDir: '/accounts/b' },
+    ], [], { claude: active }, { [A]: live(true), [B]: live(true) }),
+    offers: [], signIns: [], signInFailures: [], ...(atWork ? { atWork } : {}),
+});
+
+/** One window: the renderer's own modules, loaded anew, so what one knows of a press is not the other's. */
+async function openWindow() {
+    vi.resetModules();
+    const react = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    const { hostSays, NO_ANSWER_MS } = await import('../src/renderer/components/HostButton.js');
+    const { AccountsSettings } = await import('../src/renderer/components/AccountsSettings.js');
+    const { AccountsChip } = await import('../src/renderer/components/AccountsChip.js');
+    const box = document.createElement('div'); document.body.append(box);
+    const root: Root = createRoot(box);
+    const turn = (run: () => void) => react.act(async () => { run(); await Promise.resolve(); });
+    const settings = (props: Partial<AccountsSettingsProps> & { snapshot: AccountsSnapshot }) => turn(() => {
+        root.render(react.createElement(AccountsSettings as ComponentType<AccountsSettingsProps>, { offerWindows: 'both', onSetOfferWindows: () => {}, now: NOW, ...props }));
+        hostSays({ accounts: props.snapshot.providers.flatMap((p) => p.accounts), atWork: props.snapshot.atWork ?? [] });
+    });
+    const chip = (props: Partial<AccountsChipProps> & { snapshot: AccountsSnapshot }) => turn(() => {
+        const { snapshot: s, ...rest } = props;
+        root.render(react.createElement(AccountsChip as ComponentType<AccountsChipProps>, { view: s.providers[0]!, offer: null, now: NOW, ...rest }));
+        hostSays({ accounts: s.providers.flatMap((p) => p.accounts), atWork: s.atWork ?? [] });
+    });
+    const row = (id: string) => box.querySelector<HTMLElement>(`[data-settings-account="${id}"]`)!;
+    const button = (id: string, name: string) => row(id).querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
+    const click = (el: Element | null) => { if (!el) throw new Error('nothing to press'); return turn(() => { (el as HTMLElement).click(); }); };
+    return { box, turn, settings, chip, row, button, click, NO_ANSWER_MS, close: () => turn(() => { root.unmount(); box.remove(); }) };
+}
+type Win = Awaited<ReturnType<typeof openWindow>>;
+const wins: Win[] = [];
+const open = async () => { const w = await openWindow(); wins.push(w); return w; };
+const state = (b: HTMLButtonElement) => [b.getAttribute('aria-busy') === 'true', b.disabled];
+
+beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; });
+afterEach(async () => { for (const w of wins.splice(0)) await w.close(); vi.useRealTimers(); });
+
+describe('what the host is doing with the accounts', () => {
+    it('is listed from its begin to its answer, whatever the answer; and it is said both times', async () => {
+        const told = vi.fn(); const book = new WorkBook(told);
+        let answer: (r: string) => void = () => {};
+        const work: AtWork = { action: 'accounts.switch', of: B };
+        const done = book.during(work, () => new Promise<string>((ok) => { answer = ok; }));
+        expect([book.list(), told.mock.calls.length]).toEqual([[work], 1]);
+        answer('yes');
+        expect(await done).toBe('yes');
+        expect([book.list(), told.mock.calls.length]).toEqual([[], 2]);
+        await expect(book.during(work, () => Promise.reject(new Error('no')))).rejects.toThrow('no');
+        expect(book.list()).toEqual([]);
+    });
+    it('the same asked twice is listed once, until both are over', async () => {
+        const book = new WorkBook(() => {}); const ends: Array<() => void> = [];
+        const work: AtWork = { action: 'accounts.switch', of: B };
+        const both = [0, 1].map(() => book.during(work, () => new Promise<void>((ok) => { ends.push(ok); })));
+        expect(book.list()).toEqual([work]);
+        ends[0]!(); await both[0];
+        expect(book.list()).toEqual([work]);
+        ends[1]!(); await both[1];
+        expect(book.list()).toEqual([]);
+    });
+    it('every account action is a press with a name, and the same thing asked another way is the same press', () => {
+        const every: AccountsAction[] = [
+            { kind: 'rename', id: A, label: 'x' }, { kind: 'forget', id: A }, { kind: 'set-active', id: A }, { kind: 'switch', id: A }, { kind: 'sign-in', id: A }, { kind: 'cancel-sign-in', id: A },
+            { kind: 'submit-code', requestId: 'r', code: 'secret' }, { kind: 'sign-out', id: A }, { kind: 'use-another', method: 'console', label: 'New' }, { kind: 'read-usage', provider: 'claude', id: A, manual: true },
+            { kind: 'move-now', provider: 'claude', fresh: true }, { kind: 'follow', provider: 'claude', mode: 'same' }, { kind: 'plugin-server', provider: 'codex', id: 'p@m/s', on: true }, { kind: 'dismiss-left', provider: 'claude', key: 'k' },
+        ];
+        for (const action of every) expect(HOST_ACTIONS[pressOf(action).action], action.kind).toBeDefined();
+        expect(pressOf({ kind: 'set-active', id: B })).toEqual(pressOf({ kind: 'switch', id: B, perUse: true }));
+        expect(pressOf({ kind: 'switch', id: A })).not.toEqual(pressOf({ kind: 'switch', id: B }));
+        // A code the CLI asked for is kept nowhere, the list of what is under way included.
+        expect(JSON.stringify(pressOf({ kind: 'submit-code', requestId: 'r', code: 'secret' }))).not.toContain('secret');
+    });
+});
+
+describe('two windows on one host', () => {
+    it('Switch pressed in one shows in both, takes no press in the other, and both are over together', async () => {
+        const one = await open(), two = await open();
+        let active = A, answer: () => void = () => {};
+        const asked: AccountsAction[] = [];
+        const draw = async () => { for (const w of [one, two]) await w.settings({ snapshot: snapshot(book.list(), active), onAct }); };
+        const book = new WorkBook(() => {});
+        const onAct = (action: AccountsAction): Promise<AccountsActResult> => {
+            if (action.kind === 'read-usage') return Promise.resolve({ ok: true });
+            asked.push(action);
+            return book.during(pressOf(action), () => new Promise<AccountsActResult>((ok) => { answer = () => ok({ ok: true }); }));
+        };
+        await draw();
+        expect([state(one.button(B, 'account-switch')), state(two.button(B, 'account-switch'))]).toEqual([[false, false], [false, false]]);
+        await one.click(one.button(B, 'account-switch'));
+        await draw();
+        expect([state(one.button(B, 'account-switch')), state(two.button(B, 'account-switch'))]).toEqual([[true, true], [true, true]]);
+        await two.click(two.button(B, 'account-switch'));
+        expect(asked).toEqual([{ kind: 'switch', id: B }]);
+        active = B;
+        await one.turn(() => { answer(); });
+        await draw();
+        expect([one, two].map((w) => [w.button(B, 'account-switch'), w.box.querySelectorAll('[aria-busy="true"]').length])).toEqual([[null, 0], [null, 0]]);
+    });
+    it('a refusal ends it in both, is said where it was pressed, and the other can press again', async () => {
+        const one = await open(), two = await open();
+        const no = { ok: false as const, reason: 'Claude Code did not answer.' };
+        let answer: () => void = () => {};
+        const book = new WorkBook(() => {});
+        const onAct = (action: AccountsAction): Promise<AccountsActResult> => (action.kind === 'read-usage' ? Promise.resolve({ ok: true }) : book.during(pressOf(action), () => new Promise<AccountsActResult>((ok) => { answer = () => ok(no); })));
+        const draw = async () => { for (const w of [one, two]) await w.settings({ snapshot: snapshot(book.list()), onAct }); };
+        await draw(); await one.click(one.button(B, 'account-switch')); await draw();
+        expect(state(two.button(B, 'account-switch'))).toEqual([true, true]);
+        await one.turn(() => { answer(); }); await draw();
+        expect([one, two].map((w) => [state(w.button(B, 'account-switch')), w.row(B).textContent!.includes(no.reason)])).toEqual([[[false, false], true], [[false, false], false]]);
+    });
+});
+
+describe('every button of the accounts', () => {
+    const never = () => new Promise<AccountsActResult>(() => {});
+    const asks = (answer: (a: AccountsAction) => Promise<AccountsActResult> = never) => vi.fn((a: AccountsAction): Promise<AccountsActResult> => (a.kind === 'read-usage' ? Promise.resolve({ ok: true }) : answer(a)));
+
+    it('Settings and the popover: the same Switch, so one press shows at both', async () => {
+        const w = await open(); const onAct = asks();
+        await w.settings({ snapshot: snapshot([]), onAct }); await w.click(w.button(B, 'account-switch'));
+        await w.chip({ snapshot: snapshot([]), onAccountsAct: onAct });
+        await w.click(w.box.querySelector('[data-account-chip="claude"]'));
+        expect(state(document.querySelector<HTMLButtonElement>(`[data-account-popover="claude"] [data-account="${B}"] [data-action="account-switch"]`)!)).toEqual([true, true]);
+    });
+    it('a name is saving from the press, and the field stays until the host has it', async () => {
+        const w = await open(); let answer: (r: AccountsActResult) => void = () => {};
+        const onAct = asks(() => new Promise((ok) => { answer = ok; }));
+        await w.settings({ snapshot: snapshot([]), onAct });
+        await w.click(w.row(B).querySelector('[data-row-menu]')); await w.click(document.querySelector('[data-row-item="rename"]')!.closest('[role="menuitem"]'));
+        await w.click(w.button(B, 'account-rename-save'));
+        expect([state(w.button(B, 'account-rename-save')), w.row(B).querySelector('[data-account-rename-input]') !== null]).toEqual([[true, true], true]);
+        await w.turn(() => { answer({ ok: true }); });
+        expect(w.row(B).querySelector('[data-account-rename-input]')).toBeNull();
+    });
+    it('what the row’s menu asked works at its button once the menu is closed, and that asks once', async () => {
+        const w = await open(); const onAct = asks();
+        await w.settings({ snapshot: snapshot([]), onAct });
+        const menu = () => w.row(B).querySelector<HTMLButtonElement>('[data-row-menu]')!;
+        await w.click(menu()); await w.click(document.querySelector('[data-row-item="sign-out"]')!.closest('[role="menuitem"]'));
+        expect(state(menu())).toEqual([true, true]);
+        expect(onAct.mock.calls.map((c) => c[0]).filter((a) => a.kind !== 'read-usage')).toEqual([{ kind: 'sign-out', id: B }]);
+        expect(menu().closest('li')!.getAttribute('data-settings-account')).toBe(B);
+        expect(w.row(A).querySelector<HTMLButtonElement>('[data-row-menu]')!.getAttribute('aria-busy')).not.toBe('true');
+    });
+    it('Add account works from the press and stays until the host has answered; a second press adds no second one', async () => {
+        const w = await open(); let answer: (r: AccountsActResult) => void = () => {};
+        const onAct = asks(() => new Promise((ok) => { answer = ok; }));
+        await w.settings({ snapshot: snapshot([]), onAct });
+        await w.click(w.box.querySelector('[data-action="account-add"]'));
+        const input = w.box.querySelector<HTMLInputElement>('[data-add-account] input')!;
+        await w.turn(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Third'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+        const send = () => w.box.querySelector<HTMLButtonElement>('[data-action="account-add-sign-in"]')!;
+        await w.click(send());
+        expect(state(send())).toEqual([true, true]);
+        await w.turn(() => { w.box.querySelector('[data-add-account]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+        expect(onAct.mock.calls.filter((c) => c[0].kind === 'use-another')).toHaveLength(1);
+        await w.turn(() => { answer({ ok: true }); });
+        expect(w.box.querySelector('[data-add-account]')).toBeNull();
+    });
+    it('the choices above the accounts are saving until the host shows them', async () => {
+        const w = await open(); const onSetOfferWindows = vi.fn(() => Promise.resolve({ ok: true }));
+        const draw = (offerWindows: string) => w.settings({ snapshot: snapshot([]), offerWindows, onSetOfferWindows });
+        await draw('both');
+        const block = () => w.box.querySelector<HTMLElement>('[data-switch-offer-windows]')!;
+        await w.click([...block().querySelectorAll('button, [role="radio"]')].find((b) => b.textContent?.trim() === 'Weekly') ?? null);
+        expect([onSetOfferWindows.mock.calls.length, block().querySelector('[data-choice-saving]')?.textContent]).toEqual([1, 'Saving…']);
+        await draw('weekly');
+        expect(block().querySelector('[data-choice-saving]')).toBeNull();
+    });
+});

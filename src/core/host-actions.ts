@@ -62,6 +62,16 @@ export const HOST_ACTIONS = {
     'access.add-again': check,
     // It may wait 45 s for a handoff.
     'agent.unmount': answer,
+    // Each done already is done, and says so: a sign-in that ended, a name that is set, an account that went (Tynn #1285).
+    'accounts.cancel-sign-in': check,
+    'accounts.dismiss-left': check,
+    'accounts.move-now': check,
+    'accounts.remove': check,
+    'accounts.rename': check,
+    'accounts.send-code': check,
+    'accounts.sign-in': check,
+    // What follows a switch, and a plugin's server on the other accounts.
+    'accounts.setting': check,
     'accounts.dismiss-offer': answer,
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,
@@ -78,6 +88,8 @@ export const HOST_ACTIONS = {
     'queue.discard': check,
     'queue.send-all': progress,
     'repo.locate': check,
+    // Set again to the same, it is the same. `of` is the setting's key.
+    'setting.save': check,
     'toolchain.check': check,
     'tynn.recheck': check,
     'update.check': check,
