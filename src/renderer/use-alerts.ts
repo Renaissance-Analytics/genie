@@ -64,7 +64,7 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
 }
 
 /** What an alert says, and how. `deckId`: the waiting item it is about, by its id. */
-export interface AlertShown { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean; deckId?: string; brokenAgent?: string }
+export interface AlertShown { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean; deckId?: string; brokenAgent?: string; stays?: true }
 
 /**
  * AN ALERT'S TOAST (genie#1211): Genie in front → its own, bottom-left, clear of the chat; behind → the OS notification.

@@ -26,6 +26,8 @@ export interface AlertToast {
     readonly deckId?: string | undefined;
     /** The agent it calls broken: it goes when that agent no longer is (use-alerts.ts). */
     readonly brokenAgent?: string | undefined;
+    /** It says what a person has to act on, and nothing else keeps it: it goes with its own close button alone. */
+    readonly stays?: true | undefined;
 }
 
 export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast[]; onDismiss: (id: string) => void }) {

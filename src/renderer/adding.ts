@@ -3,7 +3,7 @@ import type { Published } from '../core/agi-remote.js';
 import { whyNot } from './components/HostButton.js';
 
 /** Said in the window, when the dialog that asked is gone. */
-export interface AddedLater { readonly title: string; readonly body: string }
+export interface AddedLater { readonly title: string; readonly body: string; readonly stays?: true }
 
 type Answer = { readonly ok: true; readonly published?: Published } | { readonly ok: false; readonly reason: string };
 

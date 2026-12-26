@@ -34,7 +34,7 @@ function later<A extends readonly unknown[], R>() {
     return { asked, run: (...args: A) => { asked.push(args); return new Promise<R>((yes, no) => { open.push({ yes, no }); }); }, yes: (r: R, at = 0) => act(async () => { open[at]!.yes(r); }), no: (why: string, at = 0) => act(async () => { open[at]!.no(new Error(why)); }) };
 }
 const EXISTING = '[data-add-source="existing"]', CREATE = '[data-action="create-workspace"]', NAME = '[data-field="workspace-name"]', LEAVE = '[data-action="cancel-add"]', WHY = '[data-add-error]', GOES_ON = '[data-add-goes-on]';
-const NOT_ADDED = 'The workspace was not added';
+const NOT_ADDED = 'The workspace was not added', LOOK = 'It may still be added. Look in the sidebar before you try again.';
 
 describe('Open existing folder', () => {
     const ports = (over: object = {}) => {
@@ -109,14 +109,24 @@ describe('the Add workspace dialog', () => {
     it('closed while it goes on, its answer opens nothing; what went wrong is said in the window', async () => {
         for (const [name, answer, said] of [
             ['orbit three', { ok: true, id: 'orbit-three', path: '/w/x' }, []],
-            ['orbit four', { ok: false, reason: 'The disk is full.' }, [{ title: NOT_ADDED, body: 'orbit four: The disk is full.' }]],
-            ['orbit five', { ok: true, id: 'orbit-five', path: '/w/x', published: { remote: null, repo: null, pushed: false, tynn: 'not-linked', problems: [{ step: 'github', message: 'GitHub said no.' }] } }, [{ title: 'orbit five was added', body: 'GitHub said no.' }]],
+            ['orbit four', { ok: false, reason: 'The disk is full.' }, [{ title: NOT_ADDED, body: 'orbit four: The disk is full.', stays: true }]],
+            ['orbit five', { ok: true, id: 'orbit-five', path: '/w/x', published: { remote: null, repo: null, pushed: false, tynn: 'not-linked', problems: [{ step: 'github', message: 'GitHub said no.' }] } }, [{ title: 'orbit five was added', body: 'GitHub said no.', stays: true }]],
         ] as [string, Made, AddedLater[]][]) {
             const m = modal(); await m.show(false); await m.named(name); await click(CREATE); await click(LEAVE);
             expect(m.went, name).toEqual(['closed']);
             await m.show(false); await m.show(); await m.create.yes(answer);
             expect([m.went, m.said, find('[data-add-workspace-source]') !== null], name).toEqual([['closed'], said, true]);
         }
+    });
+    it('closed, and no answer ever comes: that is not a no, and says where to look', async () => {
+        const m = modal(); await m.named('orbit ten'); await click(CREATE); await click(LEAVE); await m.show(false);
+        await m.create.no('the connection closed');
+        const n = modal(); await n.show(false); await n.named('orbit eleven'); await click(CREATE); await click(LEAVE); await n.show(false);
+        await n.create.no("Error invoking remote method 'x': Error: it broke");
+        expect([m.said, n.said]).toEqual([
+            [{ title: 'No answer about orbit ten', body: LOOK, stays: true }],
+            [{ title: 'No answer about orbit eleven', body: `${LOOK} (it broke)`, stays: true }],
+        ]);
     });
     it('pressed again when no answer came: the first press is done, and the second one’s no is not said', async () => {
         const m = modal(); await m.named('orbit nine'); vi.useFakeTimers(); await click(CREATE);
@@ -178,7 +188,7 @@ describe('the set-up', () => {
         const w = wizard(); await w.last(plain('/stage/five', true)); await click(BUILD); await click(LEAVE);
         expect(w.went).toEqual(['closed']);
         await w.show(null); await w.ask.yes({ ok: false, reason: 'The disk is full.' });
-        expect([w.went, w.said]).toEqual([['closed', 'discard /stage/five'], [{ title: NOT_ADDED, body: 'five: The disk is full.' }]]);
+        expect([w.went, w.said]).toEqual([['closed', 'discard /stage/five'], [{ title: NOT_ADDED, body: 'five: The disk is full.', stays: true }]]);
     });
     it('closed, and done after that: nothing opens, another one that is set up meanwhile stays, and nothing is said', async () => {
         const w = wizard(); await w.show(FOLDER); await click(ADD); await w.show(plain('/src/six', false)); await w.ask.yes({ ok: true, id: 'one' });
@@ -189,6 +199,30 @@ describe('the set-up', () => {
         await act(async () => { vi.advanceTimersByTime(NO_ANSWER_MS); });
         expect([text(BUILD), text(LEAVE)]).toEqual(['No answer yet', 'Close']);
         await click(LEAVE); expect(w.went).toEqual(['closed']);
+    });
+    it('closed, and the line is lost after that: the build may go on, so its clone stays', async () => {
+        const w = wizard(); await w.last(plain('/stage/nine', true)); await click(BUILD); await click(LEAVE); await w.show(null);
+        await w.ask.no('the connection closed');
+        expect([w.went, w.said]).toEqual([['closed'], [{ title: 'No answer about nine', body: LOOK, stays: true }]]);
+    });
+    it('the line is lost while it is open, and it is closed then: its clone stays', async () => {
+        const w = wizard(); await w.last(plain('/stage/ten', true)); await click(BUILD); await w.ask.no('the connection closed');
+        expect([text(WHY) !== null, works(BUILD), text(LEAVE)]).toEqual([true, [null, false], 'Close']);
+        await click(LEAVE); expect(w.went).toEqual(['closed']);
+    });
+    it('a second press that is refused says nothing about the first, which has no answer: its clone stays, closed before or after', async () => {
+        for (const [name, before] of [['eleven', true], ['twelve', false]] as const) {
+            const w = wizard(); await w.show(null); await w.last(plain(`/stage/${name}`, true)); vi.useFakeTimers(); await click(BUILD);
+            await act(async () => { vi.advanceTimersByTime(NO_ANSWER_MS); }); await click(BUILD); expect(w.ask.asked.length).toBe(2);
+            if (before) { await click(LEAVE); await w.show(null); }
+            await w.ask.yes({ ok: false, reason: 'It is there already.' }, 1);
+            if (!before) await click(LEAVE);
+            expect(w.went, name).toEqual(['closed']); vi.useRealTimers();
+        }
+    });
+    it('CONTROL: refused by the host while it is open, its clone goes when it is closed', async () => {
+        const w = wizard(); await w.last(plain('/stage/thirteen', true)); await click(BUILD); await w.ask.yes({ ok: false, reason: 'The disk is full.' });
+        expect(text(LEAVE)).toBe('Cancel'); await click(LEAVE); expect(w.went).toEqual(['discard /stage/thirteen', 'closed']);
     });
     it('CONTROL: closed before anything was asked, its clone goes', async () => {
         const w = wizard(); await w.show(plain('/stage/eight', true)); await click(LEAVE);
