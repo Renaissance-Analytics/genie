@@ -1,4 +1,3 @@
-import { sameFlowWindow } from '../core/route.js';
 import { terminalsWindowRoute } from '../core/workspace-window.js';
 import { ConnectWatch, connectNotice } from '../core/connected-here.js';
 import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
@@ -7,7 +6,7 @@ import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { MainErrorBook, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
 import { forwardRendererConsole } from '../core/render-error.js';
 import { relayWorkstationOf, remoteFromSearch, remoteWindowSearch } from '../core/remote-window.js';
-import { sameTakeOverWindow, takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
+import { takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
 import { browserConnectionFor } from '../core/browser-connection.js';
 import { drivablePages } from './page-navigation-electron.js';
 import { livenessOf } from '../core/liveness.js';
@@ -22,6 +21,7 @@ import { guardWindowLinks } from './external-links.js';
 import { WHATS_NEW_ROUTE, genieDocsUrl } from '../core/whats-new.js';
 import { appMenuTemplate } from './app-menu.js';
 import { FilesWindows } from './files-windows.js';
+import { SeparateWindows } from './separate-windows.js';
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -580,6 +580,12 @@ function requestQuit(answer?: 'shut-down'): void {
     app.quit();
 }
 
+const separateWindows = new SeparateWindows<BrowserWindow>();
+/** An open window is moved to `route`, another page of what it shows. */
+function showRouteIn(win: BrowserWindow, route: string): void {
+    void win.webContents.executeJavaScript(`window.location.replace(${JSON.stringify(`#${route}`)})`).catch(() => {});
+}
+
 /**
  * A Take Over window: the OS frame (there is no Genie chrome to replace it), one terminal.
  * Loads the same renderer with the take-over route in its hash; `App` renders only the pane
@@ -587,10 +593,10 @@ function requestQuit(answer?: 'shut-down'): void {
  */
 function openTakeOverWindow(route: string, activation: Activation): Promise<'closed' | 'raised'> {
     const request = { activation, reason: `take-over window ${route}`, ledger: activationLedger, label: 'takeover' };
-    for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed() && !remoteTakeOverWindows.has(w) && sameTakeOverWindow(w.webContents.getURL(), route)) { bringUp(w, request); return Promise.resolve('raised'); }
-    }
+    const there = separateWindows.find(route);
+    if (there) { bringUp(there, request); return Promise.resolve('raised'); }
     const win = takeOverWindow(route, request, null);
+    separateWindows.opened(route, win);
     // Settled when it closes: a Take Over TUI's or a sign-in's window is asked by genie-host (windowOps), which ends the TUI
     // or cancels the sign-in then (Tynn #896, #479), or ends a scratch terminal (#897, 2c-4): the person left the step.
     return new Promise((resolve) => win.on('closed', () => resolve('closed')));
@@ -645,9 +651,8 @@ function openRemoteTakeOverWindow(url: string, terminalId: string, ticket: strin
  */
 function openRouteWindow(route: string, activation: Activation, label: string, size: { width: number; height: number }, onClosed?: () => void): void {
     const request = { activation, reason: `${label} window ${route}`, ledger: activationLedger, label };
-    for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed() && w.webContents.getURL().endsWith(`#${route}`)) { bringUp(w, request); return; }
-    }
+    const there = separateWindows.find(route);
+    if (there) { bringUp(there, request); return; }
     const win = new BrowserWindow({
         ...size,
         ...genieWindowIcon(here),
@@ -659,6 +664,7 @@ function openRouteWindow(route: string, activation: Activation, label: string, s
     localDoor.admit(win.webContents);
     guardWindowLinks(win.webContents, (url) => { void shell.openExternal(url).catch(() => {}); });
     onceShowable(win, process.platform, () => showWhenReady(win, request));
+    separateWindows.opened(route, win);
     if (onClosed) win.on('closed', onClosed);
     void loadWindowPage(win.webContents, 'index', { hash: route }).catch((error: unknown) => console.error(`[window-pages] ${String(error)}`));
 }
@@ -669,8 +675,11 @@ function openFilesWindow(route: string, activation: Activation): void {
     openRouteWindow(route, activation, 'files', { width: 960, height: 720 }, () => filesWindows?.windowClosed(workspaceId));
 }
 
-/** A WORKSPACE'S TERMINALS IN A WINDOW OF ITS OWN (Tynn #706): the Dashboard's windows column. Nothing is tracked; closing it closes it. */
+/** A WORKSPACE'S TERMINALS IN A WINDOW OF ITS OWN (Tynn #706): the Dashboard's windows column. One per workspace. */
 function openTerminalsWindow(route: string, activation: Activation): void {
+    // It has the workspace's whole page, so the person may have gone elsewhere in it: it is brought up on what was asked for.
+    const there = separateWindows.find(route);
+    if (there) showRouteIn(there, route);
     openRouteWindow(route, activation, 'terminals', { width: 1100, height: 720 });
 }
 
@@ -681,13 +690,11 @@ function openTerminalsWindow(route: string, activation: Activation): void {
  */
 function openFlowEditorWindow(route: string, activation: Activation): void {
     const request = { activation, reason: `flow editor ${route}`, ledger: activationLedger, label: 'flow' };
-    for (const w of BrowserWindow.getAllWindows()) {
-        if (w.isDestroyed()) continue;
-        const url = w.webContents.getURL();
-        if (!url.endsWith(`#${route}`) && !sameFlowWindow(url, route)) continue;
+    const there = separateWindows.find(route);
+    if (there) {
         // The flow is open already (Tynn #860): a link to one of its runs moves THAT window to the run, never a second window.
-        if (!url.endsWith(`#${route}`) && route.includes('?run=')) void w.webContents.executeJavaScript(`window.location.replace(${JSON.stringify(`#${route}`)})`).catch(() => {});
-        bringUp(w, request);
+        if (route.includes('?run=')) showRouteIn(there, route);
+        bringUp(there, request);
         return;
     }
     const win = new BrowserWindow({
@@ -700,17 +707,12 @@ function openFlowEditorWindow(route: string, activation: Activation): void {
         show: false,
         webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
+    separateWindows.opened(route, win);
     // Links open in the browser (http(s) only), never in a Genie window (Tynn #763, main/external-links.ts).
     localDoor.admit(win.webContents);
     guardWindowLinks(win.webContents, (url) => { void shell.openExternal(url).catch(() => {}); });
     onceShowable(win, process.platform, () => showWhenReady(win, request));
     void loadWindowPage(win.webContents, 'index', { hash: route }).catch((error: unknown) => console.error(`[window-pages] ${String(error)}`));
-}
-
-function closeWindowAt(route: string): void {
-    for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed() && w.webContents.getURL().endsWith(`#${route}`)) w.close();
-    }
 }
 
 /**
@@ -1469,7 +1471,7 @@ async function boot(): Promise<void> {
     // over the one protocol, and this window keeps no watch of its own (Tynn #1043).
     // The popped-out panels (§4.3): tracked here, pushed as the whole list.
     // The Files panel's pop-out button: the person's click (genie#1235).
-    filesWindows = new FilesWindows({ openWindow: (route) => openFilesWindow(route, 'user-gesture'), closeWindow: closeWindowAt });
+    filesWindows = new FilesWindows({ openWindow: (route) => openFilesWindow(route, 'user-gesture'), closeWindow: (route) => separateWindows.close(route) });
     filesWindows.onChange((list) => broadcast('genie:files-windows-changed', list));
     /*
      * TAKE OVER (§1) is genie-host's: it opens the TUI and asks this window for a window on it (Tynn #896). Whether a

@@ -93,16 +93,16 @@ describe('asking for a window that is open', () => {
 describe('closing by route', () => {
     it('Bring back closes the open files window, whatever its address is by then, and the panel is back', () => {
         const { windows, ask } = openers();
-        let made: FakeWindow | null = null;
+        const made: FakeWindow[] = [];
         const files: FilesWindows = new FilesWindows({
-            openWindow: (route) => { const w = ask(route); if (w !== made) w.on('closed', () => files.windowClosed('ws_1')); made = w.at(addressOf(route, ctx)); },
+            openWindow: (route) => { const w = ask(route).at(addressOf(route, ctx)); w.on('closed', () => files.windowClosed('ws_1')); made.push(w); },
             closeWindow: (route) => windows.close(route),
         });
         files.popOut('ws_1');
         expect(files.list()).toEqual(['ws_1']);
         const other = ask(FilesWindows.route('ws_2')).at(addressOf(FilesWindows.route('ws_2'), ctx));
         files.bringBack('ws_1');
-        expect(made!.gone).toBe(true);
+        expect(made.map((w) => w.gone)).toEqual([true]);
         expect(files.list()).toEqual([]);
         expect(other.gone).toBe(false);
     });
