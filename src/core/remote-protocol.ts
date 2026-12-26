@@ -145,6 +145,9 @@ export const REMOTE_METHODS = [
     'workspaces.createTynnProject',
     'workspaces.importedAgents',
     'workspaces.adoptAgent',
+    // An agent archived in Tynn brought back, and one deleted here that is not archived yet (Tynn #1275).
+    'workspaces.restoreAgent',
+    'workspaces.settleLeaving',
     'workspaces.previewAddFromTynn',
     'workspaces.confirmAddFromTynn',
     'workspaces.hibernate',
@@ -452,6 +455,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     // "It came with agents" (Add workspace parity item 6): the unregistered `.agents/*` is a read; adopting one registers it.
     'workspaces.importedAgents': 'read',
     'workspaces.adoptAgent': 'write',
+    'workspaces.restoreAgent': 'write',
+    'workspaces.settleLeaving': 'write',
     'workspaces.previewAddFromTynn': 'read',
     'workspaces.confirmAddFromTynn': 'write',
     'workspaces.hibernate': 'write',

@@ -47,7 +47,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'providerLogin', 'agents.setAppWakeCap', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.repairClaudeConfig', 'takeOver', 'workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create',
         'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit',
         'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects',
-        'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent',
+        'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.restoreAgent', 'workspaces.settleLeaving',
         'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove',
         'workspaces.setGoverns', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer',
         'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard',

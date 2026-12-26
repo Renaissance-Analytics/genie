@@ -165,7 +165,7 @@ export function suggestedCleanup(items: readonly StorageItem[], now: number): st
 
 /** Where something in .trash came from, so it can be put back. */
 export type TrashOrigin =
-    | { readonly kind: 'path'; readonly category: StorageCategory; readonly rel: string }
+    | { readonly kind: 'path'; readonly category: StorageCategory | 'agents'; readonly rel: string }
     /** `rel` is workspace-relative, or absolute for a worktree outside the workspace (`external`); `head` is its commit, to find it again. */
     /**
      * `pruned` (Tynn #947): the folder was moved and git told to forget it, so no pointer is left into .trash; Restore

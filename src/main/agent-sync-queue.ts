@@ -153,7 +153,6 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         if (!tynn || signedIn() !== user) throw new Later();
         try {
             const answer = await tynn.request(path, { method, ...(body === undefined ? {} : { body }) });
-            // A 404 is "signed out" as well as "not yours": the account has asked which by now.
             if (signedIn() !== user) throw new Later();
             if (!answer.ok && !refusal(answer.status)) throw new Later();
             return { status: answer.status, body: await answer.json().catch((error: unknown) => { if (answer.ok) throw error; return null; }) };
@@ -163,7 +162,11 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     /** Tynn's agents of a project; null = this person may not change them. */
     const list = async (user: string, projectId: string): Promise<Remote[] | null> => {
         const answer = await ask(user, pathOf(projectId), 'GET');
-        if (answer.status >= 400) return null;
+        if (answer.status >= 400) {
+            // Tynn says "you may not" as it says that a sign-in has ended (404), so the account is asked before it is said (Tynn #1016).
+            if ((await ask(user, '/api/v1/me', 'GET')).status >= 400) throw new Later();
+            return null;
+        }
         const agents = remoteAgentsOf(answer.body, projectId);
         if (agents === null) throw new Later();
         return agents as Remote[];

@@ -95,7 +95,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
     };
     const ops = {
         registry, host: { stop: () => true, ended: async () => null, probe: () => null }, linkedSystems: () => [], workspacePathFor: () => ws, realPath: async () => null,
-        removeDir: async () => {}, removeHandoff: async () => {},
+        toTrash: async () => ({ ok: true, undo: async () => {} }),
     } as unknown as AgentOpsPorts;
     const agent = (workspace = 'ws'): AgentRecord => registry.agentsOf(workspace).find((a) => a.name === 'atlas')!;
     /** genie-host's view follows each write of the registry (agent-stores-host.ts). */

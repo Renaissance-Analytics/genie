@@ -20,6 +20,8 @@
  * F. Tynn away while one is unmounted: its key is owed, by its id alone, and taken back when Tynn answers again. Mounted
  *    meanwhile, its row says so, and the key comes by itself.
  * G. A person who may not change the project's agents: it is mounted, and its row and its page say why it has no key.
+ * I. Delete archives it in Tynn for everyone (Tynn #1275), under PUT_BACK_ONLY=archive alone: with a Tynn that cannot restore it
+ *    waits and can be cancelled; with one that can it is archived, is under Archived, and Restore brings it and its files back.
  * H. Tynn has one agent all the while, no key alive that nothing here holds, and no key is in a file.
  *
  * AGAINST A REAL TYNN, in the same test machine: REAL_TYNN=<people.json> REAL_TYNN_CA=<its CA>. tynn.ai is then that server on
@@ -114,15 +116,18 @@ personsHome('first', USER);
 // THE FAKE TYNN: it registers agents and makes keys.
 const tynn = {
     agents: [{ id: 'remote-cobalt', name: 'cobalt', external_id: 'another-computer', status: 'active', config: { provider: 'claude' }, tokens: [] }], minted: 0, log: [],
+    /** Its agents carry a revision, and an archived one can be restored (Tynn #1004). */ restores: false, /** What it was asked to archive. */ archives: [],
     /** Not there at all. */ away: false, /** A key takes this long. */ slowMs: 0, /** The person may change the project's agents. */ may: true,
 };
 const atlasInTynn = () => tynn.agents.filter((a) => a.name === 'atlas');
-const KEY = (n) => `rpk_01ARZ3NDEKTSV4RRFFQ69G5F0${n}.${String(n).repeat(64)}`;
+const KEY = (n) => `rpk_01ARZ3NDEKTSV4RRFFQ69G5F${String(n).padStart(2, '0')}.${String(n).repeat(64).slice(0, 64)}`;
 /** The numbers of the keys that work in Tynn. */
 const liveKeys = () => atlasInTynn().flatMap((a) => a.tokens.filter((k) => k.active).map((k) => Number(k.id.slice(4))));
 /** What each start of the stub was really given. */
 const RECORD = join(tmpdir(), 'genie-stub-codex-record-servers');
 writeFileSync(RECORD, '', { mode: 0o600 });
+/** An agent as this Tynn says it. */
+const shown = ({ revision, ...a }) => (tynn.restores ? { ...a, revision: revision ?? 1 } : a);
 function tynnAnswers(req, res) {
     let sent = '';
     req.setEncoding('utf8');
@@ -140,16 +145,26 @@ function tynnAnswers(req, res) {
         if (path === '/api/v1/projects') return reply(200, { data: [{ id: PROJECT, name: 'Sample Project', slug: 'sample-project' }] });
         if (path === `${base}/home`) return reply(200, { project_id: PROJECT, section: 'details', dashboard: null, details: { identity: { owner_type: 'User' }, members: [{ id: USER.id, role: 'owner' }] } });
         if (!tynn.may && (path.startsWith(`${base}/agents`) || path === '/api/v1/projects/agent-token')) return reply(404, { message: 'Not Found' });
-        if (path === `${base}/agents` && req.method === 'GET') return reply(200, { project_id: PROJECT, agents: tynn.agents });
+        if (path === `${base}/agents` && req.method === 'GET') return reply(200, { project_id: PROJECT, agents: tynn.agents.map(shown) });
         if (path === `${base}/agents` && req.method === 'POST') {
             const row = { id: `remote-${tynn.agents.length + 1}`, name: body?.name, external_id: body?.external_id, status: 'active', config: body?.config ?? null, tokens: [] };
             tynn.agents.push(row);
-            return reply(201, { created: true, agent: row });
+            return reply(201, { created: true, agent: shown(row) });
         }
         const taken = tynn.agents.flatMap((a) => a.tokens.map((k) => ({ k, at: `${base}/agents/${a.id}/tokens/${k.id}` }))).find((x) => x.at === path);
         if (taken && req.method === 'DELETE') { taken.k.active = false; return reply(200, { token: taken.k }); }
         const one = tynn.agents.find((a) => path === `${base}/agents/${a.id}`);
-        if (one && req.method === 'PATCH') { one.config = body?.config; return reply(200, { agent: one }); }
+        if (one && req.method === 'PATCH' && body?.status === 'archived') {
+            tynn.archives.push({ name: one.name, expected: body.expected_revision ?? null, change: typeof body.change_id });
+            setTimeout(() => { Object.assign(one, { status: 'archived', revision: (one.revision ?? 1) + 1 }); for (const k of one.tokens) k.active = false; reply(200, { agent: shown(one) }); }, tynn.slowMs);
+            return undefined;
+        }
+        if (one && req.method === 'PATCH') { one.config = body?.config; one.revision = (one.revision ?? 1) + 1; return reply(200, { agent: shown(one) }); }
+        const back = tynn.restores ? tynn.agents.find((a) => path === `${base}/agents/${a.id}/restore`) : undefined;
+        if (back && req.method === 'POST') {
+            setTimeout(() => { Object.assign(back, { status: 'active', revision: (back.revision ?? 1) + 1 }); reply(200, { agent: shown(back) }); }, tynn.slowMs);
+            return undefined;
+        }
         if (path === '/api/v1/projects/agent-token' && req.method === 'POST') {
             const agent = tynn.agents.find((a) => a.name === body?.agent_name);
             if (!agent) return reply(404, {});
@@ -258,7 +273,7 @@ async function finish() {
     console.log(`### put-back=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
-setTimeout(() => { check(false, 'the-25-min-cap'); void finish(); }, 25 * 60_000).unref();
+setTimeout(() => { check(false, 'the-34-min-cap'); void finish(); }, 34 * 60_000).unref();
 
 async function launch(proxyPort, caFile) {
     const env = {
@@ -298,7 +313,7 @@ const record = (workspace = FIRST) => { try { return JSON.parse(readFileSync(joi
 const vault = () => { try { return Object.values(JSON.parse(readFileSync(vaultFile, 'utf8')).records); } catch { return []; } };
 /** The Tynn key each start of the provider was given, oldest first; null = it started without its Tynn tools. */
 const starts = () => readFileSync(RECORD, 'utf8').split('\n').filter(Boolean).map((l) => { const t = JSON.parse(l).servers.tynn; return t && t.enabled ? t.bearer ?? t.headers?.Authorization?.replace('Bearer ', '') ?? 'no bearer' : null; });
-const nth = (key) => (key === null ? 'none' : [1, 2, 3, 4, 5, 6, 7, 8, 9].find((n) => KEY(n) === key) ?? 'another');
+const nth = (key) => (key === null ? 'none' : Array.from({ length: 40 }, (_, i) => i + 1).find((n) => KEY(n) === key) ?? 'another');
 
 const go = async (route) => { await ev((r) => { window.location.hash = `#${r}`; return true; }, route); await sleep(800); };
 const there = (sel) => ev((s) => { const el = document.querySelector(s); return Boolean(el) && !el.disabled; }, sel);
@@ -384,6 +399,94 @@ async function mountOffered(id, picture) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const noKeyInAFile = () => [vaultFile, ...[FIRST, SECOND].map((id) => join(folderOf(id), 'project.json')), join(genieHome, 'logs', 'genie-host.log')].every((f) => !/rpk_/.test(readFileSync(f, 'utf8')));
 
+/** I. DELETED FOR EVERYONE, AND RESTORED (Tynn #1275), in the first checkout. */
+async function archiving() {
+    const file = join(folderOf(FIRST), '.agents', 'atlas', 'AGENT.md'), inTynn = () => atlasInTynn().at(-1)?.status;
+    const LEAVING = `${LIST} [data-leaving-agent="atlas"]`, ARCHIVED = `${LIST} [data-archived-agent="atlas"]`, RESTORE = '[data-action="restore-agent"][data-agent="atlas"]', FOLD = `${LIST} [data-archived-agents]`;
+    const leaving = (state) => waitFor(`its row to say ${state}`, () => ev((s) => document.querySelector(s)?.innerText.replace(/\s+/g, ' ').trim() ?? null, `${LEAVING}[data-leaving-state="${state}"]`));
+    const deleted = async (picture, words) => {
+        await agentPage(FIRST, 'settings');
+        await click('[data-remove-action="delete-delete"]', 'Delete');
+        await waitFor('the question', () => there('[data-delete-confirm="delete"] [data-action="confirm-delete"]'));
+        const says = await ev(() => document.querySelector('[data-delete-confirm]').innerText.replace(/\s+/g, ' '));
+        await shot(picture, '[data-delete-confirm]');
+        await ev(() => { const box = document.querySelector('[data-delete-confirm] input[name="handoff"]'); if (box?.checked) box.click(); return true; });
+        await click('[data-delete-confirm] [data-action="confirm-delete"]', 'the confirm');
+        const gone = await waitFor('the agent to be gone', async () => !record(), 60_000);
+        await settings();
+        return { ok: words.test(says) && Boolean(gone) && !existsSync(file), says };
+    };
+    const openArchived = async () => {
+        await waitFor('Archived', () => ev((s) => Boolean(document.querySelector(s)), FOLD));
+        await ev((s) => { const fold = document.querySelector(s); if (fold && !fold.open) fold.querySelector('summary').click(); return true; }, FOLD);
+        return Boolean(await waitFor('it under Archived', () => there(`${ARCHIVED} ${RESTORE}`)));
+    };
+
+    check(await mount(), 'I1-mounted');
+    await agentPage(FIRST, 'settings');
+    await waitFor('the Delete line', () => there('[data-remove-action="delete-delete"]'));
+    await shot('10-the-delete-line', '[data-settings-remove]');
+    const waits = await deleted('11-delete-with-a-tynn-that-cannot-restore', /Delete atlas for everyone.*Tynn cannot restore an agent yet/);
+    check(waits.ok, 'I2-the-question-says-that-it-waits-and-it-is-gone-here', waits.says);
+    const row = await leaving('cannot-restore');
+    check(/once Tynn can restore agents/.test(row ?? '') && /Cancel/.test(row ?? ''), 'I3-its-row-waits-with-cancel', row);
+    await shot('12-deleted-and-waiting', LIST);
+    check(tynn.archives.length === 0 && inTynn() === 'active', 'I4-nothing-is-archived-in-that-tynn', tynn.archives);
+    await go('genie://dashboard'); await settings(); await sleep(3000);
+    check(!record() && !existsSync(file) && Boolean(await leaving('cannot-restore')), 'I5-it-does-not-come-back-while-it-waits');
+    await click(`${LEAVING} [data-action="leaving-keep"]`, 'Cancel');
+    check(Boolean(await waitFor('Mount again', () => there(MOUNT))) && existsSync(file) && tynn.archives.length === 0, 'I6-cancel-brings-its-files-back-and-archives-nothing');
+
+    check(await mount(), 'I7-mounted-again');
+    tynn.restores = true;
+    tynn.slowMs = 9000;
+    const all = await deleted('13-delete-for-everyone', /Delete atlas for everyone.*the agent in Tynn, archived for everyone.*You can restore it under Archived/);
+    check(all.ok, 'I8-the-question-says-for-everyone', all.says);
+    const busy = await leaving('sending');
+    check(/Archiving/.test(busy ?? ''), 'I9-its-row-says-that-it-works', busy);
+    await shot('14-archiving', LIST);
+    check(Boolean(await waitFor('Tynn to have archived it', async () => inTynn() === 'archived')) && tynn.archives.length === 1 && Number.isInteger(tynn.archives[0].expected) && tynn.archives[0].change === 'string', 'I10-archived-once-with-its-revision', tynn.archives);
+    tynn.slowMs = 0;
+    check(await openArchived(), 'I11-it-is-under-archived');
+    await shot('15-archived-opened', FOLD);
+
+    tynn.away = true;
+    await click(`${ARCHIVED} ${RESTORE}`, 'Restore');
+    const failed = await waitFor('why not', () => ev(() => document.querySelector('[data-action-refused="agent.restore"]')?.innerText ?? null), 60_000);
+    check(/Tynn did not answer. Try again/.test(failed ?? ''), 'I12-restore-says-why-not', failed);
+    await shot('16-restore-failed', FOLD);
+    tynn.away = false;
+    await sleep(2000);
+    await openArchived();
+    tynn.slowMs = 9000;
+    await ev((s) => { document.querySelector(s).click(); return true; }, `${ARCHIVED} ${RESTORE}`);
+    check(Boolean(await waitFor('the button to work', () => ev((s) => Boolean(document.querySelector(`${s} .animate-spin`)), `${ARCHIVED} ${RESTORE}`), 4000)), 'I13-restore-shows-that-it-works');
+    await shot('17-restoring', FOLD);
+    check(Boolean(await waitFor('Mount again', () => there(MOUNT), 30_000)) && inTynn() === 'active' && existsSync(file), 'I14-it-is-back-in-tynn-and-its-files-are-back');
+    tynn.slowMs = 0;
+    await shot('18-restored', LIST);
+
+    check(await mount(), 'I15-one-click-mounts-it');
+    const again = await start();
+    check(again.given === tynn.minted && again.said === null && atlasInTynn().length === 1, 'I16-its-start-has-tynns-tools-and-tynn-has-one', { ...again, minted: tynn.minted });
+    check(await takeOff('delete', FIRST) && Boolean(await waitFor('it archived', async () => inTynn() === 'archived')), 'I17-deleted-again');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'Somebody else wrote this.\n');
+    await go('genie://dashboard'); await settings();
+    check(Boolean(await waitFor('Restore on its row', () => there(`${ROW} [data-archived-here] ${RESTORE}`))), 'I18-a-folder-of-that-name-has-restore-on-its-row');
+    await shot('19-archived-with-a-folder-here', LIST);
+    await click(`${ROW} ${RESTORE}`, 'Restore');
+    check(Boolean(await waitFor('it active', async () => inTynn() === 'active')) && Boolean(await waitFor('the row without it', async () => !(await ev((s) => Boolean(document.querySelector(s)), `${ROW} ${RESTORE}`)))) && readFileSync(file, 'utf8') === 'Somebody else wrote this.\n', 'I19-restore-writes-over-nothing', await rowSays());
+
+    check(await mount(), 'I20-mounted');
+    tynn.away = true;
+    const later = await deleted('20-delete-while-tynn-does-not-answer', /Tynn does not answer now/);
+    check(later.ok && Boolean(await leaving('no-answer')), 'I21-tynn-away-it-is-gone-here-and-waits', later.says);
+    tynn.away = false;
+    check(Boolean(await waitFor('it archived by itself', async () => inTynn() === 'archived', 200_000)) && (await openArchived()), 'I22-archived-by-itself-once-tynn-answers');
+    check(noKeyInAFile(), 'I23-no-key-in-a-file');
+}
+
 /** What a real Tynn says, asked as a person's own Genie would. */
 const asTynnSays = async (who, path, init = {}) => {
     const { request } = await import('node:https');
@@ -442,6 +545,42 @@ async function againstRealTynn(open) {
     const said = await waitFor('why it has no key', async () => { const s = await rowSays(); return /no such project for your account, or your account may not change its agents/.test(s ?? '') ? s : null; }, 20_000);
     check(Boolean(said) && (await keysInTynn()).length === 3, 'R19-its-row-says-why-and-no-key-was-made', said ?? await rowSays());
     await shot('r2-may-not', ROW);
+    check(await unmountInList(), 'R20-unmounted');
+    if (!(await endApp())) check(false, 'R-ended-a-fourth-time');
+
+    // Delete, for everyone where that Tynn can restore (Tynn #1275); where it cannot, nothing is archived.
+    await open('first', REAL.me);
+    const was = (await realAtlas())[0], file = join(folderOf(FIRST), '.agents', 'atlas', 'AGENT.md');
+    const restores = typeof was.revision === 'number', FOLD = `${LIST} [data-archived-agents]`;
+    say(`this Tynn ${restores ? 'can' : 'cannot'} restore an agent`);
+    check(Boolean(record()) || await mount(), 'R21-the-first-person-has-it');
+    check(await takeOff('delete', FIRST, 'r3-delete') && !existsSync(file), 'R22-deleted-here');
+    await settings();
+    if (!restores) {
+        check(Boolean(await waitFor('its row to wait', () => ev((s) => Boolean(document.querySelector(s)), `${LIST} [data-leaving-agent="atlas"][data-leaving-state="cannot-restore"]`))), 'R23-its-row-waits');
+        await sleep(5000);
+        const now = await realAtlas();
+        check(now.length === 1 && now[0].status === 'active' && now[0].id === was.id, 'R24-nothing-is-archived-in-that-tynn', now.map((a) => a.status));
+        await shot('r4-waits', LIST);
+        await click(`${LIST} [data-leaving-agent="atlas"] [data-action="leaving-keep"]`, 'Cancel');
+        check(Boolean(await waitFor('Mount again', () => there(MOUNT))) && existsSync(file), 'R25-cancel-brings-its-files-back');
+        return;
+    }
+    const archived = await waitFor('it archived', async () => { const a = (await realAtlas())[0]; return a?.status === 'archived' ? a : null; }, 60_000);
+    check(archived?.id === was.id && archived.revision > was.revision && archived.tokens.every((k) => !k.active), 'R23-archived-in-tynn-with-no-key-alive', archived && { revision: [was.revision, archived.revision] });
+    if (!(await endApp())) check(false, 'R-ended-a-fifth-time');
+    await open('second', REAL.other);
+    await settings();
+    await waitFor('Archived', () => ev((s) => Boolean(document.querySelector(s)), FOLD));
+    await ev((s) => { const fold = document.querySelector(s); if (fold && !fold.open) fold.querySelector('summary').click(); return true; }, FOLD);
+    check(Boolean(await waitFor('it under Archived', () => there(`${FOLD} [data-action="restore-agent"][data-agent="atlas"]`))), 'R24-the-second-person-sees-it-under-archived');
+    await shot('r4-archived-second-person', FOLD);
+    await click(`${FOLD} [data-action="restore-agent"][data-agent="atlas"]`, 'Restore');
+    check(Boolean(await waitFor('it active', async () => { const a = await realAtlas(); return a.length === 1 && a[0].id === was.id && a[0].status === 'active'; }, 60_000)), 'R25-the-second-person-restores-the-same-agent');
+    check(Boolean(await waitFor('Mount', () => there(MOUNT))) && await mount(), 'R26-and-mounts-it');
+    await start();
+    check((await keysInTynn()).some((k) => k.active && k.id === idOf(starts().at(-1))) && (await takesKey(starts().at(-1))), 'R27-its-start-has-a-key-that-works');
+    check(noKeyInAFile(), 'R28-no-key-in-a-file');
 }
 
 try {
@@ -466,6 +605,7 @@ try {
     const signIn = (token) => new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(token);
     const open = async (who, person) => { personsHome(who, { id: person.id, name: person.name, ...(person.email ? { email: person.email } : {}) }); await signIn(person.token); return launch(proxy.address().port, caFile); };
     if (REAL) { await againstRealTynn(open); await finish(); }
+    if (process.env.PUT_BACK_ONLY === 'archive') { check((await open('first', { ...USER, token: PAIRING })) === USER.name, 'A1-signed-in-to-tynn'); await archiving(); await finish(); }
 
     // A. THE FIRST TIME
     check((await open('first', { ...USER, token: PAIRING })) === USER.name, 'A1-signed-in-to-tynn');
@@ -562,10 +702,13 @@ try {
     const without = await start(SECOND);
     check(without.given === 'none' && /no such project for your account, or your account may not change its agents/.test(without.said ?? ''), 'G5-it-runs-without-its-tools-and-says-so', without);
 
-    // H. WHAT IS LEFT
+    // H. WHAT IS LEFT, before I
     check(atlasInTynn().length === 1 && atlasInTynn()[0].tokens.length === 6 && liveKeys().length === 0, 'H1-one-agent-in-tynn-and-no-key-alive-that-nobody-holds', { agents: atlasInTynn().length, keys: atlasInTynn()[0]?.tokens.length, live: liveKeys() });
     check(vault().length === 0, 'H2-nothing-is-owed', vault().map((r) => r.state));
     check(noKeyInAFile(), 'H3-no-key-in-a-file');
+    tynn.may = true;
+    check(await unmountInList(SECOND), 'H4-unmounted');
+    await archiving();
 } catch (error) {
     check(false, 'the-run', error instanceof Error ? error.stack?.slice(0, 600) ?? error.message : String(error));
     try { await shot('failure'); } catch { /* no window */ }

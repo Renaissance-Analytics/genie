@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentSyncView, SyncAnswer } from '../src/core/agent-sync-state.js';
+import { syncWords, type AgentSyncView, type SyncAnswer } from '../src/core/agent-sync-state.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
 import * as doors from '../src/renderer/share-door.js';
@@ -59,6 +59,9 @@ describe('the mark', () => {
 });
 
 describe('the lines', () => {
+    it('not-allowed says what is true of both: Tynn answers alike for no such project and for one whose agents this account may not change', () => {
+        expect(syncWords('not-allowed').long).toMatch(/no such project for the account signed in here, or that account may not change its agents/);
+    });
     it.each(['synced', 'waiting', 'archived', 'not-allowed', 'gone', 'other-account'] as const)('%s has none: the mark says it', async (state) => {
         await draw({ state }, async () => ({ ok: true }));
         expect(text()).toBe('');
