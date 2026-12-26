@@ -423,6 +423,9 @@ async function archiving() {
     };
 
     check(await mount(), 'I1-mounted');
+    await agentPage(FIRST, 'settings');
+    await waitFor('the Delete line', () => there('[data-remove-action="delete-delete"]'));
+    await shot('10-the-delete-line', '[data-settings-remove]');
     const waits = await deleted('11-delete-with-a-tynn-that-cannot-restore', /Delete atlas for everyone.*Tynn cannot restore an agent yet/);
     check(waits.ok, 'I2-the-question-says-that-it-waits-and-it-is-gone-here', waits.says);
     const row = await leaving('cannot-restore');

@@ -726,13 +726,16 @@ export class Registry {
     /** Unmount or delete (§6.2): the record goes; the persona folder is the caller's decision. */
     async forget(agentId: AgentId): Promise<boolean> {
         if (!this.#agents.some((a) => a.id === agentId)) return false;
-        await this.#commitAgents(dropChosen(this.#agents.filter((a) => a.id !== agentId), new Set([agentId])));
+        // Persisted first: one whose write failed is still on the list here, as it is on disk (Tynn #1275).
+        await this.#commitAgents(dropChosen(this.#agents.filter((a) => a.id !== agentId), new Set([agentId])), { persistFirst: true });
         // A designation never points at nothing: the forgotten default's workspace takes its first agent left,
         // automatically (Tynn #1015), or none when it has no agents left.
         const owning = this.#workspaces.find((w) => w.defaultAgentId === agentId);
         if (owning) {
             const first = this.#agents.find((a) => a.workspaceId === owning.id);
-            await this.#commitWorkspaces(this.#withDefault(this.#workspaces, owning.id, first?.id ?? null, true));
+            // It is off the list whatever becomes of this, and every window hears that.
+            try { await this.#commitWorkspaces(this.#withDefault(this.#workspaces, owning.id, first?.id ?? null, true)); }
+            catch (error) { this.#emit(); throw error; }
         }
         this.#emit();
         return true;

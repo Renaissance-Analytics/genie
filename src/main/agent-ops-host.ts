@@ -5,7 +5,7 @@ import { permissionDecisionFor } from '../core/agent-ops.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ArchiveOutlook } from '../core/agent-archive.js';
-import { applyWhen, budgetDecision, deletePlan, STORED_HANDOFF, restartPlan, RESUME_AFTER_USER_RESTART, switchDriverDecision, type ApplyWhen, type BudgetDecision, type DeletePlan, type SwitchDecision } from '../core/agent-ops.js';
+import { applyWhen, budgetDecision, deletePlan, KEY_HERE, STORED_HANDOFF, restartPlan, RESUME_AFTER_USER_RESTART, switchDriverDecision, type ApplyWhen, type BudgetDecision, type DeletePlan, type SwitchDecision } from '../core/agent-ops.js';
 import { ACCOUNT_BACK, providerLogin } from '../core/provider-login.js';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import { buildCarryOver, type CarryOver } from '../core/carry-over.js';
@@ -363,10 +363,21 @@ export async function deleteAgent(ports: AgentOpsPorts, agentId: string, outcome
     let left: LeftTynn | void;
     try { left = await ports.leaveTynn?.([record.id]); }
     catch (error) { await archived?.undo().catch(() => {}); return stays(notLeft(record.name, error)); }
+    try { await ports.registry.forget(record.id); }
+    catch (error) {
+        // Off the list already, and only something after that failed: it is gone, as asked.
+        if (ports.registry.find(record.id)) {
+            await archived?.undo().catch(() => {});
+            // Its key is owed to Tynn by now and is taken back; an agent on the list gets another one when it starts.
+            left?.done();
+            const key = left && planned.plan.removes.includes(KEY_HERE) ? ' Its Tynn key here is taken back, and it gets a new one at its next start.' : '';
+            return stays(`${record.name} stays here: Genie could not take it off this computer’s list. ${error instanceof Error ? error.message : String(error)}${key}`);
+        }
+    }
+    // Its key first: Tynn then lists none of this computer's among those that still work.
+    left?.done(); archived?.done();
     // Nothing of it stands in for its history again (Tynn #647): the host drops what its ledger last showed.
     await ports.host.forgetShown?.(record.id);
-    // Its key first: Tynn then lists none of this computer's among those that still work.
-    try { await ports.registry.forget(record.id); } finally { left?.done(); archived?.done(); }
     const plan = keepNote && outcome === 'delete'
         ? { ...planned.plan, removes: planned.plan.removes.filter((r) => r !== STORED_HANDOFF), keeps: [...planned.plan.keeps, 'its stored handoff'] }
         : planned.plan;

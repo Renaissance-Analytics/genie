@@ -214,21 +214,25 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     /** The same on disk, from the click until the key is there or will not come by itself. */
     const unfinished = new Set<string>();
     let kept: Promise<unknown> = Promise.resolve();
+    /** Has the list of the last run been read? Until then it is not written over: those in it would be lost. */
+    let known = false, unread = false;
     const keepUnfinished = (): Promise<unknown> => (kept = kept.then(async () => {
+        if (!known) return;
         await options.unfinished?.write(JSON.stringify({ version: 1, agents: [...unfinished] }));
     }).catch((error: unknown) => { options.log?.(`the unfinished mounts could not be written down: ${error instanceof Error ? error.message : String(error)}`); }));
     const begun = async (id: string): Promise<void> => { if (options.unfinished && !unfinished.has(id)) { await resumed(); unfinished.add(id); await keepUnfinished(); } };
     const finished = (id: string): void => { if (unfinished.delete(id)) void keepUnfinished(); };
     let resuming: Promise<void> | null = null;
-    /** Those of the last run of Genie, once. */
+    /** Those of the last run of Genie, once. A list that cannot be read now is read the next time it is asked for. */
     const resumed = (): Promise<void> => (resuming ??= (async () => {
         const file = options.unfinished, text = await file?.read();
-        if (!file || !text) return;
+        if (!file || !text) { known = true; return; }
         let ids: unknown = null;
         try { ids = (JSON.parse(text) as { agents?: unknown }).agents; } catch { ids = null; }
-        if (!Array.isArray(ids)) { await file.setAside(); return; }
-        for (const id of ids) if (typeof id === 'string') unfinished.add(id);
-    })().catch((error: unknown) => { resuming = null; options.log?.(`the unfinished mounts could not be read: ${error instanceof Error ? error.message : String(error)}`); }));
+        if (!Array.isArray(ids)) await file.setAside();
+        else for (const id of ids) if (typeof id === 'string') unfinished.add(id);
+        known = true;
+    })().then(() => { if (unread) { unread = false; void keepUnfinished(); } }).catch((error: unknown) => { resuming = null; unread = true; options.log?.(`the unfinished mounts could not be read: ${error instanceof Error ? error.message : String(error)}`); }));
     /** Owed again, as they were before Genie ended: not an agent that is gone, nor yet one whose workspace is asleep or cannot be read. */
     const owedFromBefore = async (): Promise<void> => {
         await resumed();

@@ -196,7 +196,10 @@ export function agentArchive(ports: AgentArchivePorts) {
         if (entries.some((e) => e.state === 'cannot-restore')) wait(NEWER_MS); else { timer?.(); timer = null; }
     };
     /** Look at what is owed: at Genie's start, when an account signs in, when Tynn answers again, and after a delete. */
-    const settle = (): Promise<void> => inTurn(pass).catch((error: unknown) => { log(`stopped: ${error instanceof Error ? error.message : String(error)}`); });
+    const settle = (): Promise<void> => inTurn(pass).catch((error: unknown) => {
+        log(`stopped: ${error instanceof Error ? error.message : String(error)}`);
+        wait(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]!);
+    });
 
     return {
         settle,
@@ -220,7 +223,10 @@ export function agentArchive(ports: AgentArchivePorts) {
             } catch (error) { leaving.delete(id); throw error; }
             return {
                 done: () => { leaving.delete(id); void settle(); },
-                undo: () => inTurn(async () => { leaving.delete(id); await drop(id); }),
+                undo: async () => {
+                    // One that cannot be written off now is not sent either, as its agent is on the list; it is written off later.
+                    try { await inTurn(async () => { leaving.delete(id); await drop(id); }); } catch (error) { void settle(); throw error; }
+                },
             };
         },
         /** Those of a workspace not archived yet, for its list. One that is on the list again is not among them. */

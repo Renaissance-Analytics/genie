@@ -69,7 +69,7 @@ const leavingRow = (a: LeavingAgent, of: string, onSettle: (id: string, choice: 
                 <span className="min-w-0 opacity-60">{Name({ name: a.name, provider: a.provider })}</span>
                 <LookOff><span className="flex shrink-0 flex-wrap justify-end gap-2">
                     {choices.length === 0 ? <HostButton action="agent.settle-delete" of={`${of}/${a.id}`} underWay type="button" size="xs" run={() => true}>Archiving…</HostButton> : null}
-                    {choices.map(({ choice, label }) => <HostButton key={choice} action="agent.settle-delete" of={`${of}/${a.id}`} during={choice} type="button" size="xs" variant={choice === 'archive' ? 'default' : 'ghost'} data-action={`leaving-${choice}`} data-agent={a.name} run={() => onSettle(a.id, choice)}>{label}</HostButton>)}
+                    {choices.map(({ choice, label }) => <HostButton key={choice} action="agent.settle-delete" of={`${of}/${a.id}`} during={choice} type="button" size="xs" data-action={`leaving-${choice}`} data-agent={a.name} run={() => onSettle(a.id, choice)}>{label}</HostButton>)}
                 </span></LookOff>
             </div>
             <span role="status" className="text-xs text-[var(--fg-2)]">{leavingWords(a.state)}</span>

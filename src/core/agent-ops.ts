@@ -51,6 +51,7 @@ export function restartPlan(kind: 'graceful' | 'fresh', agent: { threadId: strin
     return { ok: true, kind: 'graceful', resume: agent.threadId };
 }
 
+export const KEY_HERE = 'its Tynn key on this computer';
 /** What a delete says of the note an agent left; one it was asked for stays (agent-ops-host.ts). */
 export const STORED_HANDOFF = 'its stored handoff, to .trash';
 
@@ -70,7 +71,7 @@ export function deletePlan(input: { outcome: 'unmount' | 'delete'; agentName: st
     for (const s of optIn) {
         if (!input.linkedSystems.includes(s)) throw new Error(`${input.agentName} is not linked to ${s}; nothing to remove there`);
     }
-    const removes = ['the agent record in Genie', 'its inbox registration', ...(input.tynnKey ? ['its Tynn key on this computer'] : [])];
+    const removes = ['the agent record in Genie', 'its inbox registration', ...(input.tynnKey ? [KEY_HERE] : [])];
     const keeps = ['its thread history on the provider'];
     const outlook = input.outcome === 'delete' ? input.outlook ?? null : null, note = outlookWords(outlook), everyone = forEveryone(outlook);
     if (everyone) removes.unshift('the agent in Tynn, archived for everyone');
