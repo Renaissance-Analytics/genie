@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
+import { WorkBook } from '../core/at-work.js';
+import { goesFirst, listedFeature } from '../core/feature-press.js';
 import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
 import { hasFullControl } from '../core/full-control.js';
@@ -161,6 +163,8 @@ export class HostFeatures {
     #seq = 0;
     #closed = false;
     readonly #busy = new Map<symbol, string>();
+    /** What is under way, for the buttons of every window (Tynn #1285). */
+    readonly #atWork = new WorkBook(() => this.#changed(), (line, work) => { this.ports.lifecycleLog?.(work ? `${line} (${work.of.split(' ')[0]})` : line); }, WORK_SHOWN_AFTER_MS);
     readonly #activeWork = new Set<symbol>();
     readonly #progressContext = new AsyncLocalStorage<symbol>();
     /** The sidebar Inbox's Genie Mail (Tynn #1135); null = no Genie Mail here. Watched while a window listens. */
@@ -224,8 +228,8 @@ export class HostFeatures {
             if (caller.pending >= CALLER_PENDING_LIMIT) throw new Error('this feature caller has too many pending actions; wait for them to finish');
             caller.pending++;
             // Same-caller actions see the last committed view, including after a refusal. Other callers never wait here.
-            // A Stop cannot queue behind the run it stops: it is answered at once, outside the caller's queue.
-            if (action.kind === 'toolchain.stopCheck') return await this.#act(action, context, caller);
+            // A Stop cannot queue behind what it stops, nor behind anything else: it is answered at once, outside the caller's queue.
+            if (goesFirst(action)) { try { return await this.#act(action, context, caller); } finally { caller.pending--; } }
             const work = caller.tail.then(async () => {
                 try {
                     this.#check(context);
@@ -294,7 +298,7 @@ export class HostFeatures {
             },
         } } : {}) };
         const deck = this.ports.deck;
-        try {
+        const work = async (): Promise<void> => { try {
             const handled = await this.#applyMail(action, next, context) || await applyPersonalFeatureAction(this.#services, action, state, next,
                 { remoteAccess: { apply: () => this.ports.applyRemote() }, ...(ui?.openFlowEditor ? { openFlowEditor: route => ui.openFlowEditor!(route) } : {}) },
                 featureOriginOf(context, caller.picks))
@@ -321,7 +325,10 @@ export class HostFeatures {
             const changedRun = this.#checkRuns.delete(token);
             const changed = changedWork || changedRun;
             if (this.#busy.delete(token) || changed) this.#changed();
-        }
+        } };
+        // Listed while it is done, and no longer in its own answer (Tynn #1285).
+        const listed = listedFeature(action);
+        await (listed ? this.#atWork.during(listed.work, work, listed.most) : work());
         this.#check(context);
         if (action.kind.startsWith('toolchain.') && next.toolStatuses !== null) {
             this.#toolFacts = { toolStatuses: next.toolStatuses, toolchainCheckedAt: next.toolchainCheckedAt ?? null };
@@ -336,7 +343,8 @@ export class HostFeatures {
         const { inboxThread: _thread, inboxSearch: _search, servedAttachment: _attachment,
             servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailMessage: _mailMessage, mailPictures: _mailPictures, ...retained } = next;
         // A completed business operation may answer, but can never recreate a view released while it waited.
-        if (caller.live) caller.state = retained;
+        // One that went first changes what it changed itself, and nothing a queued one did meanwhile (Tynn #1285).
+        if (caller.live) caller.state = goesFirst(action) ? { ...caller.state, ...Object.fromEntries(Object.entries(retained).filter(([part, value]) => value !== state[part as keyof FeatureState])) } : retained;
         // Knowledge and the file-health report have no store change signal. Other owned stores invalidate themselves.
         if (action.kind === 'knowledge.add' || action.kind === 'knowledge.create' || action.kind === 'workspace.syncAgentFiles' || action.kind === 'workspace.trust') this.#changed();
         return answer;
@@ -520,7 +528,9 @@ export class HostFeatures {
             toolchainCheckRun: [...this.#checkRuns.values()].at(-1) ?? state.toolchainCheckRun ?? null });
         const browser = context ? this.#presentation(context)?.browser?.snapshot() : undefined;
         const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailMessage ? { message: state.mailMessage } : {}), ...(state.mailPictures ? { pictures: state.mailPictures } : {}) } : null;
-        return { seq, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
+        // To whoever may change these things, and to nobody else: a guest of one workspace, or one who only looks, gets no list (Tynn #1285).
+        const atWork = context === undefined || hasFullControl(context) ? { atWork: this.#atWork.list() } : {};
+        return { seq, ...atWork, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
     }
 }
 

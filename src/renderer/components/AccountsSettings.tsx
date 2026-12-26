@@ -4,6 +4,7 @@ import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
 import { PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
 import type { PerUseQuestion } from '../../core/account-payment.js';
+import { pressOfSetting } from '../../core/feature-press.js';
 import { askedOf, confirmedAction, isYes, forgetRefusal, pressOf, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { shortDateTime } from '../../core/clock-words.js';
@@ -67,7 +68,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                 <div className="text-sm font-medium">Accounts</div>
                 <div data-switch-offer-windows="" className="ml-auto flex items-center gap-2 text-xs text-[var(--fg-3)]">
                     <span>Offer a switch when</span>
-                    <HostChoice action="setting.save" of="switch_offer_windows" value={parseSwitchOfferWindows(offerWindows) as string} run={onSetOfferWindows}>
+                    <HostChoice {...pressOfSetting('switch_offer_windows')} value={parseSwitchOfferWindows(offerWindows) as string} run={onSetOfferWindows}>
                         {({ change, busy }) => <MultiSwitch size="sm" list={SWITCH_OFFER_WINDOW_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
                             value={parseSwitchOfferWindows(offerWindows)} disabled={busy} onValueChange={change} aria-label="Offer a switch when this window is nearly used" />}
                     </HostChoice>
@@ -76,7 +77,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                     // WHEN THE ACTIVE ACCOUNT RUNS OUT (Tynn #1089): the person's rule; never a silent switch.
                     <div data-when-active-out="" className="flex items-center gap-2 text-xs text-[var(--fg-3)]">
                         <span>When the active account runs out</span>
-                        <HostChoice action="setting.save" of="when_active_account_out" value={whenOut === 'switch' ? 'switch' : 'ask'} run={onSetWhenOut}>
+                        <HostChoice {...pressOfSetting('when_active_account_out')} value={whenOut === 'switch' ? 'switch' : 'ask'} run={onSetWhenOut}>
                             {({ change, busy }) => <MultiSwitch size="sm" list={WHEN_OUT_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
                                 value={whenOut === 'switch' ? 'switch' : 'ask'} disabled={busy} onValueChange={(v) => change(v === 'switch' ? 'switch' : 'ask')} aria-label="When the active account runs out" />}
                         </HostChoice>

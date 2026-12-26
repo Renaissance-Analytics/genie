@@ -423,7 +423,7 @@ export function newestSnapshot(current: FeatureData, next: FeatureData): Feature
  * picker opened before the new host's first snapshot started there.
  */
 export function forgetHost(current: FeatureData): FeatureData {
-    const { seq: _previousHost, ...rest } = current;
+    const { seq: _previousHost, atWork: _itsWork, ...rest } = current;
     return { ...rest, settings: { values: null } };
 }
 

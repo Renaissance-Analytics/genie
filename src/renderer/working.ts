@@ -10,6 +10,8 @@ export interface Press {
     readonly again?: boolean;
     /** The button that was pressed. */
     readonly by?: string;
+    /** What the host lists while it is at it (HostSays.atWork): once it no longer does, a lost answer holds nothing. */
+    readonly work?: { readonly action: string; readonly of: string };
     /** Whether the host shows its outcome now, and did not before. */
     readonly over?: (before: HostSays | null, now: HostSays) => boolean;
 }
@@ -25,7 +27,7 @@ export const NO_ANSWER_MS = 30_000;
  */
 export class Working {
     /** What runs, by key; `late` once NO_ANSWER_MS went by without an answer. */
-    readonly #on = new Map<string, Press & { late: boolean; readonly wait: () => void }>();
+    readonly #on = new Map<string, Press & { late: boolean; listed: 'never' | 'now' | 'before'; readonly wait: () => void }>();
     readonly #failed = new Map<string, Press & { reason: string }>();
     /** The buttons on screen, by key, in the order they came. */
     readonly #drawn = new Map<string, string[]>();
@@ -37,8 +39,8 @@ export class Working {
         const running = this.#on.get(key);
         if (running && !(press.again && running.late)) return false;
         let waited: ReturnType<typeof setTimeout> | undefined;
-        const wait = () => { clearTimeout(waited); waited = setTimeout(() => { run.late = true; this.#emit(); }, NO_ANSWER_MS); };
-        const run = { ...press, late: false, wait };
+        const wait = () => { clearTimeout(waited); waited = setTimeout(() => { if (run.listed === 'before') { if (this.#on.get(key) === run) this.#on.delete(key); } else run.late = true; this.#emit(); }, NO_ANSWER_MS); };
+        const run: Press & { late: boolean; listed: 'never' | 'now' | 'before'; readonly wait: () => void } = { ...press, late: false, listed: 'never', wait };
         this.#on.set(key, run);
         wait();
         this.#failed.delete(key);
@@ -66,8 +68,14 @@ export class Working {
         const before = this.#said;
         // Each part of the window passes on what it reads; what it does not name stays as it was.
         const now: HostSays = this.#said = { ...before, ...Object.fromEntries(Object.entries(says).filter(([, said]) => said !== undefined)) };
-        let ended = now.atWork !== before?.atWork;
+        let ended = !sameWork(now.atWork, before?.atWork) || !sameWork(now.featuresAtWork, before?.featuresAtWork);
         for (const kept of [this.#on, this.#failed]) for (const [key, press] of kept) if (press.over?.(before, now)) { kept.delete(key); ended = true; }
+        for (const run of this.#on.values()) {
+            const listed = run.work !== undefined && this.theirs(run.work.action, run.work.of);
+            if (listed) run.listed = 'now';
+            // Done with it, and the answer is a moment away; if none comes the press is over all the same.
+            else if (run.listed === 'now') { run.listed = 'before'; run.late = false; run.wait(); ended = true; }
+        }
         if (ended) this.#emit();
     }
 
@@ -90,7 +98,7 @@ export class Working {
 
     on(key: string): boolean { return this.#on.has(key); }
     /** The host says it is at it (HostSays.atWork), whoever asked. */
-    theirs(action: string, of: string): boolean { return this.#said?.atWork?.some((w) => w.action === action && w.of === of) === true; }
+    theirs(action: string, of: string): boolean { const is = (w: { action: string; of: string }) => w.action === action && w.of === of; return this.#said?.atWork?.some(is) === true || this.#said?.featuresAtWork?.some(is) === true; }
     /** No answer came for NO_ANSWER_MS, and none has since. */
     late(key: string): boolean { return this.#on.get(key)?.late === true; }
     /** The person read why it failed and put it away. */
@@ -99,6 +107,9 @@ export class Working {
     subscribe(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
     #emit(): void { for (const listener of this.#listeners) listener(); }
 }
+
+/** Two readings of the host's list that say the same: nothing is drawn anew for the second. */
+const sameWork = (a: HostSays['atWork'], b: HostSays['atWork']): boolean => a === b || (a?.length === b?.length && a !== undefined && b !== undefined && a.every((w, i) => w.action === b[i]!.action && w.of === b[i]!.of));
 
 /** One per surface, so work goes on being shown when the part that started it is closed and opened again. */
 export function useWorking(): Working {

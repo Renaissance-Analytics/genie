@@ -193,11 +193,28 @@ export const FEATURE_PRESSES = {
     'plugins.setNetworkAllowed': { ids: (a) => [a.id] },
 } as const satisfies { readonly [K in Kind]: Press<K> };
 
-/** What the host lists as under way, for how long at most. `null`: nothing for the other windows, or not an action it knows. */
-export function listedFeature(_action: FeatureAction): { readonly work: AtWork; readonly most: number | undefined } | null { return null; }
-/** A stop or a cancel, which waits for nothing asked before it. */
-export const goesFirst = (_action: FeatureAction): boolean => false;
-/** A setting, by its key. */
+type AnyPress = { readonly once?: true; readonly quiet?: true; readonly now?: true; readonly long?: true; readonly ids?: (action: FeatureAction) => readonly unknown[] };
+const rowOf = (action: FeatureAction): AnyPress | null => (Object.hasOwn(FEATURE_PRESSES, action.kind) ? (FEATURE_PRESSES as unknown as Readonly<Record<string, AnyPress>>)[action.kind]! : null);
+/** The longest an install, a download or a build stays listed. */
+const LONG_MS = 60 * 60_000;
+
+/** A setting, by its key: Save, Reset and a sound's file are the same work on it. */
 export const pressOfSetting = (key: string): AtWork => ({ action: 'setting.save', of: markOf(key) });
+
 /** Which press a feature action is, by its name on the list and what it is about: the same one, wherever its button is. */
-export function pressOfFeature(action: FeatureAction): AtWork { return { action: 'feature.act', of: action.kind }; }
+export function pressOfFeature(action: FeatureAction): AtWork {
+    if (action.kind === 'settings.set' || action.kind === 'settings.reset' || action.kind === 'settings.setSoundFile') return pressOfSetting(String(action.key));
+    const row = rowOf(action);
+    return { action: row?.once ? 'feature.once' : 'feature.act', of: row?.ids ? `${action.kind} ${markOf(...row.ids(action).map((id) => (id === null || id === undefined ? '' : String(id))))}` : action.kind };
+}
+
+/** What the host lists as under way, and for how long at most. `null`: nothing for the other windows, or not an action it knows. */
+export function listedFeature(action: FeatureAction): { readonly work: AtWork; readonly most: number | undefined } | null {
+    const row = rowOf(action);
+    if (row === null || row.quiet) return null;
+    // One that lacks what it is about is refused by whoever does it, in its own words.
+    try { return { work: pressOfFeature(action), most: row.long ? LONG_MS : undefined }; } catch { return null; }
+}
+
+/** A stop or a cancel, which waits for nothing asked before it. */
+export const goesFirst = (action: FeatureAction): boolean => rowOf(action)?.now === true;

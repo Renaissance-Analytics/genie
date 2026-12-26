@@ -29,26 +29,36 @@ export const listedMs = (action: HostActionName): number => LONGER[action] ?? LI
  * window and on another machine that looks at this one, so the host says it, from when it begins until it has answered.
  */
 export class WorkBook {
-    readonly #on = new Map<string, { readonly work: AtWork; times: number }>();
-    constructor(private readonly changed: () => void, private readonly log: (line: string, work?: AtWork) => void = () => {}, _after = 0) {}
+    readonly #on = new Map<string, { readonly work: AtWork; times: number; shown: boolean }>();
+    /** `after`: what is over sooner is never listed, and nobody is told of it. */
+    constructor(private readonly changed: () => void, private readonly log: (line: string, work?: AtWork) => void = () => {}, private readonly after = 0) {}
 
-    async during<T>(work: AtWork, run: () => Promise<T>, _most?: number): Promise<T> {
-        const key = `${work.action} ${work.of}`, at = this.#on.get(key) ?? { work, times: 0 }, most = listedMs(work.action);
+    async during<T>(work: AtWork, run: () => Promise<T>, most = listedMs(work.action)): Promise<T> {
+        const key = `${work.action} ${work.of}`, at = this.#on.get(key) ?? { work, times: 0, shown: false };
         let listed = true;
+        const show = () => { if (!at.shown) { at.shown = true; this.#say(); } };
         const end = () => {
             if (!listed) return;
-            listed = false; clearTimeout(limit); at.times -= 1;
-            if (at.times === 0) this.#on.delete(key);
-            this.#say();
+            listed = false; clearTimeout(limit); clearTimeout(begun); at.times -= 1;
+            if (at.times > 0) return;
+            this.#on.delete(key);
+            if (at.shown) this.#say();
         };
         // The action itself goes on, and answers whoever asked when it can.
-        const limit = setTimeout(() => { this.log(`${work.action} has not answered for ${most / MINUTE} min: its button can be pressed again`); end(); }, most);
-        (limit as { unref?: () => void }).unref?.();
-        try { at.times += 1; this.#on.set(key, at); this.#say(); return await run(); } finally { end(); }
+        const limit = later(most, () => { this.log(`${work.action} has not answered for ${most / MINUTE} min: its button can be pressed again`, work); end(); });
+        const begun = this.after > 0 ? later(this.after, show) : undefined;
+        try { at.times += 1; this.#on.set(key, at); if (this.after === 0) show(); return await run(); } finally { end(); }
     }
 
     /** Whoever listens: its failure is not the action's. */
     #say(): void { try { this.changed(); } catch (error) { this.log(`what is under way could not be told: ${error instanceof Error ? error.message : String(error)}`); } }
 
-    list(): readonly AtWork[] { return [...this.#on.values()].map((at) => at.work); }
+    list(): readonly AtWork[] { return [...this.#on.values()].filter((at) => at.shown).map((at) => at.work); }
+}
+
+/** A timer that keeps no process alive. */
+function later(ms: number, run: () => void): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(run, ms);
+    (timer as { unref?: () => void }).unref?.();
+    return timer;
 }
