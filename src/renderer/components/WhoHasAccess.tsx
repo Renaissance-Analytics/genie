@@ -36,7 +36,7 @@ export function WhoHasAccess(props: WhoHasAccessProps) {
 }
 
 function OnTynn({ url, children }: { url: string; children: ReactNode }) {
-    return <Button variant="ghost" size="xs" href={url} target="_blank" rel="noreferrer" data-access-tynn="" className="inline h-auto p-0 align-baseline text-xs text-[var(--primary)] hover:underline">{children}</Button>;
+    return <Button variant="ghost" size="xs" href={url} target="_blank" rel="noreferrer" data-access-tynn="" className="inline h-auto p-0 align-baseline text-xs text-[var(--primary)] dark:text-[var(--primary)] hover:underline">{children}</Button>;
 }
 
 function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasAccessProps) {
