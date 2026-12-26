@@ -40,12 +40,20 @@ export const HOST_ACTIONS = {
     // Asked again it is gone at Tynn already, and the list says so: safe.
     'access.end-link': check,
     'access.take-away': check,
+    // Each asked again finds it done, and says so: a locked machine stays locked, a removed one is not added twice (Tynn #1293).
+    'access.lockMachine': check,
+    'access.let-in': check,
+    'access.remove': check,
+    'access.add-again': check,
     // It may wait 45 s for a handoff.
     'agent.unmount': answer,
     'accounts.dismiss-offer': answer,
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,
     'accounts.switch': answer,
+    // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
+    // Asked again it is "back already", and nothing is written: safe.
+    'codex.put-back': check,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,

@@ -15,8 +15,9 @@ import { allowEveryPairing } from './support/allow-every-pairing.js';
  * one that shows another machine too, so the answer itself asks again where the call came from: both checks are held.
  */
 const ACCESS = REMOTE_METHODS.filter((m) => m.startsWith('access.'));
-const ARGS: Readonly<Record<string, unknown>> = { 'access.newLink': { workspaceId: 'shop', capability: 'readonly', expiresInDays: 7 }, 'access.endLink': 'ln_1', 'access.takeAway': { id: 'sh_1', by: 'share' } };
-const asked = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })) };
+const ARGS: Readonly<Record<string, unknown>> = { 'access.newLink': { workspaceId: 'shop', capability: 'readonly', expiresInDays: 7 }, 'access.endLink': 'ln_1', 'access.takeAway': { id: 'sh_1', by: 'share' }, 'access.letIn': '123456' };
+const asked = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })),
+    lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) };
 const answers = accessOwnAnswers(() => asked) as Readonly<Record<string, (args: unknown[], context?: CallContext) => Promise<unknown>>>;
 const times = () => Object.values(asked).reduce((n, f) => n + f.mock.calls.length, 0);
 
@@ -66,7 +67,7 @@ describe('who may ask', () => {
         const c = await from();
         expect(c.welcomed).toBe(true);
         await c.call('baton.take', [{}]);
-        expect(ACCESS.length).toBeGreaterThanOrEqual(4);
+        expect(ACCESS.length).toBeGreaterThanOrEqual(8);
         for (const m of ACCESS) expect(await c.call(m, [ARGS[m]]), m).toMatchObject({ ok: false, reason: expect.stringMatching(why) });
         expect(times()).toBe(0);
     });
@@ -112,7 +113,7 @@ describe('what comes later', () => {
         const src = join(__dirname, '..', 'src'), files = (await readdir(src, { recursive: true })).filter((f) => /[.]tsx?$/.test(f));
         const naming = async (what: RegExp) => { const out: string[] = []; for (const f of files) if (what.test(await readFile(join(src, f), 'utf8'))) out.push(basename(f)); return out.sort(); };
         expect(files.some((f) => basename(f) === 'mcp-host-tools.ts') && files.some((f) => basename(f) === 'plugin-host.ts')).toBe(true);
-        expect(await naming(/['"`]access[.](read|newLink|endLink|takeAway)['"`]/)).toEqual(['host-actions.ts', 'remote-bridge.ts', 'remote-protocol.ts', 'WhoHasAccess.tsx', 'who-has-access.ts'].sort());
+        expect(await naming(/['"`]access[.](read|newLink|endLink|takeAway|lock|letIn|remove|addAgain)['"`]/)).toEqual(['host-actions.ts', 'remote-bridge.ts', 'remote-protocol.ts', 'WhoHasAccess.tsx', 'who-has-access.ts'].sort());
         expect(await naming(/accessOwnAnswers|whoHasAccess[(]/)).toEqual(['genie-host.ts', 'host-api.ts', 'who-has-access.ts']);
         expect(await naming(/[/]api[/]v1[/]this-workstation/)).toEqual(['who-has-access.ts']);
     });

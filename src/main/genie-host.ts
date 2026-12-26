@@ -39,7 +39,7 @@ import { hostname, uptime } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENGINE_PROTOCOL, hostEndpoint, parseHostRecord, type HostRecord } from '../core/engine-protocol.js';
-import { stopProgress } from '../core/stop-progress.js';
+import { stopProgress, stopProgressFile } from '../core/stop-progress.js';
 import { hostActivityOf } from '../core/host-activity.js';
 import { needsYouCount } from '../core/deck.js';
 import { renameOverSync } from '../core/atomic-rename.js';
@@ -47,6 +47,8 @@ import { lineTransport } from '../core/line-transport.js';
 import { describeProcesses, systemProcessTree } from '../core/process-tree.js';
 import { makeServiceExec } from './service-exec.js';
 import { doctorHoldNow } from './genie-running-file.js';
+import { genieRunningFile } from '../core/genie-running.js';
+import { noteEndedWrites, type WriterRecord } from './ended-writes.js';
 import { openLifecycleLog } from './lifecycle-log.js';
 import { chatHomesOf, sessionAccountsOf } from './session-accounts.js';
 import { genieRoot, legacyProviderHomes, osaHomeDir, runtimeDir, sessionsDir, userHome } from './paths.js';
@@ -127,7 +129,7 @@ import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scratchArea } from './scratch-area.js';
 import { clearTakeOverLeftovers, takeOverFilesGone, takeOverLaunch } from './take-over-launch.js';
-import { codexConfigFiles } from './codex-server-names.js';
+import { codexConfigFiles, codexManagedFile } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
@@ -146,6 +148,7 @@ import { drainedCliUpdate, resumeAfterCliUpdate } from '../core/cli-update-drain
 import { resumeAfterMove, resumeAfterMoveRolledBack } from '../core/workspace-move.js';
 import { WorkspaceMoves, nodeMoveDisk } from './workspace-move-host.js';
 import { claudeConfigPlace, repairClaudeConfig } from './claude-config-repair.js';
+import { CodexConfigOff, type CodexPlace } from './codex-config-off.js';
 import { carryClaudeSessions, carryClaudeTrust, claudeConfigFiles, claudeStores, fixGitPaths, relinkInside, type Undo } from './workspace-move-fixups.js';
 import { holdTerminals, reopenHeldTerminals, type MoveTerminalPorts } from './workspace-move-terminals.js';
 import type { FeaturePorts } from './feature-ipc.js';
@@ -232,7 +235,7 @@ import { REMOTE_PORT } from '../core/tailscale.js';
 import { remoteListener } from './remote-listen.js';
 import { remoteAccess } from './remote-access.js';
 import { staticServer } from './static-page.js';
-import { hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
+import { cloudNeverLocks, hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
 import { accountsOwnAnswers, type AccountsPort } from './accounts-protocol.js';
 import { ActivityLogStore, ActivityRecorder, activityLogOwnAnswers, activityLogPortOf } from './activity-log-host.js';
 import { ComplianceAsking } from './compliance-asking.js';
@@ -295,11 +298,12 @@ import { accountIdentityFrom, SIGNED_IN_AGAIN } from '../core/provider-login.js'
 import { tellDesignLoginRan } from '../core/design-login.js';
 import { workstationKeyStore } from './workstation-identity.js';
 import { WorkstationService } from './workstation-service.js';
+import { TYNN_ROLE_RESTRICTED } from '../core/tynn-role.js';
 import { setWin32ProcessReader } from '../core/process-tree.js';
 import { restrictPrivateDirectories, sharedWindowsHelper } from './private-credentials.js';
 import { writeTextPrivate } from './store.js';
 import { openRelayMember, PopKeypair } from './relay-member.js';
-import { connectableWorkstations, mintConnectGrant, relayHostPorts, startRelayHost } from './tynn-network.js';
+import { connectableWorkstations, mintConnectGrant, relayHostPorts, startRelayHost, WorkstationRemovedError } from './tynn-network.js';
 import { AgentToolCalls } from './mcp-interrupt.js';
 import { testReadyDelayMs } from './host-wait-window.js';
 import { RemoteBrowsers } from './remote-browsers.js';
@@ -492,11 +496,16 @@ async function main(): Promise<void> {
     const pipeAcl = await restrictHostPipe(server, endpoint);
     if (pipeAcl?.ok === true) lifecycleLog(`host pipe: its user and SYSTEM only (${pipeAcl.sddl})`);
     else if (pipeAcl) { say(`the host pipe keeps Windows' default access: ${pipeAcl.reason}`); lifecycleLog(`host pipe: NOT restricted: ${pipeAcl.reason}`); }
+    // Who may still be writing (Tynn #1338; below), read before the attach moves another machine's records away.
+    const writersBefore = { hosts: previousHosts(), window: windowRecord(home) };
     // THE DATA ROOT, ATTACHED TO THIS MACHINE (P7.2, P7.3; data-root.ts), by the host that holds the endpoint and before any machine file is read:
     // another machine's machine files are moved away, and the manifest (what is state, what is this machine's) is written.
     const attached = await attachDataRoot(home, { build, machine: machineMarkOf(await machineIdRead), log: (line) => { say(line); lifecycleLog(line); } })
         .catch((error: unknown) => { const line = `data root: not attached: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); return { kind: 'first' as const, moved: [], notRemoved: [], swept: Promise.resolve() }; });
     void attached.swept;
+    // WHAT A GENIE ENDED DURING A SAVE LEFT (Tynn #1338; ended-writes.ts): said to be over here, before any private file is opened, and cleared as each is first read or saved.
+    await noteEndedWrites({ home, attached: attached.kind, ...writersBefore, log: (line) => { say(line); lifecycleLog(line); } })
+        .catch((error: unknown) => { lifecycleLog(`unfinished saves: not looked at: ${error instanceof Error ? error.message : String(error)}`); });
     // THIS HOST'S TOOLCHAIN ENVIRONMENT, BEFORE ANYTHING IS SPAWNED (its spawn hosts, sessions, kept processes, sites): the
     // launcher starts the host now (Launcher L4), so nothing hands it a client's restored process.env any more. Without this,
     // a restarted host gave its agents and processes no PLAYWRIGHT_BROWSERS_PATH, PATH order or PHP ini (beta.67 regression).
@@ -1522,6 +1531,9 @@ async function main(): Promise<void> {
             readFile: (path) => readFileText(path, 'utf8'),
             exec: (command, args) => execFileText(command, [...args], { timeoutMs: 10_000 }),
         }).then((id) => (id ? machineKeyOf(id) : null)),
+        // Asked with this machine's key before a new sign-in registers it (Tynn #1293): only Tynn's own "removed" is one.
+        removedAtTynn: (host, workstationId, authHeader) => relayHostPorts({ tynnHost: host, workstationId, authHeader: () => authHeader, fetch: relayFetch })
+            .ticket().then(() => false, (error: unknown) => error instanceof WorkstationRemovedError),
     });
     /*
      * THIS MACHINE ON THE TYNN RELAY, AS A HOST (Tynn #410, host split P5d.3): registered with Tynn, its role read, and the
@@ -1533,6 +1545,8 @@ async function main(): Promise<void> {
         const memory = await proxyMemory;
         return relayFetchOver(hostHttpsFetch({ proxyRoutes: (target) => memory.routesFor(target), log: say }))(url, init);
     };
+    /** Tynn's word on whether this is a cloud machine, given to the lock (Tynn #1323): set once the remote host is up, below. */
+    let applyCloud: () => void = () => {};
     const relayHostService: RelayHostService = new RelayHostService({
         account: () => tynnAccountNow,
         workstation: workstationService,
@@ -1541,7 +1555,7 @@ async function main(): Promise<void> {
         readRole: async (request) => {
             const outcome = await readWorkstationRoleOutcome(request);
             say(`tynn role read: ${outcome.words}`);
-            return { role: outcome.role, unbound: outcome.unbound === true };
+            return { role: outcome.role, unbound: outcome.unbound === true, removed: outcome.removed, cloud: outcome.cloud };
         },
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         start: ({ host, workstationId, fingerprint, onStatus }) => startRelayHost({
@@ -1554,10 +1568,14 @@ async function main(): Promise<void> {
             signedInHere: () => tynnAccountNow?.userId() ?? tynnAccountNow?.savedUserId() ?? null,
             attach: (transport) => remoteHub.add(transport),
             onStatus,
+            onRemoved: () => { void relayHostService.removed(workstationId); },
+            // Only what Tynn said, so no answer from Tynn cuts nobody off (Tynn #1293).
+            restrictedNow: () => relayHostService.said() === TYNN_ROLE_RESTRICTED,
             log: (message) => say(`tynn relay: ${message}`),
             ...(hostSites ? { site: hostSites } : {}),
         }),
         onChange: () => { featureChanged(); pokeSummary(); },
+        onCloud: () => applyCloud(),
     });
     /*
      * WHAT THIS HOST RUNS, AS THIS MACHINE'S TRAY AND QUIT READ IT (Tynn #953, 2g-2): its live terminals, armed flows and
@@ -1677,6 +1695,9 @@ async function main(): Promise<void> {
         workstation: () => relayHostService.status().workstation,
         register: () => relayHostService.register(),
         endSessions: async () => { await relayHostService.call('revalidate', []); },
+        removed: (id) => relayHostService.removed(id),
+        addAgain: () => relayHostService.addAgain(),
+        nowRestricted: () => relayHostService.nowRestricted(),
         log: say,
     });
     const remoteAccessHost = await RemoteAccessHost.open({
@@ -1741,6 +1762,8 @@ async function main(): Promise<void> {
     });
     // The password prompt's way to a window (Tynn #973), from the moment there can be one.
     promptHost = remoteAccessHost.remote;
+    applyCloud = () => cloudNeverLocks(remoteAccessHost, relayHostService.cloud(), say);
+    applyCloud();
     // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
     if (hostingStack) remoteAccessHost.remote.setSharedSites({ sites: () => hostingStack.sites.list(), routes: () => hostingStack.routes(), onChange: (listener) => hostingStack.sites.onChange(listener) });
     /*
@@ -2386,6 +2409,16 @@ async function main(): Promise<void> {
     bootStep('lock identity', stepAt);
     // THE PLAN KEEPALIVE (Tynn #754): built below, once the host exists; a turn that ends before then has nothing to nudge.
     let planKeepalive: HostPlanKeepalive | null = null;
+    // THE DAMAGED ENTRIES OF THE WORKSPACES' .codex/config.toml (Tynn #1246): what Genie switched off, and what Codex reads for an agent.
+    const codexOff = await CodexConfigOff.open(agentSyncFile(join(home, 'codex-switched-off', 'entries.json')), lifecycleLog);
+    /** Every Codex agent of the workspace reads that file: their pages are read again. */
+    const codexFileChanged = (record: AgentRecord): void => { for (const agent of hostRegistry.listAgents()) if (agent.provider === 'codex' && agent.workspaceId === record.workspaceId) phoneRegistryNow?.touchAgent(agent.id); };
+    const codexPlaceOf = (record: AgentRecord): CodexPlace | null => {
+        const workspace = hostRegistry.workspace(record.workspaceId)?.path;
+        if (workspace === undefined) return null;
+        const codexHome = accounts.activeFor('codex').configDir ?? legacyProviderHomes().codex;
+        return { workspaceId: record.workspaceId, workspace, files: codexConfigFiles(workspace, codexHome), home: codexHome, over: codexManagedFile(codexHome) };
+    };
     // A SESSION WITHOUT ITS GENIE OR TYNN SERVER (genie#1202) is recovered HERE (Tynn #896, 2b-3), window or no window: a
     // line in its chat, the graceful restart on the same conversation, spaced, given up on in words. The servers it saw are
     // kept on its record (Tynn #628).
@@ -2467,6 +2500,9 @@ async function main(): Promise<void> {
         onThreadId: (agentId, threadId) => { threadsHeard.set(agentId, threadId); engineHostOptions.onThreadId(agentId, threadId); },
         // A linked window still hears the report; the recovery is the host's own (above).
         onMcpServers: withMcpRecovery(engineHostOptions.onMcpServers, mcpRecovery),
+        // What Codex would not start with (Tynn #1246): the entries left out, on the agent's record, and whether a damaged one can go off.
+        noteLeftOut: async (id, left) => (await phoneRegistryNow?.noteMcpLeftOut(id, left)) ?? left,
+        codexSwitchOffered: (record) => { const place = codexPlaceOf(record); return place === null ? { may: false, why: null } : { may: codexOff.offered(place), why: codexOff.whyNot(place) }; },
         // A reading is stamped with whose it is; one after a while with no read of who is signed in asks again first (#854).
         onHeadroom: headroomArrival({ watch: identityWatch, attribution: readingAttribution, offer: offerReading }),
         // Doctor mode beside Genie holds the workspace it runs an agent in (core/genie-running.ts): a file read, here.
@@ -3357,12 +3393,18 @@ async function main(): Promise<void> {
             tynnHost: TYNN_HOST,
             identity: async () => workstationService.identity(TYNN_HOST),
             authHeader: () => workstationService.authHeader(TYNN_HOST),
+            onRemoved: (id) => { void relayHostService.removed(id); },
             // This machine's network (its roots and proxies), as the relay's calls to Tynn go.
             fetch: (url, init) => relayFetch(url, init),
         }),
         // ANY FILE IN A MESSAGE (Tynn #829), with no window connected: saved into the agent's workspace on this host.
         saveUploads: (record, files) => saveChatUploads({ workspace: uploadWorkspaceOf(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record)), files, now: new Date() }),
-        chatNotice: (id, words) => { host.chatNotice(id, words); },
+        chatNotice: (id, words, switchedOff) => { host.chatNotice(id, words, switchedOff); },
+        codexEntries: {
+            switchOff: async (record, agreed) => { const place = codexPlaceOf(record); return place === null ? { ok: false, reason: 'This agent’s workspace is not on this computer.' } : codexOff.switchOff(place, agreed).finally(() => codexFileChanged(record)); },
+            putBack: async (record, id) => { const at = hostRegistry.workspace(record.workspaceId)?.path; return at === undefined ? { ok: false, reason: 'This agent’s workspace is not on this computer.' } : codexOff.putBack(record.workspaceId, at, id).finally(() => codexFileChanged(record)); },
+        },
+        codexSwitchedOff: (record) => { const at = hostRegistry.workspace(record.workspaceId)?.path; return at === undefined ? [] : codexOff.rows(record.workspaceId, at); },
         repairClaudeConfig: (agreed) => repairClaudeConfig(claudeConfigPlace(accountLaunchDir(accounts.activeFor('claude')), userHome()), agreed),
         startRefusal: (r) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, r, {
             running: hostRegistry.listAgents().filter((a) => a.workspaceId === r.workspaceId && host.probe(a.id)?.running === true).length,
@@ -4077,12 +4119,18 @@ async function main(): Promise<void> {
             await appInboxDoor.close().catch(() => undefined);
             await gappServer?.close().catch(() => undefined);
             await takeOverFilesGone();
+            // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
+            // so a record that cannot be removed does not stop it from ending.
             server.close();
-            // Only this host's record: a newer host may already have written its own.
-            const current = parseHostRecord(readOrNull(recordFile));
-            if (current?.pid === process.pid) {
-                rmSync(recordFile, { force: true });
-                rmSync(tokenFile, { force: true });
+            try {
+                // Only this host's record: a newer host may already have written its own.
+                const current = parseHostRecord(readOrNull(recordFile));
+                if (current?.pid === process.pid) {
+                    rmSync(recordFile, { force: true });
+                    rmSync(tokenFile, { force: true });
+                }
+            } catch (error) {
+                lifecycleLog(`host shutdown: its record could not be removed: ${error instanceof Error ? error.message : String(error)}`);
             }
             stopping.step('exit');
             // THE CLEAN-EXIT MARKER, LAST (Tynn #386): everything above ended; its absence at the next boot is safe mode.
@@ -4112,6 +4160,21 @@ async function main(): Promise<void> {
         say('idle exit off (GENIE_HOST_IDLE_MS=0)');
     }
     // Kept alive by the server; the interval above is unref'd so it never holds a host that is otherwise done.
+}
+
+/** The host before this one: by its record, and by the note of its stop when that is all it left. */
+function previousHosts(): (WriterRecord | null)[] {
+    const record = parseHostRecord(readOrNull(recordFile));
+    return [record && { pid: record.pid, at: record.startedAt }, writerOf(readOrNull(stopProgressFile(runtime)), (r) => r['at'])];
+}
+function windowRecord(root: string): WriterRecord | null {
+    return writerOf(readOrNull(genieRunningFile(root)), (r) => Date.parse(String(r['startedAt'])));
+}
+function writerOf(text: string | null, at: (record: Record<string, unknown>) => unknown): WriterRecord | null {
+    try {
+        const record = JSON.parse(text ?? 'null') as Record<string, unknown> | null, when = record && at(record);
+        return record && Number.isSafeInteger(record['pid']) && (record['pid'] as number) > 0 ? { pid: record['pid'] as number, at: typeof when === 'number' && Number.isFinite(when) ? when : null } : null;
+    } catch { return null; }
 }
 
 function readOrNull(file: string): string | null {

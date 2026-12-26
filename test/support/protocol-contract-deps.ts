@@ -36,6 +36,8 @@ export function protocolContractDeps(root: string): HostApiDeps {
         agentOps: {
             restart: async (_id, kind) => ({ ok: true, kind }),
             repairClaudeConfig: async () => ({ ok: true, done: true, put: null }),
+            switchOffCodexEntry: async () => ({ ok: true, done: true, off: [] }),
+            putBackCodexEntry: async () => ({ ok: true, words: '' }),
             previewDelete: async () => ({ ok: true, plan: { outcome: 'unmount', removes: [], keeps: [], external: [] } }),
             delete: async () => ({ ok: true, plan: { outcome: 'unmount', removes: [], keeps: [], external: [] } }),
             switchDriver: async () => ({ ok: false, reason: 'the driver is not installed' }),

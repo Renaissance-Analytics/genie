@@ -41,7 +41,7 @@ import {
     contextOf,
     dashboardColumns,
     dashboardGridTemplate,
-    fitColumns,
+    fitBoard,
     type DashboardColumn,
     fixRoute,
     dashboardRows,
@@ -114,6 +114,8 @@ const NO_ITEMS: readonly DeckItem[] = [];
  * columns this board has), not a styling choice a class could name.
  */
 const SUBGRID = 'col-span-full grid grid-cols-subgrid';
+/** What opens under a row is as wide as the board and says nothing of how wide the columns are: a long command made the page scroll sideways (Tynn #1337). */
+const OPENED = 'col-span-full contain-inline-size';
 const ROW_EDGE = 'border-l-2 pl-7 pr-5';
 
 /** Dot colour carries STATE. Shape (below) carries what Genie can see. */
@@ -207,7 +209,7 @@ const BADGE_TONE: Record<WaitingKind, string> = {
  * the items under the row - one click to see them, one to answer, no page change. The row's own click opens the chat, so
  * these stop it.
  */
-function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badges: readonly WaitingBadge[]; open: boolean; onToggle: () => void }) {
+function WaitingBadges({ owner, badges, open, short, onToggle }: { owner: string; badges: readonly WaitingBadge[]; open: boolean; short: boolean; onToggle: () => void }) {
     return (
         <span data-waiting-badges={owner} className="flex shrink-0 items-center gap-1">
             {badges.map((badge) => (
@@ -217,11 +219,13 @@ function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badge
                     size="xs"
                     data-waiting-badge={badge.kind}
                     aria-expanded={open}
-                    title={open ? 'Hide what is waiting' : 'Show what is waiting'}
+                    title={`${short ? `${badge.label}. ` : ''}${open ? 'Hide what is waiting' : 'Show what is waiting'}`}
+                    // Its count alone where the board has no room for the words (Tynn #1337): the name stays whole.
+                    {...(short ? { 'aria-label': badge.label } : {})}
                     onClick={(event) => { event.stopPropagation(); onToggle(); }}
                     className={`rounded-full border px-2 py-0 text-[11px] ${BADGE_TONE[badge.kind]}`}
                 >
-                    {badge.label}
+                    {short ? badge.count : badge.label}
                 </Button>
             ))}
         </span>
@@ -231,7 +235,7 @@ function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badge
 /** An agent's items (or the Genie row's), opened under its row: the Deck's own rows, with their own actions. */
 function WaitingItems({ owner, items, row }: { owner: string; items: readonly DeckItem[]; row: RowProps }) {
     return (
-        <div data-waiting-items={owner} className="col-span-full border-b border-[var(--border-1)] bg-[var(--bg-1)]">
+        <div data-waiting-items={owner} className={`${OPENED} border-b border-[var(--border-1)] bg-[var(--bg-1)]`}>
             <div className="ml-5 border-l-2 border-[var(--accent)]/50">
                 {items.map((item) => <DeckRow key={item.id} item={item} {...row} />)}
             </div>
@@ -249,7 +253,7 @@ function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; roo
     const terminal = useTerminalOpener(onTerminal);
     const k = (n: number) => `${Math.round(n / 1000)}k`;
     return (
-        <div data-row-tray={row.id} className="col-span-full flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]">
+        <div data-row-tray={row.id} className={`${OPENED} flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]`}>
             {tray.target ? (
                 <div data-tray-section="target" className="flex flex-col gap-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Target</span>
@@ -323,7 +327,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     /** The same hover draws the flight paths (Tynn #750): enter and move carry the pointer. */
     onArc?: { enter: (id: string, event: ReactMouseEvent) => void; move: (event: ReactMouseEvent) => void; leave: () => void } | undefined;
     /** What waits on this agent: its badges, and whether its items are open under the row. Absent = nothing waits (or no Deck). */
-    waiting?: { badges: readonly WaitingBadge[]; open: boolean; onToggle: () => void } | undefined;
+    waiting?: { badges: readonly WaitingBadge[]; open: boolean; short: boolean; onToggle: () => void } | undefined;
     /** The windows column (Tynn #706): absent = this row has none (Genie's own, or a workspace this window may not open). */
     windows?: { onTerminal?: (() => void | Promise<WindowOpened>) | undefined; onFiles?: (() => void) | undefined } | undefined;
     /** Its workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
@@ -389,8 +393,9 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
             </div> : null}
             <div data-column="status" className="flex min-w-0 items-center gap-1.5">
                 <span className={`shrink-0 font-medium ${STATUS_TONE[status.tone]}`}>{status.word}</span>
-                {waiting ? <WaitingBadges owner={row.id} badges={waiting.badges} open={waiting.open} onToggle={waiting.onToggle} /> : null}
-                {status.detail ? <span className="truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
+                {waiting ? <WaitingBadges owner={row.id} badges={waiting.badges} open={waiting.open} short={waiting.short} onToggle={waiting.onToggle} /> : null}
+                {/* It takes what is left and asks for none: the column is as wide as the word and the badges (Tynn #1337). */}
+                {status.detail ? <span className="w-0 grow truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
             </div>
 
             {has('target') ? <div data-column="target" className="flex min-w-0 items-center gap-2">
@@ -827,7 +832,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const legend = rows.some((row) => row.fidelity !== 'declared');
     // The columns this board draws (Tynn #769): only those some shown row fills; the windows column when any row opens windows.
     // And of those, the ones that FIT the table as measured (beside genie's chat the board is ~400 px): least needed dropped first.
-    const columns = fitColumns(dashboardColumns(shown, { windows: shown.some(opensWindows) }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name) });
+    const badgesOf = (row: AgentRow) => waitingBadges(groups.byAgent.get(row.id) ?? []);
+    const { columns, short } = fitBoard(dashboardColumns(shown, { windows: shown.some(opensWindows) }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name), status: shown.map((row) => ({ word: statusOf(row).word, badges: badgesOf(row) })) });
 
     if (workspaces === null) {
         return (
@@ -990,7 +996,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             </div>
             <div data-dashboard-list="" className={SUBGRID}>
                 {shown.map((row) => <Fragment key={row.id}>
-                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: waitingBadges(groups.byAgent.get(row.id)!), open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
+                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
                     {openTray === row.id ? <RowTrayView row={row} root={workspaceOf(row)?.path} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}

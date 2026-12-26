@@ -29,9 +29,12 @@ export interface LinkWithAccess extends Reach {
 
 export interface MachineAccess {
     readonly name: string;
-    readonly cloud: boolean;
+    /** Tynn runs it (`true`), it is somebody's own computer (`false`), or Tynn did not say (`null`): then nothing is offered that only fits one. */
+    readonly cloud: boolean | null;
     readonly held: 'locked' | 'suspended' | null;
     readonly role: TynnRole | null;
+    /** Whether the person signed in has an authenticator app set up at Tynn; `null` when Tynn does not say. */
+    readonly authenticator: boolean | null;
     readonly people: readonly PersonWithAccess[];
     readonly links: readonly LinkWithAccess[];
 }
@@ -40,13 +43,17 @@ export interface MachineAccess {
 export type AccessReading =
     | { readonly state: 'signed-out' }
     | { readonly state: 'not-registered'; readonly why: string }
-    | { readonly state: 'offline'; readonly why: string }
+    /** `tooOld`: Tynn answers, but no longer this Genie. */
+    | { readonly state: 'offline'; readonly why: string; readonly tooOld?: true }
+    /** Taken off Tynn, here or there (Tynn #1293): it stays off until somebody adds it again. */
+    | { readonly state: 'removed'; readonly tynnUrl: string }
     | { readonly state: 'not-shown'; readonly tynnUrl: string }
     /** A Tynn that cannot say everybody yet: its share links are all there is to show. */
     | { readonly state: 'links-only'; readonly tynnUrl: string; readonly links: readonly LinkWithAccess[] }
     | { readonly state: 'read'; readonly tynnUrl: string; readonly machine: MachineAccess };
 
-export type AccessAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+/** `at`: what of the dialog the refusal is about: the code typed there, or the authenticator app the owner has not set up. */
+export type AccessAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly at?: 'code' | 'authenticator' };
 
 export interface NewLinkInput { readonly workspaceId: string | null; readonly capability: 'control' | 'readonly'; readonly expiresInDays: number }
 export type NewLinkAnswer = { readonly ok: true; readonly url: string; readonly link: LinkWithAccess } | { readonly ok: false; readonly reason: string };
@@ -57,6 +64,12 @@ export interface WhoHasAccessApi {
     newLink(input: NewLinkInput): Promise<NewLinkAnswer>;
     endLink(linkId: string): Promise<AccessAnswer>;
     takeAway(person: Pick<PersonWithAccess, 'id' | 'by'>): Promise<AccessAnswer>;
+    /** Everybody is cut off, and only Tynn unlocks it. Never a cloud machine. */
+    lock(): Promise<AccessAnswer>;
+    /** From now on only the owner's own machines and share links, with the owner's authenticator code of this moment. Only Tynn widens it again. */
+    letFewerIn(code: string): Promise<AccessAnswer>;
+    remove(): Promise<AccessAnswer>;
+    addAgain(): Promise<AccessAnswer>;
 }
 
 type Row = Readonly<Record<string, unknown>>;
@@ -97,7 +110,7 @@ export function machineAccessOf(raw: unknown): MachineAccess | null {
     const r = rowOf(raw), w = rowOf(r?.workstation), name = text(w?.name);
     if (!r || !w || !name || !whole(r.shares) || !whole(r.accepted_invites) || !whole(r.links)) return null;
     return {
-        name, cloud: w.is_local === false, held: w.status === 'locked' || w.status === 'suspended' ? w.status : null, role: tynnRoleOf(w.role),
+        name, cloud: w.is_local === true ? false : w.is_local === false ? true : null, held: w.status === 'locked' || w.status === 'suspended' ? w.status : null, role: tynnRoleOf(w.role), authenticator: typeof r.two_factor === 'boolean' ? r.two_factor : null,
         people: [...all(r.shares, (x) => personOf(x, 'share')), ...all(r.accepted_invites, (x) => personOf(x, 'invite'))],
         links: linksOf(r.links),
     };
@@ -108,6 +121,11 @@ export function tynnUrlOf(raw: unknown, host: string): string {
     const list = `${host.replace(/\/+$/, '')}/workstations`;
     if (typeof raw !== 'string') return list;
     try { return new URL(raw).origin === new URL(host).origin ? raw : list; } catch { return list; }
+}
+
+/** Where the person sets up an authenticator app: on the Tynn this machine is managed on. */
+export function authenticatorUrl(tynnUrl: string): string {
+    try { return `${new URL(tynnUrl).origin}/account/security`; } catch { return tynnUrl; }
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

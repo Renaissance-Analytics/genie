@@ -12,16 +12,15 @@
  * `tynn-answers.json`: the stand-in's have to have the same fields. Signing in and the relay stay stand-ins either way.
  * `### who-has-access <check>=PASS|FAIL`, then `### who-has-access=`.
  */
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { askReal, REAL } from './real-tynn.mjs';
 import { HOST_NAME, HOST_WORKSTATION, Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/who-has-access');
-const REAL = process.env.GENIE_REAL_TYNN ? JSON.parse(readFileSync(process.env.GENIE_REAL_TYNN, 'utf8')) : null;
 const OTHER = 'booking-desk', DAY = 86_400_000;
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -54,16 +53,9 @@ const tynn = {
 };
 const lasting = (l) => ({ ...l, state: l.claimed ? 'connected' : 'unclaimed', claimed_by: l.claimed ? { id: 'user-viewer', name: 'Rosa Quill', email: 'rosa@example.com' } : null });
 const OWN = '/api/v1/this-workstation', OLDER = `/api/v1/workstations/${HOST_WORKSTATION}/share-links`;
-/** That Tynn, asked under the name this Genie knows it by, and with the version this Genie itself said: a Genie that says none is refused. */
+/** That Tynn, asked, and what it answers kept in shape. */
 async function real(method, path, body) {
-    const sent = body ? JSON.stringify(body) : null;
-    const [status, said] = await new Promise((done, fail) => {
-        const req = request(`${REAL.url}${path}`, { method, headers: { Host: 'tynn.ai', Authorization: `Bearer ${REAL.token}`, Accept: 'application/json', 'X-Forwarded-Proto': 'https', ...(tynn.version ? { 'Tynn-Version': tynn.version } : {}), ...(sent ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(sent) } : {}) } }, (res) => {
-            let all = '';
-            res.setEncoding('utf8').on('data', (d) => { all += d; }).on('end', () => { let json = null; try { json = JSON.parse(all); } catch { /* no JSON: said as nothing */ } done([res.statusCode, json]); });
-        });
-        req.on('error', fail).end(sent ?? undefined);
-    });
+    const [status, said] = await askReal(method, path, body, tynn.version);
     say(`  Tynn itself: ${method} ${path} -> ${status}`);
     tynn.answers[`${method} ${path.replace(/[0-9a-z]{26}/gi, 'ID')} ${status}`] ??= JSON.parse(JSON.stringify(said).replace(/[0-9A-Za-z]{64}/g, 'SAMPLE-LINK'));
     return [status, said];
@@ -104,27 +96,6 @@ async function answers(method, path, body, side, headers) {
 const holding = () => { let go; tynn.hold = new Promise((r) => { go = r; }); return () => { tynn.hold = null; go(); }; };
 
 // ── A PERSON'S HANDS ──
-async function click(p, selector, ms = 20_000) {
-    await closeWhatsNew((expression) => p.evaluate(expression));
-    const spot = await until(() => p.evaluate(async (sel) => {
-        const find = () => [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0 && !x.disabled);
-        find()?.scrollIntoView({ block: 'nearest' });
-        const was = find()?.getBoundingClientRect();
-        await new Promise((done) => setTimeout(done, 250));
-        const e = find();
-        if (!was || !e) return null;
-        const b = e.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
-        if (was.x !== b.x || was.y !== b.y) return null;
-        const top = document.elementFromPoint(x, y);
-        return top && (e.contains(top) || top.contains(e)) ? { x, y } : null;
-    }, selector), ms);
-    if (!spot) return false;
-    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
-    return true;
-}
-const text = (p, sel) => p.evaluate((s) => document.querySelector(s)?.innerText?.replace(/\s+/g, ' ').trim() ?? null, sel);
-const has = (p, sel, ms = 15_000) => until(() => p.evaluate((s) => document.querySelector(s) !== null, sel), ms);
-const gone = (p, sel, ms = 15_000) => until(() => p.evaluate((s) => document.querySelector(s) === null, sel), ms);
 /** The mouse off everything, and what moves come to rest. */
 const shot = async (p, name) => { await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1100, y: 868, button: 'none' }); await sleep(500); await p.shot(join(OUT, `${name}.png`)); };
 const rows = (p) => p.evaluate(() => [...document.querySelectorAll('[data-access-row]')].map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
@@ -149,48 +120,9 @@ async function visit(g) {
     await p.size(1440, 900);
     return p;
 }
-const letIn = (g) => g.host.page.evaluate(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (!b || b.disabled) return false; b.click(); return true; });
+const letIn = async (g) => { await closeWhatsNew((expression) => g.host.page.evaluate(expression)); return g.host.page.evaluate(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (!b || b.disabled) return false; b.click(); return true; }); };
 const isIn = (p) => p.evaluate(() => window.genieTestRemote?.state()?.connected === true);
 const connected = (g, p) => until(async () => { if (await letIn(g)) say('  the person there let them in'); return isIn(p); }, 60_000, 700);
-/**
- * Windows PowerShell: the windows of the Genie started as `root` are brought back if minimised, and every other Genie's window is
- * minimised, as a press on its own minimise button does it. By whose window it is, not by which lies on top: the one wanted may
- * have been minimised itself, when the other one's turn came. `under`: the topmost of its own goes too, for the one behind it.
- */
-const ONLY = (root, under) => `
-Add-Type -Namespace W -Name U -MemberDefinition @'
-[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
-[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
-[DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
-'@
-$parent = @{}
-Get-CimInstance Win32_Process | ForEach-Object { $parent[[int]$_.ProcessId] = [int]$_.ParentProcessId }
-$all = @(); $h = [IntPtr]::Zero
-while (($h = [W.U]::FindWindowEx([IntPtr]::Zero, $h, 'Chrome_WidgetWin_1', [NullString]::Value)) -ne [IntPtr]::Zero) { if ([W.U]::IsWindowVisible($h) -and [W.U]::GetWindowTextLength($h) -gt 0) { $all += $h } }
-$top = $${under ? 'true' : 'false'}
-foreach ($h in $all) {
-  $owner = [uint32]0; $null = [W.U]::GetWindowThreadProcessId($h, [ref]$owner)
-  $at = [int]$owner; $mine = $false
-  for ($n = 0; $n -lt 32 -and $at; $n++) { if ($at -eq ${Number(root)}) { $mine = $true; break }; $at = $parent[$at] }
-  if ($mine -and $top) { $top = $false; $null = [W.U]::ShowWindow($h, 6); "window $h of $owner, on top, minimised" }
-  elseif ($mine) { if ([W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 9); "window $h of $owner brought back" } else { "window $h of $owner stays" } }
-  elseif (-not [W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 6); "window $h of $owner minimised" }
-}
-`;
-/** Windows gives a page that another window covers wholly no presses and no pictures, so only the windows of `side` are left on the screen, and `page` is seen. */
-async function uncover(side, page = side.page) {
-    if (process.platform !== 'win32') return;
-    const visible = () => page.evaluate('document.visibilityState === "visible"');
-    for (let n = 0; n < 4 && !(await visible()); n += 1) {
-        const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ONLY(side.child.pid, n % 2 === 1), 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
-        say(`  ${side.name}'s window: ${(r.stdout || r.stderr || String(r.error)).trim().replace(/\s*\n\s*/g, '; ').slice(0, 300)}`);
-        await until(visible, 8_000);
-    }
-    if (!(await visible())) throw new Error(`${side.name}: its window is covered, so nothing pressed there would count`);
-}
 const MENU_ROW = `[data-connect-menu] [data-tynn-workstations="shared"] [data-tynn-workstation-row="${HOST_WORKSTATION}"]`;
 const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 

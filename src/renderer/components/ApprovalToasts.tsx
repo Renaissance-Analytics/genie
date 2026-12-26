@@ -3,7 +3,7 @@ import { useEffect, useReducer } from 'react';
 import { personLine } from '../../core/person-text.js';
 import { readsOnPage } from '../../core/council-deck.js';
 import { isCouncilRoute } from '../../core/council-page.js';
-import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
+import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
 import type { DeckItem } from '../../core/deck.js';
 import { EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
@@ -85,6 +85,8 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
                 key={item.request}
                 flat
                 compact
+                growsUp
+                heldAs={heldAs(item)}
                 noNote={item.noNote}
                 noteHint={item.noteHint}
                 approval={{ question: personLine(item.title), options, why: whyBesides(item, refused) }}
@@ -143,7 +145,8 @@ export function useApprovalToasts(items: readonly DeckItem[], dnd: boolean): { v
     const [state, dispatch] = useReducer(toastReducer, null, () => toastReducer(EMPTY_TOASTS, { kind: 'items', items, dnd }));
     useEffect(() => { dispatch({ kind: 'items', items, dnd }); }, [items, dnd]);
     return {
-        view: toastView(state, items),
+        // Of these items already: what came under Do Not Disturb is no notice for the one draw before the effect says so (Tynn #1332).
+        view: toastView(toastReducer(state, { kind: 'items', items, dnd }), items),
         expand: (on) => dispatch({ kind: 'expand', on }),
     };
 }

@@ -1,7 +1,7 @@
 import { renameOver } from '../core/atomic-rename.js';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmod, lstat, mkdir, open, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -52,6 +52,20 @@ function temporaryCredentialName(name: string, fileName: string): boolean {
     const prefix = `${normalize(fileName)}.`;
     return candidate.startsWith(prefix) && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/i.test(candidate.slice(prefix.length));
 }
+
+/** The file a name is a staged copy of (`x.json` for `x.json.<uuid>.tmp`), or `null`: the names this writer gives, and no other. */
+export function stagedCopyOf(name: string): string | null {
+    return /^(.+)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/i.exec(name)?.[1] ?? null;
+}
+
+/**
+ * STAGED COPIES WHOSE WRITE IS KNOWN TO BE OVER (Tynn #1338): the only ones that are ever cleared. Known, never guessed from a
+ * file's age: the host that holds this user's endpoint names those a Genie before it left (ended-writes.ts), and a write of
+ * this process names its own when it could not remove it. Any other is taken for one that is being written.
+ */
+const ended = new Set<string>();
+const endedKey = (path: string): string => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path));
+export function writesEnded(copies: readonly string[]): void { for (const path of copies) ended.add(endedKey(path)); }
 
 async function assertPrivateDirectory(directory: string, file: string): Promise<void> {
     const normalize = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name;
@@ -134,6 +148,44 @@ ${OWNER_ONLY_READ_BACK}
     '${OWNER_ONLY}'
     } catch { 'NOT_OWNER_ONLY' }
 `;
+}
+
+/**
+ * WHAT ENDED WRITES LEFT, REMOVED (`ended` above), once the folder is its owner's only: each a plain file and no link, this account's, and with nobody writing it, seen on the opened file itself,
+ * which is held open from then on so that nobody can begin to. Only when that is so of all of them are they removed, and none is ever read. An owner is this user, or what Windows makes the owner of
+ * the files this very process creates (Administrators, when it runs elevated).
+ */
+function windowsClear(copies: readonly string[]): string {
+    const paths = copies.map((path) => `[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(path, 'utf16le').toString('base64')}'))`).join(',');
+    return `
+    $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+    $owners=@($identity.User.Value,$identity.Owner.Value)
+    $held=@()
+    try {
+        foreach($path in @(${paths})) {
+            if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]'ReparsePoint,Directory') -ne 0) { throw 'Not a plain file' }
+            $stream=[IO.FileStream]::new($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]'Read,Delete')
+            $held+=$stream
+            if ($owners -notcontains $stream.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value) { throw 'Another account' }
+            if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point' }
+        }
+        foreach($stream in $held) { [IO.File]::Delete($stream.Name) }
+    } finally { foreach($stream in $held) { $stream.Dispose() } }
+`;
+}
+
+/** The folder first when something is to be cleared in it: from then on nobody else can put anything in its place. */
+const windowsPrepare = (targets: readonly Target[], copies: readonly string[]): string =>
+    copies.length === 0 ? windowsAcl(targets) : `${windowsAcl(targets.filter((target) => target.directory))}${windowsClear(copies)}${windowsAcl(targets)}`;
+
+/** The same by lstat. A copy that stays stops nothing here, so one that is not a plain file of this account with one name is left where it is. */
+async function clearEnded(copies: readonly string[]): Promise<void> {
+    for (const path of copies) {
+        try {
+            const entry = await lstat(path);
+            if (entry.isFile() && entry.nlink === 1 && entry.uid === process.getuid?.()) await unlink(path);
+        } catch { /* It stays, or somebody took it away. */ }
+    }
 }
 
 function windowsScript(body: string): string {
@@ -260,7 +312,7 @@ const VERIFIED = 'PRIVATE_CREDENTIAL_VERIFIED:';
 const STAGED = 'PRIVATE_CREDENTIAL_STAGED';
 
 /** Keep the native verifier alive across Node's exclusive staging, without sending it credential bytes. */
-async function restrictStagedWrite(targets: readonly Target[], temp: string, stage: () => Promise<void>, cleanup: () => Promise<void>): Promise<void> {
+async function restrictStagedWrite(targets: readonly Target[], copies: readonly string[], temp: string, stage: () => Promise<void>, cleanup: () => Promise<void>): Promise<void> {
     const native = startWindowsAcl(`
         $pipe=[Console]::OpenStandardOutput()
         function Send-PrivateSignal([string]$message) {
@@ -268,7 +320,7 @@ async function restrictStagedWrite(targets: readonly Target[], temp: string, sta
             $pipe.Write($bytes,0,$bytes.Length)
             $pipe.Flush()
         }
-        ${windowsAcl(targets)}
+        ${windowsPrepare(targets, copies)}
         Send-PrivateSignal 'PRIVATE_CREDENTIAL_PREPARED'
         $reader=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.UTF8Encoding]::new($false,$true))
         try {
@@ -340,14 +392,23 @@ async function preparePrivateStorage(file: string, staged?: { temp: string; writ
         if (!await inspect(directory)) throw new Error(REFUSED);
         const target = { path, directory: false };
         const existing = await inspect(target);
-        // A previous process may have died before it could verify or clean its stage. Never adopt or delete it.
-        if (process.platform === 'win32' && (await readdir(directory.path)).some((name) => temporaryCredentialName(name, basename(path)))) throw new Error(REFUSED);
+        // A previous process may have died before it could verify or clean its stage. Never adopt it, and never touch it while its
+        // write is not known to be over (`ended`): then all of them stay, and on Windows nothing is prepared or written beside them.
+        const copies = (await readdir(directory.path)).filter((name) => temporaryCredentialName(name, basename(path))).map((name) => join(directory.path, name));
+        const over = copies.every((copy) => ended.has(endedKey(copy))) ? copies : [];
+        if (process.platform === 'win32' && over.length !== copies.length) throw new Error(REFUSED);
         await assertPrivateDirectory(directory.path, path);
+        const targets = existing ? [directory, target] : [directory];
         if (staged) {
-            await restrictStagedWrite(existing ? [directory, target] : [directory], staged.temp, staged.write, staged.cleanup);
+            await restrictStagedWrite(targets, over, staged.temp, staged.write, staged.cleanup);
+        } else if (process.platform === 'win32') {
+            await startWindowsAcl(windowsPrepare(targets, over)).completed;
         } else {
-            await restrict(existing ? [directory, target] : [directory]);
+            await restrict([directory]);
+            await clearEnded(over);
+            await restrict(targets);
         }
+        for (const copy of over) ended.delete(endedKey(copy));
     } catch (error) {
         // Only our new empty leaf may be removed. Existing data and parent directories are never deleted.
         if (created) await rmdir(directory.path).catch(() => {});
@@ -442,7 +503,8 @@ async function writePrivateCredentialOnce(file: string, text: string): Promise<v
     const temp = `${resolve(file)}.${randomUUID()}.tmp`;
     let created = false;
     const cleanup = async () => {
-        if (created) await rm(temp, { force: true }).then(() => { created = false; }, () => {});
+        // One that cannot be removed is known to be over all the same: this write has closed it. The next one clears it.
+        if (created) await rm(temp, { force: true }).then(() => { created = false; }, () => { writesEnded([temp]); });
     };
     const stage = async () => {
         const handle = await open(temp, 'wx', 0o600);

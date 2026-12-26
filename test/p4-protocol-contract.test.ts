@@ -41,7 +41,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     prompt: ['agent_a', 'hello'], resolvePrompt: ['agent_a', 'draft_1', 'send'],
     addAgent: ['work', { name: 'new', purpose: 'contract', provider: 'claude' }],
     answerApproval: ['agent_a', 'allow', 'note'],
-    'agents.restart': ['agent_a', 'graceful'], 'agents.repairClaudeConfig': ['agent_a', null], 'agents.previewDelete': ['agent_a', 'unmount', []],
+    'agents.restart': ['agent_a', 'graceful'], 'agents.repairClaudeConfig': ['agent_a', null], 'agents.switchOffCodexEntry': ['agent_a', null], 'agents.putBackCodexEntry': ['agent_a', 'entry'], 'agents.previewDelete': ['agent_a', 'unmount', []],
     'agents.delete': ['agent_a', 'unmount', [], false], 'agents.switchDriver': ['agent_a', 'codex'],
     'agents.setBudget': ['agent_a', null], 'agents.setMode': ['agent_a', 'manual'],
     'agents.setAccessScope': ['agent_a', 'self'], 'agents.setAccessAgents': ['agent_a', null], 'agents.setAutoApprove': ['agent_a', false],
@@ -95,6 +95,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'run-1'],
     // Who has access (Tynn #1292): only this machine's own window is answered, and neither way here says that it is one.
     'access.read': [], 'access.newLink': [{ workspaceId: 'work', capability: 'readonly', expiresInDays: 7 }], 'access.endLink': ['link_1'], 'access.takeAway': [{ id: 'share_1', by: 'share' }],
+    'access.lockMachine': [], 'access.letIn': ['000000'], 'access.remove': [], 'access.addAgain': [],
     'inbox.sendFile': ['agent_a', 'hello', 'sample.txt', 'b2s='],
     'files.children': ['work', ''], 'files.open': ['work', 'missing.txt'],
     'files.readMedia': ['work', 'missing.png'], 'files.upload': ['work', '', null],

@@ -343,6 +343,10 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             newLink: (input) => requestBridge((bridge) => bridge.access!.newLink(input)),
             endLink: (id) => requestBridge((bridge) => bridge.access!.endLink(id)),
             takeAway: (person) => requestBridge((bridge) => bridge.access!.takeAway(person)),
+            lock: () => requestBridge((bridge) => bridge.access!.lock()),
+            letFewerIn: (code) => requestBridge((bridge) => bridge.access!.letFewerIn(code)),
+            remove: () => requestBridge((bridge) => bridge.access!.remove()),
+            addAgain: () => requestBridge((bridge) => bridge.access!.addAgain()),
         },
         // The councils (Tynn #867), over the same connection.
         councils: {
@@ -388,6 +392,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         agents: {
             restart: (id, kind) => requestAgent((agents) => agents.restart(id, kind)),
             repairClaudeConfig: (id, agreed) => requestAgent((agents) => agents.repairClaudeConfig(id, agreed)),
+            switchOffCodexEntry: (id, agreed) => requestAgent((agents) => agents.switchOffCodexEntry(id, agreed)),
+            putBackCodexEntry: (id, entry) => requestAgent((agents) => agents.putBackCodexEntry(id, entry)),
             previewDelete: (id, outcome, also) => requestAgent((agents) => agents.previewDelete(id, outcome, also)),
             delete: (id, outcome, also, handoff) => requestAgent((agents) => agents.delete(id, outcome, also, handoff)),
             switchDriver: (id, to) => requestAgent((agents) => agents.switchDriver(id, to)),

@@ -52,6 +52,9 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('agents.settleTynnSync', 'refuse', [A, 'tynn', 'access_scope', 'every workspace']),
         // Claude Code's own settings file is of the whole machine (Tynn #1226).
         row('agents.repairClaudeConfig', 'refuse', [A, null]),
+        // A file Codex takes its orders from (Tynn #1246).
+        row('agents.switchOffCodexEntry', 'refuse', [A, null]),
+        row('agents.putBackCodexEntry', 'refuse', [A, 'entry']),
         row('agents.setMcpServer', 'allow', [A, 'genie', false], [[B, 'genie', false]]),
         row('agents.setSkill', 'allow', [A, 'deploy', false], [[B, 'deploy', false]]),
         row('agents.setIssueWatch', 'allow', [A, {}], [[B, {}]]),

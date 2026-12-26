@@ -9,7 +9,7 @@ import { countRender } from '../render-count.js';
 import { stableView } from '../stable-view.js';
 import { providerLogin } from '../../core/provider-login.js';
 import { headroomLine, headroomTitle, headroomOf } from '../../core/headroom.js';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
 import type { ToolOutputReply } from '../../core/tool-row-bound.js';
 import { activityBars, outputHistogram, outputTotalLabel, activityLedger, lastOutputLabel, type TakeOverProbe } from '../../core/observed.js';
@@ -18,6 +18,7 @@ import { agentIndex, type IndexLive } from '../../core/agent-index.js';
 import { agentColumns, barFolds } from '../../core/agent-columns.js';
 import { readIndexCollapsed, turnNumbers, writeIndexCollapsed } from '../../core/index-column.js';
 import type { McpRow } from '../../core/agent-mcp.js';
+import type { CodexNotUsed, CodexPutBack } from '../../core/codex-not-used.js';
 import { McpServerSwitches, SkillsAndCommands } from './AgentSkills.js';
 import { AppWakeCapControl } from './AppWakeCapControl.js';
 import { FidelityDot } from './Dashboard.js';
@@ -69,6 +70,8 @@ import { nextEditAfter, rowsInRange, type TimeRange } from '../../core/lanes.js'
 import { findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
 import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
 import type { RepoCommit } from '../../core/commits.js';
+import { approvalKey } from '../../core/approval-answering.js';
+import { ApprovalHoldContext } from '../approval-hold.js';
 import { agentViewAction, approvalChoice, inspectorOnEnter, isTypingTarget, stepRow, toggleThoughts } from '../../core/keys.js';
 import { useStreamPrep } from '../use-stream-prep.js';
 import { useCallsNow } from '../use-calls-now.js';
@@ -214,6 +217,9 @@ export interface AgentOpsProps {
     /** Its MCP servers (Tynn #628): the rows, and the switch. Absent rows = no list; absent setter = a list with no switch. */
     readonly mcp?: readonly McpRow[];
     readonly onSetMcpServer?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
+    /** What it does not use of Codex's own files, and Put it back (Tynn #1246); absent = this window may not. */
+    readonly codexNotUsed?: readonly CodexNotUsed[];
+    readonly onPutBackEntry?: ((id: string) => Promise<CodexPutBack>) | undefined;
     /** Its skills switched off (Tynn #1114), and the switch; absent = the list alone. */
     readonly skillsOff?: readonly string[];
     readonly onSetSkill?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -290,6 +296,8 @@ export interface AgentViewProps {
     chatSubject?: string | null | undefined;
     /** A toast carries this agent's approval (Tynn #730): it is answered THERE, and the stream shows a marker (`approvalPlacement`). */
     approvalInToast?: boolean | undefined;
+    /** Whether A and D answer this agent's request here; not while another agent's stands in the chat, which they answer. */
+    approvalKeys?: boolean | undefined;
     /** The option id in flight for THIS agent's parked approval (core/approval-answering.ts); `null` = none. */
     answeringApproval?: string | null | undefined;
     /** The host's refusal of the last answer to THIS approval, in words, for the card. */
@@ -452,7 +460,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
-    chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
+    chatSubject, approvalKeys = true, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
     startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
@@ -667,6 +675,7 @@ function AgentViewBody({
      */
 
     const approval = session?.pendingApproval ?? null;
+    const hold = useContext(ApprovalHoldContext);
     const placement = approvalPlacement(agent.id, chatSubject ?? null, approvalInToast);
 
     /*
@@ -742,10 +751,13 @@ function AgentViewBody({
                     // Only when the approval is ACTIONABLE here. With the chat pinned to this
                     // agent the composer owns the decision and the stream shows a marker; a
                     // letter here would be a second set of buttons for one decision.
-                    if (placement !== 'stream') return;
+                    if (placement !== 'stream' || !approvalKeys) return;
                     const optionId = approvalChoice(approval, action);
                     if (!optionId) return;
                     e.preventDefault();
+                    // One that has just come up is not what the person saw (approval-hold.ts).
+                    if (hold && (approval?.request ? hold.off(approvalKey(approval)) : hold.justPressed())) return;
+                    hold?.pressed();
                     onAnswerApproval?.(optionId);
                     return;
                 }
@@ -763,7 +775,7 @@ function AgentViewBody({
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [prepared, range, lanes, selectedId, cursorId, onSelect, onNavigate, onLanes, approval, placement, onAnswerApproval, onTakeOver, agent.id, findQuery]);
+    }, [prepared, range, lanes, selectedId, cursorId, onSelect, onNavigate, onLanes, approval, placement, approvalKeys, hold, onAnswerApproval, onTakeOver, agent.id, findQuery]);
 
     const selectedRow = selectedId === null ? null : activity.find((r) => r.id === selectedId);
     const inspector =
@@ -1055,7 +1067,9 @@ function AgentViewBody({
                                 <span>{session.failure.reason}</span>
                                 {session.providerStop?.code === session.failure.reason && session.providerStop.count > 1 ? <span data-stream-stop-count="">{session.providerStop.count} times</span> : null}
                             </div>
-                            <p className="mt-1 text-[var(--fg-3)]">{session.providerStop?.code === session.failure.reason ? session.providerStop.words : 'The turn did not finish. The last tool call has no result.'}</p>
+                            {session.failure.note ? <p data-failure-note="" className="mt-1 text-[13px] text-[var(--fg-1)] [overflow-wrap:anywhere]">{session.failure.note}</p> : null}
+                            {/* No turn had begun where the start itself failed (Tynn #1246): nothing is said of one. */}
+                            {session.providerStop?.code === session.failure.reason ? <p className="mt-1 text-[var(--fg-3)]">{session.providerStop.words}</p> : session.failure.atStart ? null : <p className="mt-1 text-[var(--fg-3)]">The turn did not finish. The last tool call has no result.</p>}
                             {session.providerStop?.code === session.failure.reason ? <ProviderQuote message={session.providerStop.providerMessage} details={session.providerStop.providerDetails} /> : null}
                         </div>
                     ) : null}
@@ -1068,6 +1082,7 @@ function AgentViewBody({
                             answering={answeringApproval ?? null}
                             refusal={approvalRefusal ?? null}
                             onAnswer={(id, note) => onAnswerApproval?.(id, note)}
+                            keys={approvalKeys}
                             agentName={agent.name}
                             onTrustWorkspace={onTrustWorkspace}
                         />
@@ -1566,7 +1581,7 @@ function AgentViewBody({
                                             {/* ── SKILLS: what the agent's OWN CLI can run (the owner, 2026-10-14), read-only; run one from the chat's `/` menu. */}
                                             {/* ── MCP SERVERS: one switch each, kept on the agent, applied at its next session start (Tynn #628); its own tab (Tynn #1062). */}
                                             {ops?.mcp && has.has('mcp') ? (
-                                                <McpServerSwitches rows={ops.mcp} agentName={agent.name} onSet={ops.onSetMcpServer} />
+                                                <McpServerSwitches rows={ops.mcp} notUsed={ops.codexNotUsed} onPutBack={ops.onPutBackEntry} agentName={agent.name} onSet={ops.onSetMcpServer} />
                                             ) : null}
                                             {/* A skill switched off stays listed while no session has reported the list, so it can be switched back on (Tynn #1114). */}
                                             {(session?.extensions || (ops?.skillsOff?.length ?? 0) > 0) && has.has('skills') ? (

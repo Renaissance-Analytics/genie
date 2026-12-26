@@ -127,6 +127,21 @@ describe('the agent’s own page behind its open chat', () => {
         expect(sending()).toBe(2);
     });
 
+    it('A and D answer the chat’s request alone while another agent’s stands there, and only its buttons have the letters (Tynn #1332)', () => {
+        const birch = { ...detail(session), agent: { ...detail(session).agent, id: 'a2', name: 'birch' } } as AgentDetail;
+        const letters = (at: Element | null): (string | null)[] => [...at?.querySelectorAll('[data-key-hint]') ?? []].map((el) => el.textContent);
+        const pressA = (): void => act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); });
+        draw({ page: birch, talk: none });
+        expect([letters(page()), letters(talk())]).toEqual([['A', 'D'], []]); // CONTROL
+        pressA();
+        expect(answered).toEqual(['yes']); // CONTROL: the page's own keys
+        answered = [];
+        draw({ page: birch, talk: session });
+        expect([letters(page()), letters(talk())]).toEqual([[], ['A', 'D']]);
+        pressA();
+        expect(answered).toEqual([]); // The window's keys are the chat's, and this one has only the page's.
+    });
+
     it('and both go in the same draw, whichever of the two is read first', () => {
         for (const first of [{ page: detail(none) }, { talk: none }]) {
             draw({ page: detail(session), talk: session, items: [ATLAS] });

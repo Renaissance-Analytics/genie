@@ -640,6 +640,10 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             newLink: (input) => answer('access.newLink', { workspaceId: input.workspaceId, capability: input.capability, expiresInDays: input.expiresInDays }),
             endLink: (id) => answer('access.endLink', id),
             takeAway: (person) => answer('access.takeAway', { id: person.id, by: person.by }),
+            lock: () => answer('access.lockMachine'),
+            letFewerIn: (code) => answer('access.letIn', code),
+            remove: () => answer('access.remove'),
+            addAgain: () => answer('access.addAgain'),
         } } : {}),
         councils: {
             overview: async (more) => { const r = await call('councils.overview', ...(more ? [more] : [])); if (!r.ok) throw new Error(r.reason); return r.value as CouncilsView | null; },
@@ -819,6 +823,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             restart: (agentId, kind) => answer('agents.restart', agentId, kind),
             previewDelete: (agentId, outcome, also) => answer('agents.previewDelete', agentId, outcome, [...also]),
             repairClaudeConfig: (agentId, agreed) => answer('agents.repairClaudeConfig', agentId, agreed),
+            switchOffCodexEntry: (agentId, agreed) => answer('agents.switchOffCodexEntry', agentId, agreed),
+            putBackCodexEntry: (agentId, id) => answer('agents.putBackCodexEntry', agentId, id),
             delete: (agentId, outcome, also, handoff) => answer('agents.delete', agentId, outcome, [...also], handoff === true),
             switchDriver: (agentId, to) => answer('agents.switchDriver', agentId, to),
             setBudget: (agentId, usd) => {
