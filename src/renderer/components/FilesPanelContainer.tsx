@@ -1,7 +1,7 @@
 import type { FileMenuAction, FileMenuTarget } from '../../core/file-menu.js';
 import { createIn, fileOpDialog, tabsAfterDelete, tabsAfterRename, targetOf, type FileOpAction, type FileOpDialog } from '../../core/file-ops.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EMPTY_WORKBENCH, activeText, dirtyPaths, workbench, type Workbench, type WorkbenchAction } from '../../core/editor-workbench.js';
+import { EMPTY_WORKBENCH, activeText, dirtyPaths, pathOfSave, workbench, type Workbench, type WorkbenchAction } from '../../core/editor-workbench.js';
 import { editorFor } from '../../core/plugin-editors.js';
 import { usePluginEditors } from '../plugin-editors-context.js';
 import { OnlyLookLine, useOnlyLook } from '../only-look.js';
@@ -135,8 +135,8 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     const editors = usePluginEditors();
     const [bench, setBench] = useState<Workbench>(EMPTY_WORKBENCH);
     const benchRef = useRef(bench);
-    benchRef.current = bench;
-    const act = useCallback((action: WorkbenchAction) => setBench((w) => workbench(w, action)), []);
+    // The ref moves with the action, not with the next drawing: an answer is judged by how the tabs stand when it comes.
+    const act = useCallback((action: WorkbenchAction) => { benchRef.current = workbench(benchRef.current, action); setBench(benchRef.current); }, []);
     const tabs = bench.tabs;
     const open: OpenFile | null = activeText(bench);
     // The board's `All | Changed N` filter (§4.3): Changed shows the files grouped by who changed them.
@@ -298,16 +298,15 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     const pluginSaves = useRef(new Map<string, () => Promise<unknown>>());
     const closeTab = useCallback((path: string) => {
         const before = benchRef.current;
-        const after = workbench(before, { kind: 'close', path });
         // The ref moves now, so "Close all" closing several in one go each closes from what the last one left.
-        benchRef.current = after;
-        setBench(after);
+        act({ kind: 'close', path });
+        const after = benchRef.current;
         pluginSaves.current.delete(path);
         if (before.active === path) {
             setRequested(after.active);
             onRouteChange?.(after.active, filter === 'changed' ? 'changed' : null);
         }
-    }, [onRouteChange, filter]);
+    }, [act, onRouteChange, filter]);
 
     const shown: OpenFile | null = open;
     // CLOSING WHAT YOU HAVE NOT SAVED ASKS FIRST (Genie 1 showPrompt): a dirty tab, "Close others / all", the panel itself.
@@ -328,27 +327,46 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     const goesOn = (key: string, name: string, words: string) => setAsked((all) => [...all.filter((a) => a.key !== key && working.on(a.key)), { key, name, words }]);
     // Copy path / Copy relative path (the right-click menu): what the last one did, for the panel to say.
     const pathCopy = useCopyText();
+    const saveId = useRef(0);
     // Its answer is the button's: why it was not saved (Tynn #840). A conflict is said in place.
     const save = async (expected: string | null) => {
         const buffer = open?.ok ? bench.buffers[open.path] : undefined;
         if (!open?.ok || buffer === undefined) return undefined;
-        const { path } = open, based = bench.texts[path], read = open.text;
-        const written = (sha: string) => { act({ kind: 'written', path, text: buffer, sha }); setConflict((c) => (c?.path === path ? null : c)); };
-        const r = await files.write(workspace.id, path, buffer, expected);
-        if (r.ok) { written(r.sha); return undefined; }
-        if (!r.conflict) return r;
-        // The disk has what is asked already: the answer to an earlier press was lost on its way.
-        if (r.conflict.onDisk === buffer) { written(r.conflict.sha); return undefined; }
-        setConflict({ ...r.conflict, baseline: based?.ok ? based.text : read });
-        // The known writer is TOLD, once, and held paused until your buffer is clean (then `resumeMessage`).
-        // Without a known writer nobody is told, and the banner does not say anyone was.
-        const writer = state?.activity.find((a) => a.verb === 'writing' && a.path === path)?.agent ?? null;
-        if (writer !== null && onPause) {
-            onPause(writer, path, 'conflict');
-            setPaused((p) => (p.some((x) => x.agent === writer && x.path === path) ? p : [...p, { agent: writer, path }]));
-            setTold(writer);
+        const id = (saveId.current += 1), read = open.sha;
+        act({ kind: 'sending', path: open.path, id, text: buffer });
+        let to = open.path, against = expected;
+        for (let again = false; ; again = true) {
+            const r = await files.write(workspace.id, to, buffer, against);
+            // The file as it stands now. Closed, theirs taken, or a later save answered first: this answer is about nothing here any more.
+            const now = benchRef.current, path = pathOfSave(now, id);
+            if (path === null) return undefined;
+            const written = (sha: string) => { act({ kind: 'written', id, text: buffer, sha }); setConflict((c) => (c?.path === path ? null : c)); };
+            if (r.ok) { written(r.sha); return undefined; }
+            if (!r.conflict) { act({ kind: 'answered', id }); return r; }
+            const { onDisk, sha } = r.conflict, saves = now.saves[path]!, reading = now.texts[path];
+            // The disk has what is asked already: the answer to an earlier press was lost on its way.
+            if (onDisk === buffer) { written(sha); return undefined; }
+            // A later save is out: it is the one that asks.
+            if (saves.at(-1)!.id !== id) { act({ kind: 'answered', id }); return undefined; }
+            // The disk has the person's own text, from a save that had no answer or had it while this one was out: over it, once, without a question.
+            const own = saves.find((s) => s.id !== id && s.text === onDisk);
+            if (!again && (own !== undefined || (reading?.ok === true && reading.sha !== read && reading.sha === sha))) {
+                if (own !== undefined) act({ kind: 'answered', id: own.id });
+                to = path; against = sha;
+                continue;
+            }
+            act({ kind: 'conflicted', id });
+            setConflict({ ...r.conflict, path, baseline: reading?.ok ? reading.text : undefined });
+            // The known writer is TOLD, once, and held paused until your buffer is clean (then `resumeMessage`).
+            // Without a known writer nobody is told, and the banner does not say anyone was.
+            const writer = state?.activity.find((a) => a.verb === 'writing' && a.path === path)?.agent ?? null;
+            if (writer !== null && onPause) {
+                onPause(writer, path, 'conflict');
+                setPaused((p) => (p.some((x) => x.agent === writer && x.path === path) ? p : [...p, { agent: writer, path }]));
+                setTold(writer);
+            }
+            return undefined;
         }
-        return undefined;
     };
     const edit: FilesEdit | undefined = open?.ok && !looking
         ? {

@@ -55,6 +55,8 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     // A reload (Take theirs, or the disk changed under a clean tab) re-reads by bumping this.
     const [rev, setRev] = useState(0);
     const sha = useRef<string | null>(null);
+    // Saves are numbered: one that answers after a later one did has nothing more to say (Tynn #1285).
+    const saves = useRef({ last: 0, answered: 0 });
     const modelRef = useRef<Model | null>(null);
     modelRef.current = model;
     const dirtyRef = useRef(onDirtyChange);
@@ -83,6 +85,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
             }
             if (!alive) return;
             sha.current = read.sha;
+            saves.current.answered = saves.current.last;
             setConflict(null);
             setModel(next);
             dirtyRef.current(false);
@@ -93,6 +96,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     const write = useCallback(async (expected: string | null): Promise<{ ok: false; reason: string } | undefined> => {
         const m = modelRef.current;
         if (!m || !files.writeBytes) return { ok: false, reason: 'This window cannot save this file.' };
+        const id = (saves.current.last += 1);
         const docs = await documents();
         let bytes: Uint8Array;
         let written: string | null = null;
@@ -105,11 +109,14 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
             bytes = docs.bytesFromDeck(m.deck);
         }
         const r = await files.writeBytes(workspaceId, pluginId, path, docs.bytesToBase64(bytes), expected);
+        if (id <= saves.current.answered) return undefined;
         if (!r.ok) {
             if (!r.conflict) return { ok: false, reason: r.reason };
+            saves.current.answered = id;
             setConflict({ sha: r.conflict.sha }); setError(r.reason);
             return undefined;
         }
+        saves.current.answered = id;
         sha.current = r.sha;
         setConflict(null);
         setError(null);

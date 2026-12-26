@@ -4,7 +4,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_WORKBENCH, dirtyPaths, workbench, type WorkbenchAction } from '../src/core/editor-workbench.js';
-import type { DockNotice } from '../src/core/dock.js';
+import { ofPanel, type DockNotice } from '../src/core/dock.js';
 import type { ClaimingEditor } from '../src/core/plugin-editors.js';
 import { EMPTY_SNAPSHOT, NO_FILES, type GenieBridge } from '../src/renderer/bridge.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
@@ -177,6 +177,12 @@ describe('saving', () => {
         expect([p.write.asked[2], find('[data-conflict]')]).toEqual([[WS, 'a.ts', 'B', 'sha:A'], null]);
         await p.write.yes({ ok: true, sha: 'sha:B' }, 2); expect([find(SAVE), find<HTMLTextAreaElement>(EDITOR)!.value]).toEqual([null, 'B']);
     });
+    it('the no to the older press, while the newer one is out, leaves the question to the newer one', async () => {
+        vi.useFakeTimers(); const p = panel(); await dirty(p, 'a.ts', 'A'); await click(SAVE); await pass(NO_ANSWER_MS); await type(EDITOR, 'B'); await click(SAVE);
+        const theirs = { ok: false as const, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'theirs', sha: 'sha:t' } };
+        await p.write.yes(theirs); expect([p.write.asked.length, find('[data-conflict]'), p.told]).toEqual([2, null, []]);
+        await p.write.yes(theirs, 1); expect([p.write.asked.length, find('[data-conflict="a.ts"]') !== null, p.told]).toEqual([2, true, ['a.ts']]);
+    });
     it('CONTROL: a text that was saved earlier, and is back on the disk, was put there by somebody', async () => {
         const p = panel(); await dirty(p, 'a.ts', 'A'); await click(SAVE); await p.write.yes({ ok: true, sha: 'sha:A' }); await type(EDITOR, 'B'); await click(SAVE); await p.write.yes({ ok: true, sha: 'sha:B' }, 1);
         await type(EDITOR, 'C'); await click(SAVE); await p.write.yes({ ok: false, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'A', sha: 'sha:A' } }, 2);
@@ -313,6 +319,10 @@ describe('a panel that is moved, and an edit that is put back', () => {
             await over((notice) => notice === dock.notice); expect(now()).toBe('It did not start.');
             // The same one again takes its own place.
             await say({ ...startNo, reason: 'Still not.' }); expect(now()).toBe('Still not.'); await over((notice) => notice === dock.notice); expect(now()).toBe('');
+        });
+        it('a panel that was moved ends what was said about it, and nothing else', async () => {
+            await at('stopped'); await say(startNo); await say(panelNo); await over((notice) => ofPanel(notice, 'w2')); expect(now()).toBe('It could not be moved.');
+            await over((notice) => ofPanel(notice, 'w1')); expect(now()).toBe('It did not start.');
         });
         it('a refused Start is over when that agent runs, and not while it runs on as it did', async () => {
             await at('stopped'); await say(startNo); for (const state of ['broken', 'starting']) { await at(state); expect(now()).toBe('It did not start.'); }

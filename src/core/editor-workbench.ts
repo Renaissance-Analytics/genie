@@ -20,28 +20,35 @@ export interface PluginTab {
     readonly rev: number;
 }
 
+export interface Saving { readonly id: number; readonly text: string }
+
 export interface Workbench {
     readonly tabs: readonly string[];
     readonly active: string | null;
     readonly texts: Readonly<Record<string, TabText>>;
-    /** What you typed, per text tab — present only while it differs from what was read. */
+    /** What you typed, per text tab — present only while it differs from what was read, or a save of it is out. */
     readonly buffers: Readonly<Record<string, string>>;
+    /** The saves per text tab whose answer still counts, oldest first: one without an answer may have written its text (Tynn #1285). */
+    readonly saves: Readonly<Record<string, readonly Saving[]>>;
     readonly plugins: Readonly<Record<string, PluginTab>>;
     /** The clean text tabs the last disk change touched: the container re-reads these. */
     readonly reread: readonly string[];
 }
 
-export const EMPTY_WORKBENCH: Workbench = { tabs: [], active: null, texts: {}, buffers: {}, plugins: {}, reread: [] };
+export const EMPTY_WORKBENCH: Workbench = { tabs: [], active: null, texts: {}, buffers: {}, saves: {}, plugins: {}, reread: [] };
 
 export type WorkbenchAction =
     | { kind: 'open'; path: string; editor: ClaimingEditor | null }
     | { kind: 'loaded'; file: TabText }
     | { kind: 'edit'; path: string; text: string }
     | { kind: 'saved'; path: string; text: string; sha: string }
-    /** The host wrote this text; what was typed while it did is kept, and starts from it. */
-    | { kind: 'written'; path?: string; id?: number; text: string; sha: string }
+    /** A save went to the host; ids only go up. */
     | { kind: 'sending'; path: string; id: number; text: string }
+    /** The host wrote it. What was typed meanwhile is kept, and starts from it; the saves before it have nothing more to say. */
+    | { kind: 'written'; id: number; text: string; sha: string }
+    /** It was not written. */
     | { kind: 'answered'; id: number }
+    /** The disk has somebody else's text: the person is asked, and the saves before it have nothing more to say. */
     | { kind: 'conflicted'; id: number }
     | { kind: 'close'; path: string }
     | { kind: 'plugin-dirty'; path: string; dirty: boolean }
@@ -71,6 +78,14 @@ const without = <T,>(record: Readonly<Record<string, T>>, keep: (key: string) =>
 const moved = <T,>(record: Readonly<Record<string, T>>, map: (key: string) => string): Record<string, T> =>
     Object.fromEntries(Object.entries(record).map(([k, v]) => [map(k), v]));
 
+/** The tab a save belongs to, by the name it has now; `null` once its answer no longer counts. */
+export const pathOfSave = (w: Workbench, id: number): string | null => Object.keys(w.saves).find((path) => w.saves[path]!.some((s) => s.id === id)) ?? null;
+/** The saves of a tab that still count; a tab without any has no entry. */
+const savesOf = (w: Workbench, path: string, keep: (save: Saving) => boolean): Workbench['saves'] => {
+    const left = (w.saves[path] ?? []).filter(keep), others = without(w.saves, (k) => k !== path);
+    return left.length > 0 ? { ...others, [path]: left } : others;
+};
+
 export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
     switch (action.kind) {
         case 'open': {
@@ -90,24 +105,37 @@ export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
         }
         case 'edit': {
             const read = w.texts[action.path];
-            if (read?.ok && read.text === action.text) return { ...w, buffers: without(w.buffers, (k) => k !== action.path) };
+            // While a save is out, an edit back to what was read is an edit: the disk may have the saved text by now.
+            if (read?.ok && read.text === action.text && w.saves[action.path] === undefined) return { ...w, buffers: without(w.buffers, (k) => k !== action.path) };
             return { ...w, buffers: { ...w.buffers, [action.path]: action.text } };
         }
         case 'saved': {
             const read = w.texts[action.path];
             const file: TabText = read?.ok ? { ...read, text: action.text, sha: action.sha } : { ok: true, path: action.path, text: action.text, sha: action.sha };
-            return { ...w, texts: { ...w.texts, [action.path]: file }, buffers: without(w.buffers, (k) => k !== action.path) };
+            return { ...w, texts: { ...w.texts, [action.path]: file }, buffers: without(w.buffers, (k) => k !== action.path), saves: savesOf(w, action.path, () => false) };
         }
+        case 'sending': return { ...w, saves: { ...w.saves, [action.path]: [...(w.saves[action.path] ?? []), { id: action.id, text: action.text }] } };
         case 'written': {
-            if (action.path === undefined || !w.tabs.includes(action.path)) return w;
-            const typed = w.buffers[action.path], saved = workbench(w, { kind: 'saved', path: action.path, text: action.text, sha: action.sha });
-            return typed === undefined || typed === action.text ? saved : { ...saved, buffers: { ...saved.buffers, [action.path]: typed } };
+            const path = pathOfSave(w, action.id);
+            if (path === null) return w;
+            const typed = w.buffers[path], saves = savesOf(w, path, (s) => s.id > action.id), saved = workbench(w, { kind: 'saved', path, text: action.text, sha: action.sha });
+            return typed === undefined || (typed === action.text && saves[path] === undefined) ? { ...saved, saves } : { ...saved, saves, buffers: { ...saved.buffers, [path]: typed } };
         }
-        case 'sending': case 'answered': case 'conflicted': return w;
+        case 'answered': {
+            const path = pathOfSave(w, action.id);
+            if (path === null) return w;
+            const saves = savesOf(w, path, (s) => s.id !== action.id), read = w.texts[path];
+            const undone = saves[path] === undefined && read?.ok === true && read.text === w.buffers[path];
+            return { ...w, saves, buffers: undone ? without(w.buffers, (k) => k !== path) : w.buffers };
+        }
+        case 'conflicted': {
+            const path = pathOfSave(w, action.id);
+            return path === null ? w : { ...w, saves: savesOf(w, path, (s) => s.id > action.id) };
+        }
         case 'close': {
             const t = closeTab(w.tabs, w.active, action.path);
             const keep = (k: string) => k !== action.path;
-            return { tabs: t.open, active: t.active, texts: without(w.texts, keep), buffers: without(w.buffers, keep), plugins: without(w.plugins, keep), reread: w.reread.filter(keep) };
+            return { tabs: t.open, active: t.active, texts: without(w.texts, keep), buffers: without(w.buffers, keep), saves: without(w.saves, keep), plugins: without(w.plugins, keep), reread: w.reread.filter(keep) };
         }
         case 'plugin-dirty': {
             const p = w.plugins[action.path];
@@ -123,7 +151,7 @@ export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
         case 'renamed': {
             const map = (k: string) => tabsAfterRename([k], action.from, action.to)[0]!;
             const texts = Object.fromEntries(Object.entries(w.texts).map(([k, v]) => [map(k), { ...v, path: map(k) }]));
-            return { tabs: tabsAfterRename(w.tabs, action.from, action.to), active: w.active === null ? null : map(w.active), texts, buffers: moved(w.buffers, map), plugins: moved(w.plugins, map), reread: w.reread.map(map) };
+            return { tabs: tabsAfterRename(w.tabs, action.from, action.to), active: w.active === null ? null : map(w.active), texts, buffers: moved(w.buffers, map), saves: moved(w.saves, map), plugins: moved(w.plugins, map), reread: w.reread.map(map) };
         }
         case 'claim': {
             const moving = w.tabs.filter((t) => !w.plugins[t] && w.buffers[t] === undefined && editorFor(action.editors, t) !== null);
