@@ -23,7 +23,17 @@ const FANCY: McpServer = { ...FANCY_UI_MCP };
 let dir: string, ws: string, home: string;
 beforeEach(() => { dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'left-out-'))); ws = join(dir, 'ws'); home = join(dir, 'home'); mkdirSync(join(ws, '.git'), { recursive: true }); mkdirSync(home); });
 const hosts: SessionHost[] = [];
-afterEach(async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+/** The stand-ins this test started, by the pid each wrote itself. The tree a test gives its host ends nothing, so the test ends its own. */
+const pidFile = () => join(dir, 'pid');
+const isUp = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function endStandIn(): Promise<void> {
+    if (!existsSync(pidFile())) return;
+    const pids = readFileSync(pidFile(), 'utf8').split(' ').filter(Boolean).map(Number);
+    for (const pid of pids) if (isUp(pid)) process.kill(pid, 'SIGKILL');
+    // On Windows a folder a process still stands in cannot be removed.
+    await vi.waitFor(() => expect(pids.filter(isUp)).toEqual([]), { timeout: 10_000 });
+}
+afterEach(async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(5_000); await h.settled(); } await endStandIn(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }, 30_000);
 
 const put = (file: string, text: string): string => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); return file; };
 const workspaceFile = () => join(ws, '.codex', 'config.toml'), personFile = () => join(home, 'config.toml'), overFile = () => join(dir, 'managed_config.toml');
@@ -132,6 +142,7 @@ describe('an agent’s start', () => {
         vi.stubEnv('CODEX_HOME', home);
         vi.stubEnv('GENIE2_CODEX_BINARY', put(join(dir, 'codex.mjs'), [
             "import { appendFileSync, writeFileSync } from 'node:fs';",
+            `appendFileSync(${JSON.stringify(pidFile())}, process.pid + ' ');`,
             `writeFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)));`,
             `process.stdin.on('data', (data) => appendFileSync(${JSON.stringify(asked)}, data));`,
             `await import(${JSON.stringify(pathToFileURL(resolve('scripts/stub-codex.mjs')).href)});`, ''].join('\n')));
