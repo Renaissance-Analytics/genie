@@ -16,6 +16,7 @@ import type { AgentPermissions, AgentRecord } from '../core/identity.js';
 import { cancelIntent, type CancelIntent, type CancelOutcome } from '../core/session.js';
 import type { Diagnosis, FolderKind } from '../core/workspace-model.js';
 import { councilsOwnAnswers, isCouncilsMethod } from './council-page.js';
+import { accessOwnAnswers, isAccessMethod } from './who-has-access.js';
 import { acceptedWider, type WiderSettings } from '../core/shared-agent-settings.js';
 import { LOCAL_EVENTS, RESTRICTED_CALL_CONTEXT, TYPING_EVENT, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { TYPING_MAX_CHARS, type TypingEvent } from '../core/typing-mirror.js';
@@ -423,6 +424,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         // The activity history (Tynn #1139): genie-host's own answers carry it (genie-host.ts); a host without one answers none.
         // The councils (Tynn #867) are genie-host's own answers too: one without them says so, and never answers for them.
         if (isCouncilsMethod(method)) return councilsOwnAnswers(() => null)[method]!(args, context);
+        // So is who has access to this machine (Tynn #1292).
+        if (isAccessMethod(method)) return accessOwnAnswers(() => null)[method]!(args, context);
         if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
         if (isComplianceMethod(method)) return answerCompliance(deps.compliance, method, args, context);
         switch (method) {

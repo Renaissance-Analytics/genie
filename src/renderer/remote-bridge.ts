@@ -635,6 +635,12 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         accountsAct: (action: AccountsAction) => answer<AccountsActResult>('accounts.act', action),
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
         // THE COUNCILS (Tynn #867): what the host answers this caller; a refusal is thrown in the host's words. The host says they changed.
+        ...(local ? { access: {
+            read: () => read('access.read'),
+            newLink: (input) => answer('access.newLink', { workspaceId: input.workspaceId, capability: input.capability, expiresInDays: input.expiresInDays }),
+            endLink: (id) => answer('access.endLink', id),
+            takeAway: (person) => answer('access.takeAway', { id: person.id, by: person.by }),
+        } } : {}),
         councils: {
             overview: async (more) => { const r = await call('councils.overview', ...(more ? [more] : [])); if (!r.ok) throw new Error(r.reason); return r.value as CouncilsView | null; },
             proposal: async (council, ref) => { const r = await call('councils.proposal', council, ref); if (!r.ok) throw new Error(r.reason); return r.value as ProposalView | null; },

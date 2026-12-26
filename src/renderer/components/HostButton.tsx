@@ -28,7 +28,7 @@ export function hostSays(says: HostSays): void { work.look(says); }
 type OnScreen = { readonly agent: { readonly id: string }; readonly session: LiveSession | null } | null;
 const NONE: readonly OnScreen[] = [];
 /** Passed on each time it changes, by what reads it: the window, its shell, the phone. `onScreen`: the agents shown, always as many. */
-export function useHostSays({ rows, flows, offers, accounts, mcp, update }: Omit<HostSays, 'sessions'>, onScreen: readonly OnScreen[] = NONE): void {
+export function useHostSays({ rows, flows, offers, accounts, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE): void {
     useEffect(() => {
         hostSays({ ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, mcp, update });
     }, [rows, flows, offers, accounts, mcp, update, ...onScreen]);

@@ -184,7 +184,7 @@ try {
 
         check(await click(g.host.page, '[data-action="share-workstation"]') && await has(g.host.page, '[data-share-full-control]'), '4a-the-share-dialog-says-it', await words(g.host.page, '[data-share-full-control]'));
         await click(g.host.page, '[data-action="mint-share-link"]');
-        const minted = await until(async () => { const t = await words(g.host.page, '[data-share-minted]'); return t.includes('Full control') ? t : null; }, 20_000);
+        const minted = await until(async () => { const t = await words(g.host.page, '[data-share-minted]'); return t.includes('Opens everything on this machine, with full control of it.') ? t : null; }, 20_000);
         await g.host.page.shot(join(OUT, '5-share-dialog.png'));
         check(minted !== null, '4b-and-so-does-the-link', minted ?? await words(g.host.page, '[data-share-form]'));
         page.close();

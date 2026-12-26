@@ -68,6 +68,14 @@ export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
 export const COMPLIANCE_METHODS = ['compliance.scope', 'compliance.record', 'compliance.answer', 'compliance.reviews', 'compliance.report', 'compliance.guides', 'compliance.run', 'compliance.stop'] as const;
 export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
 
+/**
+ * WHO HAS ACCESS TO THIS MACHINE (Tynn #1292): Settings > Network > Who has access, and nothing else, asks these. Every one is
+ * `local`: this machine's own window. No other machine's window, phone or guest has them, whatever control it has, and no agent
+ * tool does; Tynn takes the machine from this Genie's pairing, so none of them names one (main/who-has-access.ts).
+ */
+export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink', 'access.takeAway'] as const;
+export type AccessMethod = (typeof ACCESS_METHODS)[number];
+
 export const REMOTE_METHODS = [
     'snapshot',
     'agentDetail',
@@ -277,6 +285,7 @@ export const REMOTE_METHODS = [
     ...ACTIVITY_LOG_METHODS,
     ...COUNCILS_METHODS,
     ...COMPLIANCE_METHODS,
+    ...ACCESS_METHODS,
 ] as const;
 export type RemoteMethod = (typeof REMOTE_METHODS)[number];
 
@@ -581,6 +590,10 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'compliance.guides': 'read',
     'compliance.run': 'write',
     'compliance.stop': 'write',
+    'access.read': 'local',
+    'access.newLink': 'local',
+    'access.endLink': 'local',
+    'access.takeAway': 'local',
 };
 
 /**

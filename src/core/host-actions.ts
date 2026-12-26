@@ -32,6 +32,11 @@ export const HOST_ACTIONS = {
     // Asked again it is "settled already": safe.
     'agent.tynn-setting': check,
     'agent.take-over': opening,
+    'access.read': check,
+    'access.new-link': answer,
+    // Asked again it is gone at Tynn already, and the list says so: safe.
+    'access.end-link': check,
+    'access.take-away': check,
     // It may wait 45 s for a handoff.
     'agent.unmount': answer,
     'accounts.dismiss-offer': answer,
