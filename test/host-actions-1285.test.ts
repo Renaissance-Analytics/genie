@@ -72,8 +72,8 @@ const OPENS_HERE = new Map<string, string>([
     ['components/Onboarding.tsx "add-from-git"', 'the same form'],
     ['components/Onboarding.tsx "add-from-tynn"', 'the same picker'],
     ['components/DeckRow.tsx data-deck-agent', 'the agent’s chat opens'],
-    ['components/DeckRow.tsx "deck-open"', 'the agent’s chat opens'],
-    ['components/DeckRow.tsx data-deck-expand', 'the agent’s chat opens'],
+    ['components/DeckRow.tsx "deck-open"', 'the agent’s chat opens, or the council’s page'],
+    ['components/DeckRow.tsx data-deck-expand', 'the same: its questions are answered there, nothing unfolds here'],
     ['components/NoticeToasts.tsx data-notice-more', 'unfolds the notices this window has already'],
     ['components/NoticeToasts.tsx data-notice-fewer', 'folds them again'],
 ]);

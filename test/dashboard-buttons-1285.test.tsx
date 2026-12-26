@@ -129,6 +129,16 @@ describe('a window from a row', () => {
         await h.answer(NO);
         expect([state(DOOR), refusal()]).toEqual([FREE, NO.reason]);
     });
+    it('of two agents in one workspace, only the row that was pressed says so', async () => {
+        const h = held(); await board({ rows: [row('one'), row('two')], onOpenTerminalWindow: h.ask as never, onOpenFilesWindow: h.ask, trayId: 'two' });
+        await choose('one', 'Terminal');
+        expect([busy('one'), busy('two'), state(DOOR)]).toEqual([true, false, FREE]);
+        await h.answer(NO);
+        expect([busy('one'), refusal(), document.querySelectorAll('[data-action-refused]').length]).toEqual([false, NO.reason, 1]);
+        await choose('two', 'Files');
+        expect([busy('one'), busy('two'), h.asked]).toEqual([false, true, [['atlas'], ['atlas']]]);
+        await h.answer();
+    });
     it('a file panel that is moved is answered when it is, also when it is not', async () => {
         const over: string[] = []; let done!: () => void;
         const moving = moveFilePanel(() => new Promise<void>((ok) => { done = ok; }), noop, noop) as unknown as Promise<void> | undefined;
@@ -214,5 +224,14 @@ describe('what waits on the person', () => {
         await click(OLDER);
         expect([state(OLDER), h.asked[1]]).toEqual([WORKS, [DAY_MS]]);
         await h.answer({ ok: true });
+    });
+    it('why not is still said when the count has changed meanwhile', async () => {
+        const h = held(), old = (id: string) => item(id, { stale: 'agent-gone', at: NOW }), STALE = '[data-action="deck-dismiss-stale"]';
+        await board(waiting([old('q8'), old('q9')], { onDismissStale: h.ask }));
+        await click(STALE);
+        await board(waiting([old('q9')], { onDismissStale: h.ask }));
+        expect([state(STALE), find(STALE)?.dataset.deckStale]).toEqual([WORKS, '1']);
+        await h.answer(NO);
+        expect([state(STALE), find(STALE)?.textContent, refusal()]).toEqual([FREE, 'Dismiss all stale (1)', NO.reason]);
     });
 });
