@@ -44,14 +44,22 @@ export function updateIsIn(record: UpdateFailedRecord, running: string): boolean
     return record.from ? compareVersions(running, record.from) > 0 : false;
 }
 
+const latest = (records: readonly (UpdateFailedRecord | null)[]): UpdateFailedRecord | null =>
+    records.reduce<UpdateFailedRecord | null>((last, r) => (r !== null && (last === null || r.at > last.at) ? r : last), null);
+
 /**
  * The places a failed update is kept in (the updater's own record, the launcher's), as one: one notice, for the latest. Put
- * away, they all are: an older one behind it, or the same one told twice, is not news.
+ * away is what was read: that update, in each place that tells of it. One to another version, or to none that is named, is
+ * said next.
  */
 export function latestFailed(sources: readonly UpdateFailedSource[]): UpdateFailedSource {
     return {
-        read: () => sources.map((s) => s.read()).reduce((last, r) => (r !== null && (last === null || r.at > last.at) ? r : last), null),
-        clear: async () => { for (const s of sources) await s.clear(); },
+        read: () => latest(sources.map((s) => s.read())),
+        clear: async () => {
+            const kept = sources.map((s) => s.read()), shown = latest(kept);
+            if (shown === null) return;
+            for (const [i, r] of kept.entries()) if (r !== null && (r === shown || (r.to && r.to === shown.to))) await sources[i]!.clear();
+        },
         onChange: (listener) => { const offs = sources.map((s) => s.onChange?.(listener)); return () => { for (const off of offs) off?.(); }; },
     };
 }

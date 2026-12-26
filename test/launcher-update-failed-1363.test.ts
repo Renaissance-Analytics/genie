@@ -156,18 +156,42 @@ describe('a file that cannot be read', () => {
 });
 
 describe('the updater’s record and the launcher’s', () => {
-    const older: UpdateFailedRecord = { at: 1, reason: 'Genie was still running.', log: 'l', to: '2.0.1', from: '2.0.0' };
-    it('are one notice, the latest, and one Dismiss puts both away', async () => {
-        writeUpdateFailed(home, older);
+    const older = (to: string): UpdateFailedRecord => ({ at: 1, reason: 'Genie was still running.', log: 'l', to, from: '2.0.0' });
+    it('of one update are one notice, and one Dismiss puts both away', async () => {
+        writeUpdateFailed(home, older(NEW));
         keep(takenBack());
         const host = genieHost();
         const w = await host();
         expect(w.titles()).toEqual([TITLE]);
-        await w.dismiss();
+        expect(await w.dismiss()).toBe(true);
+        await settle();
+        expect(w.titles()).toEqual([]);
         expect((await host()).titles()).toEqual([]);
         // CONTROL: the updater's alone is said.
-        writeUpdateFailed(home, older);
-        expect((await host()).titles()).toEqual(['Genie’s update to 2.0.1 was not installed.\nGenie still runs 2.0.0.']);
+        writeUpdateFailed(home, older(NEW));
+        expect((await host()).titles()).toEqual([`Genie’s update to ${NEW} was not installed.\nGenie still runs 2.0.0.`]);
+    });
+    it('of two updates: Dismiss puts away the one that was read, and the other is said, in every window', async () => {
+        writeUpdateFailed(home, older('2.0.1'));
+        keep(takenBack());
+        const OTHER = 'Genie’s update to 2.0.1 was not installed.\nGenie still runs 2.0.0.';
+        const host = genieHost();
+        const w = await host(), beside = await host();
+        expect(w.titles()).toEqual([TITLE]);
+        expect(await w.dismiss()).toBe(true);
+        await until('the other one', () => w.titles()[0] === OTHER && beside.titles()[0] === OTHER);
+        expect((await host()).titles()).toEqual([OTHER]);
+        expect(await w.dismiss()).toBe(true);
+        await until('none', () => w.titles().length === 0 && beside.titles().length === 0);
+        expect((await host()).titles()).toEqual([]);
+    });
+    it('that name no version are two', async () => {
+        writeUpdateFailed(home, { at: 1, reason: 'Genie was still running.', log: 'l' });
+        keep({ hostUpdate: null, failed: 'There is no host update ready to apply.' });
+        const w = await genieHost()();
+        expect(w.book.deckItems()).toHaveLength(1);
+        await w.dismiss();
+        await until('the other one', () => w.book.list()[0]?.update?.at === 1);
     });
 });
 

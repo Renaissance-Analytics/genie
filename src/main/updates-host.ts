@@ -193,6 +193,7 @@ export class UpdatesService {
     readonly #options: UpdatesServiceOptions;
     readonly #host: UpdateHost;
     readonly #listeners = new Set<(state: UpdateState) => void>();
+    readonly #failedListeners = new Set<() => void>();
     readonly #pending = new Map<number, Pending>();
     #helper: LinkedHelper | null = null;
     #waiting: Array<{ resolve: (helper: LinkedHelper) => void; reject: (error: Error) => void }> = [];
@@ -277,9 +278,11 @@ export class UpdatesService {
         try { return this.#options.failed?.read() ?? null; } catch (error) { this.#log(`updater: the record of a failed update could not be read: ${error instanceof Error ? error.message : String(error)}`); return null; }
     }
 
-    /** That may have changed while this host runs: the launcher's record of its update did. */
+    /** That may have changed while this host runs: the launcher's record of its update did, or one was put away and another is next. */
     onFailedChange(listener: () => void): () => void {
-        return this.#options.failed?.onChange?.(listener) ?? (() => {});
+        this.#failedListeners.add(listener);
+        const off = this.#options.failed?.onChange?.(listener);
+        return () => { this.#failedListeners.delete(listener); off?.(); };
     }
 
     /** A window's (or, through it, an owner's remote) call. */
@@ -315,6 +318,7 @@ export class UpdatesService {
                 try { await this.#options.failed?.clear(); } catch (error) {
                     throw new Error(`Genie could not put this away: ${error instanceof Error ? error.message : String(error)}. It stays until it can.`, { cause: error });
                 }
+                for (const listener of [...this.#failedListeners]) listener();
                 return null;
             }
             case 'setChannel':
