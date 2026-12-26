@@ -303,7 +303,7 @@ describe('who may ask the host for it', () => {
 
     it('genie-host gives it the folder of the account in use', () => {
         expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain("repairClaudeConfig: (agreed) => repairClaudeConfig(claudeConfigPlace(accountLaunchDir(accounts.activeFor('claude')), userHome()), agreed),");
-        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain('chatNotice: (id, words) => { host.chatNotice(id, words); },');
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain('chatNotice: (id, words, switchedOff) => { host.chatNotice(id, words, switchedOff); },');
         const api = readFileSync('src/main/host-alone-api.ts', 'utf8') + readFileSync('src/main/agent-ops-api.ts', 'utf8');
         for (const passed of ['...(ports.chatNotice ? { chatNotice: ports.chatNotice } : {}),', '...(wiring.chatNotice ? { chatNotice: wiring.chatNotice } : {}),']) expect(api).toContain(passed);
     });
@@ -317,6 +317,7 @@ describe('what the button does', () => {
             restart: async (id) => { did.push(`restart ${id}`); return { ok: true }; },
             fresh: async () => ({ ok: true }), signIn: async () => ({ ok: true }), act: async () => ({}) as unknown as FeatureData,
             repair: async (id, agreed) => { did.push(`repair ${id} ${String(agreed)}`); return answers.shift()!; },
+            switchOff: async () => ({ ok: true, done: true, off: [] }),
         };
         return { did, a };
     };

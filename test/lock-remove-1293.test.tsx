@@ -210,6 +210,15 @@ describe('the page', () => {
             expect(q('[data-action="access-unlock"]') !== null).toBe(status === 'locked');
         }
     });
+    it('one person is cut off from a cloud machine by taking their access away: at Tynn, and their connection ends at once (Tynn #1323)', async () => {
+        for (const status of ['active', 'locked']) {
+            const h = host({ ...CLOUD, [`DELETE ${OWN}/shares/sh_1`]: DONE });
+            await page(reading({ is_local: false, role: 'drone', status }), { takeAway: vi.fn((who: Parameters<WhoHasAccessApi['takeAway']>[0]) => h.api.takeAway(who)) });
+            expect(q('[data-action="take-away"]')!.disabled).toBe(false);
+            await press('[data-action="take-away"]'); await press('[data-action="access-confirm"]');
+            expect(h.order).toEqual([`DELETE ${OWN}/shares/sh_1`, 'sessions']);
+        }
+    });
     it('what Tynn does not say is not guessed: neither Lock nor Remove for a machine it does not call one or the other', async () => {
         await page(reading({ is_local: undefined }));
         expect([q('[data-action="lock-machine"]'), q('[data-action="remove-machine"]')]).toEqual([null, null]);

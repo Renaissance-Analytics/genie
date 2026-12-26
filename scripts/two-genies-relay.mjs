@@ -230,7 +230,7 @@ if (process.env.STAND_IN_TAILSCALE) {
  * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
  * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs. `agents`: rows for its agents.json (id, name, and more).
  * `second`: one more visitor, somebody else (`g.second`), with a `grant` of their own beside `seed` (Tynn #1293). `state.role`: what the host's machine is to Tynn.
- * `state.removed`: it was taken off Tynn, until it registers again.
+ * `state.removed`: it was taken off Tynn, until it registers again. `state.local`: false = Tynn says it is a cloud machine; unset = it does not say (Tynn #1323).
  * `state.until`: until when a share link's machine may be opened again (Tynn #1319); `state.over`: the code of a link that is over.
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it, for the visit (session_only) and not at all without one.
  */
@@ -276,7 +276,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             if (path === '/api/v1/workstations/self-register' && person.side === 'host') { state.registered = (state.registered ?? 0) + 1; state.removed = false; }
             if (path === '/api/v1/workstations/self-register') return reply(201, { workstation: { id: person.workstation }, enrollment: { workstation_id: person.workstation, secret: 'enroll-once' } });
             if (path === `/api/v1/workstations/${person.workstation}/enroll`) { state.enrolled.set(person.workstation, body.host_public_key); return reply(200, { ok: true }); }
-            if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation }, role: (person.side === 'host' ? state.role : null) ?? 'pilot', ...(person.side === 'host' && state.removed ? { removed: true } : {}) });
+            if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation, ...(person.side === 'host' && state.local !== undefined ? { is_local: state.local } : {}) }, role: (person.side === 'host' ? state.role : null) ?? 'pilot', ...(person.side === 'host' && state.removed ? { removed: true } : {}) });
             if (path === '/api/v1/workstations/connectable') {
                 if (person.side === 'viewer' && state.link && !state.active) return reply(200, { workstations: [] });
                 return reply(200, { workstations: person.side !== 'host' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: 'active', connectable: state.active, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link && person.side === 'viewer' ? { share_origin: 'link', session_only: true, ...(state.until === undefined ? {} : { access_until: state.until }) } : {}) }] : [] });

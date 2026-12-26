@@ -51,6 +51,9 @@ export const HOST_ACTIONS = {
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,
     'accounts.switch': answer,
+    // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
+    // Asked again it is "back already", and nothing is written: safe.
+    'codex.put-back': check,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
