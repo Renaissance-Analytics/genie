@@ -8,7 +8,7 @@
  *   second restart, removal or install is not the first one's answer.
  *
  * test/host-actions-1285.test.ts reads the whole renderer: a new button that asks the host for something without being one of these
- * (components/HostButton.tsx) fails it, and it names, by file, those that do not say it yet.
+ * (components/HostButton.tsx, components/HostChoice.tsx) fails it, and it names, by file, those that do not say it yet.
  */
 export interface HostAction {
     readonly shows: 'answer' | 'progress';
@@ -27,6 +27,8 @@ export const HOST_ACTIONS = {
     // Tynn answers a second one as it did the first (Tynn #1275).
     'agent.restore': check,
     'agent.settle-delete': check,
+    // Set again to the same, it is the same: safe. Shown as saving until the agent has it (components/HostChoice.tsx).
+    'agent.setting': check,
     'agent.start': answer,
     'agent.stop': answer,
     'agent.stop-turn': progress,
