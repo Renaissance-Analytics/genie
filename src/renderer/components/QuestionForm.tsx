@@ -10,6 +10,8 @@ import { carryDraft, draftMessage, draftWritten, questionChanged, questionRead, 
 import { isRemoteQuestionId } from '../../core/remote-question-id.js';
 import type { CopyState } from './ChatProse.js';
 import { copyText, copyWords } from './CopyText.js';
+import { pressOfFeature } from '../../core/feature-press.js';
+import { HostButton } from './HostButton.js';
 import { imageTypeOf } from '../../core/prompt-content.js';
 import { QUESTION_IMAGE_COUNT_REFUSAL, QUESTION_IMAGE_LIMITS, questionImageRefusal, type QuestionImageDraft } from '../../core/question-images.js';
 
