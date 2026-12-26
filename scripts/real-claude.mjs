@@ -6,6 +6,7 @@
  * own install elsewhere is) is a few lines of shell that read that file at each start and then BECOME the real program (`exec`: the
  * same process, so a stop or a signal reaches it). The token is in no file this writes, and in no environment but the real program's.
  */
+import { spawnSync } from 'node:child_process';
 import { chmodSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -19,10 +20,18 @@ const quoted = (path) => `'${path.replaceAll("'", `'"'"'`)}'`;
 
 /** Writes the program to point Genie at, `file`, and gives its path. */
 export function writeRealClaude({ file, program, tokenFile = TOKEN_FILE, model = MODEL }) {
-    void tokenFile; void model;
     writeFileSync(file, `#!/bin/sh
-exec ${quoted(program)} "$@"
+token="$(cat ${quoted(tokenFile)} 2>/dev/null)"
+if [ -z "$token" ]; then echo 'no Claude token on this test machine: a job gets one by asking for it (claude=1)' >&2; exit 78; fi
+ANTHROPIC_AUTH_TOKEN="$token" ANTHROPIC_MODEL=${quoted(model)} DISABLE_AUTOUPDATER=1 exec ${quoted(program)} "$@"
 `);
     chmodSync(file, 0o755);
     return file;
+}
+
+/** The published Claude Code, installed into `dir` and nowhere on PATH; gives the program's path. */
+export function installClaude(dir) {
+    const got = spawnSync('npm', ['install', '--prefix', dir, '--no-audit', '--no-fund', '@anthropic-ai/claude-code'], { encoding: 'utf8', timeout: 300_000 });
+    if (got.status !== 0) throw new Error(`Claude Code was not installed: ${String(got.stderr).slice(-400)}`);
+    return join(dir, 'node_modules', '.bin', 'claude');
 }
