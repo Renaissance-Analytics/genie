@@ -1,9 +1,10 @@
 import { readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
-import { compareTrackBuilds } from '../core/protocol-version.js';
+import { compareTrackBuilds, parseTrackBuild } from '../core/protocol-version.js';
 import type { UpdateFailedRecord, UpdateFailedSource } from '../core/update-failed.js';
 
 const FILE = 'host-update.json';
+const CLIENT_FILE = 'client-update.json';
 const PUT_AWAY = 'update-put-away.json';
 /** The launcher's steps of an update that is not over (native/launcher/src/updates.rs IN_FLIGHT). */
 const IN_FLIGHT: readonly string[] = ['draining', 'stopping', 'swapping', 'starting', 'rolling-back'];
@@ -39,24 +40,61 @@ function failureIn(value: unknown, home: string, writtenAt: () => number): Failu
     };
 }
 
+/** Why the window's update was taken back, by the launcher's code for it (native/launcher/src/updates.rs CLIENT_CLOSED). */
+const CLIENT_WHY: Readonly<Record<string, string>> = {
+    'closed-as-it-started': 'The new version closed right after it started, three times in a row.',
+};
+const CLIENT_MAX = 4096;
+const isBuild = (v: unknown): v is string => typeof v === 'string' && v.length <= 40 && !v.includes('+') && v.trim() === v && parseTrackBuild(v) !== null;
+
+/** What the launcher's file of the window's update says: two builds, when, and a code for why. Nothing else in it is taken. */
+function clientFailureIn(value: unknown, home: string): Failure {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('it is no record of an update');
+    const { from, to, at, why } = value as Record<string, unknown>;
+    if (!isBuild(from) || !isBuild(to)) throw new Error('a version in it is none');
+    if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) throw new Error('its time is none');
+    if (typeof why !== 'string' || !Object.hasOwn(CLIENT_WHY, why)) throw new Error('its reason is none that is known');
+    return {
+        record: { at: at * 1000, reason: CLIENT_WHY[why]!, log: join(home, 'logs', 'genie-browser.log'), to, from, launcher: true, window: true },
+        key: JSON.stringify([from, to, at * 1000]),
+    };
+}
+
 /**
- * THE LAUNCHER'S OWN RECORD OF THE HOST'S UPDATE (`<home>/runtime/host-update.json`, Tynn #1363) as a source of failed updates,
- * for a host the launcher started. It is only read: the launcher writes it, takes it away when the update is asked again or is
- * in, and holds its state in memory, so what was put away here is kept in a file of this host's own, by failure (from, to, at).
- * The reason is the launcher's sentence, so its Updates row and Genie's notice say the same.
+ * THE LAUNCHER'S OWN RECORDS OF ITS UPDATES (`<home>/runtime/host-update.json`, Tynn #1363; `client-update.json`, Tynn #1364) as
+ * sources of failed updates, for a host the launcher started. They are only read: the launcher writes them, takes one away when
+ * the update is asked again or is in, and holds its state in memory, so what was put away here is kept in a file of this host's
+ * own, by failure (from, to, at), one for each. The reason is the launcher's, so its Updates row and Genie's notice say the same.
  */
-export function launcherFailedFile(home: string, build: string, log: (line: string) => void): UpdateFailedSource & { close(): void } {
-    const runtime = join(home, 'runtime'), file = join(runtime, FILE), putAway = join(runtime, PUT_AWAY);
+export function launcherFailedFile(home: string, build: string, log: (line: string) => void): Closable {
+    return kept(home, FILE, 'key', log, (text, file) => {
+        const found = failureIn(JSON.parse(text), home, () => Math.round(statSync(file).mtimeMs));
+        // That update, or a later one, is what runs: the launcher forgets it at its next start.
+        return found?.record.to && compareTrackBuilds(build, found.record.to) >= 0 ? null : found;
+    });
+}
+
+/** The window's: whether it is in is the window's to say (core/update-failed.ts `updateIsInWindow`), as this host runs on. */
+export function launcherClientFailedFile(home: string, log: (line: string) => void): Closable {
+    return kept(home, CLIENT_FILE, 'client', log, (text) => {
+        if (text.length > CLIENT_MAX) throw new Error('it is too long');
+        return clientFailureIn(JSON.parse(text), home);
+    });
+}
+
+type Closable = UpdateFailedSource & { close(): void };
+
+function kept(home: string, name: string, slot: 'key' | 'client', log: (line: string) => void, failureOf: (text: string, file: string) => Failure | null): Closable {
+    const runtime = join(home, 'runtime'), file = join(runtime, name), putAway = join(runtime, PUT_AWAY);
     let logged = '', watcher: FSWatcher | null = null;
     const listeners = new Set<() => void>();
     const failure = (): Failure | null => {
         let text = '';
         try {
             text = readFileSync(file, 'utf8');
-            const found = failureIn(JSON.parse(text), home, () => Math.round(statSync(file).mtimeMs));
+            const found = failureOf(text, file);
             logged = '';
-            // That update, or a later one, is what runs: the launcher forgets it at its next start.
-            return found?.record.to && compareTrackBuilds(build, found.record.to) >= 0 ? null : found;
+            return found;
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') { logged = ''; return null; }
             const line = `updater: ${file} could not be read (${words(error)}); it is read again when it changes`;
@@ -65,30 +103,26 @@ export function launcherFailedFile(home: string, build: string, log: (line: stri
             return null;
         }
     };
-    const seen = (key: string): boolean => {
-        try { return (JSON.parse(readFileSync(putAway, 'utf8')) as { key?: unknown } | null)?.key === key; } catch { return false; }
+    /** What was put away, of each file: `key` for the host's update, `client` for the window's. */
+    const away = (): Record<string, unknown> => {
+        try { const v: unknown = JSON.parse(readFileSync(putAway, 'utf8')); return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}; } catch { return {}; }
     };
     return {
-        read: () => { const found = failure(); return found === null || seen(found.key) ? null : found.record; },
+        read: () => { const found = failure(); return found === null || away()[slot] === found.key ? null : found.record; },
         clear: () => {
             const found = failure();
             if (found === null) return;
-            writeFileSync(`${putAway}.tmp`, JSON.stringify({ key: found.key }));
+            writeFileSync(`${putAway}.tmp`, JSON.stringify({ ...away(), [slot]: found.key }));
             renameSync(`${putAway}.tmp`, putAway);
         },
         onChange: (listener) => {
             listeners.add(listener);
             try {
-                watcher ??= watch(runtime, { persistent: false }, (_type, name) => { if (name === null || name === FILE) for (const l of [...listeners]) l(); });
+                watcher ??= watch(runtime, { persistent: false }, (_type, changed) => { if (changed === null || changed === name) for (const l of [...listeners]) l(); });
                 watcher.on('error', (error) => { log(`updater: ${file} is not watched any more: ${words(error)}`); });
             } catch (error) { log(`updater: ${file} could not be watched: ${words(error)}`); }
             return () => { listeners.delete(listener); };
         },
         close: () => { watcher?.close(); watcher = null; listeners.clear(); },
     };
-}
-
-/** The window's own update, taken back by the launcher (Tynn #1364). */
-export function launcherClientFailedFile(_home: string, _log: (line: string) => void): UpdateFailedSource & { close(): void } {
-    return { read: () => null, clear: () => {}, close: () => {} };
 }
