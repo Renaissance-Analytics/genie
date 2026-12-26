@@ -208,6 +208,7 @@ try {
         await sleep(2_000);
         const { seen: all, frames } = await page.evaluate(() => ({ seen: window.seen, frames: window.frames })), seen = all.filter(([, length]) => length > 40);
         const drawn = seen[0]?.[0] ?? null, liveAt = seen.find(([, , off]) => off.length === 4 && off.every((o) => !o))?.[0] ?? null, off = drawn !== null && liveAt !== null ? liveAt - drawn : null;
+        writeFileSync(join(OUT, `${name}-samples.json`), JSON.stringify({ seen: all, frames }));
         const slowest = Math.max(...frames.slice(1).map((t, i) => t - frames[i]));
         const longer = await card(sel), now = await waits();
         check(`${name}-the-next-one`, now?.request === b.request && longer?.asks.includes(BEGINS) && live(longer) && off !== null && off >= 480 && (!mouse || again.at - drawn < 500) && (!lies || same(before, longer)), 'pressed again as it came: it still waits, was off for about half a second, and is live now', { waits: now?.request === b.request, ...(again ? { movedDown: again.movedDown, clickedAfter: again.at - drawn } : {}), off, slowestFrame: slowest, longer });
