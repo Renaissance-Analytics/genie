@@ -4,7 +4,7 @@ import type { ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pressOf, type AccountsAction, type AccountsActResult } from '../src/core/account-settings.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
-import { WorkBook, type AtWork } from '../src/core/at-work.js';
+import { listedMs, WorkBook, type AtWork } from '../src/core/at-work.js';
 import { HOST_ACTIONS } from '../src/core/host-actions.js';
 import type { AccountsSettingsProps } from '../src/renderer/components/AccountsSettings.js';
 import type { AccountsChipProps } from '../src/renderer/components/AccountsChip.js';
@@ -81,6 +81,35 @@ describe('what the host is doing with the accounts', () => {
         expect(book.list()).toEqual([work]);
         ends[1]!(); await both[1];
         expect(book.list()).toEqual([]);
+    });
+    it('one that never ends leaves the list at its limit, and the log names it; it goes on, and its late answer still reaches who asked', async () => {
+        vi.useFakeTimers();
+        const told = vi.fn(), log = vi.fn(); const book = new WorkBook(told, log);
+        const work: AtWork = { action: 'accounts.switch', of: 'an id nobody logs' };
+        let answer: (r: string) => void = () => {};
+        const done = book.during(work, () => new Promise<string>((ok) => { answer = ok; }));
+        vi.advanceTimersByTime(listedMs('accounts.switch') - 1);
+        expect([book.list(), log.mock.calls.length]).toEqual([[work], 0]);
+        vi.advanceTimersByTime(1);
+        expect([book.list(), told.mock.calls.length, log.mock.calls.length]).toEqual([[], 2, 1]);
+        expect([String(log.mock.calls[0]![0]).includes('accounts.switch'), String(log.mock.calls[0]![0]).includes(work.of)]).toEqual([true, false]);
+        // Asked again meanwhile, it is listed for that one, and the first one's late end does not take it off.
+        let second: () => void = () => {};
+        const again = book.during(work, () => new Promise<void>((ok) => { second = ok; }));
+        answer('yes');
+        expect([await done, book.list()]).toEqual(['yes', [work]]);
+        second(); await again;
+        expect([book.list(), log.mock.calls.length, vi.getTimerCount()]).toEqual([[], 1, 0]);
+    });
+    it('each action has a limit of its own, and those that wait for a program being updated have the longer one', () => {
+        expect((['accounts.switch', 'accounts.sign-in', 'accounts.remove'] as const).every((a) => listedMs(a) > listedMs('accounts.rename'))).toBe(true);
+        expect(listedMs('accounts.rename')).toBeGreaterThan(30_000);
+    });
+    it('a listener that fails stops no action and leaves nothing listed', async () => {
+        const log = vi.fn(); const book = new WorkBook(() => { throw new Error('no window'); }, log);
+        const work: AtWork = { action: 'accounts.rename', of: B };
+        await expect(book.during(work, () => Promise.resolve('done'))).resolves.toBe('done');
+        expect([book.list(), log.mock.calls.length]).toEqual([[], 2]);
     });
     it('every account action is a press with a name, and the same thing asked another way is the same press', () => {
         const every: AccountsAction[] = [
