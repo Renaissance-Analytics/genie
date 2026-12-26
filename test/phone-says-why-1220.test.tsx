@@ -68,6 +68,12 @@ describe('the phone’s chat says why an agent is broken', () => {
         expect(why()).toBeNull();
     });
 
+    it('CONTROL: one held by its limit has the limit’s own line alone', () => {
+        show(session({ running: true, failure: { reason: 'the limit', fixes: [] }, limit: { state: 'needs-person', message: 'out of usage credits' } }));
+        expect(q('[data-mobile-limit]')).not.toBeNull();
+        expect(why()).toBeNull();
+    });
+
     it('CONTROL: nothing is said of an agent that runs, that has ended, or that is about to start again', () => {
         show(session({ running: true, turnState: 'idle' }));
         expect(why()).toBeNull();
