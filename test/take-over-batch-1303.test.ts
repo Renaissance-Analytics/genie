@@ -72,9 +72,17 @@ describe('what Take Over starts on Windows, and with what', () => {
         expect(await started('claude', undefined, machine(files))).toEqual(['claude', '--settings', SETTINGS]);
     });
 
+    /** A Linux or macOS machine with these programs on its PATH. */
+    const unix = (...programs: string[]): TakeOverLaunchPorts['lookup'] => ({ platform: 'linux', env: { PATH: '/usr/local/bin:/usr/bin' }, isFile: (path) => programs.includes(path), readText: () => '' });
     it('elsewhere there is no batch file: the name, or the path, as it is', async () => {
-        expect(await started('codex', undefined, machine({}, 'linux'))).toEqual(['codex']);
+        expect(await started('codex', undefined, unix('/usr/bin/codex'))).toEqual(['codex']);
         expect(await started('codex', '/home/a person/bin/codex', machine({}, 'linux'))).toEqual(['/home/a person/bin/codex']);
+    });
+
+    it.each(['claude', 'codex'] as const)('elsewhere, with no %s on the machine: it is not opened, and says so in the words Windows has', async (provider) => {
+        await expect(started(provider, undefined, unix('/usr/bin/other'))).rejects.toThrow(`Take Over did not open: "${provider}" was not found on this machine's PATH, so nothing was started.`);
+        expect(existsSync(place)).toBe(false);
+        expect((await started(provider, undefined, unix(`/usr/local/bin/${provider}`)))[0]).toBe(provider);
     });
 
     it('wired: genie-host asks it for Take Over', () => {
