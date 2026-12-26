@@ -218,7 +218,7 @@ import { agentSyncFile } from './agent-sync-file.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
-import { agentStart, ASKING_FIRST, type AgentStart } from './agent-start.js';
+import { agentStart, ASKING_FIRST, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
 import { startWait } from './start-wait.js';
 import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
 import { agentSyncQueue, type AgentSyncQueue } from './agent-sync-queue.js';
@@ -1007,6 +1007,10 @@ async function main(): Promise<void> {
     /** Where a Take Over's private files go: Genie's own folder, and one outside the profile for a batch file that cannot be given a path with the person's name in it. */
     const takeOverPlaces = [join(runtime, 'claude-launch'), process.platform === 'win32' ? process.env['ProgramData'] ?? 'C:/ProgramData' : process.env['XDG_RUNTIME_DIR'] ?? ''].filter((place) => place !== '');
     void clearTakeOverLeftovers(takeOverPlaces);
+    /** The starts that ask Tynn first (Tynn #1277), once there are any. */
+    let waitingStarts: AgentStarts | null = null;
+    const aboutToStart = (id: string): boolean => waitingStarts?.starting(id) === true;
+    const placesTakenFor = (r: AgentRecord): number => placesTaken(hostRegistry.listAgents(), r, (id) => host.probe(id)?.running === true, aboutToStart);
     const takeOverService = new TakeOverService({
         host: takeOverHost,
         find: (id) => hostRegistry.find(id),
@@ -1028,6 +1032,7 @@ async function main(): Promise<void> {
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).
         heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)) ?? mcpHold.words(GENIE_MCP),
         onChange: (view) => engineRef?.takeOverEvent(view),
+        opening: (record) => { waitingStarts?.stop(record.id, takenOverFirst); },
     });
     /** This host's own spawn-host children (no window reaches them): their frames, and their "ready". */
     const ownChildren: Record<'supervised' | 'terminals', SpawnHostClient> = { supervised: supervisedClient, terminals: terminalsClient };
@@ -1326,7 +1331,7 @@ async function main(): Promise<void> {
             // §7.4: every session ends with the upgrade, who comes back recorded on disk first; the next launch restores them once.
             agents: hostDrainAgents({
                 agents: () => hostRegistry.listAgents(),
-                probe: (id) => host.probe(id as AgentId),
+                probe: orAboutToStart((id) => host.probe(id), aboutToStart),
                 waitForSafe: (reason, progress) => agentShutdown.begin(reason, progress).then((outcome) => {
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
@@ -2549,8 +2554,11 @@ async function main(): Promise<void> {
     const sessionStarts = agentStart({
         start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
         find: (id) => hostRegistry.find(id), beforeStart: async (id) => { await agentSettingsNow?.beforeStart(id); }, stopping: () => shuttingDown,
+        refusal: (record) => startRefusal({ registry: hostRegistry }, record),
         changed: (id) => phoneRegistryNow?.touchAgent(id),
     });
+    waitingStarts = sessionStarts;
+    host.setWaitingStarts(sessionStarts);
     const startAgent: AgentStart = sessionStarts.start;
     const trustRestart = async (id: AgentId, why: 'signed-in' | 'mcp-recovery' | 'trust'): Promise<{ ok: true } | { ok: false; reason: string | null }> => {
         const record = hostRegistry.find(id);
@@ -2702,7 +2710,7 @@ async function main(): Promise<void> {
         account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
     }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
-    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: ASKING_FIRST } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
+    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: ASKING_FIRST, now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {
@@ -3407,7 +3415,7 @@ async function main(): Promise<void> {
         codexSwitchedOff: (record) => { const at = hostRegistry.workspace(record.workspaceId)?.path; return at === undefined ? [] : codexOff.rows(record.workspaceId, at); },
         repairClaudeConfig: (agreed) => repairClaudeConfig(claudeConfigPlace(accountLaunchDir(accounts.activeFor('claude')), userHome()), agreed),
         startRefusal: (r) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, r, {
-            running: hostRegistry.listAgents().filter((a) => a.workspaceId === r.workspaceId && host.probe(a.id)?.running === true).length,
+            running: placesTakenFor(r),
             cap: agentCapFrom(settings.snapshotFor(r.workspaceId)),
         }),
         settings,
@@ -3628,7 +3636,7 @@ async function main(): Promise<void> {
                         const record = hostRegistry.find(id);
                         if (!record) return false;
                         const refusal = (r: AgentRecord) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, r, {
-                            running: hostRegistry.listAgents().filter((a) => a.workspaceId === r.workspaceId && host.probe(a.id as AgentId)?.running === true).length,
+                            running: placesTakenFor(r),
                             cap: agentCapFrom(settings.snapshotFor(r.workspaceId)),
                         });
                         return (await startForWork({ probe: (x) => host.probe(x), start: (r, cwd) => startAgent(r, cwd), cwdFor: cwdOf, startRefusal: refusal }, record)).ok;
@@ -3718,7 +3726,7 @@ async function main(): Promise<void> {
             clocks.push({ stop: () => { void keptLogs.flush(); } });
             // A nudge wakes its agent through the host's one wake, as mail does (the owner's decision, Tynn #860).
             const sessions = { probe: (id: AgentId) => host.probe(id), start: startAgent };
-            const nudgeWake = hostAgentWake({ host: sessions, registry: hostRegistry, settings, osaDir: osaHome, safeMode: safeNow });
+            const nudgeWake = hostAgentWake({ host: sessions, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, safeMode: safeNow });
             const scheduler = new ProcessScheduler({
                 ...deps,
                 book: processBook,
@@ -3820,7 +3828,7 @@ async function main(): Promise<void> {
     planKeepalive = wireHostPlanKeepalive({ host, registry: hostRegistry, asked: (id) => own.attention.pending().some((q) => q.agentId === id), settings, log: (line) => { say(line); lifecycleLog(line); },
         stalledTurns, restart: (id) => (phoneApi ? phoneApi.invoke('agents.restart', [id, 'graceful', 'keepalive']) : Promise.reject(new Error('Genie’s agents are still starting'))) });
     clocks.push(planKeepalive);
-    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
+    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
     // After the wake is wired, so that an agent of an earlier run is told what went with it (Tynn #512).
     void complianceMail.tellLost();
     void complianceAsking.resume();
