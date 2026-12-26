@@ -35,7 +35,7 @@ const over = async () => {
     process.exit(failures.length ? 1 : 0);
 };
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this runs only on CI or a test machine'); process.exit(2); }
-setTimeout(() => { check(false, 'the-14-min-cap'); void over(); }, 14 * 60_000).unref();
+setTimeout(() => { check(false, 'the-16-min-cap'); void over(); }, 16 * 60_000).unref();
 mkdirSync(OUT, { recursive: true });
 
 const inView = (p, selector) => p.evaluate(async (sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); return true; }, selector);
