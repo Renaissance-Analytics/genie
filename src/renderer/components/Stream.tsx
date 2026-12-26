@@ -219,7 +219,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
                 <div className="text-[15px] font-semibold text-[var(--fg-1)]">No events yet</div>
                 <p className="max-w-[420px] leading-normal">Nothing has happened in this session. Send {agentName ?? 'the agent'} a message and the ledger fills in, one line per event.</p>
                 {onChat || (persona && onEditPersona) ? (
-                    <div className="mt-1 flex items-center gap-2">
+                    <div data-empty-actions="" className="mt-1 flex w-full flex-wrap items-center gap-2">
                         {onChat ? (
                             <Button size="xs" labelClassName="contents" type="button" data-action="chat" onClick={onChat} className="flex items-center gap-1.5 rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)]">
                                 Message {agentName ?? 'the agent'}
@@ -227,8 +227,8 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
                             </Button>
                         ) : null}
                         {persona && onEditPersona ? (
-                            <Button size="xs" labelClassName="contents" type="button" data-action="edit-persona" onClick={onEditPersona} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-1)] hover:bg-[var(--bg-2)]">
-                                Edit <span className="font-mono">{persona}</span>
+                            <Button size="xs" labelClassName="contents" type="button" data-action="edit-persona" title={`Edit ${persona}`} onClick={onEditPersona} className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-1)] hover:bg-[var(--bg-2)]">
+                                Edit <span className="truncate font-mono">{persona}</span>
                             </Button>
                         ) : null}
                     </div>

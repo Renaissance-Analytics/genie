@@ -15,7 +15,7 @@ export function tynnApart(error: unknown): TynnMismatchKind | null {
 export const isApart = (code: unknown): code is TynnMismatchKind => code === 'update-genie' || code === 'update-tynn';
 
 /** Tynn's own answer that it does not serve this Genie: the account refuses only the calls after it. */
-export async function answeredApart (response: { readonly status: number; json(): Promise<unknown> }): Promise<TynnMismatchKind | null> {
+export async function answeredApart(response: { readonly status: number; json(): Promise<unknown> }): Promise<TynnMismatchKind | null> {
     if (response.status !== 400 && response.status !== 426) return null;
     const kind = tynnApiRefusal(response.status, await response.json().catch(() => null))?.kind;
     return isApart(kind) ? kind : null;

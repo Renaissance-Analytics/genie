@@ -298,9 +298,9 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                         <Button size="xs" labelClassName="contents" type="button" data-action="word-wrap" aria-pressed={wordWrap} className={`${button} ${wordWrap ? 'bg-[var(--bg-3)]' : ''}`} title={wordWrap ? 'Word wrap: on' : 'Word wrap: off'} onClick={() => onPrefs({ wordWrap: !wordWrap })}><Icon name="wrap-text" size="xs" /></Button>
                     </>
                 ) : null}
-                {single ? null : <span className="text-[11px] text-[var(--fg-4)]">one per workspace</span>}
+                {single ? null : <span className="truncate text-[11px] text-[var(--fg-4)]">one per workspace</span>}
                 {popped ? (
-                    <Button size="xs" type="button" data-action="bring-back-files" className={button} title="Dock the panel back into the main window" onClick={onClose}>Dock it back</Button>
+                    <Button size="xs" type="button" data-action="bring-back-files" className={`${button} shrink-0 whitespace-nowrap`} title="Dock the panel back into the main window" onClick={onClose}>Dock it back</Button>
                 ) : (
                     // ONE VIEW MENU, NOT THREE WORDS (Tynn #945; the owner, 2026-11-20, on "Pop out" and "Close" in the header):
                     // Pin, Pop out and Close are its items. The trigger carries the pin lamp, so the dock's state still shows.

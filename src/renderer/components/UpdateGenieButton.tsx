@@ -36,7 +36,8 @@ export function UpdateGenieHere({ updates }: { readonly updates: GenieBridge['up
     useEffect(() => {
         let live = true;
         const off = updates.subscribe((s) => { if (live) setState(s); });
-        void updates.state().then((s) => { if (live) setState(s); }).catch((error: unknown) => console.error('[take over] Genie’s update could not be read.', error));
+        // What it was when it was asked for, never over what it has said since.
+        void updates.state().then((s) => { if (live) setState((now) => now ?? s); }).catch((error: unknown) => console.error('[take over] Genie’s update could not be read.', error));
         return () => { live = false; off(); };
     }, [updates]);
     return <UpdateGenieButton updates={{ state, check: () => updates.check(), download: () => updates.download(), install: () => updates.install(), openLauncher: () => updates.openLauncher?.() }} />;
