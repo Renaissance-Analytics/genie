@@ -296,6 +296,8 @@ export interface ChatFlyoutProps {
     approval?: Approval | null | undefined;
     /** A toast carries this approval (Tynn #730): it is answered THERE, and the chat shows a marker, not a second set of buttons. */
     approvalInToast?: boolean | undefined;
+    /** Whether A and D answer the request here (the window listens for them); its letters are drawn only then. */
+    approvalKeys?: boolean | undefined;
     /**
      * Open a file the chat names, in the agent's workspace (core/chat-file-links.ts). Absent = nowhere to open it (genie's
      * own chat), and file references stay plain text.
@@ -489,7 +491,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
-    thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
+    thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
     onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
     dockKeep, place = 'docked', onInUse,
 }: ChatFlyoutProps) {
@@ -1104,6 +1106,8 @@ function ChatFlyoutBody({
                         answering={answeringApproval ?? null}
                         refusal={approvalRefusal ?? null}
                         onAnswer={(id, note) => onAnswerApproval?.(id, note)}
+                        growsUp
+                        keys={approvalKeys}
                         agentName={thread?.name}
                         onTrustWorkspace={onTrustWorkspace}
                     />
@@ -1185,7 +1189,7 @@ function ChatFlyoutBody({
                         pasteImages
                         previewChars={30}
                         commands={toPromptCmds(commands)}
-                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
+                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval && approvalKeys ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
                         /*
                          * Its kept draft (genie#1261, core/chat-draft-keeper.ts): it starts from it — `defaultDraft`, read at
                          * mount, which never moves focus or a caret (genie#1235) — reports each change under its own chat, and
