@@ -44,6 +44,11 @@ export function updateIsIn(record: UpdateFailedRecord, running: string): boolean
     return record.from ? compareVersions(running, record.from) > 0 : false;
 }
 
+/** Whether a window has that update (Tynn #1364). */
+export function updateIsInWindow(record: UpdateFailedRecord, version: string, _client: string | null): boolean {
+    return updateIsIn(record, version);
+}
+
 const latest = (records: readonly (UpdateFailedRecord | null)[]): UpdateFailedRecord | null =>
     records.reduce<UpdateFailedRecord | null>((last, r) => (r !== null && (last === null || r.at > last.at) ? r : last), null);
 

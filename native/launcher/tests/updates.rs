@@ -235,27 +235,131 @@ fn retention_keeps_current_and_previous_and_deletes_what_nothing_runs() {
     assert!(r.code.join("browser").join(NEW).is_dir() && r.code.join("browser").join("2026.11.27-1").is_dir());
 }
 
-#[test]
-fn a_new_client_that_exits_at_once_three_times_running_goes_back_to_previous() {
-    let _one = one_at_a_time();
-    let (base, r, key) = setup("u-client-back");
+/// A launcher with the client NEW just applied; a window it opens is the fake client.
+fn client_applied(name: &str) -> (PathBuf, Roots, ed25519_dalek::SigningKey, Feed, Launcher, Wire) {
+    let (base, r, key) = setup(name);
     install_fakes(&r, &key, &base);
     let feed = Feed::start(&base.join("feed"));
     write_package(&feed.dir, &key, &fake_client_package(NEW));
     feed.publish("client", NEW, false);
-    let _l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
     let mut w = Wire::hello(&r);
     ok(&w.call("launcher.check", json!([])));
     ok(&w.call("launcher.apply", json!([{"track": "client"}])));
-    // The fake client exits at once and never attaches: a build that does not come up.
-    for _ in 0..3 {
+    (base, r, key, feed, l, w)
+}
+
+/// The fake client exits at once and never attaches: a build that does not come up.
+fn closes_at_once(w: &mut Wire, times: u32) {
+    for _ in 0..times {
         ok(&w.call("launcher.openWindow", json!([])));
         std::thread::sleep(Duration::from_millis(1500));
     }
+}
+
+fn client_file(r: &Roots) -> PathBuf {
+    r.runtime_dir().join("client-update.json")
+}
+
+#[test]
+fn a_new_client_that_exits_at_once_three_times_running_goes_back_to_previous() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, mut w) = client_applied("u-client-back");
+    closes_at_once(&mut w, 2);
+    assert_eq!(current(&r, "client"), NEW, "twice is not three times");
+    assert!(!client_file(&r).exists(), "and nothing is said of it yet");
+    closes_at_once(&mut w, 1);
     wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
     let updates = ok(&w.call("launcher.updates", json!([]))).clone();
     let said = updates["said"].as_str().unwrap_or("");
     assert!(said.contains(NEW) && said.contains(OLD), "the next window is told why: {updates}");
+    // Kept for genie-host, whose window says it (Tynn #1364): the two builds, when, and a code for why; no words.
+    wait_for("it is kept", 5, || client_file(&r).exists());
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(client_file(&r)).unwrap()).unwrap();
+    assert!(kept["at"].as_u64().map_or(false, |at| at > 1_700_000_000), "{kept}");
+    assert_eq!(kept, json!({"format": 1, "from": OLD, "to": NEW, "at": kept["at"], "why": "closed-as-it-started"}));
+    let why = |v: &Value| row(v, "client")["applyFailed"]["why"].as_str().unwrap_or("").to_string();
+    assert!(why(&updates).contains(NEW) && why(&updates).contains(OLD), "its row says why too: {updates}");
+    // The next launcher knows it as well.
+    let (_l2, mut w2) = launcher_again(&mut l, &r, &key, &feed);
+    let v = ok(&w2.call("launcher.updates", json!([]))).clone();
+    assert_eq!(why(&v), why(&updates), "{v}");
+    assert!(client_file(&r).exists());
+    // Asked again: it is no longer the news.
+    ok(&w2.call("launcher.apply", json!([{"track": "client"}])));
+    assert!(!client_file(&r).exists(), "asked again, it is gone");
+    let v = ok(&w2.call("launcher.updates", json!([]))).clone();
+    assert_eq!(why(&v), "", "{v}");
+    assert_eq!(current(&r, "client"), NEW);
+}
+
+#[test]
+fn a_client_goes_back_also_when_that_cannot_be_kept() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-client-back-unkept");
+    // A folder stands where the file is written first: the write fails.
+    std::fs::create_dir_all(r.runtime_dir().join("client-update.json.tmp").join("in-the-way")).unwrap();
+    closes_at_once(&mut w, 3);
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+    wait_for("its row says why", 5, || row(ok(&w.call("launcher.updates", json!([]))), "client")["applyFailed"]["why"].as_str().map_or(false, |y| y.contains(NEW)));
+    assert!(!client_file(&r).exists());
+    // The launcher goes on: the update can be asked again.
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    assert_eq!(current(&r, "client"), NEW);
+}
+
+#[test]
+fn a_client_that_came_up_and_is_closed_three_times_quickly_stays() {
+    // A person who opens Genie and closes it at once: it had come up, so the update stays, as before Tynn #1364.
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-client-closed-by-hand");
+    std::fs::write(r.data.join("fake-client-mode.txt"), "stay").unwrap();
+    for _ in 0..3 {
+        let c = w.call("launcher.openWindow", json!([]));
+        let pid = ok(&c)["pid"].as_u64().unwrap() as u32;
+        std::thread::sleep(Duration::from_millis(1500));
+        kill(pid);
+        wait_for("it is closed", 10, || !pid_alive(pid));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(current(&r, "client"), NEW);
+    assert_ne!(state(&r)["tracks"]["client"]["trial"], true, "{}", state(&r));
+    assert!(!client_file(&r).exists());
+}
+
+#[test]
+fn a_client_that_went_back_is_not_said_once_that_build_or_a_later_one_is_in_nor_from_a_file_that_is_not_the_launchers() {
+    let (_base, r, _key) = setup("u-client-back-over");
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    std::fs::create_dir_all(r.state_file().parent().unwrap()).unwrap();
+    let client_on = |build: &str| {
+        let mut st = genie_launcher::state::State::default();
+        st.point("client", build, "stable");
+        genie_launcher::state::write_atomic(&r.state_file(), &st).unwrap();
+    };
+    let start = || {
+        let shared = genie_launcher::updates::Shared::default();
+        shared.keep_in(&r);
+        genie_launcher::updates::restore(&shared, &r);
+    };
+    let back = json!({"format": 1, "from": OLD, "to": NEW, "at": 7, "why": "closed-as-it-started"});
+    let keep = |v: String| std::fs::write(client_file(&r), v).unwrap();
+    client_on(OLD);
+    keep(back.to_string());
+    start();
+    assert!(client_file(&r).exists(), "CONTROL: still on the old one, it is kept");
+    for build in [NEW, "2026.11.27-1"] {
+        client_on(build);
+        keep(back.to_string());
+        start();
+        assert!(!client_file(&r).exists(), "{build} is in");
+    }
+    // Not as the launcher writes it: it is left alone, and the launcher starts.
+    for bad in ["{".to_string(), "7".to_string(), json!({"from": OLD, "to": "words", "at": 7, "why": "closed-as-it-started"}).to_string(), json!({"from": OLD, "to": NEW, "at": 7, "why": "words"}).to_string(), format!("{}{}", back, " ".repeat(5000))] {
+        keep(bad.clone());
+        start();
+        assert_eq!(std::fs::read_to_string(client_file(&r)).unwrap(), bad);
+    }
 }
 
 // --- the host: drain, stop, wait for the pid, point, start, restore once; or back ------------------------------------

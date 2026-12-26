@@ -87,3 +87,8 @@ export function launcherFailedFile(home: string, build: string, log: (line: stri
         close: () => { watcher?.close(); watcher = null; listeners.clear(); },
     };
 }
+
+/** The window's own update, taken back by the launcher (Tynn #1364). */
+export function launcherClientFailedFile(_home: string, _log: (line: string) => void): UpdateFailedSource & { close(): void } {
+    return { read: () => null, clear: () => {}, close: () => {} };
+}
