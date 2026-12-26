@@ -38,11 +38,9 @@ export type TynnAgentToken =
         /** Why it has no place in Tynn here, when that is why (Tynn #1315). */
         readonly conflict?: TynnConflict };
 export type TynnFailure = NonNullable<Extract<TynnAgentToken, { status: 'failed' }>['code']>;
-const TYNN_NOTES: Record<TynnFailure, string> = {
+const TYNN_NOTES: Record<Exclude<TynnFailure, TynnMismatchKind>, string> = {
     refused: 'Genie is not signed in to Tynn, so this agent started without its Tynn tools. They come back by themselves when you sign in (Settings → Accounts).',
     offline: 'Tynn could not be reached, so this agent started without its Tynn tools. They come back when Genie signs in to Tynn again, or restart this agent once Tynn answers.',
-    'update-genie': tynnKeyNote('update-genie'),
-    'update-tynn': tynnKeyNote('update-tynn'),
     inactive: tynnKeyNote('revoked'),
     conflict: tynnConflictNote({ why: 'answer' }),
     pending: tynnKeyNote('unconfirmed'),
@@ -50,7 +48,7 @@ const TYNN_NOTES: Record<TynnFailure, string> = {
 };
 /** What an agent's chat says when it started without its Tynn tools, wherever it was started from. */
 export const tynnUnavailableNote = (code: TynnFailure, through: string | null = null, key?: TynnKeyState, conflict?: TynnConflict): string =>
-    `Tynn unavailable — ${key ? tynnKeyNote(key) : code === 'conflict' && conflict ? tynnConflictNote(conflict) : through ? `Tynn could not be reached through the proxy ${through}, so this agent started without its Tynn tools. Check that proxy, then restart this agent.` : TYNN_NOTES[code] ?? TYNN_NOTES.refused} Nothing else is affected, and no shared workspace credential was used.`;
+    `Tynn unavailable — ${key ? tynnKeyNote(key) : isApart(code) ? tynnKeyNote(code) : code === 'conflict' && conflict ? tynnConflictNote(conflict) : through ? `Tynn could not be reached through the proxy ${through}, so this agent started without its Tynn tools. Check that proxy, then restart this agent.` : TYNN_NOTES[code] ?? TYNN_NOTES.refused} Nothing else is affected, and no shared workspace credential was used.`;
 /** What the click that mounted an agent says when it has no Tynn key yet (Tynn #1016). */
 export function mountNote(name: string, failed: Extract<TynnAgentToken, { status: 'failed' }>, signedIn: boolean): string {
     if (failed.key) return tynnKeyWords(failed.key);

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { chmod, lstat, readFile, rm } from 'node:fs/promises';
-import { TYNN_META_PATH, tynnApiRefusal, tynnMetaVerdict, TynnVersionMismatch, withTynnVersion, type TynnMismatch, type TynnMismatchKind } from '../core/tynn-api-version.js';
+import { isUnchecked, TYNN_META_PATH, tynnApiRefusal, tynnMetaVerdict, TynnVersionMismatch, withTynnVersion, type TynnMismatch, type TynnMismatchKind } from '../core/tynn-api-version.js';
 import { signInCodeFrom, tynnSignInUrl } from '../core/tynn-sign-in.js';
 import { TynnTooOldError, tynnTooOld, type TynnTooOld, type TynnTooOldLatch } from '../core/tynn-too-old.js';
 import { HOST_TYNN_TOO_OLD } from './tynn-too-old-latch.js';
@@ -57,6 +57,8 @@ export interface TynnAccountPorts {
 
 /** How long a verdict of /api/meta stands before a refused call asks again (a Tynn may be upgraded under Genie). */
 const META_RECHECK_MS = 5 * 60 * 1000;
+/** ...and before one that was no verdict at all, a proxy's answer say, is asked for again (Tynn #1313). */
+const UNCHECKED_RECHECK_MS = 15_000;
 
 /**
  * A path that answered 404 while /me still answered 200 does not ask /me again for this long (Tynn #755). A 404 is Tynn's
@@ -404,7 +406,7 @@ export class TynnAccount implements TynnAccountPort {
         if (res.status >= 500) return;
         const body = await res.json().catch(() => null);
         this.#metaAt = (this.#ports.now ?? Date.now)();
-        this.#noteMismatch(tynnMetaVerdict(res.status, body, this.#metaAt, this.#ports.genieVersion ?? null));
+        this.#noteMismatch(tynnMetaVerdict(res.status, body, this.#metaAt, this.#ports.genieVersion ?? null, this.status().signedIn));
     }
 
     /**
@@ -523,8 +525,8 @@ export class TynnAccount implements TynnAccountPort {
         const latched = this.#tooOldLatch.current();
         if (latched) throw new TynnTooOldError(latched);
         if (this.#mismatch !== null) {
-            // Asked again at most every META_RECHECK_MS: Tynn may have been upgraded (or Genie updated) since.
-            if ((this.#ports.now ?? Date.now)() - this.#metaAt >= META_RECHECK_MS) await this.#checkMeta(init.signal);
+            // Asked again at most every META_RECHECK_MS (sooner when the version was not read): Tynn may have been upgraded (or Genie updated) since.
+            if ((this.#ports.now ?? Date.now)() - this.#metaAt >= (isUnchecked(this.#mismatch.kind) ? UNCHECKED_RECHECK_MS : META_RECHECK_MS)) await this.#checkMeta(init.signal);
             if (this.#mismatch !== null) throw new TynnVersionMismatch(this.#mismatch.kind, this.#mismatch.reason);
         }
         const res = await this.#fetch(path, init, credential);

@@ -1,3 +1,5 @@
+import { isUnchecked, uncheckedWords, type TynnUnchecked } from './tynn-api-version.js';
+
 /**
  * WHY AN AGENT HAS NO TYNN IN A TAKE OVER (Tynn #1230). Its workspace is linked to Tynn and Genie could not give the terminal the
  * agent's own key, so the name is denied there and the window says so in one line. A workspace with no link has nothing to say.
@@ -15,8 +17,9 @@ const WHY = {
     workspace: 'the workspace’s link to Tynn could not be read. Check the workspace, then open it again.',
     failed: 'Genie could not get its key. Close this window and open it again.',
 } as const;
-export type NoTynn = keyof typeof WHY;
-export const NO_TYNN_REASONS = Object.keys(WHY) as readonly NoTynn[];
+/** One of these, or Tynn's version could not be checked and the status that came instead (Tynn #1313). */
+export type NoTynn = keyof typeof WHY | TynnUnchecked;
+export const NO_TYNN_REASONS = Object.keys(WHY) as readonly (keyof typeof WHY)[];
 
-export const isNoTynn = (value: unknown): value is NoTynn => typeof value === 'string' && Object.hasOwn(WHY, value);
-export const noTynnWords = (why: NoTynn): string => `This agent has no Tynn in this window: ${WHY[why]}`;
+export const isNoTynn = (value: unknown): value is NoTynn => typeof value === 'string' && (Object.hasOwn(WHY, value) || isUnchecked(value));
+export const noTynnWords = (why: NoTynn): string => `This agent has no Tynn in this window: ${isUnchecked(why) ? `${uncheckedWords(why)}. A proxy or a sign-in page may have answered instead of Tynn. Open it again once that works.` : WHY[why]}`;

@@ -145,7 +145,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
 
     /** Signed out or unreachable: the failures a sign-in can cure. The rest need the person, and are not restarted in a loop. */
-    const SIGN_IN_CURES: ReadonlySet<TynnFailure> = new Set<TynnFailure>(['refused', 'offline', 'update-genie', 'update-tynn']);
+    const signInCures = (code: TynnFailure): boolean => code === 'refused' || code === 'offline' || isApart(code);
 
     const about = (held: Held, tynn: TynnSessionPort | null) => ({
         workspacePath: held.path, agent: held.agent, tynn,
@@ -204,7 +204,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
     /** Mounted by a click, and still without a key that a sign-in (another person's too) or Tynn's answer would bring. */
     const owing = new Map<string, { readonly held: Held; readonly code: TynnFailure }>();
-    const comesByItself = (result: TynnAgentToken): boolean => result.status === 'failed' && (!result.key || result.key === 'not-allowed') && SIGN_IN_CURES.has(result.code ?? 'refused');
+    const comesByItself = (result: TynnAgentToken): boolean => result.status === 'failed' && (!result.key || result.key === 'not-allowed') && signInCures(result.code ?? 'refused');
     const mounted = (held: Held, result: TynnAgentToken): void => {
         const id = held.agent.id;
         heard(id, result);
@@ -316,7 +316,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             if (held) mounted(held, await keyOf(held, tynn)); else { owing.delete(id); finished(id); }
         }
         for (const [id, code] of [...without]) {
-            if (!(signedIn && SIGN_IN_CURES.has(code)) && !(asked.secretsMoved && code === 'storage')) continue;
+            if (!(signedIn && signInCures(code)) && !(asked.secretsMoved && code === 'storage')) continue;
             const was = prepared.get(id), held = was ? now(was) : null;
             if (!held) continue;
             const result = await keyOf(held, tynn);

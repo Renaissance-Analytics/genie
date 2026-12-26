@@ -1,5 +1,5 @@
 import type { TynnMismatchKind } from './tynn-api-version.js';
-import { APART_WORDS } from './tynn-apart.js';
+import { apartWords, isApart } from './tynn-apart.js';
 import { tynnKeyWords } from './tynn-key-state.js';
 
 /**
@@ -43,11 +43,11 @@ export const LOOK_AGAIN_MS = 15_000;
 const LATER = 'It waits in this workspace’s list of agents, where you can cancel.';
 /** What the question before a Delete says about Tynn, under what goes and what stays. */
 export function outlookWords(outlook: ArchiveOutlook): string | null {
+    if (isApart(outlook)) return `${apartWords(outlook).why}, so it is archived there ${apartWords(outlook).until}. ${LATER}`;
     switch (outlook) {
         case 'archives': return 'You can restore it under Archived in this workspace’s list of agents.';
         case 'signed-out': return `Nobody is signed in to Tynn here, so it is archived there after you sign in. ${LATER}`;
         case 'no-answer': return `Tynn does not answer now, so it is archived there once it does. ${LATER}`;
-        case 'update-genie': case 'update-tynn': return `${APART_WORDS[outlook].why}, so it is archived there ${APART_WORDS[outlook].until}. ${LATER}`;
         case 'cannot-restore': return `Tynn cannot restore an agent yet, so it is archived there once it can. ${LATER}`;
         case 'not-allowed': return 'It is deleted on this computer only. Tynn has no such project for your account, or your account may not change its agents.';
         default: return null;
@@ -57,11 +57,11 @@ export function outlookWords(outlook: ArchiveOutlook): string | null {
 export const forEveryone = (outlook: ArchiveOutlook): boolean => outlook !== null && outlook !== 'not-allowed';
 
 export function leavingWords(state: LeavingState): string {
+    if (isApart(state)) return `Deleted here. ${apartWords(state).why}, so it is archived in Tynn ${apartWords(state).until}.`;
     switch (state) {
         case 'sending': return 'Deleted here. It is being archived in Tynn.';
         case 'signed-out': return 'Deleted here. It is archived in Tynn once the account that deleted it is signed in.';
         case 'no-answer': return 'Deleted here. It is archived in Tynn once Tynn answers.';
-        case 'update-genie': case 'update-tynn': return `Deleted here. ${APART_WORDS[state].why}, so it is archived in Tynn ${APART_WORDS[state].until}.`;
         case 'cannot-restore': return 'Deleted here. It is archived in Tynn once Tynn can restore agents.';
         case 'used-again': return 'Deleted here, but somebody has set it up again since, so it is not archived.';
         case 'not-allowed': return 'Deleted on this computer only. Tynn has no such project for your account, or your account may not change its agents.';
@@ -78,5 +78,5 @@ export function leavingChoices(state: LeavingState): readonly { readonly choice:
 
 export const RESTORE_SIGN_IN = 'Sign in to Tynn first (Settings → Accounts).';
 export const RESTORE_NO_ANSWER = 'Tynn did not answer. Try again.';
-export const restoreApart = (kind: TynnMismatchKind): string => `${APART_WORDS[kind].why}. You can restore it ${APART_WORDS[kind].until}.`;
+export const restoreApart = (kind: TynnMismatchKind): string => `${apartWords(kind).why}. You can restore it ${apartWords(kind).until}.`;
 export const RESTORE_REFUSED = tynnKeyWords('not-allowed').split(' So ')[0]!;

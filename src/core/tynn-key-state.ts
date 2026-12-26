@@ -1,5 +1,5 @@
 import type { TynnMismatchKind } from './tynn-api-version.js';
-import { APART_WORDS, isApart } from './tynn-apart.js';
+import { apartWords, isApart } from './tynn-apart.js';
 
 /**
  * WHAT IS THE MATTER WITH AN AGENT'S TYNN KEY ON THIS COMPUTER (Tynn #1289), as Tynn last said it when the agent started or
@@ -21,7 +21,7 @@ export type TynnKeyState =
     | 'not-allowed'
     /** Mounted with no key yet (Tynn #1016): nobody is signed in to Tynn here, or Tynn did not answer. It comes by itself. */
     | 'signed-out' | 'no-answer'
-    /** The same, while Genie and Tynn are too far apart in version, and which has to be updated (Tynn #1313). */
+    /** The same, while Genie and Tynn are too far apart in version, and which has to be updated, or Tynn's version could not be checked (Tynn #1313). */
     | TynnMismatchKind
     /** What Genie keeps of its keys could not be read or saved on this computer (Tynn #1338). The keychain is not what failed. */
     | 'not-kept';
@@ -46,7 +46,7 @@ export function tynnKeyWords(state: TynnKeyState): string {
     if (state === 'signed-out') return 'This agent gets its Tynn key when you sign in to Tynn (Settings → Accounts).';
     if (state === 'no-answer') return 'Tynn did not answer. This agent gets its Tynn key as soon as it does.';
     if (state === 'not-kept') return 'Genie could not read or save its record of this agent’s Tynn key, so it has no Tynn tools. Restart Genie, then start this agent again.';
-    if (isApart(state)) return `${APART_WORDS[state].why}, so this agent has no Tynn tools. It gets its Tynn key ${APART_WORDS[state].until}.`;
+    if (isApart(state)) return `${apartWords(state).why}, so this agent has no Tynn tools. It gets its Tynn key ${apartWords(state).until}.`;
     return `This agent is ${state} in Tynn, so it has no Tynn tools.`;
 }
 

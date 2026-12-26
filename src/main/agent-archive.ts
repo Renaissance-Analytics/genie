@@ -1,5 +1,5 @@
 import type { TynnMismatchKind } from '../core/tynn-api-version.js';
-import { answeredApart, tynnApart } from '../core/tynn-apart.js';
+import { answeredApart, isApart, tynnApart } from '../core/tynn-apart.js';
 import type { ArchiveAnswer, ArchiveOutlook, LeavingAgent, LeavingChoice, LeavingState } from '../core/agent-archive.js';
 import { leavingWords, restoreApart, RESTORE_NO_ANSWER, RESTORE_REFUSED, RESTORE_SIGN_IN } from '../core/agent-archive.js';
 import type { SyncFile } from './agent-sync-queue.js';
@@ -64,12 +64,12 @@ const TRIES = 3;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const canRestore = (a: Remote): boolean => typeof a.revision === 'number';
 const active = (a: Remote): string[] => a.tokens.filter((t) => t.active).map((t) => t.public_id.toLowerCase());
-const STATES: ReadonlySet<unknown> = new Set<LeavingState>(['sending', 'signed-out', 'no-answer', 'update-genie', 'update-tynn', 'cannot-restore', 'used-again', 'not-allowed']);
+const STATES: ReadonlySet<unknown> = new Set<LeavingState>(['sending', 'signed-out', 'no-answer', 'cannot-restore', 'used-again', 'not-allowed']);
 function parsed(text: string): Leaving[] {
     const list: unknown = JSON.parse(text);
     if (!isRecord(list) || list.version !== 1 || !Array.isArray(list.agents)) throw new Error('not this list');
     for (const e of list.agents) {
-        if (!isRecord(e) || ![e.id, e.workspaceId, e.name, e.provider, e.userId, e.projectId, e.remoteId].every((v) => typeof v === 'string') || typeof e.askedAt !== 'number' || !STATES.has(e.state) || (e.seen !== null && !Array.isArray(e.seen))) throw new Error('not this list');
+        if (!isRecord(e) || ![e.id, e.workspaceId, e.name, e.provider, e.userId, e.projectId, e.remoteId].every((v) => typeof v === 'string') || typeof e.askedAt !== 'number' || !(STATES.has(e.state) || isApart(e.state)) || (e.seen !== null && !Array.isArray(e.seen))) throw new Error('not this list');
     }
     return list.agents as unknown as Leaving[];
 }
