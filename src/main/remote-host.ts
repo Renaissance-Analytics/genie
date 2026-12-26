@@ -205,7 +205,9 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     // Whose value of a shared agent's setting it is (Tynn #1005): it may widen what an agent does here, and speaks to Tynn as this host's person.
     'agents.settleTynnSync',
     // Claude Code's own settings file on this machine (Tynn #1226): every Claude Code on that account reads it.
-    'agents.repairClaudeConfig'];
+    'agents.repairClaudeConfig',
+    // A file Codex takes its orders from (Tynn #1246).
+    'agents.switchOffCodexEntry', 'agents.putBackCodexEntry'];
 /** One of the sign-ins (Tynn #896), checked in one place: #signInRefusal. */
 const isSignIn = (method: string): boolean => (SIGN_IN_METHODS as readonly string[]).includes(method);
 

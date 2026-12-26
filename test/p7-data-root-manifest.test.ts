@@ -171,7 +171,7 @@ describe('what a lock or a write leaves inside a state folder is machine, not st
         expect(classifyDataPath('browser/ws-1/main/LOCK.lock')?.kind).toBe('state');
         // Said by state FOLDER rules only, each pattern anchored at the end of a name.
         const saying = DATA_ROOT_RULES.filter((r) => r.transient !== undefined);
-        expect(saying.map((r) => r.path).sort()).toEqual(['agent-archive/', 'agent-credentials/', 'agent-mounts/', 'agent-sync/', 'credentials/', 'runtime/inbox/', 'runtime/sessions/']);
+        expect(saying.map((r) => r.path).sort()).toEqual(['agent-archive/', 'agent-credentials/', 'agent-mounts/', 'agent-sync/', 'codex-switched-off/', 'credentials/', 'runtime/inbox/', 'runtime/sessions/']);
         for (const r of saying) { expect(r.kind).toBe('state'); for (const pattern of r.transient!) { expect(pattern.endsWith('$'), pattern).toBe(true); expect(() => new RegExp(pattern)).not.toThrow(); } }
     });
 });
@@ -330,6 +330,7 @@ const NOT_THE_ROOTS: ReadonlyArray<{ readonly why: string; readonly names: reado
     { why: 'a project’s package files, read to learn what it runs', names: ['package.json', 'package-lock.json', 'yarn.lock'] },
     { why: 'inside a plugin or GApp package, or the plugin Genie generates for an agent', names: ['genie-package.json', 'plugin.json'] },
     { why: 'Codex’s own hooks, in its main home or a plugin’s package: looked for and never written (Tynn #1187)', names: ['hooks.json'] },
+    { why: 'Codex’s own file that an organisation sets over the others, in its folder: read and never written (Tynn #1246)', names: ['managed_config.toml'] },
     { why: 'files of a runtime Genie installed (under genie2-toolchain/, machine) or of the OS', names: ['php.ini', 'Thumbs.db'] },
     { why: 'Genie 1’s database and its CA files, in Genie 1’s own folder: read once for the import, never written', names: ['genie.db', 'gen-ca.crt', 'gen-ca.key'] },
     { why: 'inside the installed app, beside the built host.js: written by the build and only read (Tynn #1318)', names: ['host-identity.json'] },

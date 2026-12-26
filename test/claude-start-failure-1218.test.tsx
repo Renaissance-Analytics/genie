@@ -229,6 +229,7 @@ describe('what its button does', () => {
             fresh: async (id) => { did.push(`fresh ${id}`); return { ok: true }; },
             signIn: async (id) => { did.push(`sign in ${id}`); return { ok: false, reason: 'No login here.' }; },
             repair: async (id) => { did.push(`repair ${id}`); return { ok: true, done: true, put: null }; },
+            switchOff: async (id) => { did.push(`switch off ${id}`); return { ok: true, done: true, off: [] }; },
             act: async (action) => { did.push(JSON.stringify(action)); return { toolchain: { refusals } } as unknown as FeatureData; },
         };
         return { did, a };

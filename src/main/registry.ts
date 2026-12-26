@@ -20,6 +20,7 @@ import { Store, type RecordChange, type RecordPatch, type WorkspaceRecord } from
 export type RegistryStore = Pick<Store, 'readWorkspaces' | 'readAgents' | 'readRunningAtQuit' | 'readInterruptedAtQuit' | 'beginRestore' | 'restoreStarted' | 'changeWorkspaces' | 'changeAgents' | 'writeRunningAtQuit' | 'writeInterruptedAtQuit' | 'dropped'>;
 import { WIDER_KEYS, isWider, splitShared, type WiderKey, type WiderSettings } from '../core/shared-agent-settings.js';
 import { withMcpSeen, withWorkspaceMcpServer } from '../core/agent-mcp.js';
+import { newlyLeftOut, type McpLeftOut } from '../core/codex-not-used.js';
 import { isOsAgent, OS_WORKSPACE, withOsAgentPolicy } from '../core/os-agent.js';
 import { folderName } from '../core/workspace-name.js';
 import { envFileName } from '../core/dotenv.js';
@@ -850,6 +851,14 @@ export class Registry {
         const existing = this.#agents.find((a) => a.id === agentId);
         if (!existing || withMcpSeen(existing, names) === null) return existing ?? null;
         return this.#update(agentId, (a) => withMcpSeen(a, names) ?? a);
+    }
+
+    /** The entries of Codex's files it was started without (Tynn #1246). Back come those that were not known, or were others. */
+    async noteMcpLeftOut(agentId: AgentId, left: readonly McpLeftOut[]): Promise<readonly McpLeftOut[]> {
+        const before = this.#agents.find((a) => a.id === agentId)?.mcpLeftOut ?? [];
+        const fresh = newlyLeftOut(before, left);
+        if (fresh.length > 0 || before.length !== left.length) await this.#update(agentId, ({ mcpLeftOut: _old, ...rest }) => (left.length === 0 ? rest : { ...rest, mcpLeftOut: [...left] }));
+        return fresh;
     }
 
     /** What it hears from IssueWatch (Tynn #806); kept on the record like every other setting of the agent. */

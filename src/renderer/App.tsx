@@ -58,6 +58,7 @@ import { setDashboardFilter } from './dashboard-filter.js';
 import { useHostHome, withPickerStart } from './host-home.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
 import { fixStart, phoneStartFixes } from './start-fix.js';
+import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
@@ -2033,6 +2034,8 @@ function DesktopApp({ bridge }: AppProps) {
                 .then((picked) => (typeof picked === 'string' ? resolvedBridge.chooseProviderProgram!(provider, picked) : { ok: false as const }))
                 .then((r) => { if (r.ok) { refreshModels.current = true; setModelsAsked((n) => n + 1); } return r; })
         : null;
+    // An entry of a .codex/config.toml that Genie switched off, put back as it was (Tynn #1246): from the chat's line and from the settings.
+    const putBackEntry = (id: string, entry: string): Promise<CodexPutBack> => resolvedBridge ? resolvedBridge.agents.putBackCodexEntry(id, entry) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' });
     const modelsAgent = useRef<string | null>(null);
     const modelsWanted = parsed.surface === 'agent' && parsed.tab === 'settings';
     const modelsProvider = detail?.agent.provider ?? null;
@@ -2073,6 +2076,9 @@ function DesktopApp({ bridge }: AppProps) {
               // Its MCP servers (Tynn #628): Genie's own, every one a session reported, and the ones switched off.
               mcp: mcpRows({ mcpOff: detail?.agent.mcpOff, mcpOn: detail?.agent.mcpOn, mcpSeen: detail?.agent.mcpSeen }, detail?.agent.workspaceMcpOff ?? []),
               onSetMcpServer: (name, on) => resolvedBridge.agents.setMcpServer(agentId, name, on).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason }), (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })),
+              // What it does not use of Codex's own files (Tynn #1246). Who may put back is the Shell's to say.
+              codexNotUsed: detail?.agent.codexNotUsed ?? [],
+              onPutBackEntry: (id: string) => putBackEntry(agentId, id),
               // Its skills (Tynn #1114): the ones switched off, and the switch, as its MCP servers have.
               skillsOff: detail?.agent.skillsOff ?? [],
               onSetSkill: (name, on) => resolvedBridge.agents.setSkill(agentId, name, on).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason }), (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })),
@@ -2714,6 +2720,8 @@ function DesktopApp({ bridge }: AppProps) {
             onChatRetryEarlier={olderChat.retry}
             openedThreads={openedThreads}
             chatSession={chatDetail?.session ?? null}
+            entriesOff={switchedOffIds(chatDetail?.agent.codexNotUsed)}
+            onPutBackEntry={(agentId, id) => putBackEntry(agentId, id)}
             chatRefusal={chatDetail?.refusalHeld === true ? null : chatDetail?.refusal ?? null}
             pinned={pinned}
             // The chat rides every navigation (#258) — but arriving at ANOTHER workspace moves it to an agent of that
@@ -2916,6 +2924,7 @@ function DesktopApp({ bridge }: AppProps) {
                 fresh: (id) => resolvedBridge ? resolvedBridge.agents.restart(id, 'fresh') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
                 signIn: (id) => resolvedBridge ? resolvedBridge.providerLogin(id).then((r) => { if (r.ok) openCompanion(r, 'Log in'); return r; }) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
                 repair: (id, agreed) => resolvedBridge ? resolvedBridge.agents.repairClaudeConfig(id, agreed) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+                switchOff: (id, agreed) => resolvedBridge ? resolvedBridge.agents.switchOffCodexEntry(id, agreed) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
                 act: (action) => (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return data; }),
             })}
             // The notice's own answer (Tynn #1251): one button in two places, one way to do it.

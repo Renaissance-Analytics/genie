@@ -829,6 +829,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             restart: (agentId, kind) => answer('agents.restart', agentId, kind),
             previewDelete: (agentId, outcome, also) => answer('agents.previewDelete', agentId, outcome, [...also]),
             repairClaudeConfig: (agentId, agreed) => answer('agents.repairClaudeConfig', agentId, agreed),
+            switchOffCodexEntry: (agentId, agreed) => answer('agents.switchOffCodexEntry', agentId, agreed),
+            putBackCodexEntry: (agentId, id) => answer('agents.putBackCodexEntry', agentId, id),
             delete: (agentId, outcome, also, handoff) => answer('agents.delete', agentId, outcome, [...also], handoff === true),
             switchDriver: (agentId, to) => answer('agents.switchDriver', agentId, to),
             setBudget: (agentId, usd) => {

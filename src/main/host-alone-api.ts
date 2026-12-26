@@ -2,7 +2,7 @@ import type { MovePreview, MoveStatus } from '../core/workspace-move.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { SIGN_IN_METHODS, type RemoteMethod } from '../core/remote-protocol.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
-import { agentDetailFor } from './agent-detail.js';
+import { agentDetailFor, type AgentDetailPorts } from './agent-detail.js';
 import { ActivityFeeds, activityOfWorkspace } from './activity-feeds.js';
 import type { AgentSyncView } from '../core/agent-sync-state.js';
 import { agentOpsApi, agentOpsPorts, type AgentOpsWiring } from './agent-ops-api.js';
@@ -57,7 +57,7 @@ export const PHONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
  * after the remote host's own owner, read-only and workspace checks. Later families of P5d.5 join {@link HOST_ALONE_METHODS}.
  */
 export const CLIENT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
-    'agents.restart', 'agents.repairClaudeConfig', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
+    'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
     'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions',
     'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages',
     // What someone is typing (Tynn #730): with no window open, a client and a guest still see each other's.
@@ -138,6 +138,9 @@ export interface HostAlonePorts {
     /** Claude Code's damaged .claude.json (Tynn #1226), of the account in use. Absent = refused in words. */
     readonly repairClaudeConfig?: AgentOpsWiring['repairClaudeConfig'];
     readonly chatNotice?: AgentOpsWiring['chatNotice'];
+    /** The damaged entry of a workspace's .codex/config.toml, and what is switched off there now (Tynn #1246). Absent = refused, and none is known. */
+    readonly codexEntries?: AgentOpsWiring['codexEntries'];
+    readonly codexSwitchedOff?: AgentDetailPorts['codexSwitchedOff'];
     /** Each provider's model list, asked of its CLI once and kept. */
     readonly models: AgentOpsWiring['models'];
     readonly providerInstalled: AgentOpsWiring['providerInstalled'];
@@ -293,6 +296,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         signedIn: ports.signedIn ?? (() => true),
         applyOnStart: (id) => settingApplier.requested(id),
         ...(ports.chatNotice ? { chatNotice: ports.chatNotice } : {}),
+        ...(ports.codexEntries ? { codexEntries: ports.codexEntries } : {}),
         ...(ports.repairClaudeConfig ? { repairClaudeConfig: ports.repairClaudeConfig } : {}),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),
         ...(ports.renewTynnKey ? { renewTynnKey: ports.renewTynnKey } : {}),
@@ -342,7 +346,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         subscribeSnapshot: (listener) => registry.subscribe(listener),
         subscribeAgentRecords: (listener) => registry.subscribeAgentRecords(listener),
         find: (id) => registry.find(id as AgentId),
-        detailFor: (id) => agentDetailFor({ registry, engine: ports.engine(), cwdFor: ports.cwdFor, takeOver: ports.takeOver, mail: (agentId, limit) => ports.inbox.involving(agentId, limit), ...(ports.signedIn ? { providerSignedIn: ports.signedIn } : {}), ...(ports.tynnKeyState ? { tynnKeyState: ports.tynnKeyState } : {}), ...(ports.tynnSync ? { tynnSync: ports.tynnSync.view } : {}) }, id as AgentId),
+        detailFor: (id) => agentDetailFor({ registry, engine: ports.engine(), cwdFor: ports.cwdFor, takeOver: ports.takeOver, mail: (agentId, limit) => ports.inbox.involving(agentId, limit), ...(ports.signedIn ? { providerSignedIn: ports.signedIn } : {}), ...(ports.tynnKeyState ? { tynnKeyState: ports.tynnKeyState } : {}), ...(ports.tynnSync ? { tynnSync: ports.tynnSync.view } : {}), ...(ports.codexSwitchedOff ? { codexSwitchedOff: ports.codexSwitchedOff } : {}) }, id as AgentId),
         cwdFor: ports.cwdFor,
         startForWork: startOnDemand,
         ...(ports.saveUploads ? { saveUploads: ports.saveUploads } : {}),

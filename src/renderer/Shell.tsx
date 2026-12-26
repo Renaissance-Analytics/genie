@@ -362,6 +362,9 @@ export interface ShellProps {
     /** `Resume now` while the agent's provider login is held for its rate limit (Tynn #794). */
     onResumeLimit?: ((agentId: string) => unknown) | undefined;
     onProviderLogin?: ((agentId: string) => void) | undefined;
+    /** An entry of a .codex/config.toml that Genie switched off, put back (Tynn #1246); `entriesOff`: those of the chat's agent, off now. */
+    onPutBackEntry?: ((agentId: string, id: string) => Promise<import('../core/codex-not-used.js').CodexPutBack>) | undefined;
+    entriesOff?: string | undefined;
     /** Claude Code did not start (Tynn #1218): the button of its card. */
     onFixStart?: ((agentId: string, fix: import('../core/claude-start-failure.js').StartFix) => Promise<import('./components/StartFailureCard.js').StartFixAnswer>) | undefined;
     /** `Try again` for an agent whose account the provider paused (core/account-pause.ts). */
@@ -489,7 +492,7 @@ export const SHELL_WRITES = [
     'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
     'onAnswerDeckForm', 'onRestartAndSend', 'onResolveQueued', 'onAddAgent', 'onSaveToRepo', 'cloneOffers', 'onAddWorkspace', 'onWakeWorkspace', 'onAnswerCompliance',
     'onPauseAgent', 'onResumeAgent', 'onTynnRecheck', 'onTakeOver', 'onOpenScratchTerminal', 'onChooseProviderProgram', 'onRestartAgent',
-    'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onAccountRetry', 'onDesignLogin', 'onSaveChat', 'onMoveNow',
+    'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onPutBackEntry', 'onAccountRetry', 'onDesignLogin', 'onSaveChat', 'onMoveNow',
     'onSendAllKept', 'onSwitchToAccount', 'onStartAgent', 'onSafeModeStartAgent', 'onShareWorkstation', 'onAddWorkspaceFromGit', 'onAddWorkspaceFromTynn',
 ] as const satisfies readonly (keyof ShellProps)[];
 
@@ -602,6 +605,8 @@ function ShellBody({
     onResumeLimit,
     onProviderLogin,
     onFixStart,
+    onPutBackEntry,
+    entriesOff,
     onAccountRetry,
     onDesignLogin,
     onSaveChat,
@@ -1357,7 +1362,8 @@ function ShellBody({
                                 onAnswerApproval={readOnly ? undefined : (optionId, note) => onAnswerApproval(agentDetail.agent.id, optionId, note, pageSession?.pendingApproval ?? null)}
                                 onTrustWorkspace={scoped || readOnly ? undefined : trustFromCard(agentDetail.agent.workspaceId ?? null)}
                                 // Its settings are read, and drawn off, by one that may only look (Tynn #1265).
-                                ops={agentDetail.agent.fidelity === 'declared' ? agentOps : undefined}
+                                // An entry Genie switched off in the workspace's file is put back with full control only, here as in the chat (Tynn #1246).
+                                ops={agentDetail.agent.fidelity !== 'declared' ? undefined : (scoped || readOnly) && agentOps ? { ...agentOps, onPutBackEntry: undefined } : agentOps}
                                 files={files}
                                 workspace={workspaceFor(snapshot.agents.find((a) => a.id === agentDetail.agent.id)?.workspaceId ?? '') ?? undefined}
                                 takeOver={agentDetail.takeOver ?? null}
@@ -1632,6 +1638,7 @@ function ShellBody({
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
                         onFixStart={onFixStart} startInstead={startInstead(chatSession?.failure?.start)}
+                        entriesOff={entriesOff} onPutBackEntry={scoped || readOnly ? undefined : onPutBackEntry}
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}

@@ -7,7 +7,7 @@ import { nodeAgentConfigFs } from './agent-config-host.js';
 import { moveToTrash } from './agent-trash.js';
 import type { SyncAnswer } from '../core/agent-sync-state.js';
 import { sessionHostPort, type AgentOpsHostEngine } from './agent-ops-host-port.js';
-import { deleteAgent, diagnose, listModels, previewDelete, renewTynnKey, repairClaudeConfigFor, restartAgent, settleTynnSync, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
+import { deleteAgent, diagnose, listModels, previewDelete, putBackCodexEntryFor, renewTynnKey, repairClaudeConfigFor, switchOffCodexEntryFor, restartAgent, settleTynnSync, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
 import type { AgentEngine } from './agent-engine.js';
 import type { Finished } from './attention-store.js';
 import type { HostApiDeps } from './host-api.js';
@@ -51,6 +51,7 @@ export interface AgentOpsWiring {
     readonly withConfig?: <T>(path: string, run: () => Promise<T>) => Promise<T>;
     readonly repairClaudeConfig?: AgentOpsPorts['repairClaudeConfig'];
     readonly chatNotice?: AgentOpsPorts['chatNotice'];
+    readonly codexEntries?: AgentOpsPorts['codexEntries'];
     /** The host's lifecycle log: a changed setting is one line of it (Tynn #1053). Absent = nothing is logged. */
     readonly log?: AgentOpsPorts['log'];
 }
@@ -104,6 +105,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         signedIn: wiring.signedIn,
         ...(wiring.applyOnStart ? { applyOnStart: wiring.applyOnStart } : {}),
         ...(wiring.chatNotice ? { chatNotice: wiring.chatNotice } : {}),
+        ...(wiring.codexEntries ? { codexEntries: wiring.codexEntries } : {}),
         ...(wiring.repairClaudeConfig ? { repairClaudeConfig: wiring.repairClaudeConfig } : {}),
         ...(wiring.log ? { log: wiring.log } : {}),
         ...(wiring.leaveTynn ? { leaveTynn: wiring.leaveTynn } : {}),
@@ -137,6 +139,8 @@ export function agentOpsApi(ops: AgentOpsPorts, touch: () => void, engine: () =>
     return {
         restart: (id, kind, why) => restartAgent(ops, id, kind, why ?? (kind === 'fresh' ? 'fresh' : 'restart')).finally(touch),
         repairClaudeConfig: (id, agreed) => repairClaudeConfigFor(ops, id, agreed).finally(touch),
+        switchOffCodexEntry: (id, agreed) => switchOffCodexEntryFor(ops, id, agreed).finally(touch),
+        putBackCodexEntry: (id, entry) => putBackCodexEntryFor(ops, id, entry).finally(touch),
         previewDelete: (id, outcome, also) => previewDelete(ops, id, outcome, also),
         delete: (id, outcome, also, handoff) => deleteAgent(ops, id, outcome, also, { handoff }).finally(touch),
         switchDriver: (id, to) => switchDriver(ops, id, to).finally(touch),
