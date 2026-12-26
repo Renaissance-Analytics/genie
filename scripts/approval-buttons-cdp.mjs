@@ -232,7 +232,12 @@ try {
     await at(`#genie://agent/${wren.id}?tab=stream&chat=${atlas.id}`);
     was = await place('page', PAGE, 'npm run docs', { mouse: true, lies: false, letters: FULL });
     await onTo(was, 'npm run size');
-    await at(`#genie://agent/${wren.id}?tab=stream&chat=${wren.id}`); await quietly(false);
+    await at(`#genie://agent/${wren.id}?tab=stream&chat=${wren.id}`);
+    // What came while Do Not Disturb was on gets no notice when it is turned off; a window opened after that has them all.
+    await quietly(false); await page.send('Page.reload'); await sleep(1_000);
+    await waitForPageProbe(page);
+    await until('the held bridge again', () => page.evaluate('Array.isArray(window.heldPictures)'), 60_000);
+    await until('the page connection again', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60_000);
     was = await place('notice', NOTICE, 'npm run size', { mouse: false, lies: true, letters: NO_LETTERS });
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
