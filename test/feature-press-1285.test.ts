@@ -43,6 +43,8 @@ describe('feature actions as presses', () => {
         const update = (version?: string) => pressOfFeature({ kind: 'toolchain.update', tool: 'php', ...(version ? { version } : {}) });
         expect(update('8.4')).not.toEqual(update('8.5'));
         expect(update('8.4')).not.toEqual(pressOfFeature({ kind: 'toolchain.checkUpdates', tool: 'php' }));
+        const install = (browsers: string[]) => pressOfFeature({ kind: 'toolchain.installPlaywright', version: '1.60.0', browsers, consent: true });
+        expect(install(['chromium'])).not.toEqual(install(['firefox']));
         // Read as one list, not run together.
         expect(pressOfFeature({ kind: 'services.use', workspaceId: 'ab', serviceId: 'c' })).not.toEqual(pressOfFeature({ kind: 'services.use', workspaceId: 'a', serviceId: 'bc' }));
     });
