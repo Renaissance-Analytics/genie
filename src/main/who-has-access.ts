@@ -33,8 +33,8 @@ export interface WhoHasAccessPorts {
     /** Tynn said that this machine, by this id, is removed: kept, and its link to Tynn ends. */
     readonly removed: (workstationId: string) => Promise<void>;
     readonly addAgain: () => Promise<AccessAnswer>;
-    /** Read again from Tynn whom this machine lets in, before anybody's right is asked again. */
-    readonly rereadRole: () => Promise<void>;
+    /** Tynn has just narrowed whom this machine lets in: everybody's right is judged by that from now on, whatever a read of it says or fails to. */
+    readonly nowRestricted: () => void;
     readonly log?: (line: string) => void;
 }
 
@@ -90,7 +90,7 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
     };
 
     /** Asked of this machine's own call; a Tynn without it (404) is asked the older one, for a share link only. */
-    const ask = async (own: string, init: Parameters<Request>[1], olderPath: ((id: string) => string) | null, gone = GONE): Promise<{ ok: true; body: Body } | { ok: false; reason: string; status?: number; error?: unknown; off?: true }> => {
+    const ask = async (own: string, init: Parameters<Request>[1], olderPath: ((id: string) => string) | null, gone = GONE): Promise<{ ok: true; body: Body } | { ok: false; reason: string; status?: number; error?: unknown; aboutTheCode?: boolean; off?: true }> => {
         await ports.ready().catch(() => {});
         const account = ports.account();
         if (!account || !account.signedIn()) return { ok: false, reason: SIGNED_OUT };
@@ -103,7 +103,7 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
             if (res.ok) return { ok: true, body };
             if (saysRemoved(res.status, body)) { if (id !== null) await ports.removed(id); return { ok: false, reason: OFF_TYNN, off: true }; }
             if (res.status === 401 || res.status === 419) return { ok: false, reason: SIGNED_OUT };
-            return { ok: false, reason: res.status === 404 ? gone : said(body) ?? `Tynn refused (${res.status})`, status: res.status, error: body?.error };
+            return { ok: false, reason: res.status === 404 ? gone : said(body) ?? `Tynn refused (${res.status})`, status: res.status, error: body?.error, aboutTheCode: res.status === 422 && Array.isArray((body?.errors as { code?: unknown } | null | undefined)?.code) };
         } catch (error) {
             return { ok: false, reason: `Tynn could not be reached (${unreachable(error)})` };
         }
@@ -146,17 +146,16 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
         letFewerIn: async (typed) => {
             // The code is sent this once and kept nowhere, nor said in a refusal or a log.
             const code = typed.replace(/\s+/g, '');
-            if (!/^\d{6}$/.test(code)) return { ok: false, reason: 'Enter the 6 digits your authenticator app shows now.' };
+            if (!/^\d{6}$/.test(code)) return { ok: false, reason: 'Enter the 6 digits your authenticator app shows now.', at: 'code' };
             const asked = await ask('/role', { method: 'PUT', body: { role: TYNN_ROLE_RESTRICTED, code } }, null, 'Tynn did not change this. Look at the page again before you try it again.');
             if (!asked.ok) {
-                if (asked.error === 'two_factor_required') return { ok: false, reason: 'Turn on two-factor authentication in your Tynn account first, then try again.' };
+                if (asked.error === 'two_factor_required') return { ok: false, reason: 'Turn on two-factor authentication in your Tynn account first, then try again.', at: 'authenticator' };
                 if (asked.status === 429) return { ok: false, reason: 'Too many tries. Wait a minute, then try again.' };
                 // Tynn answers a machine that lets fewer in already as one it does not know: then there is nothing left to do.
                 const now = asked.status === 404 ? await itself() : null;
-                if (!(now?.ok && now.narrow)) return { ok: false, reason: asked.reason };
+                if (!(now?.ok && now.narrow)) return { ok: false, reason: asked.reason, ...(asked.aboutTheCode ? { at: 'code' as const } : {}) };
             }
-            // Who may be here is judged by what this machine is now, so that is read first.
-            await ports.rereadRole().catch((error: unknown) => ports.log?.(`access: whom this machine lets in was not read again at once: ${unreachable(error)}`));
+            ports.nowRestricted();
             return ended({ ok: true });
         },
         remove: async () => {

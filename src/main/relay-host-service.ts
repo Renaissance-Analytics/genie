@@ -152,6 +152,15 @@ export class RelayHostService {
         await this.register();
     }
 
+    /** Tynn has just made this machine one that lets fewer in (Tynn #1293): known without asking, so no failed read keeps anybody in. */
+    nowRestricted(): void {
+        this.#role = TYNN_ROLE_RESTRICTED;
+        this.#said = TYNN_ROLE_RESTRICTED;
+        this.#unbound = false;
+        if (this.#workstation) this.#workstation = { ...this.#workstation, role: TYNN_ROLE_RESTRICTED };
+        this.#changed();
+    }
+
     /** What Tynn says this machine is: Tynn's answer only; signed in, no answer is restricted. */
     async readRole(): Promise<void> {
         const account = this.#ports.account();
