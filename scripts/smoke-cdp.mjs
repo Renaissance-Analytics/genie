@@ -1338,7 +1338,10 @@ if (!approvalEnabled) {
             if (after > 0) break;
             await new Promise((r) => setTimeout(r, 250));
         }
-        check(after === 1, '40. "Take over" opens exactly ONE new window on a take-over route', `${after} target(s)`);
+        const said = await cdp.evaluate(`document.querySelector('[data-take-over-notice]')?.textContent ?? null`);
+        const drawn = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        if (drawn.result?.data) (await import('node:fs')).writeFileSync(shotPath('smoke-take-over.png'), Buffer.from(drawn.result.data, 'base64'));
+        check(after === 1, '40. "Take over" opens exactly ONE new window on a take-over route', `${after} target(s), and the page says ${JSON.stringify(said)}`);
     } else {
         check(false, '40. "Take over" opens exactly ONE new window on a take-over route', 'the Agent view never showed the control');
     }
