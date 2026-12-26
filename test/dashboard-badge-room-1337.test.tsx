@@ -48,6 +48,11 @@ describe('the row', () => {
         expect([badge.textContent, badge.getAttribute('aria-label')]).toEqual(['1', '1 approval']);
         expect(badge.getAttribute('title')).toContain('1 approval');
     });
+    it('and it is the same button, in the same colour', () => {
+        const as = (badge: Element) => [badge.className, badge.getAttribute('aria-expanded'), badge.tagName];
+        expect(as(draw(300))).toEqual(as(draw(1_200)));
+        expect(draw(300).className).toContain('text-[var(--warning)]');
+    });
     it('CONTROL: with room it is in words', () => {
         expect(draw(1_200).textContent).toBe('1 approval');
         expect(draw().textContent).toBe('1 approval');

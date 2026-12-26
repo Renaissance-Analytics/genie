@@ -3,12 +3,13 @@
  * WHAT WAITS HAS ITS OWN ROOM ON THE DASHBOARD'S ROW (Tynn #1337), in the real app with a real mouse. CI/test VM only.
  *
  *   npm ci && node node_modules/electron/install.js && npm run build
- *   GENIE_TEST_MACHINE=1 node scripts/dashboard-badge-cdp.mjs [out-dir]
+ *   GENIE_TEST_MACHINE=1 node scripts/dashboard-badge-cdp.mjs [out-dir] [long|many]
  *
  * One agent waits on an approval and has a plan, so its row has a badge and a current target. At 1024, 1280 and 1440 px, with
  * the chat as wide as it opens and as narrow as it goes, and at 720 px, where it folds away: the badge stands inside the Status
  * column, over nothing, named in full; no cell lies over the next; nothing scrolls sideways; and the badge opens what waits.
- * Exit 0 all proven, 1 not: every state is measured, also after one is wrong.
+ * It keeps its colour as a count, and opens the same. `long`: a long agent and workspace name beside an approval and a question.
+ * `many`: twelve questions beside the approval. Exit 0 all proven, 1 not: every state is measured, also after one is wrong.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -19,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 
-const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/dashboard-badge-1337'), PORT = 9565, INSPECT = 9566, started = Date.now(), sessions = [], checks = [];
+const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/dashboard-badge-1337'), MODE = process.argv[3] ?? 'one', PORT = 9565, INSPECT = 9566, started = Date.now(), sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -63,14 +64,17 @@ try {
     demand(process.env.CI === 'true' || process.env.GENIE_TEST_MACHINE === '1', 'refused: run only in CI or a test VM');
     demand(existsSync('dist/main/entry.js'), 'run from a built checkout');
     for (const port of [PORT, INSPECT]) { let busy = false; try { await targets(port); busy = true; } catch (e) { if (e.name === 'TimeoutError') busy = true; } demand(!busy, `debugger port ${port} occupied; no app touched`); }
-    root = mkdtempSync(join(tmpdir(), 'genie-dashboard-badge-')); const workspace = join(root, 'workspace'), runtime = join(root, '.genie', 'runtime'); mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
+    root = mkdtempSync(join(tmpdir(), 'genie-dashboard-badge-')); const workspace = join(root, MODE === 'long' ? 'customer-notifications-and-billing' : 'workspace'), runtime = join(root, '.genie', 'runtime'); mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
     const stub = join(root, 'stub-codex.mjs');
     copyFileSync(resolve('scripts/stub-codex.mjs'), stub); copyFileSync(resolve('scripts/provider-ticks.mjs'), join(root, 'provider-ticks.mjs')); chmodSync(stub, 0o755);
     const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1', GENIE2_CODEX_BINARY: stub };
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
-    const wren = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'wren' && a.provider === 'codex');
-    const atlas = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'atlas');
-    demand(wren && atlas, 'the seeded agents');
+    const agents = json(join(runtime, 'agents.json')) ?? [], wren = agents.find((a) => a.name === 'wren' && a.provider === 'codex');
+    demand(wren, 'the seeded agent');
+    if (MODE === 'long') { wren.name = 'release-and-migrations'; writeFileSync(join(runtime, 'agents.json'), JSON.stringify(agents)); }
+    const QUESTIONS = MODE === 'long' ? 1 : MODE === 'many' ? 12 : 0;
+    if (QUESTIONS) writeFileSync(join(runtime, 'attention.json'), JSON.stringify({ lists: [], finished: [], questions: Array.from({ length: QUESTIONS }, (_, i) => ({ id: `q_badge000${i}`, key: `badge-${i}`, agentId: wren.id, agentName: wren.name, workspaceId: wren.workspaceId, questions: [{ header: `Step ${i + 1}`, question: `Which way for step ${i + 1}?`, options: [{ label: 'This' }, { label: 'That' }] }], priority: 'normal', askedAt: new Date(started - 60_000).toISOString() })) }));
+    const NAMES = ['1 approval', ...(QUESTIONS ? [`${QUESTIONS} question${QUESTIONS === 1 ? '' : 's'}`] : [])];
     const fd = openSync(join(OUT, 'electron.log'), 'w'), electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
     if (process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
@@ -118,27 +122,27 @@ try {
     await until('its badge', () => page.evaluate((s) => Boolean(document.querySelector(s)), BADGE));
 
     /** The row and the header as they stand. `over`: what a cell's own content reaches past the start of the next cell. */
-    const measure = () => page.evaluate((id, s) => {
-        const row = document.querySelector(`[data-agent="${id}"]`), badge = document.querySelector(s), table = document.querySelector('[data-dashboard-table]');
+    const measure = () => page.evaluate((id) => {
+        const row = document.querySelector(`[data-agent="${id}"]`), badges = [...row.querySelectorAll('[data-waiting-badge]')], table = document.querySelector('[data-dashboard-table]');
         const box = (el) => { const r = el.getBoundingClientRect(); return { left: Math.round(r.left * 10) / 10, right: Math.round(r.right * 10) / 10 }; };
-        const cells = [...row.querySelectorAll(':scope > [data-column]')], b = badge.getBoundingClientRect();
+        const cells = [...row.querySelectorAll(':scope > [data-column]')];
         const over = cells.slice(0, -1).map((cell, i) => {
             const next = cells[i + 1].getBoundingClientRect().left, reach = Math.max(...[cell, ...cell.querySelectorAll('span, button, svg')].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect().right));
             return [cell.dataset.column, Math.round((reach - next) * 10) / 10];
         }).filter(([, by]) => by > 0.5);
-        const points = [0.1, 0.5, 0.9].map((x) => { const hit = document.elementFromPoint(b.left + b.width * x, b.top + b.height / 2); return Boolean(hit) && (hit === badge || badge.contains(hit)); });
+        const free = (badge) => { const b = badge.getBoundingClientRect(); return [0.1, 0.5, 0.9].every((x) => { const hit = document.elementFromPoint(b.left + b.width * x, b.top + b.height / 2); return Boolean(hit) && (hit === badge || badge.contains(hit)); }); };
         return {
             columns: cells.map((c) => c.dataset.column), headers: [...document.querySelectorAll('[data-column-header]')].map((h) => h.dataset.columnHeader),
-            status: box(row.querySelector('[data-column="status"]')), badge: { ...box(badge), text: badge.textContent.trim(), name: badge.getAttribute('aria-label') ?? badge.textContent.trim(), title: badge.title }, over, points,
+            status: box(row.querySelector('[data-column="status"]')), badges: badges.map((badge) => { const c = getComputedStyle(badge); return { ...box(badge), text: badge.textContent.trim(), name: badge.getAttribute('aria-label') ?? badge.textContent.trim(), title: badge.title, free: free(badge), colour: [c.color, c.backgroundColor, c.borderTopColor].join(' ') }; }), over,
             chat: document.querySelector('[data-chat="pinned"]')?.getAttribute('data-chat-place') ?? null, chatWidth: Math.round(document.querySelector('[data-chat="pinned"]')?.getBoundingClientRect().width ?? 0),
             board: Math.round(table.getBoundingClientRect().width), scrolls: table.scrollWidth > table.clientWidth + 1 || document.documentElement.scrollWidth > window.innerWidth,
         };
-    }, wren.id, BADGE);
+    }, wren.id);
     const state = async (name) => {
         const m = await measure();
-        check(`${name}-badge-in-its-column`, m.badge.left >= m.status.left - 0.5 && m.badge.right <= m.status.right + 0.5 && m.points.every(Boolean), 'the badge stands in the Status column, and nothing lies over it', { status: m.status, badge: m.badge, points: m.points });
+        check(`${name}-badge-in-its-column`, m.badges.length === NAMES.length && m.badges.every((b) => b.left >= m.status.left - 0.5 && b.right <= m.status.right + 0.5 && b.free), 'each badge stands in the Status column, and nothing lies over it', { status: m.status, badges: m.badges });
         check(`${name}-no-cell-over-the-next`, m.over.length === 0 && !m.scrolls && JSON.stringify(m.columns) === JSON.stringify(m.headers), 'no cell lies over the next, nothing scrolls sideways, the headers are the cells', { board: m.board, chat: m.chat, chatWidth: m.chatWidth, columns: m.columns, over: m.over, scrolls: m.scrolls });
-        check(`${name}-badge-named`, m.badge.name === '1 approval' && ['1', '1 approval'].includes(m.badge.text) && (m.badge.text !== '1' || m.badge.title.includes('1 approval')), 'it is named in full, also where it shows its count', m.badge);
+        check(`${name}-badge-named`, JSON.stringify(m.badges.map((b) => b.name)) === JSON.stringify(NAMES) && m.badges.every((b) => b.text === b.name || (b.text === b.name.split(' ')[0] && b.title.includes(b.name))), 'it is named in full, also where it shows its count', m.badges.map((b) => [b.text, b.name, b.title]));
         await shot(name);
         return m;
     };
@@ -152,15 +156,29 @@ try {
         await sleep(600);
     };
     const seen = {};
+    if (MODE !== 'one') for (const width of [1440, 1280, 1024]) { await size(width); await state(`${MODE}-${width}`); }
+    else {
     for (const width of [1440, 1280, 1024]) { await size(width); seen[width] = await state(`${width}-chat`); }
     await size(1440); await chatTo(1_000);
     for (const width of [1440, 1280, 1024]) { await size(width); seen[`${width}n`] = await state(`${width}-chat-narrow`); }
     check('CONTROL-the-chat-is-narrower', seen['1280n'].chatWidth < seen[1280].chatWidth && seen['1280n'].board > seen[1280].board, 'the two chats are not one', { wide: seen[1280].chatWidth, narrow: seen['1280n'].chatWidth });
     await size(720); const folded = await state('720-chat-folded');
     check('CONTROL-720-the-chat-is-folded', folded.chat === 'folded', 'it is folded away', folded.chat);
-    await size(1280); await press(BADGE); await sleep(400);
-    check('the-badge-opens-what-waits', await page.evaluate((id) => Boolean(document.querySelector(`[data-waiting-items="${id}"] [data-approval]`)), wren.id), 'one press on it, and the request is under the row', null);
-    await shot('1280-opened');
+    // As its words and as its count alone: the same colour, and one press opens the same request under the row.
+    const all = Object.entries({ ...seen, 720: folded }), inWords = all.find(([, m]) => m.badges[0].text !== '1'), counted = all.find(([, m]) => m.badges[0].text === '1');
+    check('CONTROL-both-were-seen', inWords && counted, 'a badge in words and one that shows its count', { inWords: inWords?.[0], counted: counted?.[0] });
+    check('a-count-keeps-its-colour', inWords && counted && inWords[1].badges[0].colour === counted[1].badges[0].colour, 'the colours are the same', [inWords?.[1].badges[0].colour, counted?.[1].badges[0].colour]);
+    for (const [how, found] of [['words', inWords], ['count', counted]]) {
+        if (!found) continue;
+        await size(1440); await chatTo(found[0].endsWith('n') ? 1_000 : -1_000); await size(parseInt(found[0], 10));
+        const text = (await measure()).badges[0].text;
+        await press(BADGE); await sleep(400);
+        const opened = await page.evaluate((id) => document.querySelector(`[data-waiting-items="${id}"] [data-approval-question]`)?.textContent.trim() ?? null, wren.id);
+        check(`the-badge-opens-what-waits-${how}`, (text === '1') === (how === 'count') && opened === 'npm run lint', 'one press on it, and the request is under the row', { at: found[0], text, opened });
+        await shot(`opened-${how}`);
+        await press(BADGE); await sleep(400);
+    }
+    }
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
     failure = e.stack ?? String(e); console.error(failure);
