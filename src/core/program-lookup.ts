@@ -190,7 +190,7 @@ export function resolveProgram(name: string, ports: LookupPorts = { platform: pr
  * kept: asked again, it looks again.
  */
 export function startsByName(name: string, ports: { readonly env: Readonly<Record<string, string | undefined>>; readonly folder: string; readonly runs: (path: string) => boolean }): boolean {
-    return ports.env['PATH'] !== posix.resolve(ports.folder, name);
+    return (ports.env['PATH'] ?? '/bin:/usr/bin').split(':').some((place) => ports.runs(posix.resolve(ports.folder, place, name)));
 }
 
 /** Why a name can't be started, in words. Names no path that isn't there. */
