@@ -70,6 +70,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     url(): string | null { return this.#status.url; }
     unavailable(): string | null { return this.#status.unavailable; }
     locked(): boolean { return this.#status.locked; }
+    neverLocks(): boolean { return false; }
     activePin(): { code: string; expiresAt: number } | null { return this.#status.pin; }
     pinEnded(): PinEnded | null { return this.#status.pinEnded ?? null; }
     devices(): Device[] { return [...this.#status.devices]; }

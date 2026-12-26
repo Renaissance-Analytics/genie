@@ -152,6 +152,8 @@ export interface RemoteAccessStatus {
     readonly url: string | null;
     readonly unavailable: string | null;
     readonly locked: boolean;
+    /** A cloud machine, which is never locked (Tynn #1323); absent = it can be. */
+    readonly neverLocks?: boolean;
     readonly pin: { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751); absent from an older host = not said. */
     readonly pinEnded?: PinEnded | null;
@@ -269,6 +271,9 @@ export class RemoteAccessHost {
         await this.#devices.flushed();
     }
 }
+
+/** Tynn's word on whether this is a cloud machine, given to the lock. */
+export function cloudNeverLocks(_access: RemoteAccessHost, _cloud: boolean | null, _log: (message: string) => void): void {}
 
 /** What genie-host tells its local windows about remote access. */
 export type RemoteAccessEvent = { readonly kind: 'status'; readonly status: RemoteAccessStatus };

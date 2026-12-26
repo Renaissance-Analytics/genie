@@ -20,7 +20,7 @@ export interface RelayHostServicePorts {
     /** The `remote_access` setting. */
     readonly enabled: () => boolean;
     /** Tynn's role for this sign-in. `unbound`: Tynn answered, and this sign-in is not bound to a workstation (its own null). */
-    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean; /** Tynn's answer says the machine of this sign-in is removed; its id when it names one. */ readonly removed?: { readonly workstationId: string | null } | undefined }>;
+    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean; /** Whether this is a cloud machine; absent = Tynn did not say. */ readonly cloud?: boolean | undefined; /** Tynn's answer says the machine of this sign-in is removed; its id when it names one. */ readonly removed?: { readonly workstationId: string | null } | undefined }>;
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
     readonly start: (input: { host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }) => RelayHostHandle;
     readonly onChange: () => void;
@@ -94,6 +94,7 @@ export class RelayHostService {
     }
     said(): TynnRole | null { return this.#said; }
     role(): TynnRole | null { return this.#role; }
+    cloud(): boolean | null { return null; }
 
     /** Register with the Tynn in use, one at a time. Genie 1's record arriving during a run gets a run of its own. */
     register(legacy: LegacyIdentity | null = null): Promise<void> {
