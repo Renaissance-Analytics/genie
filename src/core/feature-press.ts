@@ -232,6 +232,14 @@ export const marketplacePress = (packageId: string): AtWork => ({ action: 'marke
 /** Something done to a workspace, and to which part of it: a setting by its key, a repo by its name. */
 export const workspacePress = (action: Extract<HostActionName, `workspace.${string}`>, workspaceId: string, ...part: readonly string[]): AtWork => ({ action, of: markOf(workspaceId, ...part) });
 
+/** A workspace being added, which has no id yet: by where it will be, or by what it is made from. */
+export const addPress = {
+    made: (_parent: string, _name: string): AtWork => workspacePress('workspace.add', ''),
+    built: (_source: string): AtWork => workspacePress('workspace.add', ''),
+    listed: (_folder: string): AtWork => workspacePress('workspace.add', ''),
+    cloned: (_url: string, _parent: string): AtWork => workspacePress('workspace.add', ''),
+};
+
 /** Which press a feature action is, by its name on the list and what it is about: the same one, wherever its button is. */
 export function pressOfFeature(action: FeatureAction): AtWork {
     if (action.kind === 'settings.set' || action.kind === 'settings.reset' || action.kind === 'settings.setSoundFile') return pressOfSetting(String(action.key));

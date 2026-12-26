@@ -6,6 +6,7 @@ import type { GithubView } from '../../core/github.js';
 import { PublishedView, RemoteChoiceView, type GithubAsk } from './AgiRemoteChoice.js';
 import { TynnProjectLink, type TynnLinkApi } from './TynnProjectLink.js';
 import { LookOff, OnlyLookLine } from '../only-look.js';
+import type { Theirs } from '../working.js';
 
 /**
  * ADD A WORKSPACE — GENIE 1'S MODAL (the owner, 2026-10-21: "WTf happened to my fucking new workspace UX … Look at Genie
@@ -132,11 +133,17 @@ export interface AddWorkspaceModalProps {
     readonly onCreated: (id: string) => void;
     /** The person's Tynn projects (and, on a host that can, creating one) for the optional link. Absent = no picker. */
     readonly tynn?: TynnLinkApi | undefined;
-    readonly onOpenExisting: () => void;
+    /** Its answer is shown at its card. `wanted`: whether the person is still there for it. */
+    readonly onOpenExisting: (theirs: Theirs, wanted: () => boolean) => unknown;
     readonly onGit: () => void;
     readonly onTynn: () => void;
     readonly onClose: () => void;
+    /** What came of it after the dialog was left: it was not added, or something about it did not go to plan. */
+    readonly onLater?: ((said: AddedLater) => void) | undefined;
 }
+
+/** Said in the window, when the dialog that asked is gone. */
+export interface AddedLater { readonly title: string; readonly body: string }
 
 export function AddWorkspaceModal({ open, primaryWorkspace, sep, browseParent, create, github, onGithub, onCreated, tynn, onOpenExisting, onGit, onTynn, onClose }: AddWorkspaceModalProps) {
     const [stage, setStage] = useState<'source' | 'new'>('source');
@@ -159,7 +166,7 @@ export function AddWorkspaceModal({ open, primaryWorkspace, sep, browseParent, c
                 {partial ? (
                     <PublishedView name={name.trim()} path={partial.path} published={partial.published} onGithub={onGithub} onOpen={() => { onCreated(partial.id); onClose(); }} />
                 ) : stage === 'source' ? (
-                    <AddWorkspaceSource onNew={() => setStage('new')} onOpenExisting={onOpenExisting} onGit={onGit} onTynn={onTynn} />
+                    <AddWorkspaceSource onNew={() => setStage('new')} onOpenExisting={() => { void onOpenExisting((choice) => choice, () => true); }} onGit={onGit} onTynn={onTynn} />
                 ) : (
                     <NewWorkspaceForm
                         name={name}

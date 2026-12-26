@@ -4,6 +4,7 @@ import { workspaceFolderName } from '../../core/add-workspace.js';
 import { defaultRemoteChoice, remoteChoiceProblem, type Published, type RemoteChoice } from '../../core/agi-remote.js';
 import type { GithubView } from '../../core/github.js';
 import { OwnerPicker, PublishedView, RemoteChoiceView, type GithubAsk } from './AgiRemoteChoice.js';
+import type { AddedLater } from './AddWorkspaceModal.js';
 import { TynnProjectLink, type TynnLinkApi } from './TynnProjectLink.js';
 import { LookOff, OnlyLookLine } from '../only-look.js';
 import {
@@ -346,6 +347,8 @@ export interface AddWorkspaceWizardProps {
     readonly discard: (path: string) => void;
     readonly onAdded: (id: string) => void;
     readonly onClose: () => void;
+    /** What came of it after the dialog was closed. */
+    readonly onLater?: ((said: AddedLater) => void) | undefined;
     /** The optional Tynn project link on the Workspace step (Genie 1's ProjectPicker). Absent = no picker. */
     readonly tynn?: TynnLinkApi | undefined;
 }
