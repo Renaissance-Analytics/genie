@@ -310,6 +310,9 @@ export class HostFeatures {
         return answer;
     }
 
+    /** Something of this machine that is no feature action, listed for every window as those are. */
+    during<T>(work: AtWork, run: () => Promise<T>): Promise<T> { return this.#atWork.during(work, run); }
+
     #over(token: symbol): void { const press = this.#presses.get(token); if (press) { this.#presses.delete(token); press.listed?.end(); } }
 
     /** What waits is taken back, what runs is ended: by whoever may change things here, whoever asked for it. */

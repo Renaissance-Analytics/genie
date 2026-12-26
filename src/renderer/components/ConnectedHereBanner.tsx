@@ -1,6 +1,10 @@
 import { Button, Icon, MultiSwitch, Switch } from '@particle-academy/react-fancy';
 import { connectedHere, connectedWords, type DriveMode } from '../../core/connected-here.js';
-import type { FeatureAction, RemoteSection } from '../features.js';
+import { pressOfFeature } from '../../core/feature-press.js';
+import type { RemoteSection } from '../features.js';
+import { ActButton, type AskFeature } from './ActButton.js';
+import { HostChoice } from './HostChoice.js';
+import { sendAll } from './hosting-rows.js';
 
 const MODES: Array<{ value: DriveMode; label: string }> = [{ value: 'view', label: 'View' }, { value: 'control', label: 'Control' }];
 
@@ -14,7 +18,7 @@ const MODES: Array<{ value: DriveMode; label: string }> = [{ value: 'view', labe
  */
 export function ConnectedHereBanner({ remote, onAction, onNavigate }: {
     remote: RemoteSection | null | undefined;
-    onAction: (action: FeatureAction) => unknown;
+    onAction: AskFeature;
     onNavigate: (route: string) => void;
 }) {
     const here = remote ? connectedHere(remote.connections) : null;
@@ -28,16 +32,16 @@ export function ConnectedHereBanner({ remote, onAction, onNavigate }: {
             {here.labels.map((label) => (
                 <span key={label} className="flex shrink-0 items-center gap-1.5">
                     {several ? <span className="max-w-[8rem] truncate text-[var(--fg-2)]">{label}</span> : null}
-                    <MultiSwitch<DriveMode> size="xs" data-connected-mode={label} aria-label={`What ${label} may do`} list={MODES}
-                        value={here.viewOnly.includes(label) ? 'view' : 'control'}
-                        onValueChange={(mode) => { void onAction({ kind: 'remote.setMode', label, mode }); }} />
+                    <HostChoice<DriveMode> {...pressOfFeature({ kind: 'remote.setMode', label, mode: 'view' })} value={here.viewOnly.includes(label) ? 'view' : 'control'}
+                        run={(mode) => onAction({ kind: 'remote.setMode', label, mode })}>{({ change, busy }) => <MultiSwitch<DriveMode> size="xs" data-connected-mode={label} aria-label={`What ${label} may do`} list={MODES}
+                            value={here.viewOnly.includes(label) ? 'view' : 'control'} disabled={busy} onValueChange={change} />}</HostChoice>
                     <AgentMail label={label} connections={remote.connections.filter((c) => c.label === label && c.agentMail !== undefined)} onAction={onAction} />
                 </span>
             ))}
             {remote.locked ? (
-                <Button size="xs" type="button" data-action="connected-here-unlock" onClick={() => onAction({ kind: 'remote.unlock' })}>Unlock</Button>
+                <ActButton ask={{ kind: 'remote.unlock' }} onAction={onAction} size="xs" type="button" data-action="connected-here-unlock">Unlock</ActButton>
             ) : remote.neverLocks ? null : (
-                <Button size="xs" type="button" data-action="connected-here-lock" onClick={() => onAction({ kind: 'remote.lock' })}>Lock</Button>
+                <ActButton ask={{ kind: 'remote.lock' }} onAction={onAction} size="xs" type="button" data-action="connected-here-lock">Lock</ActButton>
             )}
             <Button size="xs" variant="ghost" type="button" data-action="connected-here-manage" onClick={() => onNavigate('genie://settings/remote')}>Manage</Button>
         </div>
@@ -45,13 +49,16 @@ export function ConnectedHereBanner({ remote, onAction, onNavigate }: {
 }
 
 /** One switch for all of that person's windows. */
-function AgentMail({ label, connections, onAction }: { label: string; connections: RemoteSection['connections']; onAction: (action: FeatureAction) => unknown }) {
-    if (connections.length === 0) return null;
+function AgentMail({ label, connections, onAction }: { label: string; connections: RemoteSection['connections']; onAction: AskFeature }) {
+    const first = connections[0];
+    if (first === undefined) return null;
+    const on = connections.some((c) => c.agentMail === true);
     return (
         <span data-connected-mail={label} className="flex items-center gap-1 text-[var(--fg-2)]">
             Agent mail
-            <Switch size="xs" checked={connections.some((c) => c.agentMail === true)} aria-label={`Agent mail from ${label}`}
-                onCheckedChange={(on) => { for (const c of connections) void onAction({ kind: 'remote.setAgentMail', id: c.id, on }); }} />
+            <HostChoice {...pressOfFeature({ kind: 'remote.setAgentMail', id: first.id, on })} value={on} run={(to) => sendAll(connections.map((c) => ({ kind: 'remote.setAgentMail', id: c.id, on: to })), onAction)}>
+                {({ change, busy }) => <Switch size="xs" checked={on} disabled={busy} aria-label={`Agent mail from ${label}`} onCheckedChange={change} />}
+            </HostChoice>
         </span>
     );
 }

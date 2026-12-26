@@ -125,6 +125,7 @@ describe('Plugins', () => {
         expect([find(SWITCH)?.getAttribute('aria-checked'), find('[data-choice-saving]')?.textContent, state(ALLOW)]).toEqual(['true', 'Saving…', FREE]);
         await click(ALLOW);
         expect([h.sent.map((a) => a.kind), state(ALLOW)]).toEqual([['plugins.setEnabled', 'plugins.setNetworkAllowed'], WORKS]);
+        await h.answer({ ok: true }); await h.answer({ ok: true });
     });
     it('what another window changes is under way here', async () => {
         await page(held().onAction);

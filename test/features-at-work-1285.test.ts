@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkBook, type AtWork } from '../src/core/at-work.js';
-import { pressOfFeature, pressOfSetting } from '../src/core/feature-press.js';
+import { marketplacePress, pressOfFeature, pressOfSetting } from '../src/core/feature-press.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { inMemoryPair, type CallContext, type ServerConnection } from '../src/core/remote-protocol.js';
 import { WORK_SHOWN_AFTER_MS } from '../src/main/features-host.js';
@@ -50,6 +50,12 @@ describe('an action that lasts', () => {
         const said = await ofB(); held.release(); await done;
         expect(said).toHaveLength(1);
         expect(JSON.stringify(said)).not.toMatch(/SECRET|publisher/);
+    });
+    it('something that is no feature action is listed the same way: a package of the Marketplace', async () => {
+        const gate = deferred(), work = marketplacePress('org.example.plugin'), done = f.service.during(work, () => gate.promise.then(() => 'installed')); await longer();
+        expect(await ofB()).toEqual([work]);
+        gate.resolve();
+        expect([await done, await ofB()]).toEqual(['installed', []]);
     });
 });
 

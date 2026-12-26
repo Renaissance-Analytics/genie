@@ -1,7 +1,10 @@
 import { Button } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
 import { timeLeftWords, type PairRequest } from '../../core/pair-confirm.js';
+import { pressOfFeature } from '../../core/feature-press.js';
 import { useNow } from '../use-now.js';
+import { useHostWork } from './HostButton.js';
+import { isNo } from './HostChoice.js';
 
 /**
  * "PAIR THIS DEVICE?" — ON THIS MACHINE'S OWN SCREEN (the owner, 2026-10-31, q_8c07b142: "add the confirm").
@@ -13,7 +16,7 @@ import { useNow } from '../use-now.js';
  *   calls no focus(); main flashes the taskbar for a window not in front, which does not take focus either;
  * - a real Allow and a real Deny, each a button, both disabled with "Allowing…"/"Denying…" while the answer travels;
  * - what happened, in words, after: paired, denied, nobody answered in time, or the device left — never silent;
- * - an answer that did not land says why and offers Retry.
+ * - an answer that did not land says why and offers Retry; one that does not come in 30 s says so, and can be given again (Tynn #1285).
  */
 
 type Outcome = { kind: 'allowed' | 'denied' | 'expired' | 'gone'; label: string; host: string; guest: boolean };
@@ -47,12 +50,9 @@ function guestReachWords(guest: NonNullable<PairRequest['guest']>): string {
     return `They could ${guest.readonly ? 'see' : 'see and use'} ${what}.${guest.readonly ? '' : ' Their agents could message yours.'}`;
 }
 
-/** Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>". */
-const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
-
 export interface PairPromptProps {
     readonly requests: readonly PairRequest[];
-    /** Allow (`true`) or Deny (`false`) one request; resolves once main has it, rejects with why it did not. */
+    /** Allow (`true`) or Deny (`false`) one request; resolves once main has it, rejects or answers `ok: false` with why it did not. */
     readonly onAnswer: (id: string, allow: boolean) => Promise<unknown>;
     /** The clock, for tests; absent = the real one, ticking while a request is up. */
     readonly now?: number | undefined;
@@ -61,8 +61,9 @@ export interface PairPromptProps {
 export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProps) {
     const request = requests[0] ?? null;
     const now = useNow(request !== null, fixedNow);
-    const [busy, setBusy] = useState<{ id: string; allow: boolean } | null>(null);
-    const [failed, setFailed] = useState<{ id: string; allow: boolean; reason: string } | null>(null);
+    // One question, one answer, whichever of its buttons gives it and in whichever window.
+    const asked = useHostWork('feature.act', pressOfFeature({ kind: 'remote.answerPair', id: request?.id ?? '', allow: true }).of);
+    const [chosen, setChosen] = useState<{ id: string; allow: boolean; taken: boolean } | null>(null);
     const [outcome, setOutcome] = useState<Outcome | null>(null);
     // What was on screen, and what the person answered: so a request that leaves the snapshot is explained, not dropped.
     const shown = useRef(new Map<string, PairRequest>());
@@ -81,8 +82,7 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
             const clock = fixedNow ?? Date.now();
             const kind: Outcome['kind'] = allow === true ? 'allowed' : allow === false ? 'denied' : clock >= r.expiresAt - 1500 ? 'expired' : 'gone';
             setOutcome({ kind, label: r.label, host: r.host, guest: r.guest !== undefined });
-            setBusy((b) => (b?.id === id ? null : b));
-            setFailed((f) => (f?.id === id ? null : f));
+            setChosen((c) => (c?.id === id ? null : c));
         }
     }, [requests, fixedNow]);
 
@@ -93,14 +93,14 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
     }, [outcome, request]);
 
     const answer = (id: string, allow: boolean): void => {
-        setBusy({ id, allow });
-        setFailed(null);
-        // Sent NOW (not on a later tick), so the press and the request are one step.
-        let sent: Promise<unknown>;
-        try { sent = Promise.resolve(onAnswer(id, allow)); } catch (error) { sent = Promise.reject(error); }
-        sent
-            .then(() => { answered.current.set(id, allow); })
-            .catch((error: unknown) => { setBusy(null); setFailed({ id, allow, reason: reasonOf(error) }); });
+        setChosen({ id, allow, taken: false });
+        asked.start(async () => {
+            const answer = await onAnswer(id, allow);
+            if (isNo(answer)) return answer;
+            answered.current.set(id, allow);
+            setChosen((c) => (c?.id === id ? { ...c, taken: true } : c));
+            return undefined;
+        });
     };
 
     const card = 'pointer-events-auto w-[360px] max-w-[calc(100vw-2rem)] rounded-xl border bg-[var(--bg-1)] p-4 text-sm text-[var(--fg-1)] shadow-xl';
@@ -118,8 +118,10 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
         );
     }
 
-    const mine = busy?.id === request.id ? busy : null;
-    const failure = failed?.id === request.id ? failed : null;
+    const mine = chosen?.id === request.id ? chosen : null;
+    const late = asked.late && !asked.theirs;
+    // Taken by the host, it is over when the question leaves the screen.
+    const busy = asked.theirs || (asked.on && !late) || mine?.taken === true;
     const more = requests.length - 1;
     return (
         <div className="pointer-events-none fixed bottom-4 right-4 z-[60]">
@@ -145,19 +147,20 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
                         <p className="text-xs text-[var(--fg-3)]">{`Once paired it can chat with agents and read and upload files on ${request.host}. Allow only if this is your device.`}</p>
                     </>
                 )}
-                {failure ? (
+                {late ? <p data-pair-late="" role="status" className="text-xs text-[var(--fg-3)]">No answer yet. You can try again.</p> : null}
+                {asked.refused !== null && mine ? (
                     <p data-pair-failed="" role="alert" className="flex items-center gap-2 text-xs text-[var(--danger)]">
-                        <span className="flex-1">{`Your answer did not reach Genie: ${failure.reason}`}</span>
-                        <Button size="xs" type="button" data-action="retry-pair-answer" onClick={() => answer(request.id, failure.allow)} className={`${btn} border border-[var(--danger)]`}>Retry</Button>
+                        <span className="flex-1">{`Your answer did not reach Genie: ${asked.refused}`}</span>
+                        <Button size="xs" type="button" data-action="retry-pair-answer" loading={busy} onClick={() => answer(request.id, mine.allow)} className={`${btn} border border-[var(--danger)]`}>Retry</Button>
                     </p>
                 ) : null}
                 <div className="flex items-center justify-end gap-2">
                     {more > 0 ? <span className="mr-auto text-xs text-[var(--fg-3)]">{`${more} more waiting`}</span> : null}
-                    <Button size="xs" type="button" data-action="deny-pair" disabled={mine !== null} onClick={() => answer(request.id, false)} className={`${btn} border border-[var(--border-1)] hover:bg-[var(--bg-2)]`}>
-                        {mine && !mine.allow ? 'Denying…' : 'Deny'}
+                    <Button size="xs" type="button" data-action="deny-pair" loading={busy && mine?.allow === false} disabled={busy} onClick={() => answer(request.id, false)} className={`${btn} border border-[var(--border-1)] hover:bg-[var(--bg-2)]`}>
+                        {busy && mine?.allow === false ? 'Denying…' : 'Deny'}
                     </Button>
-                    <Button size="xs" type="button" data-action="allow-pair" disabled={mine !== null} onClick={() => answer(request.id, true)} className={`${btn} bg-[var(--primary)] text-white`}>
-                        {mine?.allow ? 'Allowing…' : 'Allow'}
+                    <Button size="xs" type="button" data-action="allow-pair" loading={busy && mine?.allow === true} disabled={busy} onClick={() => answer(request.id, true)} className={`${btn} bg-[var(--primary)] text-white`}>
+                        {busy && mine?.allow === true ? 'Allowing…' : 'Allow'}
                     </Button>
                 </div>
             </div>
