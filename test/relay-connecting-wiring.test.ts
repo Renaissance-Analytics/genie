@@ -1,7 +1,9 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { notLetIn, relayConnectView } from '../src/core/relay-connect.js';
 import { remoteWindowSearch } from '../src/core/remote-window.js';
+import { principalOf, type HostGrant } from '../src/main/relay-grant.js';
 import { openRelayMember, PopKeypair } from '../src/main/relay-member.js';
 import { fakeRelay } from './relay-fake.js';
 
@@ -64,6 +66,29 @@ describe('a relay window shows its own connecting screen, never the tailnet form
         expect(block).toContain('<RelayConnecting');
         expect(block).toMatch(/relayWorkstationOf\(remote\.bound\)/);
         expect(block).not.toMatch(/Connecting to \{remote\.bound/);
+    });
+});
+
+describe('cut off by a machine that lets fewer people in now (Tynn #1293)', () => {
+    /** What the machine itself says, so its words and this window's reading of them never part. */
+    const said = (over: Partial<HostGrant>): string => {
+        const who = principalOf({ sub: 'user_1', name: null, source: 'share', shareOrigin: 'member', audRole: 'drone', sourceWorkstationId: null, scopes: ['host:all'], capability: 'control', ...over } as HostGrant, 'user_1');
+        if (who.ok) throw new Error('let in');
+        return who.reason;
+    };
+    const problem = (reason: string) => relayConnectView('Aionima', { kind: 'failed', step: 'host', reason }).problem;
+    it.each([['member'], ['invite'], [null]] as const)('somebody without a share link (%s) reads why, and what to ask for', (shareOrigin) => {
+        expect(problem(said({ shareOrigin }))).toBe('This machine does not let you in any more: only its owner and people with a share link. Ask its owner for one.');
+    });
+    it('its owner on a phone or a browser reads why', () => {
+        expect(problem(said({ source: 'owner' }))).toBe('This machine lets you in only from your own machines in Tynn, and this is not one of them.');
+    });
+    it('anything else is said as it was', () => {
+        for (const reason of ['The connection dropped.', 'grant revoked', 'the host ended the session']) expect([notLetIn(reason), problem(reason)]).toEqual([null, reason]);
+    });
+    it('it is said at once, not dialled again as if the machine were restarting', () => {
+        expect(app).toMatch(/wayInOver\.current = opened\.over === true;\s*if \(notLetIn\(opened\.reason\) !== null\) wayInOver\.current = true;/);
+        expect(app).toMatch(/const reason = transport\.closedBecause\(\) \?\? r\.reason;\s*if \(notLetIn\(reason\) !== null\) wayInOver\.current = true;/);
     });
 });
 

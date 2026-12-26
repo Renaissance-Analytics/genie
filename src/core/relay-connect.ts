@@ -35,6 +35,11 @@ export interface RelayConnectView {
 
 const ORDER: readonly RelayStep[] = ['tynn', 'relay', 'host'];
 
+/** The machine's refusal of somebody it does not let in any more, in words for that person; `null` for any other reason. */
+export function notLetIn(_reason: string): string | null {
+    return null;
+}
+
 /** A machine with no name we know is "your workstation" — never its id. */
 const shown = (name: string | null): string => (name && name.trim() !== '' ? name.trim() : 'your workstation');
 

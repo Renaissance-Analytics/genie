@@ -293,7 +293,7 @@ describe('the page', () => {
         await page(reading(), {}, open);
         for (const b of ['lock-machine', 'let-in-change']) {
             await press(`[data-action="${b}"]`);
-            expect(q('[data-access-by-pin]')!.textContent, b).toBe('Devices paired with a PIN connect without Tynn and are not affected. See Remote access');
+            expect(q('[data-access-by-pin]')!.textContent, b).toBe('Devices paired with a PIN are not affected. See Remote access');
             await press('[data-action="see-remote-access"]'); await press('[data-action="dialog-cancel"]');
         }
         expect(open).toHaveBeenCalledTimes(2);
