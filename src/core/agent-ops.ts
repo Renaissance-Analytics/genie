@@ -5,8 +5,8 @@
  *   never-started agent is STARTED by it. A restart never quietly starts a new conversation for an
  *   agent that has one — an agent that forgot everything while the user believes it remembers.
  *   RESTART FRESH discards the conversation on purpose.
- * - DELETE is two named outcomes: UNMOUNT keeps every `.agents/*` file and forgets the record;
- *   DELETE removes the folder too. Linked systems are LISTED and kept unless the same prompt opts
+ * - DELETE is two named outcomes: UNMOUNT keeps every `.agents/*` file and forgets the record, on this computer alone;
+ *   DELETE moves the folder to the workspace's .trash and archives the agent in Tynn for everyone (Tynn #1275). Linked systems are LISTED and kept unless the same prompt opts
  *   in by name — a deletion that reached into Tynn because a checkbox defaulted on is not a
  *   deletion anyone asked for.
  * - SWITCH PROVIDER carries the agent: its identity, inbox, history, plan and its CONVERSATION (core/carry-over.ts), and
@@ -15,6 +15,8 @@
  * - A daily BUDGET parks the NEXT turn and asks; it never kills a turn in flight; and when the
  *   provider reports no cost it says `unenforceable` instead of silently never firing.
  */
+
+import { forEveryone, outlookWords, type ArchiveOutlook } from './agent-archive.js';
 
 const RESUMABLE = /^[A-Za-z0-9._:-]{1,200}$/;
 
@@ -49,28 +51,38 @@ export function restartPlan(kind: 'graceful' | 'fresh', agent: { threadId: strin
     return { ok: true, kind: 'graceful', resume: agent.threadId };
 }
 
+export const KEY_HERE = 'its Tynn key on this computer';
+/** What a delete says of the note an agent left; one it was asked for stays (agent-ops-host.ts). */
+export const STORED_HANDOFF = 'its stored handoff, to .trash';
+
 export interface DeletePlan {
     readonly outcome: 'unmount' | 'delete';
     readonly removes: string[];
     readonly keeps: string[];
+    /** Does everyone lose it: archived in Tynn, now or once it can be? Absent = on this computer only. */
+    readonly everyone?: true;
+    /** What to know about Tynn before the yes (Tynn #1275). */
+    readonly note?: string;
     readonly external: Array<{ system: string; action: 'kept'; optIn: string } | { system: string; action: 'removed' }>;
 }
 
-export function deletePlan(input: { outcome: 'unmount' | 'delete'; agentName: string; personaDir: string; linkedSystems: readonly string[]; alsoRemoveFrom?: readonly string[]; /** It has a Tynn key here (Tynn #1016). */ tynnKey?: boolean }): DeletePlan {
+export function deletePlan(input: { outcome: 'unmount' | 'delete'; agentName: string; personaDir: string; linkedSystems: readonly string[]; alsoRemoveFrom?: readonly string[]; /** It has a Tynn key here (Tynn #1016). */ tynnKey?: boolean; /** A delete: what it does in Tynn. */ outlook?: ArchiveOutlook }): DeletePlan {
     const optIn = input.alsoRemoveFrom ?? [];
     for (const s of optIn) {
         if (!input.linkedSystems.includes(s)) throw new Error(`${input.agentName} is not linked to ${s}; nothing to remove there`);
     }
-    const removes = ['the agent record in Genie', 'its inbox registration', ...(input.tynnKey ? ['its Tynn key on this computer'] : [])];
+    const removes = ['the agent record in Genie', 'its inbox registration', ...(input.tynnKey ? [KEY_HERE] : [])];
     const keeps = ['its thread history on the provider'];
-    if (input.outcome === 'delete') removes.push(`${input.personaDir}/ (every file)`, 'its stored handoff');
+    const outlook = input.outcome === 'delete' ? input.outlook ?? null : null, note = outlookWords(outlook), everyone = forEveryone(outlook);
+    if (everyone) removes.unshift('the agent in Tynn, archived for everyone');
+    if (input.outcome === 'delete') removes.push(`${input.personaDir}/ (every file), to this workspace’s .trash`, STORED_HANDOFF);
     else keeps.unshift(`${input.personaDir}/ (every file)`);
     const external = input.linkedSystems.map((system) =>
         optIn.includes(system)
             ? ({ system, action: 'removed' } as const)
             : ({ system, action: 'kept', optIn: `alsoRemoveFrom: [${JSON.stringify(system)}]` } as const),
     );
-    return { outcome: input.outcome, removes, keeps, external };
+    return { outcome: input.outcome, removes, keeps, ...(everyone ? { everyone } : {}), ...(note === null ? {} : { note }), external };
 }
 
 /**

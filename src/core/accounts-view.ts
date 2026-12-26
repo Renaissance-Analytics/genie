@@ -4,7 +4,6 @@ import type { AccountHeadroom } from './headroom-board.js';
 import type { Headroom, WindowReading } from './headroom.js';
 import { planName } from './plan-name.js';
 import type { SwitchOffer } from './switch-offer.js';
-import type { DesignAuthView } from './design-auth.js';
 import type { ClaudeAccountLive } from './claude-accounts.js';
 import type { UsageProbeState } from './usage-probe.js';
 
@@ -81,8 +80,6 @@ export interface AccountsSnapshot {
     readonly signIns?: readonly import('./claude-accounts.js').ClaudeSignInView[] | undefined;
     /** The Claude sign-ins that did not finish (Tynn #1160), each with its reason and Retry; absent from an older host. */
     readonly signInFailures?: readonly import('./claude-accounts.js').ClaudeSignInFailure[] | undefined;
-    /** Claude Design's authorization, the ACTIVE Claude account's (Tynn #480, #1161); absent from an older host. */
-    readonly design?: DesignAuthView | undefined;
 }
 
 export interface KnownAccountRecord {

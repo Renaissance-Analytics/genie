@@ -18,8 +18,10 @@ export interface TynnWorkstationRow {
     readonly mine?: boolean | undefined;
     /** Connected to its relay now (genie#1278 presence); `null`/absent = not known. */
     readonly online?: boolean | null | undefined;
-    /** Reached by a share link: a pass for one visit, listed while it lasts and never remembered (Tynn #1299). */
+    /** Reached by a share link: listed while it lasts and never remembered (Tynn #1299). */
     readonly sessionOnly?: boolean | undefined;
+    /** Until when that link opens it (Tynn #1319); `null` = until it is cancelled. Absent from an older Tynn: for one visit. */
+    readonly accessUntil?: string | null | undefined;
 }
 
 export type TynnWorkstationList = { readonly ok: true; readonly workstations: readonly TynnWorkstationRow[] } | { readonly ok: false; readonly reason: string };
@@ -30,9 +32,10 @@ export interface TynnNetworkBridge {
     workstations(): Promise<TynnWorkstationList>;
     /**
      * Main mints a grant and dials the relay; the channel is this connection's. A failure says at which step (`tynn`: the
-     * way in; `relay`: reaching the machine) and whether the relay said the machine is not connected (`offline`).
+     * way in; `relay`: reaching the machine) and whether the relay said the machine is not connected (`offline`),
+     * or Tynn that this person's way in there is over (`over`, Tynn #1320): asking again by itself brings nothing.
      */
-    open(workstationId: string): Promise<{ ok: true; channel: string } | { ok: false; reason: string; stage?: 'tynn' | 'relay'; offline?: boolean }>;
+    open(workstationId: string): Promise<{ ok: true; channel: string } | { ok: false; reason: string; stage?: 'tynn' | 'relay'; offline?: boolean; over?: boolean }>;
     /** Main says when Tynn gave the way in and it is reaching the machine. */
     onOpenStep?(listener: (workstationId: string, step: 'relay') => void): () => void;
     /**

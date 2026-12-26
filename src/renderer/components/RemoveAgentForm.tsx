@@ -23,7 +23,7 @@ export function RemoveAgentForm({ agentId, agentName, running, plan, onConfirm, 
     const deletes = plan.outcome === 'delete';
     return (
         <div data-delete-confirm={plan.outcome} className={`text-xs ${className}`}>
-            <p className="font-semibold">{deletes ? `Delete ${agentName} — this removes files` : `Unmount ${agentName} from Genie`}</p>
+            <p className="font-semibold">{deletes ? `Delete ${agentName} ${plan.everyone ? 'for everyone' : 'on this computer'}` : `Unmount ${agentName} from Genie`}</p>
             <div className="mt-2 grid grid-cols-2 gap-4">
                 <div>
                     <p className="text-[11px] uppercase tracking-wide text-[var(--fg-4)]">Goes</p>
@@ -34,6 +34,7 @@ export function RemoveAgentForm({ agentId, agentName, running, plan, onConfirm, 
                     <ul className="list-disc pl-4">{plan.keeps.map((k) => <li key={k}>{k}</li>)}</ul>
                 </div>
             </div>
+            {plan.note ? <p data-delete-note="" className="mt-2 text-[var(--fg-2)]">{plan.note}</p> : null}
             {plan.external.length > 0 ? (
                 <div className="mt-2 flex flex-col gap-1">
                     {plan.external.map((x) =>

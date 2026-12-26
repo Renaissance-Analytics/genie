@@ -20,6 +20,7 @@ import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { Store } from '../src/main/store.js';
 import { App } from '../src/renderer/App.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type AgentDetail, type GenieBridge } from '../src/renderer/bridge.js';
+import { REST_MS } from '../src/renderer/approval-hold.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { useApprovalAnswers } from '../src/renderer/use-approval-answers.js';
 
@@ -128,6 +129,8 @@ describe('the window', () => {
         get: (_had, name) => typeof name === 'symbol' || name === 'then' ? undefined : /^(on[A-Z]|subscribe)/.test(name) ? () => () => {} : () => new Promise(() => {}),
     }) as T;
     const settle = async () => { for (let i = 0; i < 4; i += 1) await act(async () => { await tick(); }); };
+    /** A request's answers are off for its first half second on screen. */
+    const rested = () => act(async () => { await new Promise((done) => setTimeout(done, REST_MS + 200)); });
     const drawn = async () => { for (let i = 0; i < 100 && !page.querySelector('[data-approval-option]'); i += 1) await settle(); };
     const button = (option: string) => page.querySelector<HTMLButtonElement>(`[data-approval] [data-approval-option="${option}"]`);
 
@@ -161,6 +164,7 @@ describe('the window', () => {
         // Its first read of the host, however long that takes here.
         await drawn();
         expect(page.querySelector('[data-approval-option]')).not.toBeNull();
+        await rested();
     };
 
     for (const [how, press] of [
@@ -182,9 +186,14 @@ describe('the window', () => {
             await settle();
             expect(b.got).toBeNull();
             expect(sent).toHaveLength(1);
-            // The next picture has the new request, and it can be answered.
+            // The next picture has the new request. What is left of the last press does not answer it, and then it can be answered.
             await picture();
             expect(page.querySelector('[data-approval-question]')?.textContent).toBe('npm publish');
+            expect(button('allow')?.disabled).toBe(true);
+            await press();
+            await settle();
+            expect([sent.length, b.got]).toEqual([1, null]);
+            await rested();
             expect(button('allow')?.disabled).toBe(false);
             await press();
             await settle();
@@ -268,6 +277,10 @@ describe('the window', () => {
             await picture();
             expect(shown()).toBe('npm publish');
             expect(page.querySelector(`${card} [data-approval-refusal]`)?.textContent).toBe('Not answered: the agent now asks something else: “npm publish”');
+            // Said where it does not move the buttons: above them where the card lies on something, below them on the phone's page.
+            const said = page.querySelector(`${card} [data-approval-refusal]`)!, actions = page.querySelector(`${card} [data-approval-actions]`)!;
+            expect(Boolean(said.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(where !== 'phone');
+            await rested();
             expect(allow()!.disabled).toBe(false);
             await act(async () => { allow()!.click(); });
             await settle();

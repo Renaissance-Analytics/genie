@@ -208,6 +208,8 @@ export interface RemoteSection {
     /** Why `url` is null, in the listener's own words; `null` while something listens. */
     readonly unavailable: string | null;
     readonly locked: boolean;
+    /** A cloud machine: Genie never locks it, and offers no Lock (Tynn #1323); absent = it can be locked. */
+    readonly neverLocks?: boolean | undefined;
     readonly pin: { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751): the desktop says so and offers a new one. */
     readonly pinEnded?: PinEnded | null | undefined;
@@ -243,7 +245,8 @@ export type TynnRelayState =
 /** Whether this machine is registered with Tynn as a workstation, and with which Tynn; or why not. */
 export type TynnWorkstationState =
     | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: TynnRole | null | undefined }
-    | { readonly registered: false; readonly reason: string; readonly role?: TynnRole | null | undefined };
+    /** `removed`: taken off Tynn, and not put back by itself (Tynn #1293). */
+    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; readonly role?: TynnRole | null | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {

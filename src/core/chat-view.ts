@@ -100,6 +100,8 @@ export interface ChatMessage {
      * as a collapsed marker that opens to it. Absent on every other message.
      */
     carried?: string;
+    /** Genie switched off an entry of a .codex/config.toml (Tynn #1246): its id, for Put it back while it is off. */
+    switchedOff?: string;
     /** The names of the files sent with it (your message only); absent when there were none. */
     attachments?: readonly string[];
     /** Put back from that provider's own file, by the provider's name: this chat was not being saved when it was said (Tynn #1251). */
@@ -169,6 +171,8 @@ export interface ChatContext {
     stop?: ProviderStopView;
     /** Claude Code did not start (Tynn #1218): the card with its own words and the button that fixes it. */
     start?: StartFailure;
+    /** What Genie does not do about a failure, and why (Tynn #1246): under its reason. */
+    note?: string;
     /** An overload's retry waiting (Tynn #1060): when it fires, epoch ms, so the line counts down. Absent = none. */
     retryAt?: number;
 }
@@ -244,7 +248,7 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     if (s.failure !== null) {
         // A failure the PROVIDER's stop explains (Tynn #859): the red line says what it means and how often, not the bare code.
         const stop = s.providerStop && s.providerStop.code === s.failure.reason ? s.providerStop : null;
-        return { text: `Broken · ${s.failure.reason}`, tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}) };
+        return { text: `Broken · ${s.failure.reason}`, tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}), ...(s.failure.note ? { note: s.failure.note } : {}) };
     }
     // COMING UP (q_04ce323c): its first message waits for the start, and the line says why.
     // A move to another account (Tynn #1248): between its two processes it is coming up, not stopped.
@@ -307,7 +311,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         }
         // Said by Genie in the chat itself (Tynn #1248): the steps of an account move.
         if (e.kind === 'notice' && e.chat === true) {
-            out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at });
+            out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
             continue;
         }
         if (e.kind === 'divider' && e.variant === 'compaction') {

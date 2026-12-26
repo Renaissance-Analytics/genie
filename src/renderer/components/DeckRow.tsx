@@ -17,7 +17,7 @@ import {
     staleLabel,
     type DeckItem,
 } from '../../core/deck.js';
-import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
+import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import { MaximizeButton, usePreviewFull } from './PreviewFull.js';
 import { previewFullClass } from '../../core/preview-full.js';
@@ -98,6 +98,8 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const answeringHere = answeringFor(answering, item.agentId ?? '', deckApproval(item));
     // The title as the person reads it (Tynn #696): no internal id. An approval's own card still shows its command whole.
     const title = personText(read.title);
+    // Its card says what an approval asks, so the row does not say it above as well (Tynn #1332).
+    const onCard = item.answer.kind === 'inline' && item.source === 'agent-question' && (looking || !toastIds?.has(item.id));
     return (
         <div
             ref={focused ? focusRef : undefined}
@@ -124,7 +126,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
 
                 {/* An agent's question is titled by its header — short, plain — and set like a title. */}
                 {/* Anything else (a to-do, a message) is its own text: it wraps, read whole — the row is where it is read. */}
-                {questions ? (
+                {onCard ? <span className="flex-1" /> : questions ? (
                     <span data-deck-title={item.id} className="min-w-0 flex-1 truncate font-semibold text-[var(--fg-1)]">{title}</span>
                 ) : (() => {
                     // A short bold title (Tynn #602): the item's first line, and all the closed row shows.
@@ -191,7 +193,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             ) : null}
 
             {/* The whole text, opened (its line breaks kept): instructions read step by step, not as one run-on line. */}
-            {expanded && !questions ? <DeckItemBody item={item} /> : null}
+            {expanded && !questions && !onCard ? <DeckItemBody item={item} /> : null}
 
             {/* Answered WHERE IT IS READ. Navigating away is what the acceptance test forbids. */}
             {/*
@@ -202,8 +204,8 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {item.answer.kind === 'inline' && item.source === 'agent-question' && toastIds?.has(item.id) && !looking ? (
                 <ApprovalMarker where="the toast at the bottom left" />
             ) : null}
-            {item.answer.kind === 'inline' && item.source === 'agent-question' && (looking || !toastIds?.has(item.id)) ? (
-                <ApprovalCard key={item.request} compact noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
+            {onCard && item.answer.kind === 'inline' ? (
+                <ApprovalCard key={item.request} compact heldAs={heldAs(item)} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
             {/*

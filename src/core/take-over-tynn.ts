@@ -9,6 +9,7 @@ const WHY = {
     conflict: 'it has no place of its own in Tynn from this computer. The agent’s page says why and what to do once it has started here. Then open it again.',
     pending: 'a request for its key got no answer. The agent’s page says what to do. Then open it again.',
     storage: 'its key could not be read from the keychain. Unlock the keychain, then open it again.',
+    'not-kept': 'Genie could not read or save its record of the agent’s Tynn key. Restart Genie, then open it again.',
     workspace: 'the workspace’s link to Tynn could not be read. Check the workspace, then open it again.',
     failed: 'Genie could not get its key. Close this window and open it again.',
 } as const;

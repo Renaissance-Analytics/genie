@@ -99,8 +99,9 @@ opens the account book.
 Login captures its environment before opening the terminal and uses the same
 home for the completion status command. Missing metadata is unknown and a login
 refuses visibly. Closing a Design terminal still does not prove authorization.
-What Genie shows of it is kept per account and is the active account's; an open
-Design sign-in window keeps its account's folder from Sign out and remove.
+Genie shows and keeps nothing of it with the accounts (Tynn #1333): an agent whose
+tool was refused says so and offers the login. An open Design sign-in window keeps
+its account's folder from Sign out and remove.
 Per-account login orchestration and person-confirmed switching remain S6/S9.
 
 These tests prove environment selection and host wiring with inert process

@@ -1,7 +1,7 @@
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../core/tynn-key-state.js';
-import type { SyncBinding } from './agent-sync-queue.js';
+import type { SyncBinding, SyncFile } from './agent-sync-queue.js';
 import { agentTynnPrep, type AgentTynnPrepOptions, type TakeOverKey } from './agent-tynn-prep.js';
 import type { AgentSecrets } from './tynn-agent-identities.js';
 
@@ -34,6 +34,8 @@ export interface HostAgentKeysOptions {
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
     /** How long a Take Over waits for Tynn. Absent = {@link TAKE_OVER_KEY_MS}. */
     readonly takeOverWaitMs?: number;
+    /** Where the mounts that have no key yet are kept (Tynn #1275). */
+    readonly unfinished?: SyncFile;
     /** What is the matter with an agent's key here changed (Tynn #1289). */
     readonly onKeyState?: AgentTynnPrepOptions['onKeyState'];
 }
@@ -53,6 +55,13 @@ export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSig
     missing(agentId: string): string | null;
     /** These agents leave this computer: their keys here are owed to Tynn, and taken back once `done` says they are off the list. */
     leave(agentIds: readonly string[]): Promise<{ readonly done: () => void }>;
+    /** Which Tynn agent an agent here is, and which agents this vault says are one (Tynn #1275). */
+    placeOf(agent: AgentRecord): Promise<SyncBinding | null>;
+    whoIs(projectId: string, remoteId: string): Promise<string[]>;
+    /** It was restored in Tynn: it asks for its key again. */
+    restored(agent: AgentRecord): Promise<void>;
+    /** The mounts that were unfinished when Genie last ended are owed again. */
+    owedFromBefore(): Promise<void>;
     /** Has it a key here, for anyone? What the question before it leaves says (Tynn #1016). */
     hasKey(agentId: string): Promise<boolean>;
     recovery(options?: { readonly secretsMoved?: boolean }): Promise<string[]>;
@@ -83,6 +92,7 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.current ? { current: options.current } : {}),
         ...(options.onSettled ? { onSettled: options.onSettled } : {}),
         ...(options.log ? { log: options.log } : {}),
+        ...(options.unfinished ? { unfinished: options.unfinished } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
         ...(options.onTakeOverAsked ? { onTakeOverAsked: options.onTakeOverAsked } : {}),
         ...(options.onKeyState ? { onKeyState: options.onKeyState } : {}),
@@ -96,5 +106,5 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
     const mount = async (agent: AgentRecord): Promise<string | null> => { try { return await prep.mount(agent); } finally { options.onPrepared?.(); } };
     // An agent mounted by it has its settings to send, as after a Take Over's asking.
     const recovery = async (asked?: { readonly secretsMoved?: boolean }): Promise<string[]> => { try { return await prep.recovery(asked); } finally { options.onTakeOverAsked?.(); } };
-    return Object.assign(read, { takeOver, mount, missing: prep.missing, leave: prep.leave, hasKey: prep.hasKey, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
+    return Object.assign(read, { takeOver, mount, missing: prep.missing, leave: prep.leave, hasKey: prep.hasKey, placeOf: prep.placeOf, whoIs: prep.whoIs, restored: prep.restored, owedFromBefore: prep.owedFromBefore, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
 }

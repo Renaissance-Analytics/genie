@@ -3,6 +3,7 @@ import type { ServerTransport } from '../core/remote-protocol.js';
 import { isTynnTooOld, TynnTooOldError, tynnTooOld } from '../core/tynn-too-old.js';
 import { verifyMemberGrant, type GrantCheck, type TynnJwk } from './relay-grant.js';
 import { relayHostLink, type RelayHostLinkDeps } from './relay-host.js';
+import { REMOVED_FROM_TYNN } from './workstation-identity.js';
 import { buildTicketHostHello, type PopJwk, type RelaySocketFactory } from './relay-wire.js';
 
 /**
@@ -38,8 +39,10 @@ export interface TynnWorkstation {
      * known (the relay could not be asked, or an older Tynn that does not say). `active` above is the RECORD's state.
      */
     readonly online: boolean | null;
-    /** Reached by a share LINK this person opened: a pass for one visit (Tynn #724, #1299). Listed while it lasts, never `mine`, never remembered. */
+    /** Reached by a share LINK this person opened (Tynn #724, #1299). Listed while it lasts, never `mine`, never remembered. */
     readonly sessionOnly?: true | undefined;
+    /** Until when it may be opened again (Tynn #1319), `null` = until it is cancelled. Absent: a Tynn where a link is good for one visit. */
+    readonly accessUntil?: string | null | undefined;
 }
 
 /** `refusedByTynn`: Tynn refused THIS caller (401/404/419 — it never says why), as against Tynn unreachable or broken. */
@@ -81,8 +84,8 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
         // No entitlement at all: Tynn still lists a machine whose share link was claimed, after its one session is over
         // (tynn.ai #394), with no source and not connectable. It is not this person's to reach, so it is not offered.
         if (typeof r.source !== 'string' || r.source === '') continue;
-        // A redeemed share LINK is a pass for one visit (Tynn #724): listed while Tynn says it can be opened, so its window
-        // can be opened again (#1299), and marked. (An older Tynn that does not say is not session-only.)
+        // A share LINK this person opened (Tynn #724): listed while Tynn says it can be opened, so its window can be opened again
+        // (#1299), and marked. Since Tynn #1319 that is until its end date or until it is cancelled, however often they leave. (An older Tynn that does not say is not session-only.)
         const pass = r.session_only === true;
         if (pass && r.connectable !== true) continue;
         byId.set(r.id, {
@@ -96,10 +99,18 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
             mine: !pass && r.source === 'owner' && r.registered_by_you === true,
             online: typeof r.online === 'boolean' ? r.online : null,
             ...(pass ? { sessionOnly: true as const } : {}),
+            ...(pass && 'access_until' in r ? { accessUntil: typeof r.access_until === 'string' ? r.access_until : null } : {}),
         });
     }
     return { ok: true, workstations: [...byId.values()] };
 }
+
+/** What Tynn answers for a share link that opens nothing any more (410), in the person's words. */
+const LINK_OVER: Readonly<Record<string, string>> = {
+    link_expired: 'The share link that opened this machine has expired. Ask its owner for a new one.',
+    link_cancelled: 'The owner of this machine cancelled the share link that opened it. Ask them for a new one.',
+    link_ended: 'The share link that opened this machine has ended. Ask its owner for a new one.',
+};
 
 /** `POST /api/v1/workstations/{id}/connect-grant {pop_jwk}`: the grant and the relay to dial. */
 /**
@@ -120,13 +131,19 @@ export async function mintConnectGrant(request: SessionRequest, workstationId: s
     if (signedOut(res.status)) return { ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true };
     if (!res.ok) {
         const said = (await res.json().catch(() => null)) as { error?: unknown } | null;
-        const ended = res.status === 403 && said?.error === 'workspace_out_of_scope';
-        return { ok: false, reason: await tynnSays({ status: res.status, json: async () => said }, 'Tynn refused a connection'), ...(ended ? { accessEnded: true as const } : {}) };
+        // A share link that is over (Tynn #1319) is said as what became of it, and ends here as access that is taken away does.
+        const over = res.status === 410 && typeof said?.error === 'string' ? LINK_OVER[said.error] : undefined;
+        const ended = over !== undefined || (res.status === 403 && said?.error === 'workspace_out_of_scope');
+        return { ok: false, reason: over ?? await tynnSays({ status: res.status, json: async () => said }, 'Tynn refused a connection'), ...(ended ? { accessEnded: true as const } : {}) };
     }
     const body = (await res.json().catch(() => null)) as { token?: unknown; relay_endpoint?: unknown; host_public_key?: unknown } | null;
     if (typeof body?.token !== 'string' || typeof body.relay_endpoint !== 'string' || body.relay_endpoint === '') return { ok: false, reason: 'Tynn answered without a grant and a relay' };
     return { ok: true, token: body.token, relayEndpoint: body.relay_endpoint, hostPublicKey: typeof body.host_public_key === 'string' && body.host_public_key !== '' ? body.host_public_key : null };
 }
+
+/** Tynn's answer to a machine that was taken off it (Tynn #1321): this status with this word, and nothing else, is that. */
+export class WorkstationRemovedError extends Error {}
+export const saysRemoved = (status: number, body: unknown): boolean => status === 410 && typeof body === 'object' && body !== null && (body as { error?: unknown }).error === 'workstation_removed';
 
 export interface RelayHostPorts {
     ticket(): Promise<{ ticket: string; relayEndpoint: string }>;
@@ -148,6 +165,7 @@ export function relayHostPorts(input: { tynnHost: string; workstationId: string;
             const body = (await res.json().catch(() => ({}))) as { ticket?: unknown; relay_endpoint?: unknown; message?: unknown };
             const tooOld = tynnTooOld(res.status, body);
             if (tooOld) throw new TynnTooOldError(tooOld);
+            if (saysRemoved(res.status, body)) throw new WorkstationRemovedError(REMOVED_FROM_TYNN);
             if (!res.ok || typeof body.ticket !== 'string' || typeof body.relay_endpoint !== 'string') {
                 throw new Error(typeof body.message === 'string' && body.message !== '' ? body.message : `Tynn refused a relay ticket (${res.status})`);
             }
@@ -214,6 +232,10 @@ export function startRelayHost(input: {
     signedInHere: () => string | null;
     attach?: (transport: ServerTransport) => () => void;
     onStatus?: (status: RelayHostStatus) => void;
+    /** Tynn answered that this machine was removed (Tynn #1293): the link has ended and is not dialled again. */
+    onRemoved?: () => void;
+    /** Tynn's last word on this machine is that it lets only the owner's machines and share links in (Tynn #1293). */
+    restrictedNow?: () => boolean;
     reconnect?: { minMs: number; maxMs: number };
     /** How long to wait before asking Tynn again for a first ticket that failed: doubling from `minMs` up to `maxMs`. */
     ticketRetry?: { minMs: number; maxMs: number };
@@ -240,6 +262,8 @@ export function startRelayHost(input: {
         const reason = error instanceof Error ? error.message : String(error);
         // Too old for Tynn (Tynn #1106): asking again cannot help until Genie is updated. Said, and not asked again.
         if (isTynnTooOld(error)) { set({ state: 'unavailable', reason }); input.log?.(`unavailable: ${reason} (not asking Tynn again until Genie is updated)`); return null; }
+        // Taken off Tynn (Tynn #1293): asking again cannot help until somebody adds it again.
+        if (error instanceof WorkstationRemovedError) { set({ state: 'unavailable', reason }); input.log?.('unavailable: this machine was removed from Tynn'); input.onRemoved?.(); return null; }
         const wait = Math.min(retry.maxMs, retry.minMs * 2 ** attempt);
         set({ state: 'unavailable', reason });
         input.log?.(`unavailable: ${reason} (asking Tynn again in ${Math.round(wait / 1000)} s)`);
@@ -264,10 +288,12 @@ export function startRelayHost(input: {
             hello: async () => {
                 const t = pending ?? (await input.ports.ticket().catch((error: unknown) => {
                     // A redial refused as too old (Tynn #1106) ends the link: no redial can be served until Genie is updated.
-                    if (isTynnTooOld(error) && !stopped) {
+                    // So does one that was taken off Tynn (Tynn #1293), until somebody adds it again.
+                    if ((isTynnTooOld(error) || error instanceof WorkstationRemovedError) && !stopped) {
                         stopped = true;
                         set({ state: 'unavailable', reason: error.message });
-                        input.log?.(`unavailable: ${error.message} (not asking Tynn again until Genie is updated)`);
+                        input.log?.(`unavailable: ${error.message}${isTynnTooOld(error) ? ' (not asking Tynn again until Genie is updated)' : ''}`);
+                        if (error instanceof WorkstationRemovedError) input.onRemoved?.();
                         queueMicrotask(() => { link?.close(); detach?.(); detach = null; });
                     }
                     throw error;
@@ -277,6 +303,7 @@ export function startRelayHost(input: {
             },
             validateGrant: grantValidator({ workstationId: input.workstationId, keys: () => input.ports.keys(), introspect: (t) => input.ports.introspect(t) }),
             signedInHere: input.signedInHere,
+            ...(input.restrictedNow ? { restrictedNow: input.restrictedNow } : {}),
             ...(input.reconnect ? { reconnect: input.reconnect } : {}),
             ...(input.site ? { site: input.site } : {}),
             onState: (state, detail) => {

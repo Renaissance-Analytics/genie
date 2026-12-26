@@ -19,7 +19,6 @@ import { mcpReportsFromMeta, type McpServerReport } from './mcp-missing.js';
 import { RATE_LIMIT_META, headroomFromMeta, rateLimitWarning, type Headroom } from './headroom.js';
 import { accountPauseOf, type AccountPause } from './account-pause.js';
 import { designLoginRefused } from './design-login.js';
-import { DesignOperationTracker, type DesignAuthEvent } from './design-auth.js';
 import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
@@ -412,7 +411,7 @@ export interface AgentSessionOptions {
     /** The provider's CLI when it is not on this machine, looked for now; `null` when it is there. Asked when the CLI could not be started. */
     cliMissing?: () => InstallableCli | null;
     /** What to say of a provider's own problem, when Genie knows more than it says (Tynn #1230); `null` = its own words. */
-    problemWords?: (problem: string) => string | null;
+    problemWords?: (problem: string) => string | StartFailure | { readonly words: string; readonly note: string } | null;
     /** Resume this provider-side conversation instead of starting a fresh one. */
     resumeSessionId?: string | null;
     /**
@@ -501,8 +500,6 @@ export interface AgentSessionOptions {
     onHeadroom?: (headroom: Headroom) => void;
     /** The account this run is on now (Tynn #1084): a rate-limit row keeps it, so it says whose limit it was. */
     readingAccountLabel?: () => string | null;
-    /** Claude Design's authorization (Tynn #480): a refusal for want of /design-login, and every call that completes. */
-    onDesignAuth?: (event: DesignAuthEvent) => void;
     /** Each MCP server's state as the provider reports it (prism-acp 0.27.0, genie#1202): what a missing server is told by. */
     onMcpServers?: (reports: readonly McpServerReport[]) => void;
     /**
@@ -598,7 +595,6 @@ export class AgentSession {
     #accountPaused: AccountPause | null = null;
     /** A tool was refused for want of Claude Design's `/design-login` (core/design-login.ts): the login window fixes it. */
     #designLogin = false;
-    readonly #designOps = new DesignOperationTracker();
     /**
      * ONE PROMPT, ONE TURN. A prompt sent while a turn runs does not start a turn there. Claude Code takes it and usually
      * FOLDS it into the running turn (measured, the 2026-10-20 note in `onTurnEnd`), so no turn of its own may ever come;
@@ -663,6 +659,8 @@ export class AgentSession {
     #failure: string | null = null;
     /** Claude Code did not get through its start: why, its own last lines, how it ended (Tynn #1218). `null` = it did. */
     #startFailure: StartFailure | null = null;
+    /** Said under the reason (Tynn #1246). */
+    #failureNote: string | null = null;
     /** Waiting for that reason: cancels the wait. */
     #startReasonCancel: (() => void) | null = null;
     /** How the provider process ended, as node reported it. `null` until it exits. */
@@ -728,6 +726,8 @@ export class AgentSession {
     #exited = false;
     /** Still starting: the driver declared a `ready` that has not resolved. No turn of Genie's own is sent until it has. */
     #starting = false;
+    /** It came up, or its driver does not say when it does: turns can begin. */
+    #cameUp = true;
     /** The session id already reported to the listener, so it is reported exactly once. */
     #reportedSessionId: string | null = null;
     /**
@@ -1192,6 +1192,15 @@ export class AgentSession {
 
     get startFailure(): StartFailure | null {
         return this.#startFailure;
+    }
+
+    /** Whether a failure of this run is of its start: no turn had begun. */
+    get failedAtStart(): boolean {
+        return !this.#cameUp;
+    }
+
+    get failureNote(): string | null {
+        return this.#failureNote;
     }
 
     /** It quit as it started and why is not known yet: that comes as its process ends, or START_REASON_MS passes. */
@@ -1716,8 +1725,10 @@ export class AgentSession {
                     if (this.#failure === null) {
                         // prism-acp's refusal of an old Claude Code becomes what to do (core/claude-cli-version.ts).
                         const missing = LAUNCH_FAILED.test(problem) ? this.#options.cliMissing?.() ?? null : null;
-                        this.#startFailure = missing === null ? null : cliNotInstalled(missing);
-                        this.#failure = this.#startFailure?.words ?? this.#options.problemWords?.(problem) ?? startProblemWords(providerProblemWords(problem));
+                        const told = missing === null ? this.#options.problemWords?.(problem) ?? null : cliNotInstalled(missing);
+                        this.#startFailure = told === null || typeof told === 'string' || 'note' in told ? null : told;
+                        this.#failureNote = told !== null && typeof told !== 'string' && 'note' in told ? told.note : null;
+                        this.#failure = (typeof told === 'string' ? told : told?.words) ?? startProblemWords(providerProblemWords(problem));
                         this.#failedAt = this.#now();
                         // Its last lines tell why, once its process is gone; one that does not go is told as it is.
                         if (this.#failure === QUIT_AT_START) this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
@@ -1790,7 +1801,7 @@ export class AgentSession {
                     if (this.#startFailure) {
                         this.#failure = this.#startFailure.words;
                         // These lines go to the ledger and to the screen: without the secrets an error may quote.
-                        this.#stderr = this.#startFailure.repair ? [...this.#startFailure.said] : this.#stderr.map(shownLine);
+                        this.#stderr = this.#startFailure.repair || this.#startFailure.switchOff ? [...this.#startFailure.said] : this.#stderr.map(shownLine);
                         // As a turn refused for want of a login: Genie brings the agent back once the person is signed in.
                         if (this.#startFailure.cause === 'signed-out') this.#signedOut = true;
                     }
@@ -1893,6 +1904,7 @@ export class AgentSession {
         const ready = this.#driver.ready;
         if (ready !== undefined) {
             this.#starting = true;
+            this.#cameUp = false;
             const done = (): void => {
                 this.#starting = false;
                 if (this.#turnState === 'idle' && this.#idleSince === null) this.#startIdle();
@@ -1901,7 +1913,7 @@ export class AgentSession {
             // A prompt queued while it started opens its turn in the flush. That needs no announcement of its own: the
             // rows it writes (its turn marker, its `prompt_delivery`) are each pushed, the last already reading `working`
             // — a second push for the same moment only costs the window (genie#1418, batch B).
-            ready.then(() => { done(); this.#options.onStartSettled?.(true); this.#flushAfterTurn(); }, () => { done(); this.#options.onStartSettled?.(false); });
+            ready.then(() => { this.#cameUp = true; done(); this.#options.onStartSettled?.(true); this.#flushAfterTurn(); }, () => { done(); this.#options.onStartSettled?.(false); });
         }
         // The turns continue from the record's last, so a restarted agent's next turn is not "Turn 1" again beside the
         // turns it already had.
@@ -2544,8 +2556,8 @@ export class AgentSession {
 
     /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
      * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
-    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean } = {}): void {
-        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}) });
+    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean; readonly switchedOff?: string } = {}): void {
+        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }) });
         this.#changed();
     }
 
@@ -3342,9 +3354,6 @@ export class AgentSession {
         if (besideReply(event)) this.#interruptMessage(event);
         else this.#closeMessage();
         const written = this.#writeRow(event);
-        // The machine's Design authorization (Tynn #480): only the host decides what this proves.
-        const auth = this.#options.onDesignAuth ? this.#designOps.track(event) : null;
-        if (auth) this.#options.onDesignAuth?.(auth);
         // REFUSED FOR WANT OF /design-login (#1081): said ONCE per login, after the refused call, however many calls fail.
         if (!this.#designLogin && designLoginRefused(event)) {
             this.#designLogin = true;

@@ -45,9 +45,11 @@ import { draftChange, typingTail } from '../../core/typing-mirror.js';
 import { applyChatInsert, type ChatInsert, type DraftHandle } from '../../core/plan-pill.js';
 import { TurnStop } from './TurnStop.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
-import { ProviderQuote } from './ProviderQuote.js';
+import { FailureLine } from './FailureLine.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import { PutBackEntry } from './AgentSkills.js';
+import type { CodexPutBack } from '../../core/codex-not-used.js';
 import type { NotSaved, SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
 import { StartHeld } from './StartHeld.js';
@@ -78,7 +80,7 @@ import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js'
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn' | 'putBackFrom'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -294,6 +296,8 @@ export interface ChatFlyoutProps {
     approval?: Approval | null | undefined;
     /** A toast carries this approval (Tynn #730): it is answered THERE, and the chat shows a marker, not a second set of buttons. */
     approvalInToast?: boolean | undefined;
+    /** Whether A and D answer the request here (the window listens for them); its letters are drawn only then. */
+    approvalKeys?: boolean | undefined;
     /**
      * Open a file the chat names, in the agent's workspace (core/chat-file-links.ts). Absent = nowhere to open it (genie's
      * own chat), and file references stay plain text.
@@ -360,6 +364,9 @@ export interface ChatFlyoutProps {
     onProviderLogin?: { provider: string; run: () => void } | undefined;
     /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
     onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
+    /** The entries of the workspace's .codex/config.toml that are switched off now (Tynn #1246), their ids with a space between; the chat's line of one has Put it back. */
+    entriesOff?: string | undefined;
+    onPutBackEntry?: ((agentId: string, id: string) => Promise<CodexPutBack>) | undefined;
     /** Who can press it, said instead of a button the host would refuse (Tynn #1226; start-fix.ts). Words, not a function: this view redraws only for what it shows. */
     startInstead?: string | undefined;
     /** Its account paused by the provider: `Try again` on the context line, for every agent on that login. */
@@ -484,8 +491,8 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
-    thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
     dockKeep, place = 'docked', onInUse,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
@@ -1005,6 +1012,8 @@ function ChatFlyoutBody({
                     onQueuedAction={onQueuedAction}
                     queuedBusy={queuedBusy}
                     queuedProblems={queuedProblems}
+                    entriesOff={entriesOff}
+                    onPutBackEntry={onPutBackEntry}
                     loadAttachment={threadAttachment}
                     readProblem={readProblem}
                 />
@@ -1033,18 +1042,7 @@ function ChatFlyoutBody({
                     </div>
                 ) : thread?.context?.tone === 'bad' ? (
                     <div data-chat-error="" className="flex items-center gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
-                        <Icon name="circle-alert" size="xs" />
-                        {thread.context.stop ? (
-                            // A PROVIDER STOP, in words (Tynn #859): what it means and what to do, and how often it has happened.
-                            <div data-chat-stop={thread.context.stop.code} className="min-w-0 whitespace-normal font-sans">
-                                {thread.context.stop.words}
-                                {thread.context.stop.count > 1 ? <span data-chat-stop-count="" className="ml-2 rounded-full border border-[var(--danger)] px-1.5 font-mono">{thread.context.stop.count} times</span> : null}
-                                {/* The provider's own words (Tynn #921): a quote marked as the provider's, never Genie's sentence. */}
-                                <ProviderQuote message={thread.context.stop.providerMessage} details={thread.context.stop.providerDetails} />
-                            </div>
-                        ) : (
-                            <span>{thread.context.text.replace(/^Broken · /, '')}</span>
-                        )}
+                        <FailureLine context={thread.context} />
                     </div>
                 ) : null}
             </div>
@@ -1097,6 +1095,8 @@ function ChatFlyoutBody({
                         answering={answeringApproval ?? null}
                         refusal={approvalRefusal ?? null}
                         onAnswer={(id, note) => onAnswerApproval?.(id, note)}
+                        growsUp
+                        keys={approvalKeys}
                         agentName={thread?.name}
                         onTrustWorkspace={onTrustWorkspace}
                     />
@@ -1178,7 +1178,7 @@ function ChatFlyoutBody({
                         pasteImages
                         previewChars={30}
                         commands={toPromptCmds(commands)}
-                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
+                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval && approvalKeys ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
                         /*
                          * Its kept draft (genie#1261, core/chat-draft-keeper.ts): it starts from it — `defaultDraft`, read at
                          * mount, which never moves focus or a caret (genie#1235) — reports each change under its own chat, and
@@ -1263,6 +1263,9 @@ export interface ChatMessagesProps {
     readonly queuedBusy?: ReadonlySet<string> | undefined;
     /** What the host said when a Withdraw / Edit lost (it was delivered first), by message id. */
     readonly queuedProblems?: Readonly<Record<string, string>> | undefined;
+    /** As the chat's own (ChatFlyoutProps). */
+    readonly entriesOff?: string | undefined;
+    readonly onPutBackEntry?: ((agentId: string, id: string) => Promise<CodexPutBack>) | undefined;
     /** Read one image a sent message kept, for THIS thread's agent (Tynn #642): the pill's thumbnail. Absent: images are named only. */
     readonly loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
 }
@@ -1316,7 +1319,7 @@ export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = 
  * same rows as here, never a phone summary). The scroller, the history window, the queue bar and the composer are the
  * surface's own.
  */
-export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onQueuedAction, queuedBusy, queuedProblems, loadAttachment }: ChatMessagesProps) {
+export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry }: ChatMessagesProps) {
     return (
         <>
             {/*
@@ -1364,6 +1367,14 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                 if (who === 'mail') return <ChatMailRow key={m.id} m={m} onOpenMail={onOpenMail} />;
                 if (who === 'delivery') return <ChatDeliveryRow key={m.id} m={m} onOpenMail={onOpenMail} />;
                 if (who === 'system' && m.carried !== undefined) return <ChatCarriedRow key={m.id} m={m} />;
+                if (who === 'system' && m.switchedOff !== undefined && onPutBackEntry && thread && entriesOff?.split(' ').includes(m.switchedOff)) {
+                    return (
+                        <div key={m.id} data-chat-message={m.id} data-who="system" data-chat-switched-off="" className="flex max-w-[94%] flex-col items-start gap-1.5 font-mono text-[11px] text-[var(--fg-3)]">
+                            <span className="[overflow-wrap:anywhere]">{personLine(m.text)}</span>
+                            <PutBackEntry id={m.switchedOff} onPutBack={(id) => onPutBackEntry(thread.agentId, id)} />
+                        </div>
+                    );
+                }
                 if (who === 'system') {
                     return (
                         <div key={m.id} data-chat-message={m.id} data-who="system" className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">

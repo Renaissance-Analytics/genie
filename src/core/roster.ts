@@ -128,6 +128,10 @@ export interface LiveSession {
         at?: number | null | undefined;
         /** Claude Code did not start (Tynn #1218): why, its own last lines and how it ended. Absent = any other failure. */
         start?: StartFailure | undefined;
+        /** It failed as it started: no turn had begun (Tynn #1246). Absent = in a turn, or an older host. */
+        atStart?: true | undefined;
+        /** What Genie does not do about it, and why: a sentence of its own under the reason (Tynn #1246). */
+        note?: string | undefined;
         /** `reason` is what is said until the real one is known, a moment later (Tynn #1226). Absent = it is the reason. */
         reasonComing?: true | undefined;
     } | null;

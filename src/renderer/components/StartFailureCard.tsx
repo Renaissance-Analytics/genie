@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { startFixOf, type StartFailure, type StartFix } from '../../core/claude-start-failure.js';
 
 /** What the button would do to a file of the person's, said first: nothing is done before `go`. */
-export interface StartFixAsk { readonly words: string; readonly yes: string; readonly go: () => Promise<StartFixAnswer> }
+export interface StartFixAsk { readonly words: string; readonly yes: string; /** What the yes says while it is done. */ readonly busy?: string; readonly go: () => Promise<StartFixAnswer> }
 /** `done`: what came of it, when that is more than the agent starting. */
 export type StartFixAnswer = { readonly ok: true; readonly done?: string } | { readonly ok: false; readonly reason: string } | { readonly ok: false; readonly ask: StartFixAsk };
 
@@ -56,7 +56,7 @@ export function StartFailureCard({ failure, onFix, instead }: { readonly failure
                 <div data-start-ask="" className="flex w-full min-w-0 flex-col items-start gap-2">
                     <p className="text-[13px] [overflow-wrap:anywhere]">{ask.words}</p>
                     <div className="flex flex-wrap gap-2">
-                        <Button type="button" size="xs" color="blue" data-action="start-fix-yes" disabled={running} onClick={() => run(ask.go)}>{running ? 'Repairing…' : ask.yes}</Button>
+                        <Button type="button" size="xs" color="blue" data-action="start-fix-yes" disabled={running} onClick={() => run(ask.go)}>{running ? ask.busy ?? 'Repairing…' : ask.yes}</Button>
                         <Button type="button" size="xs" variant="ghost" data-action="start-fix-no" disabled={running} onClick={() => setAsk(null)}>Cancel</Button>
                     </div>
                 </div>

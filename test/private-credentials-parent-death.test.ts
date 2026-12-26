@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { preparePrivateCredential } from '../src/main/private-credentials.js';
+import { preparePrivateCredential, writesEnded } from '../src/main/private-credentials.js';
 
 function alive(pid: number): boolean {
     try { process.kill(pid, 0); return true; }
@@ -16,7 +16,7 @@ function alive(pid: number): boolean {
 
 // CI: WINDOWS ONLY (Windows credential ACLs, through the native commands)
 describe.skipIf(process.platform !== 'win32')('credential verifier parent lifetime', () => {
-    it('exits when its parent dies during staging and refuses the unfinished write on the next start', async () => {
+    it('exits when its parent dies during staging; the unfinished write is refused until it is known to be over, then cleared and never adopted', async () => {
         const root = await mkdtemp(join(tmpdir(), 'genie-credential-death-'));
         const file = join(root, 'private-keys', 'credential.json');
         // Bundled: the module now has a neighbour (windows-helper.ts), and this copy runs from a temp folder.
@@ -74,8 +74,13 @@ credentials.writePrivateCredential(process.argv[2], 'encrypted fixture bytes')
             while (alive(nativePid) && performance.now() < deadline) await delay(100);
             expect(alive(nativePid), 'the native child exits after parent death within the unchanged native bound').toBe(false);
             await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
-            expect((await readdir(root, { recursive: true })).some((name) => name.endsWith('.tmp')), 'the killed parent left a real uncommitted stage').toBe(true);
+            const left = (await readdir(root, { recursive: true })).filter((name) => name.endsWith('.tmp'));
+            expect(left, 'the killed parent left a real uncommitted stage').toHaveLength(1);
             await expect(preparePrivateCredential(file)).rejects.toThrow('Private Tynn credential permissions could not be secured.');
+            await expect(stat(join(root, left[0]!)), 'refused, it is still there').resolves.toBeTruthy();
+            writesEnded([join(root, left[0]!)]);
+            await preparePrivateCredential(file);
+            await expect(stat(join(root, left[0]!))).rejects.toMatchObject({ code: 'ENOENT' });
             await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
         } finally {
             if (parent.exitCode === null && parent.signalCode === null) { const exited = once(parent, 'exit'); parent.kill('SIGKILL'); await exited; }
