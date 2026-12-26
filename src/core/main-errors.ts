@@ -1,4 +1,5 @@
 import type { DeckItem } from './deck.js';
+import type { UpdateFailedRecord } from './update-failed.js';
 
 /**
  * THE MAIN PROCESS'S POLICY FOR AN ERROR NOBODY CAUGHT (the owner, 2026-10-15): log it, record it as a recoverable
@@ -213,6 +214,8 @@ export class MainErrorBook {
         return recorded;
     }
 
+    updateFailed(_record: UpdateFailedRecord | null): void {}
+
     list(): readonly MainError[] {
         return this.#errors;
     }
@@ -297,6 +300,10 @@ export class MainErrorBook {
             try { l(); } catch { /* the Deck refreshes on the next change; the error itself is already recorded and logged */ }
         }
     }
+}
+
+export async function dismissMainError(book: MainErrorBook, id: string, _clearUpdate: (record: UpdateFailedRecord) => Promise<void>): Promise<boolean> {
+    return book.dismiss(id);
 }
 
 /**

@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, isAbsolute } from 'node:path';
 import { channelFrom, type UpdateChannel } from '../core/update-channel.js';
 import type { AgentId } from '../core/identity.js';
+import type { UpdateFailedRecord, UpdateFailedSource } from '../core/update-failed.js';
 import { recordShutdown, recordThenStopAll } from './shutdown-record.js';
 import { AUTO_CHECK, UpdateHost, type DrainAgentsPort, type UpdateHostOptions, type UpdateState, type UpdaterPort } from './updater.js';
 import type { HostApiDeps } from './host-api.js';
@@ -94,10 +95,7 @@ export interface UpdatesServiceOptions {
     readonly installWaitMs?: number;
     readonly defer?: (fn: () => void, ms: number) => void;
     readonly log?: (line: string) => void;
-    /** A failed install's record, read at this host's start (`readUpdateFailed`): told to the first local window, once. */
-    readonly failed?: UpdateFailedRecord | null;
-    /** Clear the record once a window has been told. */
-    readonly clearFailed?: () => void;
+    readonly failed?: UpdateFailedSource;
     /** The helper could not be handed the install (it went): record why and start Genie again. */
     readonly handOverFailed?: (reason: string, launch: HelperLaunch) => void;
     /** Why this host has no updater (P10.1d: plain Node, its image updated by its deployment). Absent = it has one. */
@@ -109,14 +107,6 @@ export interface UpdatesServiceOptions {
     readonly port?: UpdaterPort;
     /** Under the launcher (L6): open its Updates window (`launcher.openUpdates`). Absent = no launcher here. */
     readonly openLauncher?: () => Promise<boolean>;
-}
-
-/** Why the last install did not happen, for the next window (`<home>/runtime/update-failed.json`). */
-export interface UpdateFailedRecord {
-    readonly at: number;
-    readonly reason: string;
-    /** Where the updater's own log is. */
-    readonly log: string;
 }
 
 const failedFile = (home: string): string => join(home, 'runtime', 'update-failed.json');
@@ -226,7 +216,7 @@ export class UpdatesService {
 
     constructor(options: UpdatesServiceOptions) {
         this.#options = options;
-        this.#failed = options.failed ?? null;
+        this.#failed = options.failed?.read() ?? null;
         this.#launch = options.defaultLaunch;
         const port: UpdaterPort = {
             configure: (config) => {
@@ -297,7 +287,7 @@ export class UpdatesService {
         const failed = this.#failed;
         if (failed === null) return null;
         this.#failed = null;
-        try { this.#options.clearFailed?.(); } catch (error) { this.#log(`updater: the failed-install record could not be cleared: ${error instanceof Error ? error.message : String(error)}`); }
+        try { void this.#options.failed?.clear(); } catch (error) { this.#log(`updater: the failed-install record could not be cleared: ${error instanceof Error ? error.message : String(error)}`); }
         return failed;
     }
 

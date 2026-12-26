@@ -55,7 +55,7 @@ import type { HostMcp, WindowView } from './host-mcp.js';
 import type { McpToolResult } from '@particle-academy/prism-mcp';
 import { UpdatesReplica } from './updates-replica.js';
 import type { UpdateState } from './updater.js';
-import type { UpdateFailedRecord } from './updates-host.js';
+import type { UpdateFailedRecord } from '../core/update-failed.js';
 import type { SafeModeView } from '../core/safe-mode.js';
 import type { CrashStateView, WindowBeatPayload } from '../core/crash-record.js';
 import { toWireAttachment } from './engine-wire.js';

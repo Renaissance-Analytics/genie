@@ -1,6 +1,7 @@
 import type { UpdateChannel } from '../core/update-channel.js';
 import type { InstallResult, UpdateState } from './updater.js';
-import type { HelperLaunch, UpdateFailedRecord } from './updates-host.js';
+import type { UpdateFailedRecord } from '../core/update-failed.js';
+import type { HelperLaunch } from './updates-host.js';
 import type { AgentDrainOutcome } from '../core/agent-shutdown-drain.js';
 import type { UpdateScope } from '../core/update-kind.js';
 
@@ -25,7 +26,7 @@ export class UpdatesReplica {
     readonly #listeners = new Set<(state: UpdateState) => void>();
     readonly #installing = new Set<(scope: UpdateScope | undefined) => void>();
     #told = false;
-    readonly #failedListeners = new Set<(notice: UpdateFailedRecord) => void>();
+    readonly #failedListeners = new Set<(notice: UpdateFailedRecord | null) => void>();
     #failedPending: UpdateFailedRecord | null = null;
 
     constructor(call: (method: string, args: readonly unknown[]) => Promise<unknown>, pid: number) {
@@ -99,12 +100,14 @@ export class UpdatesReplica {
     }
 
     /** Why the last install did not happen, told once to the first window after it (a later subscriber still hears it). */
-    onFailedInstall(listener: (notice: UpdateFailedRecord) => void): () => void {
+    onFailedInstall(listener: (notice: UpdateFailedRecord | null) => void): () => void {
         this.#failedListeners.add(listener);
         const pending = this.#failedPending;
         if (pending !== null) { this.#failedPending = null; listener(pending); }
         return () => { this.#failedListeners.delete(listener); };
     }
+
+    async clearFailed(_at: number): Promise<void> {}
 
     /** The host's `updates.failed`: to the listeners now, or held for the first. */
     failedInstall(notice: UpdateFailedRecord): void {

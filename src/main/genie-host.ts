@@ -1344,8 +1344,7 @@ async function main(): Promise<void> {
         exit: () => shutdown('an update is installing'),
         log: (line) => { say(line); lifecycleLog(line); },
         // A failed install's reason, for the first window after it, once.
-        failed: readUpdateFailed(home),
-        clearFailed: () => { clearUpdateFailed(home); },
+        failed: { read: () => readUpdateFailed(home), clear: () => { clearUpdateFailed(home); } },
         // The helper went after the drain: why recorded, and Genie started again from the window's launch.
         handOverFailed: (reason, launch) => {
             writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-host.log') });

@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve } from 'node:path';
 import type { ServerConnection, ServerTransport } from '../core/remote-protocol.js';
+import type { DeckItem } from '../core/deck.js';
 import type { RendererNotice } from '../core/renderer-notice.js';
 import type { FeatureBrowser } from './feature-callers.js';
 import type { TunnelEvent, TunnelOp } from './protocol-tunnels.js';
@@ -28,6 +29,8 @@ export interface TunnelDoorOptions {
     readonly browser?: (connectionId: string) => FeatureBrowser | null;
     /** A window's "the page came back" notice, by the RemoteHost connection its welcome said; null = none (or not this window). */
     readonly notice?: (connectionId: string) => RendererNotice | null;
+    /** Genie's own errors of this window's process, as Deck items; none for a connection that is not its main window's. */
+    readonly errors?: (connectionId: string) => readonly DeckItem[];
     readonly newId?: () => string;
     /** This door is main's own protocol client (own-protocol-client.ts), never a page's: its tunnels open as `own`. */
     readonly own?: boolean;
