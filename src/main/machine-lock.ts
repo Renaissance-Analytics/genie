@@ -53,6 +53,7 @@ export class MachineLock {
     #learned = 0;
     #failures = 0;
     #cancel: () => void = () => {};
+    #started = false;
     #stopped = false;
 
     private constructor(ports: MachineLockPorts, file: string, kept: Kept | null) {
@@ -104,6 +105,7 @@ export class MachineLock {
 
     /** Ask at once, and by itself from here on, at a moment of its own, so not every Genie asks together. Also when remote access is turned on or the sign-in changed. */
     start(): void {
+        this.#started = true;
         this.#failures = 0;
         void this.check();
         this.#arm(Math.round((this.#ports.random ?? Math.random)() * LOCK_ASK_MS));
@@ -141,6 +143,8 @@ export class MachineLock {
             if (!res.ok) { this.#failures += 1; return; }
             body = await res.json();
         } catch { this.#failures += 1; return; }
+        // It answers again: the long wait that a time without answers left is over too.
+        if (this.#failures > 0 && this.#started) this.#arm(LOCK_ASK_MS);
         this.#failures = 0;
         // Asked before this machine was locked here, or for whoever was signed in before: not the last word.
         const now = this.#ports.account();
