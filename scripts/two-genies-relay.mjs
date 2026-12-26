@@ -229,10 +229,12 @@ if (process.env.STAND_IN_TAILSCALE) {
 /**
  * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
  * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs. `agents`: rows for its agents.json (id, name, and more).
+ * `second`: one more visitor, somebody else (`g.second`), with a `grant` of their own beside `seed` (Tynn #1293). `state.role`: what the host's machine is to Tynn.
+ * `state.removed`: it was taken off Tynn, until it registers again.
  * `state.until`: until when a share link's machine may be opened again (Tynn #1319); `state.over`: the code of a link that is over.
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it, for the visit (session_only) and not at all without one.
  */
-export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, say = console.log }) {
+export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
     if (!WIN && process.platform !== 'linux') throw new Error('refused: Linux and Windows test machines only');
     process.env.GENIE_PAGE_PROBE ??= '1';
@@ -249,8 +251,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
     const mint = (person, pop) => {
         state.minted += 1;
         const text = `${b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' })}.${b64({
-            aud: HOST_WORKSTATION, exp: Math.floor(Date.now() / 1000) + state.seconds, jti: `grant-${state.minted}`, sub: person.id, name: person.name, aud_role: 'pilot',
-            src: 'share', share_origin: 'link', cnf: { jkt: thumbprint(pop) }, ...state.grant,
+            aud: HOST_WORKSTATION, exp: Math.floor(Date.now() / 1000) + state.seconds, jti: `grant-${state.minted}`, sub: person.id, name: person.name, aud_role: state.role ?? 'pilot',
+            src: 'share', share_origin: 'link', cnf: { jkt: thumbprint(pop) }, ...(person.side === 'second' ? second.grant : state.grant),
         })}`;
         return `${text}.${sign(null, Buffer.from(text), key.privateKey).toString('base64url')}`;
     };
@@ -266,22 +268,23 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
             if (path === '/api/v1/workstations/grants/introspect') return reply(200, { active: state.active });
             const auth = String(req.headers.authorization ?? '');
             // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
-            if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
+            if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
             const person = people.get(auth.replace(/^Bearer /, ''));
             if (!person) return reply(404, { message: 'Not Found' });
             if (path === '/api/v1/me') return reply(200, { id: person.id, name: person.name, email: person.email });
             if (path === '/api/v1/projects') return reply(200, { data: [] });
+            if (path === '/api/v1/workstations/self-register' && person.side === 'host') { state.registered = (state.registered ?? 0) + 1; state.removed = false; }
             if (path === '/api/v1/workstations/self-register') return reply(201, { workstation: { id: person.workstation }, enrollment: { workstation_id: person.workstation, secret: 'enroll-once' } });
             if (path === `/api/v1/workstations/${person.workstation}/enroll`) { state.enrolled.set(person.workstation, body.host_public_key); return reply(200, { ok: true }); }
-            if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation }, role: 'pilot' });
+            if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation }, role: (person.side === 'host' ? state.role : null) ?? 'pilot', ...(person.side === 'host' && state.removed ? { removed: true } : {}) });
             if (path === '/api/v1/workstations/connectable') {
                 if (person.side === 'viewer' && state.link && !state.active) return reply(200, { workstations: [] });
-                return reply(200, { workstations: person.side === 'viewer' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: 'active', connectable: state.active, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link ? { share_origin: 'link', session_only: true, ...(state.until === undefined ? {} : { access_until: state.until }) } : {}) }] : [] });
+                return reply(200, { workstations: person.side !== 'host' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: 'active', connectable: state.active, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link && person.side === 'viewer' ? { share_origin: 'link', session_only: true, ...(state.until === undefined ? {} : { access_until: state.until }) } : {}) }] : [] });
             }
-            if (person.side === 'viewer' && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant` && state.active) {
+            if (person.side !== 'host' && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant` && state.active) {
                 return reply(201, { token: mint(person, body.pop_jwk), relay_endpoint: relay.url, host_public_key: state.enrolled.get(HOST_WORKSTATION) ?? null });
             }
-            if (person.side === 'viewer' && state.over && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant`) return reply(410, { error: state.over, message: 'This share link is over.' });
+            if (person.side !== 'host' && state.over && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant`) return reply(410, { error: state.over, message: 'This share link is over.' });
             const given = await more?.(req.method, path, body, person.side, req.headers);
             if (given === 'drop') return req.socket.destroy();
             if (given) return reply(given[0], given[1]);
@@ -317,7 +320,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
         const dir = join(root, name), home = join(dir, 'home'), genieHome = join(home, '.genie'), runtime = join(genieHome, 'runtime');
         const data = join(dir, 'user-data'), temp = join(dir, 'tmp'), workspace = join(dir, 'sample-project'), app = resolve(given.app ?? ROOT);
         for (const d of [runtime, data, temp, workspace, join(genieHome, 'credentials')]) mkdirSync(d, { recursive: true });
-        const pairing = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FA${name === 'host' ? 'H' : 'V'}.${(name === 'host' ? 'ab' : 'cd').repeat(32)}`;
+        const pairing = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FA${{ host: 'H', viewer: 'V', second: 'S' }[name]}.${{ host: 'ab', viewer: 'cd', second: 'ef' }[name].repeat(32)}`;
         people.set(pairing, { ...person, side: name });
         writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project' }, null, 2)}\n`);
         writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(name === 'host' ? [{ id: WORKSPACE, path: workspace }] : []));
@@ -401,6 +404,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
     const sides = {
         host: side('host', host, { id: 'user-host', name: 'Studio Person', email: 'studio@example.invalid', workstation: HOST_WORKSTATION }, host.port ?? 9481),
         viewer: side('viewer', viewer, { id: 'user-viewer', name: 'Visiting Person', email: 'visitor@example.invalid', workstation: 'ws_sample_viewer' }, viewer.port ?? 9482),
+        ...(second ? { second: side('second', second, { id: 'user-second', name: 'Second Person', email: 'second@example.invalid', workstation: 'ws_sample_second' }, second.port ?? 9483) } : {}),
     };
     return {
         ...sides, relay, state,
@@ -428,7 +432,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
         },
         revoke() { state.active = false; },
         async end() {
-            const gone = [await sides.viewer.end(), await sides.host.end()].every(Boolean);
+            const gone = [...(sides.second ? [await sides.second.end()] : []), await sides.viewer.end(), await sides.host.end()].every(Boolean);
             relay.close();
             for (const s of [tynn, proxy]) { s.closeAllConnections?.(); s.close(); }
             try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch (error) { say(`the run's own folder stays: ${error.code}`); }
