@@ -358,6 +358,21 @@ reap_leftovers() {
     [ -z "$left" ] || { block "Genie processes from before would not end:$left"; return 1; }
 }
 
+# A PATH without one program: a folder that holds it is replaced by a copy of links to everything else in it.
+path_without() {
+    local dir file links kept='' dirs
+    IFS=: read -ra dirs <<<"$2"
+    for dir in "${dirs[@]}"; do
+        if [ -e "$dir/$1" ] || [ -L "$dir/$1" ]; then
+            links="$(mktemp -d /tmp/genie-ci-path-XXXXXX)"
+            for file in "$dir"/*; do [ "${file##*/}" = "$1" ] || ln -s "$file" "$links/"; done
+            dir="$links"
+        fi
+        kept="$kept:$dir"
+    done
+    printf '%s' "${kept#:}"
+}
+
 need_app() {
     if [ -n "$app" ]; then [ "$app" = ok ] && return 0; blocked="$app_why"; return 1; fi
     app=failed
@@ -375,8 +390,11 @@ need_app() {
     node_bin="$( (command -v mise >/dev/null 2>&1 && mise which node 2>/dev/null) || readlink -f "$(command -v node)")"
     if [ ! -x "$node_bin" ]; then app_why="node could not be resolved to its own binary (got '$node_bin')"; block "$app_why"; return 1; fi
     # The person's own programs, empty: the smoke puts one there while the app runs (its check 40).
+    # And no Claude Code: some of these machines carry one, and what Take over then does is another check.
     APP_PROGRAMS="$(mktemp -d /tmp/genie-ci-programs-XXXXXX)"
-    local app_path="$APP_PROGRAMS:$(dirname "$node_bin"):$PATH"
+    local app_path
+    app_path="$APP_PROGRAMS:$(path_without claude "$(dirname "$node_bin"):$PATH")"
+    if PATH="$app_path" type -P claude >/dev/null; then app_why="claude is still on the app's PATH: $(PATH="$app_path" type -P claude)"; block "$app_why"; return 1; fi
     APP_HOME="$(mktemp -d /tmp/genie-ci-app-XXXXXX)"
     echo "--- the app's own home: $APP_HOME; node: $node_bin ($("$node_bin" --version))"
     HOME="$APP_HOME" XDG_CONFIG_HOME="$APP_HOME/.config" PATH="$app_path" "$node_bin" scripts/smoke-seed.mjs >"$SETUP/seed.out" 2>&1 || { tail -20 "$SETUP/seed.out"; app_why="the seed could not be written: $(tail -1 "$SETUP/seed.out" | cut -c1-160)"; block "$app_why"; return 1; }
