@@ -51,6 +51,23 @@ describe('clearing the band without navigating', () => {
         expect(html).toContain('data-approval-option="allow"');
     });
 
+    it('says what an approval asks once: on its card, and in the row where the card is elsewhere (Tynn #1332)', () => {
+        const long = `Allow npm run build? ${'--mode production '.repeat(12)}`;
+        const said = (html: string) => html.replace(/<[^>]*>/g, ' ').split('Allow npm run build?').length - 1;
+        for (const over of [{}, { initiallyExpanded: ['i1'] }]) {
+            const html = render({ items: [item({ title: long })], ...over });
+            expect(html).toContain('data-approval-question');
+            expect(said(html)).toBe(1);
+            // The rest of the row stands as before.
+            expect(html).toContain('data-deck-open="i1"');
+        }
+        // CONTROL: its notice has the card, so the row is where it is named.
+        const row = render({ items: [item({ title: long })], toastIds: new Set(['i1']) });
+        expect(row).not.toContain('data-approval-question');
+        expect(row).toContain('data-deck-title="i1"');
+        expect(said(row)).toBe(1);
+    });
+
     it('offers an in-place expansion for a multi-part question, not a navigation', () => {
         const html = render({ items: [item({ answer: { kind: 'form', fields: 3 } })] });
 
