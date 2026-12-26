@@ -4,6 +4,7 @@ import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
 import type { AtWork } from '../../core/at-work.js';
 import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
+import { refusalReason } from '../site-actions.js';
 import { Working, type Theirs } from '../working.js';
 
 export { NO_ANSWER_MS } from '../working.js';
@@ -49,6 +50,8 @@ export function useHostSays({ rows, workspaces, flows, offers, accounts, atWork,
 /** What a remote bridge answers for every call it was still waiting on when its connection went (remote-bridge.ts). */
 const CLOSED = 'the connection closed';
 const wordsFor = (reason: string): string => (reason === CLOSED ? 'The connection closed before an answer came. Look at what is shown now before you try again.' : reason);
+/** Why a call failed, for what says it in a form of its own. */
+export const whyNot = (error: unknown): string => wordsFor(refusalReason(error));
 
 /** Whether a button says anything: one with an icon alone has no room for a spinner beside it, nor for words in it. */
 const hasWords = (node: ReactNode): boolean => Children.toArray(node).some((child) => (isValidElement<{ children?: ReactNode }>(child) ? hasWords(child.props.children) : String(child).trim() !== ''));

@@ -4,7 +4,10 @@ import { workspaceFolderName } from '../../core/add-workspace.js';
 import { defaultRemoteChoice, remoteChoiceProblem, type Published, type RemoteChoice } from '../../core/agi-remote.js';
 import type { GithubView } from '../../core/github.js';
 import { OwnerPicker, PublishedView, RemoteChoiceView, type GithubAsk } from './AgiRemoteChoice.js';
-import type { AddedLater } from './AddWorkspaceModal.js';
+import { addPress } from '../../core/feature-press.js';
+import { useAdding, type AddedLater } from '../adding.js';
+import { GoesOn } from './AddWorkspaceModal.js';
+import { HostButton, useAtWork } from './HostButton.js';
 import { TynnProjectLink, type TynnLinkApi } from './TynnProjectLink.js';
 import { LookOff, OnlyLookLine } from '../only-look.js';
 import {
@@ -358,13 +361,14 @@ export function canLeaveStep(draft: WizardDraft, step: number): boolean {
     return step !== 1 || repoNamesProblem(draft.repos) === null;
 }
 
-export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, build, github = null, onGithub = () => {}, registerExisting, cloneExisting, discard, onAdded, onClose, tynn }: AddWorkspaceWizardProps) {
+export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, build, github = null, onGithub = () => {}, registerExisting, cloneExisting, discard, onAdded, onClose, onLater = () => {}, tynn }: AddWorkspaceWizardProps) {
     const [draft, setDraft] = useState<WizardDraft | null>(null);
     const [projectId, setProjectId] = useState<string | null>(null);
     const [step, setStep] = useState(0);
     const [parent, setParent] = useState(primaryWorkspace);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const { asked, error, setError, leave, ask } = useAdding(onLater);
+    const press = !read ? null : !read.existing ? addPress.built(read.analysis.root) : read.staged && read.url ? addPress.cloned(read.url, parent) : addPress.listed(read.path);
+    const atWork = useAtWork(), busy = press !== null && atWork(press);
     // Untouched, the remote follows the GitHub sign-in as it loads (None without one); once picked, the pick stays.
     const [picked, setPicked] = useState<RemoteChoice | null>(null);
     const remote = picked ?? defaultRemoteChoice(github);
@@ -372,20 +376,17 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
     const [partial, setPartial] = useState<{ id: string; path: string; published: Published } | null>(null);
     // Every new read starts the wizard over, at the Source step, landing beside the Primary workspace (else the source's parent).
     useEffect(() => {
-        setStep(0); setBusy(false); setError(null); setPicked(null); setPartial(null); setProjectId(null);
+        leave(); setStep(0); setPicked(null); setPartial(null); setProjectId(null);
         const sourceParent = read && !read.existing && !read.staged ? read.analysis.root.replace(/[\\/]+[^\\/]+[\\/]*$/, '') : '';
         const start = primaryWorkspace || sourceParent;
         setParent(start);
         setDraft(read && !read.existing ? startDraft(read.analysis, { parent: start, staged: read.staged }) : null);
     }, [read, primaryWorkspace]);
-    if (!read) return null;
+    if (!read || !press) return null;
 
     const stagedPath = read.existing ? (read.staged ? read.path : null) : read.staged ? read.analysis.root : null;
-    const close = () => { if (busy) return; if (stagedPath) discard(stagedPath); onClose(); };
-    const finish = (run: () => Promise<Outcome>) => {
-        setBusy(true); setError(null);
-        void run().then((r) => { if (r.ok) onAdded(r.id); else setError(r.reason); }, (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
-    };
+    // What is asked goes on when this closes; until it has answered it may read the clone, which is left to it.
+    const close = () => { if (stagedPath && !asked) discard(stagedPath); onClose(); };
     const pickParent = (apply: (p: string) => void, current: string) => { void browseParent(current).then((p) => { if (p) { apply(p); setError(null); } }); };
 
     let body: ReactNode;
@@ -401,12 +402,13 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
         );
     }
     if (read.existing) {
-        const ready = !busy && (!read.staged || parent.trim() !== '');
+        const name = (read.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '').replace(/[.]agi$/i, '');
         body = <ExistingWorkspaceView path={read.path} staged={read.staged === true} url={read.url} parent={parent} sep={sep} onBrowse={() => pickParent(setParent, parent)} />;
         footer = (
-            <Button size="xs" labelClassName="contents" type="button" data-action="add-existing" disabled={!ready} onClick={() => finish(() => (read.staged && read.url ? (discard(read.path), cloneExisting(read.url, parent)) : registerExisting(read.path)))} className={primaryButton}>
-                <Icon name="check" size="xs" />{busy ? 'Adding…' : 'Add workspace'}
-            </Button>
+            <HostButton {...press} size="xs" labelClassName="contents" type="button" data-action="add-existing" disabled={read.staged === true && parent.trim() === ''} busyWords="Adding the workspace…"
+                run={() => ask(press.of, name, () => (read.staged && read.url ? (discard(read.path), cloneExisting(read.url, parent)) : registerExisting(read.path)), (added) => { onAdded(added.id); })} className={primaryButton}>
+                <Icon name="check" size="xs" />Add workspace
+            </HostButton>
         );
     } else if (draft) {
         const d = draft;
@@ -452,14 +454,11 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
                 {step < WIZARD_STEPS.length - 1 ? (
                     <Button size="xs" labelClassName="contents" type="button" data-action="wizard-next" disabled={busy || !canLeaveStep(d, step)} onClick={() => go(step + 1)} className={primaryButton}>Next<Icon name="arrow-right" size="xs" /></Button>
                 ) : (
-                    <Button size="xs" labelClassName="contents" type="button" data-action="build-workspace" disabled={busy || finishProblem !== null} onClick={() => {
-                        setBusy(true); setError(null);
-                        void build(plan, remote).then((r) => {
-                            if (!r.ok) { setError(r.reason); return; }
-                            if (r.published && r.published.problems.length > 0) { setPartial({ id: r.id, path: r.path ?? '', published: r.published }); return; }
-                            onAdded(r.id);
-                        }, (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
-                    }} className={primaryButton}><Icon name="check" size="xs" />{busy ? 'Building the workspace…' : 'Add workspace'}</Button>
+                    <HostButton {...press} size="xs" labelClassName="contents" type="button" data-action="build-workspace" disabled={finishProblem !== null} busyWords="Building the workspace…" className={primaryButton}
+                        run={() => ask(press.of, d.name.trim(), () => build(plan, remote), (built) => {
+                            if (built.published && built.published.problems.length > 0) { setPartial({ id: built.id, path: built.path ?? '', published: built.published }); return; }
+                            onAdded(built.id);
+                        }, () => { if (stagedPath) discard(stagedPath); })}><Icon name="check" size="xs" />Add workspace</HostButton>
                 )}
             </>
         );
@@ -471,11 +470,12 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
             <Modal.Header><span className="flex items-center gap-2"><Icon name="layers" size="sm" />{read.staged ? 'Set up this repository' : 'Set up this folder'}</span></Modal.Header>
             <Modal.Body>
                 <div className="flex flex-col gap-3">
-                    <LookOff>{body}</LookOff>
+                    <LookOff><fieldset disabled={busy} className="contents">{body}</fieldset></LookOff>
                     <OnlyLookLine />
                     {error ? <p data-add-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
+                    {asked && busy ? <GoesOn /> : null}
                     <div className="flex items-center justify-end gap-2">
-                        <Button size="xs" type="button" data-action="cancel-add" disabled={busy} onClick={close} className={button}>Cancel</Button>
+                        <Button size="xs" type="button" data-action="cancel-add" onClick={close} className={button}>{asked ? 'Close' : 'Cancel'}</Button>
                         <span className="flex-1" />
                         <LookOff>{footer}</LookOff>
                     </div>

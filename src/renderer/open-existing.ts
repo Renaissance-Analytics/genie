@@ -7,10 +7,25 @@ export interface OpenExisting<R, P> {
     /** Reads it for the set-up. Absent: this host has none, and gives a plan. */
     readonly read: ((path: string) => Promise<R>) | undefined;
     readonly plan: (path: string) => Promise<P | undefined>;
-    readonly onRead: (read: R) => void;
+    readonly onRead: (read: Extract<R, { ok: true }>) => void;
     readonly onPlan: (plan: P) => void;
 }
 
-export async function openExistingFolder<R, P>(_ports: OpenExisting<R, P>, _theirs: Theirs, _wanted: () => boolean): Promise<unknown> {
+/**
+ * OPEN EXISTING FOLDER (Tynn #1285): picked, read, and then its set-up opens. A folder that could not be read is answered to the card
+ * that was pressed. `wanted` = the person is still at that card: if not, nothing opens over what they went on to.
+ */
+export async function openExistingFolder<R extends { readonly ok: boolean }, P>({ pick, read, plan, onRead, onPlan }: OpenExisting<R, P>, theirs: Theirs, wanted: () => boolean): Promise<unknown> {
+    const path = await theirs(pick());
+    if (path === null || !wanted()) return undefined;
+    if (read === undefined) {
+        const made = await plan(path);
+        if (made !== undefined && wanted()) onPlan(made);
+        return undefined;
+    }
+    const got = await read(path);
+    if (!wanted()) return undefined;
+    if (!got.ok) return got;
+    onRead(got as Extract<R, { ok: true }>);
     return undefined;
 }

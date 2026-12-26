@@ -158,6 +158,7 @@ import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard
 import { useFilesPopped } from './use-files-popped.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
+import { openExistingFolder } from './open-existing.js';
 import { useAgentFiles } from './use-agent-files.js';
 import { useShareView } from './use-share-view.js';
 import { forgetPairedHost } from './forget-paired-host.js';
@@ -1831,15 +1832,13 @@ function DesktopApp({ bridge }: AppProps) {
             ...(ws.createTynnProject ? { createProject: (input: Parameters<NonNullable<TynnLinkApi['createProject']>>[0]) => ws.createTynnProject!(input) } : {}),
         };
     }, [resolvedBridge]);
-    const openExisting = () => {
-        setAddOpen(false);
-        void pickFolder('Open an existing folder', addStart).then((path) => {
-            if (!path) return;
-            const read = resolvedBridge?.workspaces.readSource;
-            if (!read) { void resolvedBridge?.workspaces.previewAdd(path).then(setAddPreview); return; }
-            void read(path).then((r) => (r.ok ? setWizardRead(r) : setAddPreview(r)), (e: unknown) => setAddPreview({ ok: false, reason: e instanceof Error ? e.message : String(e) }));
-        });
-    };
+    const openExisting = (theirs: Theirs, wanted: () => boolean) => openExistingFolder({
+        pick: () => pickFolder('Open an existing folder', addStart),
+        read: resolvedBridge?.workspaces.readSource,
+        plan: async (path) => resolvedBridge?.workspaces.previewAdd(path),
+        onRead: (read) => { setAddOpen(false); setWizardRead(read); },
+        onPlan: (plan) => { setAddOpen(false); setAddPreview(plan); },
+    }, theirs, wanted);
     const importFromGit = (url: string) => {
         const stage = resolvedBridge?.workspaces.stageFromGit;
         if (!stage) {
@@ -2981,6 +2980,7 @@ function DesktopApp({ bridge }: AppProps) {
             onTynn={startAddFromTynn}
             tynn={tynnLinkApi}
             onClose={() => setAddOpen(false)}
+            onLater={showAlert}
         />
         {/* OPEN EXISTING / IMPORT FROM GIT — Genie 1's four steps; a NEW workspace beside the source. Before the picker, so Browse opens on top. */}
         <AddWorkspaceWizard
@@ -3007,6 +3007,7 @@ function DesktopApp({ bridge }: AppProps) {
             discard={(path) => { void resolvedBridge?.workspaces.discardStaged?.(path); }}
             onAdded={(id) => { setWizardRead(null); navigate(`genie://workspace/${id}`); offerAgentsRef.current(id); }}
             onClose={() => setWizardRead(null)}
+            onLater={showAlert}
             tynn={tynnLinkApi}
         />
         {saveFor !== null && resolvedBridge?.workspaces.save ? (
