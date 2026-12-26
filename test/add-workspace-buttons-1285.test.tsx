@@ -118,6 +118,14 @@ describe('the Add workspace dialog', () => {
             expect([m.went, m.said, find('[data-add-workspace-source]') !== null], name).toEqual([['closed'], said, true]);
         }
     });
+    it('pressed again when no answer came: the first press is done, and the second one’s no is not said', async () => {
+        const m = modal(); await m.named('orbit nine'); vi.useFakeTimers(); await click(CREATE);
+        await act(async () => { vi.advanceTimersByTime(NO_ANSWER_MS); }); await click(CREATE);
+        expect(m.create.asked.length).toBe(2);
+        await m.create.yes({ ok: true, id: 'orbit-nine', path: '/w/x' }); await m.show(false);
+        await m.create.yes({ ok: false, reason: 'orbit-nine is there already.' }, 1);
+        expect([m.went, m.said]).toEqual([['orbit-nine', 'closed'], []]);
+    });
     it('the same one is under way in another window: so says its button here, and another name is free', async () => {
         const m = modal(); await m.named('orbit six');
         await act(async () => { hostSays({ featuresAtWork: [addPress.made('/w', 'orbit six')] }); });

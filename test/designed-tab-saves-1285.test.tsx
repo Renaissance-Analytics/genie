@@ -65,7 +65,10 @@ describe('a designed tab', () => {
         expect([went, find('[data-designed-tab="tab-1"]') !== null, text(WHY)]).toEqual([[], true, 'The disk is full.']);
         await click('[data-action="remove-tab"]');
         // The host shows it before its answer comes: no word about a tab that is not there.
-        await shows(1); expect(find('[data-designed-tab-missing]')).toBeNull();
+        const seen: Element[] = [], watch = new MutationObserver((all) => { for (const { addedNodes } of all) for (const node of addedNodes) if (node instanceof Element) seen.push(node, ...node.querySelectorAll('*')); });
+        watch.observe(box, { childList: true, subtree: true });
+        await shows(1); await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); watch.disconnect();
+        expect([seen.length > 0, seen.some((e) => e.hasAttribute('data-designed-tab-missing'))]).toEqual([true, false]);
         await answer({ ok: true }, 1);
         expect(went).toEqual(['home']);
     });
