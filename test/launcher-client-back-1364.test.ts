@@ -179,3 +179,7 @@ describe('the reasons', () => {
         for (const why of codes) { keep(back({ why })); expect(source().read()?.reason, why).toBe(WHY); }
     });
 });
+
+it('CONTROL: main.ts judges by the window’s own build, as here', () => {
+    expect(readFileSync('src/main/main.ts', 'utf8')).toContain('updateIsInWindow(notice, app.getVersion(), ownClientBuild)');
+});

@@ -328,6 +328,21 @@ fn a_client_that_came_up_and_is_closed_three_times_quickly_stays() {
 }
 
 #[test]
+fn a_host_update_that_brings_the_client_that_went_back_ends_it_with_a_host_running_or_none() {
+    for running in [true, false] {
+        let _one = one_at_a_time();
+        let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready(if running { "u-client-by-host" } else { "u-client-by-host-off" }, &[], None);
+        if !running {
+            ok(&w.call("launcher.stopHost", json!([])));
+        }
+        std::fs::write(client_file(&r), json!({"format": 1, "from": OLD, "to": NEW, "at": 7, "why": "closed-as-it-started"}).to_string()).unwrap();
+        ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+        wait_for("the client came with the host", 60, || current(&r, "client") == NEW);
+        wait_for("nothing is left to say of it", 60, || !client_file(&r).exists());
+    }
+}
+
+#[test]
 fn a_client_that_went_back_is_not_said_once_that_build_or_a_later_one_is_in_nor_from_a_file_that_is_not_the_launchers() {
     let (_base, r, _key) = setup("u-client-back-over");
     std::fs::create_dir_all(r.runtime_dir()).unwrap();
