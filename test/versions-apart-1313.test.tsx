@@ -147,6 +147,15 @@ describe('the agent’s page', () => {
     });
 });
 
+it('the window is newer than the host that runs the agent: it is the host that is updated, from the Updates window', async () => {
+    const openLauncher = vi.fn(), check = vi.fn();
+    await show(<TynnTooOldContext.Provider value={{ tooOld: null, hostOlder: { host: '1.0.0', client: '2.0.0' }, updates: { state: null, check, download: () => {}, install: () => {}, openLauncher } }}><TynnKeyStrip state="update-genie" /></TynnTooOldContext.Provider>);
+    expect(box.textContent).toContain('The host that runs this agent is Genie 1.0.0; this window is 2.0.0.');
+    await act(async () => { button()!.click(); });
+    expect(openLauncher).toHaveBeenCalledTimes(1);
+    expect(check).not.toHaveBeenCalled();
+});
+
 describe('an agent that is deleted', () => {
     const deletedWith = async (says: () => unknown) => {
         const disk: { text: string | null } = { text: null }, tynn = { status: () => ({ signedIn: true }), userId: () => 'user-7', request: async () => says() };
