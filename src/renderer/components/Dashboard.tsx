@@ -276,7 +276,7 @@ function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; roo
             <div className="flex gap-2">
                 {/* `Terminal →` (Tynn #857) opens a shell in the workspace through the row's terminal opener; absent = disabled, never a page. */}
                 {tray.doors.map((d) => d.door === 'terminal' ? (
-                    <HostButton key={d.door} action="terminal.open" of={row.workspaceId} type="button" size="xs" data-door={d.door} disabled={!onTerminal}
+                    <HostButton key={d.door} action="terminal.open" of={row.workspaceId} during={row.id} type="button" size="xs" data-door={d.door} disabled={!onTerminal}
                         title="Open a terminal in this workspace, in a new window" run={() => onTerminal?.()}>{d.label}</HostButton>
                 ) : (
                     <Button key={d.door} type="button" size="xs" data-door={d.door} onClick={(e) => { e.stopPropagation(); onNavigate(d.route); }}>{d.label}</Button>
@@ -477,7 +477,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
             {/* The windows column (Tynn #706): an icon Button and a menu of Terminal / Files, each in a NEW window; this one stays. */}
             {has('windows') ? <div data-column="windows" className="flex items-center justify-end">
                 {windows ? (
-                    <HostMenu asks={[{ action: 'terminal.open', of: row.workspaceId }, { action: 'files.window', of: row.workspaceId }]}>{({ busy }) => (
+                    <HostMenu asks={[{ action: 'terminal.open', of: row.workspaceId, during: row.id }, { action: 'files.window', of: row.workspaceId, during: row.id }]}>{({ busy }) => (
                         <Dropdown placement="bottom-end">
                             <Dropdown.Trigger>
                                 <Button type="button" variant="ghost" size="xs" icon={busy ? 'loader' : 'app-window'} data-windows-menu={row.id} aria-label={`Open ${row.name} in a new window`} aria-busy={busy ? true : undefined}
@@ -488,7 +488,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                                     const open = entry.kind === 'terminal' ? windows.onTerminal : windows.onFiles;
                                     const words = <span data-windows-entry={entry.kind} className="flex items-center gap-2 text-xs"><Icon name={entry.icon} size="xs" />{entry.label}</span>;
                                     return open
-                                        ? <HostItem key={entry.kind} action={entry.kind === 'terminal' ? 'terminal.open' : 'files.window'} of={row.workspaceId} run={() => open()}>{words}</HostItem>
+                                        ? <HostItem key={entry.kind} action={entry.kind === 'terminal' ? 'terminal.open' : 'files.window'} of={row.workspaceId} during={row.id} run={() => open()}>{words}</HostItem>
                                         : <Dropdown.Item key={entry.kind} disabled>{words}</Dropdown.Item>;
                                 })}
                             </Dropdown.Items>
