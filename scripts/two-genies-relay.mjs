@@ -235,7 +235,7 @@ if (process.env.STAND_IN_TAILSCALE) {
  * `state.until`: until when a share link's machine may be opened again (Tynn #1319); `state.over`: the code of a link that is over.
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it, for the visit (session_only) and not at all without one.
  */
-export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, outside = null, say = console.log }) {
+export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, open = null, outside = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
     if (!WIN && process.platform !== 'linux') throw new Error('refused: Linux and Windows test machines only');
     process.env.GENIE_PAGE_PROBE ??= '1';
@@ -267,6 +267,9 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
             if (path === '/api/v1/workstations/grants/public-keys') return reply(200, { keys: [jwk] });
             if (path === '/api/v1/workstations/grants/introspect') return reply(200, { active: state.active });
+            // What Tynn answers anybody: its Marketplace asks for no sign-in.
+            const anyone = await open?.(req.method, path);
+            if (anyone) return reply(anyone[0], anyone[1]);
             const auth = String(req.headers.authorization ?? '');
             // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
             if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
