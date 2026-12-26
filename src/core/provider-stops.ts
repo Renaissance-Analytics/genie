@@ -45,7 +45,7 @@ export interface ProviderStop {
     readonly documented: boolean;
     readonly meaning: string;
     readonly todo: string;
-    /** The provider's own message (prism-acp `failure.providerMessage`): UNTRUSTED text, shown only as a quote. `null` = none. */
+    /** The provider's own message (prism-acp `failure.providerMessage`), out of the JSON it came in: UNTRUSTED text, shown only as a quote. `null` = none. */
     readonly providerMessage: string | null;
     /** The provider's details that help a reader (`failure.providerDetails`, allowlisted plain values), labelled. */
     readonly providerDetails: readonly ProviderDetail[];
@@ -89,9 +89,29 @@ const DETAIL_LABELS: readonly (readonly [string, string])[] = [
     ['httpStatusCode', 'HTTP status'],
 ];
 
-function providerMessageOf(said: ProviderSaid | null): string | null {
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The reason inside a provider's error body, and what kind of error it calls itself. `null`: none is found there. */
+function reasonIn(body: string, depth = 0): { readonly reason: string; readonly type: string | null } | null {
+    let read: unknown;
+    try { read = JSON.parse(body); } catch { return null; }
+    if (!isRecord(read)) return null;
+    const at = isRecord(read.error) ? read.error : read;
+    const reason = [at.message, at.detail, at.error].find((v): v is string => typeof v === 'string' && v.trim() !== '')?.trim();
+    if (reason === undefined) return null;
+    // A proxy hands on a body inside its own.
+    const inner = depth < 3 && reason.startsWith('{') ? reasonIn(reason, depth + 1) : null;
+    // One word as an API names it, never a sentence: it stands beside a label of Genie's.
+    return inner ?? { reason, type: typeof at.type === 'string' && /^[\w.-]{1,64}$/.test(at.type) ? at.type : null };
+}
+
+/** What the provider said, read out of the JSON it may travel in. Anything else stays as it was sent. */
+function saidOf(said: ProviderSaid | null): { readonly message: string | null; readonly type: string | null } {
     const m = said?.providerMessage;
-    return typeof m === 'string' && m.trim() !== '' ? m.trim() : null;
+    if (typeof m !== 'string' || m.trim() === '') return { message: null, type: null };
+    const text = m.trim(), from = text.indexOf('{');
+    const found = from === -1 ? null : reasonIn(text.slice(from));
+    return found ? { message: `${text.slice(0, from)}${found.reason}`, type: found.type } : { message: text, type: null };
 }
 
 function providerDetailsOf(said: ProviderSaid | null): ProviderDetail[] {
@@ -190,15 +210,22 @@ export const KNOWN_PROVIDER_STOPS: Readonly<Record<string, ProviderStopEntry>> =
     },
 });
 
+/** The codes that say nothing themselves, and whose they are: with a message, that is the reason. */
+const NAMELESS: Readonly<Record<string, string>> = { other: 'Codex', unknown: 'Claude Code' };
+
 /** What a stop code means and what to do. An OWN property only: `constructor` is not a code (prism-acp G-96). */
 export function explainProviderStop(code: string, said: ProviderSaid | null = null): ProviderStop {
-    const providerMessage = providerMessageOf(said);
-    const providerDetails = providerDetailsOf(said);
+    const { message: providerMessage, type } = saidOf(said);
+    const providerDetails = [...(type === null ? [] : [{ key: 'type', label: 'Error type', value: type }]), ...providerDetailsOf(said)];
     const entry = Object.hasOwn(KNOWN_PROVIDER_STOPS, code) ? KNOWN_PROVIDER_STOPS[code]! : null;
     if (entry === null) {
-        const meaning = `The provider stopped this turn with "${code}"; the provider gave no more detail.`;
+        const meaning = providerMessage === null ? `The provider stopped this turn with "${code}"; the provider gave no more detail.` : `The provider stopped this turn with "${code}" and says why in its own words.`;
         const todo = CHANGE_APPROACH;
         return { code, documented: false, meaning, todo, providerMessage, providerDetails, words: `${meaning} ${todo}` };
+    }
+    if (providerMessage !== null && Object.hasOwn(NAMELESS, code)) {
+        const meaning = `${NAMELESS[code]!} has no name for this failure and says why in its own words.`;
+        return { code, documented: entry.documented, meaning, todo: CHANGE_APPROACH, providerMessage, providerDetails, words: `${meaning} ${CHANGE_APPROACH}` };
     }
     return { code, documented: entry.documented, meaning: entry.meaning, todo: entry.todo, providerMessage, providerDetails, words: `${entry.meaning} ${entry.todo}` };
 }

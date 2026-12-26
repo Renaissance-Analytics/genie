@@ -128,7 +128,8 @@ const BUTTON = 'rounded-lg border border-[var(--border-1)] px-3 py-2 text-sm fon
 const TOUCH = 'min-h-11 min-w-11';
 /** A question form on the phone: its options, notes and Answer at least 44 px tall; the notes at 16 px, so iOS does not zoom. */
 const QUESTION_TOUCH = '[&_button]:min-h-11 [&_textarea]:min-h-11 [&_textarea]:text-[16px]';
-const PRIMARY = 'rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-white active:opacity-80 disabled:opacity-60';
+/** With the kit's own `color="blue"`: a background given here loses to the kit's grey in the dark theme. */
+const PRIMARY = 'rounded-lg px-4 py-2.5 text-sm font-medium active:opacity-80 disabled:opacity-60';
 
 /**
  * EVERY PHONE SCREEN SCROLLS INSIDE ITSELF (the owner, 2026-11-01: "it won't scroll at all so I am stuck"). The page is
@@ -728,11 +729,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                                     <input type="file" multiple data-attach="file" className="hidden" onChange={pick} />
                                 </label>
                                 <span className="flex-1" />
-                                <Button size="xs" type="submit" data-action="send-prompt" disabled={sending} className={`${PRIMARY} min-h-11`}>{sending ? 'Sending…' : 'Send'}</Button>
+                                <Button size="xs" color="blue" type="submit" data-action="send-prompt" disabled={sending} className={`${PRIMARY} min-h-11`}>{sending ? 'Sending…' : 'Send'}</Button>
                             </div>
                         </form></LookOff>
                     ) : null}
-                    {!startHere ? null : <HostButton action="agent.start" of={detail.agent.id} during={detail.session?.startedAt} size="xs" type="button" data-action="start-agent" run={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</HostButton>}
+                    {!startHere ? null : <HostButton action="agent.start" of={detail.agent.id} during={detail.session?.startedAt} size="xs" color="blue" type="button" data-action="start-agent" run={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</HostButton>}
                 </footer>
             ) : null}
         </div>
@@ -862,7 +863,7 @@ export function MobileFileView({ path, preview, onBack }: { path: string; previe
                     <div data-preview="pdf" className="flex flex-col items-center gap-3 p-6 text-center text-[13px] text-[var(--fg-3)]">
                         <Icon name="file-text" size="lg" />
                         {/* A blob: object URL (createObjectURL, the PWA's https origin): react-fancy 5.72.0+ accepts it in Button's link form. */}
-                        <Button size="xs" href={preview.url} target="_blank" rel="noreferrer" data-action="open-pdf" className={PRIMARY}>Open {name}</Button>
+                        <Button size="xs" color="blue" href={preview.url} target="_blank" rel="noreferrer" data-action="open-pdf" className={PRIMARY}>Open {name}</Button>
                         <span>It opens in this phone’s own PDF viewer.</span>
                     </div>
                 ) : preview.kind === 'other' ? (
