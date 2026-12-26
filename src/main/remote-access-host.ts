@@ -329,6 +329,9 @@ export class RemoteAccessService {
             case 'revokeDevice': return a.revokeDevice(String(args[0]));
             case 'lock': a.lock(); return true;
             case 'unlock': a.unlock(); return true;
+            case 'askLock':
+                if (!(await (this.#ports.askLock?.() ?? true))) throw new Error('Tynn did not answer');
+                return true;
             case 'setMode': {
                 const [label, mode] = args;
                 if (typeof label !== 'string' || (mode !== 'view' && mode !== 'control')) throw new Error('setMode names a person and view or control');

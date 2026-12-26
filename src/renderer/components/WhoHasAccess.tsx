@@ -3,6 +3,7 @@ import { TYNN_ROLE_PRIMARY, TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { authenticatorUrl, linkEnds, linkTitle, nameOfPerson, personWords, reachWords, type AccessAnswer, type AccessReading, type LinkWithAccess, type PersonWithAccess, type Reach, type WhoHasAccessApi } from '../../core/who-has-access.js';
 import { HostButton } from './HostButton.js';
+import { LockAskLine } from './LockAskLine.js';
 import { NewShareLinkModal, useLinksSaid } from './ShareWorkspaceModal.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 
@@ -81,6 +82,14 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
     // Not while one is being made: a refusal there stays, though the link it could not hand over is in the list.
     useLinksSaid(!making && reading !== null && isShown(reading) ? linksShown(reading) : null);
     const name = machine?.name ?? 'this machine';
+    // It is unlocked on Tynn's page: whoever comes back from there sees the list as it is now (Tynn #1355).
+    const held = machine?.held === 'locked';
+    useEffect(() => {
+        if (!held) return;
+        const onFocus = (): void => { void read(); };
+        window.addEventListener('focus', onFocus);
+        return () => { window.removeEventListener('focus', onFocus); };
+    }, [held, read]);
     const nameOf = (id: string): string | null => workspaces.find((w) => w.id === id)?.name ?? null;
     /** Do it, say what became of it, and show the list as Tynn has it now, whether it was done or not. */
     const settle = async (asked: Promise<AccessAnswer>, done: string): Promise<AccessAnswer> => {
@@ -112,6 +121,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
                         <div className="min-w-0 flex-1">
                             <p className="text-[13px] font-semibold">{machine.name} is {machine.held}</p>
                             <p className="text-xs text-[var(--fg-3)]">Nobody can connect to it{machine.held === 'locked' ? '' : ' through Tynn'}. You can still take access away here.{machine.held === 'locked' ? ' The rest waits until it is unlocked.' : ''}</p>
+                            {held ? <LockAskLine tynn={hostOf(shown.tynnUrl)} /> : null}
                         </div>
                         <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" href={shown.tynnUrl} target="_blank" rel="noreferrer" data-action="access-unlock">{machine.held === 'locked' ? 'Unlock on' : 'See'} {hostOf(shown.tynnUrl)}</Button>
                     </Card>

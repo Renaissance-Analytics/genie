@@ -168,43 +168,53 @@ try {
     // The phone is in an agent's chat, and what it sends arrives.
     await mine.evaluate((id) => (window.genieTest ?? window.genie).prompt(id, 'Say hello.').then(() => true), ATLAS);
     const arrived = (words) => mine.evaluate((id, w) => (window.genieTest ?? window.genie).agentDetail(id).then((a) => JSON.stringify(a?.rows ?? []).includes(w)), ATLAS, words);
-    const send = async (message) => {
+    const write = async (message) => {
         await click(phone, '[data-mobile-composer] textarea');
         await phone.evaluate(() => { document.querySelector('[data-mobile-composer] textarea').select(); return true; });
         await phone.send('Input.insertText', { text: message });
-        await click(phone, '[data-action="send-prompt"]');
     };
+    const box = () => phone.evaluate(() => { const t = document.querySelector('[data-mobile-composer] textarea'); return t && { text: t.value, off: t.matches(':disabled'), send: document.querySelector('[data-action="send-prompt"]').matches(':disabled') }; });
     await click(phone, `[data-mobile-agent="${ATLAS}"]`);
     await has(phone, '[data-mobile-composer] textarea', 60_000);
-    await send('Sent while allowed');
+    await write('Sent while allowed');
+    await click(phone, '[data-action="send-prompt"]');
     check(await until(() => arrived('Sent while allowed'), 20_000), '1a-CONTROL-what-the-phone-sends-arrives', await text(phone, '[data-send-refusal]'));
+    await until(async () => (await box())?.text === '', 10_000);
+    await write('Written while allowed');
+    check(await text(phone, '[data-only-look]') === null, '1a2-CONTROL-the-chat-says-nothing-of-it');
     await click(mine, PLACE);
+    began = Date.now();
+    const why = await until(() => text(phone, '[data-only-look]'), 10_000, 50), took = Date.now() - began, blocked = await box();
+    check(/^Changes are blocked on \S+: you can look, not change anything, until somebody there allows them again\.$/.test(why ?? '') && took < 2_000, '1c-the-chat-says-so-at-once-before-anything-is-sent', `${why} | ${took} ms`);
+    check(blocked?.text === 'Written while allowed' && blocked.off && blocked.send, '1c2-the-words-are-kept-and-nothing-can-be-sent', JSON.stringify(blocked));
+    await shot(phone, '03-blocked-in-the-chat');
     check(await has(mine, BAR_ALLOW) && await text(mine, PLACE) === 'Allow changes' && await text(mine, BAR_ALLOW) === 'Allow changes' && /Changes from other machines are refused until you allow them again; they can still look\./.test(await text(mine, '[data-remote-lock]') ?? ''), '1b-blocked-both-offer-to-allow-them', `${await text(mine, '[data-remote-lock]')} | ${await text(mine, BAR)}`);
     await shot(mine, '02-changes-blocked');
-    // Connected all the while, the phone has not been told. What it sends is refused all the same, and it reads why.
-    const untold = await text(phone, '[data-mobile-composer]');
-    began = Date.now();
-    await send('Sent while blocked');
-    const why = await until(() => text(phone, '[data-send-refusal]'), 10_000), took = Date.now() - began;
-    check(/changes from other machines are blocked/i.test(why ?? '') && !/blocked/i.test(untold ?? ''), '1c-a-change-from-a-phone-that-was-not-told-is-refused-and-it-reads-why', `${why} | ${took} ms with the typing`);
-    await shot(phone, '03-refused-on-the-phone');
-    await sleep(5_000);
-    check(!(await arrived('Sent while blocked')) && await phone.evaluate(() => document.querySelector('[data-mobile-composer] textarea').value) === 'Sent while blocked', '1c2-it-did-not-reach-the-agent-and-the-words-are-kept');
-    await click(phone, '[data-action="back"]');
-    // Going back takes a moment, and a reload before it is done ends it: the phone would open in the chat again.
-    check(await has(phone, `[data-mobile-agent="${ATLAS}"]`, 20_000), '1c2b-CONTROL-the-phone-is-back-at-its-list');
-    // Opened again, it says so by itself.
-    await phone.send('Page.reload');
-    check(/Changes are blocked on/.test(await until(() => text(phone, '[data-locked]'), 30_000) ?? '') && await until(async () => (await inside(mine)).length === 2, 20_000) && await words(phone) === '', '1c3-opened-again-it-says-so-and-is-let-in', await text(phone, '[data-locked]'));
-    await shot(phone, '03b-changes-blocked-on-the-phone');
     await uncover(g.viewer, desk);
     check(await until(async () => /changes blocked/.test(await text(desk, 'body') ?? ''), 15_000), '1d-and-the-other-computer');
     await shot(desk, '04-changes-blocked-on-the-other-computer');
     await uncover(g.host);
     await click(mine, BAR_ALLOW);
+    began = Date.now();
+    const freed = await gone(phone, '[data-only-look]', 10_000), freedIn = Date.now() - began;
+    check(freed && freedIn < 2_000, '1f-the-phone-has-its-controls-again-at-once', `${freedIn} ms`);
     check(await has(mine, BAR_BLOCK) && await text(mine, PLACE) === 'Block changes', '1e-allowed-again-from-the-bar');
+    check((await box())?.text === 'Written while allowed', '1f2-with-the-words-it-had');
+    await click(phone, '[data-action="send-prompt"]');
+    check(await until(() => arrived('Written while allowed'), 20_000), '1f3-which-go-now', await text(phone, '[data-send-refusal]'));
+    // Its list says it too, without a reload and after one.
+    await click(phone, '[data-action="back"]');
+    check(await has(phone, `[data-mobile-agent="${ATLAS}"]`, 20_000) && await text(phone, '[data-locked]') === null, '1g-CONTROL-the-phone-is-at-its-list');
+    await click(mine, PLACE);
+    began = Date.now();
+    const listed = await until(() => text(phone, '[data-locked]'), 10_000, 50), listedIn = Date.now() - began;
+    check(/Changes are blocked on/.test(listed ?? '') && listedIn < 2_000, '1g2-which-says-so-at-once', `${listedIn} ms | ${listed}`);
+    await shot(phone, '03b-changes-blocked-on-the-phone');
     await phone.send('Page.reload');
-    check(await until(async () => (await screenOf(phone)) === 'shell' && (await inside(mine)).length === 2, 30_000) && await gone(phone, '[data-locked]'), '1f-the-phone-too');
+    await sleep(1_000);
+    check(/Changes are blocked on/.test(await until(() => text(phone, '[data-locked]'), 30_000) ?? '') && await until(async () => (await inside(mine)).length === 2, 20_000) && await words(phone) === '', '1g3-opened-again-it-says-so-and-is-let-in', await text(phone, '[data-locked]'));
+    await click(mine, PLACE);
+    check(await gone(phone, '[data-locked]', 5_000) && (await screenOf(phone)) === 'shell', '1g4-allowed-again-it-is-gone');
 
     // ── WHO IS CUT OFF BY WHAT ──
     await go(mine, 'access');
@@ -264,6 +274,23 @@ try {
     tynn.status = 'locked';
     began = Date.now();
     check(await until(() => bothOut(d), 60_000, 250), '6-locked-on-tynn-both-are-cut-off', `${since(began)} s after it was set there`);
+
+    // ── UNLOCKED ON TYNN WHILE REMOTE ACCESS IS OFF, AND THE PERSON COMES BACK ── (the window hears that it has the focus again)
+    const back = () => mine.evaluate(() => { window.dispatchEvent(new Event('focus')); return true; });
+    await go(mine, 'remote');
+    await act(mine, { kind: 'settings.set', key: 'remote_access', value: false });
+    check(await until(async () => (await remoteOf(mine)).enabled === false, 10_000) && await has(mine, '[data-machine-locked="locked"]'), '6b-remote-access-off-it-still-says-locked');
+    await back();
+    check(await has(mine, '[data-lock-ask="still-locked"]', 10_000), '6c-coming-back-asks-and-says-what-came-of-it', await text(mine, '[data-lock-ask]'));
+    await shot(mine, '15-asked-and-still-locked');
+    await sleep(4_000);
+    tynn.status = 'active';
+    began = Date.now();
+    await back();
+    check(await gone(mine, '[data-machine-locked]', 5_000), '6d-unlocked-there-it-is-open-as-soon-as-they-come-back', `${since(began)} s`);
+    tynn.status = 'locked';
+    await act(mine, { kind: 'settings.set', key: 'remote_access', value: true });
+    check(await until(async () => Boolean((await remoteOf(mine)).machineLock), 40_000) && await until(() => bothOut(d), 60_000, 250), '6e-on-again-it-hears-the-next-lock');
 
     // ── REMOVED FROM TYNN WHILE LOCKED: the way out from the desk ──
     g.state.removed = true;

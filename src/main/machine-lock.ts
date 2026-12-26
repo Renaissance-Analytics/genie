@@ -13,7 +13,8 @@ import { OWN } from './who-has-access.js';
  * again, answers for itself, and that answer counts.
  *
  * It is asked every 30 seconds while other machines can reach this one, so nobody pairs long into a lock set on tynn.ai; less often
- * while Tynn does not answer.
+ * while Tynn does not answer. A lock that is kept is asked about whatever that switch says, and when the person comes back to
+ * Genie (Tynn #1355), so an unlock there is heard here.
  *
  * A record that cannot be read is treated as none and kept aside: until Tynn answers, the machine is open.
  */
@@ -32,6 +33,8 @@ export interface MachineLockPorts {
 interface Kept { readonly locked: boolean; readonly host: string; readonly workstationId: string; readonly url: string }
 
 export const LOCK_ASK_MS = 30_000;
+/** Coming back to Genie again and again asks Tynn once in this time. */
+const COME_BACK_MS = 3_000;
 const LONGEST_ASK_MS = 5 * 60_000;
 const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -47,6 +50,7 @@ export class MachineLock {
     readonly #file: string;
     readonly #listeners = new Set<(view: MachineLockView | null) => void>();
     #kept: Kept | null;
+    #cameBack = Number.NEGATIVE_INFINITY;
     #shown = 'null';
     #asking: Promise<void> | null = null;
     #again = false;
@@ -121,7 +125,7 @@ export class MachineLock {
         if (this.#stopped) return;
         this.#cancel();
         this.#cancel = this.#ports.schedule(ms, () => {
-            const asked = this.#ports.reachable() ? this.check() : Promise.resolve();
+            const asked = this.#ports.reachable() || this.#kept?.locked === true ? this.check() : Promise.resolve();
             void asked.then(() => this.#arm(Math.min(LOCK_ASK_MS * 2 ** Math.min(this.#failures, 10), LONGEST_ASK_MS)));
         });
     }
@@ -133,8 +137,13 @@ export class MachineLock {
         return this.#asking;
     }
 
-    /** The person came back to a locked Genie (Tynn #1355). */
-    askNow(): Promise<boolean> { return Promise.resolve(true); }
+    /** The person came back to a locked Genie, maybe from unlocking it on Tynn (Tynn #1355). Whether Tynn answered. */
+    async askNow(): Promise<boolean> {
+        const now = (this.#ports.now ?? Date.now)();
+        if (this.#asking) await this.#asking;
+        else if (now - this.#cameBack >= COME_BACK_MS) { this.#cameBack = now; await this.check(); }
+        return this.#failures === 0;
+    }
 
     async #ask(): Promise<void> {
         this.look();

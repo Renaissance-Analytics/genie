@@ -178,7 +178,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 
             {reconnecting ? <Reconnecting /> : null}
             {locked ? (
-                <p data-locked className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--warning)]">Changes are blocked on {host}: every change from here is refused until they are allowed there. You can still look.</p>
+                <p data-locked className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--warning)]">Changes are blocked on {host}: every change from here is refused until somebody there allows them again. You can still look.</p>
             ) : null}
             {locked ? null : <OnlyLookLine className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />}
             {refusal ? (
@@ -690,7 +690,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ))}
                 </section>
             ) : null}
-            {panel !== 'agents' && (running || unsent || startHere) ? (
+            {panel !== 'agents' && (running || unsent || startHere || readOnly) ? (
                 <footer className="shrink-0 border-t border-[var(--border-1)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                     <OnlyLookLine className="mb-2" />
                     {running || unsent ? (

@@ -82,8 +82,9 @@ describe('a connected phone is told at once', () => {
 
 describe('blocked is blocked for the person’s own devices too', () => {
     it('one of theirs may only look, as the host refuses its changes, and hears who can allow them', () => {
-        expect(onlyLook({ connected: true, locked: true, isOwner: true })).toBe('locked');
-        expect(onlyLook({ connected: true, locked: false, isOwner: true })).toBeNull();
+        const theirs = { connected: true, isOwner: true };
+        expect(onlyLook({ ...theirs, locked: true })).toBe('locked');
+        expect(onlyLook({ ...theirs, locked: false })).toBeNull();
         expect(onlyLookWords('locked', 'studio')).toBe('Changes are blocked on studio: you can look, not change anything, until somebody there allows them again.');
     });
 });
