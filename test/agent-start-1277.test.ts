@@ -37,6 +37,11 @@ describe('a session starts on what Tynn has', () => {
         await r.start({ ...a, threadId: 'thread-2' }, '/work');
         expect(r.started[0]![0]).toMatchObject({ threadId: 'thread-2' });
     });
+    it('asked for again meanwhile with a newer conversation: one start, on that one', async () => {
+        const a = agent(), r = rig(a), first = r.start(a, '/work'), second = r.start({ ...a, threadId: 'thread-2' }, '/work');
+        expect([await first, await second]).toEqual([{ ok: true }, { ok: true }]);
+        expect(r.started.map(([record]) => (record as AgentRecord).threadId)).toEqual(['thread-2']);
+    });
     it('one that runs, and Genie’s own agent, ask nothing', async () => {
         const a = agent(), r = rig(a); r.state.running = true;
         await r.start(a, '/work');

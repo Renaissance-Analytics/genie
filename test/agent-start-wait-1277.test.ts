@@ -197,6 +197,6 @@ describe('several agents restart at once', () => {
 
 it('genie-host says it beside the agent’s row while Tynn is asked', () => {
     const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
-    expect(host).toMatch(/setComing\(\(id\) => \(sessionStarts\.starting\(id\) \? \{ phase: 'starting' as const, words: ASKING_FIRST \} : null\)/);
+    expect(host).toMatch(/setComing\(\(id\) => \(sessionStarts\.starting\(id\) \? \{ phase: 'starting' as const, words: ASKING_FIRST, now: true as const \} : null\)/);
     expect(host).toMatch(/changed: \(id\) => phoneRegistryNow\?\.touchAgent\(id\)/);
 });

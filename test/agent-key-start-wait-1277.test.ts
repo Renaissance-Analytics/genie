@@ -130,7 +130,7 @@ describe('an agent that has a key here', () => {
         await c.genie().start(atlas);
         c.state.signedIn = false;
         const g = c.genie(), asked = c.state.asked;
-        await g.starts.within(new Promise<never>(() => {}));
+        while (g.starts.left() > 0) await g.starts.within(new Promise<never>(() => {}));
         expect(await g.start(atlas)).toMatchObject({ tools: ['tynn'], note: null });
         expect(c.state.asked).toBe(asked);
     }, TIME);
@@ -203,7 +203,7 @@ describe('an agent that has none yet', () => {
     it('signed out, with the wait used up: it says that, not that Tynn is away', async () => {
         const c = computer(), g = c.genie();
         c.state.signedIn = false;
-        await g.starts.within(new Promise<never>(() => {}));
+        while (g.starts.left() > 0) await g.starts.within(new Promise<never>(() => {}));
         const started = await g.start(c.agent('atlas'));
         expect(started.tools).toEqual([]);
         expect(started.note).toContain('Genie is not signed in to Tynn');
