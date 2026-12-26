@@ -87,7 +87,7 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
 }
 
 type Known = readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | null | undefined;
-/** Every workspace of a snapshot, as `HostSays` takes them. `undefined`: not known yet. */
-export function everyWorkspace({ workspaces }: { readonly workspaces: Known; readonly hibernatedWorkspaces?: Known }): HostSays['workspaces'] {
-    return workspaces ?? undefined;
+/** Every workspace of a snapshot: the hibernated ones are listed apart there, and have not gone. `undefined`: not known yet. */
+export function everyWorkspace({ workspaces, hibernatedWorkspaces }: { readonly workspaces: Known; readonly hibernatedWorkspaces?: Known }): HostSays['workspaces'] {
+    return workspaces ? [...workspaces, ...(hibernatedWorkspaces ?? []).map(({ id }) => ({ id, asleep: true }))] : undefined;
 }
