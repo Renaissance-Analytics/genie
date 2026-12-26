@@ -194,9 +194,29 @@ describe('pairing', () => {
     });
     it('with no answer for 30 s it says so, and can be answered again', async () => {
         vi.useFakeTimers();
-        await prompt(() => new Promise(() => {})); await click(ALLOW);
+        const never = later<unknown>();
+        await prompt(() => never.promise); await click(ALLOW);
         await act(async () => { vi.advanceTimersByTime(NO_ANSWER_MS); });
         expect([find('[data-pair-late]') !== null, find(ALLOW)?.disabled, find(DENY)?.disabled]).toEqual([true, false, false]);
+        await never.no('The connection closed.');
+    });
+    const left = (onAnswer: (id: string, allow: boolean) => Promise<unknown>) => draw(<PairPrompt requests={[]} now={NOW} onAnswer={onAnswer} />);
+    const said = () => find('[data-pair-outcome]')?.getAttribute('data-pair-outcome') ?? null;
+    it.each(['its answer comes first', 'the question leaves first'])('Allow is late, Deny is pressed, and the host took the Allow: it says paired (%s)', async (order) => {
+        vi.useFakeTimers();
+        const yes = later<unknown>(), no = later<unknown>(), onAnswer = (_id: string, allow: boolean) => (allow ? yes.promise : no.promise);
+        await draw(<PairPrompt requests={[request]} now={NOW} onAnswer={onAnswer} />);
+        await click(ALLOW); await act(async () => { vi.advanceTimersByTime(NO_ANSWER_MS); }); await click(DENY);
+        if (order === 'its answer comes first') await yes.yes({}); else { await left(onAnswer); expect(said()).toBeNull(); await yes.yes({}); }
+        await no.no('that pairing request is no longer waiting');
+        await left(onAnswer);
+        expect(said()).toBe('allowed');
+    });
+    it('CONTROL: it leaves, and the answer that was on its way is refused: the device went away', async () => {
+        const no = later<unknown>(), onAnswer = () => no.promise;
+        await draw(<PairPrompt requests={[request]} now={NOW} onAnswer={onAnswer} />); await click(ALLOW);
+        await left(onAnswer); await no.no('that pairing request is no longer waiting');
+        expect(said()).toBe('gone');
     });
 });
 
