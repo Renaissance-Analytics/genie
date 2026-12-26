@@ -120,6 +120,8 @@ export const HOST_ACTIONS = {
     'mail.read-all': check,
     'mail.keep': check,
     'mail.save': check,
+    // The person picks files on the host's disk, and the host is told which.
+    'inbox.attach': check,
     'mcp.retry': progress,
     // One that is no longer waiting is not discarded twice.
     // Asked again it is pinned already, or off already (Tynn #1611).
