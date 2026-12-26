@@ -86,7 +86,6 @@ export const HOST_ACTIONS = {
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
-    'github.refresh': check,
     'mcp.retry': progress,
     // One that is no longer waiting is not discarded twice.
     'queue.discard': check,
@@ -94,7 +93,6 @@ export const HOST_ACTIONS = {
     'repo.locate': check,
     // Set again to the same, it is the same. `of` is the setting's key.
     'setting.save': check,
-    'toolchain.check': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,

@@ -1693,7 +1693,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         actions = <span data-card-primary={t.missing ? 'install' : 'repair'} className="contents"><CliRepairAction t={t} install={install} busy={busy} updating={updating} onAction={onAction} /></span>;
     } else if (t && t.unanswered) {
         // `unchecked` (Tynn #1259): whether it is there is not known, so an install is never offered for it.
-        actions = <HostButton type="button" size="sm" color="blue" action="toolchain.check" of={card.key} data-card-primary="check" data-action="toolchain-check-again" disabled={busy} run={() => onAction(t.unchecked ? checkNow(t) : { kind: 'toolchain.check' })}>{t.unchecked ? 'Check now' : 'Check again'}</HostButton>;
+        actions = <ActButton type="button" size="sm" color="blue" data-card-primary="check" data-action="toolchain-check-again" disabled={busy} ask={t.unchecked ? checkNow(t) : { kind: 'toolchain.check' }} onAction={onAction}>{t.unchecked ? 'Check now' : 'Check again'}</ActButton>;
     } else if (t && t.installed !== null && t.daemon) {
         // Tynn #970: Docker installed and not usable says so, ahead of any version talk; Start is one password prompt.
         const words = DOCKER_DAEMON_WORDS[t.daemon];

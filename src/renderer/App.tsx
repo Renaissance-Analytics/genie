@@ -805,9 +805,9 @@ interface RemoteHostUpdate {
     readonly dismiss: () => void;
 }
 
-/** Where the chat's remembered tabs are kept between launches. */
 /** An older Genie does not say what it is at. */
 const NO_WORK: readonly [] = [];
+/** Where the chat's remembered tabs are kept between launches. */
 const THREADS_KEY = 'genie.chat.threads';
 
 const EMPTY_REMOTE: RemoteState = { connected: false, host: null, isOwner: false, workspaceId: null, driver: null, driving: false, locked: false, lastRefusal: null, token: null };
