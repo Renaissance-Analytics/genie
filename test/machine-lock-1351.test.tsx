@@ -237,13 +237,13 @@ const settled = () => new Promise<void>((r) => setTimeout(r, 0));
 const REFUSED = { kind: 'refused', reason: 'studio is locked. Unlock it on tynn.example.', code: 'locked', unlockAt: MANAGE };
 
 describe('a locked machine', () => {
-    let host: RemoteAccessHost, connections: Array<(c: ServerConnection) => void> = [], ended: string[] = [];
+    let host: RemoteAccessHost, connections: Array<(c: ServerConnection) => void> = [], ended: string[] = [], reached: unknown[][] = [];
     const open = async () => {
         connections = [];
-        const api = hostRemoteApi({ hostName: 'studio', own: {}, takeOverEnded: (id) => { ended.push(id); }, alone: () => ({ invoke: async (method) => (method === 'takeOver' ? { ok: true, terminalId: 'term_1', started: true } : { ok: true }), onEvent: () => () => {}, workspaceOfAgent: () => null }) });
+        const api = hostRemoteApi({ hostName: 'studio', own: {}, takeOverEnded: (id) => { ended.push(id); }, alone: () => ({ invoke: async (method, ...args) => (reached.push([method, ...args]), method === 'takeOver' ? { ok: true, terminalId: 'term_1', started: true } : { ok: true }), onEvent: () => () => {}, workspaceOfAgent: () => null }) });
         host = await RemoteAccessHost.open({ home, hostName: 'studio', api, transport: { onConnection: (cb) => { connections.push(cb); return () => {}; } }, now: () => 1_000_000 });
     };
-    beforeEach(async () => { ended = []; await open(); });
+    beforeEach(async () => { ended = []; reached = []; await open(); });
     afterEach(async () => { await host.close(); });
     const dial = (preAuth?: PreAuth) => { const pair = inMemoryPair(), server = preAuth ? { ...pair.server, preAuth } : pair.server; for (const cb of connections) cb(server); return { ...client(pair.client), server }; };
     /** A device that pairs as a person does it: the PIN, then Allow here. */
@@ -293,6 +293,21 @@ describe('a locked machine', () => {
         expect(await dial().hello({ kind: 'token', token })).toEqual(REFUSED);
         await h.say(ok(own()));
         expect(await dial().hello({ kind: 'token', token })).toMatchObject({ kind: 'welcome' });
+    });
+    it('changes blocked: a phone that is connected and was not told has its change refused, and reads why', async () => {
+        const { token } = await pair(), line = inMemoryPair();
+        for (const cb of connections) cb(line.server);
+        const phone = connectRemote(line.client, { kind: 'token', token }, 'phone', { profile: 'mobile' });
+        await phone.ready;
+        await phone.takeBaton();
+        await phone.bridge.prompt('agent_a', 'before');
+        expect(JSON.stringify(reached)).toContain('before');
+        host.remote.lock(); await settled();
+        expect(phone.state()).toMatchObject({ connected: true, locked: false });
+        reached = [];
+        expect(await phone.bridge.prompt('agent_a', 'after')).toMatchObject({ ok: false, reason: 'changes from other machines are blocked on this Genie' });
+        expect(JSON.stringify(reached)).not.toContain('after');
+        phone.close();
     });
     it('a device it does not know still hears that it is not paired', async () => {
         lock();

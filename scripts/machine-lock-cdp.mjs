@@ -47,6 +47,7 @@ const over = async () => {
 setTimeout(() => { check(false, 'the-20-min-cap'); void over(); }, 20 * 60_000).unref();
 
 // ── TYNN ── what it says of this machine, in the fields of its ThisWorkstationController.
+const ATLAS = `agent_${'13510001'.repeat(4)}`;
 const OWN = '/api/v1/this-workstation', MANAGE = `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`;
 const tynn = { status: 'active', away: false, asked: [] };
 async function answers(method, path, body, side, headers) {
@@ -124,7 +125,7 @@ async function measured(d) {
 
 try {
     tailnet = standInTailscale(OUT);
-    const g = live = await twoGenies({ out: OUT, say, tynn: answers, host: { seed: (at) => writeFileSync(join(at.workspace, 'project.json'), `${JSON.stringify({ name: 'Shop front' }, null, 2)}\n`) } });
+    const g = live = await twoGenies({ out: OUT, say, tynn: answers, host: { agents: [{ id: ATLAS, name: 'atlas' }], seed: (at) => writeFileSync(join(at.workspace, 'project.json'), `${JSON.stringify({ name: 'Shop front' }, null, 2)}\n`) } });
     await g.host.start(); await g.viewer.start();
     let mine = g.host.page;
     const DEVICES = join(g.host.runtime, 'remote-devices.json'), paired = () => JSON.parse(readFileSync(DEVICES, 'utf8')).devices.map((x) => x.id).sort().join();
@@ -135,6 +136,10 @@ try {
     if (!(await until(async () => (await remoteOf(mine)).url === ADDRESS, 60_000))) throw new Error(`the machine does not listen: ${JSON.stringify(await remoteOf(mine))}`);
     await click(mine, '[data-action="pair-device"]');
     await click(mine, '[data-action="pair-next"]');
+    const phone = await phonePage(`${PHONE_PAGE}#pin=${await pinOf(mine)}`);
+    await letIn(g);
+    check(await until(async () => (await inside(mine)).length === 1, 60_000), '0-CONTROL-a-phone-is-paired-and-connected', `${JSON.stringify(await inside(mine))} ${await screenOf(phone)}`);
+    await act(mine, { kind: 'remote.issuePin' });
     const pin = await pinOf(mine);
     const desk = await deviceWindow(g);
     await uncover(g.viewer, desk);
@@ -145,11 +150,8 @@ try {
     }
     await click(desk, '[data-form="connect-remote"] button[type="submit"]');
     await letIn(g);
-    check(await until(async () => (await inside(mine)).length === 1, 60_000), '0-CONTROL-another-computer-is-paired-and-connected', JSON.stringify(await inside(mine)));
-    await act(mine, { kind: 'remote.issuePin' });
-    const phone = await phonePage(`${PHONE_PAGE}#pin=${await pinOf(mine)}`);
-    await letIn(g);
-    check(await until(async () => (await inside(mine)).length === 2, 60_000), '0b-CONTROL-and-a-phone', `${JSON.stringify(await inside(mine))} ${await screenOf(phone)}`);
+    check(await until(async () => (await inside(mine)).length === 2, 60_000), '0b-CONTROL-and-another-computer', JSON.stringify(await inside(mine)));
+    let began = 0;
     const ids = paired(), d = { desk, phone, mine: () => mine };
 
     if (REAL) { await measured(d); await over(); }
@@ -161,13 +163,36 @@ try {
     await has(mine, BAR);
     check(await text(mine, PLACE) === 'Block changes' && await text(mine, BAR_BLOCK) === 'Block changes' && /they can still look/.test(await text(mine, '[data-remote-lock]') ?? ''), '1-both-places-offer-to-block-changes', `${await text(mine, '[data-remote-lock]')} | ${await text(mine, BAR)}`);
     await shot(mine, '01-changes-allowed');
+    // The phone is in an agent's chat, and what it sends arrives.
+    await mine.evaluate((id) => (window.genieTest ?? window.genie).prompt(id, 'Say hello.').then(() => true), ATLAS);
+    const arrived = (words) => mine.evaluate((id, w) => (window.genieTest ?? window.genie).agentDetail(id).then((a) => JSON.stringify(a?.rows ?? []).includes(w)), ATLAS, words);
+    const send = async (message) => {
+        await click(phone, '[data-mobile-composer] textarea');
+        await phone.evaluate(() => { document.querySelector('[data-mobile-composer] textarea').select(); return true; });
+        await phone.send('Input.insertText', { text: message });
+        await click(phone, '[data-action="send-prompt"]');
+    };
+    await click(phone, `[data-mobile-agent="${ATLAS}"]`);
+    await has(phone, '[data-mobile-composer] textarea', 60_000);
+    await send('Sent while allowed');
+    check(await until(() => arrived('Sent while allowed'), 20_000), '1a-CONTROL-what-the-phone-sends-arrives', await text(phone, '[data-send-refusal]'));
     await click(mine, PLACE);
     check(await has(mine, BAR_ALLOW) && await text(mine, PLACE) === 'Allow changes' && await text(mine, BAR_ALLOW) === 'Allow changes' && /Changes from other machines are refused until you allow them again; they can still look\./.test(await text(mine, '[data-remote-lock]') ?? ''), '1b-blocked-both-offer-to-allow-them', `${await text(mine, '[data-remote-lock]')} | ${await text(mine, BAR)}`);
     await shot(mine, '02-changes-blocked');
-    // A phone hears it when it asks, not at once: opened again, it does.
+    // Connected all the while, the phone has not been told. What it sends is refused all the same, and it reads why.
+    const untold = await text(phone, '[data-mobile-composer]');
+    began = Date.now();
+    await send('Sent while blocked');
+    const why = await until(() => text(phone, '[data-send-refusal]'), 10_000), took = Date.now() - began;
+    check(/changes from other machines are blocked/i.test(why ?? '') && !/blocked/i.test(untold ?? ''), '1c-a-change-from-a-phone-that-was-not-told-is-refused-and-it-reads-why', `${why} | ${took} ms with the typing`);
+    await shot(phone, '03-refused-on-the-phone');
+    await sleep(5_000);
+    check(!(await arrived('Sent while blocked')) && await phone.evaluate(() => document.querySelector('[data-mobile-composer] textarea').value) === 'Sent while blocked', '1c2-it-did-not-reach-the-agent-and-the-words-are-kept');
+    await click(phone, '[data-action="back"]');
+    // Opened again, it says so by itself.
     await phone.send('Page.reload');
-    check(/Changes are blocked on/.test(await until(() => text(phone, '[data-locked]'), 30_000) ?? '') && await until(async () => (await inside(mine)).length === 2, 20_000) && await words(phone) === '', '1c-the-phone-says-so-and-is-let-in', await text(phone, '[data-locked]'));
-    await shot(phone, '03-changes-blocked-on-the-phone');
+    check(/Changes are blocked on/.test(await until(() => text(phone, '[data-locked]'), 30_000) ?? '') && await until(async () => (await inside(mine)).length === 2, 20_000) && await words(phone) === '', '1c3-opened-again-it-says-so-and-is-let-in', await text(phone, '[data-locked]'));
+    await shot(phone, '03b-changes-blocked-on-the-phone');
     await uncover(g.viewer, desk);
     check(await until(async () => /changes blocked/.test(await text(desk, 'body') ?? ''), 15_000), '1d-and-the-other-computer');
     await shot(desk, '04-changes-blocked-on-the-other-computer');
@@ -195,7 +220,7 @@ try {
 
     // ── LOCKED IN GENIE ──
     await click(mine, '[data-action="lock-confirm"]');
-    let began = Date.now();
+    began = Date.now();
     check(await until(() => bothOut(d), 15_000, 100) && (await inside(mine)).length === 0, '3-both-are-cut-off-at-once', `${since(began)} s after the press`);
     check(LOCKED.test((await words(desk)).replace(/Open tynn\.ai /, '')) && LOCKED.test((await words(phone)).replace(/Open tynn\.ai /, '')), '3b-both-read-why-and-where', `${await words(desk)} | ${await words(phone)}`);
     await has(mine, '[data-access-held="locked"]');
