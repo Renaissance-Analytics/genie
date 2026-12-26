@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { RemoteSection } from './features.js';
 
 /** What came of asking Tynn whether this machine is still locked, for the notices that say it is (Tynn #1355). */
 export type LockAsk = { readonly state: 'asking' | 'still-locked' } | { readonly state: 'failed'; readonly why: string } | null;
@@ -9,6 +10,11 @@ const say = (next: LockAsk): void => { now = next; for (const l of [...listeners
 const subscribe = (l: () => void): (() => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
 export function useLockAsk(): LockAsk { return useSyncExternalStore(subscribe, () => now, () => now); }
+
+/** Whether this window asks: it is this machine's own, and Tynn can be asked for whoever is signed in. */
+export function mayAskLock(elsewhere: boolean, remote: RemoteSection | null | undefined): boolean {
+    return !elsewhere && remote?.machineLock !== undefined && remote.machineLock.signedOut !== true;
+}
 
 /**
  * COMING BACK TO A LOCKED GENIE ASKS TYNN AT ONCE: it is unlocked on Tynn's page, so whoever comes back may just have done it.

@@ -38,7 +38,7 @@ import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-q
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
-import { useAskLockOnFocus } from './lock-ask.js';
+import { mayAskLock, useAskLockOnFocus } from './lock-ask.js';
 import { openSiteHere, siteGuestOf, useSharedSites } from './shared-sites-view.js';
 import { chatSubjectInScope, routeInScope, windowScopeOf } from '../core/workspace-window.js';
 import { TakeOverWindow } from './components/TakeOverWindow.js';
@@ -1579,7 +1579,7 @@ function DesktopApp({ bridge }: AppProps) {
     const featureAct = (action: FeatureAction): Promise<ActOutcome> =>
         (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return { ok: true as const }; }, (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
     // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
-    useAskLockOnFocus(remote.state?.connected !== true && features.remote?.machineLock !== undefined && features.remote.machineLock.signedOut !== true, () => featureAct({ kind: 'remote.askLock' }));
+    useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
     // Asked for from the menu, where there is no button to say it at.
     useHostRequests(resolvedBridge, features.settings.values, () => { void featureAct({ kind: 'whatsNew.show' }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new did not open', body: r.reason }); }); });
     // The add-workspace remote choice's GitHub asks (Add workspace parity 10): sign in where Settings does it, GitHub's own

@@ -396,6 +396,8 @@ describe('what stays the owner’s, or this machine’s own screen’s', () => {
         ['who may change things', { kind: 'remote.setMode', label: 'vera', mode: 'control' }, 'OC'],
         // Tynn #1268: whom the person here takes agent mail from, the guest themself included.
         ['whose agents may write here', { kind: 'remote.setAgentMail', id: 'c1', on: true }, 'OC'],
+        // Tynn #1355: whether this machine is still locked is asked of Tynn for the person sitting at it.
+        ['asking whether it is still locked', { kind: 'remote.askLock' }, 'OC'],
         ['locking the host', { kind: 'remote.lock' }, 'C'],
         ['unlocking it', { kind: 'remote.unlock' }, 'C'],
     ])('%s', async (_what, action, refused) => {

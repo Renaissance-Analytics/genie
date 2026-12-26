@@ -11,12 +11,14 @@ import type { MachineLockView } from '../src/core/machine-lock.js';
 import { onlyLook, onlyLookWords } from '../src/core/only-look.js';
 import { inMemoryPair, type PreAuth, type ServerConnection } from '../src/core/remote-protocol.js';
 import { MachineLock } from '../src/main/machine-lock.js';
-import { hostRemoteApi, RemoteAccessHost, RemoteAccessService } from '../src/main/remote-access-host.js';
+import { machineFeatureSnapshot } from '../src/main/feature-machine.js';
+import { hostRemoteApi, RemoteAccessHost, RemoteAccessService, type RemoteAccessStatus } from '../src/main/remote-access-host.js';
+import { RemoteAccessReplica } from '../src/main/remote-access-replica.js';
 import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { MobileAgent } from '../src/renderer/components/MobileShell.js';
 import { WhoHasAccess } from '../src/renderer/components/WhoHasAccess.js';
 import { EMPTY_FEATURES, type FeatureData, type RemoteSection } from '../src/renderer/features.js';
-import { useAskLockOnFocus } from '../src/renderer/lock-ask.js';
+import { mayAskLock, useAskLockOnFocus } from '../src/renderer/lock-ask.js';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
 import { connectRemote } from '../src/renderer/remote-bridge.js';
 import { typeKeys } from './helpers/typing.js';
@@ -81,6 +83,28 @@ describe('a connected phone is told at once', () => {
 });
 
 describe('blocked is blocked for the person’s own devices too', () => {
+    const guest: PreAuth = { label: 'wren', isOwner: false, workspaceId: null, readonly: false };
+    it.each<[string, PreAuth | null]>([
+        ['a device paired with a PIN', null], ['the owner, through Tynn', { ...guest, isOwner: true }],
+        ['a link with Control of the workstation', guest], ['a link with Control of one workspace', { ...guest, workspaceId: 'shop' }],
+    ])('the host refuses the changes of %s, and takes them before and after', async (_who, preAuth) => {
+        const doors: Array<(c: ServerConnection) => void> = [], reached: string[] = [];
+        const api = hostRemoteApi({ hostName: 'studio', own: {}, workspaceOfAgent: () => 'shop', alone: () => ({ invoke: async (method: string, ...args: unknown[]) => { if (method === 'prompt') reached.push(String(args[1])); return { ok: true }; }, onEvent: () => () => {} }) } as never);
+        const host = await RemoteAccessHost.open({ home, hostName: 'studio', api, transport: { onConnection: (cb) => { doors.push(cb); return () => {}; } }, now: () => 1_000_000 });
+        const line = inMemoryPair(), auth = preAuth ? { kind: 'relay' as const } : { kind: 'pin' as const, code: host.issuePin().code };
+        for (const cb of doors) cb(preAuth ? { ...line.server, preAuth } : line.server);
+        const window = connectRemote(line.client, auth, 'wren', { drive: true });
+        for (let i = 0; i < 5; i += 1) { await settled(); for (const r of host.status().pairRequests) host.answerPair(r.id, true); }
+        await window.ready; await settled(); await settled();
+        expect(await window.bridge.prompt('agent_a', 'before')).toMatchObject({ ok: true });
+        host.lock(); await settled();
+        expect(onlyLook(window.state())).toBe('locked');
+        expect(await window.bridge.prompt('agent_a', 'blocked')).toMatchObject({ ok: false, reason: 'Changes from other machines are blocked on this Genie' });
+        host.unlock(); await settled();
+        expect(await window.bridge.prompt('agent_a', 'after')).toMatchObject({ ok: true });
+        expect(reached).toEqual(['before', 'after']);
+        window.close(); await host.close();
+    });
     it('one of theirs may only look, as the host refuses its changes, and hears who can allow them', () => {
         const theirs = { connected: true, isOwner: true };
         expect(onlyLook({ ...theirs, locked: true })).toBe('locked');
@@ -217,7 +241,27 @@ describe('coming back to a locked Genie', () => {
         expect(ask).not.toHaveBeenCalled();
     });
     it('the desktop’s own window does it, on every page', () => {
-        expect(source('src/renderer/App.tsx')).toMatch(/useAskLockOnFocus\([^\n]*machineLock[^\n]*'remote\.askLock'/);
+        expect(source('src/renderer/App.tsx')).toMatch(/useAskLockOnFocus\(mayAskLock\([^\n]*features\.remote\)[^\n]*'remote\.askLock'/);
+    });
+    it('an older genie-host, kept while Genie was updated, does not know the question: it is never asked, so nothing is said', async () => {
+        const section = async (more: object) => {
+            const status = { host: 'studio', url: null, unavailable: null, locked: false, machineLock: VIEW, pin: null, devices: [], connections: [], pairRequests: [], ...more } as RemoteAccessStatus;
+            const replica = new RemoteAccessReplica('studio', async () => status);
+            await replica.refresh();
+            return machineFeatureSnapshot({ remote: replica, pairing: replica.pairing, pluginsDir: '', catalogDefinitions: () => [], settings: { snapshot: () => ({}) }, plugins: { list: () => [] }, integrations: () => ({}) } as never, {} as never, {}).remote;
+        };
+        const older = await section({}), today = await section({ asksLock: true });
+        expect(older!.machineLock).toEqual(VIEW);
+        expect([mayAskLock(false, older), mayAskLock(false, today)]).toEqual([false, true]);
+        const access = await RemoteAccessHost.open({ home, hostName: 'studio', api: hostRemoteApi({ hostName: 'studio', own: {} }), transport: { onConnection: () => () => {} }, now: () => 1 });
+        access.remote.setMachineLock(VIEW);
+        expect(access.status()).toMatchObject({ machineLock: VIEW, asksLock: true });
+        await access.close();
+    });
+    it('a window onto another machine, one that is signed out and one that is not locked ask nothing', () => {
+        const locked = remote({ machineLock: VIEW, asksLock: true });
+        expect(mayAskLock(false, locked)).toBe(true);
+        expect([mayAskLock(true, locked), mayAskLock(false, remote({ asksLock: true })), mayAskLock(false, null), mayAskLock(false, { ...locked, machineLock: { ...VIEW, signedOut: true } })]).toEqual([false, false, false, false]);
     });
     it('Who has access reads its list again too, so it does not go on saying locked', async () => {
         const machine = { state: 'read', tynnUrl: VIEW.url, machine: { name: 'Studio PC', cloud: false, held: 'locked', role: null, authenticator: null, people: [], links: [] } };
