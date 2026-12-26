@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { AGENT_WIDER_DECK_PREFIX, widerDeckItem, widerIn } from '../src/core/agent-arrivals.js';
 import { resolveDeckAnswer } from '../src/core/deck-resolve.js';
@@ -27,4 +28,10 @@ describe('the notice', () => {
         await expect(answerDeck({ kind: 'deck.answer', item, optionId: 'allow' } as never, ports())).rejects.toThrow(/full control/);
     });
     it.each(['q_1', AGENT_WIDER_DECK_PREFIX, `${AGENT_WIDER_DECK_PREFIX}agent_a`, `${AGENT_WIDER_DECK_PREFIX}agent_a:`, `${AGENT_WIDER_DECK_PREFIX}:t`])('%s names no line', (id) => { expect(widerIn(id)).toBeNull(); });
+});
+
+it('only full control of this Genie carries the word, and the notice is among those genie-host counts', () => {
+    const read = (file: string) => readFileSync(new URL(`../src/main/${file}`, import.meta.url), 'utf8');
+    expect(read('features-host.ts')).toMatch(/hasFullControl\(context\) \? \{\} : \{[^}]*agentWider: undefined/);
+    expect(read('genie-host.ts')).toMatch(/notices: \[[^\]]*\.\.\.agentsWider\(\)/);
 });

@@ -38,8 +38,8 @@ describe('the line', () => {
     });
     it('a refusal is shown', async () => {
         draw(asks, async () => ({ ok: false, reason: 'It changed.' }));
-        await act(async () => { all('[data-action="sync-allow"]')[0]!.click(); });
-        expect(place.textContent).toContain('It changed.');
+        await act(async () => { all('[data-action="sync-allow"]')[0]!.click(); await new Promise((done) => setTimeout(done, 0)); });
+        expect(document.querySelector('[data-action-refused]')!.textContent).toContain('It changed.');
     });
     it('who may only look reads it and has no button that works', () => {
         draw(asks, undefined);
