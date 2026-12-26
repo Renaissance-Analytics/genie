@@ -228,7 +228,7 @@ import { REMOTE_PORT } from '../core/tailscale.js';
 import { remoteListener } from './remote-listen.js';
 import { remoteAccess } from './remote-access.js';
 import { staticServer } from './static-page.js';
-import { hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
+import { cloudNeverLocks, hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
 import { accountsOwnAnswers, type AccountsPort } from './accounts-protocol.js';
 import { ActivityLogStore, ActivityRecorder, activityLogOwnAnswers, activityLogPortOf } from './activity-log-host.js';
 import { ComplianceAsking } from './compliance-asking.js';
@@ -1526,6 +1526,8 @@ async function main(): Promise<void> {
         const memory = await proxyMemory;
         return relayFetchOver(hostHttpsFetch({ proxyRoutes: (target) => memory.routesFor(target), log: say }))(url, init);
     };
+    /** Tynn's word on whether this is a cloud machine, given to the lock (Tynn #1323): set once the remote host is up, below. */
+    let applyCloud: () => void = () => {};
     const relayHostService: RelayHostService = new RelayHostService({
         account: () => tynnAccountNow,
         workstation: workstationService,
@@ -1534,7 +1536,7 @@ async function main(): Promise<void> {
         readRole: async (request) => {
             const outcome = await readWorkstationRoleOutcome(request);
             say(`tynn role read: ${outcome.words}`);
-            return { role: outcome.role, unbound: outcome.unbound === true, removed: outcome.removed };
+            return { role: outcome.role, unbound: outcome.unbound === true, removed: outcome.removed, cloud: outcome.cloud };
         },
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         start: ({ host, workstationId, fingerprint, onStatus }) => startRelayHost({
@@ -1553,7 +1555,7 @@ async function main(): Promise<void> {
             log: (message) => say(`tynn relay: ${message}`),
             ...(hostSites ? { site: hostSites } : {}),
         }),
-        onChange: () => { featureChanged(); pokeSummary(); },
+        onChange: () => { applyCloud(); featureChanged(); pokeSummary(); },
     });
     /*
      * WHAT THIS HOST RUNS, AS THIS MACHINE'S TRAY AND QUIT READ IT (Tynn #953, 2g-2): its live terminals, armed flows and
@@ -1740,6 +1742,8 @@ async function main(): Promise<void> {
     });
     // The password prompt's way to a window (Tynn #973), from the moment there can be one.
     promptHost = remoteAccessHost.remote;
+    applyCloud = () => cloudNeverLocks(remoteAccessHost, relayHostService.cloud(), say);
+    applyCloud();
     // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
     if (hostingStack) remoteAccessHost.remote.setSharedSites({ sites: () => hostingStack.sites.list(), routes: () => hostingStack.routes(), onChange: (listener) => hostingStack.sites.onChange(listener) });
     /*

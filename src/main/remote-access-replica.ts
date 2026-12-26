@@ -18,6 +18,8 @@ export interface RemoteAccessView {
     url(): string | null;
     unavailable(): string | null;
     locked(): boolean;
+    /** A cloud machine, which is never locked (Tynn #1323). */
+    neverLocks?(): boolean;
     activePin(): { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751). */
     pinEnded?(): PinEnded | null;
@@ -70,7 +72,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     url(): string | null { return this.#status.url; }
     unavailable(): string | null { return this.#status.unavailable; }
     locked(): boolean { return this.#status.locked; }
-    neverLocks(): boolean { return false; }
+    neverLocks(): boolean { return this.#status.neverLocks === true; }
     activePin(): { code: string; expiresAt: number } | null { return this.#status.pin; }
     pinEnded(): PinEnded | null { return this.#status.pinEnded ?? null; }
     devices(): Device[] { return [...this.#status.devices]; }

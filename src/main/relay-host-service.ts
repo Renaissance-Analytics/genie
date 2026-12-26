@@ -61,6 +61,7 @@ export class RelayHostService {
      */
     #said: TynnRole | null = null;
     #unbound = false;
+    #cloud: boolean | null = null;
     #retries = 0;
     #registerRetries = 0;
     #registerWaiting = false;
@@ -94,7 +95,8 @@ export class RelayHostService {
     }
     said(): TynnRole | null { return this.#said; }
     role(): TynnRole | null { return this.#role; }
-    cloud(): boolean | null { return null; }
+    /** Whether this is a cloud machine, by Tynn's last word on it (Tynn #1323); `null` = it never said. No answer and no sign-in change nothing: it is the same machine. */
+    cloud(): boolean | null { return this.#cloud; }
 
     /** Register with the Tynn in use, one at a time. Genie 1's record arriving during a run gets a run of its own. */
     register(legacy: LegacyIdentity | null = null): Promise<void> {
@@ -170,6 +172,7 @@ export class RelayHostService {
         const answer = signedIn && account ? await this.#ports.readRole((path, init) => account.request(path, init)).catch(() => null) : null;
         const role = answer !== null && typeof answer === 'object' ? answer.role : answer;
         const unbound = answer !== null && typeof answer === 'object' && answer.unbound === true && role === null;
+        const cloud = answer !== null && typeof answer === 'object' && answer.cloud !== undefined ? answer.cloud : this.#cloud;
         const next = signedIn ? effectiveRoleOf({ signedIn: true, role }) : effectiveRoleOf({ signedIn: false });
         // Signed in and unanswered: read again by itself, backing off, so a slow or failed first read is not the session's.
         if (signedIn && role === null) this.#readRoleLater();
@@ -177,10 +180,11 @@ export class RelayHostService {
         const gone = answer !== null && typeof answer === 'object' ? answer.removed : undefined, here = this.#workstation?.registered ? this.#workstation.workstationId : null;
         // Not waited for: a registration that is under way reads the role itself.
         if (gone && here !== null && (gone.workstationId === null || gone.workstationId === here)) void this.removed(here).catch(() => {});
-        if (next === this.#role && role === this.#said && unbound === this.#unbound) return;
+        if (next === this.#role && role === this.#said && unbound === this.#unbound && cloud === this.#cloud) return;
         this.#role = next;
         this.#said = role;
         this.#unbound = unbound;
+        this.#cloud = cloud;
         if (this.#workstation) this.#workstation = { ...this.#workstation, role };
         this.#changed();
     }

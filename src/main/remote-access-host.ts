@@ -227,7 +227,7 @@ export class RemoteAccessHost {
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {
@@ -272,8 +272,11 @@ export class RemoteAccessHost {
     }
 }
 
-/** Tynn's word on whether this is a cloud machine, given to the lock. */
-export function cloudNeverLocks(_access: RemoteAccessHost, _cloud: boolean | null, _log: (message: string) => void): void {}
+/** Tynn's word on whether this is a cloud machine, given to the lock (Tynn #1323). Not known (`null`) lifts nothing and refuses nothing. */
+export function cloudNeverLocks(access: RemoteAccessHost, cloud: boolean | null, log: (message: string) => void): void {
+    if (cloud === null) return;
+    if (access.remote.setNeverLocks(cloud)) log(`remote: the lock on ${access.remote.hostName} is lifted: Tynn says it is a cloud machine, and a cloud machine is never locked`);
+}
 
 /** What genie-host tells its local windows about remote access. */
 export type RemoteAccessEvent = { readonly kind: 'status'; readonly status: RemoteAccessStatus };
