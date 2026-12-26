@@ -160,6 +160,9 @@ it('workspace-scoped remote snapshots cannot leak another workspace’s sidebar 
     const scoped = filterSnapshotForWorkspace(snapshot, 'awake');
     expect(scoped.workspaces).toEqual([{ id: 'awake' }]);
     expect(scoped.hibernatedWorkspaces).toEqual([]);
+    // Its own, without where it stands: that counts the others (Tynn #1285).
+    const own = filterSnapshotForWorkspace({ hibernatedWorkspaces: [{ id: 'ghost', path: '/ghost', asleep: true, place: 7 }] }, 'ghost');
+    expect(own.hibernatedWorkspaces).toEqual([{ id: 'ghost', path: '/ghost', asleep: true }]);
 });
 
 describe('story 394: redocking requires each agent to reorient on its next turn', () => {
