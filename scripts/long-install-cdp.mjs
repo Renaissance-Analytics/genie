@@ -6,7 +6,8 @@
  * One state a picture:
  *   1 Node installs     2 a site started meanwhile in the same window runs     3 the removal of another Node waits, with Cancel
  *   4 the same, seen from another machine     5 cancelled there: that Node is still here     6 the install is over
- *   7 the Playwright browsers install, their download held     8 stopped: its program is gone, and nothing of it is left
+ *   7 the Playwright browsers install, their download held     7b the same card in a window 1024 wide: step, time and Stop
+ *   8 stopped: its program is gone, and nothing of it is left
  * `### long-install <check>=PASS|FAIL`, then `### long-install=`.
  */
 import { spawnSync } from 'node:child_process';
@@ -149,6 +150,20 @@ try {
     check(goes?.stop === 'Stop' && running, '7-its-program-runs-and-the-card-has-stop', words({ goes: goes ?? await play(there), programs: running?.length ?? 0 }));
     await inView(there, PLAY);
     await there.shot(join(OUT, '7-the-browsers-install.png'));
+    // The same card in a narrow window: its step, its time and Stop inside it and beside each other. A long step may be cut short.
+    const wide = await there.evaluate(() => [window.innerWidth, window.innerHeight]);
+    await there.size(1024, 768); await until(() => there.evaluate(() => window.innerWidth === 1024), 5_000, 100); await inView(there, PLAY);
+    const narrow = await there.evaluate((card, stop) => {
+        const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+        const all = document.querySelector(card), time = all?.querySelector('[data-card-elapsed]'), press = document.querySelector(stop), step = time?.previousElementSibling;
+        if (!all || !time || !press || !step) return null;
+        const at = [step, time, press].map(box), of = box(all), text = step.lastElementChild;
+        return { width: window.innerWidth, inside: at.every((b) => b.left >= of.left && b.right <= of.right && b.top >= of.top && b.bottom <= of.bottom), apart: at[0].right <= at[1].left && at[1].right <= at[2].left,
+            step: text.textContent, whole: text.scrollWidth <= text.clientWidth, time: time.textContent, stop: press.textContent };
+    }, PLAY, STOP);
+    check(narrow?.width === 1024 && narrow.inside && narrow.apart && /[0-9]/.test(narrow.time) && narrow.stop === 'Stop', '7d-step-time-and-stop-are-in-the-card-at-1024', words(narrow));
+    await there.shot(join(OUT, '7b-the-card-at-1024.png'));
+    await there.size(...wide); await until(() => there.evaluate((w) => window.innerWidth === w, wide[0]), 5_000, 100); await inView(there, PLAY);
     const stopped = Date.now();
     check(await click(there, STOP), '8a-stop-pressed');
     const none = await until(() => programs().length === 0, 20_000, 250);
