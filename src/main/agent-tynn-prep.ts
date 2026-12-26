@@ -11,6 +11,7 @@ import type { SyncBinding, SyncFile } from './agent-sync-queue.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import { tynnConflictWords, type TynnConflict } from '../core/tynn-conflict.js';
+import { isApart } from '../core/tynn-apart.js';
 import { tynnKeyWords, type RenewTynnKeyAnswer, type TynnKeyState } from '../core/tynn-key-state.js';
 import type { AgentSecrets, TynnAgentSettings } from './tynn-agent-identities.js';
 import { mountNote, tynnAgentTokens, tynnUnavailableNote, type TynnAgentToken, type TynnFailure, type TynnSessionPort } from './tynn-agent-token.js';
@@ -144,7 +145,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
 
     /** Signed out or unreachable: the failures a sign-in can cure. The rest need the person, and are not restarted in a loop. */
-    const SIGN_IN_CURES: ReadonlySet<TynnFailure> = new Set<TynnFailure>(['refused', 'offline']);
+    const SIGN_IN_CURES: ReadonlySet<TynnFailure> = new Set<TynnFailure>(['refused', 'offline', 'update-genie', 'update-tynn']);
 
     const about = (held: Held, tynn: TynnSessionPort | null) => ({
         workspacePath: held.path, agent: held.agent, tynn,
@@ -194,7 +195,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
 
     const keyState = (agentId: string): TynnKeyState | null => {
         const code = owing.get(agentId)?.code;
-        return keys.get(agentId) ?? (code === undefined ? null : code === 'offline' ? 'no-answer' : options.tynn()?.status().signedIn === true ? null : 'signed-out');
+        return keys.get(agentId) ?? (code === undefined ? null : code === 'offline' ? 'no-answer' : isApart(code) ? code : options.tynn()?.status().signedIn === true ? null : 'signed-out');
     };
     /** What an agent on the list is missing of Tynn, in words, or null. */
     const missing = (agentId: string): string | null => {
@@ -330,7 +331,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         for (const [id, held] of [...unverified]) {
             const result = await keyOf(held, tynn);
             if (result.status === 'failed') {
-                if (result.code === 'offline') continue;
+                if (result.code === 'offline' || isApart(result.code)) continue;
                 heard(id, result);
                 unverified.delete(id); restart.add(id); named.add(id);
             } else if (result.status === 'unlinked' || !result.unverified) unverified.delete(id);
@@ -417,7 +418,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
 
     /** Is an agent running without what Tynn answering would give it: no key for want of Tynn, or a key nobody has checked? */
-    const waiting = (): boolean => unverified.size > 0 || owedAway || [...without.values()].includes('offline') || [...owing.values()].some((o) => o.code === 'offline');
+    const waiting = (): boolean => unverified.size > 0 || owedAway || [...without.values(), ...[...owing.values()].map((o) => o.code)].some((code) => code === 'offline' || isApart(code));
 
     const linkedText = async (agent: AgentRecord): Promise<string | null> => {
         const workspace = options.workspaces()?.find((w) => w.id === agent.workspaceId);

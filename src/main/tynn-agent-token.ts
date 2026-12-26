@@ -1,3 +1,5 @@
+import type { TynnMismatchKind } from '../core/tynn-api-version.js';
+import { isApart } from '../core/tynn-apart.js';
 import { join } from 'node:path';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import type { SyncFlags, SyncFs } from './config-sync-targets.js';
@@ -28,7 +30,7 @@ export type TynnAgentToken =
         readonly adopted?: TynnAgentSettings;
         /** ...and the ones that would let it do more here than it may: not applied (Tynn #1274). */
         readonly kept?: WiderSettings }
-    | { readonly status: 'failed'; readonly reason: string; readonly code?: 'offline' | 'inactive' | 'conflict' | 'pending' | 'storage' | 'refused';
+    | { readonly status: 'failed'; readonly reason: string; readonly code?: 'offline' | TynnMismatchKind | 'inactive' | 'conflict' | 'pending' | 'storage' | 'refused';
         /** It has no record here, and only what it has was asked for (Tynn #1016). */
         readonly notMounted?: true;
         /** What is the matter with this agent's key on this computer, when that is why (Tynn #1289). */
@@ -39,6 +41,8 @@ export type TynnFailure = NonNullable<Extract<TynnAgentToken, { status: 'failed'
 const TYNN_NOTES: Record<TynnFailure, string> = {
     refused: 'Genie is not signed in to Tynn, so this agent started without its Tynn tools. They come back by themselves when you sign in (Settings → Accounts).',
     offline: 'Tynn could not be reached, so this agent started without its Tynn tools. They come back when Genie signs in to Tynn again, or restart this agent once Tynn answers.',
+    'update-genie': tynnKeyNote('update-genie'),
+    'update-tynn': tynnKeyNote('update-tynn'),
     inactive: tynnKeyNote('revoked'),
     conflict: tynnConflictNote({ why: 'answer' }),
     pending: tynnKeyNote('unconfirmed'),
@@ -52,6 +56,7 @@ export function mountNote(name: string, failed: Extract<TynnAgentToken, { status
     if (failed.key) return tynnKeyWords(failed.key);
     if (failed.conflict) return tynnConflictWords(failed.conflict);
     if (failed.code === 'offline') return tynnKeyWords('no-answer');
+    if (isApart(failed.code)) return tynnKeyWords(failed.code);
     if (failed.code === 'storage') return `The keychain did not answer, so ${name} has no Tynn key yet. It gets one at its next start.`;
     return signedIn ? `Tynn gave ${name} no key. Genie asks again at its next start.` : tynnKeyWords('signed-out');
 }
