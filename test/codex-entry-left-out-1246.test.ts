@@ -10,6 +10,7 @@ import { leftOutWords, newlyLeftOut, type McpLeftOut } from '../src/core/codex-n
 import type { McpServerReport } from '../src/core/mcp-missing.js';
 import { codexConfigFiles, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven } from '../src/main/codex-server-names.js';
 import { SessionHost } from '../src/main/session-host.js';
+import { ownTree } from './helpers/own-tree.js';
 
 /**
  * AN MCP ENTRY CODEX WOULD NOT START WITH IS LEFT OUT (Tynn #1246): one with no address and no command, in whichever of Codex's files.
@@ -23,7 +24,8 @@ const FANCY: McpServer = { ...FANCY_UI_MCP };
 let dir: string, ws: string, home: string;
 beforeEach(() => { dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'left-out-'))); ws = join(dir, 'ws'); home = join(dir, 'home'); mkdirSync(join(ws, '.git'), { recursive: true }); mkdirSync(home); });
 const hosts: SessionHost[] = [];
-afterEach(async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+// The stand-in's supervisor stands in the workspace: its end is waited for, or Windows cannot remove the folder.
+afterEach(async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(10_000); } vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }, 60_000);
 
 const put = (file: string, text: string): string => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); return file; };
 const workspaceFile = () => join(ws, '.codex', 'config.toml'), personFile = () => join(home, 'config.toml'), overFile = () => join(dir, 'managed_config.toml');
@@ -136,7 +138,7 @@ describe('an agent’s start', () => {
             `process.stdin.on('data', (data) => appendFileSync(${JSON.stringify(asked)}, data));`,
             `await import(${JSON.stringify(pathToFileURL(resolve('scripts/stub-codex.mjs')).href)});`, ''].join('\n')));
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'codex', name: 'atlas' });
-        const host = new SessionHost({ userData: dir, stopGraceMs: 0, mcpServersFor: () => servers, ...(noteLeftOut ? { noteLeftOut } : {}) });
+        const host = new SessionHost({ userData: dir, processTree: ownTree(), stopGraceMs: 0, mcpServersFor: () => servers, ...(noteLeftOut ? { noteLeftOut } : {}) });
         hosts.push(host);
         expect(host.start(record, ws)).toEqual({ ok: true });
         const frames = (): Array<{ method?: string; params?: { config?: { mcp_servers?: Record<string, { url?: string; enabled?: boolean }> } } }> => (existsSync(asked) ? readFileSync(asked, 'utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : []);
