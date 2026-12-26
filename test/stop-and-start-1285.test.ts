@@ -69,6 +69,14 @@ describe('asked of the host', () => {
         expect(await starting).toMatch(/was stopped before it had started/);
         expect(await engine()).toBe('exited');
     });
+    it('CONTROL: started again in another window meanwhile, it keeps running', async () => {
+        await f.act(STOP());
+        const starts = docker('start'), release = hold('start'), starting = f.act(START()).catch(() => undefined);
+        await vi.waitFor(() => { expect(docker('start') - starts).toBe(1); });
+        await f.act(STOP()); const again = f.act(START(), CALLER_B); await vi.waitFor(() => { expect(docker('start') - starts).toBe(2); });
+        release(); await Promise.all([starting, again]);
+        expect(await engine()).toBe('running');
+    });
 });
 
 describe('with the real supervisor', () => {

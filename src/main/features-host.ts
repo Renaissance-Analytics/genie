@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
 import { WorkBook } from '../core/at-work.js';
-import { goesFirst, listedFeature } from '../core/feature-press.js';
+import { goesFirst, isStart, listedFeature, thingOf } from '../core/feature-press.js';
+import { StopMarks, stoppedFirst } from './stop-marks.js';
 import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
 import { hasFullControl } from '../core/full-control.js';
@@ -165,6 +166,9 @@ export class HostFeatures {
     readonly #busy = new Map<symbol, string>();
     /** What is under way, for the buttons of every window (Tynn #1285). */
     readonly #atWork = new WorkBook(() => this.#changed(), (line, work) => { this.ports.lifecycleLog?.(work ? `${line} (${work.of.split(' ')[0]})` : line); }, WORK_SHOWN_AFTER_MS);
+    /** The Stops under way, by what they stop, and which came since a start was asked (Tynn #1285). */
+    readonly #stopping = new Map<string, Set<Promise<unknown>>>();
+    readonly #stops = new StopMarks();
     readonly #activeWork = new Set<symbol>();
     readonly #progressContext = new AsyncLocalStorage<symbol>();
     /** The sidebar Inbox's Genie Mail (Tynn #1135); null = no Genie Mail here. Watched while a window listens. */
@@ -229,9 +233,15 @@ export class HostFeatures {
             caller.pending++;
             // Same-caller actions see the last committed view, including after a refusal. Other callers never wait here.
             // A Stop cannot queue behind what it stops, nor behind anything else: it is answered at once, outside the caller's queue.
-            if (goesFirst(action)) { try { return await this.#act(action, context, caller); } finally { caller.pending--; } }
+            const thing = thingOf(action);
+            if (goesFirst(action)) { try { return await this.#stop(thing, () => this.#act(action, context, caller)); } finally { caller.pending--; } }
+            // What is asked of the same thing after a Stop waits for that Stop, whichever window pressed it, and before it takes its turn: nothing else waits.
+            const overtaken = thing !== null && isStart(action) ? this.#stops.since(thing) : () => false;
+            if (thing !== null && this.#stopping.has(thing)) await this.#stopped(thing);
             const work = caller.tail.then(async () => {
                 try {
+                    if (thing !== null) await this.#stopped(thing);
+                    if (overtaken()) throw new Error(stoppedFirst('It'));
                     this.#check(context);
                     if (!caller.live) throw new Error('this feature caller disconnected before its action began');
                     return await this.#act(action, context, caller);
@@ -243,6 +253,20 @@ export class HostFeatures {
             if (action.kind.startsWith('deck.')) this.ports.lifecycleLog?.(deckRefusalLine(action, error));
             throw error;
         }
+    }
+
+    /** A Stop, known of while it lasts. */
+    async #stop<T>(thing: string | null, run: () => Promise<T>): Promise<T> {
+        if (thing === null) return run();
+        this.#stops.stopped(thing);
+        const all = this.#stopping.get(thing) ?? new Set<Promise<unknown>>(), one = run();
+        all.add(one); this.#stopping.set(thing, all);
+        try { return await one; } finally { all.delete(one); if (all.size === 0) this.#stopping.delete(thing); }
+    }
+
+    /** Until no Stop of it is under way. One that failed holds nothing. */
+    async #stopped(thing: string): Promise<void> {
+        for (let all = this.#stopping.get(thing); all !== undefined; all = this.#stopping.get(thing)) await Promise.allSettled([...all]);
     }
 
     #act(action: FeatureAction, context: CallContext, caller: FeatureCaller): Promise<FeatureData> {

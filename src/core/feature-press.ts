@@ -14,6 +14,10 @@ interface Press<K extends Kind> {
     readonly now?: true;
     /** An install, a download, a build: minutes. */
     readonly long?: true;
+    /** What kind of thing its first id names: what follows a Stop of the same one waits for it. */
+    readonly thing?: 'flow' | 'site' | 'proc' | 'service';
+    /** It starts the thing: a Stop pressed while it still waits its turn takes it back. */
+    readonly starts?: true;
     /** Which one it is about. Only ids: never a value, a path, a text, a code or a form. What is said of them is a mark (markOf). */
     readonly ids?: (action: Of<K>) => readonly (string | number | null | undefined)[];
 }
@@ -21,10 +25,10 @@ interface Press<K extends Kind> {
 const quiet = { quiet: true } as const;
 const once = { once: true } as const;
 const workspace = { ids: (a: { workspaceId: string }) => [a.workspaceId] };
-const flow = { ids: (a: { flowId: string }) => [a.flowId] };
-const site = { ids: (a: { siteId: string }) => [a.siteId] };
-const proc = { ids: (a: { processId: string }) => [a.processId] };
-const service = { ids: (a: { serviceId: string }) => [a.serviceId] };
+const flow = { thing: 'flow' as const, ids: (a: { flowId: string }) => [a.flowId] };
+const site = { thing: 'site' as const, ids: (a: { siteId: string }) => [a.siteId] };
+const proc = { thing: 'proc' as const, ids: (a: { processId: string }) => [a.processId] };
+const service = { thing: 'service' as const, ids: (a: { serviceId: string }) => [a.serviceId] };
 const tool = { ids: (a: { tool: string }) => [a.tool] };
 const version = { ids: (a: { version: string | null }) => [a.version] };
 const installs = { ...once, long: true as const, ...version };
@@ -59,7 +63,7 @@ export const FEATURE_PRESSES = {
     'flows.arm': flow,
     'flows.disarm': flow,
     'flows.remove': flow,
-    'flows.runNow': { ...once, ...flow },
+    'flows.runNow': { ...once, ...flow, starts: true },
     // The run's own pill shows it in every window (FlowPills.tsx).
     'flows.stop': { ...flow, quiet: true, now: true },
     'flows.resumeLimit': flow,
@@ -78,21 +82,21 @@ export const FEATURE_PRESSES = {
     'hosting.syncHosts': {},
     'hosting.setUpReach': {},
     'hosting.retryFrontDoor': {},
-    'hosting.startSite': site,
+    'hosting.startSite': { ...site, starts: true },
     'hosting.stopSite': { ...site, now: true },
     'hosting.removeSite': site,
-    'hosting.restartSite': { ...once, ...site },
+    'hosting.restartSite': { ...once, ...site, starts: true },
     'hosting.openSite': { ...site, quiet: true },
     'hosting.openInYourBrowser': { ids: (a) => ['siteId' in a ? a.siteId : a.host] },
     'hosting.editSite': { ...site, quiet: true },
     'hosting.updateSite': site,
-    'hosting.restartProcess': { ...once, ...proc },
+    'hosting.restartProcess': { ...once, ...proc, starts: true },
     'hosting.stopProcess': { ...proc, now: true },
     'hosting.createProcess': { ...once, ...workspace },
-    'hosting.runScheduledNow': { ...once, ...proc },
+    'hosting.runScheduledNow': { ...once, ...proc, starts: true },
     'hosting.enableSchedule': proc,
     'hosting.pauseSchedule': proc,
-    'hosting.startProcess': proc,
+    'hosting.startProcess': { ...proc, starts: true },
     'hosting.removeProcess': proc,
     'hosting.openProcessLog': { ...proc, quiet: true },
     'hosting.closeProcessLog': quiet,
@@ -102,7 +106,7 @@ export const FEATURE_PRESSES = {
     'services.setActive': { ids: (a) => [a.workspaceId, a.engine, a.version] },
     'services.use': { ids: (a) => [a.workspaceId, a.serviceId] },
     'services.detach': { ids: (a) => [a.workspaceId, a.serviceId] },
-    'services.start': { ...service, long: true },
+    'services.start': { ...service, long: true, starts: true },
     'services.startDocker': {},
     'services.stop': { ...service, now: true },
     'services.update': { ...once, ...service, long: true },
@@ -194,7 +198,7 @@ export const FEATURE_PRESSES = {
     'plugins.setNetworkAllowed': { ids: (a) => [a.id] },
 } as const satisfies { readonly [K in Kind]: Press<K> };
 
-type AnyPress = { readonly once?: true; readonly quiet?: true; readonly now?: true; readonly long?: true; readonly ids?: (action: FeatureAction) => readonly unknown[] };
+type AnyPress = { readonly thing?: string; readonly starts?: true; readonly once?: true; readonly quiet?: true; readonly now?: true; readonly long?: true; readonly ids?: (action: FeatureAction) => readonly unknown[] };
 const rowOf = (action: FeatureAction): AnyPress | null => (Object.hasOwn(FEATURE_PRESSES, action.kind) ? (FEATURE_PRESSES as unknown as Readonly<Record<string, AnyPress>>)[action.kind]! : null);
 /** The longest an install, a download or a build stays listed. */
 const LONG_MS = 60 * 60_000;
@@ -220,5 +224,11 @@ export function listedFeature(action: FeatureAction): { readonly work: AtWork; r
 /** A stop or a cancel, which waits for nothing asked before it. */
 export const goesFirst = (action: FeatureAction): boolean => rowOf(action)?.now === true;
 
-export const thingOf = (_action: FeatureAction): string | null => null;
-export const isStart = (_action: FeatureAction): boolean => false;
+/** What it stops, or what it asks something of: the same for both, so the second can wait for the first. `null`: neither, or it only looks. */
+export function thingOf(action: FeatureAction): string | null {
+    const row = rowOf(action);
+    return row?.thing === undefined || (row.quiet && !row.now) ? null : `${row.thing} ${String(row.ids?.(action)[0])}`;
+}
+
+/** Whether it starts what it is about. */
+export const isStart = (action: FeatureAction): boolean => rowOf(action)?.starts === true;
