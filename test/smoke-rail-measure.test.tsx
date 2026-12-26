@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { partsAt, RAIL_FOLDED, RAIL_WIDTH } from '../src/core/narrow-window.js';
 import { Sidebar } from '../src/renderer/components/Sidebar.js';
 
 /**
@@ -46,6 +47,13 @@ function smokeRailSelector(): string {
     return sel!;
 }
 
+/** The rail in a window of this width, from the app's own rule. */
+const railAt = (width: number): number => (partsAt(null, width, { rail: true, chatInUse: false }).sidebarFolded ? RAIL_FOLDED : RAIL_WIDTH);
+/** The rail as its icons, drawn. */
+const drawFolded = (): void => act(() => root.render(
+    <Sidebar route="genie://dashboard" deckCount={0} workspaces={[]} available={['dashboard', 'settings']} onNavigate={() => {}} railStorage={{ getItem: () => '1', setItem: () => {} }} />,
+));
+
 describe('step 10 of the smoke', () => {
     it('measures the rail container (w-52, 208px) — not a nav inside it', () => {
         act(() => root.render(
@@ -60,8 +68,16 @@ describe('step 10 of the smoke', () => {
         expect(firstNav!.classList.contains('w-52')).toBe(false);
     });
 
-    it('still asserts exactly 208 (never loosened)', () => {
-        expect(script('smoke-cdp.mjs')).toMatch(/check\(railWidth === 208, '10\. the rail is 208px/);
+    it('measures the rail as its icons too (w-12, 48px)', () => {
+        drawFolded();
+        expect(host.querySelector(smokeRailSelector())!.classList.contains('w-12')).toBe(true);
+    });
+
+    it('asserts exactly the width the rail has in its window: 208, or 48 as its icons below 1068 (never loosened)', () => {
+        const smoke = script('smoke-cdp.mjs');
+        expect(smoke).toContain('RAIL = windowWidth < 1068 ? 48 : 208;');
+        expect(smoke).toMatch(/check\(railWidth === RAIL, `10\. the rail is /);
+        for (const width of [720, 1024, 1067, 1068, 1280]) expect([width, width < 1068 ? 48 : 208]).toEqual([width, railAt(width)]);
     });
 });
 
@@ -84,7 +100,11 @@ describe('the layout sweep', () => {
         expect(measured!.classList.contains('w-52'), `the sweep measures <${measured!.tagName.toLowerCase()} class="${measured!.className}">`).toBe(true);
     });
 
-    it('still asserts exactly 208 at every width (never loosened)', () => {
-        expect(script('layout-sweep.mjs')).toMatch(/check\(result\.railWidth === 208, /);
+    it('asserts exactly the width the rail has at each width it looks at (never loosened)', () => {
+        const sweep = script('layout-sweep.mjs');
+        const at = Object.fromEntries([.../const RAIL_AT = \{(.+?)\};/.exec(sweep)![1]!.matchAll(/(\d+): (\d+)/g)].map((m) => [m[1], Number(m[2])]));
+        expect(Object.keys(at)).toEqual(/const WIDTHS = \[(.+?)\];/.exec(sweep)![1]!.split(', '));
+        expect(at).toEqual(Object.fromEntries(Object.keys(at).map((width) => [width, railAt(Number(width))])));
+        expect(sweep).toMatch(/check\(result\.railWidth === RAIL_AT\[width\], /);
     });
 });
