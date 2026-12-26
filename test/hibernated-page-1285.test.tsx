@@ -130,6 +130,15 @@ describe('in the window', () => {
         await w.answers({ landed: [], missing: [] }); await w.lists(asleep);
         expect([find(PAGE) !== null, find(SAID)]).toEqual([true, null]);
     });
+    it('it is said of that workspace alone, however long its answer took', async () => {
+        const w = await open(`${HOME}?view=settings`, awake), both = { ...asleep, workspaces: [], hibernatedWorkspaces: [...asleep.hibernatedWorkspaces!, { id: other.id, path: other.path, name: other.name, asleep: true }] } as GenieSnapshot;
+        await click('[data-action="hibernate"]'); await w.lists(both);
+        await act(async () => { window.location.hash = `#genie://workspace/${other.id}`; window.dispatchEvent(new Event('hashchange')); }); await settle();
+        await w.answers({ landed: ['agent_1'], missing: [] });
+        expect([text(PAGE)?.includes('meadow is hibernated.'), find(SAID)]).toEqual([true, null]);
+        await act(async () => { window.location.hash = `#${HOME}`; window.dispatchEvent(new Event('hashchange')); }); await settle();
+        expect(text(SAID)).toBe('Handoff from atlas.');
+    });
     it('a link to it opens it, and it is listed nowhere for that', async () => {
         await open(HOME, asleep);
         expect([text(PAGE)?.includes(`${NAME} is hibernated.`), find(`[data-rail] [data-workspace="${WS}"]`), routeOfAddress(window.location.hash.slice(1), CONTEXT)?.startsWith(HOME)]).toEqual([true, null, true]);

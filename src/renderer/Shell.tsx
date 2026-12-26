@@ -3,6 +3,7 @@ import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { isHere } from '../core/toolchain.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
+import { HibernatedWorkspace } from './components/HibernatedWorkspace.js';
 import { useHostSays } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AttachmentReply } from '../core/thread-store.js';
@@ -568,6 +569,7 @@ function ShellBody({
     cloneOffers,
     onAddWorkspace,
     onWakeWorkspace,
+    hibernateSaid = null,
     onOpenBrowser,
     terminals = NO_TERMINALS,
     files = NO_FILES,
@@ -830,6 +832,8 @@ function ShellBody({
         : undefined;
     /** The workspace a route names, from the snapshot — `null` both for unknown and not-yet-loaded; the caller tells them apart. */
     const workspaceFor = (id: string) => snapshot.workspaces?.find((w) => w.id === id) ?? null;
+    // The hibernated workspace this page is of (Tynn #1285): it is in no list the pages read, so it is looked for on its own.
+    const asleepHere = parsed.surface === 'workspace' && !workspaceFor(parsed.workspaceId) ? snapshot.hibernatedWorkspaces?.find((w) => w.id === parsed.workspaceId) ?? null : null;
     // The workspace an agent's page belongs to (Tynn #805): its strip is drawn over the page.
     const agentWorkspace = parsed.surface === 'agent' ? workspaceFor(snapshot.agents.find((a) => a.id === parsed.agentId)?.workspaceId ?? '') : null;
     // The ArtBoard tab's badge on an agent's page too (Tynn #739): the strip is the same wherever you are in the workspace.
@@ -1459,7 +1463,13 @@ function ShellBody({
                         />
                         </ErrorBoundary>
                     ) : null}
-                    {canServe && parsed.surface === 'workspace' && snapshot.workspaces !== null && !workspaceFor(parsed.workspaceId) ? (
+                    {canServe && asleepHere ? (
+                        <HibernatedWorkspace id={asleepHere.id} name={asleepHere.name} said={hibernateSaid}
+                            // A guest of one workspace may not wake it (the host refuses), and has no Dashboard.
+                            onWake={scoped || !onWakeWorkspace ? undefined : () => onWakeWorkspace(asleepHere.id)}
+                            onDashboard={scoped ? undefined : () => onNavigate('genie://dashboard')} />
+                    ) : null}
+                    {canServe && parsed.surface === 'workspace' && snapshot.workspaces !== null && !workspaceFor(parsed.workspaceId) && !asleepHere ? (
                         <div data-surface="workspace-unknown" className="flex h-full flex-col items-center justify-center gap-3 text-[13px] text-[var(--fg-3)]">
                             <p>
                                 No workspace is registered as{' '}
