@@ -506,6 +506,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'review-session.ts': [1, LOOKED],
     'safe-mode-host.ts': [1, OWN],
     'session-host.ts': [1, LOOKED],
+    'terminal-closing.ts': [1, LOOKED],
     'toolchain-ops.ts': [1, OWN],
     'trust-watch.ts': [1, LOOKED],
     'tynn-account.ts': [2, OWN],
