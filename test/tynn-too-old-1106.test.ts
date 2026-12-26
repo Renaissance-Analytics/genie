@@ -323,10 +323,12 @@ describe('only Tynn-dependent features stop', () => {
         'src/main/tynn-account.ts',
         'src/main/tynn-network.ts',
         'src/main/tynn-too-old-latch.ts',
+        'src/main/who-has-access.ts',
         'src/renderer/Shell.tsx',
         'src/renderer/components/FeatureSurfaces.tsx',
         'src/renderer/components/TynnTab.tsx',
         'src/renderer/components/TynnTooOldNotice.tsx',
+        'src/renderer/components/WhoHasAccess.tsx',
         'src/renderer/features.ts',
     ];
     function* walk(dir: string): Generator<string> {
