@@ -122,6 +122,9 @@ describe('what the host is doing with the accounts', () => {
         expect(pressOf({ kind: 'switch', id: A })).not.toEqual(pressOf({ kind: 'switch', id: B }));
         // A code the CLI asked for is kept nowhere, the list of what is under way included.
         expect(JSON.stringify(pressOf({ kind: 'submit-code', requestId: 'r', code: 'secret' }))).not.toContain('secret');
+        // Nor is the name the person typed for a new one: which one it is, and no more.
+        const add = (label: string) => pressOf({ kind: 'use-another', method: 'console', label });
+        expect([JSON.stringify(add('Studio')).includes('Studio'), add('Studio').of === add('Studio').of, add('Studio').of === add('Other').of]).toEqual([false, true, false]);
     });
 });
 
