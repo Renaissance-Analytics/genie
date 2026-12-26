@@ -39,7 +39,6 @@ const NOT_YET = new Map<string, number>([
     ['components/Inspector.tsx', 1],
     ['components/IssueWatchPanel.tsx', 3],
     ['components/MobileShell.tsx', 3],
-    ['components/MoveWorkspaceCard.tsx', 4],
     ['components/OffersDialog.tsx', 1],
     ['components/PluginEditorBody.tsx', 1],
     ['components/QuestionApp.tsx', 5],
@@ -48,18 +47,14 @@ const NOT_YET = new Map<string, number>([
     ['components/RowMenu.tsx', 2],
     ['components/SafeModeBanner.tsx', 4],
     ['components/SaveToRepoDialog.tsx', 1],
-    ['components/Sidebar.tsx', 5],
     ['components/SilentCall.tsx', 1],
     ['components/SingleSiteBar.tsx', 5],
     ['components/SitePanel.tsx', 3],
     ['components/TerminalCell.tsx', 1],
     ['components/TitleBar.tsx', 1],
     ['components/TynnProjectLink.tsx', 1],
-    ['components/Workspace.tsx', 19],
-    ['components/WorkspaceColorPicker.tsx', 2],
-    ['components/WorkspaceDashboard.tsx', 1],
-    ['components/WorkspaceRuntimeModal.tsx', 1],
-    ['components/WorkspaceTabs.tsx', 2],
+    // Its form to add a repo: with the other forms.
+    ['components/Workspace.tsx', 1],
 ]);
 
 /**
@@ -74,6 +69,10 @@ const OPENS_HERE = new Map<string, string>([
     ['components/DeckRow.tsx data-deck-agent', 'the agent’s chat opens'],
     ['components/DeckRow.tsx "deck-open"', 'the agent’s chat opens, or the council’s page'],
     ['components/DeckRow.tsx data-deck-expand', 'the same: its questions are answered there, nothing unfolds here'],
+    ['components/Workspace.tsx "remove-workspace"', 'asks first, in this window'],
+    ['components/Workspace.tsx "cancel-remove"', 'closes that question'],
+    ['components/Workspace.tsx "open-repo"', 'the workspace’s files open'],
+    ['components/WorkspaceTabs.tsx "share-workspace"', 'its dialog opens, and shows the links loading'],
     ['components/NoticeToasts.tsx data-notice-more', 'unfolds the notices this window has already'],
     ['components/NoticeToasts.tsx data-notice-fewer', 'folds them again'],
 ]);

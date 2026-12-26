@@ -12,6 +12,8 @@ export interface HostSays {
     readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly provider?: string | undefined; readonly workspaceId?: string | undefined; readonly state?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
     /** The runs under way: when each started tells one from the next. `null` = not known. */
     readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
+    /** Every workspace, the hibernated ones too. */
+    readonly workspaces?: readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | undefined;
     /** The switch offers standing. `null` = not known. */
     readonly offers?: readonly { readonly id: string }[] | null | undefined;
     /** The accounts known. A press on one being added is named by `askedOf` (account-settings.ts): it has no id yet. */

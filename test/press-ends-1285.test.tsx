@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { askedOf } from '../src/core/account-settings.js';
 import { turnNamed } from '../src/core/agent-view.js';
+import { workspacePress } from '../src/core/feature-press.js';
 import { HOST_ACTIONS, type HostActionName } from '../src/core/host-actions.js';
 import { pressOver, type HostSays } from '../src/core/press-over.js';
 import type { LiveSession } from '../src/core/roster.js';
@@ -116,6 +117,8 @@ describe('a press the host never answered ends when the host shows its outcome',
         'accounts.read-usage': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: false, usage: { state: 'reading' } }] }],
         'accounts.dismiss-offer': [{ offers: [{ id: 'a' }] }, { offers: [] }],
         'flow.stop': [{ flows: [{ flowId: 'a', at: '1' }] }, { flows: [{ flowId: 'a', at: '2' }] }],
+        'workspace.hibernate': [{ workspaces: [{ id: 'a' }] }, { workspaces: [{ id: 'a', asleep: true }] }],
+        'workspace.remove': [{ workspaces: [{ id: 'a' }, { id: 'b' }] }, { workspaces: [{ id: 'b' }] }],
         'mcp.retry': [{ mcp: { trying: true } }, { mcp: { trying: false } }],
         'update.download': [{ update: { phase: 'available' } }, { update: { phase: 'downloading' } }],
         'update.install': [{ update: { phase: 'downloaded' } }, { update: { phase: 'installing' } }],
@@ -129,7 +132,7 @@ describe('a press the host never answered ends when the host shows its outcome',
 
     it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
         // An agent is mounted by its workspace and name: it has no id before.
-        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : id);
+        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : action === 'workspace.hibernate' || action === 'workspace.remove' ? workspacePress(action, id).of : id);
         expect(pressOver(action, of('a'), before, now)).toBe(true);
         expect(pressOver(action, of('a'), before, before)).toBe(false);
         // Pressed while it already read so: that is not this press's outcome.

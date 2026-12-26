@@ -1,5 +1,6 @@
 import type { FeatureAction } from '../renderer/features.js';
 import { markOf, type AtWork } from './at-work.js';
+import type { HostActionName } from './host-actions.js';
 
 type Kind = FeatureAction['kind'];
 type Of<K extends Kind> = Extract<FeatureAction, { kind: K }>;
@@ -227,6 +228,9 @@ export const pressOfSetting = (key: string): AtWork => ({ action: 'setting.save'
 
 /** A package of the Marketplace, downloaded for its review or installed: one piece of work, wherever its button is. */
 export const marketplacePress = (packageId: string): AtWork => ({ action: 'marketplace.install', of: markOf(packageId) });
+
+/** Something done to a workspace, and to which part of it: a setting by its key, a repo by its name. */
+export const workspacePress = (action: Extract<HostActionName, `workspace.${string}`>, workspaceId: string, ...part: readonly string[]): AtWork => ({ action, of: markOf(workspaceId, ...part) });
 
 /** Which press a feature action is, by its name on the list and what it is about: the same one, wherever its button is. */
 export function pressOfFeature(action: FeatureAction): AtWork {
