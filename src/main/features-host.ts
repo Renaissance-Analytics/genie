@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
-import { WorkBook, type Listed } from '../core/at-work.js';
+import { WorkBook, type AtWork, type Listed } from '../core/at-work.js';
 import { goesFirst, isStart, lanesOf, listedFeature, sameFeature, thingOf, waitWords } from '../core/feature-press.js';
 import { StopMarks, stoppedFirst } from './stop-marks.js';
 import { answerOf, changedParts, withChange, type FeatureChange } from './feature-parts.js';
