@@ -155,6 +155,7 @@ import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
 import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
+import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
 import { useAgentFiles } from './use-agent-files.js';
@@ -2153,6 +2154,7 @@ function DesktopApp({ bridge }: AppProps) {
     // The panels in their own windows (§4.3): the host's list, pushed; a remote bridge has none.
     const filesWindows = resolvedBridge?.files.windows;
     const filesPopped = useFilesPopped(filesWindows);
+    const filesWaiting = useFilesWaiting(filesWindows);
     // An agent writing a file you have dirty is ASKED to pause, over its inbox (§4.3); lifted the same way.
     const tellAgent = (agent: string, text: string) => {
         void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'inbox.send', to: agent, text }).then(setFeatures).catch((error: unknown) => {
@@ -2878,6 +2880,7 @@ function DesktopApp({ bridge }: AppProps) {
             filesWorkspaceId={filesWorkspaceId}
             onToggleFilesPin={toggleFilesPin}
             filesPopped={filesPopped}
+            filesWaiting={filesWaiting}
             dockNotice={dockNotice?.kind === 'held' ? { ...dockNotice, reason: heldForSeveral(dockNotice.reason, waitingWith(dockNotice, snapshot.agents)) } : dockNotice}
             onDismissDockNotice={() => setDockNotice(null)}
             onFilesDirtyChange={setFilesDirty}

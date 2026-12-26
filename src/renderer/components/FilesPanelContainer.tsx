@@ -3,6 +3,7 @@ import { createIn, fileOpDialog, tabsAfterDelete, tabsAfterRename, targetOf, typ
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EMPTY_WORKBENCH, activeText, dirtyPaths, workbench, type Workbench, type WorkbenchAction } from '../../core/editor-workbench.js';
 import { editorFor } from '../../core/plugin-editors.js';
+import { unsavedDocuments, unsavedText } from '../../core/unsaved-files.js';
 import { usePluginEditors } from '../plugin-editors-context.js';
 import { OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { PluginEditorBody } from './PluginEditorBody.js';
@@ -120,6 +121,23 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     const benchRef = useRef(bench);
     benchRef.current = bench;
     const act = useCallback((action: WorkbenchAction) => setBench((w) => workbench(w, action)), []);
+    /*
+     * WHAT IS TYPED HERE GOES ALONG WHEN THIS PANEL GOES (Tynn #1312): into a window of its own and back, whoever closes that, or
+     * behind another page of this window. A code pane is one file of its own and has no part in it.
+     */
+    const unsaved = single ? undefined : files.windows?.unsaved;
+    useEffect(() => {
+        if (!unsaved) return;
+        const take = () => { const brought = unsaved.take(workspace.id); if (brought.length > 0) act({ kind: 'brought', files: brought }); };
+        const leave = () => { const mine = unsavedText(benchRef.current); if (mine.length > 0) unsaved.leave(workspace.id, mine); };
+        take();
+        const off = unsaved.onLeft((id) => { if (id === workspace.id) take(); });
+        // A window that closes does not take its page apart, so nothing else would say it.
+        window.addEventListener('pagehide', leave);
+        return () => { off(); window.removeEventListener('pagehide', leave); leave(); };
+    }, [unsaved, workspace.id, act]);
+    const documentsKey = JSON.stringify(unsavedDocuments(bench));
+    useEffect(() => { if (popped) unsaved?.hold(workspace.id, unsavedDocuments(benchRef.current)); }, [popped, unsaved, workspace.id, documentsKey]);
     const tabs = bench.tabs;
     const open: OpenFile | null = activeText(bench);
     // The board's `All | Changed N` filter (§4.3): Changed shows the files grouped by who changed them.
@@ -278,7 +296,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     }, [onRouteChange, requested, bench.active]);
 
     // Each plugin tab hands its save over (PluginEditorBody registerSave): the Save button and Ctrl/Cmd+S drive it.
-    const pluginSaves = useRef(new Map<string, () => Promise<void>>());
+    const pluginSaves = useRef(new Map<string, () => Promise<boolean>>());
     const closeTab = useCallback((path: string) => {
         const before = benchRef.current;
         const after = workbench(before, { kind: 'close', path });
@@ -294,10 +312,43 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
 
     const shown: OpenFile | null = open;
     // CLOSING WHAT YOU HAVE NOT SAVED ASKS FIRST (Genie 1 showPrompt): a dirty tab, "Close others / all", the panel itself.
-    const [discard, setDiscard] = useState<{ paths: readonly string[]; then: () => void } | null>(null);
+    const [discard, setDiscard] = useState<{ paths: readonly string[]; then: () => void; leaving?: boolean; saving?: boolean } | null>(null);
     const askClose = (paths: readonly string[], then: () => void) => {
         const unsaved = dirtyPaths(benchRef.current).filter((p) => paths.includes(p));
         if (unsaved.length === 0) then(); else setDiscard({ paths: unsaved, then });
+    };
+    const giveUp = (paths: readonly string[]) => {
+        // The ref too: what comes next may take this panel away before it is drawn again.
+        benchRef.current = workbench(benchRef.current, { kind: 'discarded', paths });
+        setBench(benchRef.current);
+        if (popped) unsaved?.hold(workspace.id, unsavedDocuments(benchRef.current));
+    };
+    // THE PANEL GOES TO ANOTHER WINDOW (Tynn #1312): its text goes along; a plugin's document cannot, so that is asked about here.
+    const move = (then: () => void) => {
+        if (!unsaved) { askClose(benchRef.current.tabs, then); return; }
+        if (discard?.saving) return;
+        const documents = unsavedDocuments(benchRef.current);
+        if (documents.length === 0) then(); else setDiscard({ paths: documents, then, leaving: true });
+    };
+    const moveRef = useRef(() => {});
+    moveRef.current = () => move(onClose);
+    useEffect(() => (popped ? unsaved?.onAsked((id) => { if (id === workspace.id) moveRef.current(); }) : undefined), [popped, unsaved, workspace.id]);
+    const saveThenMove = (asked: NonNullable<typeof discard>) => {
+        setDiscard({ ...asked, saving: true });
+        void (async () => {
+            for (const path of asked.paths) {
+                if (await pluginSaves.current.get(path)?.()) continue;
+                // Its editor says why it was not saved: that tab in front, and nothing goes.
+                setDiscard(null);
+                unsaved?.stay(workspace.id);
+                setRequested(path);
+                act({ kind: 'open', path, editor: null });
+                return;
+            }
+            setDiscard(null);
+            if (popped) unsaved?.hold(workspace.id, []);
+            asked.then();
+        })();
     };
     const closeTabs = (paths: readonly string[]) => askClose(paths, () => { for (const t of paths) closeTab(t); });
     // A save that fails without a conflict is SAID (Tynn #840): it used to vanish, leaving a dirty buffer and no reason.
@@ -434,13 +485,13 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         }];
     });
     const gitProblemRow = gitProblem ? <GitReadProblem reason={gitProblem} onRetry={readGit} /> : null;
-    const panel = <FilesPanel active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => askClose(tabs, onClose)} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
+    const panel = <FilesPanel active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => (popped ? move(onClose) : askClose(tabs, onClose))} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut ? () => move(onPopOut) : undefined} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
     return (
         <>
             {gitProblemRow}
             {looking ? <OnlyLookLine className="shrink-0 px-3 py-1.5" /> : null}
             {panel}
-            {discard ? <DiscardModal paths={discard.paths} onCancel={() => setDiscard(null)} onDiscard={() => { const then = discard.then; setDiscard(null); then(); }} /> : null}
+            {discard ? <DiscardModal paths={discard.paths} saving={discard.saving} onSave={discard.leaving ? () => saveThenMove(discard) : undefined} onCancel={() => { if (discard.saving) return; setDiscard(null); if (discard.leaving) unsaved?.stay(workspace.id); }} onDiscard={() => { const then = discard.then; setDiscard(null); giveUp(discard.paths); then(); }} /> : null}
             {fileOp && !looking && fileOp.dialog.action !== 'duplicate' ? <FileOpModal key={`${fileOp.dialog.action}:${fileOp.dialog.node.path}`} dialog={fileOp.dialog} error={fileOp.error} busy={fileOp.busy} onConfirm={(name) => runFileOp(fileOp.dialog, name)} onCancel={() => setFileOp(null)} /> : null}
         </>
     );

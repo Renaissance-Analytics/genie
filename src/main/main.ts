@@ -21,6 +21,7 @@ import { guardWindowLinks } from './external-links.js';
 import { WHATS_NEW_ROUTE, genieDocsUrl } from '../core/whats-new.js';
 import { appMenuTemplate } from './app-menu.js';
 import { FilesWindows } from './files-windows.js';
+import type { UnsavedFile } from '../core/unsaved-files.js';
 import { SeparateWindows } from './separate-windows.js';
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
@@ -644,9 +645,9 @@ function openRemoteTakeOverWindow(url: string, terminalId: string, ticket: strin
 
 /**
  * A workspace's page in a window of its own, opened on `route` and told apart by it: asking again brings the open one up.
- * `onClosed` runs when it closes. The window loads the same renderer, which draws what the route names.
+ * `onClosed` runs when it closes; one that `mayClose` refuses comes up and stays, unless Genie quits. The window loads the same renderer, which draws what the route names.
  */
-function openRouteWindow(route: string, activation: Activation, label: string, size: { width: number; height: number }, onClosed?: () => void): void {
+function openRouteWindow(route: string, activation: Activation, label: string, size: { width: number; height: number }, onClosed?: () => void, mayClose?: (win: BrowserWindow) => boolean): void {
     const request = { activation, reason: `${label} window ${route}`, ledger: activationLedger, label };
     const there = separateWindows.find(route);
     if (there) { bringUp(there, request); return; }
@@ -663,13 +664,23 @@ function openRouteWindow(route: string, activation: Activation, label: string, s
     onceShowable(win, process.platform, () => showWhenReady(win, request));
     separateWindows.opened(route, win);
     if (onClosed) win.on('closed', onClosed);
+    if (mayClose) win.on('close', (event) => {
+        if (quit.quitting || mayClose(win)) return;
+        event.preventDefault();
+        bringUp(win, { ...request, activation: 'user-gesture' });
+    });
     void loadWindowPage(win.webContents, 'index', { hash: route }).catch((error: unknown) => console.error(`[window-pages] ${String(error)}`));
 }
 
 /** THE FILE PANEL IN ITS OWN WINDOW (§4.3): one per workspace; the route names it. Closing it docks the panel back. */
 function openFilesWindow(route: string, activation: Activation): void {
     const workspaceId = route.split('/').pop() ?? '';
-    openRouteWindow(route, activation, 'files', { width: 960, height: 720 }, () => filesWindows?.windowClosed(workspaceId));
+    openRouteWindow(route, activation, 'files', { width: 960, height: 720 }, () => filesWindows?.windowClosed(workspaceId), (win) => {
+        // A document with unsaved edits that cannot go along (Tynn #1312): its window asks. One whose page is gone has none left.
+        if (win.webContents.isCrashed() || !filesWindows || filesWindows.mayClose(workspaceId)) return true;
+        win.webContents.send('genie:files-unsaved-asked', workspaceId);
+        return false;
+    });
 }
 
 /** A WORKSPACE'S TERMINALS IN A WINDOW OF ITS OWN (Tynn #706): the Dashboard's windows column. One per workspace. */
@@ -1471,6 +1482,7 @@ async function boot(): Promise<void> {
     // The Files panel's pop-out button: the person's click (genie#1235).
     filesWindows = new FilesWindows({ openWindow: (route) => openFilesWindow(route, 'user-gesture'), closeWindow: (route) => separateWindows.close(route) });
     filesWindows.onChange((list) => broadcast('genie:files-windows-changed', list));
+    filesWindows.onWaiting((list) => broadcast('genie:files-unsaved-waiting-changed', list));
     /*
      * TAKE OVER (§1) is genie-host's: it opens the TUI and asks this window for a window on it (Tynn #896). Whether a
      * question's agent is still waiting, its session or its Take Over terminal, is judged by genie-host's own Deck, which
@@ -1611,6 +1623,19 @@ async function boot(): Promise<void> {
     // grant; a window's channel is its own protocol session's since 2f-2 (Tynn #941, device-link-protocol.ts). main holds none.
     ipcMain.handle('genie:files-bringback', (_event, workspaceId: unknown) => { if (typeof workspaceId === 'string') filesWindows?.bringBack(workspaceId); });
     ipcMain.handle('genie:files-windows', () => filesWindows?.list() ?? []);
+    // Unsaved text of a panel that goes waits here for the one that comes (Tynn #1312). Asked and answered at once, since the
+    // asking window may be closing; each of these must set its `returnValue`, or that window stands still.
+    ipcMain.on('genie:files-unsaved-leave', (event, workspaceId: string, files: readonly UnsavedFile[]) => {
+        filesWindows?.leave(workspaceId, files);
+        event.returnValue = null;
+        // Its own window may be there already.
+        const there = separateWindows.find(FilesWindows.route(workspaceId));
+        if (there && there.webContents !== event.sender) there.webContents.send('genie:files-unsaved-left', workspaceId);
+    });
+    ipcMain.on('genie:files-unsaved-take', (event, workspaceId: string) => { event.returnValue = filesWindows?.take(workspaceId) ?? []; });
+    ipcMain.on('genie:files-unsaved-hold', (event, workspaceId: string, paths: readonly string[]) => { filesWindows?.hold(workspaceId, paths); event.returnValue = null; });
+    ipcMain.on('genie:files-unsaved-stay', (_event, workspaceId: string) => filesWindows?.stay(workspaceId));
+    ipcMain.handle('genie:files-unsaved-waiting', () => filesWindows?.waiting() ?? []);
 
     // A provider's program (Tynn #577) is genie-host's since 2c-3 (#897): providers.chooseProgram, picked on its disk.
 

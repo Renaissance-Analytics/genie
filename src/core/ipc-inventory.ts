@@ -101,6 +101,12 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     // A channel to another machine is the window's own protocol session's since 2f-2 (Tynn #941): deviceLink.*, genie-host's.
     ['genie:files-bringback', 'window:pop-out'],
     ['genie:files-windows', 'window:pop-out'],
+    // What was typed in a file panel and not saved, from the window that goes to the one that comes (Tynn #1312).
+    ['genie:files-unsaved-leave', 'window:pop-out'],
+    ['genie:files-unsaved-take', 'window:pop-out'],
+    ['genie:files-unsaved-hold', 'window:pop-out'],
+    ['genie:files-unsaved-stay', 'window:pop-out'],
+    ['genie:files-unsaved-waiting', 'window:pop-out'],
     ['genie:features-browser-bounds', 'window:feature-effect'],
 
     ['host-wait:current', 'window:host-wait'],

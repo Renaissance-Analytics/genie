@@ -1,3 +1,4 @@
+import type { FilesWaiting, UnsavedFile } from '../core/unsaved-files.js';
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ComplianceBridge } from '../core/compliance-view.js';
 import type { SecurityAbout } from '../core/security-notices.js';
@@ -674,6 +675,21 @@ export interface GenieBridge {
             bringBack(workspaceId: string): Promise<void>;
             list(): Promise<readonly string[]>;
             onChange(listener: (popped: readonly string[]) => void): () => void;
+            /** What was typed and not saved, when a panel goes and another comes (Tynn #1312, core/unsaved-files.ts). */
+            unsaved: {
+                /** Both answer before they return: a window that closes has no time to wait. */
+                leave(workspaceId: string, files: readonly UnsavedFile[]): void;
+                take(workspaceId: string): readonly UnsavedFile[];
+                /** Something was left for the panel in this window. */
+                onLeft(listener: (workspaceId: string) => void): () => void;
+                /** The documents in this window that would be lost with it, which keep it open. */
+                hold(workspaceId: string, paths: readonly string[]): void;
+                /** This window was asked to close and stayed open for them. */
+                onAsked(listener: (workspaceId: string) => void): () => void;
+                stay(workspaceId: string): void;
+                waiting(): Promise<readonly FilesWaiting[]>;
+                onWaiting(listener: (waiting: readonly FilesWaiting[]) => void): () => void;
+            };
         };
     };
 
