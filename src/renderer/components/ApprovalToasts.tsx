@@ -145,7 +145,8 @@ export function useApprovalToasts(items: readonly DeckItem[], dnd: boolean): { v
     const [state, dispatch] = useReducer(toastReducer, null, () => toastReducer(EMPTY_TOASTS, { kind: 'items', items, dnd }));
     useEffect(() => { dispatch({ kind: 'items', items, dnd }); }, [items, dnd]);
     return {
-        view: toastView(state, items),
+        // Of these items already: what came under Do Not Disturb is no notice for the one draw before the effect says so (Tynn #1332).
+        view: toastView(toastReducer(state, { kind: 'items', items, dnd }), items),
         expand: (on) => dispatch({ kind: 'expand', on }),
     };
 }
