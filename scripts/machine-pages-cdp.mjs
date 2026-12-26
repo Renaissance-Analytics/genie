@@ -120,7 +120,7 @@ try {
     await inView(here, FOREVER);
     await here.shot(join(OUT, '6-empty-trash-is-sent.png'));
     g.relay.release();
-    check(await gone(here, FOREVER, 30_000) && !existsSync(trash), '7-closed-with-the-yes-and-the-file-is-gone', await text(here, '[data-storage-category="trash"]'));
+    check(await gone(here, FOREVER, 30_000) && await until(() => !existsSync(trash), 30_000), '7-closed-with-the-yes-and-the-file-is-gone', await text(here, '[data-storage-category="trash"]'));
     await inView(here, '[data-storage-category="trash"]');
     await here.shot(join(OUT, '7-the-trash-is-empty.png'));
 

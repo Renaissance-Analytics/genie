@@ -68,6 +68,16 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
     // What was on screen, and what the person answered: so a request that leaves the snapshot is explained, not dropped.
     const shown = useRef(new Map<string, PairRequest>());
     const answered = useRef(new Map<string, boolean>());
+    // Answers on their way, and what left the screen before they came: which of them the host took says how it ended.
+    const sent = useRef(new Map<string, number>());
+    const left = useRef(new Map<string, PairRequest>());
+    const ended = (r: PairRequest, allow: boolean | undefined): void => {
+        // The clock read NOW (the countdown's may be up to a tick behind main's timer): within a second and a half of the
+        // deadline, the request lapsed rather than its device leaving.
+        const clock = fixedNow ?? Date.now();
+        const kind: Outcome['kind'] = allow === true ? 'allowed' : allow === false ? 'denied' : clock >= r.expiresAt - 1500 ? 'expired' : 'gone';
+        setOutcome({ kind, label: r.label, host: r.host, guest: r.guest !== undefined });
+    };
 
     useEffect(() => {
         const live = new Set(requests.map((r) => r.id));
@@ -77,11 +87,7 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
             shown.current.delete(id);
             const allow = answered.current.get(id);
             answered.current.delete(id);
-            // The clock read NOW (the countdown's may be up to a tick behind main's timer): within a second and a half of the
-            // deadline, the request lapsed rather than its device leaving.
-            const clock = fixedNow ?? Date.now();
-            const kind: Outcome['kind'] = allow === true ? 'allowed' : allow === false ? 'denied' : clock >= r.expiresAt - 1500 ? 'expired' : 'gone';
-            setOutcome({ kind, label: r.label, host: r.host, guest: r.guest !== undefined });
+            if (allow === undefined && sent.current.has(id)) left.current.set(id, r); else ended(r, allow);
             setChosen((c) => (c?.id === id ? null : c));
         }
     }, [requests, fixedNow]);
@@ -95,11 +101,20 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
     const answer = (id: string, allow: boolean): void => {
         setChosen({ id, allow, taken: false });
         asked.start(async () => {
-            const answer = await onAnswer(id, allow);
-            if (isNo(answer)) return answer;
-            answered.current.set(id, allow);
-            setChosen((c) => (c?.id === id ? { ...c, taken: true } : c));
-            return undefined;
+            sent.current.set(id, (sent.current.get(id) ?? 0) + 1);
+            try {
+                const answer = await onAnswer(id, allow);
+                if (isNo(answer)) return answer;
+                const gone = left.current.get(id);
+                if (gone) { left.current.delete(id); ended(gone, allow); return undefined; }
+                // The host takes one answer, the first: a second is refused.
+                if (shown.current.has(id)) answered.current.set(id, allow);
+                setChosen((c) => (c?.id === id ? { id, allow, taken: true } : c));
+                return undefined;
+            } finally {
+                const more = (sent.current.get(id) ?? 1) - 1, gone = left.current.get(id);
+                if (more > 0) sent.current.set(id, more); else { sent.current.delete(id); if (gone) { left.current.delete(id); ended(gone, undefined); } }
+            }
         });
     };
 
@@ -148,7 +163,7 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
                     </>
                 )}
                 {late ? <p data-pair-late="" role="status" className="text-xs text-[var(--fg-3)]">No answer yet. You can try again.</p> : null}
-                {asked.refused !== null && mine ? (
+                {asked.refused !== null && mine && !mine.taken ? (
                     <p data-pair-failed="" role="alert" className="flex items-center gap-2 text-xs text-[var(--danger)]">
                         <span className="flex-1">{`Your answer did not reach Genie: ${asked.refused}`}</span>
                         <Button size="xs" type="button" data-action="retry-pair-answer" loading={busy} onClick={() => answer(request.id, mine.allow)} className={`${btn} border border-[var(--danger)]`}>Retry</Button>
