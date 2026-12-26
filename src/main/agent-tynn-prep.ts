@@ -8,6 +8,7 @@ import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
 import { isNoTynn, type NoTynn } from '../core/take-over-tynn.js';
 import type { SyncBinding, SyncFile } from './agent-sync-queue.js';
+import type { StartWait } from './start-wait.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import type { WiderSettings } from '../core/shared-agent-settings.js';
 import { tynnConflictWords, type TynnConflict } from '../core/tynn-conflict.js';
@@ -55,6 +56,8 @@ export interface AgentTynnPrepOptions {
     readonly onSettled?: () => void;
     /** How long a click or a start waits for a mount. Absent = {@link MOUNT_WAIT_MS}. */
     readonly mountWaitMs?: number;
+    /** The wait that all sessions' starts share (Tynn #1277). */
+    readonly starts?: StartWait;
     /**
      * MOUNTED (Tynn #1016): the agent was bound to Tynn's shared agent of its name; these are the settings Tynn holds for it.
      * `kept`: those that would let it do more here than it may, which are not applied (Tynn #1274). Awaited BEFORE its servers are handed back, so its first session already runs under them.

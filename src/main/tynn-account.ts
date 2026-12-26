@@ -246,7 +246,7 @@ export class TynnAccount implements TynnAccountPort {
     /** Genie's private store, unless the ports name another. */
     get #store(): PrivateCredentialStore { return this.#ports.credentials ?? PRIVATE_CREDENTIAL_STORE; }
 
-    static async open(ports: TynnAccountPorts): Promise<TynnAccount> {
+    static async open(ports: TynnAccountPorts, _restored?: (account: TynnAccount) => void): Promise<TynnAccount> {
         const account = new TynnAccount(ports);
         // A legacy browser session cannot recover a once-only pairing secret.
         await ports.cookies.clear(account.host());

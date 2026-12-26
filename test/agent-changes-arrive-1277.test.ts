@@ -270,6 +270,7 @@ describe('what Tynn does not say, or cannot', () => {
         const s = await start();
         await elsewhere(s, { instructions: 'elsewhere/AGENT.md' }, ME);
         expect(s.g.now().instructions).toBe('.agents/atlas/AGENT.md');
+        expect(s.g.view(), 'and nothing is said of it').toEqual({ state: 'synced' });
         expect(s.g.puts).toEqual([]);
     });
 });

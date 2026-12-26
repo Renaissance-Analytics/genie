@@ -7,6 +7,7 @@ import {
 import { NOTHING_ARRIVES, alsoOff, arrivalsOf, changedThere, historyOf, lastChanges, putOf, signOf, waitGroups, type Arrival, type Arriving, type Changes, type WaitGroup } from '../core/agent-arrivals.js';
 import type { AgentRecord, AgentPermissions } from '../core/identity.js';
 import { remoteAgentsOf } from './tynn-agent-identities.js';
+import { startWait, type StartWait } from './start-wait.js';
 import type { TynnSessionPort } from './tynn-agent-token.js';
 
 /**
@@ -63,6 +64,8 @@ export interface AgentSyncPorts {
     schedule(ms: number, run: () => void): () => void;
     newId(): string;
     log?(line: string): void;
+    /** The wait that all sessions' starts share. Absent = one of its own. */
+    readonly starts?: StartWait;
     /** How an agent stands changed: its page is told. */
     onView?(agentId: string): void;
 }
@@ -74,12 +77,6 @@ const CHANGES_A_GO = 10;
 const NEXT_GO_MS = 15_000;
 /** A change refused because the agent moved on is made again from what Tynn has now, this often in one go. */
 const TRIES = 5;
-/**
- * Sessions' starts wait this long for Tynn's answer, and then go on with what is here. ALL OF THEM TOGETHER in one minute: many
- * agents started one after another do not each wait for a Tynn that is slow.
- */
-export const START_WAIT_MS = 4_000;
-const START_WAIT_EVERY_MS = 60_000;
 /** Asked so short a time ago, a start does not ask again. */
 const FRESH_MS = 10_000;
 /** How far back one agent's history is read, in pages of 50. */
@@ -131,13 +128,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     let failures = 0;
     /** Tynn was asked what it has and did not say: the next try asks for that too, not only for what waits here. */
     let owed = false;
-    const waits = { from: 0, spent: 0, now: 0, since: 0 };
-    /** What is left of the starts' wait. */
-    const waitLeft = (): number => {
-        const now = Date.now();
-        if (waits.now === 0 && Math.abs(now - waits.from) >= START_WAIT_EVERY_MS) { waits.from = now; waits.spent = 0; }
-        return START_WAIT_MS - waits.spent - (waits.now > 0 ? now - waits.since : 0);
-    };
+    const starts = ports.starts ?? startWait({ schedule: ports.schedule });
     let running: Promise<unknown> = Promise.resolve();
     const inTurn = <T>(run: () => Promise<T>): Promise<T> => { const work = running.then(run, run); running = work.catch(() => {}); return work; };
 
@@ -493,15 +484,14 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
             });
         },
         /**
-         * BEFORE A SESSION STARTS: what was changed elsewhere, if Tynn says it soon (START_WAIT_MS). Slow, away, refusing or signed out,
+         * BEFORE A SESSION STARTS: what was changed elsewhere, if Tynn says it soon (start-wait.ts). Slow, away, refusing or signed out,
          * the session starts with what is here, and Tynn is asked again by itself. One question answers for every agent of the project.
          */
         beforeStart: async (agentId: string): Promise<void> => {
             const arrive = ports.arrive;
             if (!arrive) return;
             const fresh = () => Date.now() - (askedAt.get(agentId) ?? 0) < FRESH_MS;
-            const ms = waitLeft();
-            let over = ms <= 0, settled = (): void => {};
+            let over = starts.left() <= 0, settled = (): void => {};
             // Its own are here: it does not wait for the others'.
             const mineAreHere = new Promise<void>((done) => { settled = done; });
             const work = (async () => {
@@ -520,12 +510,8 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 });
             })().catch((error: unknown) => { log(`agent=${agentId} not asked for before its start code=${said(error)}`); });
             if (!over) {
-                if (waits.now++ === 0) waits.since = Date.now();
-                let stop = (): void => {};
-                await Promise.race([work, mineAreHere, new Promise<void>((done) => { stop = ports.schedule(ms, done); })]);
-                stop();
+                await starts.within(Promise.race([work, mineAreHere]));
                 over = true;
-                if (--waits.now === 0) waits.spent += Math.max(0, Date.now() - waits.since);
             }
             // A provider being changed is not started beside itself.
             await putting.get(agentId);

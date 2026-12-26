@@ -216,6 +216,7 @@ import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
 import { agentStart, ASKING_FIRST, type AgentStart } from './agent-start.js';
+import { startWait } from './start-wait.js';
 import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
 import { agentSyncQueue, type AgentSyncQueue } from './agent-sync-queue.js';
 import { putBackFromTrash } from './agent-trash.js';
@@ -1046,6 +1047,10 @@ async function main(): Promise<void> {
     /** What tells the host summary (below) to read again: the relay host's role, and the Tynn account (Tynn #954, 2g-3a). */
     const summaryPokes = new Set<() => void>();
     const pokeSummary = (): void => { for (const l of [...summaryPokes]) l(); };
+    /** The same account a little earlier: read from this computer, and not yet confirmed by Tynn. An agent's own key is found by it. */
+    let tynnSaved: TynnAccount | null = null;
+    /** All sessions' starts wait for Tynn together, whatever they ask it (Tynn #1277). */
+    const startsWait = startWait();
     const tynnOpening = proxyMemory.then((memory) => TynnAccount.open(hostTynnPorts({
         file: join(home, 'credentials', 'tynn.json'),
         host: () => TYNN_HOST,
@@ -1054,7 +1059,7 @@ async function main(): Promise<void> {
         proxyRoutes: (url) => memory.routesFor(url),
         log: say,
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
-    })));
+    }), (account) => { tynnSaved = account; }));
     /** This host's Tynn account once open (Tynn #552): a relay connection asks it synchronously whether it is signed in. */
     let tynnAccountNow: TynnAccount | null = null;
     void tynnOpening.then((account) => { tynnAccountNow = account; }, () => {});
@@ -1168,7 +1173,8 @@ async function main(): Promise<void> {
         withConfig,
         vaultFile: join(home, 'agent-credentials', 'agents.json'),
         keychain,
-        tynn: () => hostTynn,
+        tynn: () => hostTynn ?? tynnSaved,
+        starts: startsWait,
         workspaces: () => hostRegistry.listWorkspaces(),
         ready: () => tynnOpening.catch(() => null),
         settled: () => stores.registrySettled(),
@@ -2610,6 +2616,7 @@ async function main(): Promise<void> {
         },
         schedule: (ms, run) => { const timer = setTimeout(run, ms); timer.unref(); return () => clearTimeout(timer); },
         newId: () => randomUUID(),
+        starts: startsWait,
         log: lifecycleLog,
         onView: (id) => { phoneRegistry.touchAgent(id as AgentId); phoneRegistry.touch(); },
     });

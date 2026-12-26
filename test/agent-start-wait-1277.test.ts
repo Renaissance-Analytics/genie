@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { SyncAnswer } from '../src/core/agent-sync-state.js';
 import { agentStart } from '../src/main/agent-start.js';
-import { agentSyncQueue, START_WAIT_MS } from '../src/main/agent-sync-queue.js';
+import { agentSyncQueue } from '../src/main/agent-sync-queue.js';
+import { START_WAIT_MS } from '../src/main/start-wait.js';
 import { agentTynn, type Who } from './support/agent-tynn-stand-in.js';
 
 /*
