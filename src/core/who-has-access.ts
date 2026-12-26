@@ -33,6 +33,8 @@ export interface MachineAccess {
     readonly cloud: boolean | null;
     readonly held: 'locked' | 'suspended' | null;
     readonly role: TynnRole | null;
+    /** Whether the person signed in has an authenticator app set up at Tynn; `null` when Tynn does not say. */
+    readonly authenticator: boolean | null;
     readonly people: readonly PersonWithAccess[];
     readonly links: readonly LinkWithAccess[];
 }
@@ -50,7 +52,8 @@ export type AccessReading =
     | { readonly state: 'links-only'; readonly tynnUrl: string; readonly links: readonly LinkWithAccess[] }
     | { readonly state: 'read'; readonly tynnUrl: string; readonly machine: MachineAccess };
 
-export type AccessAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+/** `at`: what of the dialog the refusal is about: the code typed there, or the authenticator app the owner has not set up. */
+export type AccessAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly at?: 'code' | 'authenticator' };
 
 export interface NewLinkInput { readonly workspaceId: string | null; readonly capability: 'control' | 'readonly'; readonly expiresInDays: number }
 export type NewLinkAnswer = { readonly ok: true; readonly url: string; readonly link: LinkWithAccess } | { readonly ok: false; readonly reason: string };
@@ -107,7 +110,7 @@ export function machineAccessOf(raw: unknown): MachineAccess | null {
     const r = rowOf(raw), w = rowOf(r?.workstation), name = text(w?.name);
     if (!r || !w || !name || !whole(r.shares) || !whole(r.accepted_invites) || !whole(r.links)) return null;
     return {
-        name, cloud: w.is_local === true ? false : w.is_local === false ? true : null, held: w.status === 'locked' || w.status === 'suspended' ? w.status : null, role: tynnRoleOf(w.role),
+        name, cloud: w.is_local === true ? false : w.is_local === false ? true : null, held: w.status === 'locked' || w.status === 'suspended' ? w.status : null, role: tynnRoleOf(w.role), authenticator: typeof r.two_factor === 'boolean' ? r.two_factor : null,
         people: [...all(r.shares, (x) => personOf(x, 'share')), ...all(r.accepted_invites, (x) => personOf(x, 'invite'))],
         links: linksOf(r.links),
     };
@@ -118,6 +121,11 @@ export function tynnUrlOf(raw: unknown, host: string): string {
     const list = `${host.replace(/\/+$/, '')}/workstations`;
     if (typeof raw !== 'string') return list;
     try { return new URL(raw).origin === new URL(host).origin ? raw : list; } catch { return list; }
+}
+
+/** Where the person sets up an authenticator app: on the Tynn this machine is managed on. */
+export function authenticatorUrl(tynnUrl: string): string {
+    try { return `${new URL(tynnUrl).origin}/account/security`; } catch { return tynnUrl; }
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

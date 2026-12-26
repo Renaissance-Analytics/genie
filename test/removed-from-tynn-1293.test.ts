@@ -197,6 +197,13 @@ describe('genie-host', () => {
         });
         return { service, calls, s };
     }
+    it('narrowed at Tynn: known at once, though Tynn cannot be asked what it is', async () => {
+        const r = relay({ role: 'pilot' });
+        await r.service.readRole();
+        expect(r.service.said()).toBe('pilot');
+        r.service.nowRestricted();
+        expect([r.service.said(), r.service.role()]).toEqual(['drone', 'drone']);
+    });
     it('removed: said so, its link to Tynn ends, and nothing tries to register it by itself', async () => {
         const r = relay();
         await r.service.register();

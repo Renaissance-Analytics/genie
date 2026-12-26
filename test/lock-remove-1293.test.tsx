@@ -3,9 +3,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { TynnTooOldError } from '../src/core/tynn-too-old.js';
-import { machineAccessOf, type AccessAnswer, type AccessReading, type WhoHasAccessApi } from '../src/core/who-has-access.js';
+import { authenticatorUrl, machineAccessOf, type AccessAnswer, type AccessReading, type WhoHasAccessApi } from '../src/core/who-has-access.js';
 import { SIGNED_OUT, whoHasAccess } from '../src/main/who-has-access.js';
+import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { WhoHasAccess } from '../src/renderer/components/WhoHasAccess.js';
+import { EMPTY_FEATURES } from '../src/renderer/features.js';
 
 /**
  * LOCK THIS MACHINE, NARROW WHOM IT LETS IN, TAKE IT OFF TYNN (Tynn #1293), on the page that says who has access to it. Nothing here
@@ -33,7 +35,7 @@ function host(answers: Record<string, Said | Said[]>, over: { removed?: boolean 
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => (off ? { registered: false, removed: true, reason: 'removed' } : { registered: true, workstationId: 'ws_own' }),
-        endSessions: async () => { order.push('sessions'); }, rereadRole: async () => { order.push('role'); }, removed: async (id) => { order.push(`removed ${id}`); off = true; }, addAgain: async () => { order.push('add'); off = false; return { ok: true }; },
+        endSessions: async () => { order.push('sessions'); }, nowRestricted: () => { order.push('role'); }, removed: async (id) => { order.push(`removed ${id}`); off = true; }, addAgain: async () => { order.push('add'); off = false; return { ok: true }; },
     });
     return { api, asked, bodies, order, lines };
 }
@@ -61,7 +63,7 @@ describe('genie-host locks this machine', () => {
 
 describe('genie-host narrows whom it lets in', () => {
     const ROLE = `PUT ${OWN}/role`;
-    it('only narrower, with the code of this moment; what this machine is read again before anybody\'s right is', async () => {
+    it('only narrower, with the code of this moment; everybody\'s right is judged by that, then asked again', async () => {
         const h = host({ [ROLE]: DONE });
         expect(await h.api.letFewerIn(' 123 456 ')).toEqual({ ok: true });
         expect(h.bodies).toEqual([{ role: 'drone', code: '123456' }]);
@@ -75,18 +77,20 @@ describe('genie-host narrows whom it lets in', () => {
     });
     it.each(['', '12345', '1234567', 'abcdef', '12 34 5x'])('"%s" is no code: Tynn is not asked', async (code) => {
         const h = host({ [ROLE]: DONE });
-        expect(await h.api.letFewerIn(code)).toEqual({ ok: false, reason: expect.stringMatching(/6 digits/) });
+        expect(await h.api.letFewerIn(code)).toEqual({ ok: false, reason: expect.stringMatching(/6 digits/), at: 'code' });
         expect(h.asked).toEqual([]);
     });
-    it.each<[string, Said, RegExp]>([
-        ['a wrong code', { status: 422, body: { message: 'That authenticator code is not valid. Enter the current code from your authenticator app.', errors: { code: ['x'] } } }, /^That authenticator code is not valid/],
-        ['no authenticator on the account', { status: 422, body: { error: 'two_factor_required', message: 'Turn on two-factor authentication in your Tynn account to change workstation roles.' } }, /^Turn on two-factor authentication in your Tynn account first/],
+    it.each<[string, Said, RegExp, ('code' | 'authenticator')?]>([
+        ['a wrong code', { status: 422, body: { message: 'That authenticator code is not valid. Enter the current code from your authenticator app.', errors: { code: ['x'] } } }, /^That authenticator code is not valid/, 'code'],
+        ['no authenticator on the account', { status: 422, body: { error: 'two_factor_required', message: 'Turn on two-factor authentication in your Tynn account to change workstation roles.' } }, /^Turn on two-factor authentication in your Tynn account first/, 'authenticator'],
+        ['something else Tynn did not take', { status: 422, body: { message: 'A cloud workstation is always restricted.', errors: { role: ['x'] } } }, /^A cloud workstation/],
+        ['Tynn down', { status: 503, body: { message: 'Down.' } }, /^Down/],
         ['too many tries', { status: 429, body: { message: 'Too Many Attempts.' } }, /^Too many tries\. Wait a minute/],
         ['a locked machine', { status: 409, body: { error: 'workstation_held', message: 'This machine is locked. Unlock it on tynn.ai first.' } }, /^This machine is locked/],
         ['signed out', { status: 401 }, new RegExp(SIGNED_OUT.slice(0, 30))],
-    ])('%s is said, and nobody is dropped', async (_name, said, words) => {
+    ])('%s is said, and nobody is dropped', async (_name, said, words, at) => {
         const h = host({ [ROLE]: said });
-        expect(await h.api.letFewerIn('123456')).toEqual({ ok: false, reason: expect.stringMatching(words) });
+        expect(await h.api.letFewerIn('123456')).toEqual({ ok: false, reason: expect.stringMatching(words), ...(at ? { at } : {}) });
         expect(h.order).toEqual([ROLE]);
     });
     it('Tynn refuses a machine that is narrow already: then it is done, and only then', async () => {
@@ -159,10 +163,10 @@ describe('the page', () => {
     const q = (s: string) => document.body.querySelector<HTMLButtonElement>(s);
     const press = (s: string) => act(async () => { q(s)!.click(); });
     const type = (s: string, value: string) => act(async () => { const i = document.body.querySelector<HTMLInputElement>(s)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(i, value); i.dispatchEvent(new Event('input', { bubbles: true })); });
-    async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}) {
+    async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}, pairedDevices?: () => void) {
         const yes = () => vi.fn(async (): Promise<AccessAnswer> => ({ ok: true }));
         const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(), endLink: yes(), takeAway: yes(), lock: yes(), letFewerIn: yes(), remove: yes(), addAgain: yes(), ...over } as never;
-        await act(async () => { root.render(<WhoHasAccess api={api} signedInAs="me@example.com" onSignIn={() => {}} workspaces={[{ id: 'desk', name: 'Booking desk' }]} />); });
+        await act(async () => { root.render(<WhoHasAccess api={api} signedInAs="me@example.com" onSignIn={() => {}} pairedDevices={pairedDevices} workspaces={[{ id: 'desk', name: 'Booking desk' }]} />); });
         return api;
     }
     const waits = () => { let answer!: (a: AccessAnswer) => void; return { fn: vi.fn(() => new Promise<AccessAnswer>((r) => { answer = r; })), answer: (a: AccessAnswer) => act(async () => { answer(a); }) }; };
@@ -171,7 +175,7 @@ describe('the page', () => {
         let status = 'active';
         const w = waits(), api = await page(async () => reading({ status }), { lock: w.fn });
         await press('[data-action="lock-machine"]');
-        expect(q('[data-lock-machine]')!.textContent).toMatch(/Everybody connected to it is cut off now, you included.*Nobody can connect until you unlock it\..*You unlock it on tynn\.example, not here/);
+        expect(q('[data-lock-machine]')!.textContent).toMatch(/Everybody connected through Tynn is cut off now, you included.*Nobody can connect through Tynn until you unlock it\..*You unlock it on tynn\.example, not here/);
         expect(w.fn).not.toHaveBeenCalled();
         await press('[data-action="lock-confirm"]');
         expect([q('[data-action="lock-confirm"]')!.getAttribute('aria-busy'), q('[data-action="lock-confirm"]')!.disabled]).toEqual(['true', true]);
@@ -191,7 +195,7 @@ describe('the page', () => {
     });
     it('a locked machine takes access away and nothing else, and the page says why; there is no Unlock in Genie', async () => {
         await page(reading({ status: 'locked' }));
-        expect([q('[data-action="lock-machine"]')!.disabled, q('[data-action="remove-machine"]')!.disabled, q('[data-action="new-share-link"]')!.disabled, q('[data-action="take-away"]')!.disabled]).toEqual([true, true, true, false]);
+        expect(['let-in-change', 'lock-machine', 'remove-machine', 'new-share-link', 'take-away'].map((b) => q(`[data-action="${b}"]`)!.disabled)).toEqual([true, true, true, true, false]);
         expect(q('[data-access-held]')!.textContent).toMatch(/You can still take access away here\. The rest waits until it is unlocked/);
         expect([...document.querySelectorAll('button')].filter((b) => /unlock/i.test(b.textContent ?? ''))).toEqual([]);
     });
@@ -220,6 +224,90 @@ describe('the page', () => {
         expect(q('[data-action="let-in-change"]')).toBeNull();
         expect(words()).not.toMatch(/pilot|drone/i);
     });
+    const CODE = 'input[data-let-in-code]', code = () => document.body.querySelector<HTMLInputElement>(CODE), WRONG = 'That authenticator code is not valid. Enter the current code from your authenticator app.';
+    it('fewer people: says beforehand who stays, who does not, and that only Tynn undoes it; then with the code, once', async () => {
+        let role = 'pilot';
+        const w = waits(); await page(async () => reading({ role }), { letFewerIn: w.fn });
+        await press('[data-action="let-in-change"]');
+        const said = q('[data-let-in]')!.textContent!;
+        expect(said).toMatch(/Still let in.*You, from your own machines, and people with a share link\..*No longer let in.*People who have access without a share link, and you from a phone or a browser\. Whoever of them is connected now is cut off\..*You can let more people in again only on tynn\.example, not here\./);
+        for (const typed of ['', '12345', 'abcdef', '1234567']) { await type(CODE, typed); expect(q('[data-action="let-in-confirm"]')!.disabled, typed).toBe(true); }
+        await type(CODE, '123 456');
+        await press('[data-action="let-in-confirm"]');
+        expect([q('[data-action="let-in-confirm"]')!.getAttribute('aria-busy'), w.fn.mock.calls]).toEqual(['true', [['123456']]]);
+        role = 'drone';
+        await w.answer({ ok: true });
+        expect([q('[data-let-in]'), q('[data-action="let-in-change"]'), q('[data-action="let-in-on-tynn"]') !== null]).toEqual([null, null, true]);
+        expect(words()).toMatch(/Studio PC lets fewer people in now/);
+    });
+    it('a code Tynn does not take: why is said at the field, what was typed stays, and it can be tried again', async () => {
+        const answers: AccessAnswer[] = [{ ok: false, reason: WRONG, at: 'code' }, { ok: false, reason: 'Tynn could not be reached (offline)' }];
+        const api = await page(reading(), { letFewerIn: vi.fn(async () => answers.shift()!) });
+        await press('[data-action="let-in-change"]'); await type(CODE, '111 222'); await press('[data-action="let-in-confirm"]');
+        expect(q('[data-let-in]')!.textContent).toContain(WRONG);
+        expect([code()!.value, q('[data-action-refused]'), q('[data-action="let-in-confirm"]')!.disabled]).toEqual(['111 222', null, false]);
+        await type(CODE, '333444'); await press('[data-action="let-in-confirm"]');
+        // This one is not about the code: it is said at the button, and the old words are gone.
+        expect(q('[data-let-in]')!.textContent).not.toContain(WRONG);
+        expect(q('[data-action-refused="access.let-in"]')?.textContent).toContain('Tynn could not be reached (offline)');
+        expect([code()!.value, api.letFewerIn.mock.calls]).toEqual(['333444', [['111222'], ['333444']]]);
+    });
+    it('without an authenticator app there is no field to fill in, but the page of Tynn where it is set up', async () => {
+        let two_factor = false;
+        const api = await page(async () => reading({}, { two_factor }));
+        await press('[data-action="let-in-change"]');
+        expect(code()).toBeNull();
+        expect(q('[data-let-in]')!.textContent).toMatch(/This needs a code from an authenticator app, and your Tynn account has none set up\./);
+        expect([q('[data-action="authenticator-set-up"]')!.getAttribute('href'), q('[data-action="authenticator-set-up"]')!.textContent, q('[data-action="let-in-confirm"]')]).toEqual([`${HOST}/account/security`, 'Set it up on tynn.example', null]);
+        await press('[data-action="authenticator-look"]');
+        expect([code(), q('[data-action-refused="access.read"]')?.textContent]).toEqual([null, expect.stringMatching(/has none yet/)]);
+        two_factor = true;
+        await press('[data-action="authenticator-look"]');
+        expect([code() !== null, api.letFewerIn.mock.calls.length]).toEqual([true, 0]);
+    });
+    it('a Tynn that does not say so beforehand: its refusal brings the same', async () => {
+        await page(reading(), { letFewerIn: vi.fn(async () => ({ ok: false as const, reason: 'Turn it on', at: 'authenticator' as const })) });
+        await press('[data-action="let-in-change"]');
+        expect(code()).not.toBeNull();
+        await type(CODE, '123456'); await press('[data-action="let-in-confirm"]');
+        expect([code(), q('[data-access-no-authenticator]') !== null, q('[data-action="authenticator-set-up"]') !== null, q('[data-action-refused]')]).toEqual([null, true, true, null]);
+        await press('[data-action="authenticator-look"]');
+        expect(code()).not.toBeNull();
+    });
+    it('only on the Tynn this machine is on', () => { expect([authenticatorUrl(MANAGE), authenticatorUrl('no address')]).toEqual([`${HOST}/account/security`, 'no address']); });
+    it('once fewer are let in, the list does not read as if those in it still were', async () => {
+        await page(reading());
+        expect(q('[data-access-not-let-in]')).toBeNull();
+        await page(reading({ role: 'drone' }));
+        expect(q('[data-access-people] [data-access-not-let-in]')!.textContent).toBe('Nobody in this list is let in now, unless they also have a share link. Their access counts again if you let more people in on tynn.example.');
+        // A cloud machine lets nobody more in, there or here.
+        await page(reading({ role: 'drone', is_local: false }));
+        expect(q('[data-access-not-let-in]')!.textContent).toBe('Nobody in this list is let in now, unless they also have a share link.');
+        await page(reading({ role: 'drone' }, { shares: [] }));
+        expect(q('[data-access-not-let-in]')).toBeNull();
+    });
+    it('devices paired with a PIN come in without Tynn: said, with the way there, to somebody who has one, and to nobody else', async () => {
+        const open = vi.fn();
+        await page(reading(), {}, open);
+        for (const b of ['lock-machine', 'let-in-change']) {
+            await press(`[data-action="${b}"]`);
+            expect(q('[data-access-by-pin]')!.textContent, b).toBe('Devices paired with a PIN connect without Tynn and are not affected. See Remote access');
+            await press('[data-action="see-remote-access"]'); await press('[data-action="dialog-cancel"]');
+        }
+        expect(open).toHaveBeenCalledTimes(2);
+        await page(reading());
+        for (const b of ['lock-machine', 'let-in-change']) { await press(`[data-action="${b}"]`); expect(q('[data-access-by-pin]'), b).toBeNull(); await press('[data-action="dialog-cancel"]'); }
+    });
+    it('Settings says whether there is such a device, and leads to Remote access', async () => {
+        for (const devices of [[], [{ id: 'd1' }]]) {
+            const gone = vi.fn();
+            await act(async () => { root.render(<SettingsSurface data={{ ...EMPTY_FEATURES, settings: { values: {} }, remote: { devices } as never }} onAction={() => {}} onNavigate={gone} section="access" access={{ read: async () => reading() } as unknown as WhoHasAccessApi} />); });
+            await press('[data-action="lock-machine"]');
+            expect(q('[data-access-by-pin]') !== null).toBe(devices.length > 0);
+            if (devices.length > 0) { await press('[data-action="see-remote-access"]'); expect(gone.mock.calls).toEqual([['genie://settings/remote']]); }
+            await press('[data-action="dialog-cancel"]');
+        }
+    });
     it('remove: names what ends and what stays, waits for the name, then says that it is off Tynn', async () => {
         let there = true;
         const w = waits(); await page(async () => (there ? reading() : { state: 'removed', tynnUrl: `${HOST}/workstations` }), { remove: w.fn });
@@ -240,7 +328,7 @@ describe('the page', () => {
         await press('[data-action="remove-machine"]');
         const text = q('[data-remove-machine]')!.textContent!;
         if (said) expect(text).toContain(said); else expect(text).not.toMatch(/Access of/);
-        expect(text).toMatch(/You can no longer reach this computer from your other machines/);
+        expect(text).toMatch(/You can no longer reach this computer through Tynn/);
     });
     it('off Tynn: added again with one press, that works until it is, and then its page is back', async () => {
         let off = true;
@@ -257,7 +345,7 @@ describe('the page', () => {
         await page(async () => now, { takeAway: vi.fn(async () => { now = { state: 'offline', why: 'the network is not there' }; return { ok: true as const }; }) });
         await press('[data-action="take-away"]'); await press('[data-action="access-confirm"]');
         expect(words()).toMatch(/Tynn could not be reached/);
-        for (const b of ['lock-machine', 'remove-machine']) expect(q(`[data-action="${b}"]`)!.disabled, b).toBe(true);
+        for (const b of ['let-in-change', 'lock-machine', 'remove-machine']) expect(q(`[data-action="${b}"]`)!.disabled, b).toBe(true);
     });
     it('a Genie too old for Tynn is told so: Tynn was reached', async () => {
         await page({ state: 'offline', why: 'This Genie is too old for Tynn', tooOld: true });
