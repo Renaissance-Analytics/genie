@@ -91,7 +91,7 @@ describe.runIf(process.platform !== 'win32')('the same answer as the terminal, f
         ['an empty place', () => { program('work/codex'); }, 'A:', true],
     ] as const)('%s', async (_what, make, places, there) => {
         make();
-        const path = places.replace('A', join(root, 'a')).replace('B', join(root, 'b'));
+        const path = places.split(':').map((place) => (place === 'A' ? join(root, 'a') : place === 'B' ? join(root, 'b') : place)).join(':');
         expect(startsByName('codex', { env: { PATH: path }, folder: work, runs: lookup(path).runs! })).toBe(there);
         expect(await runs('codex', path)).toBe(there);
     }, 60_000);
