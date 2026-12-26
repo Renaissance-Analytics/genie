@@ -69,8 +69,8 @@ async function answers(method, path, body, side) {
 /** Held until let go, so what a button shows while it works can be seen. */
 const holding = () => { let go; tynn.hold = new Promise((r) => { go = r; }); return () => { tynn.hold = null; go(); }; };
 
-/** The mouse off everything, and what moves come to rest. */
-const shot = async (p, name) => { await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1100, y: 868, button: 'none' }); await sleep(500); await p.shot(join(OUT, `${name}.png`)); };
+/** The mouse off everything, what moves come to rest, and no note over the page of what this machine has no network for. */
+const shot = async (p, name) => { await p.evaluate(() => { for (const b of document.querySelectorAll('button')) if (b.innerText === 'Dismiss') b.click(); return true; }); await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1100, y: 868, button: 'none' }); await sleep(500); await p.shot(join(OUT, `${name}.png`)); };
 const go = async (p, route) => { await p.evaluate((r) => { window.location.hash = r; return true; }, route); await sleep(400); };
 const type = async (p, selector, words) => {
     await click(p, selector);
