@@ -8,7 +8,7 @@ export interface HostSays {
     /** The agents on screen, by id. */
     readonly sessions?: ReadonlyMap<string, LiveSession | null> | undefined;
     /** Every agent's row: what holds it. */
-    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly workspaceId?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
+    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly provider?: string | undefined; readonly workspaceId?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
     /** The runs under way: when each started tells one from the next. `null` = not known. */
     readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
     /** The switch offers standing. `null` = not known. */
@@ -29,7 +29,7 @@ function outcome(action: HostActionName, of: string, now: HostSays): boolean | n
         // Named by its workspace and its name: it has no id until it is on the list.
         case 'agent.mount': return now.rows !== undefined && now.rows.some((r) => `${r.workspaceId}/${r.name}` === of);
         case 'agent.unmount': case 'agent.delete': return now.rows !== undefined && row === undefined;
-        case 'agent.start': return session?.running === true;
+        case 'agent.start': case 'agent.start-fix': case 'queue.send-all': return session?.running === true;
         case 'agent.stop': return session !== undefined && session?.running !== true;
         case 'agent.stop-turn': return session !== undefined && !turnStopOffered(session);
         case 'agent.resume-limit': return row !== undefined && (row.limit == null || row.limit.state === 'open');
@@ -55,6 +55,15 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
     if (action === 'flow.stop') {
         const was = before?.flows?.find((f) => f.flowId === of);
         return was !== undefined && now.flows != null && !now.flows.some((f) => f.flowId === of && f.at === was.at);
+    }
+    // The run it had is over: another one is coming up, or up.
+    if (action === 'agent.restart') {
+        const was = before?.sessions?.get(of), is = now.sessions?.get(of);
+        return is != null && was !== undefined && ((is.starting === true && was?.starting !== true) || (is.running && is.startedAt !== (was?.startedAt ?? null)));
+    }
+    if (action === 'agent.switch-provider') {
+        const was = before?.rows?.find((r) => r.id === of), is = now.rows?.find((r) => r.id === of);
+        return was !== undefined && is !== undefined && was.provider !== is.provider;
     }
     // The link that was asked for is in the list it was asked from.
     if (action === 'access.new-link') {

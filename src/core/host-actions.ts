@@ -22,16 +22,29 @@ const progress: HostAction = { shows: 'progress', again: false };
 const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
+    'agent.choose-program': check,
     'agent.delete': answer,
+    // Its login window is brought up when it is open already.
+    'agent.design-sign-in': check,
+    'agent.diagnose': check,
+    'agent.models': check,
     'agent.mount': answer,
     // Tynn answers a second one as it did the first (Tynn #1275).
+    // What goes and what stays, read before anything is done.
+    'agent.preview-delete': check,
+    'agent.restart': answer,
     'agent.restore': check,
     'agent.settle-delete': check,
     // Set again to the same, it is the same: safe. Shown as saving until the agent has it (components/HostChoice.tsx).
     'agent.setting': check,
+    'agent.sign-in': check,
     'agent.start': answer,
+    'agent.save-chat': check,
+    // Repairs, updates or installs what the start needs, then starts it: minutes, so the host says when it is under way.
+    'agent.start-fix': progress,
     'agent.stop': answer,
     'agent.stop-turn': progress,
+    'agent.switch-provider': answer,
     'agent.resume-limit': answer,
     'agent.account-retry': answer,
     // Asked again it is "settled already": safe.
@@ -61,6 +74,9 @@ export const HOST_ACTIONS = {
     'github.open': check,
     'github.refresh': check,
     'mcp.retry': progress,
+    // One that is no longer waiting is not discarded twice.
+    'queue.discard': check,
+    'queue.send-all': progress,
     'repo.locate': check,
     'toolchain.check': check,
     'tynn.recheck': check,

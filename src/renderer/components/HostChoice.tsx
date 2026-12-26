@@ -12,9 +12,14 @@ export interface HostChoiceProps<V> {
     value: V;
     /** Ask it. Its answer is shown here, so it is returned, never dropped. */
     run: (value: V) => unknown;
+    /** For the box around the control: `flex-1` in a row it should fill. */
+    className?: string | undefined;
     /** Draws the control: `change` with the new value, and off while `busy`. */
     children: (at: { change: (value: V) => void; busy: boolean }) => ReactNode;
 }
+
+/** An answer that says no. */
+export const isNo = (answer: unknown): boolean => answer === false || (answer !== null && typeof answer === 'object' && 'ok' in answer && answer.ok === false);
 
 const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b);
 
@@ -23,7 +28,7 @@ const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || JSON.string
  * SHOWS what was asked for: its yes comes first, and the control would jump back in between. A no is said beside it; no answer for
  * 30 s is too, and then it can be changed again.
  */
-export function HostChoice<V>({ action, of, value, run, children }: HostChoiceProps<V>) {
+export function HostChoice<V>({ action, of, value, run, className = '', children }: HostChoiceProps<V>) {
     const work = useHostWork(action, of), busy = work.on && !work.late;
     const now = useRef(value), shown = useRef<(() => void) | null>(null);
     useEffect(() => {
@@ -38,14 +43,13 @@ export function HostChoice<V>({ action, of, value, run, children }: HostChoicePr
         const before = now.current;
         work.start(async () => {
             const answer = await run(to);
-            const no = answer === false || (answer !== null && typeof answer === 'object' && 'ok' in answer && answer.ok === false);
-            if (!no && same(now.current, before)) await new Promise<void>((done) => { shown.current = done; });
+            if (!isNo(answer) && same(now.current, before)) await new Promise<void>((done) => { shown.current = done; });
             return answer;
         });
     };
     return (
         <Popover open={work.refused !== null} onOpenChange={() => {}} placement="bottom">
-            <Popover.Trigger className="inline-flex min-w-0 max-w-full items-center gap-2">
+            <Popover.Trigger className={`inline-flex min-w-0 max-w-full items-center gap-2 ${className}`}>
                 {children({ change, busy })}
                 {busy ? <span data-choice-saving="" role="status" className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Saving…</span> : null}
                 {work.late ? <span data-choice-late="" role="status" className="shrink-0 text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}

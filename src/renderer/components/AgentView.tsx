@@ -1,4 +1,6 @@
-import { HostButton } from './HostButton.js';
+import { HostButton, NO_ANSWER_MS, type HostAsk } from './HostButton.js';
+import { HostChoice, isNo } from './HostChoice.js';
+import { HostItem, HostMenu } from './HostMenu.js';
 import { RemoveAgentForm } from './RemoveAgentForm.js';
 import { accountLine } from '../../core/account-move.js';
 import { formatRoute } from '../../core/route.js';
@@ -157,7 +159,7 @@ const PILL_TONE = {
  * then success, or failure with the reason and Retry — never silent). A refusal used to be a flash back of the select
  * with the reason only in the shared outcome line, and a second identical refusal showed nothing at all.
  */
-function ProviderSwitchStatus({ state, onRetry }: { state: ProviderSwitchState | undefined; onRetry: (to: string) => void }) {
+function ProviderSwitchStatus({ agentId, state, onRetry }: { agentId: string; state: ProviderSwitchState | undefined; onRetry: (to: string) => unknown }) {
     if (!state || state.kind === 'idle') return null;
     if (state.kind === 'working') {
         return <p data-provider-switch-step="" className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Switching to {providerName(state.to)}…</p>;
@@ -168,10 +170,18 @@ function ProviderSwitchStatus({ state, onRetry }: { state: ProviderSwitchState |
     return (
         <p data-problem="provider-switch" role="alert" className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--danger)]">
             <span className="min-w-0">{state.reason}</span>
-            <Button size="xs" labelClassName="contents" type="button" data-action="provider-switch-retry" onClick={() => onRetry(state.to)} className="inline-flex items-center gap-1 rounded-md border border-[var(--border-1)] px-1.5 py-0.5 text-[var(--fg-1)] hover:bg-[var(--bg-2)]"><Icon name="refresh-cw" size="xs" />Retry</Button>
+            <HostButton action="agent.switch-provider" of={agentId} size="xs" labelClassName="contents" type="button" data-action="provider-switch-retry" run={() => onRetry(state.to)} className="inline-flex items-center gap-1 rounded-md border border-[var(--border-1)] px-1.5 py-0.5 text-[var(--fg-1)] hover:bg-[var(--bg-2)]"><Icon name="refresh-cw" size="xs" />Retry</HostButton>
         </p>
     );
 }
+
+/** What an item of the agent's menu asks, by its name on the list (core/host-actions.ts). */
+const askOf = (id: string, agentId: string, startedAt: number | null | undefined): HostAsk =>
+    id === 'stop-agent' ? { action: 'agent.stop', of: agentId, during: startedAt }
+    : id === 'restart-fresh' ? { action: 'agent.restart', of: agentId }
+    : id.startsWith('switch:') ? { action: 'agent.switch-provider', of: agentId }
+    : id === 'diagnose' ? { action: 'agent.diagnose', of: agentId }
+    : { action: 'agent.preview-delete', of: `${agentId} ${id}` };
 
 /**
  * AGENT OPERATIONS (§6.2) as the view sees them. Absent for an Observed agent and for a window that
@@ -190,30 +200,31 @@ export interface AgentOpsProps {
     readonly mode: 'automated' | 'manual';
     /** The agent's own half of who may message it (§6.4). */
     readonly accessScope: 'none' | 'self' | 'specific' | 'all';
-    readonly onSetMode: (mode: 'automated' | 'manual') => void;
+    /** Each asks the host; its answer goes back to the control that was used, which shows it (Tynn #1285). */
+    readonly onSetMode: (mode: 'automated' | 'manual') => unknown;
     /** "Make a new key" (Tynn #1289). Absent = an older host. */
     readonly onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
     /** Whose value of a setting is used, its own or Tynn's (Tynn #1005). Absent = this window may not say. */
     readonly onSettleSync?: SettleSync | undefined;
     /** Its app wake cap (Tynn #1053): turns an hour an app's mail may give it, or no limit. Absent setter = no row. */
     readonly appWakeCap?: number | 'unlimited';
-    readonly onSetAppWakeCap?: (cap: number | 'unlimited') => void;
-    readonly onSetAccessScope: (scope: 'none' | 'self' | 'all') => void;
+    readonly onSetAppWakeCap?: (cap: number | 'unlimited') => unknown;
+    readonly onSetAccessScope: (scope: 'none' | 'self' | 'all') => unknown;
     /** Chosen agents who may message it (Tynn #526); absent = the choice is off. */
     readonly accessAgents?: readonly string[] | undefined;
     /** The agents the picker offers: every awake workspace's, never a hibernated one, never this agent or genie@system. */
     readonly accessCandidates?: readonly AccessCandidate[] | undefined;
     /** Absent = no chosen-agents choice (a window that cannot set it). `null` turns it off. */
-    readonly onSetAccessAgents?: ((ids: readonly string[] | null) => void) | undefined;
+    readonly onSetAccessAgents?: ((ids: readonly string[] | null) => unknown) | undefined;
     /** Autonomous (Tynn #801): its services/processes/sites/terminals actions run without asking. Absent setter = no switch. */
     readonly autoApprove?: boolean;
-    readonly onSetAutoApprove?: (on: boolean) => void;
+    readonly onSetAutoApprove?: (on: boolean) => unknown;
     /** May manage the workspace's tabs (beta.35 item 36): the `workspaceTabs` tool. Absent = no switch. */
     readonly manageTabs?: boolean;
-    readonly onSetManageTabs?: (on: boolean) => void;
+    readonly onSetManageTabs?: (on: boolean) => unknown;
     /** May drive pages (browser rebuild step 7). */
     readonly drivePages?: boolean;
-    readonly onSetDrivePages?: (on: boolean) => void;
+    readonly onSetDrivePages?: (on: boolean) => unknown;
     /** Its MCP servers (Tynn #628): the rows, and the switch. Absent rows = no list; absent setter = a list with no switch. */
     readonly mcp?: readonly McpRow[];
     readonly onSetMcpServer?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -228,10 +239,10 @@ export interface AgentOpsProps {
     readonly onSetIssueWatch?: (setting: IssueWatchSetting) => Promise<IssueWatchSaved>;
     /** A Claude agent's tools: all, ask before shell commands, or edits only (shell refused). Absent = no control (a window that cannot set it). */
     readonly permissions?: AgentPermissions;
-    readonly onSetPermissions?: (permissions: AgentPermissions) => void;
+    readonly onSetPermissions?: (permissions: AgentPermissions) => unknown;
     /** The model CHOSEN for the agent (`null` = the provider's default); the one IN USE is `session.model`. Absent `onSetModel` = no control. */
     readonly model?: string | null;
-    readonly onSetModel?: (model: string | null) => void;
+    readonly onSetModel?: (model: string | null) => unknown;
     /**
      * The PROVIDER's models for the picker (prism-acp 0.22; the owner, 2026-10-21: "using actual available options from the
      * providers"). `'loading'` while it is asked; absent = a host that cannot list them, which keeps the free-text field.
@@ -240,12 +251,12 @@ export interface AgentOpsProps {
     /** Ask the provider again (its CLI starts once more). */
     readonly onRefreshModels?: () => void;
     readonly onChooseProviderProgram?: (provider: string) => Promise<ProviderProgramChosen>;
-    readonly onRestart: (kind: 'graceful' | 'fresh') => void;
-    readonly onSwitchDriver: (to: string) => void;
+    readonly onRestart: (kind: 'graceful' | 'fresh') => unknown;
+    readonly onSwitchDriver: (to: string) => unknown;
     /** Where the Provider control's switch stands (genie#1569): drawn beside it — in flight, done, or refused with Retry. */
     readonly providerSwitch?: ProviderSwitchState;
-    readonly onDiagnose: () => void;
-    readonly onPreviewDelete: (outcome: 'unmount' | 'delete') => void;
+    readonly onDiagnose: () => unknown;
+    readonly onPreviewDelete: (outcome: 'unmount' | 'delete') => unknown;
     /** `handoff`: ask the running agent for a handoff before it is stopped (Genie 1's AgentDeleteModal). */
     readonly onConfirmDelete: (outcome: 'unmount' | 'delete', alsoRemoveFrom: string[], handoff: boolean) => unknown;
     readonly onCancelDelete: () => void;
@@ -373,15 +384,17 @@ export interface AgentViewProps {
     /** Tynn #1084: `Restart on <active> now` for one that stays on another account than the active one. */
     onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => void) | undefined;
     /** `Log in to <provider>` for a signed-out agent (the owner, 2026-10-18). */
-    onProviderLogin?: ((agentId: string) => void) | undefined;
+    onProviderLogin?: ((agentId: string) => unknown) | undefined;
     /** `Try again` for an agent whose ACCOUNT the provider paused (the owner, 2026-10-21): every agent on that login comes back. */
     onAccountRetry?: ((agentId: string) => unknown) | undefined;
     /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
-    onDesignLogin?: ((agentId: string) => void) | undefined;
+    onDesignLogin?: ((agentId: string) => unknown) | undefined;
+    /** The program the host is updating or installing now (Tynn #1285): the start's own button says so. */
+    programAtWork?: string | undefined;
     /** Save now a chat that is not being saved (Tynn #1251). Absent = this window may not. */
     onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
     /** `Start` for a declared agent that is not running: start it (it reattaches rather than starting a second). */
-    onStart?: ((agentId: string) => void) | undefined;
+    onStart?: ((agentId: string) => unknown) | undefined;
     /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
     onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** Who can press it, said instead of a button the host would refuse (Tynn #1226; start-fix.ts). Words, not a function: this view redraws only for what it shows. */
@@ -461,7 +474,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
     chatSubject, approvalKeys = true, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
-    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
+    programAtWork, startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
     // Tynn #1084: the fresh restart of an agent that cannot move is asked first.
@@ -549,14 +562,15 @@ function AgentViewBody({
     // One that may only look (Tynn #1265) is given `ops` for the settings it reads: none of the operations, and the settings are off.
     const looking = useOnlyLook() !== null;
     const menu = ops && !looking ? agentOpsMenu(agent, undefined, { running: session?.running === true && onStop !== undefined }) : [];
-    const act = (id: string) => {
-        if (!ops) return;
-        if (id === 'stop-agent') onStop?.(agent.id);
-        else if (id === 'restart-fresh') ops.onRestart('fresh');
-        else if (id.startsWith('switch:')) ops.onSwitchDriver(id.slice('switch:'.length));
-        else if (id === 'diagnose') ops.onDiagnose();
-        else if (id === 'delete-unmount') ops.onPreviewDelete('unmount');
-        else if (id === 'delete-delete') ops.onPreviewDelete('delete');
+    /** Its answer goes back to what was pressed, which shows it. */
+    const act = (id: string): unknown => {
+        if (!ops) return undefined;
+        if (id === 'stop-agent') return onStop?.(agent.id);
+        if (id === 'restart-fresh') return ops.onRestart('fresh');
+        if (id.startsWith('switch:')) return ops.onSwitchDriver(id.slice('switch:'.length));
+        if (id === 'diagnose') return ops.onDiagnose();
+        if (id === 'delete-unmount') return ops.onPreviewDelete('unmount');
+        return id === 'delete-delete' ? ops.onPreviewDelete('delete') : undefined;
     };
     // THE SETTINGS SUB-TAB the person picked (General until then), and the control last touched there — so a result that
     // arrives after the touch is shown beside that control (`controlOutcome`), not only in the line under the header.
@@ -849,9 +863,7 @@ function AgentViewBody({
                         {/* THE ACTIONS MAY SHRINK AND WRAP (Tynn #1131): with the account line among them, a shrink-0 group ran past the edge. */}
                         <span data-bar-actions="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end">
                             {actions.start && onStart ? (
-                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="start" aria-label="Start" title="Start: the agent's session begins; its conversation resumes when it has one" onClick={() => onStart(agent.id)} className={BAR_ACTION}>
-                                    <Icon name="play" size="xs" />
-                                </Button>
+                                <HostButton action="agent.start" of={agent.id} during={session?.startedAt} variant="ghost" size="xs" type="button" icon="play" data-action="start" aria-label="Start" title="Start: the agent's session begins; its conversation resumes when it has one" run={() => onStart(agent.id)} className={BAR_ACTION} />
                             ) : null}
                             {/* STOP THIS TURN: the TURN ends, the agent keeps running ("Stop agent" is in More). Its slot is kept while
                                 nothing runs, so the icons beside it do not move as turns start and end. An agent that offers Start runs none: Start
@@ -859,16 +871,16 @@ function AgentViewBody({
                             {onCancelTurn ? (actions.stop ? <TurnStop iconOnly of={agent.id} turn={turnNamed(session)} onStop={() => onCancelTurn(agent.id)} stopping={session?.stopAsked} agentName={agent.name} /> : actions.start && onStart ? null : <span aria-hidden="true" data-stop-slot="" className="size-6 shrink-0" />) : null}
                     {/* SIGNED OUT (the owner, 2026-10-18): the provider's own login, in a window of its own, with what to do. */}
                     {actions.login && onProviderLogin ? (
-                        <Button size="xs" labelClassName="contents"
+                        <HostButton action="agent.sign-in" of={agent.id} size="xs" labelClassName="contents"
                             type="button"
                             data-action="provider-login"
                             title={`Open the ${providerLogin(agent.provider)?.name ?? agent.provider} login in a window of its own; your agents come back once you are signed in`}
-                            onClick={() => onProviderLogin(agent.id)}
+                            run={() => onProviderLogin(agent.id)}
                             className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
                         >
                             <ProviderLogo provider={agent.provider} size="xs" className="text-[var(--fg-1)]" />
                             Log in
-                        </Button>
+                        </HostButton>
                     ) : null}
                     {/* ACCOUNT PAUSED (the owner, 2026-10-21: a payment failure): put the account right with the provider, then this. */}
                     {actions.retryAccount && onAccountRetry ? (
@@ -884,15 +896,15 @@ function AgentViewBody({
                     ) : null}
                     {/* CLAUDE DESIGN'S LOGIN (#1081): a tool was refused for want of /design-login; one click opens it. */}
                     {actions.designLogin && onDesignLogin ? (
-                        <Button size="xs"
+                        <HostButton action="agent.design-sign-in" of={agent.id} size="xs"
                             type="button"
                             data-action="design-login"
                             title="Open Claude Code in a window of its own to run /design-login; the agents waiting on it are told to retry once it has run"
-                            onClick={() => onDesignLogin(agent.id)}
+                            run={() => onDesignLogin(agent.id)}
                             className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
                         >
                             Log in to Claude Design
-                        </Button>
+                        </HostButton>
                     ) : null}
                     {session?.account || (actions.resumeLimit && onResumeLimit) ? (
                         // THE ACCOUNT LINE (Tynn #1131): its words and its buttons, a group that may shrink and wrap. The words
@@ -967,32 +979,30 @@ function AgentViewBody({
                             {/* RESTART — THE ONE (genie#1238): whenever it has a session, running or Broken; primary when Broken.
                                 It keeps the conversation, starts a Broken agent again and sends what it is owed. */}
                             {actions.restart ? (
-                                <Button variant="ghost" size="xs" labelClassName="contents"
+                                <HostButton action="agent.restart" of={agent.id} underWay={session?.starting === true || session?.account?.restarting === true} variant="ghost" size="xs" icon="rotate-ccw"
                                     type="button"
                                     data-action="restart"
                                     title="Restart — same conversation; anything not yet delivered to it is sent once it is up"
-                                    onClick={() => ops.onRestart('graceful')}
+                                    run={() => ops.onRestart('graceful')}
                                     aria-label="Restart"
                                     className={actions.openTerminal ? `${BAR_ACTION} bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] hover:text-white` : BAR_ACTION}
-                                >
-                                    <Icon name="rotate-ccw" size="xs" />
-                                </Button>
+                                />
                             ) : null}
-                            <Dropdown placement="bottom-end">
+                            <HostMenu asks={menu.map((item) => askOf(item.id, agent.id, session?.startedAt))}>{({ busy }) => <Dropdown placement="bottom-end">
                                 <Dropdown.Trigger>
-                                    <Button size="xs" labelClassName="contents" type="button" data-action="agent-more" aria-label="More operations" title="More" className={BAR_ACTION}>
-                                        <Icon name="ellipsis" size="xs" />
+                                    <Button size="xs" labelClassName="contents" type="button" data-action="agent-more" aria-label="More operations" aria-busy={busy ? true : undefined} title="More" className={BAR_ACTION}>
+                                        <Icon name={busy ? 'loader' : 'ellipsis'} size="xs" className={busy ? 'animate-spin' : ''} />
                                     </Button>
                                 </Dropdown.Trigger>
                                 <Dropdown.Items>
                                     {accountInMenu ? <p data-menu-account="" title={accountInMenu.title} className="border-b border-[var(--border-1)] px-3 py-1.5 text-[11px] text-[var(--fg-3)]">{accountInMenu.words}</p> : null}
                                     {menu.map((item) => (
-                                        <Dropdown.Item key={item.id} {...(item.danger ? { danger: true } : {})} onClick={() => act(item.id)}>
+                                        <HostItem key={item.id} {...askOf(item.id, agent.id, session?.startedAt)} danger={item.danger} run={() => act(item.id)}>
                                             <span className="flex flex-col"><span>{item.label}</span><span className="text-[11px] text-[var(--fg-4)]">{item.hint}</span></span>
-                                        </Dropdown.Item>
+                                        </HostItem>
                                     ))}
                                 </Dropdown.Items>
-                            </Dropdown>
+                            </Dropdown>}</HostMenu>
                         </>
                     ) : null}
                         </span>
@@ -1046,7 +1056,7 @@ function AgentViewBody({
             {/* As wide as the page: the stream between its two columns can be a few letters wide (Tynn #1251). */}
             {active === 'stream' && session?.notSaved ? (
                 <div data-stream-not-saved="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
-                    <ChatNotSaved key={agent.id} state={session.notSaved} onSave={onSaveChat ? () => onSaveChat(agent.id) : undefined} />
+                    <ChatNotSaved key={agent.id} agentId={agent.id} state={session.notSaved} onSave={onSaveChat ? () => onSaveChat(agent.id) : undefined} />
                 </div>
             ) : null}
 
@@ -1059,7 +1069,7 @@ function AgentViewBody({
                     {/* THE ERROR CARD (the board): the turn did not finish, and nothing after the break was received. */}
                     {session?.failure?.start ? (
                         <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
-                            <StartFailureCard key={agent.id} failure={session.failure.start} onFix={onFixStart ? (fix) => onFixStart(agent.id, fix) : undefined} instead={startInstead} />
+                            <StartFailureCard key={agent.id} agentId={agent.id} programAtWork={programAtWork} failure={session.failure.start} onFix={onFixStart ? (fix) => onFixStart(agent.id, fix) : undefined} instead={startInstead} />
                         </div>
                     ) : session?.failure ? (
                         <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">
@@ -1325,10 +1335,10 @@ function AgentViewBody({
                                                         the agent starts a NEW conversation there (a provider's conversation is its own). */}
                                                     <section data-rail="provider" data-agent-provider={agent.provider}>
                                                         <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Provider</h3>
-                                                        <Select list={ACP_PROVIDERS.map((p) => ({ value: p, label: providerName(p) }))} prefix={<ProviderLogo provider={agent.provider} />} value={agent.provider} disabled={ops.providerSwitch?.kind === 'working'} onValueChange={(to) => { if (to !== agent.provider) { touch('provider'); ops.onSwitchDriver(to); } }} aria-label={`${agent.name}'s provider`} />
+                                                        <Select list={ACP_PROVIDERS.map((p) => ({ value: p, label: providerName(p) }))} prefix={<ProviderLogo provider={agent.provider} />} value={agent.provider} disabled={ops.providerSwitch?.kind === 'working'} aria-busy={ops.providerSwitch?.kind === 'working'} onValueChange={(to) => { if (to !== agent.provider) { touch('provider'); void ops.onSwitchDriver(to); } }} aria-label={`${agent.name}'s provider`} />
                                                         <p className="mt-1 flex min-w-0 items-center text-[11px]">{help('Its conversation comes with it. Switching back resumes the old one.')}</p>
                                                         {/* WHERE THE SWITCH STANDS, beside it (genie#1569): a refusal used to be a silent flash back. */}
-                                                        <ProviderSwitchStatus state={ops.providerSwitch} onRetry={(to) => ops.onSwitchDriver(to)} />
+                                                        <ProviderSwitchStatus agentId={agent.id} state={ops.providerSwitch} onRetry={(to) => ops.onSwitchDriver(to)} />
                                                     </section>
                                                     {/* MODEL: the PROVIDER's list (prism-acp 0.22), what the agent starts with, and what it runs. Never one Genie made up. */}
                                                     {has.has('model') ? (() => {
@@ -1344,9 +1354,9 @@ function AgentViewBody({
                                                         const selectedEntry = listed?.models.find((m) => m.modelId === selected) ?? null;
                                                         const unlisted = listed && ops.model && !listed.models.some((m) => m.modelId === ops.model) ? ops.model : null;
                                                         const refresh = ops.onRefreshModels ? (
-                                                            <Button size="xs" type="button" data-action="models-refresh" onClick={() => ops.onRefreshModels?.()} className="ml-2 rounded-md border border-[var(--border-1)] px-1.5 py-0.5 hover:bg-[var(--bg-2)]">
+                                                            <HostButton action="agent.models" of={agent.id} size="xs" type="button" data-action="models-refresh" run={() => ops.onRefreshModels?.()} className="ml-2 rounded-md border border-[var(--border-1)] px-1.5 py-0.5 hover:bg-[var(--bg-2)]">
                                                                 Refresh list
-                                                            </Button>
+                                                            </HostButton>
                                                         ) : null;
                                                         // A running agent switches without a restart (prism-acp 0.22 setModel): Claude's CLI at once, Codex
                                                         // with its next turn. Said as the select's tooltip — one line of help, not a paragraph.
@@ -1372,11 +1382,12 @@ function AgentViewBody({
                                                                     <p data-model-list="loading" className="text-[var(--fg-4)]">Asking {agent.provider} for its models…</p>
                                                                 ) : listed ? (
                                                                     <label data-model-list={listed.source} className="flex items-center" title={applies}>
-                                                                        <select
+                                                                        <HostChoice action="agent.setting" of={`${agent.id} model`} className="flex-1" value={ops.model ?? null} run={(next) => { touch('model'); return ops.onSetModel?.(next); }}>{({ change, busy }) => <select
                                                                             data-model-select={selected}
                                                                             value={selected}
+                                                                            disabled={busy}
                                                                             aria-label={`Start ${agent.name} with`}
-                                                                            onChange={(e) => { const next = chosenModel(e.target.value, listed); if (next !== (ops.model ?? null)) { touch('model'); ops.onSetModel?.(next); } }}
+                                                                            onChange={(e) => change(chosenModel(e.target.value, listed))}
                                                                             className={`min-w-0 flex-1 ${selectClass}`}
                                                                         >
                                                                             {defaultEntry ? null : <option value="">{"the provider's default"}</option>}
@@ -1386,7 +1397,7 @@ function AgentViewBody({
                                                                                     {`${modelLabel(m)}${m.isDefault ? ' · default' : ''}${m.modelId === inUseId ? ' · in use' : ''}`}
                                                                                 </option>
                                                                             ))}
-                                                                        </select>
+                                                                        </select>}</HostChoice>
                                                                         {refresh}
                                                                     </label>
                                                                 ) : (
@@ -1397,9 +1408,9 @@ function AgentViewBody({
                                                                             <p data-model-list="failed" className="mb-1 text-[var(--fg-4)]">
                                                                                 Couldn’t get {agent.provider}’s list of models: {choices.reason}
                                                                                 {ops.onRefreshModels ? (
-                                                                                    <Button size="xs" type="button" data-action="models-retry" onClick={() => ops.onRefreshModels?.()} className="ml-2 rounded-md border border-[var(--border-1)] px-1.5 py-0.5 hover:bg-[var(--bg-2)]">
+                                                                                    <HostButton action="agent.models" of={agent.id} size="xs" type="button" data-action="models-retry" run={() => ops.onRefreshModels?.()} className="ml-2 rounded-md border border-[var(--border-1)] px-1.5 py-0.5 hover:bg-[var(--bg-2)]">
                                                                                         Retry
-                                                                                    </Button>
+                                                                                    </HostButton>
                                                                                 ) : null}
                                                                                 {ops.onChooseProviderProgram ? <ProviderProgramChoice provider={agent.provider} reason={choices.reason} onChoose={() => ops.onChooseProviderProgram!(agent.provider)} /> : null}
                                                                             </p>
@@ -1428,27 +1439,23 @@ function AgentViewBody({
                                                 <div data-rail="mode" data-mode={ops.mode} className={rowClass}>
                                                     <span className={labelClass}>Mode</span>
                                                     <span className="rounded-md bg-[var(--bg-3)] px-2 py-0.5 font-medium">{ops.mode}</span>
-                                                    <Button size="xs" type="button" data-action={`mode-${ops.mode === 'manual' ? 'automated' : 'manual'}`} onClick={() => { touch('mode'); ops.onSetMode(ops.mode === 'manual' ? 'automated' : 'manual'); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
+                                                    <HostButton action="agent.setting" of={`${agent.id} mode`} size="xs" type="button" data-action={`mode-${ops.mode === 'manual' ? 'automated' : 'manual'}`} run={() => { touch('mode'); return ops.onSetMode(ops.mode === 'manual' ? 'automated' : 'manual'); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
                                                         switch to {ops.mode === 'manual' ? 'automated' : 'manual'}
-                                                    </Button>
+                                                    </HostButton>
                                                     {help('Mode is wording for the agent, not a permission boundary.')}
                                                     {outcomeFor('mode')}
                                                 </div>
                                             ) : null}
                                             {ops?.onSetAppWakeCap && has.has('app-wake-cap') ? (
-                                                <AppWakeCapControl agentName={agent.name} cap={ops.appWakeCap ?? 6} onSet={(cap) => { touch('app-wake-cap'); ops.onSetAppWakeCap?.(cap); }} outcome={outcomeFor('app-wake-cap')} />
+                                                <AppWakeCapControl agentId={agent.id} agentName={agent.name} cap={ops.appWakeCap ?? 6} onSet={(cap) => { touch('app-wake-cap'); return ops.onSetAppWakeCap?.(cap); }} outcome={outcomeFor('app-wake-cap')} />
                                             ) : null}
                                             {ops && has.has('run') ? (
                                                 <div data-settings-row="run" className={rowClass}>
                                                     <span className={labelClass}>Run</span>
-                                                    {runControls(agent, session?.running === true && onStop !== undefined).map((item) => item.id === 'stop-agent' ? (
-                                                        <HostButton action="agent.stop" of={agent.id} during={session?.startedAt} size="xs" key={item.id} type="button" data-run-action={item.id} title={item.hint} run={() => { touch('run'); return onStop?.(agent.id); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
+                                                    {runControls(agent, session?.running === true && onStop !== undefined).map((item) => (
+                                                        <HostButton {...askOf(item.id, agent.id, session?.startedAt)} size="xs" key={item.id} type="button" data-run-action={item.id} title={item.hint} run={() => { touch('run'); return act(item.id); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
                                                             {item.label}
                                                         </HostButton>
-                                                    ) : (
-                                                        <Button size="xs" key={item.id} type="button" data-run-action={item.id} title={item.hint} onClick={() => { touch('run'); act(item.id); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
-                                                            {item.label}
-                                                        </Button>
                                                     ))}
                                                     {outcomeFor('run')}
                                                 </div>
@@ -1473,9 +1480,9 @@ function AgentViewBody({
                                                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                                                         {removeControls(agent).map((item) => (
                                                             <span key={item.id} className="flex items-center gap-2">
-                                                                <Button size="xs" type="button" data-remove-action={item.id} onClick={() => { touch('remove'); act(item.id); }} className={`rounded-md border px-2 py-0.5 ${item.danger ? 'border-[var(--danger)] text-[var(--danger)] hover:bg-[var(--bg-2)]' : 'border-[var(--border-1)] hover:bg-[var(--bg-2)]'}`}>
+                                                                <HostButton {...askOf(item.id, agent.id, session?.startedAt)} size="xs" type="button" data-remove-action={item.id} run={() => { touch('remove'); return act(item.id); }} className={`rounded-md border px-2 py-0.5 ${item.danger ? 'border-[var(--danger)] text-[var(--danger)] hover:bg-[var(--bg-2)]' : 'border-[var(--border-1)] hover:bg-[var(--bg-2)]'}`}>
                                                                     {item.label}
-                                                                </Button>
+                                                                </HostButton>
                                                                 <span className="text-[11px] text-[var(--fg-4)]">{item.hint}</span>
                                                             </span>
                                                         ))}
@@ -1488,11 +1495,11 @@ function AgentViewBody({
                                             {ops && has.has('tools') ? (
                                                 <label data-settings-row="tools" className={rowClass}>
                                                     <span className={labelClass}>Tools {agent.name} may use</span>
-                                                    <select data-permissions={ops.permissions ?? 'all'} value={ops.permissions ?? 'all'} onChange={(e) => { touch('tools'); ops.onSetPermissions?.(e.target.value === 'edits' ? 'edits' : e.target.value === 'ask' ? 'ask' : 'all'); }} className={selectClass}>
+                                                    <HostChoice<AgentPermissions> action="agent.setting" of={`${agent.id} tools`} value={ops.permissions ?? 'all'} run={(to) => { touch('tools'); return ops.onSetPermissions?.(to); }}>{({ change, busy }) => <select data-permissions={ops.permissions ?? 'all'} value={ops.permissions ?? 'all'} disabled={busy} onChange={(e) => change(e.target.value === 'edits' ? 'edits' : e.target.value === 'ask' ? 'ask' : 'all')} className={selectClass}>
                                                         <option value="all">all tools</option>
                                                         <option value="ask">ask me before shell commands</option>
                                                         <option value="edits">edits only — shell refused</option>
-                                                    </select>
+                                                    </select>}</HostChoice>
                                                     {help(`A change applies from ${agent.name}’s next shell command — nothing restarts. A shell command already waiting on you is answered by the new setting.`)}
                                                     {outcomeFor('tools')}
                                                 </label>
@@ -1500,19 +1507,20 @@ function AgentViewBody({
                                             {ops && has.has('access') ? (
                                                 <label data-settings-row="access" className={rowClass}>
                                                     <span className={labelClass}>Who may message {agent.name}</span>
-                                                    <select data-access-scope={ops.accessScope} value={accessChoice(ops)} onChange={(e) => {
+                                                    <HostChoice action="agent.setting" of={`${agent.id} access`} value={accessChoice(ops)} run={async (choice) => {
                                                         touch('access');
-                                                        const choice = e.target.value as AccessChoice;
                                                         const next = accessFor(choice, ops.accessAgents);
-                                                        if (next.scope !== (ops.accessScope === 'specific' ? 'self' : ops.accessScope)) ops.onSetAccessScope(next.scope);
-                                                        if ((next.agents === null) !== !Array.isArray(ops.accessAgents)) ops.onSetAccessAgents?.(next.agents);
-                                                    }} className={selectClass}>
+                                                        // Two settings behind one list: the second is asked only after a yes to the first.
+                                                        const scope = next.scope !== (ops.accessScope === 'specific' ? 'self' : ops.accessScope) ? await ops.onSetAccessScope(next.scope) : undefined;
+                                                        if (isNo(scope)) return scope;
+                                                        return (next.agents === null) !== !Array.isArray(ops.accessAgents) ? ops.onSetAccessAgents?.(next.agents) : scope;
+                                                    }}>{({ change, busy }) => <select data-access-scope={ops.accessScope} value={accessChoice(ops)} disabled={busy} onChange={(e) => change(e.target.value as AccessChoice)} className={selectClass}>
                                                         <option value="none">nobody</option>
                                                         <option value="self">this workspace</option>
                                                         {ops.onSetAccessAgents ? <option value="self+chosen">this workspace + chosen agents</option> : null}
                                                         {ops.onSetAccessAgents ? <option value="chosen">chosen agents</option> : null}
                                                         <option value="all">any workspace here</option>
-                                                    </select>
+                                                    </select>}</HostChoice>
                                                     {outcomeFor('access')}
                                                 </label>
                                             ) : null}
@@ -1524,7 +1532,7 @@ function AgentViewBody({
                                                         const chosen = ops.accessAgents!.includes(c.id);
                                                         return (
                                                             <div key={c.id} data-access-candidate={c.id} data-chosen={chosen ? 'true' : 'false'} className="flex items-center gap-2 py-0.5 text-[12px]">
-                                                                <Checkbox checked={chosen} aria-label={`${c.name} in ${c.workspaceName}`} onCheckedChange={(on) => { touch('access'); ops.onSetAccessAgents?.(toggleChosen(ops.accessAgents ?? [], c.id, on)); }} />
+                                                                <HostChoice<readonly string[]> action="agent.setting" of={`${agent.id} access-agents`} value={ops.accessAgents ?? []} run={(ids) => { touch('access'); return ops.onSetAccessAgents?.(ids); }}>{({ change, busy }) => <Checkbox checked={chosen} disabled={busy} aria-label={`${c.name} in ${c.workspaceName}`} onCheckedChange={(on) => change(toggleChosen(ops.accessAgents ?? [], c.id, on))} />}</HostChoice>
                                                                 <ProviderLogo provider={c.provider} size="xs" />
                                                                 <span className="font-medium text-[var(--fg-1)]">{c.name}</span>
                                                                 <span className="truncate text-[var(--fg-3)]">{c.workspaceName}</span>
@@ -1536,7 +1544,7 @@ function AgentViewBody({
                                             {ops && has.has('autonomous') ? (
                                                 <label data-settings-row="autonomous" className={rowClass} title="Each one is recorded. Genie keeps an engine’s data on every remove; deleting data is always yours. Creating an agent always asks you. Applies to its next action.">
                                                     <span className={labelClass}>Autonomous</span>
-                                                    <span data-auto-approve={ops.autoApprove ? 'on' : 'off'}><Switch checked={ops.autoApprove === true} onCheckedChange={(checked) => { touch('autonomous'); ops.onSetAutoApprove?.(checked); }} aria-label={`${agent.name} is autonomous`} /></span>
+                                                    <span data-auto-approve={ops.autoApprove ? 'on' : 'off'}><HostChoice action="agent.setting" of={`${agent.id} autonomous`} value={ops.autoApprove === true} run={(on) => { touch('autonomous'); return ops.onSetAutoApprove?.(on); }}>{({ change, busy }) => <Switch checked={ops.autoApprove === true} disabled={busy} onCheckedChange={change} aria-label={`${agent.name} is autonomous`} />}</HostChoice></span>
                                                     {help(`${agent.name} sets up services, processes, sites and terminals without asking you.${agent.provider === 'codex' ? ' Codex runs commands and edits files without asking, outside its sandbox.' : agent.provider === 'claude' ? ' Its shell commands run without asking too, unless its tools are edits only.' : ''}`)}
                                                     {outcomeFor('autonomous')}
                                                 </label>
@@ -1544,7 +1552,7 @@ function AgentViewBody({
                                             {ops && has.has('manage-tabs') ? (
                                                 <label data-settings-row="manage-tabs" className={rowClass} title={`The workspace’s default agent always can, and asks you for each change unless it is autonomous.`}>
                                                     <span className={labelClass}>May manage workspace tabs</span>
-                                                    <span data-manage-tabs={ops.manageTabs ? 'on' : 'off'}><Switch checked={ops.manageTabs === true} onCheckedChange={(checked) => { touch('manage-tabs'); ops.onSetManageTabs?.(checked); }} aria-label={`${agent.name} may manage workspace tabs`} /></span>
+                                                    <span data-manage-tabs={ops.manageTabs ? 'on' : 'off'}><HostChoice action="agent.setting" of={`${agent.id} manage-tabs`} value={ops.manageTabs === true} run={(on) => { touch('manage-tabs'); return ops.onSetManageTabs?.(on); }}>{({ change, busy }) => <Switch checked={ops.manageTabs === true} disabled={busy} onCheckedChange={change} aria-label={`${agent.name} may manage workspace tabs`} />}</HostChoice></span>
                                                     {help(`With this on, ${agent.name} adds, arranges and removes this workspace’s tabs and their panels without asking you.`)}
                                                     {outcomeFor('manage-tabs')}
                                                 </label>
@@ -1552,7 +1560,7 @@ function AgentViewBody({
                                             {ops && has.has('drive-pages') ? (
                                                 <label data-settings-row="drive-pages" className={rowClass} title={`The workspace’s default agent always can, and asks you before a submit or a click that changes or deletes something.`}>
                                                     <span className={labelClass}>May drive pages</span>
-                                                    <span data-drive-pages={ops.drivePages ? 'on' : 'off'}><Switch checked={ops.drivePages === true} onCheckedChange={(checked) => { touch('drive-pages'); ops.onSetDrivePages?.(checked); }} aria-label={`${agent.name} may drive pages`} /></span>
+                                                    <span data-drive-pages={ops.drivePages ? 'on' : 'off'}><HostChoice action="agent.setting" of={`${agent.id} drive-pages`} value={ops.drivePages === true} run={(on) => { touch('drive-pages'); return ops.onSetDrivePages?.(on); }}>{({ change, busy }) => <Switch checked={ops.drivePages === true} disabled={busy} onCheckedChange={change} aria-label={`${agent.name} may drive pages`} />}</HostChoice></span>
                                                     {help(`${agent.name} can read this workspace’s Genie site pages and fill their fields. With this on, ${agent.name} submits forms and clicks through them without asking you.`)}
                                                     {outcomeFor('drive-pages')}
                                                 </label>
@@ -1793,7 +1801,7 @@ export type IssueWatchSaved = { ok: true } | { ok: false; reason: string };
 export function IssueWatchSettings({ name, prefs, onSet }: { name: string; prefs: IssueWatchPrefs; onSet: (setting: IssueWatchSetting) => Promise<IssueWatchSaved> }) {
     // What was last asked for, shown until the save answers: a second quick change builds on the first, never on the old value.
     const [asked, setAsked] = useState<IssueWatchSetting | null>(null);
-    const [save, setSave] = useState<{ phase: 'saving' } | { phase: 'saved' } | { phase: 'failed'; reason: string; setting: IssueWatchSetting } | null>(null);
+    const [save, setSave] = useState<{ phase: 'saving' } | { phase: 'late' } | { phase: 'saved' } | { phase: 'failed'; reason: string; setting: IssueWatchSetting } | null>(null);
     const latest = useRef(0);
     const shown: IssueWatchSetting = asked ?? prefs;
     const send = (setting: IssueWatchSetting) => {
@@ -1807,6 +1815,12 @@ export function IssueWatchSettings({ name, prefs, onSet }: { name: string; prefs
         };
         void onSet(setting).then(settle, (error: unknown) => settle({ ok: false, reason: error instanceof Error ? error.message : String(error) }));
     };
+    const saving = save?.phase === 'saving';
+    useEffect(() => {
+        if (!saving) return;
+        const timer = setTimeout(() => setSave({ phase: 'late' }), NO_ANSWER_MS);
+        return () => clearTimeout(timer);
+    }, [saving, asked]);
     // The saved value has arrived from the record: the record speaks again.
     useEffect(() => {
         if (asked && asked.delivery === prefs.delivery && asked.kinds.length === prefs.kinds.length && asked.kinds.every((k) => prefs.kinds.includes(k))) setAsked(null);
@@ -1817,13 +1831,13 @@ export function IssueWatchSettings({ name, prefs, onSet }: { name: string; prefs
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-[var(--fg-2)]">{name} hears GitHub</span>
                 <span data-issue-watch-delivery={shown.delivery}>
-                    <Select size="xs" list={IW_DELIVERIES.map((d) => ({ value: d.value, label: d.label }))} value={shown.delivery} onValueChange={(v) => send({ delivery: v as IwDelivery, kinds: shown.kinds })} aria-label={`How ${name} hears GitHub`} />
+                    <Select size="xs" list={IW_DELIVERIES.map((d) => ({ value: d.value, label: d.label }))} value={shown.delivery} onValueChange={(v) => send({ delivery: v as IwDelivery, kinds: shown.kinds })} aria-label={`How ${name} hears GitHub`} aria-busy={saving} />
                 </span>
                 {/* "Saved" is a Flash, never a word that shifts the row (the owner, 2026-11-16); a failure keeps Retry here. */}
                 <Flash note={save?.phase === 'saved' ? 'Saved' : null} />
                 {save === null || save.phase === 'saved' ? null : (
                     <span data-iw-save={save.phase} className="inline-flex min-w-0 items-center gap-2 text-[var(--fg-2)]">
-                        {save.phase === 'saving' ? 'Saving…' : <>{save.reason}<Button size="xs" variant="ghost" onClick={() => send(save.setting)}>Retry</Button></>}
+                        {save.phase === 'saving' ? 'Saving…' : save.phase === 'late' ? 'No answer yet' : <>{save.reason}<Button size="xs" variant="ghost" loading={saving} onClick={() => send(save.setting)}>Retry</Button></>}
                     </span>
                 )}
             </div>
@@ -1847,6 +1861,7 @@ export function IssueWatchSettings({ name, prefs, onSet }: { name: string; prefs
                                     label={k.label}
                                     checked={shown.kinds.includes(k.kind)}
                                     disabled={off}
+                                    aria-busy={saving}
                                     onCheckedChange={(on) => send({ delivery: shown.delivery, kinds: on ? [...shown.kinds, k.kind] : shown.kinds.filter((x) => x !== k.kind) })}
                                 />
                             ))}

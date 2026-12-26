@@ -1315,6 +1315,9 @@ function DesktopApp({ bridge }: AppProps) {
      */
     const restartOne = (agentId: string): Promise<{ ok: true } | StartRefused> =>
         resolvedBridge ? resolvedBridge.agents.restart(agentId, 'graceful') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' });
+    /** A Start or a Restart from a list: why it was refused, or what holds it, is said on the page, where what helps is (Tynn #577). */
+    const startSaid = (agentId: string): Promise<void> => restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); },
+        (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null }));
     // As this window draws it: without the approvals the person has just answered (Tynn #1255). The alerts hear the host's own.
     const [listProblem, setListProblem] = useState<AgentReadProblem | null>(null);
     const hostSnapshot = useSnapshot(resolvedBridge, setListProblem);
@@ -1475,12 +1478,12 @@ function DesktopApp({ bridge }: AppProps) {
         return r;
     }, [resolvedBridge, readAccounts]);
     /** An account action from outside the Accounts popover: refused, it says why, with Retry (Tynn #1160). */
-    const actOnAccounts = useCallback((action: AccountsAction, title: string): void => {
-        const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => actOnAccounts(action, title) } });
-        void accountsAct(action).then((r) => {
+    const actOnAccounts = useCallback((action: AccountsAction, title: string): Promise<void> => {
+        const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => { void actOnAccounts(action, title); } } });
+        return accountsAct(action).then((r) => {
             if (r.ok) return;
             // Not a refusal: who is billed, asked before the switch (Tynn #1205).
-            if (r.confirm) { showAlert({ title: r.confirm.known ? PAID_PER_USE : PAYMENT_UNKNOWN, body: r.reason, action: { label: 'Switch', run: () => actOnAccounts(confirmedAction(action), title) } }); return; }
+            if (r.confirm) { showAlert({ title: r.confirm.known ? PAID_PER_USE : PAYMENT_UNKNOWN, body: r.reason, action: { label: 'Switch', run: () => { void actOnAccounts(confirmedAction(action), title); } } }); return; }
             refused(r.reason);
         }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
     }, [accountsAct, showAlert]);
@@ -2051,7 +2054,7 @@ function DesktopApp({ bridge }: AppProps) {
               lastOutcome: opsView.lastOutcome,
               budgetUsd: detail?.agent.dailyBudgetUsd ?? null,
               appWakeCap: detail?.agent.appWakeCap ?? 6,
-              onSetAppWakeCap: (cap) => { void resolvedBridge.agents.setAppWakeCap(agentId, cap).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+              onSetAppWakeCap: (cap) => resolvedBridge.agents.setAppWakeCap(agentId, cap),
               mode: detail?.agent.mode ?? 'manual',
               accessScope: detail?.agent.accessScope ?? 'self',
               ...(detail?.agent.accessAgents ? { accessAgents: detail.agent.accessAgents } : {}),
@@ -2075,28 +2078,29 @@ function DesktopApp({ bridge }: AppProps) {
               ...(modelChoices !== undefined ? { models: modelChoices } : {}),
               onRefreshModels: () => { refreshModels.current = true; setModelsAsked((n) => n + 1); },
               ...(chooseProviderProgram ? { onChooseProviderProgram: chooseProviderProgram } : {}),
-              onSetModel: (model) => { void resolvedBridge.agents.setModel(agentId, model).then((r) => { setOpsView((v) => ({ ...v, lastOutcome: r.ok ? applyOutcome(detail?.agent.name ?? 'the agent', model ?? 'the provider default', r.apply ?? { when: 'next-start' }) : r.reason })); if (r.ok) setModelsAsked((n) => n + 1); }); },
-              onSetPermissions: (permissions) => { void resolvedBridge.agents.setPermissions(agentId, permissions).then((r) => setOpsView((v) => ({ ...v, lastOutcome: r.ok ? applyOutcome(detail?.agent.name ?? 'the agent', permissions === 'edits' ? 'edits only' : permissions === 'ask' ? 'asks before shell commands' : 'all tools', r.apply ?? { when: 'next-start' }) : r.reason }))); },
-              onSetMode: (mode) => { void resolvedBridge.agents.setMode(agentId, mode).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
-              onSetAccessScope: (scope) => { void resolvedBridge.agents.setAccessScope(agentId, scope).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
-              onSetAccessAgents: (ids) => { void resolvedBridge.agents.setAccessAgents(agentId, ids).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
-              onSetAutoApprove: (on) => { void resolvedBridge.agents.setAutoApprove(agentId, on).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
-              onSetManageTabs: (on) => { void resolvedBridge.agents.setManageTabs(agentId, on).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
-              onSetDrivePages: (on) => { void resolvedBridge.agents.setDrivePages(agentId, on).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+              onSetModel: (model) => resolvedBridge.agents.setModel(agentId, model).then((r) => { if (r.ok) { setOpsView((v) => ({ ...v, lastOutcome: applyOutcome(detail?.agent.name ?? 'the agent', model ?? 'the provider default', r.apply ?? { when: 'next-start' }) })); setModelsAsked((n) => n + 1); } return r; }),
+              onSetPermissions: (permissions) => resolvedBridge.agents.setPermissions(agentId, permissions).then((r) => { if (r.ok) setOpsView((v) => ({ ...v, lastOutcome: applyOutcome(detail?.agent.name ?? 'the agent', permissions === 'edits' ? 'edits only' : permissions === 'ask' ? 'asks before shell commands' : 'all tools', r.apply ?? { when: 'next-start' }) })); return r; }),
+              onSetMode: (mode) => resolvedBridge.agents.setMode(agentId, mode),
+              onSetAccessScope: (scope) => resolvedBridge.agents.setAccessScope(agentId, scope),
+              onSetAccessAgents: (ids) => resolvedBridge.agents.setAccessAgents(agentId, ids),
+              onSetAutoApprove: (on) => resolvedBridge.agents.setAutoApprove(agentId, on),
+              onSetManageTabs: (on) => resolvedBridge.agents.setManageTabs(agentId, on),
+              onSetDrivePages: (on) => resolvedBridge.agents.setDrivePages(agentId, on),
               onSetIssueWatch: (setting) => resolvedBridge.agents.setIssueWatch(agentId, setting).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason })),
               onRenewTynnKey: renewKeyDoor(remote.state, resolvedBridge.agents.renewTynnKey, agentId),
               onSettleSync: settleSyncDoor(remote.state, resolvedBridge.agents.settleTynnSync, agentId),
               // Restart is the one restart (genie#1238); Restart fresh, from the ⋯ menu, is the other operation.
               onRestart: (kind) => {
-                  if (kind === 'graceful') { void restartOne(agentId).then((r) => setOpsView((v) => ({ ...v, lastOutcome: r.ok ? 'restarted on the same conversation' : r.reason }))); return; }
-                  void resolvedBridge.agents.restart(agentId, 'fresh').then((r) => setOpsView((v) => ({ ...v, lastOutcome: r.ok ? (r.kind === 'fresh' ? `restarted fresh${r.discarded ? ` — discarded conversation ${r.discarded}` : ''}` : 'restarted on the same conversation') : r.reason })));
+                  if (kind === 'graceful') return restartOne(agentId).then((r) => { if (r.ok) setOpsView((v) => ({ ...v, lastOutcome: 'restarted on the same conversation' })); return r; });
+                  return resolvedBridge.agents.restart(agentId, 'fresh').then((r) => { if (r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.kind === 'fresh' ? `restarted fresh${r.discarded ? ` — discarded conversation ${r.discarded}` : ''}` : 'restarted on the same conversation' })); return r; });
               },
               // A switch carries the conversation and keeps the old provider's to resume (Tynn story #380); switchOutcome says so.
               providerSwitch: providerSwitch.agentId === agentId ? providerSwitch.state : { kind: 'idle' },
               onSwitchDriver: (to) => {
                   const name = detail?.agent.name ?? 'the agent';
                   setProviderSwitch({ agentId, state: { kind: 'working', to } });
-                  void resolvedBridge.agents.switchDriver(agentId, to).then(
+                  // What came of it is said beside the provider (ProviderSwitchStatus), with Retry.
+                  return resolvedBridge.agents.switchDriver(agentId, to).then(
                       (r) => {
                           setProviderSwitch({ agentId, state: providerSwitchAfter(name, to, r) });
                           setOpsView((v) => ({ ...v, lastOutcome: switchOutcome(name, r) }));
@@ -2106,8 +2110,8 @@ function DesktopApp({ bridge }: AppProps) {
                       (error: unknown) => setProviderSwitch({ agentId, state: { kind: 'failed', to, reason: `The switch to ${to} did not answer: ${error instanceof Error ? error.message : String(error)}` } }),
                   );
               },
-              onDiagnose: () => { void resolvedBridge.agents.diagnose(agentId).then((r) => setOpsView((v) => (r.ok ? { ...v, diagnosis: r.diagnosis } : { ...v, lastOutcome: r.reason }))); },
-              onPreviewDelete: (outcome) => { void resolvedBridge.agents.previewDelete(agentId, outcome, []).then((r) => setOpsView((v) => (r.ok ? { ...v, deletePreview: r.plan } : { ...v, lastOutcome: r.reason }))); },
+              onDiagnose: () => resolvedBridge.agents.diagnose(agentId).then((r) => { if (r.ok) setOpsView((v) => ({ ...v, diagnosis: r.diagnosis })); return r; }),
+              onPreviewDelete: (outcome) => resolvedBridge.agents.previewDelete(agentId, outcome, []).then((r) => { if (r.ok) setOpsView((v) => ({ ...v, deletePreview: r.plan })); return r; }),
               onConfirmDelete: (outcome, also, handoff) => {
                   // The handoff wait is bounded (45 s) but not instant: say what is happening while it runs.
                   if (handoff) setOpsView((v) => ({ ...v, lastOutcome: `asking ${detail?.agent.name ?? 'the agent'} for a handoff first — up to 45 s` }));
@@ -2264,9 +2268,9 @@ function DesktopApp({ bridge }: AppProps) {
     // the thread as not delivered, and sent by the chat's Restart (genie#1238). Never dropped, never shown as sent.
     const [drafts, setDrafts] = useState<readonly Draft[]>([]);
     const [draftProblems, setDraftProblems] = useState<Readonly<Record<string, { text: string; held: boolean }>>>({});
-    const draftAction = (id: string, action: Promise<{ ok: boolean; reason?: string; held?: true }>): void => {
+    const draftAction = (id: string, action: Promise<{ ok: boolean; reason?: string; held?: true }>): Promise<void> => {
         const problem = (text?: string, held = false) => setDraftProblems((p) => { const next = { ...p }; if (text) next[id] = { text, held }; else delete next[id]; return next; });
-        void action.then((r) => problem(r.ok ? undefined : r.reason ?? 'The draft could not be sent. Try again.', r.held === true),
+        return action.then((r) => problem(r.ok ? undefined : r.reason ?? 'The draft could not be sent. Try again.', r.held === true),
             (error: unknown) => problem(error instanceof Error ? error.message : String(error)));
     };
     const [paletteOpen, setPaletteOpen] = useState(false);
@@ -2322,10 +2326,10 @@ function DesktopApp({ bridge }: AppProps) {
      * THE ONE RESTART once, which delivers everything owed. The bar shows how far it is and what became of each.
      */
     const [sendAllState, setSendAllState] = useState<{ agentId: string; state: SendAllState } | null>(null);
-    const sendAllKept = (items: readonly SendAllItem[]): void => {
+    const sendAllKept = (items: readonly SendAllItem[]): Promise<unknown> | undefined => {
         const bridge = resolvedBridge;
         const thread = chatThread;
-        if (!bridge || !thread) return;
+        if (!bridge || !thread) return undefined;
         const agentId = thread.agentId;
         let restarted: Promise<SendOutcome> | null = null;
         const restart = (): Promise<SendOutcome> => (restarted ??= restartOne(agentId).then(async (r) => {
@@ -2352,11 +2356,11 @@ function DesktopApp({ bridge }: AppProps) {
             }
             return { ok: false, reason: 'This message is no longer in the chat.' };
         };
-        void sendAll(items, one, (state) => {
+        return Promise.resolve(sendAll(items, one, (state) => {
             setSendAllState({ agentId, state });
             // The results stay at the bar for a while, then go; a newer Send all replaces them at once.
             if (!state.running) setTimeout(() => setSendAllState((now) => (now?.state === state ? null : now)), 30_000);
-        });
+        }));
     };
     // Derived when its inputs change, not on every render of the window (the owner, 2026-10-20: "severe UI lag"): the
     // thread reads every row of the subject's ledger.
@@ -2388,10 +2392,12 @@ function DesktopApp({ bridge }: AppProps) {
         return problem ? { ...m, draftProblem: problem.text, draftHeld: problem.held } : m;
     }) }), [chatDrafts, draftProblems]);
     const typing = useTypingMirror(resolvedBridge, chatThread?.agentId ?? null);
-    const discardDraft = (draftId: string): void => {
+    /** Why not is said under the message. */
+    const discardDraft = (draftId: string): Promise<void> | undefined => {
         const queued = chatThread?.messages.find((m) => m.id === draftId && m.promptId);
-        if (queued && chatThread && resolvedBridge) draftAction(draftId, resolvedBridge.resolvePrompt(chatThread.agentId, queued.promptId!, 'discard'));
-        else setDrafts((d) => d.filter((x) => x.id !== draftId));
+        if (queued && chatThread && resolvedBridge) return draftAction(draftId, resolvedBridge.resolvePrompt(chatThread.agentId, queued.promptId!, 'discard'));
+        setDrafts((d) => d.filter((x) => x.id !== draftId));
+        return undefined;
     };
 
     // SAVED PROMPTS (Tynn #758): the library from Settings → Agents, sent from the Command Window or by a prompt's own
@@ -2897,13 +2903,13 @@ function DesktopApp({ bridge }: AppProps) {
             {...(resolvedBridge?.crashReport ? { crashReport: { draft: () => resolvedBridge.crashReport!.draft(), send: (text: string, notes: string) => resolvedBridge.crashReport!.send(text, notes), copy: (text: string) => copyToClipboard({ plain: text }) } } : {})}
             {...(resolvedBridge?.scratchTerminal ? { onOpenScratchTerminal: (workspaceId: string) => resolvedBridge.scratchTerminal!(workspaceId).then((r) => { if (r.ok) openCompanion(r, 'Terminal'); return r; }) } : {})}
             // The Dashboard's broken-row Restart and every Start: the one restart (genie#1238). A refusal is logged, never dropped silently.
-            onRestartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
+            onRestartAgent={startSaid}
             onStopAgent={(agentId) => resolvedBridge?.stopAgent(agentId)}
             onCancelTurn={(agentId, intent) => resolvedBridge?.cancelTurn(agentId, intent)}
             // Stop this call (Tynn #855): a refusal (no process of its own, not running) is said, never dropped.
             onStopToolCall={(agentId, toolCallId) => { void resolvedBridge?.stopToolCall?.(agentId, toolCallId).then((r) => { if (!r.ok) showAlert({ title: 'Stop this call', body: r.reason }); }, () => {}); }}
             onResumeLimit={(agentId) => resolvedBridge?.resumeLimit(agentId)}
-            onProviderLogin={(agentId) => { void resolvedBridge?.providerLogin(agentId).then((r) => { if (r.ok) openCompanion(r, 'Log in'); else showAlert({ title: 'Log in', body: r.reason }); }, () => {}); }}
+            onProviderLogin={(agentId) => resolvedBridge?.providerLogin(agentId).then((r) => { if (r.ok) openCompanion(r, 'Log in'); return r; })}
             onFixStart={(agentId, fix) => fixStart(agentId, fix, {
                 restart: restartOne,
                 fresh: (id) => resolvedBridge ? resolvedBridge.agents.restart(id, 'fresh') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
@@ -2920,10 +2926,10 @@ function DesktopApp({ bridge }: AppProps) {
                 return { ok: true };
             }}
             onAccountRetry={(agentId) => resolvedBridge?.accountRetry?.(agentId)}
-            onDesignLogin={(agentId) => { void resolvedBridge?.designLogin?.(agentId).then((r) => { if (r.ok) openCompanion(r, 'Design sign-in'); else showAlert({ title: 'Design sign-in', body: r.reason }); }, () => {}); }}
+            onDesignLogin={(agentId) => resolvedBridge?.designLogin?.(agentId).then((r) => { if (r.ok) openCompanion(r, 'Design sign-in'); return r; })}
             onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: chatAgents.find((a) => a.id === agentId)?.provider ?? 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}
             onChooseProviderProgram={chooseProviderProgram ?? undefined}
-            onStartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
+            onStartAgent={startSaid}
             onSafeModeStartAgent={restartOne}
             onSelectRow={setSelectedRowId}
             // The title bar's search icon (left of GApps; the box until beta.65) opens the Command Window (Tynn #757), as Ctrl/Cmd+K does.

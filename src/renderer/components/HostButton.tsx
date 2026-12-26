@@ -1,5 +1,5 @@
 import { Button, Popover } from '@particle-academy/react-fancy';
-import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useState, type ComponentProps, type ReactNode } from 'react';
+import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
 import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
@@ -18,6 +18,8 @@ export interface HostButtonProps extends Omit<ComponentProps<typeof Button>, 'on
     run: (theirs: Theirs) => unknown;
     /** `shows: 'progress'`: the host says it is under way. */
     underWay?: boolean | undefined;
+    /** What it says while it is under way; its own words when absent. */
+    busyWords?: string | undefined;
 }
 
 /** Kept by the window, not by the button: a menu closed and opened again still shows what is at work. */
@@ -46,14 +48,29 @@ export function useHostWork(action: HostActionName, of: string | undefined, duri
     const [, draw] = useReducer((n: number) => n + 1, 0);
     // Before it is counted as on screen: that may make it the one that says why.
     useLayoutEffect(() => work.subscribe(draw), []);
-    const key = `${action} ${of ?? ''} ${during ?? ''}`, me = useId();
+    const key = keyOf({ action, of, during }), me = useId();
     useLayoutEffect(() => work.draw(key, me), [key, me]);
     return {
         me, on: work.on(key), late: work.late(key), refused: work.says(key) === me ? work.failed(key) : null,
         clear: () => work.clear(key),
+        heard: () => work.heard(key),
         /** Asks it; its answer is shown. */
         start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, by: me, over: (before, now) => pressOver(action, of ?? '', before, now) }),
     };
+}
+
+/** One thing a menu can ask. */
+export interface HostAsk { readonly action: HostActionName; readonly of?: string | undefined; readonly during?: string | number | null | undefined }
+const keyOf = ({ action, of, during }: HostAsk): string => `${action} ${of ?? ''} ${during ?? ''}`;
+
+/** What a menu's items asked, shown at the button that opens it: the menu closes with the press (HostMenu.tsx). */
+export function useMenuWork(asks: readonly HostAsk[]) {
+    const [, draw] = useReducer((n: number) => n + 1, 0);
+    useLayoutEffect(() => work.subscribe(draw), []);
+    const me = useId(), keys = asks.map(keyOf);
+    useLayoutEffect(() => { const gone = keys.map((key) => work.draw(key, me)); return () => { for (const go of gone) go(); }; }, [keys.join('|'), me]);
+    const said = asks.find((ask) => work.says(keyOf(ask)) === me && work.failed(keyOf(ask)) !== null) ?? null;
+    return { me, busy: keys.some((key) => work.on(key) && !work.late(key)), late: keys.some((key) => work.late(key)), said, refused: said === null ? null : work.failed(keyOf(said)), clear: () => { if (said !== null) work.clear(keyOf(said)); } };
 }
 
 /** What is said at the control: why not, or that no answer came. Only its own button closes it. */
@@ -71,11 +88,14 @@ export function HostSaid({ action, me, refused, onDismiss }: { action: HostActio
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, during, run, underWay = false, disabled, children, className, ...button }: HostButtonProps) {
+export function HostButton({ action, of, during, run, underWay = false, busyWords, disabled, children, className, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
     const asked = useHostWork(action, of, during), { me, refused } = asked;
     const late = !underWay && asked.late, busy = (asked.on || underWay) && !late;
     const bare = !hasWords(children), label = button['aria-label'];
+    // No longer under way by the host's own word, and not answered yet: the wait starts from here.
+    const was = useRef(underWay);
+    useEffect(() => { if (was.current && !underWay) asked.heard(); was.current = underWay; }, [underWay]);
     const [away, putAway] = useState(false);
     useEffect(() => { if (!late) putAway(false); }, [late]);
     const waits = late && bare && !away;
@@ -85,7 +105,7 @@ export function HostButton({ action, of, during, run, underWay = false, disabled
             <Popover.Trigger className="inline-flex min-w-0 shrink-0">
                 <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
-                    {bare && (busy || late) ? null : late ? 'No answer yet' : children}
+                    {bare && (busy || late) ? null : late ? 'No answer yet' : busy && busyWords !== undefined ? busyWords : children}
                 </Button>
             </Popover.Trigger>
             <HostSaid action={action} me={me} refused={refused} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />

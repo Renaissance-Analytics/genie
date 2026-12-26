@@ -25,7 +25,7 @@ export const NO_ANSWER_MS = 30_000;
  */
 export class Working {
     /** What runs, by key; `late` once NO_ANSWER_MS went by without an answer. */
-    readonly #on = new Map<string, Press & { late: boolean }>();
+    readonly #on = new Map<string, Press & { late: boolean; readonly wait: () => void }>();
     readonly #failed = new Map<string, Press & { reason: string }>();
     /** The buttons on screen, by key, in the order they came. */
     readonly #drawn = new Map<string, string[]>();
@@ -36,10 +36,10 @@ export class Working {
     start(key: string, send: (theirs: Theirs) => unknown, press: Press = {}): boolean {
         const running = this.#on.get(key);
         if (running && !(press.again && running.late)) return false;
-        const run = { ...press, late: false };
-        this.#on.set(key, run);
         let waited: ReturnType<typeof setTimeout> | undefined;
-        const wait = () => { waited = setTimeout(() => { run.late = true; this.#emit(); }, NO_ANSWER_MS); };
+        const wait = () => { clearTimeout(waited); waited = setTimeout(() => { run.late = true; this.#emit(); }, NO_ANSWER_MS); };
+        const run = { ...press, late: false, wait };
+        this.#on.set(key, run);
         wait();
         this.#failed.delete(key);
         this.#emit();
@@ -57,6 +57,9 @@ export class Working {
         );
         return true;
     }
+
+    /** The host said it was at this until now: the wait for its answer starts again. */
+    heard(key: string): void { const run = this.#on.get(key); if (run) { run.late = false; run.wait(); this.#emit(); } }
 
     /** The host spoke: a press whose outcome it shows is over, and so is why one was refused. */
     look(says: HostSays): void {

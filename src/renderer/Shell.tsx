@@ -275,7 +275,7 @@ export interface ShellProps {
     /** The chat's `Restart` (or `Send now`) on an undelivered draft (§4.4, genie#1238). */
     onRestartAndSend?: ((draftId: string) => void) | undefined;
     /** Discard an undelivered chat draft, unsent. */
-    onDiscardDraft?: ((draftId: string) => void) | undefined;
+    onDiscardDraft?: ((draftId: string) => unknown) | undefined;
     /** Withdraw / Edit one of your queued messages in the open chat (Tynn #843): the host's `resolvePrompt`. */
     onResolveQueued?: import('../core/queued-withdraw.js').QueuedResolve | undefined;
     /** The host's councils (Tynn #867). */
@@ -351,7 +351,7 @@ export interface ShellProps {
     onOpenScratchTerminal?: ((workspaceId: string) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
     onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined;
     /** A broken row's `Restart` (graceful) from the Dashboard — the same operation the Agent view's header offers. */
-    onRestartAgent?: ((agentId: string) => void) | undefined;
+    onRestartAgent?: ((agentId: string) => unknown) | undefined;
     /** "Stop agent" — END the agent's session (§6.2 stop): the Agent view's operations menu. Not the turn's Stop. */
     onStopAgent?: ((agentId: string) => unknown) | undefined;
     /** `Stop this turn` — the Agent view's header and the chat's context line: the turn ends, the agent keeps running. */
@@ -361,7 +361,7 @@ export interface ShellProps {
     onStopToolCall?: ((agentId: string, toolCallId: string) => void) | undefined;
     /** `Resume now` while the agent's provider login is held for its rate limit (Tynn #794). */
     onResumeLimit?: ((agentId: string) => unknown) | undefined;
-    onProviderLogin?: ((agentId: string) => void) | undefined;
+    onProviderLogin?: ((agentId: string) => unknown) | undefined;
     /** An entry of a .codex/config.toml that Genie switched off, put back (Tynn #1246); `entriesOff`: those of the chat's agent, off now. */
     onPutBackEntry?: ((agentId: string, id: string) => Promise<import('../core/codex-not-used.js').CodexPutBack>) | undefined;
     entriesOff?: string | undefined;
@@ -370,17 +370,17 @@ export interface ShellProps {
     /** `Try again` for an agent whose account the provider paused (core/account-pause.ts). */
     onAccountRetry?: ((agentId: string) => unknown) | undefined;
     /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
-    onDesignLogin?: ((agentId: string) => void) | undefined;
+    onDesignLogin?: ((agentId: string) => unknown) | undefined;
     /** Save now a chat that is not being saved (Tynn #1251). */
     onSaveChat?: ((agentId: string) => Promise<import('../core/not-saved.js').SaveAnswer>) | undefined;
     /** Tynn #1084: `Restart on <active> now` for an agent still on another account. */
     onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => void) | undefined;
     /** Tynn #1089: Send all with a result each, how far it is, and the active-out line's `Switch to`. */
-    onSendAllKept?: ((items: readonly import('../core/send-all.js').SendAllItem[]) => void) | undefined;
+    onSendAllKept?: ((items: readonly import('../core/send-all.js').SendAllItem[]) => unknown) | undefined;
     sendAll?: import('../core/send-all.js').SendAllState | null | undefined;
-    onSwitchToAccount?: ((accountId: string) => void) | undefined;
+    onSwitchToAccount?: ((accountId: string) => unknown) | undefined;
     /** Start an agent that is not running (the Agent view's Start). */
-    onStartAgent?: ((agentId: string) => void) | undefined;
+    onStartAgent?: ((agentId: string) => unknown) | undefined;
     /** The safe-mode banner's Start for an agent (Tynn #386): the one Restart, with its answer, so the banner says it. */
     onSafeModeStartAgent?: ((agentId: string) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
     onOpenPalette: () => void;
@@ -1374,7 +1374,7 @@ function ShellBody({
                                 onStopToolCall={readOnly ? undefined : onStopToolCall}
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
-                                onFixStart={onFixStart} startInstead={startInstead(agentDetail.session?.failure?.start)}
+                                onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onDesignLogin={scoped ? undefined : onDesignLogin}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
@@ -1637,7 +1637,7 @@ function ShellBody({
                         loadAttachment={loadAttachment}
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
-                        onFixStart={onFixStart} startInstead={startInstead(chatSession?.failure?.start)}
+                        onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(chatSession?.failure?.start)}
                         entriesOff={entriesOff} onPutBackEntry={scoped || readOnly ? undefined : onPutBackEntry}
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}

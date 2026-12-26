@@ -1,6 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Button, Input, Switch } from '@particle-academy/react-fancy';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Input, Switch } from '@particle-academy/react-fancy';
 import { APP_LIMITS, parseAppWakeCap, type AppWakeCap } from '../../core/app-inbox.js';
+import { HostButton } from './HostButton.js';
+import { HostChoice } from './HostChoice.js';
 
 /**
  * THE APP WAKE CAP, IN THE AGENT'S SETTINGS (Tynn #1053): how many turns an hour mail from the workspace's apps may give
@@ -10,15 +12,17 @@ import { APP_LIMITS, parseAppWakeCap, type AppWakeCap } from '../../core/app-inb
  * `unlimited`, never a zero or a blank.
  */
 export interface AppWakeCapControlProps {
+    readonly agentId: string;
     readonly agentName: string;
     /** The cap in force, as the host answered it. */
     readonly cap: AppWakeCap;
-    readonly onSet: (cap: AppWakeCap) => void;
+    /** Its answer is the control's to show. */
+    readonly onSet: (cap: AppWakeCap) => unknown;
     /** What the host said of the last change, drawn at the row's end (the settings view's own outcome). */
     readonly outcome?: ReactNode;
 }
 
-export function AppWakeCapControl({ agentName, cap, onSet, outcome }: AppWakeCapControlProps) {
+export function AppWakeCapControl({ agentId, agentName, cap, onSet, outcome }: AppWakeCapControlProps) {
     const unlimited = cap === 'unlimited';
     const shown = unlimited ? String(APP_LIMITS.wakeTurns) : String(cap);
     const [draft, setDraft] = useState(shown);
@@ -29,14 +33,12 @@ export function AppWakeCapControl({ agentName, cap, onSet, outcome }: AppWakeCap
     const parsed = parseAppWakeCap(/^-?\d+(\.\d+)?$/.test(text) ? Number(text) : null);
     const changed = text !== shown;
     const refusal = !unlimited && changed && !parsed.ok ? parsed.reason : null;
-    const send = (): void => {
-        if (unlimited || !changed || !parsed.ok) return;
-        onSet(parsed.cap);
-    };
+    const row = useRef<HTMLDivElement>(null);
+    const send = (): unknown => (unlimited || !changed || !parsed.ok ? undefined : onSet(parsed.cap));
     const help = `How many times an hour mail from this workspace’s apps may start a turn for ${agentName}. Mail is kept either way.`;
 
     return (
-        <div data-settings-row="app-wake-cap" data-app-wake-cap={String(cap)} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border-1)] py-2 last:border-b-0">
+        <div ref={row} data-settings-row="app-wake-cap" data-app-wake-cap={String(cap)} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border-1)] py-2 last:border-b-0">
             <span className="w-44 shrink-0 text-[var(--fg-2)]">App mail turns</span>
             <Input
                 size="sm"
@@ -46,17 +48,17 @@ export function AppWakeCapControl({ agentName, cap, onSet, outcome }: AppWakeCap
                 value={draft}
                 disabled={unlimited}
                 onValueChange={setDraft}
-                onKeyDown={(event) => { if (event.key === 'Enter') send(); }}
+                onKeyDown={(event) => { if (event.key === 'Enter') row.current?.querySelector<HTMLButtonElement>('[data-action="app-wake-cap-set"]')?.click(); }}
                 data-app-wake-cap-input=""
                 aria-label={`App mail turns an hour for ${agentName}`}
                 className="w-20"
             />
             <span className="text-[var(--fg-3)]">an hour</span>
-            <Button size="xs" type="button" data-action="app-wake-cap-set" disabled={unlimited || !changed} onClick={send} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
+            <HostButton action="agent.setting" of={`${agentId} app-wake-cap`} size="xs" type="button" data-action="app-wake-cap-set" disabled={unlimited || !changed} run={send} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">
                 Set
-            </Button>
+            </HostButton>
             <span className="flex items-center gap-1.5 text-[var(--fg-2)]">
-                <Switch checked={unlimited} onCheckedChange={(on) => onSet(on ? 'unlimited' : APP_LIMITS.wakeTurns)} aria-label={`No limit on app mail turns for ${agentName}`} />
+                <HostChoice action="agent.setting" of={`${agentId} app-wake-cap`} value={cap} run={onSet}>{({ change, busy }) => <Switch checked={unlimited} disabled={busy} onCheckedChange={(on) => change(on ? 'unlimited' : APP_LIMITS.wakeTurns)} aria-label={`No limit on app mail turns for ${agentName}`} />}</HostChoice>
                 No limit
             </span>
             {refusal ? <span data-app-wake-cap-refusal="" className="text-[11px] text-[var(--warning)]">{refusal}</span> : null}

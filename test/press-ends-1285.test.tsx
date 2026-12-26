@@ -102,7 +102,11 @@ describe('a press the host never answered ends when the host shows its outcome',
         'agent.unmount': [row({}), { rows: [] }],
         'agent.delete': [row({}), { rows: [] }],
         'agent.start': [agentSays('a', null), agentSays('a', session({}))],
+        'agent.start-fix': [agentSays('a', null), agentSays('a', session({}))],
+        'queue.send-all': [agentSays('a', null), agentSays('a', session({}))],
         'agent.stop': [agentSays('a', session({})), agentSays('a', session({ running: false }))],
+        'agent.restart': [agentSays('a', session({})), agentSays('a', session({ startedAt: 2_000 }))],
+        'agent.switch-provider': [row({ provider: 'claude' }), row({ provider: 'codex' })],
         'agent.stop-turn': [agentSays('a', session({})), agentSays('a', session({ turnState: 'idle' }))],
         'agent.resume-limit': [row({ limit: { state: 'needs-person' } }), row({ limit: { state: 'open' } })],
         'agent.account-retry': [row({ accountPaused: { reason: 'billing_error' } }), row({ accountPaused: null })],
@@ -158,6 +162,12 @@ describe('a press the host never answered ends when the host shows its outcome',
         const one = { id: 'x', label: 'Studio', active: false };
         expect(pressOver('accounts.switch', 'add Studio', { accounts: [] }, { accounts: [one] })).toBe(true);
         expect(pressOver('accounts.switch', 'add Other', { accounts: [] }, { accounts: [one] })).toBe(false);
+    });
+
+    it('a restart is over when the new run is coming up, not when the old one stops', () => {
+        const was = agentSays('a', session({}));
+        expect(pressOver('agent.restart', 'a', was, agentSays('a', session({ running: false })))).toBe(false);
+        expect(pressOver('agent.restart', 'a', was, agentSays('a', session({ starting: true })))).toBe(true);
     });
 
     it('Genie’s own tools serve again: Try again is over', () => {
