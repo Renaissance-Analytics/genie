@@ -129,7 +129,7 @@ import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scratchArea } from './scratch-area.js';
 import { clearTakeOverLeftovers, takeOverFilesGone, takeOverLaunch } from './take-over-launch.js';
-import { codexConfigFiles } from './codex-server-names.js';
+import { codexConfigFiles, codexManagedFile } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
@@ -148,6 +148,7 @@ import { drainedCliUpdate, resumeAfterCliUpdate } from '../core/cli-update-drain
 import { resumeAfterMove, resumeAfterMoveRolledBack } from '../core/workspace-move.js';
 import { WorkspaceMoves, nodeMoveDisk } from './workspace-move-host.js';
 import { claudeConfigPlace, repairClaudeConfig } from './claude-config-repair.js';
+import { CodexConfigOff, type CodexPlace } from './codex-config-off.js';
 import { carryClaudeSessions, carryClaudeTrust, claudeConfigFiles, claudeStores, fixGitPaths, relinkInside, type Undo } from './workspace-move-fixups.js';
 import { holdTerminals, reopenHeldTerminals, type MoveTerminalPorts } from './workspace-move-terminals.js';
 import type { FeaturePorts } from './feature-ipc.js';
@@ -2396,6 +2397,16 @@ async function main(): Promise<void> {
     bootStep('lock identity', stepAt);
     // THE PLAN KEEPALIVE (Tynn #754): built below, once the host exists; a turn that ends before then has nothing to nudge.
     let planKeepalive: HostPlanKeepalive | null = null;
+    // THE DAMAGED ENTRIES OF THE WORKSPACES' .codex/config.toml (Tynn #1246): what Genie switched off, and what Codex reads for an agent.
+    const codexOff = await CodexConfigOff.open(agentSyncFile(join(home, 'codex-switched-off', 'entries.json')), lifecycleLog);
+    /** Every Codex agent of the workspace reads that file: their pages are read again. */
+    const codexFileChanged = (record: AgentRecord): void => { for (const agent of hostRegistry.listAgents()) if (agent.provider === 'codex' && agent.workspaceId === record.workspaceId) phoneRegistryNow?.touchAgent(agent.id); };
+    const codexPlaceOf = (record: AgentRecord): CodexPlace | null => {
+        const workspace = hostRegistry.workspace(record.workspaceId)?.path;
+        if (workspace === undefined) return null;
+        const codexHome = accounts.activeFor('codex').configDir ?? legacyProviderHomes().codex;
+        return { workspaceId: record.workspaceId, workspace, files: codexConfigFiles(workspace, codexHome), home: codexHome, over: codexManagedFile(codexHome) };
+    };
     // A SESSION WITHOUT ITS GENIE OR TYNN SERVER (genie#1202) is recovered HERE (Tynn #896, 2b-3), window or no window: a
     // line in its chat, the graceful restart on the same conversation, spaced, given up on in words. The servers it saw are
     // kept on its record (Tynn #628).
@@ -2477,6 +2488,9 @@ async function main(): Promise<void> {
         onThreadId: (agentId, threadId) => { threadsHeard.set(agentId, threadId); engineHostOptions.onThreadId(agentId, threadId); },
         // A linked window still hears the report; the recovery is the host's own (above).
         onMcpServers: withMcpRecovery(engineHostOptions.onMcpServers, mcpRecovery),
+        // What Codex would not start with (Tynn #1246): the entries left out, on the agent's record, and whether a damaged one can go off.
+        noteLeftOut: async (id, left) => (await phoneRegistryNow?.noteMcpLeftOut(id, left)) ?? left,
+        codexSwitchOffered: (record) => { const place = codexPlaceOf(record); return place === null ? { may: false, why: null } : { may: codexOff.offered(place), why: codexOff.whyNot(place) }; },
         // A reading is stamped with whose it is; one after a while with no read of who is signed in asks again first (#854).
         onHeadroom: headroomArrival({ watch: identityWatch, attribution: readingAttribution, offer: offerReading }),
         // Doctor mode beside Genie holds the workspace it runs an agent in (core/genie-running.ts): a file read, here.
@@ -3351,7 +3365,12 @@ async function main(): Promise<void> {
         }),
         // ANY FILE IN A MESSAGE (Tynn #829), with no window connected: saved into the agent's workspace on this host.
         saveUploads: (record, files) => saveChatUploads({ workspace: uploadWorkspaceOf(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record)), files, now: new Date() }),
-        chatNotice: (id, words) => { host.chatNotice(id, words); },
+        chatNotice: (id, words, switchedOff) => { host.chatNotice(id, words, switchedOff); },
+        codexEntries: {
+            switchOff: async (record, agreed) => { const place = codexPlaceOf(record); return place === null ? { ok: false, reason: 'This agent’s workspace is not on this computer.' } : codexOff.switchOff(place, agreed).finally(() => codexFileChanged(record)); },
+            putBack: async (record, id) => { const at = hostRegistry.workspace(record.workspaceId)?.path; return at === undefined ? { ok: false, reason: 'This agent’s workspace is not on this computer.' } : codexOff.putBack(record.workspaceId, at, id).finally(() => codexFileChanged(record)); },
+        },
+        codexSwitchedOff: (record) => { const at = hostRegistry.workspace(record.workspaceId)?.path; return at === undefined ? [] : codexOff.rows(record.workspaceId, at); },
         repairClaudeConfig: (agreed) => repairClaudeConfig(claudeConfigPlace(accountLaunchDir(accounts.activeFor('claude')), userHome()), agreed),
         startRefusal: (r) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, r, {
             running: hostRegistry.listAgents().filter((a) => a.workspaceId === r.workspaceId && host.probe(a.id)?.running === true).length,

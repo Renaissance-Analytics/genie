@@ -206,6 +206,8 @@ export type StreamEvent =
           commandRun?: CommandRunRef;
           /** Said in the agent's chat too, as a line of its own (Tynn #1248): the steps of an account move. Absent = the Stream only. */
           chat?: true;
+          /** The entry of a .codex/config.toml that this line says Genie switched off (Tynn #1246): what its Put it back asks for. */
+          switchedOff?: string;
           /** The provider's rate-limit headroom when the notice carried it (`core/headroom.ts`); `null` otherwise. */
           headroom?: Headroom | null;
           /** The account the run was on when that reading came (Tynn #1084): whose limit it is. Absent = not known. */

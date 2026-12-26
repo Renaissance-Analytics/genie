@@ -41,7 +41,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     prompt: ['agent_a', 'hello'], resolvePrompt: ['agent_a', 'draft_1', 'send'],
     addAgent: ['work', { name: 'new', purpose: 'contract', provider: 'claude' }],
     answerApproval: ['agent_a', 'allow', 'note'],
-    'agents.restart': ['agent_a', 'graceful'], 'agents.repairClaudeConfig': ['agent_a', null], 'agents.previewDelete': ['agent_a', 'unmount', []],
+    'agents.restart': ['agent_a', 'graceful'], 'agents.repairClaudeConfig': ['agent_a', null], 'agents.switchOffCodexEntry': ['agent_a', null], 'agents.putBackCodexEntry': ['agent_a', 'entry'], 'agents.previewDelete': ['agent_a', 'unmount', []],
     'agents.delete': ['agent_a', 'unmount', [], false], 'agents.switchDriver': ['agent_a', 'codex'],
     'agents.setBudget': ['agent_a', null], 'agents.setMode': ['agent_a', 'manual'],
     'agents.setAccessScope': ['agent_a', 'self'], 'agents.setAccessAgents': ['agent_a', null], 'agents.setAutoApprove': ['agent_a', false],
