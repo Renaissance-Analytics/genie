@@ -2,7 +2,7 @@ import type { MovePreview, MoveStatus } from '../core/workspace-move.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { SIGN_IN_METHODS, type RemoteMethod } from '../core/remote-protocol.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
-import { agentDetailFor } from './agent-detail.js';
+import { agentDetailFor, type AgentDetailPorts } from './agent-detail.js';
 import { ActivityFeeds, activityOfWorkspace } from './activity-feeds.js';
 import type { AgentSyncView } from '../core/agent-sync-state.js';
 import { agentOpsApi, agentOpsPorts, type AgentOpsWiring } from './agent-ops-api.js';
@@ -21,6 +21,7 @@ import { readTynnIssueChanges } from './tynn-issues-client.js';
 import type { HostLocalPorts } from './host-local-ports.js';
 import type { HostOwnerOps } from './host-owner-ops.js';
 import { buildHostApi, type HostApiDeps, type LocalOwnerDeps } from './host-api.js';
+import type { AgentArchive } from './agent-archive.js';
 import { createAgent, type AgentCreatePorts } from './agent-create-host.js';
 import { nodeAgentConfigFs } from './agent-config-host.js';
 import { existsSync } from 'node:fs';
@@ -56,7 +57,7 @@ export const PHONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
  * after the remote host's own owner, read-only and workspace checks. Later families of P5d.5 join {@link HOST_ALONE_METHODS}.
  */
 export const CLIENT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
-    'agents.restart', 'agents.repairClaudeConfig', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
+    'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
     'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions',
     'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages',
     // What someone is typing (Tynn #730): with no window open, a client and a guest still see each other's.
@@ -79,7 +80,7 @@ export const HOST_WORKSPACE_READ_METHODS: ReadonlySet<RemoteMethod> = new Set<Re
 export const HOST_WORKSPACE_LIFECYCLE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
     'workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create', 'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource',
     'workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects',
-    'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn',
+    'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.restoreAgent', 'workspaces.settleLeaving', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn',
     'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.locateRepo', 'workspaces.relocate',
     'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel',
     'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.setMcpServer',
@@ -137,6 +138,9 @@ export interface HostAlonePorts {
     /** Claude Code's damaged .claude.json (Tynn #1226), of the account in use. Absent = refused in words. */
     readonly repairClaudeConfig?: AgentOpsWiring['repairClaudeConfig'];
     readonly chatNotice?: AgentOpsWiring['chatNotice'];
+    /** The damaged entry of a workspace's .codex/config.toml, and what is switched off there now (Tynn #1246). Absent = refused, and none is known. */
+    readonly codexEntries?: AgentOpsWiring['codexEntries'];
+    readonly codexSwitchedOff?: AgentDetailPorts['codexSwitchedOff'];
     /** Each provider's model list, asked of its CLI once and kept. */
     readonly models: AgentOpsWiring['models'];
     readonly providerInstalled: AgentOpsWiring['providerInstalled'];
@@ -149,6 +153,8 @@ export interface HostAlonePorts {
     readonly renewTynnKey?: AgentOpsWiring['renewTynnKey'];
     /** An agent's place in Tynn, from this computer: gotten by a mount, given up by an unmount (host-agent-keys.ts, Tynn #1016). */
     readonly inTynn?: { mount(agent: AgentRecord): Promise<string | null>; readonly leave: NonNullable<AgentOpsWiring['leaveTynn']>; bound(agentId: string): Promise<readonly string[]>; hasKey(agentId: string): Promise<boolean> } | undefined;
+    /** Deleted for everyone, and restored (agent-archive.ts, Tynn #1275). Absent = a delete is this computer's alone. */
+    readonly archive?: Pick<AgentArchive, 'outlook' | 'begin' | 'of' | 'isLeaving' | 'usedAgain' | 'choose' | 'restore'> | undefined;
     readonly withConfig?: AgentOpsWiring['withConfig'];
     /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null }) | undefined;
@@ -290,10 +296,12 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         signedIn: ports.signedIn ?? (() => true),
         applyOnStart: (id) => settingApplier.requested(id),
         ...(ports.chatNotice ? { chatNotice: ports.chatNotice } : {}),
+        ...(ports.codexEntries ? { codexEntries: ports.codexEntries } : {}),
         ...(ports.repairClaudeConfig ? { repairClaudeConfig: ports.repairClaudeConfig } : {}),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),
         ...(ports.renewTynnKey ? { renewTynnKey: ports.renewTynnKey } : {}),
         ...(inTynn ? { leaveTynn: inTynn.leave, hasTynnKey: inTynn.hasKey } : {}),
+        ...(ports.archive ? { archive: ports.archive } : {}),
         ...(ports.tynnSync ? { tynnSync: ports.tynnSync } : {}),
         ...(ports.withConfig ? { withConfig: ports.withConfig } : {}),
     });
@@ -309,7 +317,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         },
         ...(ports.schedule ? { schedule: (fn: () => void, ms: number) => { ports.schedule!(ms, fn); } } : {}),
     });
-    const lifecycleWiring: WorkspaceLifecycleWiring = { ...ports.workspaceLifecycle, registry: () => registry, engine: ports.engine, finished: () => ports.attention.finished(), ...mountInTynn, ...(inTynn ? { leaveTynn: inTynn.leave, boundInTynn: (id: string) => inTynn.bound(id) } : {}) };
+    const lifecycleWiring: WorkspaceLifecycleWiring = { ...ports.workspaceLifecycle, registry: () => registry, engine: ports.engine, finished: () => ports.attention.finished(), ...mountInTynn, ...(inTynn ? { leaveTynn: inTynn.leave, boundInTynn: (id: string) => inTynn.bound(id) } : {}), ...(ports.archive ? { archive: ports.archive } : {}) };
     const lifecycle = workspaceLifecyclePorts(lifecycleWiring);
     const setColor = async (id: string, color: string) => {
         const workspace = registry.workspace(id);
@@ -329,6 +337,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...nodeAgentConfigFs(),
         register: async (input) => { const record = await registry.register(input); return { id: record.id, name: record.name }; },
         ...mountInTynn,
+        ...(ports.archive ? { usedAgain: ports.archive.usedAgain } : {}),
         ...(ports.agentCreate?.sacredName ? { sacredName: ports.agentCreate.sacredName } : {}),
     };
     const deps: HostApiDeps = {
@@ -337,7 +346,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         subscribeSnapshot: (listener) => registry.subscribe(listener),
         subscribeAgentRecords: (listener) => registry.subscribeAgentRecords(listener),
         find: (id) => registry.find(id as AgentId),
-        detailFor: (id) => agentDetailFor({ registry, engine: ports.engine(), cwdFor: ports.cwdFor, takeOver: ports.takeOver, mail: (agentId, limit) => ports.inbox.involving(agentId, limit), ...(ports.signedIn ? { providerSignedIn: ports.signedIn } : {}), ...(ports.tynnKeyState ? { tynnKeyState: ports.tynnKeyState } : {}), ...(ports.tynnSync ? { tynnSync: ports.tynnSync.view } : {}) }, id as AgentId),
+        detailFor: (id) => agentDetailFor({ registry, engine: ports.engine(), cwdFor: ports.cwdFor, takeOver: ports.takeOver, mail: (agentId, limit) => ports.inbox.involving(agentId, limit), ...(ports.signedIn ? { providerSignedIn: ports.signedIn } : {}), ...(ports.tynnKeyState ? { tynnKeyState: ports.tynnKeyState } : {}), ...(ports.tynnSync ? { tynnSync: ports.tynnSync.view } : {}), ...(ports.codexSwitchedOff ? { codexSwitchedOff: ports.codexSwitchedOff } : {}) }, id as AgentId),
         cwdFor: ports.cwdFor,
         startForWork: startOnDemand,
         ...(ports.saveUploads ? { saveUploads: ports.saveUploads } : {}),

@@ -36,7 +36,7 @@ export function ConnectedHereBanner({ remote, onAction, onNavigate }: {
             ))}
             {remote.locked ? (
                 <Button size="xs" type="button" data-action="connected-here-unlock" onClick={() => onAction({ kind: 'remote.unlock' })}>Unlock</Button>
-            ) : (
+            ) : remote.neverLocks ? null : (
                 <Button size="xs" type="button" data-action="connected-here-lock" onClick={() => onAction({ kind: 'remote.lock' })}>Lock</Button>
             )}
             <Button size="xs" variant="ghost" type="button" data-action="connected-here-manage" onClick={() => onNavigate('genie://settings/remote')}>Manage</Button>

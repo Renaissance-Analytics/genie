@@ -11,7 +11,7 @@ import { providerName } from './provider-health.js';
  */
 export type StartCause = 'too-old' | 'signed-out' | 'no-conversation' | 'settings' | 'unknown';
 /** What the card's one button does. */
-export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'repair' | 'retry' | 'install-claude-code' | 'install-codex';
+export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'repair' | 'switch-off' | 'retry' | 'install-claude-code' | 'install-codex';
 /** The CLIs Genie can install, by their Toolchain names. */
 export type InstallableCli = 'claude-code' | 'codex';
 
@@ -27,6 +27,8 @@ export interface StartFailure {
     readonly install?: InstallableCli;
     /** Its own .claude.json is damaged: the button repairs it, after a yes (Tynn #1226). Beside `cause`, as `install` is. */
     readonly repair?: 'claude-config';
+    /** A damaged entry of the workspace's .codex/config.toml: the button switches it off, after a yes (Tynn #1246). An older window offers Try again. */
+    readonly switchOff?: 'codex-entry';
 }
 
 /** What is said when an agent's private connections could not be made ready; what went wrong is never repeated (it can hold a key). */
@@ -109,6 +111,7 @@ export const START_FIXES: Readonly<Record<StartCause, { readonly fix: StartFix; 
 /** The card's one button. */
 export function startFixOf(failure: StartFailure): { readonly fix: StartFix; readonly label: string; readonly busy: string } {
     if (failure.install !== undefined) return { fix: `install-${failure.install}`, label: `Install ${providerName(CLI_PROVIDER[failure.install])}`, busy: 'Installing…' };
+    if (failure.switchOff !== undefined) return { fix: 'switch-off', label: 'Start without the damaged entry', busy: 'Looking…' };
     return failure.repair !== undefined ? { fix: 'repair', label: 'Repair it', busy: 'Looking…' } : START_FIXES[failure.cause];
 }
 

@@ -14,9 +14,9 @@ import { comingStatus, statusOf, summaryChips } from '../../core/dashboard-view.
 import type { TreeNode } from '../../core/files-panel.js';
 import { limitTitle, limitWords } from '../../core/limit-words.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
-import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
+import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import type { DeckItem } from '../../core/deck.js';
-import { chatAgentsKey, chatFollowKey, chatThreadFrom } from '../../core/chat-view.js';
+import { chatAgentsKey, chatContext, chatFollowKey, chatThreadFrom } from '../../core/chat-view.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
 import type { ChatSendOutcome } from '../../core/chat-send.js';
 import { atThreadEnd } from '../../core/chat-width.js';
@@ -37,6 +37,7 @@ import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
 import { KeptAway, LookOff, OnlyLookLine } from '../only-look.js';
 import { insteadOnPhone } from '../start-fix.js';
+import { FailureLine } from './FailureLine.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import { TynnKeyStrip } from './TynnKeyStrip.js';
 import { TynnSyncMark, TynnSyncStrip, type SettleSync } from './TynnSync.js';
@@ -246,7 +247,7 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard key={item.request} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
             )}
@@ -542,6 +543,8 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const startHere = !running && !readOnly && !(panel === 'chat' && start && (onFixStart || instead));
     // Held by its provider's limit (Tynn #794): the same words as every surface, and Resume now.
     const held = limitWords(detail.session?.limit);
+    /** Any other failure, as the desktop's chat says it (Tynn #1220): the header has only the word. A limit has its own line. */
+    const failed = broken && !start && !held && detail.session?.failure ? chatContext(detail) : null;
     const step = (s: -1 | 0 | 1) => { if (s !== 0) setPanel((p) => panelAfter(p, s)); };
     const pick = (e: ChangeEvent<HTMLInputElement>) => {
         const files = e.currentTarget.files ? [...e.currentTarget.files] : [];
@@ -676,6 +679,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             {panel === 'chat' && start ? (
                 <section data-mobile-start-failure="" className="max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain border-t border-[var(--danger)] px-4 py-3 [&_button]:min-h-11 [&_button]:px-4 [&_button]:text-sm">
                     <StartFailureCard key={detail.agent.id} failure={start} onFix={readOnly ? undefined : onFixStart} instead={instead} />
+                </section>
+            ) : null}
+            {panel === 'chat' && failed ? (
+                <section data-mobile-failure="" className="flex max-h-[40dvh] shrink-0 items-start gap-2 overflow-y-auto overscroll-contain border-t border-[var(--danger)] px-4 py-3 text-[13px] text-[var(--danger)] [overflow-wrap:anywhere]">
+                    <FailureLine context={failed} />
                 </section>
             ) : null}
             {panel !== 'agents' && needs.length > 0 ? (

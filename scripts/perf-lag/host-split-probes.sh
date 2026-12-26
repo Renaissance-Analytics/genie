@@ -211,7 +211,7 @@ probe "a-failed-chmod-refuses-the-write" src/main/private-credentials.ts \
     test/private-credentials-refuses.test.ts "on the staged file: refused, the secret nowhere"
 
 probe "a-refused-write-leaves-nothing-staged" src/main/private-credentials.ts \
-    "        if (created) await rm(temp, { force: true }).then(() => { created = false; }, () => {});" "" \
+    "        if (created) await rm(temp, { force: true }).then(() => { created = false; }, () => { writesEnded([temp]); });" "" \
     test/private-credentials-refuses.test.ts "on the staged file: refused, the secret nowhere"
 
 probe "the-acl-guard-sees-the-line" test/helpers/acl-guard.ts \

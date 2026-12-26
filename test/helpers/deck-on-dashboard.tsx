@@ -34,6 +34,8 @@ export interface DeckOnDashboardProps {
     busy?: { itemId: string; optionId: string } | null | undefined;
     toastIds?: ReadonlySet<string> | undefined;
     now?: number | undefined;
+    /** The board's own width, where a test says it. */
+    boardWidth?: number | undefined;
 }
 
 const rowFor = (item: DeckItem): AgentRow => ({
@@ -47,7 +49,7 @@ export function DeckOnDashboard(props: DeckOnDashboardProps) {
     const workspaceIds = [...new Set(['ws_none', ...rows.map((r) => r.workspaceId)])];
     // A workspace is named as the rail says it (its NAME, never its id); one this machine has no name for is said as such.
     const nameOf = (id: string): string => props.items.find((i) => i.workspaceId === id && i.workspaceName)?.workspaceName ?? 'A workspace not known here';
-    const { onNavigate, focusId, ...waiting } = props;
+    const { onNavigate, focusId, boardWidth, ...waiting } = props;
     const onBoard = new Set(rows.map((r) => r.id));
     const notices = noticeReducer(noticeReducer(EMPTY_NOTICES, { kind: 'items', items: props.items, onBoard, dnd: false }), { kind: 'expand', on: true });
     const view = noticeView(notices, props.items.filter((i) => isNoticeToast(i, onBoard)), onBoard);
@@ -55,6 +57,7 @@ export function DeckOnDashboard(props: DeckOnDashboardProps) {
         <>
             <Dashboard
                 rows={rows}
+                boardWidth={boardWidth}
                 workspaces={workspaceIds.map((id) => ({ id, path: `/w/${id}`, name: nameOf(id) }))}
                 onOpenAgent={() => {}}
                 onAddAgent={() => {}}

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseClaudeAuthStatus } from '../src/core/account-identity.js';
-import { accountsView, type AccountsSnapshot, type AccountWindowRow } from '../src/core/accounts-view.js';
+import { accountsView, type AccountWindowRow } from '../src/core/accounts-view.js';
 import type { AccountHeadroom } from '../src/core/headroom-board.js';
 import type { WindowReading } from '../src/core/headroom.js';
 import { CLOSE_CALL_PCT, rankSwitchNext } from '../src/core/switch-next.js';
@@ -116,8 +116,8 @@ describe('the popover: the active account large on the left, the others in a ran
     let root: Root;
     beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
     afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
-    const open = (onSwitch = vi.fn(), design?: AccountsSnapshot['design']) => {
-        act(() => root.render(<AccountsChip view={VIEW} offer={null} now={NOW} onSwitch={onSwitch} design={design} onDesignSignIn={() => {}} />));
+    const open = (onSwitch = vi.fn()) => {
+        act(() => root.render(<AccountsChip view={VIEW} offer={null} now={NOW} onSwitch={onSwitch} />));
         act(() => { host.querySelector('[data-account-chip="claude"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
         return document.querySelector('[data-account-popover="claude"]') as HTMLElement;
     };
@@ -157,12 +157,11 @@ describe('the popover: the active account large on the left, the others in a ran
         expect(pop.querySelector(`[data-account="${C}"] [data-account-plan]`)!.textContent).toBe('Pro');
     });
 
-    it('Use another account and the Claude Design section stay reachable', () => {
-        const pop = open(vi.fn(), { state: 'needed', authorized: false, words: 'Needs sign-in' });
+    it('Use another account stays reachable', () => {
+        const pop = open();
         expect(pop.querySelector('[data-accounts-pane="others"] [data-action="account-use-another"]')).not.toBeNull();
         // Outside the column's scrolling list, so it never scrolls out of view (the real-app proof caught it at 640 px).
         expect(pop.querySelector('[data-accounts-others-list] [data-action="account-use-another"]')).toBeNull();
         expect(pop.querySelector('[data-accounts-others-list] [data-account]')).not.toBeNull();
-        expect(pop.querySelector('[data-design-auth]')).not.toBeNull();
     });
 });

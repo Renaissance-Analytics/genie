@@ -1,0 +1,66 @@
+/** WHAT A PERSON DOES IN A ROW over the debugger port, for the rows that press, read and look (Tynn #1292, #1293). Not a row itself. */
+import { spawnSync } from 'node:child_process';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { until } from './two-genies-relay.mjs';
+
+/** A press with the mouse, where nothing lies over it and it has come to rest. */
+export async function click(p, selector, ms = 20_000) {
+    await closeWhatsNew((expression) => p.evaluate(expression));
+    const spot = await until(() => p.evaluate(async (sel) => {
+        const find = () => [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0 && !x.disabled);
+        find()?.scrollIntoView({ block: 'nearest' });
+        const was = find()?.getBoundingClientRect();
+        await new Promise((done) => setTimeout(done, 250));
+        const e = find();
+        if (!was || !e) return null;
+        const b = e.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+        if (was.x !== b.x || was.y !== b.y) return null;
+        const top = document.elementFromPoint(x, y);
+        return top && (e.contains(top) || top.contains(e)) ? { x, y } : null;
+    }, selector), ms);
+    if (!spot) return false;
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    return true;
+}
+export const text = (p, sel) => p.evaluate((s) => document.querySelector(s)?.innerText?.replace(/\s+/g, ' ').trim() ?? null, sel);
+export const has = (p, sel, ms = 15_000) => until(() => p.evaluate((s) => document.querySelector(s) !== null, sel), ms);
+export const gone = (p, sel, ms = 15_000) => until(() => p.evaluate((s) => document.querySelector(s) === null, sel), ms);
+/**
+ * Windows PowerShell: the windows of the Genie started as `root` are brought back if minimised, and every other Genie's window is
+ * minimised, as a press on its own minimise button does it. By whose window it is, not by which lies on top: the one wanted may
+ * have been minimised itself, when the other one's turn came. `under`: the topmost of its own goes too, for the one behind it.
+ */
+const ONLY = (root, under) => `
+Add-Type -Namespace W -Name U -MemberDefinition @'
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+[DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+'@
+$parent = @{}
+Get-CimInstance Win32_Process | ForEach-Object { $parent[[int]$_.ProcessId] = [int]$_.ParentProcessId }
+$all = @(); $h = [IntPtr]::Zero
+while (($h = [W.U]::FindWindowEx([IntPtr]::Zero, $h, 'Chrome_WidgetWin_1', [NullString]::Value)) -ne [IntPtr]::Zero) { if ([W.U]::IsWindowVisible($h) -and [W.U]::GetWindowTextLength($h) -gt 0) { $all += $h } }
+$top = $${under ? 'true' : 'false'}
+foreach ($h in $all) {
+  $owner = [uint32]0; $null = [W.U]::GetWindowThreadProcessId($h, [ref]$owner)
+  $at = [int]$owner; $mine = $false
+  for ($n = 0; $n -lt 32 -and $at; $n++) { if ($at -eq ${Number(root)}) { $mine = $true; break }; $at = $parent[$at] }
+  if ($mine -and $top) { $top = $false; $null = [W.U]::ShowWindow($h, 6); "window $h of $owner, on top, minimised" }
+  elseif ($mine) { if ([W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 9); "window $h of $owner brought back" } else { "window $h of $owner stays" } }
+  elseif (-not [W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 6); "window $h of $owner minimised" }
+}
+`;
+/** Windows gives a page that another window covers wholly no presses and no pictures, so only the windows of `side` are left on the screen, and `page` is seen. */
+export async function uncover(side, page = side.page) {
+    if (process.platform !== 'win32') return;
+    const visible = () => page.evaluate('document.visibilityState === "visible"');
+    for (let n = 0; n < 4 && !(await visible()); n += 1) {
+        const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ONLY(side.child.pid, n % 2 === 1), 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+        console.log(`  ${side.name}'s window: ${(r.stdout || r.stderr || String(r.error)).trim().replace(/\s*\n\s*/g, '; ').slice(0, 300)}`);
+        await until(visible, 8_000);
+    }
+    if (!(await visible())) throw new Error(`${side.name}: its window is covered, so nothing pressed there would count`);
+}

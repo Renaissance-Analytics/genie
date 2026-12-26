@@ -15,7 +15,7 @@ export type AgentSyncState =
     | 'clash'
     /** A setting stays here: it holds a key or a folder of this computer, or Tynn refuses it. */
     | 'refused'
-    /** The signed-in person may not change this project's agents. */
+    /** The signed-in person may not change this project's agents, or has no such project: Tynn answers both alike. */
     | 'not-allowed'
     | 'archived'
     /** Tynn has no such agent (any more). */
@@ -46,7 +46,7 @@ const WORDS: Record<AgentSyncState, readonly [string, string]> = {
     waiting: ['Waiting for Tynn', 'A change made here is kept, and goes to Tynn by itself.'],
     clash: ['Differs from Tynn', 'Somebody else changed the same setting. Say below whose is used.'],
     refused: ['Something stays here', 'A setting is not sent to Tynn. It is named below.'],
-    'not-allowed': ['Not changed in Tynn', 'The person signed in here may not change this project’s agents in Tynn. The change is kept here.'],
+    'not-allowed': ['Not changed in Tynn', 'Tynn has no such project for the account signed in here, or that account may not change its agents. The change is kept here.'],
     archived: ['Archived in Tynn', 'This agent is archived in Tynn, so its settings stay here until it is restored there.'],
     gone: ['Not in Tynn', 'Tynn has no such agent, or not for the person signed in here. Its settings stay here.'],
     'other-account': ['Other Tynn account', 'A change was made under another Tynn account. It goes when that person signs in here again.'],

@@ -1,3 +1,4 @@
+import type { WaitingBadge } from './waiting.js';
 import { accountLine, type MoveAfter } from './account-move.js';
 import type { AccountPause } from './account-pause.js';
 import { minutesWords, type StalledTurn } from './hung-call.js';
@@ -360,7 +361,8 @@ export type DashboardColumn = 'agent' | 'workspace' | 'status' | 'target' | 'del
 export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
     agent: 'max-content',
     workspace: 'minmax(6rem,max-content)',
-    status: 'minmax(6rem,1fr)',
+    // Never narrower than its word and badges, which are read whole; only the detail after them is cut (Tynn #1337).
+    status: 'minmax(max-content,1fr)',
     target: 'minmax(6rem,2fr)',
     delivery: 'minmax(6rem,1.25fr)',
     comms: 'max-content',
@@ -412,8 +414,8 @@ export function agentColumnPx(names: readonly string[]): number {
 }
 
 /** The narrowest these columns can be laid out: the agent's estimate, each floor, the gaps between, the row's edge. */
-export function columnsMinPx(columns: readonly DashboardColumn[], names: readonly string[]): number {
-    const tracks = columns.reduce((sum, column) => sum + (column === 'agent' ? agentColumnPx(names) : COLUMN_MIN_PX[column]), 0);
+export function columnsMinPx(columns: readonly DashboardColumn[], names: readonly string[], status: number = COLUMN_MIN_PX.status): number {
+    const tracks = columns.reduce((sum, column) => sum + (column === 'agent' ? agentColumnPx(names) : column === 'status' ? status : COLUMN_MIN_PX[column]), 0);
     return tracks + COLUMN_GAP_PX * Math.max(0, columns.length - 1) + ROW_EDGE_PX;
 }
 
@@ -424,14 +426,37 @@ export function columnsMinPx(columns: readonly DashboardColumn[], names: readonl
  * dropped in `DROP_ORDER` until what is left fits `width` (the table's measured width); Agent and Status always stay.
  * `width: null` (not measured: a server render, a test with no layout) keeps every column given.
  */
-export function fitColumns(columns: readonly DashboardColumn[], { width, names }: { width: number | null; names: readonly string[] }): readonly DashboardColumn[] {
+export function fitColumns(columns: readonly DashboardColumn[], { width, names, status }: { width: number | null; names: readonly string[]; status?: number }): readonly DashboardColumn[] {
     if (width === null) return columns;
     let kept = [...columns];
     for (const drop of DROP_ORDER) {
-        if (columnsMinPx(kept, names) <= width) break;
+        if (columnsMinPx(kept, names, status) <= width) break;
         kept = kept.filter((column) => column !== drop);
     }
     return kept;
+}
+
+/** What a row's Status cell must show whole: its word, and a badge for each kind of thing that waits. */
+export interface StatusParts { readonly word: string; readonly badges: readonly WaitingBadge[] }
+
+/** The Status column's floor, estimated as the agent's is: the widest word with its badges, whole, or with their counts alone. */
+export function statusColumnPx(rows: readonly StatusParts[], short: boolean): number {
+    const px = ({ word, badges }: StatusParts): number => badges.length === 0 ? 0
+        : word.length * 7.3 + badges.reduce((sum, b) => sum + 6 + 18 + (short ? String(b.count) : b.label).length * 6, 0);
+    return Math.ceil(Math.max(COLUMN_MIN_PX.status, ...rows.map(px)));
+}
+
+/**
+ * THE COLUMNS THAT FIT, WITH WHAT WAITS (Tynn #1337). A badge is never cut and never lies over the next column, so the Status
+ * column's floor grows with it. Before that costs the board a column, or where there is no more to give, badges show their count
+ * alone (`short`), named in full for a screen reader and on hover.
+ */
+export function fitBoard(columns: readonly DashboardColumn[], { width, names, status }: { width: number | null; names: readonly string[]; status: readonly StatusParts[] }): { columns: readonly DashboardColumn[]; short: boolean } {
+    if (width === null || status.every((s) => s.badges.length === 0)) return { columns: fitColumns(columns, { width, names }), short: false };
+    const words = statusColumnPx(status, false), whole = fitColumns(columns, { width, names, status: words });
+    const counted = fitColumns(columns, { width, names, status: statusColumnPx(status, true) });
+    // In words wherever that costs nothing.
+    return whole.length === counted.length && columnsMinPx(whole, names, words) <= width ? { columns: whole, short: false } : { columns: counted, short: true };
 }
 
 /** The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). */

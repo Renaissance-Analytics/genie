@@ -171,7 +171,14 @@ describe('the capability table', () => {
         // 222 with `agents.settleTynnSync` (this host's value of a setting or Tynn's, Tynn #1005): a write, agent-scoped, with full control.
         expect(capabilityOf('agents.settleTynnSync')).toBe('write');
         expect(AGENT_SCOPED_METHODS).toContain('agents.settleTynnSync');
-        expect(REMOTE_METHODS.length).toBe(222);
+        // 228 with who has access to this machine (Tynn #1292): `access.read`, `.newLink`, `.endLink` and `.takeAway`, all local.
+        expect((['access.read', 'access.newLink', 'access.endLink', 'access.takeAway'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local', 'local']);
+        // 232 with locking it, narrowing whom it lets in, taking it off Tynn and adding it again (Tynn #1293), all local; nothing unlocks or widens.
+        expect((['access.lockMachine', 'access.letIn', 'access.remove', 'access.addAgain'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local', 'local']);
+        expect(REMOTE_METHODS.filter((m) => m.startsWith('access.'))).toHaveLength(8);
+        // 234 with an entry of a workspace's .codex/config.toml switched off and put back (Tynn #1246): writes, agent-scoped, with full control.
+        for (const method of ['agents.switchOffCodexEntry', 'agents.putBackCodexEntry'] as const) { expect(capabilityOf(method)).toBe('write'); expect(AGENT_SCOPED_METHODS).toContain(method); }
+        expect(REMOTE_METHODS.length).toBe(234);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);
@@ -215,6 +222,9 @@ describe('the capability table', () => {
         expect(capabilityOf('workspaces.createTynnProject')).toBe('write');
         expect(capabilityOf('workspaces.importedAgents')).toBe('read');
         expect(capabilityOf('workspaces.adoptAgent')).toBe('write');
+        // An archived agent brought back, and one that is not archived yet settled (Tynn #1275).
+        expect(capabilityOf('workspaces.restoreAgent')).toBe('write');
+        expect(capabilityOf('workspaces.settleLeaving')).toBe('write');
         expect(capabilityOf('workspaces.readSource')).toBe('read');
         for (const m of ['workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged'] as const) expect(capabilityOf(m)).toBe('write');
         expect(capabilityOf('agents.setDrivePages')).toBe('write');
