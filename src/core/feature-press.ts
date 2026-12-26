@@ -219,3 +219,6 @@ export function listedFeature(action: FeatureAction): { readonly work: AtWork; r
 
 /** A stop or a cancel, which waits for nothing asked before it. */
 export const goesFirst = (action: FeatureAction): boolean => rowOf(action)?.now === true;
+
+export const thingOf = (_action: FeatureAction): string | null => null;
+export const isStart = (_action: FeatureAction): boolean => false;

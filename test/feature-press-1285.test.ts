@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { FEATURE_PRESSES, goesFirst, listedFeature, pressOfFeature, pressOfSetting } from '../src/core/feature-press.js';
+import { FEATURE_PRESSES, goesFirst, isStart, thingOf, listedFeature, pressOfFeature, pressOfSetting } from '../src/core/feature-press.js';
 import { HOST_ACTIONS } from '../src/core/host-actions.js';
 import type { FeatureAction } from '../src/renderer/features.js';
 
@@ -59,6 +59,17 @@ describe('feature actions as presses', () => {
     });
     it('a stop and a cancel go first, and nothing else does', () => {
         expect(KINDS.filter((kind) => goesFirst(said(kind))).sort()).toEqual(['flows.stop', 'hosting.stopProcess', 'hosting.stopSite', 'integrations.githubCancelSignIn', 'keyring.cancel', 'remote.lock', 'services.stop', 'toolchain.stopCheck']);
+    });
+    it('what is stopped is named, so that what follows on the same one waits, and what it overtook does not start', () => {
+        const things = (kinds: readonly string[]) => kinds.filter((kind) => thingOf(said(kind)) !== null).sort();
+        const stops = KINDS.filter((kind) => goesFirst(said(kind)));
+        expect(things(stops)).toEqual(['flows.stop', 'hosting.stopProcess', 'hosting.stopSite', 'services.stop']);
+        expect(thingOf({ kind: 'hosting.startSite', siteId: 'a' })).toBe(thingOf({ kind: 'hosting.stopSite', siteId: 'a' }));
+        expect(thingOf({ kind: 'hosting.startSite', siteId: 'a' })).not.toBe(thingOf({ kind: 'hosting.stopSite', siteId: 'b' }));
+        expect(thingOf({ kind: 'hosting.startProcess', processId: 'a' })).not.toBe(thingOf({ kind: 'hosting.stopSite', siteId: 'a' }));
+        // What only looks waits for no Stop.
+        expect([thingOf({ kind: 'services.logs', serviceId: 'a' }), thingOf({ kind: 'hosting.openSite', siteId: 'a' }), thingOf({ kind: 'hosting.editSite', siteId: 'a' })]).toEqual([null, null, null]);
+        expect(KINDS.filter((kind) => isStart(said(kind))).sort()).toEqual(['flows.runNow', 'hosting.restartProcess', 'hosting.restartSite', 'hosting.runScheduledNow', 'hosting.startProcess', 'hosting.startSite', 'services.start']);
     });
     it('what only reads, or changes this window alone, is not listed; what takes minutes is listed for longer', () => {
         for (const kind of ['mail.list', 'browser.reload', 'knowledge.search', 'hosting.cancelForm', 'services.logs'] as const) expect(listedFeature(said(kind)), kind).toBeNull();
