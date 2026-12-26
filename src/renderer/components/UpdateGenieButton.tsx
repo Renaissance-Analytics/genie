@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { updateGenieButton, type TynnUpdateControls, type TynnUpdateSignal } from '../../core/tynn-update-notice.js';
 import type { GenieBridge } from '../bridge.js';
 import { HostButton } from './HostButton.js';
+import type { TynnTooOldView } from './TynnTooOldNotice.js';
 
 /** Genie's own update in one small button, for a line that says this Genie is too old for Tynn (Tynn #1313). */
-export function UpdateGenieButton({ updates, className = '' }: { readonly updates: TynnUpdateControls; readonly className?: string }) {
-    const button = updateGenieButton(updates.state);
+export function UpdateGenieButton({ updates, hostOlder = null, className = '' }: { readonly updates: TynnUpdateControls; readonly hostOlder?: TynnTooOldView['hostOlder']; readonly className?: string }) {
+    // A host older than this window is the launcher's to update: its Updates window, whatever the updater last said.
+    const button = hostOlder ? { ...updateGenieButton(null), label: 'Open Updates', action: 'launcher' as const, icon: 'download', note: `The host that runs this agent is Genie ${hostOlder.host}; this window is ${hostOlder.client}.` } : updateGenieButton(updates.state);
     const act = (): unknown => {
         if (button.action === 'check') return updates.check();
         if (button.action === 'download') return updates.download();
