@@ -53,17 +53,17 @@ describe('clearing the band without navigating', () => {
     });
 
     it('says what an approval asks once: on its card, and in the row where the card is elsewhere (Tynn #1332)', () => {
-        const long = `Allow npm run build? ${'--mode production '.repeat(12)}`;
-        const said = (html: string) => markupText(html, ' ').split('Allow npm run build?').length - 1;
+        const asks = 'Allow npm run build?\nIt writes to release/web.';
+        const said = (html: string, what = 'Allow npm run build?') => markupText(html, ' ').split(what).length - 1;
         for (const over of [{}, { initiallyExpanded: ['i1'] }]) {
-            const html = render({ items: [item({ title: long })], ...over });
+            const html = render({ items: [item({ title: asks })], ...over });
             expect(html).toContain('data-approval-question');
-            expect(said(html)).toBe(1);
+            expect([said(html), said(html, 'It writes to release/web.')]).toEqual([1, 1]);
             // The rest of the row stands as before.
             expect(html).toContain('data-deck-open="i1"');
         }
         // CONTROL: its notice has the card, so the row is where it is named.
-        const row = render({ items: [item({ title: long })], toastIds: new Set(['i1']) });
+        const row = render({ items: [item({ title: asks })], toastIds: new Set(['i1']) });
         expect(row).not.toContain('data-approval-question');
         expect(row).toContain('data-deck-title="i1"');
         expect(said(row)).toBe(1);
