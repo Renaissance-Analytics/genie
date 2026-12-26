@@ -67,6 +67,81 @@ export interface TakenOver {
 /** The highest number a file ever gave. */
 export const highestSeq = (mail: Pick<MailState, 'messages' | 'lastSeq'>): number => mail.messages.reduce((n, m) => Math.max(n, m.seq), mail.lastSeq ?? 0);
 
-export function takeOver(ours: MailState, _theirs: MailState, _facts: TakeOverFacts): TakenOver {
-    return { next: ours, added: [], updated: [], removed: [] };
+const readIn = (mail: MailState, m: InboxMessage): boolean => m.readAt !== null || m.seq <= (mail.cursors[m.to] ?? 0);
+const originOf = (m: InboxMessage): string | null => (m.origin ? `${m.origin.station}|${m.origin.id}` : null);
+
+/** The further of the two: what was settled stays settled. */
+function furtherOutbound(ours: OutboundState, theirs: OutboundState): OutboundState {
+    if (ours.state !== 'queued') return ours;
+    return theirs.state !== 'queued' || theirs.attempts > ours.attempts ? theirs : ours;
+}
+
+export function takeOver(ours: MailState, theirs: MailState, facts: TakeOverFacts): TakenOver {
+    const byId = new Map(ours.messages.map((m) => [m.id, m]));
+    const byKey = new Map(ours.messages.flatMap((m) => (m.key === undefined ? [] : [[m.key, m.id] as const])));
+    const byOrigin = new Map(ours.messages.flatMap((m) => { const o = originOf(m); return o === null ? [] : [[o, m.id] as const]; }));
+    const deleted = new Set((ours.deletedKeys ?? []).map((d) => d.key));
+    const had = new Set<string>();
+    const updated = new Map<string, InboxMessage>();
+    const added: InboxMessage[] = [];
+    let last = highestSeq(ours);
+
+    for (const t of [...theirs.messages].sort((a, b) => a.seq - b.seq)) {
+        const read = readIn(theirs, t);
+        const twin = byId.has(t.id) ? t.id : (t.key !== undefined ? byKey.get(t.key) : undefined) ?? byOrigin.get(originOf(t) ?? '');
+        if (twin === undefined) {
+            if (facts.gone(t.id) || (t.key !== undefined && deleted.has(t.key))) continue;
+            last = Math.max(last + 1, t.seq);
+            const { deliveryRefusal, ...plain } = t;
+            const message: InboxMessage = { ...plain, seq: last, readAt: t.readAt ?? (read ? facts.now : null), ...(deliveryRefusal && !read ? { deliveryRefusal } : {}) };
+            added.push(message);
+            byId.set(message.id, message);
+            if (message.key !== undefined) byKey.set(message.key, message.id);
+            const origin = originOf(message);
+            if (origin !== null) byOrigin.set(origin, message.id);
+            continue;
+        }
+        had.add(twin);
+        const mine = updated.get(twin) ?? byId.get(twin)!;
+        const mineRead = readIn(ours, mine);
+        let next = mine;
+        if (mine.readAt === null && read && !mineRead) {
+            const { deliveryRefusal: _over, ...rest } = next;
+            next = { ...rest, readAt: t.readAt ?? facts.now };
+        } else if (!mineRead && t.deliveryRefusal && !mine.deliveryRefusal) next = { ...next, deliveryRefusal: t.deliveryRefusal };
+        if (mine.outbound && t.outbound && furtherOutbound(mine.outbound, t.outbound) !== mine.outbound) next = { ...next, outbound: t.outbound };
+        // A receipt for mail to another workstation comes with no cursor of anybody's here.
+        if (next.outbound && next.readAt === null && t.readAt !== null) next = { ...next, readAt: t.readAt };
+        if (mine.origin && t.origin?.receiptSent && !mine.origin.receiptSent) next = { ...next, origin: { ...mine.origin, receiptSent: true } };
+        if (next !== mine) {
+            const at = added.findIndex((m) => m.id === twin);
+            if (at >= 0) added[at] = next; else updated.set(twin, next);
+            byId.set(twin, next);
+        }
+    }
+
+    const mark = theirs.copy ?? facts.moved;
+    const proves = facts.partial !== true && mark.db === facts.moved.db && highestSeq(theirs) >= mark.lastSeq;
+    const removed = proves ? ours.messages.filter((m) => !had.has(m.id) && facts.addedAt(m.id) <= mark.rev) : [];
+    const out = new Set(removed.map((m) => m.id));
+    for (const id of out) updated.delete(id);
+    const messages = [...ours.messages.flatMap((m) => (out.has(m.id) ? [] : [updated.get(m.id) ?? m])), ...added];
+
+    const cursors = { ...ours.cursors };
+    for (const who of new Set([...updated.values(), ...added].map((m) => m.to))) {
+        const cursor = cursors[who] ?? 0;
+        let to = 0, unread = Infinity;
+        for (const m of messages) if (m.to === who) { to = m.seq; if (m.readAt === null && m.seq > cursor) unread = Math.min(unread, m.seq); }
+        const next = unread === Infinity ? to : unread - 1;
+        if (next > cursor) cursors[who] = next;
+    }
+
+    const keys = [...(ours.deletedKeys ?? [])];
+    for (const d of theirs.deletedKeys ?? []) if (!deleted.has(d.key) && !byKey.has(d.key)) keys.push(d);
+    for (const m of removed) if (m.key !== undefined && !keys.some((k) => k.key === m.key)) keys.push({ key: m.key, id: m.id, seq: m.seq, sentAt: m.sentAt });
+    const v1Import = ours.v1Import?.sawV1 ? ours.v1Import : theirs.v1Import?.sawV1 ? theirs.v1Import : ours.v1Import ?? theirs.v1Import;
+    return {
+        next: { messages, cursors, lastSeq: Math.max(last, theirs.lastSeq ?? 0), ...(keys.length > 0 ? { deletedKeys: keys.slice(-DELETED_KEYS_KEPT) } : {}), ...(v1Import ? { v1Import } : {}) },
+        added, updated: [...updated.values()], removed,
+    };
 }

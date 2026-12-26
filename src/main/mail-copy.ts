@@ -1,4 +1,5 @@
-import type { Worker } from 'node:worker_threads';
+import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import type { MailDb } from './mail-db.js';
 
 /**
@@ -16,7 +17,56 @@ import type { MailDb } from './mail-db.js';
  */
 
 /** The worker's own source, as text, run with `eval`: a literal, never a function's `toString()` (files-watch-worker.ts says why). */
-export const MAIL_COPY_SOURCE = '';
+export const MAIL_COPY_SOURCE = [
+    "const { parentPort, workerData } = require('node:worker_threads');",
+    "const fs = require('node:fs');",
+    "const { basename, dirname, join } = require('node:path');",
+    "const { DatabaseSync } = require('node:sqlite');",
+    'const { db: file, json, seen, pid } = workerData;',
+    "const mark = () => { try { const s = fs.statSync(json); return s.size + ':' + s.mtimeMs; } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };",
+    "const temp = json + '.' + pid + '.copy.tmp';",
+    'const run = () => {',
+    '    if (mark() !== seen) return { foreign: true };',
+    '    const dir = dirname(json);',
+    // What a copy that was cut off left: this name's own, of any process.
+    "    for (const name of fs.readdirSync(dir)) if (name.startsWith(basename(json) + '.') && name.endsWith('.copy.tmp')) fs.rmSync(join(dir, name), { force: true });",
+    '    const db = new DatabaseSync(file, { readOnly: true });',
+    "    const fd = fs.openSync(temp, 'w');",
+    '    let rev = 0;',
+    '    try {',
+    "        db.exec('BEGIN');",
+    '        const part = db.prepare(\'SELECT value FROM meta WHERE key = ?\');',
+    '        const of = (key) => { const row = part.get(key); return row ? row.value : null; };',
+    "        rev = Number(of('rev'));",
+    '        let text = \'{"messages":[\', first = true;',
+    "        for (const row of db.prepare('SELECT message FROM mail ORDER BY seq, rowid').iterate()) {",
+    "            text += (first ? '' : ',') + row.message; first = false;",
+    "            if (text.length > 1048576) { fs.writeSync(fd, text); text = ''; }",
+    '        }',
+    '        const cursors = {};',
+    "        for (const row of db.prepare('SELECT participant, seq FROM cursors').all()) cursors[row.participant] = Number(row.seq);",
+    '        text += \'],"cursors":\' + JSON.stringify(cursors);',
+    "        for (const key of ['lastSeq', 'deletedKeys', 'v1Import']) { const value = of(key); if (value !== null) text += ',\"' + key + '\":' + value; }",
+    "        text += ',\"copy\":' + JSON.stringify({ db: JSON.parse(of('moved')).db, rev, lastSeq: Number(of('lastSeq') ?? 0) }) + '}';",
+    '        fs.writeSync(fd, text);',
+    "        db.exec('COMMIT');",
+    '        fs.fsyncSync(fd);',
+    '    } finally { fs.closeSync(fd); db.close(); }',
+    '    if (mark() !== seen) { fs.rmSync(temp, { force: true }); return { foreign: true }; }',
+    '    for (let n = 0; ; n += 1) {',
+    '        try { fs.renameSync(temp, json); break; } catch (e) {',
+    // Windows: a scanner holds the file for a moment.
+    "            if (n >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) { fs.rmSync(temp, { force: true }); throw e; }",
+    '            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);',
+    '        }',
+    '    }',
+    "    if (process.platform !== 'win32') { const d = fs.openSync(dir, 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } }",
+    '    return { rev, seen: mark() };',
+    '};',
+    'let said;',
+    'try { said = run(); } catch (e) { try { fs.rmSync(temp, { force: true }); } catch {} said = { failed: String(e && e.message || e) }; }',
+    'parentPort.postMessage(said);',
+].join('\n');
 
 export const MAIL_COPY_QUIET_MS = 3 * 60_000;
 export const MAIL_COPY_LONGEST_MS = 15 * 60_000;
@@ -26,7 +76,7 @@ export const MAIL_COPY_SOON_MS = 1_000;
 export const MAIL_COPY_AT_STOP_MS = 3_000;
 
 type CopyWorker = Pick<Worker, 'on' | 'terminate' | 'unref'>;
-export type Said = { readonly foreign: true } | { readonly failed: string } | { readonly rev: number; readonly seen: string | null };
+type Said = { readonly foreign: true } | { readonly failed: string } | { readonly rev: number; readonly seen: string | null };
 
 export interface MailCopyPorts {
     readonly db: Pick<MailDb, 'file' | 'rev' | 'seen' | 'copied' | 'sawCopy'>;
@@ -40,8 +90,95 @@ export interface MailCopyPorts {
 }
 
 export class MailCopier {
-    constructor(_ports: MailCopyPorts) { /* not yet */ }
-    changed(_soon = false): void { /* not yet */ }
-    async copy(): Promise<void> { /* not yet */ }
-    async stop(_limitMs: number = MAIL_COPY_AT_STOP_MS): Promise<void> { /* not yet */ }
+    readonly #ports: MailCopyPorts;
+    #timer: ReturnType<typeof setTimeout> | null = null;
+    /** When the first change came that no copy has. */
+    #since: number | null = null;
+    #soon = false;
+    #running: Promise<void> | null = null;
+    #worker: CopyWorker | null = null;
+    #stopped = false;
+
+    constructor(ports: MailCopyPorts) {
+        this.#ports = ports;
+        // What a crash kept from the copy.
+        if (ports.db.copied !== ports.db.rev) this.changed();
+    }
+
+    /** The mail changed. `soon`: something was deleted, and the copy still says it. */
+    changed(soon = false): void {
+        if (this.#stopped) return;
+        const now = Date.now();
+        this.#since ??= now;
+        this.#soon ||= soon;
+        const wait = this.#soon ? MAIL_COPY_SOON_MS : Math.max(0, Math.min(this.#ports.quietMs ?? MAIL_COPY_QUIET_MS, this.#since + (this.#ports.longestMs ?? MAIL_COPY_LONGEST_MS) - now));
+        if (this.#timer) clearTimeout(this.#timer);
+        this.#timer = setTimeout(() => { this.#timer = null; void this.copy(); }, wait);
+        this.#timer.unref?.();
+    }
+
+    /** One copy now, when there is something it lacks. One at a time: a second ask waits for the first and then looks again. */
+    async copy(): Promise<void> {
+        while (this.#running) await this.#running;
+        if (this.#ports.db.copied === this.#ports.db.rev) return;
+        this.#running = this.#once().finally(() => { this.#running = null; });
+        await this.#running;
+    }
+
+    async #once(): Promise<void> {
+        for (let tries = 0; tries < 2; tries += 1) {
+            this.#since = null;
+            this.#soon = false;
+            const said = await this.#ask();
+            if ('failed' in said) {
+                this.#ports.say(`the copy of the mail for older versions was not written: ${said.failed}`);
+                // Not at once: the reason is mostly still there. The next change, or this wait, asks again.
+                if (!this.#stopped) this.changed();
+                return;
+            }
+            if ('foreign' in said) {
+                try { await this.#ports.foreign(); } catch (error) {
+                    this.#ports.say(`what an older Genie did with the mail was not taken over yet: ${(error as Error).message}`);
+                    return;
+                }
+                continue;
+            }
+            this.#ports.db.sawCopy(said.seen, said.rev);
+            if (this.#ports.db.rev !== said.rev) this.changed();
+            return;
+        }
+        this.changed();
+    }
+
+    #ask(): Promise<Said> {
+        return new Promise((resolve) => {
+            const start = this.#ports.startWorker ?? ((source: string, workerData: unknown): CopyWorker => new Worker(source, { eval: true, workerData }));
+            let worker: CopyWorker;
+            try {
+                worker = start(MAIL_COPY_SOURCE, { db: this.#ports.db.file, json: join(this.#ports.dir, 'mail.json'), seen: this.#ports.db.seen, pid: process.pid });
+            } catch (error) {
+                resolve({ failed: (error as Error).message });
+                return;
+            }
+            this.#worker = worker;
+            worker.unref();
+            const end = (said: Said): void => { this.#worker = null; resolve(said); };
+            worker.on('message', (said: Said) => end(said));
+            worker.on('error', (error: Error) => end({ failed: error.message }));
+            worker.on('exit', () => end({ failed: 'it was stopped' }));
+        });
+    }
+
+    /** The last copy, at a clean stop: within `limitMs`, and what is not ready then is left as it was. */
+    async stop(limitMs: number = MAIL_COPY_AT_STOP_MS): Promise<void> {
+        this.#stopped = true;
+        if (this.#timer) clearTimeout(this.#timer);
+        this.#timer = null;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), limitMs); });
+        const how = await Promise.race([this.copy().then(() => 'done' as const), late]);
+        clearTimeout(timer);
+        if (how === 'late') this.#ports.say(`the copy of the mail for older versions was not ready within ${limitMs} ms of the stop; the one before stays`);
+        await this.#worker?.terminate();
+    }
 }
