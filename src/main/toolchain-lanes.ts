@@ -3,7 +3,7 @@ import { DEFAULT_LANGS, LANG_LABEL, type DefaultLang } from '../core/toolchain-d
 import { genieUpdates } from '../core/toolchain-update.js';
 import type { Platform } from '../core/toolchain.js';
 import type { FeaturePorts } from './feature-ipc.js';
-import type { LaneWork, WorkLanes } from './work-lanes.js';
+import type { WorkLanes } from './work-lanes.js';
 
 type Toolchain = NonNullable<FeaturePorts['toolchain']>;
 type Managed = 'node' | 'go' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java';
@@ -31,8 +31,7 @@ function lanesOf(tool: string): readonly string[] {
  * they only read.
  */
 export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platform): Toolchain {
-    const alone = <T>(work: LaneWork<T>): Promise<T> => lanes.run({ ...work, same: undefined });
-    const change = <T>(lane: string, says: string, run: () => T | Promise<T>, same?: string): Promise<T> => alone({ lanes: [lane], says, run, same });
+    const change = <T>(lane: string, says: string, run: () => T | Promise<T>, same?: string): Promise<T> => lanes.run({ lanes: [lane], says, run, same });
     const managed = <K extends Managed>(lang: K): Partial<Pick<Toolchain, K>> => {
         const own = tc[lang];
         if (own === undefined) return {};
@@ -41,7 +40,7 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
         return { [lang]: {
             ...own,
             // Without the person's yes nothing is done, so nothing is waited for.
-            install: (version: string, consent: boolean) => (consent !== true ? install(version, consent) : alone({ lanes: [at], says: `the ${label} install`, same: `install ${lang} ${version}`, endable: true, run: () => install(version, consent) })),
+            install: (version: string, consent: boolean) => (consent !== true ? install(version, consent) : lanes.run({ lanes: [at], says: `the ${label} install`, same: `install ${lang} ${version}`, endable: true, run: () => install(version, consent) })),
             remove: (version: string) => change(at, `the ${label} removal`, () => (tc.defaults?.list()[lang] === version ? isDefault(lang, version) : remove(version))),
         } } as unknown as Partial<Pick<Toolchain, K>>;
     };
@@ -49,21 +48,21 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
         ...tc,
         update: (tool, version, progress, elevate, options) => {
             const run = () => tc.update(tool, version, progress, elevate, options), same = `update ${tool} ${version ?? ''} ${options?.systemUpdate === true}`;
-            if (genieUpdates(tool, platform)) return alone({ lanes: [langLane(tool)], says: `the ${LANG_LABEL[tool]} update`, same, endable: true, run });
-            return alone({ lanes: lanesOf(tool), says: `the update of ${named(tool)}`, same, run });
+            if (genieUpdates(tool, platform)) return lanes.run({ lanes: [langLane(tool)], says: `the ${LANG_LABEL[tool]} update`, same, endable: true, run });
+            return lanes.run({ lanes: lanesOf(tool), says: `the update of ${named(tool)}`, same, run });
         },
         ...(tc.repairCli ? { repairCli: (provider, progress) => { const tool = CLI_TOOL[provider] ?? provider; return change(`tool ${tool}`, `the repair of ${named(tool)}`, () => tc.repairCli!(provider, progress), `repair ${tool}`); } } : {}),
         ...(tc.install ? { install: (tool, consent, elevate, options) => {
             const run = () => tc.install!(tool, consent, elevate, options);
             if (consent !== true) return run();
-            return alone({ lanes: lanesOf(tool), says: `the install of ${named(tool)}`, same: `install ${tool} ${options?.systemUpdate === true}`, run });
+            return lanes.run({ lanes: lanesOf(tool), says: `the install of ${named(tool)}`, same: `install ${tool} ${options?.systemUpdate === true}`, run });
         } } : {}),
         // It reads what is there, and takes a language's lane only for what it changes (toolchain-ops.ts `turn`): two presses are one check.
-        ...(tc.repair ? { repair: () => alone({ lanes: [], says: 'the repair', same: 'repair', run: () => tc.repair!() }) } : {}),
+        ...(tc.repair ? { repair: () => lanes.run({ lanes: [], says: 'the repair', same: 'repair', run: () => tc.repair!() }) } : {}),
         ...(tc.startDocker ? { startDocker: (elevate) => change('tool docker', 'Docker starting', () => tc.startDocker!(elevate), 'start docker') } : {}),
         ...(tc.php ? { php: {
             ...tc.php,
-            install: (version, consent) => (consent !== true ? tc.php!.install(version, consent) : alone({ lanes: [langLane('php')], says: 'the PHP install', same: `install php ${version}`, endable: true, run: () => tc.php!.install(version, consent) })),
+            install: (version, consent) => (consent !== true ? tc.php!.install(version, consent) : lanes.run({ lanes: [langLane('php')], says: 'the PHP install', same: `install php ${version}`, endable: true, run: () => tc.php!.install(version, consent) })),
             // The sites that hold it are read when its turn comes: one may have been set to it meanwhile.
             remove: (version, pins) => change(langLane('php'), 'the PHP removal', () => (tc.defaults?.list().php === version ? isDefault('php', version) : tc.php!.remove(version, typeof pins === 'function' ? pins() : pins))),
             ...(tc.php.installVcRuntime ? { installVcRuntime: (version: string) => change(PACKAGES, 'the install of the Visual C++ runtime', () => tc.php!.installVcRuntime!(version), `vc ${version}`) } : {}),
@@ -73,7 +72,7 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
             ...tc.playwright,
             install: (version, browsers, consent) => {
                 const run = () => tc.playwright!.install(version, browsers, consent);
-                return consent !== true ? run() : alone({ lanes: ['playwright'], says: 'the install of Playwright’s browsers', same: `playwright ${version ?? PLAYWRIGHT_STABLE} ${[...new Set(browsers.length > 0 ? browsers : MANAGED_BROWSERS)].sort().join(' ')}`, endable: true, run });
+                return consent !== true ? run() : lanes.run({ lanes: ['playwright'], says: 'the install of Playwright’s browsers', same: `playwright ${version ?? PLAYWRIGHT_STABLE} ${[...new Set(browsers.length > 0 ? browsers : MANAGED_BROWSERS)].sort().join(' ')}`, endable: true, run });
             },
         } } : {}),
         ...(tc.defaults ? { defaults: { ...tc.defaults, free: (lang) => lanes.free(langLane(lang)), set: (lang, version) => change(langLane(lang), `the change of ${LANG_LABEL[lang]}’s default`, () => tc.defaults!.set(lang, version)) } } : {}),

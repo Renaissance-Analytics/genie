@@ -263,7 +263,7 @@ export function lanesOf(action: FeatureAction, window: string): readonly string[
  * done once. `null`: each press is its own.
  */
 export function sameFeature(action: FeatureAction): string | undefined {
-    return action.kind === 'toolchain.check' ? action.kind : undefined;
+    return action.kind === 'toolchain.check' || (action.kind.startsWith('toolchain.') && rowOf(action)?.once === true) ? JSON.stringify(Object.entries(action).sort(([a], [b]) => (a < b ? -1 : 1))) : undefined;
 }
 
 const LANE_WORDS: Readonly<Record<string, string>> = {
