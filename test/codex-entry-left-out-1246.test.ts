@@ -136,7 +136,7 @@ describe('an agent’s start', () => {
             `process.stdin.on('data', (data) => appendFileSync(${JSON.stringify(asked)}, data));`,
             `await import(${JSON.stringify(pathToFileURL(resolve('scripts/stub-codex.mjs')).href)});`, ''].join('\n')));
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'codex', name: 'atlas' });
-        const host = new SessionHost({ userData: dir, stopGraceMs: 0, mcpServersFor: () => servers, ...(noteLeftOut ? { noteLeftOut } : {}) });
+        const host = new SessionHost({ userData: dir, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, stopGraceMs: 0, mcpServersFor: () => servers, ...(noteLeftOut ? { noteLeftOut } : {}) });
         hosts.push(host);
         expect(host.start(record, ws)).toEqual({ ok: true });
         const frames = (): Array<{ method?: string; params?: { config?: { mcp_servers?: Record<string, { url?: string; enabled?: boolean }> } } }> => (existsSync(asked) ? readFileSync(asked, 'utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : []);
