@@ -169,7 +169,7 @@ describe('the lock on a cloud machine', () => {
     });
     it('and it is in what a window is given to draw', async () => {
         const replica = new RemoteAccessReplica('studio', async () => host.status());
-        const drawn = () => machineFeatureSnapshot({ remote: replica, pairing: replica.pairing, pluginsDir: '', catalogDefinitions: () => [], settings: { snapshot: () => ({}) }, plugins: { list: () => [] }, integrations: { list: () => [] } } as never, {} as never, {}).remote;
+        const drawn = () => machineFeatureSnapshot({ remote: replica, pairing: replica.pairing, pluginsDir: '', catalogDefinitions: () => [], settings: { snapshot: () => ({}) }, plugins: { list: () => [] }, integrations: () => ({}) } as never, {} as never, {}).remote;
         await replica.refresh();
         expect(drawn()).not.toHaveProperty('neverLocks');
         cloud(true);
