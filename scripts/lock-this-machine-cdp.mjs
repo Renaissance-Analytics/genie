@@ -15,6 +15,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { HOST_NAME, HOST_WORKSTATION, Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
@@ -70,7 +71,7 @@ async function answers(method, path, body, side) {
 const holding = () => { let go; tynn.hold = new Promise((r) => { go = r; }); return () => { tynn.hold = null; go(); }; };
 
 /** The mouse off everything, what moves come to rest, and no note over the page of what this machine has no network for. */
-const shot = async (p, name) => { await p.evaluate(() => { for (const b of document.querySelectorAll('button')) if (b.innerText === 'Dismiss') b.click(); return true; }); await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1100, y: 868, button: 'none' }); await sleep(500); await p.shot(join(OUT, `${name}.png`)); };
+const shot = async (p, name) => { await closeWhatsNew((expression) => p.evaluate(expression)); await p.evaluate(() => { for (const b of document.querySelectorAll('button')) if (b.innerText === 'Dismiss') b.click(); return true; }); await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1100, y: 868, button: 'none' }); await sleep(500); await p.shot(join(OUT, `${name}.png`)); };
 const go = async (p, route) => { await p.evaluate((r) => { window.location.hash = r; return true; }, route); await sleep(400); };
 const type = async (p, selector, words) => {
     await click(p, selector);
@@ -96,7 +97,7 @@ async function visit(g, side) {
     const p = await Page.connect(target.webSocketDebuggerUrl);
     await waitForPageProbe(p);
     await p.size(1440, 900);
-    const letIn = () => g.host.page.evaluate(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (!b || b.disabled) return false; b.click(); return true; });
+    const letIn = async () => { await closeWhatsNew((expression) => g.host.page.evaluate(expression)); return g.host.page.evaluate(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (!b || b.disabled) return false; b.click(); return true; }); };
     check(await until(async () => { if (await letIn()) say('  the person there let them in'); return isIn(p); }, 60_000, 700), `0-CONTROL-the-${side.name}-is-connected`);
     return p;
 }

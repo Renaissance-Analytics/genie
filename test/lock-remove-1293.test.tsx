@@ -192,7 +192,7 @@ describe('the page', () => {
         await press('[data-action="lock-machine"]'); await press('[data-action="dialog-cancel"]');
         expect([q('[data-lock-machine]'), api.lock.mock.calls.length]).toEqual([null, 0]);
         await press('[data-action="lock-machine"]'); await press('[data-action="lock-confirm"]');
-        expect(document.querySelector('[data-action-refused="access.lock"]')?.textContent).toContain('Tynn could not be reached (offline)');
+        expect(document.querySelector('[data-action-refused="access.lockMachine"]')?.textContent).toContain('Tynn could not be reached (offline)');
         expect(q('[data-lock-machine]')).not.toBeNull();
     });
     it('a locked machine takes access away and nothing else, and the page says why; there is no Unlock in Genie', async () => {

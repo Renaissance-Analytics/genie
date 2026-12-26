@@ -199,7 +199,7 @@ export function accessOwnAnswers(port: () => WhoHasAccessApi | null): Partial<Re
             const p = (arg ?? {}) as { id?: unknown; by?: unknown };
             return typeof p.id === 'string' && p.id !== '' && (p.by === 'share' || p.by === 'invite') ? api.takeAway({ id: p.id, by: p.by }) : Promise.resolve(no);
         }),
-        'access.lock': here((api) => api.lock()),
+        'access.lockMachine': here((api) => api.lock()),
         'access.letIn': here((api, arg) => api.letFewerIn(typeof arg === 'string' ? arg : '')),
         'access.remove': here((api) => api.remove()),
         'access.addAgain': here((api) => api.addAgain()),

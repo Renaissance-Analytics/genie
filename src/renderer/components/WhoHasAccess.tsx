@@ -271,7 +271,7 @@ function LetInDialog({ name, tynn, setUp, authenticator, pairedDevices, onClose,
 
 function LockDialog({ name, tynn, pairedDevices, onClose, run }: { name: string; tynn: string; pairedDevices: (() => void) | undefined; onClose: () => void; run: () => Promise<AccessAnswer> }) {
     return (
-        <MachineDialog icon="lock" title={`Lock ${name}?`} mark={{ 'data-lock-machine': '' }} onClose={onClose} confirm={<HostButton action="access.lock" size="sm" color="red" data-action="lock-confirm" run={run}>Lock it</HostButton>}>
+        <MachineDialog icon="lock" title={`Lock ${name}?`} mark={{ 'data-lock-machine': '' }} onClose={onClose} confirm={<HostButton action="access.lockMachine" size="sm" color="red" data-action="lock-confirm" run={run}>Lock it</HostButton>}>
             <p>Everybody connected through Tynn is cut off now, you included if you are connected from somewhere else. Nobody can connect through Tynn until you unlock it.</p>
             <p className="text-xs text-[var(--fg-3)]">You unlock it on {tynn}, not here. Genie on this computer goes on working.</p>
             <ByPin open={pairedDevices} />

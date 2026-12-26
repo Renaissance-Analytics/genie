@@ -174,7 +174,7 @@ describe('the capability table', () => {
         // 226 with who has access to this machine (Tynn #1292): `access.read`, `.newLink`, `.endLink` and `.takeAway`, all local.
         expect((['access.read', 'access.newLink', 'access.endLink', 'access.takeAway'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local', 'local']);
         // 230 with locking it, narrowing whom it lets in, taking it off Tynn and adding it again (Tynn #1293), all local; nothing unlocks or widens.
-        expect((['access.lock', 'access.letIn', 'access.remove', 'access.addAgain'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local', 'local']);
+        expect((['access.lockMachine', 'access.letIn', 'access.remove', 'access.addAgain'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local', 'local']);
         expect(REMOTE_METHODS.filter((m) => m.startsWith('access.'))).toHaveLength(8);
         expect(REMOTE_METHODS.length).toBe(230);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {

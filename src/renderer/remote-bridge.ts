@@ -640,7 +640,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             newLink: (input) => answer('access.newLink', { workspaceId: input.workspaceId, capability: input.capability, expiresInDays: input.expiresInDays }),
             endLink: (id) => answer('access.endLink', id),
             takeAway: (person) => answer('access.takeAway', { id: person.id, by: person.by }),
-            lock: () => answer('access.lock'),
+            lock: () => answer('access.lockMachine'),
             letFewerIn: (code) => answer('access.letIn', code),
             remove: () => answer('access.remove'),
             addAgain: () => answer('access.addAgain'),
