@@ -4,7 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Approval } from '../src/core/approval.js';
 import { AUTONOMY_UNTRUSTED } from '../src/core/agent-ops.js';
+import type { DeckItem } from '../src/core/deck.js';
 import { ApprovalHold, ApprovalHoldContext } from '../src/renderer/approval-hold.js';
+import { useApprovalToasts } from '../src/renderer/components/ApprovalToasts.js';
 import { ApprovalCard, type ApprovalCardProps } from '../src/renderer/components/ApprovalCard.js';
 
 /**
@@ -88,6 +90,22 @@ describe('the letters', () => {
             show(card({ approval: four, ...where }));
             expect(letters()).toEqual([null, null, null, null]);
         }
+    });
+});
+
+describe('a request that comes while Do Not Disturb is on', () => {
+    it('is never drawn as a notice, not for one draw: its card in the chat and on the page would go and come back', () => {
+        const asks: DeckItem = { id: 'approval:kai', source: 'agent-question', agentId: 'kai', agentName: 'kai', workspaceId: null, title: 'npm test', request: 'req_a', blocking: true, priority: 'normal', at: 1, answer: { kind: 'inline', options: four.options }, forwardedFrom: null };
+        const drawn = (quiet: boolean): (readonly string[])[] => {
+            const views: (readonly string[])[] = [];
+            const Stack = ({ items }: { items: readonly DeckItem[] }) => { views.push(useApprovalToasts(items, quiet).view.ids); return null; };
+            const none: readonly DeckItem[] = [], one: readonly DeckItem[] = [asks];
+            act(() => root.render(<Stack key={String(quiet)} items={none} />));
+            act(() => root.render(<Stack key={String(quiet)} items={one} />));
+            return views;
+        };
+        expect(drawn(true).filter((ids) => ids.length > 0)).toEqual([]);
+        expect(drawn(false).at(-1)).toEqual(['approval:kai']); // CONTROL
     });
 });
 
