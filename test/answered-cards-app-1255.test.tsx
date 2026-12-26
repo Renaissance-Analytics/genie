@@ -64,7 +64,7 @@ beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; told = []; page = document
 afterEach(() => { act(() => root.unmount()); page.remove(); phone.bridge = null; at('about:blank'); });
 const settle = async () => { for (let i = 0; i < 4; i += 1) await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 /** Drawn, and past the half second in which a card takes no answer (Tynn #1332). */
-const rested = async () => { await settle(); await act(async () => { await new Promise((done) => setTimeout(done, REST_MS + 30)); }); };
+const rested = async () => { await settle(); await act(async () => { await new Promise((done) => setTimeout(done, REST_MS + 200)); }); };
 
 const WINDOWS = [
     ['the desktop window', '[data-approval-toast]', async (host: GenieBridge) => { at('http://desk.example/#genie://dashboard'); await act(async () => { root.render(<App bridge={host} />); }); }],

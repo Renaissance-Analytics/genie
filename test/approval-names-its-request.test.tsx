@@ -130,7 +130,7 @@ describe('the window', () => {
     }) as T;
     const settle = async () => { for (let i = 0; i < 4; i += 1) await act(async () => { await tick(); }); };
     /** A request's answers are off for its first half second on screen. */
-    const rested = () => act(async () => { await new Promise((done) => setTimeout(done, REST_MS + 30)); });
+    const rested = () => act(async () => { await new Promise((done) => setTimeout(done, REST_MS + 200)); });
     const drawn = async () => { for (let i = 0; i < 100 && !page.querySelector('[data-approval-option]'); i += 1) await settle(); };
     const button = (option: string) => page.querySelector<HTMLButtonElement>(`[data-approval] [data-approval-option="${option}"]`);
 

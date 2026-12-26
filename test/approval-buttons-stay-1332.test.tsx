@@ -18,19 +18,27 @@ const four: Approval = {
 };
 const next: Approval = { ...four, question: 'npm publish', request: 'req_b' };
 
-let root: Root, host: HTMLDivElement, answered: string[], hold: ApprovalHold;
+let root: Root, host: HTMLDivElement, answered: string[], hold: ApprovalHold, frames: Map<number, FrameRequestCallback>, asked: number;
 beforeEach(() => {
     vi.useFakeTimers();
+    // A frame comes when a test says so: a slow computer's late, a hidden window's never.
+    frames = new Map(); asked = 0;
+    vi.stubGlobal('requestAnimationFrame', (then: FrameRequestCallback) => { frames.set(++asked, then); return asked; });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id); });
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); answered = []; hold = new ApprovalHold();
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const card = (over: Partial<ApprovalCardProps> & { approval: Approval }) => <ApprovalCard key={over.approval.request} answering={null} onAnswer={(id) => { answered.push(`${over.approval.request} ${id}`); }} {...over} />;
 const show = (...cards: ReactNode[]): void => act(() => root.render(<ApprovalHoldContext.Provider value={hold}>{cards.map((c, i) => <div key={i} data-at={i}>{c}</div>)}</ApprovalHoldContext.Provider>));
 const button = (id: string, at = 0) => host.querySelector<HTMLButtonElement>(`[data-at="${at}"] [data-approval-option="${id}"]`)!;
 const off = (at = 0): boolean[] => four.options.map((o) => button(o.id, at).disabled);
 const later = (ms: number): void => { act(() => { vi.advanceTimersByTime(ms); }); };
+const frame = (): void => { act(() => { const now = [...frames.values()]; frames.clear(); for (const then of now) then(performance.now()); }); };
+/** The second frame says that the first is on the screen. */
+const painted = (): void => { frame(); frame(); };
+const rested = (): void => { painted(); later(500); };
 const ALL = [true, true, true, true], NONE = [false, false, false, false];
 
 describe('what became of an answer', () => {
@@ -86,11 +94,12 @@ describe('the letters', () => {
 describe('a press is for what the person saw', () => {
     it('a request that has just come up takes no answer for half a second, and then does', () => {
         show(card({ approval: four }));
-        later(500);
+        rested();
         expect(off()).toEqual(NONE); // CONTROL
         show(card({ approval: next }));
         expect(off()).toEqual(ALL);
         act(() => { button('once').click(); });
+        painted();
         later(499);
         expect([off(), answered]).toEqual([ALL, []]);
         later(1);
@@ -99,9 +108,87 @@ describe('a press is for what the person saw', () => {
         expect(answered).toEqual(['req_b once']);
     });
 
+    it('the half second begins when it is on the screen: a slow first frame takes none of it', () => {
+        show(card({ approval: four }));
+        later(300);
+        frame(); // It is about to be painted.
+        later(300);
+        frame(); // It has been.
+        later(499);
+        expect(off()).toEqual(ALL);
+        later(1);
+        expect(off()).toEqual(NONE);
+    });
+
+    it('and it begins again when another card of it comes up before it is over, for both', () => {
+        show(card({ approval: four }));
+        painted();
+        later(400);
+        show(card({ approval: four }), card({ approval: four, compact: true, heldAs: 'request:req_a' }));
+        painted();
+        later(499);
+        expect([off(0), off(1)]).toEqual([ALL, ALL]);
+        later(1);
+        expect([off(0), off(1)]).toEqual([NONE, NONE]);
+    });
+
+    it('but a card that keeps coming back is live a second and a half after it first came up, and stays so', () => {
+        for (let at = 0; at < 1_400; at += 200) {
+            show(card({ approval: four }));
+            painted();
+            later(100);
+            show(null);
+            later(100);
+        }
+        show(card({ approval: four }));
+        painted();
+        later(99);
+        expect(off()).toEqual(ALL);
+        later(1);
+        expect(off()).toEqual(NONE);
+        show(null);
+        show(card({ approval: four }));
+        expect(off()).toEqual(NONE);
+    });
+
+    it('a window that is not seen draws no frame: there it is live after that second and a half', () => {
+        show(card({ approval: four }));
+        later(1_499);
+        expect(off()).toEqual(ALL);
+        later(1);
+        expect(off()).toEqual(NONE);
+        painted();
+        later(2_000);
+        expect(off()).toEqual(NONE);
+    });
+
+    it('once live it is live: a button held down stays on while cards of it, and of another request, come up', () => {
+        show(card({ approval: four }));
+        rested();
+        const held = button('once');
+        act(() => { held.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
+        const stays = (): void => expect([button('once') === held, off(0)]).toEqual([true, NONE]);
+        show(card({ approval: four }), card({ approval: four, compact: true, heldAs: 'request:req_a' }));
+        stays();
+        expect(off(1)).toEqual(NONE);
+        show(card({ approval: four }), card({ approval: next }));
+        stays();
+        painted(); later(200);
+        show(card({ approval: four }), null, card({ approval: next }));
+        stays();
+        painted(); later(200);
+        stays();
+        act(() => { held.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); held.click(); });
+        expect(answered).toEqual(['req_a once']);
+        // And what was taken stays taken while the next one comes back.
+        show(card({ approval: four, answering: 'once' }), card({ approval: next }));
+        rested();
+        expect([answered, off(0), off(1)]).toEqual([['req_a once'], ALL, NONE]);
+    });
+
     it('it rests once: drawn again, or in a second place, it is live at once', () => {
         show(card({ approval: four }));
-        later(500);
+        rested();
         show(null);
         show(card({ approval: four }), card({ approval: four, compact: true, heldAs: 'request:req_a' }));
         expect([off(0), off(1)]).toEqual([NONE, NONE]);
@@ -109,7 +196,7 @@ describe('a press is for what the person saw', () => {
 
     it('an answer pressed on one, every other one takes none for half a second: it may have moved under the mouse', () => {
         show(card({ approval: four }), card({ approval: next }));
-        later(500);
+        rested();
         expect([off(0), off(1)]).toEqual([NONE, NONE]); // CONTROL
         act(() => { button('once', 0).click(); });
         expect(off(1)).toEqual(ALL);
@@ -124,7 +211,7 @@ describe('a press is for what the person saw', () => {
         show(card({ approval: { ...four, why: AUTONOMY_UNTRUSTED }, onTrustWorkspace: trusted }));
         const trust = () => host.querySelector<HTMLButtonElement>('[data-action="approval-trust-workspace"]')!;
         expect(trust().disabled).toBe(true);
-        later(500);
+        rested();
         expect(trust().disabled).toBe(false);
     });
 });
