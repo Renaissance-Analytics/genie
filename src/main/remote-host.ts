@@ -375,6 +375,7 @@ const ANSWERED_ALONE: readonly unknown[] = ['inbox.thread', 'inbox.search', 'inb
 
 const isSetMode = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setMode';
 const isSetAgentMail = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setAgentMail';
+const isAskLock = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.askLock';
 const isAnswerPair = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.answerPair';
 
 export class RemoteHost {
@@ -1485,6 +1486,9 @@ export class RemoteHost {
 
         // Whose agents may write here (Tynn #1268), the same: nobody turns their own back on.
         if (method === 'features.act' && isSetAgentMail(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`whose agents may write to ${this.#hostName} is set on its own screen, never from another device`);
+
+        // Whether this machine is still locked at Tynn (Tynn #1355), the same: it is asked for the person at its screen.
+        if (method === 'features.act' && isAskLock(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`whether ${this.#hostName} is still locked is asked on its own screen, never from another device`);
 
         // A phone has no terminals (genie#1346): refused here, before anything on the host is asked.
         if (connection.profile === 'mobile' && PHONE_REFUSES(method)) return refuse(`a phone has no terminals; open one on ${this.#hostName}`);

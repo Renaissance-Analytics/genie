@@ -23,6 +23,8 @@ export interface RemoteAccessView {
     neverLocks?(): boolean;
     /** This machine is locked at Tynn (Tynn #1351). */
     machineLock?(): MachineLockView | null;
+    /** genie-host knows `askLock` (Tynn #1355). */
+    asksLock?(): boolean;
     activePin(): { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751). */
     pinEnded?(): PinEnded | null;
@@ -79,6 +81,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     locked(): boolean { return this.#status.locked; }
     neverLocks(): boolean { return this.#status.neverLocks === true; }
     machineLock(): MachineLockView | null { return this.#status.machineLock ?? null; }
+    asksLock(): boolean { return this.#status.asksLock === true; }
     activePin(): { code: string; expiresAt: number } | null { return this.#status.pin; }
     pinEnded(): PinEnded | null { return this.#status.pinEnded ?? null; }
     devices(): Device[] { return [...this.#status.devices]; }

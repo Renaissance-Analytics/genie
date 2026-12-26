@@ -11,9 +11,9 @@ const subscribe = (l: () => void): (() => void) => { listeners.add(l); return ()
 
 export function useLockAsk(): LockAsk { return useSyncExternalStore(subscribe, () => now, () => now); }
 
-/** Whether this window asks: it is this machine's own, and Tynn can be asked for whoever is signed in. */
+/** Whether this window asks: it is this machine's own, its genie-host knows the question, and Tynn can be asked for whoever is signed in. */
 export function mayAskLock(elsewhere: boolean, remote: RemoteSection | null | undefined): boolean {
-    return !elsewhere && remote?.machineLock !== undefined && remote.machineLock.signedOut !== true;
+    return !elsewhere && remote?.asksLock === true && remote.machineLock !== undefined && remote.machineLock.signedOut !== true;
 }
 
 /**

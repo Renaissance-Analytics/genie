@@ -261,6 +261,9 @@ export class HostFeatures {
         if (action.kind === 'remote.setAgentMail' && context.origin !== 'local-window') {
             throw new Error('whose agents may write here is set on this machine’s own screen, never from another device');
         }
+        if (action.kind === 'remote.askLock' && context.origin !== 'local-window') {
+            throw new Error('whether this machine is still locked is asked on its own screen, never from another device');
+        }
         const machine = this.ports.machine?.effectsFor?.(context) ?? this.ports.machine?.effects;
         const tc = machine?.toolchain;
         // This caller's elevation (Tynn #973): an elevated install or update asks THIS connection for the password.
