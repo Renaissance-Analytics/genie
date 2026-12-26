@@ -227,6 +227,18 @@ describe('what an agent’s page and its card are given', () => {
         expect(page({ reason: 'The connection closed.', fixes: ['Restart'] }), 'CONTROL').toBe(`The connection closed.${TURN}`);
     });
 
+    it('the chat says it too, under the same sentence; with nothing to say it has the sentence alone', () => {
+        const reason = `Codex did not start: ${FILE} is not valid TOML at line 2, column 11.`;
+        const chat = (failure: NonNullable<LiveSession['failure']>) => {
+            const detail: ChatDetail = { agent: { id: 'a1', name: 'atlas', provider: 'codex', fidelity: 'declared' }, session: { running: false, turnState: 'failed', startedAt: 1, pendingApproval: null, failure, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null }, rows: [] };
+            const thread: ChatThread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: chatContext(detail), messages: chatMessages(detail) };
+            act(() => root.render(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} />));
+            return [q('[data-chat-error]')?.textContent, q('[data-chat-error] [data-failure-note]')?.textContent ?? null];
+        };
+        expect(chat({ reason, fixes: ['Restart'], atStart: true, note: WHY })).toEqual([`${reason}${WHY}`, WHY]);
+        expect(chat({ reason, fixes: ['Restart'], atStart: true })).toEqual([reason, null]);
+    });
+
     it('a run that came up and then failed did not fail at its start', async () => {
         vi.stubEnv('CODEX_HOME', dir); vi.stubEnv('GENIE2_CODEX_BINARY', process.execPath); mkdirSync(join(dir, 'ws'), { recursive: true });
         let events: DriverEvents | null = null, up = () => {};
