@@ -21,6 +21,8 @@ import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot } from '../src/renderer/br
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { Shell, type ShellProps } from '../src/renderer/Shell.js';
+import type { LiveSession } from '../src/core/roster.js';
+import { AgentView } from '../src/renderer/components/AgentView.js';
 import { McpServerSwitches } from '../src/renderer/components/AgentSkills.js';
 import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyout.js';
 import { StartFailureCard } from '../src/renderer/components/StartFailureCard.js';
@@ -177,13 +179,14 @@ describe('what an agent’s page and its card are given', () => {
         expect((await open()).find(id)).not.toHaveProperty('mcpLeftOut');
     });
 
+    const WHY = 'Genie does not switch off the server "keep": it also limits what this agent may do.';
     const failed = async (offered: boolean, problem: string) => {
         vi.stubEnv('CODEX_HOME', dir); vi.stubEnv('GENIE2_CODEX_BINARY', process.execPath);
         mkdirSync(join(dir, 'ws', '.codex'), { recursive: true }); writeFileSync(join(dir, 'ws', '.codex', 'config.toml'), '[mcp_servers.keep]\nenabled = true\n');
         let events: DriverEvents | null = null;
         const driverFor: DriverFor = () => ({ events: own }) => { events = own; return { start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null, ready: new Promise<void>(() => {}) }; };
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'atlas' });
-        const host = new SessionHost({ userData: dir, driverFor, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, stopGraceMs: 0, codexSwitchOffered: () => offered });
+        const host = new SessionHost({ userData: dir, driverFor, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, stopGraceMs: 0, codexSwitchOffered: () => ({ may: offered, why: offered ? null : WHY }) });
         hosts.push(host);
         expect(host.start(record, join(dir, 'ws'))).toEqual({ ok: true });
         await vi.waitFor(() => expect(events).not.toBeNull());
@@ -205,12 +208,44 @@ describe('what an agent’s page and its card are given', () => {
         const none = await failed(false, DAMAGED);
         expect(none.kept, 'CONTROL').toHaveLength(1);
         expect(none.start).toBeUndefined(); expect(JSON.stringify(none)).toContain('is not valid TOML at line 2, column 11.');
-        expect((await failed(true, 'Codex app-server startup failed (RPC code -32603: invalid configuration: invalid transport in `mcp_servers.keep`)')).start).toBeUndefined();
+        expect(none).toMatchObject({ atStart: true, note: WHY });
+        const other = await failed(false, 'Codex app-server startup failed (RPC code -32603: invalid configuration: invalid transport in `mcp_servers.keep`)');
+        expect(other.start).toBeUndefined(); expect(other.note).toBeUndefined();
+    });
+
+    const TURN = 'The turn did not finish. The last tool call has no result.';
+    const page = (failure: NonNullable<LiveSession['failure']>) => {
+        const session: LiveSession = { running: false, turnState: 'failed', startedAt: 1, pendingApproval: null, failure, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null };
+        act(() => root.render(<AgentView agent={{ id: 'a1', name: 'atlas', provider: 'codex', fidelity: 'declared', cwd: '/w' }} session={session} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} />));
+        return q('[data-stream-error]')!.textContent;
+    };
+
+    it('the card of a start that failed says why there is no button, and nothing of a turn; one that failed in a turn says that', () => {
+        const reason = `Codex did not start: ${FILE} is not valid TOML at line 2, column 11.`;
+        expect(page({ reason, fixes: ['Restart'], atStart: true, note: WHY })).toBe(`${reason}${WHY}`);
+        expect(page({ reason, fixes: ['Restart'], atStart: true })).toBe(reason);
+        expect(page({ reason: 'The connection closed.', fixes: ['Restart'] }), 'CONTROL').toBe(`The connection closed.${TURN}`);
+    });
+
+    it('a run that came up and then failed did not fail at its start', async () => {
+        vi.stubEnv('CODEX_HOME', dir); vi.stubEnv('GENIE2_CODEX_BINARY', process.execPath); mkdirSync(join(dir, 'ws'), { recursive: true });
+        let events: DriverEvents | null = null, up = () => {};
+        const ready = new Promise<void>((yes) => { up = yes; });
+        const driverFor: DriverFor = () => ({ events: own }) => { events = own; return { start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null, ready }; };
+        const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'atlas' });
+        const host = new SessionHost({ userData: dir, driverFor, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, stopGraceMs: 0 });
+        hosts.push(host);
+        host.start(record, join(dir, 'ws'));
+        await vi.waitFor(() => expect(events).not.toBeNull());
+        up(); await vi.waitFor(() => expect(host.probe(record.id)?.starting).toBe(false));
+        (events as unknown as DriverEvents).onProtocolError?.('The connection closed.');
+        await vi.waitFor(() => expect(host.probe(record.id)?.failure).toBeTruthy());
+        expect(host.probe(record.id)!.failure!.atStart).toBeUndefined();
     });
 
     it('is wired in the running Genie', () => {
         const host = readFileSync('src/main/genie-host.ts', 'utf8'), app = readFileSync('src/renderer/App.tsx', 'utf8');
-        for (const part of ['phoneRegistryNow?.noteMcpLeftOut(id, left)', 'codexOff.offered(place)', 'codexOff.switchOff(place, agreed)', 'codexOff.putBack(record.workspaceId, at, id)', 'codexOff.rows(record.workspaceId, at)', "join(home, 'codex-switched-off', 'entries.json')"]) expect(host).toContain(part);
+        for (const part of ['phoneRegistryNow?.noteMcpLeftOut(id, left)', 'codexOff.offered(place)', 'codexOff.whyNot(place)', 'codexOff.switchOff(place, agreed)', 'codexOff.putBack(record.workspaceId, at, id)', 'codexOff.rows(record.workspaceId, at)', "join(home, 'codex-switched-off', 'entries.json')"]) expect(host).toContain(part);
         for (const part of ['entriesOff={switchedOffIds(chatDetail?.agent.codexNotUsed)}', 'codexNotUsed: detail?.agent.codexNotUsed ?? [],', 'resolvedBridge.agents.switchOffCodexEntry(id, agreed)']) expect(app).toContain(part);
         expect(readFileSync('src/renderer/Shell.tsx', 'utf8')).toContain('onPutBackEntry={scoped || readOnly ? undefined : onPutBackEntry}');
         expect(app).toContain('onPutBackEntry: (id: string) => putBackEntry(agentId, id),');

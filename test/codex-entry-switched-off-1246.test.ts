@@ -15,7 +15,9 @@ import { putBackIn, switchOffPlan } from '../src/main/codex-config-switch.js';
  * and nothing else in the file changes. No button where a limit of the agent would go off with it, or where that cannot be known.
  */
 const nowhere = (): boolean => false;
-const plan = (text: string, elsewhere: (name: string) => boolean = nowhere) => switchOffPlan(text, elsewhere);
+const plan = (text: string, elsewhere: (name: string) => boolean = nowhere) => { const got = switchOffPlan(text, elsewhere); return got === null || 'why' in got ? null : got; };
+/** Why nothing is offered, and of which entry when that is known. */
+const whyNot = (text: string, elsewhere: (name: string) => boolean = nowhere) => { const got = switchOffPlan(text, elsewhere); return got !== null && 'why' in got ? [got.why, got.entry?.name ?? null] : null; };
 /** Every line of the file that is not one of the entry's, in order. */
 const untouched = (was: string, now: string): boolean => {
     const a = was.split('\n'), b = now.split('\n');
@@ -67,26 +69,31 @@ describe('what is switched off', () => {
         expect(putBackIn(got.text, got.entries[0]!.pieces)).toBe(windows);
     });
 
-    it('a file with nothing wrong is left alone', () => { expect(plan(file(''))).toBeNull(); });
+    it('a file with nothing wrong is left alone', () => { expect(switchOffPlan(file(''), nowhere)).toBeNull(); });
 });
 
 describe('nothing is offered', () => {
     it.each([
-        ['a damaged approval', 'approval_policy = never\n'], ['a damaged sandbox', 'sandbox_mode = "read-only\n'], ['a damaged sandbox table', '[sandbox_workspace_write]\nnetwork_access = no\n'],
-        ['a damaged trust', '[projects."/a"]\ntrust_level = trusted\n'], ['a damaged hook', 'notify = ["a"\n'], ['a damaged table of tools', '[tools]\nweb_search = no\n'],
-        ['its list of tools', '[mcp_servers.keep]\ncommand = "run\nenabled_tools = ["a"]\n'], ['its damaged list of tools', '[mcp_servers.keep]\ncommand = "a"\ndisabled_tools = ["a"\n'],
-        ['a table of its tools', '[mcp_servers.keep]\ncommand = "run\n[mcp_servers.keep.tools.a]\napproval_mode = "approve"\n'], ['a header that limits it and says nothing else', '[mcp_servers.keep]\ncommand = "run\n[mcp_servers.keep.tools.a]\nnote = "x"\n'], ['one that is switched off by the person', '[mcp_servers.keep]\ncommand = "run\nenabled = false\n'],
-        ['one whose switch cannot be read', '[mcp_servers.keep]\ncommand = "a"\nenabled = fals\n'],
-        ['a header nobody can read', '[mcp_servers.keep]\ncommand = "run\n[sandbox_workspace_write\nnetwork_access = false\n'], ['a header of another table nobody can read', '[mcp_servers.keep]\ncommand = "run\n[other_table\nnote = 1\n'], ['a header without its first bracket', '[mcp_servers.keep]\ncommand = "a"\nmcp_servers.other]\ncommand = "b"\n'],
-        ['a quoted one without its first bracket', '[mcp_servers.keep]\ncommand = "a"\n"mcp_servers".other]\ncommand = "b"\n'], ['a name with a space', '[mcp_servers.my keep]\ncommand = "a"\n'],
-        ['a text over several lines', '[mcp_servers.keep]\ncommand = """run\nargs = ["a"]\n'], ['a key with an escape', '[mcp_servers.keep]\n"\\u0061pproval" = run\n'],
-        ['a header in quotes', '["mcp_servers".keep]\ncommand = "run\n'], ['another part of it above', 'mcp_servers.keep.url = "https://a.example"\n[mcp_servers.keep]\ncommand = "run\n'],
-        ['a setting twice', 'model = "a"\nmodel = "b"\n'], ['a line of no entry', 'hello there\n'],
-    ])('for %s', (_what, text) => { expect(plan(text)).toBeNull(); });
+        ['a damaged approval', 'approval_policy = never\n', 'limit', 'approval_policy'], ['a damaged sandbox', 'sandbox_mode = "read-only\n', 'limit', 'sandbox_mode'], ['a damaged sandbox table', '[sandbox_workspace_write]\nnetwork_access = no\n', 'limit', null],
+        ['a damaged trust', '[projects."/a"]\ntrust_level = trusted\n', 'limit', null], ['a damaged hook', 'notify = ["a"\n', 'lines', null], ['a damaged table of tools', '[tools]\nweb_search = no\n', 'limit', null],
+        ['its list of tools', '[mcp_servers.keep]\ncommand = "run\nenabled_tools = ["a"]\n', 'limit', 'keep'], ['its damaged list of tools', '[mcp_servers.keep]\ncommand = "a"\ndisabled_tools = ["a"\n', 'limit', 'keep'],
+        ['a table of its tools', '[mcp_servers.keep]\ncommand = "run\n[mcp_servers.keep.tools.a]\napproval_mode = "approve"\n', 'limit', 'keep'], ['a header that limits it and says nothing else', '[mcp_servers.keep]\ncommand = "run\n[mcp_servers.keep.tools.a]\nnote = "x"\n', 'limit', 'keep'], ['one that is switched off by the person', '[mcp_servers.keep]\ncommand = "run\nenabled = false\n', 'off', 'keep'],
+        ['one whose switch cannot be read', '[mcp_servers.keep]\ncommand = "a"\nenabled = fals\n', 'lines', null],
+        ['a header nobody can read', '[mcp_servers.keep]\ncommand = "run\n[sandbox_workspace_write\nnetwork_access = false\n', 'lines', null], ['a header of another table nobody can read', '[mcp_servers.keep]\ncommand = "run\n[other_table\nnote = 1\n', 'lines', null], ['a header without its first bracket', '[mcp_servers.keep]\ncommand = "a"\nmcp_servers.other]\ncommand = "b"\n', 'lines', null],
+        ['a quoted one without its first bracket', '[mcp_servers.keep]\ncommand = "a"\n"mcp_servers".other]\ncommand = "b"\n', 'lines', null], ['a name with a space', '[mcp_servers.my keep]\ncommand = "a"\n', 'lines', null],
+        ['a text over several lines', '[mcp_servers.keep]\ncommand = """run\nargs = ["a"]\n', 'lines', null], ['a key with an escape', '[mcp_servers.keep]\n"\\u0061pproval" = run\n', 'lines', null],
+        ['a header in quotes', '["mcp_servers".keep]\ncommand = "run\n', 'lines', null], ['another part of it above', 'mcp_servers.keep.url = "https://a.example"\n[mcp_servers.keep]\ncommand = "run\n', 'lines', null],
+        ['a setting twice', 'model = "a"\nmodel = "b"\n', 'lines', null], ['a line of no entry', 'hello there\n', 'lines', null],
+    ])('for %s, and says why', (_what, text, why, name) => { expect(plan(text)).toBeNull(); expect(whyNot(text)).toEqual([why, name]); });
 
     it('for an entry of a name that another file has too: that one would come in its place', () => {
         expect(plan(file(BAD), (name) => name === 'keep')).toBeNull();
+        expect(whyNot(file(BAD), (name) => name === 'keep')).toEqual(['elsewhere', 'keep']);
         expect(plan(file(BAD), (name) => name === 'one')).not.toBeNull();
+    });
+
+    it('of two damaged ones, for the one that may not: it is that one the reason is about', () => {
+        expect(whyNot(file(`${BAD}[mcp_servers.more]\nurl = \nenabled_tools = ["a"]\n`))).toEqual(['limit', 'more']);
     });
 
     it('where the damage stands inside a text over several lines of another entry', () => {
@@ -202,6 +209,42 @@ describe('the file', () => {
     it('everything Codex reads can be read: nothing had to be done', async () => {
         put(config(), splitBom(file('')).body);
         expect(await (await open()).switchOff(place(), null)).toEqual({ ok: true, done: true, off: [] });
+    });
+});
+
+describe('why there is no button, in a sentence', () => {
+    const NOT = 'Genie does not switch off the server "keep"', OTHER = 'Genie does not switch this entry off';
+    const said = async (over: Partial<CodexPlace> = {}) => (await open()).whyNot(place(over));
+    it.each([
+        ['it limits the agent', 'command = "run\nenabled_tools = ["a"]\n', `${NOT}: it also limits what this agent may do.`],
+        ['it is off', 'command = "run\nenabled = false\n', `${NOT}: it is switched off in that file already.`],
+        ['its lines cannot be told', 'command = "run\n[other_table\nnote = 1\n', `${OTHER}: it cannot tell for sure which lines are its own and what they do.`],
+    ])('%s', async (_what, body, words) => { put(config(), file(`[mcp_servers.keep]\n${body}`)); expect(await said()).toBe(words); });
+
+    it('a setting that is a limit itself', async () => { put(config(), 'approval_policy = never\n'); expect(await said()).toBe('Genie does not switch off the setting "approval_policy": it limits what this agent may do.'); });
+
+    it('another file has a server of that name; another file cannot be read either', async () => {
+        put(config(), file(BAD)); const mine = put(join(home, 'config.toml'), '[mcp_servers.keep]\nurl = "https://a.example"\n');
+        expect(await said()).toBe(`${NOT}: another of Codex’s files has a server of the same name, and that one would come in its place.`);
+        writeFileSync(mine, 'model = \n');
+        expect(await said()).toBe(`${OTHER}: another of Codex’s files cannot be read either.`);
+    });
+
+    it('the file is not this workspace’s: the person’s own', async () => {
+        put(join(home, 'config.toml'), file(BAD));
+        expect(await said()).toBe('Genie leaves this file as it is: it changes only this workspace’s own .codex/config.toml.');
+    });
+
+    it('its own list cannot be read', async () => {
+        put(config(), file(BAD)); put(list(), 'broken');
+        expect(await said()).toBe('Genie does not switch this entry off: it could not read its list of what it switched off before.');
+    });
+
+    it('nothing is said where there is the button, or where nothing is damaged; a press that comes too late is told the same', async () => {
+        put(config(), file(BAD)); expect(await said()).toBeNull();
+        put(config(), file('')); expect(await said()).toBeNull();
+        put(config(), file('[mcp_servers.keep]\ncommand = "run\nenabled = false\n'));
+        expect(await (await open()).switchOff(place(), null)).toEqual({ ok: false, reason: `${NOT}: it is switched off in that file already.` });
     });
 });
 
