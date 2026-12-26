@@ -100,7 +100,7 @@ vi.mock('node:fs/promises', async (original) => {
     } };
 });
 
-import { preparePrivateCredential, setPrivateCredentialFailureLog, useAclHelper, writePrivateCredential } from '../src/main/private-credentials.js';
+import { preparePrivateCredential, setPrivateCredentialFailureLog, useAclHelper, writePrivateCredential, writesEnded } from '../src/main/private-credentials.js';
 
 // These drive a launch per write, the path a helper falls back to. Its own count is in test/windows-helper-real.test.ts.
 useAclHelper(null);
@@ -235,7 +235,7 @@ describe.skipIf(process.platform !== 'win32')('credential write native launch bu
         expect((await readdir(root, { recursive: true })).some((name) => name.endsWith('.tmp'))).toBe(false);
     }, 180_000);
 
-    it('refuses an unfinished staging file on the next preparation without changing or deleting stored data', async () => {
+    it('refuses an unfinished staging file whose write is not known to be over, without changing or deleting stored data', async () => {
         const root = await mkdtemp(join(tmpdir(), 'genie-acl-restart-')); roots.push(root);
         const directory = join(root, 'private-keys'); await mkdir(directory);
         const file = join(directory, 'credential.json'); await writeFile(file, 'previous encrypted bytes');
@@ -246,6 +246,21 @@ describe.skipIf(process.platform !== 'win32')('credential write native launch bu
         expect(observed.launches.length, 'startup refuses the orphan before changing any ACL').toBe(0);
         expect(await readFile(file, 'utf8')).toBe('previous encrypted bytes');
         expect(await readFile(temp, 'utf8')).toBe('unfinished encrypted bytes');
+    }, 180_000);
+
+    // Tynn #1338: known to be over, it is cleared by that same one process, and never read or adopted.
+    it.each(['preparation', 'write'] as const)('clears a staging file whose write is known to be over on the next %s, with one native process', async (next) => {
+        const root = await mkdtemp(join(tmpdir(), 'genie-acl-over-')); roots.push(root);
+        const directory = join(root, 'private-keys'); await mkdir(directory);
+        const file = join(directory, 'credential.json'); await writeFile(file, 'previous encrypted bytes');
+        const temp = `${file}.00000000-0000-4000-8000-000000000000.tmp`; await writeFile(temp, 'unfinished encrypted bytes');
+        writesEnded([temp]);
+
+        if (next === 'write') await writePrivateCredential(file, 'new encrypted bytes'); else await preparePrivateCredential(file);
+
+        expect(observed.launches.length).toBe(1);
+        expect(await readdir(directory)).toEqual(['credential.json']);
+        expect(await readFile(file, 'utf8')).toBe(next === 'write' ? 'new encrypted bytes' : 'previous encrypted bytes');
     }, 180_000);
 
     it('refuses a bounded late-stage hang in words, preserves the old credential and cleans the owned stage', async () => {

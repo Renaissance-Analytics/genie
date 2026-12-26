@@ -53,6 +53,20 @@ function temporaryCredentialName(name: string, fileName: string): boolean {
     return candidate.startsWith(prefix) && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/i.test(candidate.slice(prefix.length));
 }
 
+/** The file a name is a staged copy of (`x.json` for `x.json.<uuid>.tmp`), or `null`: the names this writer gives, and no other. */
+export function stagedCopyOf(name: string): string | null {
+    return /^(.+)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/i.exec(name)?.[1] ?? null;
+}
+
+/**
+ * STAGED COPIES WHOSE WRITE IS KNOWN TO BE OVER (Tynn #1338): the only ones that are ever cleared. Known, never guessed from a
+ * file's age: the host that holds this user's endpoint names those a Genie before it left (ended-writes.ts), and a write of
+ * this process names its own when it could not remove it. Any other is taken for one that is being written.
+ */
+const ended = new Set<string>();
+const endedKey = (path: string): string => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path));
+export function writesEnded(copies: readonly string[]): void { for (const path of copies) ended.add(endedKey(path)); }
+
 async function assertPrivateDirectory(directory: string, file: string): Promise<void> {
     const normalize = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name;
     const own = normalize(basename(file));
