@@ -86,6 +86,14 @@ export const HOST_ACTIONS = {
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
+    // The list of hosts, in a window of its own: a second press while one goes on is that one.
+    'host-directory.add-host': check,
+    'host-directory.open-log': check,
+    'host-directory.start': check,
+    // Thrown away already, it is.
+    'marketplace.discard': check,
+    // The host takes one at a time, and lists it for as long as it downloads or installs.
+    'marketplace.install': check,
     'mcp.retry': progress,
     // One that is no longer waiting is not discarded twice.
     'queue.discard': check,
