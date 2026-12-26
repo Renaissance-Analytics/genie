@@ -15,9 +15,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { hold } from './hold-still.mjs';
 import { twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
-const WIN = process.platform === 'win32';
 const OUT = resolve(process.argv[2] ?? 'ci-out/files-buttons');
 const failures = [];
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
@@ -39,14 +39,6 @@ if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { conso
 setTimeout(() => { check(false, 'the-15-min-cap'); void over(); }, 15 * 60_000).unref();
 mkdirSync(OUT, { recursive: true });
 
-/** The process of this run's own host stops, and goes on. Windows has no signal for it; its debuggers use this call. */
-function hold(pid, stop) {
-    if (!WIN) { process.kill(pid, stop ? 'SIGSTOP' : 'SIGCONT'); return; }
-    const call = stop ? 'NtSuspendProcess' : 'NtResumeProcess';
-    const script = `$ErrorActionPreference = 'Stop'; Add-Type -Namespace W -Name N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int ${call}(IntPtr h);'; $p = Get-Process -Id ${Number(pid)}; if ([W.N]::${call}($p.Handle) -ne 0) { exit 1 }`;
-    const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
-    if (r.status !== 0) throw new Error(`${call}: ${(r.stderr || String(r.error)).trim().slice(0, 300)}`);
-}
 function letGo() { const pid = still; still = null; if (pid !== null) try { hold(pid, false); } catch (error) { say(`the host was not let go: ${error.message}`); } }
 
 const at = (p, sel) => p.evaluate((s) => { const b = document.querySelector(s); return b ? { busy: b.getAttribute('aria-busy') === 'true', off: b.matches(':disabled'), says: b.innerText.replace(/\s+/g, ' ').trim() } : null; }, sel);
@@ -102,12 +94,14 @@ try {
         await p.send('Input.insertText', { text: words });
         return Boolean(await until(async () => (await typed())?.includes(words), 5_000, 100));
     };
-    /** Pressed while the host stands still: `seen` is there meanwhile. The returned call lets it go on. */
-    const whileStill = async (name, press, seen) => {
+    /** Pressed while the host stands still: `seen` is there, and `then` looks closer. The host goes on after it, whatever happened. */
+    const whileStill = async (name, press, seen, then = async () => {}) => {
         still = pid; hold(pid, true);
-        const pressed = await press(), there = pressed && await seen();
-        check(!!there, name, `pressed ${pressed}  ${words(there)}`);
-        return letGo;
+        try {
+            const pressed = await press(), there = pressed && await seen();
+            check(!!there, name, `pressed ${pressed}  ${words(there)}`);
+            await then();
+        } finally { letGo(); }
     };
 
     await p.evaluate((h) => { window.location.hash = h; return true; }, `#genie://workspace/${WORKSPACE}?files=`);
@@ -115,16 +109,18 @@ try {
 
     // OPENING.
     const OPENING = '[data-file-opening]';
-    let on = await whileStill('1-a-file-is-read', () => pick('alpha.ts'), () => has(p, OPENING, 5_000));
-    const opens = await atBoth(p, '1-a-file-is-read', () => fits(p, OPENING));
-    check(opens.every((s) => s?.fits && s.says === 'Opening alpha.ts…') && !(await p.evaluate((s) => document.querySelector(s).innerText.includes('No file open'), PANEL)), '1b-it-says-so-at-both-widths', words(opens)); on();
+    await whileStill('1-a-file-is-read', () => pick('alpha.ts'), () => has(p, OPENING, 5_000), async () => {
+        const opens = await atBoth(p, '1-a-file-is-read', () => fits(p, OPENING));
+        check(opens.every((s) => s?.fits && s.says === 'Opening alpha.ts…') && !(await p.evaluate((s) => document.querySelector(s).innerText.includes('No file open'), PANEL)), '1b-it-says-so-at-both-widths', words(opens));
+    });
     check(await until(async () => (await typed())?.includes('alpha'), 20_000), '1c-its-text-is-there', await typed());
 
     // SAVING, and typing on meanwhile.
     check(await write('// mine\n') && await is(p, SAVE, free) !== null, '2a-CONTROL-it-can-be-saved', words(await at(p, SAVE)));
-    on = await whileStill('2-it-is-saved', () => click(p, SAVE), () => is(p, SAVE, works));
-    check((await at(p, SAVE))?.says === 'Saving…' && await write('// and more\n'), '2b-it-says-so-and-typing-goes-on', words(await at(p, SAVE)));
-    await p.shot(join(OUT, '2-it-is-saved.png')); on();
+    await whileStill('2-it-is-saved', () => click(p, SAVE), () => is(p, SAVE, works), async () => {
+        check((await at(p, SAVE))?.says === 'Saving…' && await write('// and more\n'), '2b-it-says-so-and-typing-goes-on', words(await at(p, SAVE)));
+        await p.shot(join(OUT, '2-it-is-saved.png'));
+    });
     check(await is(p, SAVE, free, 20_000) !== null && (await typed()).includes('// and more') && onDisk('alpha.ts').endsWith('// mine\n'), '2c-what-was-typed-meanwhile-is-kept-and-not-saved-yet', words([await typed(), onDisk('alpha.ts')]));
     check(await click(p, SAVE) && await gone(p, SAVE, 20_000) && onDisk('alpha.ts').endsWith('// and more\n'), '2d-the-next-save-has-it', onDisk('alpha.ts'));
 
@@ -141,34 +137,38 @@ try {
     check(await opened('echo.ts') && await write('// mine\n'), '4a-CONTROL-a-third-one-is-typed-in');
     writeFileSync(join(folder, 'echo.ts'), 'export const echo = "theirs";\n');
     check(await click(p, SAVE) && await has(p, '[data-conflict="echo.ts"]', 20_000), '4b-CONTROL-it-was-written-by-another-program');
-    on = await whileStill('4-mine-is-kept', () => click(p, KEEP), () => is(p, KEEP, works));
-    await p.shot(join(OUT, '4-mine-is-kept.png')); on();
+    await whileStill('4-mine-is-kept', () => click(p, KEEP), () => is(p, KEEP, works), async () => {
+        await p.shot(join(OUT, '4-mine-is-kept.png'));
+    });
     check(await gone(p, '[data-conflict]', 20_000) && onDisk('echo.ts').endsWith('// mine\n'), '4c-it-is-written', onDisk('echo.ts'));
 
     // SHOW DIFF.
     writeFileSync(join(folder, 'delta.ts'), 'export const delta = 44;\n');
     check(await opened('delta.ts') && await is(p, DIFF, free, 30_000) !== null, '5a-CONTROL-nobody-reported-that-change', words(await at(p, DIFF)));
-    on = await whileStill('5-git-is-asked', () => click(p, DIFF), () => is(p, DIFF, works));
-    await p.shot(join(OUT, '5-git-is-asked.png')); on();
+    await whileStill('5-git-is-asked', () => click(p, DIFF), () => is(p, DIFF, works), async () => {
+        await p.shot(join(OUT, '5-git-is-asked.png'));
+    });
     check(await has(p, '[data-blind-diff], [data-blind-diff-none]', 20_000), '5b-what-it-was-is-there');
 
     // THE TREE'S DIALOG.
     const form = async (name) => await menu(null, 'New file') && await has(p, FORM) && await click(p, NAME) && (await p.send('Input.insertText', { text: name }), await is(p, GO, free) !== null);
     check(await form('fresh.ts'), '6a-CONTROL-the-dialog-is-filled');
-    on = await whileStill('6-a-file-is-made', () => click(p, GO), () => is(p, GO, works));
-    const during = [await at(p, GO), await at(p, LEAVE)];
-    check(during[0]?.says === 'Creating…' && during[1]?.says === 'Close' && !during[1].off, '6b-it-says-so-and-can-be-closed', words(during));
-    await p.shot(join(OUT, '6-a-file-is-made.png')); on();
+    await whileStill('6-a-file-is-made', () => click(p, GO), () => is(p, GO, works), async () => {
+        const during = [await at(p, GO), await at(p, LEAVE)];
+        check(during[0]?.says === 'Creating…' && during[1]?.says === 'Close' && !during[1].off, '6b-it-says-so-and-can-be-closed', words(during));
+        await p.shot(join(OUT, '6-a-file-is-made.png'));
+    });
     check(await gone(p, FORM, 20_000) && await has(p, tab('fresh.ts')) && existsSync(join(folder, 'fresh.ts')), '6c-it-is-there-and-open');
 
     check(await form('later.ts'), '7a-CONTROL-the-dialog-is-filled');
-    on = await whileStill('7-closed-while-it-is-made', async () => await click(p, GO) && await click(p, LEAVE) && await gone(p, FORM), () => has(p, DOING, 5_000));
-    const goes = await atBoth(p, '7-closed-while-it-is-made', () => fits(p, DOING));
-    check(goes.every((s) => s?.fits && s.says === 'Creating later.ts…'), '7b-it-says-so-over-the-tabs-at-both-widths', words(goes)); on();
+    await whileStill('7-closed-while-it-is-made', async () => await click(p, GO) && await click(p, LEAVE) && await gone(p, FORM), () => has(p, DOING, 5_000), async () => {
+        const goes = await atBoth(p, '7-closed-while-it-is-made', () => fits(p, DOING));
+        check(goes.every((s) => s?.fits && s.says === 'Creating later.ts…'), '7b-it-says-so-over-the-tabs-at-both-widths', words(goes));
+    });
     check(await gone(p, DOING, 20_000) && await until(() => existsSync(join(folder, 'later.ts')), 10_000) && !(await has(p, tab('later.ts'), 1_000)), '7c-made-and-nothing-opened-by-itself');
 
     check(await form(LONG), '8a-CONTROL-the-dialog-has-a-name-that-is-taken');
-    on = await whileStill('8-closed-before-it-was-refused', async () => await click(p, GO) && await click(p, LEAVE) && await gone(p, FORM), () => has(p, DOING, 5_000)); on();
+    await whileStill('8-closed-before-it-was-refused', async () => await click(p, GO) && await click(p, LEAVE) && await gone(p, FORM), () => has(p, DOING, 5_000));
     check(await has(p, PROBLEM, 20_000), '8b-why-is-said-in-the-panel', await text(p, PROBLEM));
     await new Promise((r) => setTimeout(r, 10_000));
     const no = await atBoth(p, '8-closed-and-refused', () => fits(p, PROBLEM));
