@@ -121,7 +121,8 @@ describe('written by itself, without a restart', () => {
         await t.read();
         const p = pass(t.trust);
         p.begin();
-        await soon(() => { expect(p.held()).toBe('untrusted'); });
+        // Both parts were asked for and refused: one still being asked for when the trust comes is the pass's own to write (the test above).
+        await soon(() => { expect(p.health.heldParts(W)).toHaveLength(2); });
         // As feature-machine.ts does for the person's Trust.
         await t.trust.trust('acme');
         await p.docs();

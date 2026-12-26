@@ -214,6 +214,23 @@ describe('a first connect that finds an older drone', () => {
     });
 });
 
+describe('a machine whose way in is over (Tynn #1320)', () => {
+    it('is not said to be restarting, and not dialled again, once Tynn says the share link is over', async () => {
+        const clock = manualClock();
+        const holds: HostHold[] = [];
+        let dials = 0, gaveUp = 0;
+        const keep = hostReconnect({ dial: async () => { dials += 1; return dials < 3 ? 'failed' : 'over'; }, schedule: clock.schedule, now: clock.now, onHold: (h) => holds.push(h), onGiveUp: () => { gaveUp += 1; } });
+        keep.dropped();
+        await clock.advance(10 * 60_000);
+        expect([dials, holds, clock.pending(), gaveUp]).toEqual([3, ['restarting', null], 0, 0]);
+        // Retry still asks once: the person may hold a new link by then.
+        keep.retryNow();
+        await clock.advance(10 * 60_000);
+        expect([dials, holds.at(-1), clock.pending()]).toEqual([4, null, 0]);
+        keep.stop();
+    });
+});
+
 describe('an older drone is not asked every 20 s forever', () => {
     /*
      * Each dial asks Tynn for a way in: every 20 s, a window left open on an older drone was ~4,300 Tynn calls a day (the
@@ -268,5 +285,9 @@ describe('the window wires it', () => {
         expect(app).toMatch(/hostRedial\.dropped\(\)/);
         expect(app).toMatch(/hostRedial\.skewed\(\)/);
         expect(app).toMatch(/kind: 'reconnecting'/);
+        // Tynn's word that the way in is over (Tynn #1320) is this dial's own: forgotten when the next one starts.
+        expect(app).toMatch(/wayInOver\.current = false;\s*setRelayConnect\(\{ kind: 'working', step: 'tynn' \}\);/);
+        expect(app).toMatch(/if \(!opened\.ok\) \{\s*wayInOver\.current = opened\.over === true;/);
+        expect(app).toMatch(/ok [?] 'connected' : wayInOver[.]current [?] 'over' : /);
     });
 });

@@ -22,6 +22,8 @@
  *      recorded of the earlier one (shot 09)
  *   U10 (Tynn #1244) with the file gone, to Main and back to Aux: atlas goes on with its OWN chat on both, and Aux's folder leads
  *      to the machine's chats again (shot 11)
+ *   U11 (#1081, Tynn #1333) a tool Claude refuses for want of the Claude Design login: atlas's chat says so, its header and chat offer
+ *      the login (shot 12), and one press opens it as Aux, the active account (shot 13). Accounts say nothing of it any more.
  * Aux's folder starts with chats of its own (its CLI ran there while the link was missing): the host joins it to the machine's chats
  * as it starts, and sets those aside whole (U1c).
  */
@@ -303,6 +305,25 @@ try {
     check('U10d', await resumedIn(from, auxDir), 'on its own chat there too (--resume), in Aux\'s folder', launches().slice(from).map((c) => [c.dir, c.args.slice(0, 6).join(' ')]));
     check('U10e', linked(), 'whose folder leads to the machine\'s chats again');
     await shot('11-own-chat-on-aux');
+
+    // U11 (#1081): Claude refuses a tool for want of its Design login, which only a terminal can run. The agent says so and offers it.
+    const OFFER = '[data-surface="agent"] [data-action="design-login"]';
+    check('U11a', !(await call(has, OFFER)), 'before any refusal nothing offers the Claude Design login');
+    await say('U1333 ask Claude Design');
+    check('U11b', await chatSays('Claude Design login needed'), 'atlas\'s chat says that the Claude Design login is needed');
+    check('U11c', await maybe('the offer', () => call(has, OFFER), 15_000) && await call(has, `${CHAT} [data-action="design-login"]`), 'its header and its chat offer Log in to Claude Design');
+    await shot('12-design-login-offered');
+    check('U11d', await press(OFFER), 'the offer takes a click');
+    const signIn = await maybe('the sign-in window', async () => (await targets(PORT)).find((t) => t.type === 'page' && /login=claude-design/.test(t.url)) ?? null, 30_000);
+    const window2 = signIn ? await Cdp.connect(signIn.webSocketDebuggerUrl) : null;
+    const names = window2 ? await maybe('its account', () => window2.evaluate(`document.querySelector('[data-login-notice="claude-design"] [data-design-account]')?.textContent ?? null`), 20_000) : null;
+    check('U11e', names === 'Aux', 'its window says Claude Code opened as Aux, the active account', names);
+    // On Windows the stand-in is a script, which a terminal does not start; Claude Code itself is an .exe (the claude-accounts row runs one).
+    if (!WIN) {
+        const ran = await maybe('Claude Code in the window', async () => calls().find((c) => c.args.length === 0) ?? null, 20_000);
+        check('U11f', ran?.dir === auxDir, 'and it runs in Aux\'s own folder', ran);
+    }
+    if (window2) { const s = await window2.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, '13-design-login-window.png'), Buffer.from(s.data, 'base64')); console.log('SHOT 13-design-login-window.png'); }
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);

@@ -25,6 +25,8 @@ export interface AgentCreatePorts extends AgentConfigFs {
     register(input: { workspaceId: string; provider: AcpProvider; name: string; instructions: string }): Promise<{ id: string; name: string }>;
     /** The mount's Tynn half (agent-tynn-prep.ts `mount`, Tynn #1016): what is still missing, in words, or null. */
     mountInTynn?(agentId: string): Promise<string | null>;
+    /** See AgentAdoptionPorts.usedAgain (Tynn #1275). */
+    usedAgain?(workspaceId: string, name: string): Promise<void>;
     /** The workspace's sacred grant from its linked Tynn project; a failure grants nothing. */
     sacredName?(workspaceId: string): Promise<string | null>;
 }
@@ -66,6 +68,7 @@ export async function createAgent(
             await ports.mkdirp(dir);
             await ports.writeTextAtomic(file, agentFileText({ name, purpose }));
         }
+        await ports.usedAgain?.(workspaceId, name);
         const record = await ports.register({ workspaceId, provider: input.provider as AcpProvider, name, instructions: `.agents/${name}/AGENT.md` });
         const note = (await ports.mountInTynn?.(record.id).catch(() => null)) ?? null;
         return { ok: true, id: record.id, name: record.name, ...(note === null ? {} : { note }) };

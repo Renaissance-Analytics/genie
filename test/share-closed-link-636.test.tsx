@@ -62,7 +62,7 @@ describe('the selected owner’s share requests handle a closed link (#636)', ()
     });
 
     it('owns create rejection, ends busy and never invents a URL or retries uncertain creation', async () => {
-        const w = fixture(); await mount(w.bridge); await open(); await act(async () => view.mintShare(input));
+        const w = fixture(); await mount(w.bridge); await open(); await act(async () => { void view.mintShare(input); });
         expect(view.share?.busy).toBe(true); await act(async () => w.mints[0]!.reject());
         expect(w.mints[0]!.escaped).toEqual([]); expect(view.share?.busy).toBe(false); expect(view.share?.minted).toBeNull();
         plain(view.share?.problem); expect(w.mint).toHaveBeenCalledTimes(1); expect(w.list).toHaveBeenCalledTimes(1);
@@ -75,7 +75,7 @@ describe('the selected owner’s share requests handle a closed link (#636)', ()
     });
 
     it('owns a late create failure without overwriting another workspace’s view or replaying', async () => {
-        const w = fixture(); await mount(w.bridge); await open(); await act(async () => view.mintShare(input));
+        const w = fixture(); await mount(w.bridge); await open(); await act(async () => { void view.mintShare(input); });
         await act(async () => view.setShare(initial('workspace_next'))); await act(async () => w.mints[0]!.reject());
         expect(w.mints[0]!.escaped).toEqual([]); expect(view.share).toEqual(initial('workspace_next')); expect(w.mint).toHaveBeenCalledTimes(1);
     });
@@ -87,7 +87,7 @@ describe('the selected owner’s share requests handle a closed link (#636)', ()
 
     it('CONTROL: successful listing and creation keep the requested scope/capability, actual URL and list refresh', async () => {
         const w = fixture(); await mount(w.bridge); await open(); await act(async () => w.lists[0]!.resolve({ ok: true, links: [listed] }));
-        expect(view.share?.links).toEqual([listed]); await act(async () => view.mintShare(input));
+        expect(view.share?.links).toEqual([listed]); await act(async () => { void view.mintShare(input); });
         expect(w.mint).toHaveBeenCalledWith({ workspaceId: 'workspace_fixture', capability: 'readonly', expiresInDays: 7 });
         await act(async () => w.mints[0]!.resolve({ ok: true, link: made }));
         expect(view.share?.busy).toBe(false); expect(view.share?.minted).toEqual(made); expect(view.share?.problem).toBeNull();
@@ -96,7 +96,7 @@ describe('the selected owner’s share requests handle a closed link (#636)', ()
     });
 
     it('CONTROL: only an explicit whole-workstation choice broadens the creation request', async () => {
-        const w = fixture(); await mount(w.bridge); await open(); await act(async () => view.mintShare({ ...input, whole: true }));
+        const w = fixture(); await mount(w.bridge); await open(); await act(async () => { void view.mintShare({ ...input, whole: true }); });
         expect(w.mint).toHaveBeenCalledWith({ workspaceId: null, capability: 'readonly', expiresInDays: 7 });
         await act(async () => w.mints[0]!.resolve({ ok: false, reason: 'host refused creation' }));
         expect(view.share?.busy).toBe(false); expect(view.share?.problem).toBe('host refused creation'); expect(w.mint).toHaveBeenCalledTimes(1);
