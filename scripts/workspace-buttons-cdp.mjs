@@ -6,9 +6,9 @@
  * One state a picture:
  *   1 a colour is being saved     2 a setting is     3 a colour that was refused     4 a new tab is being saved     5 it is open
  *   6 a terminal opens from the header     7 a folder is looked at for a move     8 the move begins     9 it is moved
- *   10 it is being hibernated     11 it is being woken from the sidebar     12 it is being removed     13 it is gone
+ *   10 it is being hibernated     10c its page then, with who left a handoff     11 it is being woken from the sidebar     12 it is being removed     13 it is gone
  *   14 a terminal opens from an agent's row in the sidebar
- * 3 and 11 also at 1024, where the sidebar is its icons.
+ * 3, 10c and 11 also at 1024, where the sidebar is its icons.
  * `### workspace-buttons <check>=PASS|FAIL`, then `### workspace-buttons=`.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/workspace-buttons');
-const ATLAS = `agent_${'a7'.repeat(16)}`, ORCHARD = 'orchard', MEADOW = 'meadow';
+const ATLAS = `agent_${'a7'.repeat(16)}`, BIRCH = `agent_${'b1'.repeat(16)}`, NOVA = `agent_${'c2'.repeat(16)}`, KESTREL = `agent_${'d3'.repeat(16)}`, ORCHARD = 'orchard', MEADOW = 'meadow';
 const failures = [];
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
 const words = (s) => JSON.stringify(s);
@@ -62,8 +62,9 @@ async function whileHeld(g, p, name, selector, seen) {
 }
 
 try {
-    let folder = '', others = '';
-    const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, host: { agents: [{ id: ATLAS, name: 'atlas' }], seed: ({ runtime, workspace }) => {
+    let folder = '', others = '', marks = '';
+    const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, host: { agents: [{ id: ATLAS, name: 'atlas' }, ...[[BIRCH, 'birch'], [NOVA, 'nova'], [KESTREL, 'kestrel']].map(([id, name]) => ({ id, name, workspaceId: MEADOW }))], seed: ({ runtime, temp, workspace }) => {
+        marks = join(temp, 'genie-stub-codex-');
         others = dirname(workspace); folder = join(others, ORCHARD);
         for (const name of [ORCHARD, MEADOW]) { mkdirSync(join(others, name), { recursive: true }); writeFileSync(join(others, name, 'project.json'), JSON.stringify({ name })); }
         mkdirSync(join(others, 'archive'), { recursive: true });
@@ -131,9 +132,26 @@ try {
 
     // HIBERNATED, AND WOKEN FROM THE SIDEBAR.
     const HIBERNATE = '[data-action="hibernate"]', ROW = `[data-workspace="${MEADOW}"]`, ASLEEP = `${ROW}[data-asleep]`;
+    // Three agents run there: two leave a handoff when they are asked, one is in the middle of its work and does not.
+    const there = g.host.page, PAGE = '[data-surface="workspace-hibernated"]', SAID = `${PAGE} [data-hibernate-said]`;
+    const states = () => there.evaluate((ids) => (window.genieTest ?? window.genie).snapshot().then((s) => ids.map((id) => s.agents.find((a) => a.id === id)?.state ?? null)), [BIRCH, NOVA, KESTREL]);
+    const begin = (id) => there.evaluate((agent) => (window.genieTest ?? window.genie).prompt(agent, 'Go on with the import.').then((r) => JSON.stringify(r)), id);
+    writeFileSync(`${marks}handoff`, JSON.stringify({ owner: process.pid }));
+    writeFileSync(`${marks}measure`, JSON.stringify({ owner: process.pid, rows: 0, rate: 1 }));
+    await begin(KESTREL);
+    const busy = await until(async () => (await states())[2] === 'working', 60_000);
+    rmSync(`${marks}measure`);
+    for (const id of [BIRCH, NOVA]) await begin(id);
+    const handed = () => (existsSync(`${marks}handoff.result`) ? readFileSync(`${marks}handoff.result`, 'utf8') : '');
+    check(busy && await until(async () => handed().split('tools/call 200').length > 2 && (await states()).slice(0, 2).every((s) => s === 'idle'), 60_000), '10-CONTROL-two-are-idle-and-one-works', `${words(await states())} ${handed().slice(-300)}`);
     await go(`workspace/${MEADOW}?view=settings`);
     on = await whileHeld(g, here, '10-it-is-being-hibernated', HIBERNATE, () => is(here, HIBERNATE, works));
     await inView(here, HIBERNATE); await here.shot(join(OUT, '10-it-is-hibernated.png')); on();
+    check(await has(here, SAID, 60_000), '10c-its-page-says-who-left-a-handoff', `${await text(here, PAGE)}  ${await here.evaluate(() => window.location.hash)}`);
+    const whole = await text(here, PAGE) ?? '';
+    check(whole.includes('meadow is hibernated. Nothing starts here until you wake it.') && whole.includes('Handoffs from birch and nova. None from kestrel.') && !whole.includes('agent_'), '10d-by-their-names', whole);
+    const fits = await atBoth(here, '10c-its-page', PAGE, () => here.evaluate((s) => { const page = document.querySelector(s); return page !== null && page.scrollWidth <= page.clientWidth && [...page.querySelectorAll('p, button')].every((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.left >= 0 && b.right <= window.innerWidth && b.bottom <= window.innerHeight; }) && page.querySelectorAll('button').length === 2; }, PAGE));
+    check(fits.every(Boolean), '10e-all-of-it-is-there-at-both-widths', words(fits));
     check(await until(async () => await has(here, ASLEEP, 500) || (await click(here, '[data-rail-tool="hibernated"][data-toggle-asleep="show"]', 3_000) && await has(here, ASLEEP, 3_000)), 60_000), '10b-its-row-in-the-sidebar-says-so', await text(here, ROW));
     await go('dashboard');
     on = await whileHeld(g, here, '11-it-is-being-woken', ASLEEP, () => has(here, `${ASLEEP}[aria-busy="true"]`));
