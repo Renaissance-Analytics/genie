@@ -148,9 +148,8 @@ export class MailDb {
                 if (fileMark(join(ports.dir, 'mail.json')) !== mark) throw new Error('mail.json was written meanwhile; it is read again');
                 await ports.writeJson(more.next);
             }
-            // SET ASIDE, never removed. Its log goes first: one left behind would be taken for the next database's.
             const aside = `${file}.damaged-${stamp(ports.now())}`;
-            for (const end of ['-wal', '-shm', '']) if (existsSync(file + end)) renameSync(file + end, aside + end);
+            setDbAside(file, aside);
             ports.say(`the mail database is damaged and was set aside as ${aside} (${(error as Error).message}); the mail is taken from its copy, and with it ${more.added.length} messages its copy did not have`);
             return await MailDb.#move(file, ports);
         }
@@ -377,6 +376,21 @@ async function readMail(ports: Pick<MailDbPorts, 'dir' | 'readJson'>): Promise<{
         const why = (error as Error).message, code = (error as NodeJS.ErrnoException).code;
         if (code === undefined && fileMark(json) === mark && Date.now() - statSync(json).mtimeMs >= SETTLED_MS) throw new MailDamaged(why, mark);
         throw Object.assign(new Error(`mail.json cannot be read now, so it is left as it is and looked at again (${why})`), code === undefined ? {} : { code });
+    }
+}
+
+/**
+ * The database SET ASIDE, never removed. Its log goes first: one left behind would be taken for the next database's. REFUSED (Windows
+ * renames no database another program has open): what was moved goes back, so that it is whole in its place, and this is thrown. What
+ * cannot go back stays aside: what only that log had is in mail.json already.
+ */
+function setDbAside(file: string, aside: string): void {
+    const moved: string[] = [];
+    try {
+        for (const end of ['-wal', '-shm', '']) if (existsSync(file + end)) { renameSync(file + end, aside + end); moved.push(end); }
+    } catch (refused) {
+        for (const end of moved) try { if (!existsSync(file + end)) renameSync(aside + end, file + end); } catch { /* it stays aside */ }
+        throw refused;
     }
 }
 

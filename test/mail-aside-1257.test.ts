@@ -127,7 +127,7 @@ describe('a damaged database that cannot be set aside', () => {
             await send(store, 'and on');
             closeMail(home);
             expect(texts(await open())).toEqual(['in the copy', 'later', 'and on']);
-        } finally { if (reader.isOpen) reader.close(); }
+        } finally { try { reader.close(); } catch { /* it is closed */ } }
     });
 
     it('while a scanner that lets others rename has it open, it is set aside', async () => {
