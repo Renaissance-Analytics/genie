@@ -63,7 +63,9 @@ class Cdp {
 const HOLD = `(() => {
     let bridge;
     window.holdPictures = false;
-    const later = (tell) => (...a) => { if (window.holdPictures) window.heldPictures.push(() => tell(...a)); else tell(...a); };
+    // What a picture says of the request: the window's by its Deck, an agent's by its session.
+    const says = (p) => (p?.deckItems ? ['window', p.deckItems.filter((i) => i.request).map((i) => i.title.slice(0, 24))] : ['agent', p?.session?.pendingApproval?.question.slice(0, 24) ?? null]);
+    const later = (tell) => (...a) => { if (window.holdPictures) window.heldPictures.push(Object.assign(() => tell(...a), { says: says(a[0]) })); else tell(...a); };
     Object.defineProperty(window, 'genieTest', { configurable: true, get: () => bridge, set: (made) => {
         const all = made.subscribe, one = made.subscribeAgent;
         made.subscribe = (tell, ...rest) => all.call(made, later(tell), ...rest);
@@ -189,15 +191,20 @@ try {
 
         // The next picture comes, and the second half of the press with it: where the mouse is, or the key.
         // Looked at as the page changes, so a slow frame shortens nothing; the frames are kept beside it.
-        await page.evaluate((s) => {
-            window.seen = []; window.frames = [];
-            const look = () => { const el = document.querySelector(s); window.seen.push([Math.round(performance.now()), el?.querySelector('[data-approval-question]')?.textContent.length ?? 0, [...el?.querySelectorAll('[data-approval-option]') ?? []].map((x) => x.disabled)]); };
+        await page.evaluate((s, oneByOne) => {
+            window.seen = []; window.frames = []; window.cards = []; window.pictures = [];
+            const WHERE = { chat: '[data-chat="pinned"]', page: '[data-surface="agent"]', dashboard: '[data-surface="dashboard"]', notice: '[data-approval-toast]' };
+            const look = () => { const el = document.querySelector(s); window.seen.push([Math.round(performance.now()), el?.querySelector('[data-approval-question]')?.textContent.length ?? 0, [...el?.querySelectorAll('[data-approval-option]') ?? []].map((x) => x.disabled)]);
+                window.cards.push([Math.round(performance.now()), [...document.querySelectorAll('[data-approval]')].map((c) => [Object.keys(WHERE).find((w) => c.closest(WHERE[w])) ?? 'elsewhere', c.querySelector('[data-approval-question]')?.textContent.length ?? 0, [...c.querySelectorAll('[data-approval-option]')].map((x) => x.disabled)])]); };
             const watch = new MutationObserver(look), end = performance.now() + 1_500;
             watch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['disabled'] });
             const frame = () => { window.frames.push(Math.round(performance.now())); if (performance.now() < end) requestAnimationFrame(frame); else watch.disconnect(); };
-            frame(); window.holdPictures = false; for (const tell of window.heldPictures.splice(0)) tell();
+            const tellOne = (tell) => { window.pictures.push([Math.round(performance.now()), ...tell.says]); tell(); };
+            const next = () => { const tell = window.heldPictures.shift(); if (tell) { tellOne(tell); setTimeout(next, 100); } else window.holdPictures = false; };
+            look(); frame();
+            if (oneByOne) next(); else { window.holdPictures = false; for (const tell of window.heldPictures.splice(0)) tellOne(tell); }
             return true;
-        }, sel);
+        }, sel, process.env.ONE_BY_ONE === '1');
         let again = null;
         if (mouse) {
             await click(spot, 2);
@@ -206,12 +213,14 @@ try {
             again = { movedDown: Math.round(to.places[0][1] - before.places[0][1]), at: await page.evaluate(() => Math.round(performance.now())) };
         } else { await keyA(); await keyA(); }
         await sleep(2_000);
-        const { seen: all, frames } = await page.evaluate(() => ({ seen: window.seen, frames: window.frames })), seen = all.filter(([, length]) => length > 40);
-        const drawn = seen[0]?.[0] ?? null, liveAt = seen.find(([, , off]) => off.length === 4 && off.every((o) => !o))?.[0] ?? null, off = drawn !== null && liveAt !== null ? liveAt - drawn : null;
-        writeFileSync(join(OUT, `${name}-samples.json`), JSON.stringify({ seen: all, frames }));
+        const { cards, pictures, seen: all, frames } = await page.evaluate(() => ({ cards: window.cards, pictures: window.pictures, seen: window.seen, frames: window.frames }));
+        const cameAt = all.find(([, length]) => length > 40)?.[0] ?? null, liveNo = all.findIndex(([, length, off]) => length > 40 && off.length === 4 && off.every((o) => !o)), liveAt = all[liveNo]?.[0] ?? null;
+        // It rests from when it last came up there: it may have gone and come back.
+        const gone = all.slice(0, Math.max(liveNo, 0)).findLastIndex(([, length]) => length <= 40), drawn = liveNo < 0 ? null : all[gone + 1][0], off = drawn === null ? null : liveAt - drawn;
+        writeFileSync(join(OUT, `${name}-samples.json`), JSON.stringify({ seen: all, cards, pictures, frames }));
         const slowest = Math.max(...frames.slice(1).map((t, i) => t - frames[i]));
         const longer = await card(sel), now = await waits();
-        check(`${name}-the-next-one`, now?.request === b.request && longer?.asks.includes(BEGINS) && live(longer) && off !== null && off >= 480 && (!mouse || again.at - drawn < 500) && (!lies || same(before, longer)), 'pressed again as it came: it still waits, was off for about half a second, and is live now', { waits: now?.request === b.request, ...(again ? { movedDown: again.movedDown, clickedAfter: again.at - drawn } : {}), off, slowestFrame: slowest, longer });
+        check(`${name}-the-next-one`, now?.request === b.request && longer?.asks.includes(BEGINS) && live(longer) && off !== null && off >= 480 && liveAt - cameAt < 1_600 && (!mouse || (again.at >= cameAt && again.at < liveAt)) && (!lies || same(before, longer)), 'pressed again as it came: it still waits, was off for about half a second, and is live now', { waits: now?.request === b.request, ...(again ? { movedDown: again.movedDown, clickedAfter: again.at - cameAt } : {}), off, liveAfter: liveAt - cameAt, slowestFrame: slowest, longer });
         await shot(`${name}-3-the-next-one`);
 
         // Answered in another window while this one still draws it, and pressed here.
