@@ -1009,6 +1009,7 @@ async function main(): Promise<void> {
             caller,
             configured: providerBinary,
             lookup: realProgramPorts(process.env),
+            folder: (agent) => hostRegistry.workspace(agent.workspaceId)?.path,
             tynn: (agent) => agentKeys.takeOver(agent),
             genie: () => mcp?.endpoint()?.url ?? null,
             codexFiles: (agent) => codexConfigFiles(hostRegistry.workspace(agent.workspaceId)?.path ?? '', accounts.activeFor('codex').configDir ?? legacyProviderHomes().codex),
