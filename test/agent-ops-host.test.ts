@@ -143,6 +143,23 @@ describe('delete', () => {
         expect(key.calls.slice(-3)).toEqual(['archive:agent_a', 'unarchive', 'untrash']);
         for (const f of [inUse, full, key]) expect(f.current()).not.toBeNull();
     });
+
+    it('the list cannot be written: still on it, everything is undone and it is refused; off it, the delete is done (Tynn #1275)', async () => {
+        const failing = (goes: boolean) => {
+            const f = fakes({ archive: 'written', leaveTynn: async () => ({ done: () => { f.calls.push('left-tynn'); } }) });
+            const forget = f.ports.registry.forget.bind(f.ports.registry);
+            (f.ports.registry as { forget: typeof forget }).forget = async (id) => { if (goes) await forget(id); throw new Error('ENOSPC'); };
+            return f;
+        };
+        const stays = failing(false);
+        expect(await deleteAgent(stays.ports, 'agent_a', 'delete', [])).toEqual({ ok: false, reason: 'atlas stays here: Genie could not take it off this computer’s list. ENOSPC' });
+        expect(stays.calls.slice(-4)).toEqual(['archive:agent_a', 'unarchive', 'left-tynn', 'untrash']);
+        expect(stays.unshown, 'its history is still shown').toEqual([]);
+        const gone = failing(true);
+        expect(await deleteAgent(gone.ports, 'agent_a', 'delete', [])).toMatchObject({ ok: true });
+        expect(gone.calls.slice(-3)).toEqual(['forget:agent_a', 'left-tynn', 'archive-done']);
+        expect(gone.unshown).toEqual(['agent_a']);
+    });
 });
 
 describe('switch provider', () => {

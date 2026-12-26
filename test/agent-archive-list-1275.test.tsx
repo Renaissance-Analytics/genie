@@ -71,6 +71,14 @@ describe('those archived in Tynn', () => {
         expect(control(markup, 'data-action="restore-agent"')).toMatchObject({ tag: 'button', fancy: true, text: 'Restore' });
         expect(html({ archived: [] })).not.toContain('data-archived-agents');
     });
+    it('what can be pressed on a waiting row looks like Restore', () => {
+        const look = (markup: string, action: string): string | undefined => markup.match(/<button[^>]*>/g)?.find((b) => b.includes(`data-action="${action}"`))?.match(/class="([^"]*)"/)?.[1];
+        const restore = look(html({ archived: [cobalt] }), 'restore-agent');
+        expect(restore).toBeTruthy();
+        expect(look(html({ leaving: [leaves('cannot-restore')] }), 'leaving-keep')).toBe(restore);
+        expect(look(html({ leaving: [leaves('used-again')] }), 'leaving-dismiss')).toBe(restore);
+        expect(look(html({ leaving: [leaves('not-allowed')] }), 'leaving-dismiss')).toBe(restore);
+    });
     it('one with a folder here has its Restore on that row, and not a second time under Archived', () => {
         const markup = html({ archived: [{ ...cobalt, name: 'bolt' }] });
         expect(markup).toMatch(/data-agent-row="bolt"[\s\S]*data-archived-here=""[\s\S]*data-action="restore-agent"/);

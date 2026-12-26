@@ -118,6 +118,11 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
     }
     await writeFile(join(ws, 'project.json'), JSON.stringify({ name: 'ws', tynn: { projectId: PROJECT }, agents: { atlas: { purpose: 'Maps.', provider: 'claude' }, bolt: { purpose: 'Bolts.', provider: 'claude' } } }));
     const store = new Store(join(dir, name));
+    /** `listAfter`: the list of those that wait can be written this many times more. */
+    const broken = { list: false, listAfter: null as number | null, trash: null as string | null, agents: false, workspaces: false, mounts: false };
+    const [changeAgents, changeWorkspaces] = [store.changeAgents.bind(store), store.changeWorkspaces.bind(store)];
+    store.changeAgents = async (change) => { if (broken.agents) throw new Error('ENOSPC'); return changeAgents(change); };
+    store.changeWorkspaces = async (change) => { if (broken.workspaces) throw new Error('ENOSPC'); return changeWorkspaces(change); };
     const registry = new Registry(store);
     await registry.load({ name: 'fixture', healthy: true });
     await registry.addWorkspace({ id: 'ws', path: ws });
@@ -125,7 +130,6 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
     await host.refresh();
     const held = new Map<string, string>();
     const timers: { ms: number; run: () => void; off: boolean }[] = [];
-    const broken = { list: false, trash: null as string | null };
     let ids = 0;
     let prep: ReturnType<typeof agentTynnPrep>;
     let archive: ReturnType<NonNullable<typeof archives>['agentArchive']> | null = null;
@@ -142,13 +146,13 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
             } as never,
             tynn: () => t.tynn as never, workspaces: () => registry.listWorkspaces(), whereabouts: (agent) => host.whereabouts(agent), readAgainFor: (id) => host.readAgainFor(id),
             settled: async () => { await host.refresh(); }, current: (id: string) => registry.find(id as AgentId), mountWaitMs: 5_000,
-            unfinished: { ...mounts, write: (text: string) => { const work = mounts.write(text).finally(() => writing.delete(work)); writing.add(work); return work; } },
+            unfinished: { ...mounts, read: async () => { if (broken.mounts) throw new Error('EBUSY'); return mounts.read(); }, write: (text: string) => { const work = mounts.write(text).finally(() => writing.delete(work)); writing.add(work); return work; } },
         } as Parameters<typeof agentTynnPrep>[0]);
         registry.setTynnMissing((id) => prep.missing(id));
         for (const timer of timers) timer.off = true;
         const file = agentSyncFile(listFile);
         archive = archives?.agentArchive({
-            file: { ...file, write: async (text) => { if (broken.list) throw new Error('ENOSPC'); await file.write(text); } },
+            file: { ...file, write: async (text) => { if (broken.list || (broken.listAfter !== null && broken.listAfter-- <= 0)) throw new Error('ENOSPC'); await file.write(text); } },
             tynn: () => t.tynn as never,
             placeOf: async (id) => { const agent = registry.find(id as AgentId); return agent ? prep.placeOf(agent) : null; },
             placeTaken: async (p) => (await prep.whoIs(p.projectId, p.remoteId)).some((id) => host.registered(id) !== false),
@@ -204,6 +208,8 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         restore: (named = 'atlas') => archive!.restore('ws', t.agent(named).id),
         waitingFor: () => timers.filter((x) => !x.off).map((x) => x.ms),
         fire: async () => { const next = timers.find((x) => !x.off)!; next.off = true; next.run(); await archive!.settle(); },
+        /** The names in the list of unfinished mounts on disk. */
+        unfinished: async () => { const { agents } = JSON.parse(await readFile(join(dir, name, 'agent-mounts', 'unfinished.json'), 'utf8')) as { agents: string[] }; return agents.map((id) => registry.find(id as AgentId)?.name ?? id).sort(); },
         written: async () => { try { return await readFile(listFile, 'utf8'); } catch { return ''; } },
     };
 }
@@ -260,6 +266,50 @@ describe('Delete', () => {
         expect(await inTrash()).toEqual([]);
         expect(t.agent().status).toBe('active');
         expect(t.live()).toEqual(['key-1']);
+    });
+    it('it cannot be taken off the list: it stays, with its files, nothing is archived, and its next start has Tynn’s tools', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        await here.mount();
+        here.broken.agents = true;
+        expect(await here.delete()).toEqual({ ok: false, reason: 'atlas stays here: Genie could not take it off this computer’s list. ENOSPC Its Tynn key here is taken back, and it gets a new one at its next start.' });
+        expect(here.here()).toBe(true);
+        expect(await readFile(join(folder(), 'notes', 'one.md'), 'utf8')).toBe('A note.\n');
+        expect(await inTrash()).toEqual([]);
+        here.broken.agents = false;
+        await here.look();
+        await here.restart();
+        expect(here.here()).toBe(true);
+        expect(t.archivals()).toEqual([]);
+        expect(await here.written()).not.toContain('remote-1');
+        expect(await here.start()).toEqual(['tynn']);
+        expect(t.live(), 'the one it had is taken back').toEqual(['key-2']);
+        expect(t.agents).toHaveLength(1);
+    });
+    it('...nor can the archive be taken back then: it is not sent all the same, and it is taken back later', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        await here.mount();
+        here.broken.agents = true; here.broken.listAfter = 1;
+        expect(await here.delete()).toMatchObject({ ok: false, reason: expect.stringMatching(/^atlas stays here/) });
+        expect(existsSync(folder())).toBe(true);
+        expect(await here.written()).toContain('remote-1');
+        expect(here.waitingFor()).toHaveLength(1);
+        here.broken.listAfter = null;
+        await here.fire();
+        expect(await here.written()).not.toContain('remote-1');
+        expect(t.archivals()).toEqual([]);
+        expect(t.agent().status).toBe('active');
+    });
+    it('it is off the list, and the workspace’s next default agent cannot be written down: it is deleted as asked', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        await here.mount();
+        expect(here.registry.workspace('ws')?.defaultAgentId).toBe(here.registry.agentsOf('ws')[0]!.id);
+        here.broken.workspaces = true;
+        expect(await here.delete()).toMatchObject({ ok: true });
+        here.broken.workspaces = false;
+        expect(here.here()).toBe(false);
+        expect(existsSync(folder())).toBe(false);
+        expect(t.agent().status).toBe('archived');
+        expect(t.live()).toEqual([]);
     });
     it('Tynn away: it is gone here, the question said that it waits, and it is archived once when Tynn is back, also after a restart', async () => {
         const t = tynnStandIn(), here = await computer(t);
@@ -528,6 +578,37 @@ describe('an agent made or mounted before the sign-in', () => {
         t.signedIn = true;
         await here.look();
         expect(t.agents.map((a) => a.name)).toEqual(['cobalt']);
+    });
+    it('the list of them cannot be read for a while: those in it are not lost by the next mount', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        t.signedIn = false;
+        await here.create('cobalt');
+        here.broken.mounts = true;
+        await here.restart();
+        await here.mount('bolt');
+        expect(await here.unfinished(), 'never written over unread').toEqual(['cobalt']);
+        here.broken.mounts = false;
+        await here.look();
+        await Promise.allSettled(writing);
+        expect(await here.unfinished()).toEqual(['bolt', 'cobalt']);
+        await here.restart();
+        t.signedIn = true;
+        await here.look();
+        expect(t.agents.map((a) => a.name).sort()).toEqual(['bolt', 'cobalt']);
+    });
+    it('one that has its key while the list cannot be read is off it once it can', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        t.signedIn = false;
+        await here.create('cobalt');
+        here.broken.mounts = true;
+        await here.restart();
+        t.signedIn = true;
+        expect(await here.start('cobalt')).toEqual(['tynn']);
+        here.broken.mounts = false;
+        await here.look();
+        await Promise.allSettled(writing);
+        expect(await here.unfinished()).toEqual([]);
+        expect(t.live()).toHaveLength(1);
     });
     it('one that nobody mounted since the upgrade is not registered by it', async () => {
         const t = tynnStandIn(), here = await computer(t);
