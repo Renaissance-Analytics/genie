@@ -1,6 +1,5 @@
 import { Button, Modal } from '@particle-academy/react-fancy';
 import { workspacePress } from '../../core/feature-press.js';
-import type { Theirs } from '../working.js';
 import { HostButton, useHostWork } from './HostButton.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { parentOf } from '../../core/host-path.js';
@@ -119,15 +118,18 @@ function MoveDialog({ of, workspaceName, path, ops, pollMs, following: followAtO
     const pick = useHostPathPicker();
     const [destination, setDestination] = useState('');
     const [preview, setPreview] = useState<MovePreview | null>(null);
-    const [checking, setChecking] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const [status, setStatus] = useState<MoveStatus | null>(null);
     const [following, setFollowing] = useState(followAtOpen);
     const [cancelling, setCancelling] = useState(false);
     const looking = useOnlyLook() !== null;
-    const asked = useRef(0);
-    // Enter in the field is the press of Check (Tynn #1285).
-    const checks = workspacePress('workspace.move-check', of), checkWork = useHostWork(checks.action, checks.of);
+    const [picked, setPicked] = useState<{ readonly path: string } | null>(null);
+    // The folder in the field: what comes back about another one is not said of it.
+    const now = useRef('');
+    now.current = destination.trim();
+    // Each folder is looked at on its own: another one typed can be checked at once (Tynn #1285). Enter in the field is Check's press.
+    const checks = workspacePress('workspace.move-check', of, destination.trim()), checkWork = useHostWork(checks.action, checks.of);
+    const checking = checkWork.on && !checkWork.late;
     // The ops of the latest render: the window redraws with a new object, and a poll must not restart for it.
     const opsNow = useRef(ops);
     opsNow.current = ops;
@@ -163,18 +165,19 @@ function MoveDialog({ of, workspaceName, path, ops, pollMs, following: followAtO
         setPreview(null);
         setProblem(null);
         if (dest === '') return;
-        const n = ++asked.current;
-        setChecking(true);
         await ops.preview(dest).then(
-            (p) => { if (n !== asked.current) return; setChecking(false); if (p.ok) { setPreview(p); setProblem(p.problem); } else setProblem(p.reason); },
-            (e: unknown) => { if (n !== asked.current) return; setChecking(false); setProblem(e instanceof Error ? e.message : String(e)); },
+            (p) => { if (now.current !== dest) return; if (p.ok) { setPreview(p); setProblem(p.problem); } else setProblem(p.reason); },
+            (e: unknown) => { if (now.current === dest) setProblem(e instanceof Error ? e.message : String(e)); },
         );
     };
-    const browse = async (theirs: Theirs): Promise<void> => {
-        if (!pick) return;
-        const picked = await theirs(pick({ mode: 'directory', title: 'Move this workspace into…', initialPath: parentOf(path) ?? '/' }));
-        if (typeof picked === 'string') await check(picked);
+    // Browse only picks; what was picked is Check's to look at, once it is in the field.
+    const browse = async (): Promise<void> => {
+        const folder = await pick?.({ mode: 'directory', title: 'Move this workspace into…', initialPath: parentOf(path) ?? '/' });
+        if (typeof folder !== 'string') return;
+        setDestination(folder.trim());
+        setPicked({ path: folder });
     };
+    useEffect(() => { if (picked) checkWork.start(() => check(picked.path)); }, [picked]);
     const confirm = async (): Promise<void> => {
         if (!preview || !preview.ok || preview.problem !== null) return;
         setProblem(null);
@@ -215,12 +218,12 @@ function MoveDialog({ of, workspaceName, path, ops, pollMs, following: followAtO
                                         value={destination}
                                         placeholder={parentOf(path) ?? '/'}
                                         // What was checked was another folder: an answer still on its way is not this one's.
-                                        onChange={(e) => { setDestination(e.target.value); setPreview(null); setProblem(null); asked.current += 1; setChecking(false); }}
+                                        onChange={(e) => { setDestination(e.target.value); setPreview(null); setProblem(null); }}
                                         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (destination.trim() !== '') checkWork.start(() => check(destination)); } }}
                                         className="min-w-0 flex-1 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 font-mono text-[12px]"
                                     />
-                                    {pick ? <HostButton {...checks} during="browse" size="xs" type="button" data-action="move-browse" run={browse}>Browse…</HostButton> : null}
-                                    <HostButton {...checks} size="xs" type="button" data-action="move-check" disabled={destination.trim() === '' || checking} run={() => check(destination)}>Check</HostButton>
+                                    {pick ? <Button size="xs" type="button" data-action="move-browse" onClick={() => { void browse(); }}>Browse…</Button> : null}
+                                    <HostButton {...checks} size="xs" type="button" data-action="move-check" disabled={destination.trim() === ''} run={() => check(destination)}>Check</HostButton>
                                 </div>
                             </label>
                             {checking ? <p data-move-checking="" className="text-[var(--fg-3)]">Measuring the workspace and the destination…</p> : null}

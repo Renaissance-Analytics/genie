@@ -52,7 +52,8 @@ export function WorkspaceColorPicker({ current, onSet, busy = false }: Workspace
                 defaultValue={now ?? WORKSPACE_PALETTE[0]!}
                 ref={(el) => {
                     if (!el) return;
-                    const taken = () => { if (isWorkspaceColor(el.value)) onSet(el.value.toLowerCase()); };
+                    // It holds the saved colour again at once: the new one is drawn when the workspace has it, and one that was refused never is.
+                    const taken = () => { const own = el.value.toLowerCase(); el.value = now ?? WORKSPACE_PALETTE[0]!; if (isWorkspaceColor(own)) onSet(own); };
                     el.addEventListener('change', taken);
                     return () => el.removeEventListener('change', taken);
                 }}
