@@ -13,6 +13,8 @@ export interface UpdateFailedRecord {
     /** The version that was to be installed, and the one that ran then. A record of an older build has neither. */
     readonly to?: string | null;
     readonly from?: string | null;
+    /** The launcher's update: its Updates window shows it too, and the notice opens that. */
+    readonly launcher?: true;
 }
 
 /** Where a failed update is kept, and cleared by the person's Dismiss. The updater's file is one; another installer is one more. */
@@ -21,6 +23,8 @@ export interface UpdateFailedSource {
     read(): UpdateFailedRecord | null;
     /** Throws, in words, when it could not be cleared. */
     clear(): void | Promise<void>;
+    /** Told when it may have changed while this host runs. Absent = it is only read as a window connects. */
+    onChange?(listener: () => void): () => void;
 }
 
 const version = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
@@ -38,4 +42,9 @@ export function updateFailedOf(value: unknown): UpdateFailedRecord | null {
 export function updateIsIn(record: UpdateFailedRecord, running: string): boolean {
     if (record.to) return compareVersions(running, record.to) >= 0;
     return record.from ? compareVersions(running, record.from) > 0 : false;
+}
+
+/** Several places a failed update is kept in, as one. */
+export function latestFailed(sources: readonly UpdateFailedSource[]): UpdateFailedSource {
+    return sources[0]!;
 }

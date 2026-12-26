@@ -159,6 +159,8 @@ export function mainErrorTitle(e: MainError): string {
 
 /** Opens the log of the update that failed, not the lifecycle log. */
 export const OPEN_UPDATE_LOG_OPTION = 'open-update-log';
+/** Opens the launcher's Updates window, where the update can be asked again. */
+export const OPEN_UPDATES_OPTION = 'open-updates';
 const DISMISS = [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' as const }];
 const OPEN_LOG = { id: 'open-log', label: 'Open the log', tone: 'neutral' as const };
 const OPEN_UPDATE_LOG = { id: OPEN_UPDATE_LOG_OPTION, label: 'Open the log', tone: 'neutral' as const };
