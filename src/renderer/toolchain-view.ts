@@ -407,8 +407,12 @@ export function nextInFlight(current: InFlight | null, tc: { readonly busy?: str
     return now - current.at > NEVER_STARTED_MS ? null : current;
 }
 
-/** What is at work on one card, and since when this window has seen it (Tynn #1369): not built yet. */
-export function cardsAtWork(_running: ToolchainSection['running'], _since: Map<string, number>, _now: number): ReadonlyMap<string, NonNullable<ToolchainSection['running']>[number] & { readonly since: number }> { return new Map(); }
+/** What is at work on one card, and since when this window has seen it (Tynn #1369). */
+export function cardsAtWork(running: ToolchainSection['running'], since: Map<string, number>, now: number): ReadonlyMap<string, NonNullable<ToolchainSection['running']>[number] & { readonly since: number }> {
+    const at = new Map((running ?? []).map((row) => { const card = cardKeyOfTool(row.tool); if (!since.has(card)) since.set(card, now); return [card, { ...row, since: since.get(card)! }] as const; }));
+    for (const card of [...since.keys()]) if (!at.has(card)) since.delete(card);
+    return at;
+}
 
 export function formatElapsed(ms: number): string {
     const s = Math.max(0, Math.floor(ms / 1000));
@@ -426,7 +430,7 @@ export function formatElapsed(ms: number): string {
 export function nextFix(queue: readonly FeatureAction[], tc: ToolchainSection | null, refusalsBefore = 0): { send: FeatureAction | null; rest: FeatureAction[] } {
     if (queue.length === 0) return { send: null, rest: [] };
     if (tc?.warning || (tc?.refusals?.length ?? 0) > refusalsBefore) return { send: null, rest: [] };
-    if (tc?.busy || tc?.updating) return { send: null, rest: [...queue] };
+    if (tc?.busy || tc?.updating || (tc?.running?.length ?? 0) > 0) return { send: null, rest: [...queue] };
     return { send: queue[0]!, rest: queue.slice(1) };
 }
 
@@ -439,8 +443,10 @@ export type ActivityItem =
 /** What is running now, what just finished, the last outcome, and what Check and repair found — in that order. */
 export function toolchainActivity(tc: ToolchainSection): ActivityItem[] {
     const out: ActivityItem[] = [];
-    if (tc.busy) out.push({ kind: 'running', text: tc.busy, source: 'busy' });
-    if (tc.updating) out.push({ kind: 'running', text: `${toolTitle(cardKeyOfTool(tc.updating.tool))}${tc.updating.version ? ` → ${tc.updating.version}` : ''}: ${tc.updating.step}`, source: 'updating' });
+    // One line for each thing at work; an older Genie names one.
+    for (const at of tc.running ?? []) out.push({ kind: 'running', text: `${toolTitle(cardKeyOfTool(at.tool))}${at.version ? ` ${at.version}` : ''}: ${at.step}`, source: 'updating' });
+    if (tc.busy && !tc.running?.length) out.push({ kind: 'running', text: tc.busy, source: 'busy' });
+    if (tc.updating && !tc.running?.length) out.push({ kind: 'running', text: `${toolTitle(cardKeyOfTool(tc.updating.tool))}${tc.updating.version ? ` → ${tc.updating.version}` : ''}: ${tc.updating.step}`, source: 'updating' });
     if (tc.checkRun?.running) out.push({ kind: 'running', text: 'Checking for updates', source: 'check' });
     if (tc.updated) out.push({ kind: 'done', text: `${toolTitle(cardKeyOfTool(tc.updated.tool))} is now ${tc.updated.version}` });
     if (tc.result) out.push({ kind: 'note', text: tc.result });

@@ -180,7 +180,7 @@ export interface FeaturePorts {
             list(pins: readonly SitePin[]): Promise<PhpVersionsView>;
             install(version: string, consent: boolean): Promise<PhpInstallOutcome>;
             /** `pins` as a function: read when it is done, not when it is asked (Tynn #1369). */
-            remove(version: string, pins: readonly SitePin[] | (() => readonly SitePin[])): PhpRemoveOutcome;
+            remove(version: string, pins: readonly SitePin[] | (() => readonly SitePin[])): PhpRemoveOutcome | Promise<PhpRemoveOutcome>;
             /**
              * Tynn #1066: install the php.net SECURITY patches due in each installed line (never another line), move the
              * default and restart the line's running sites onto them, and tell the person and the sites' agents. Never
@@ -194,19 +194,19 @@ export interface FeaturePorts {
         node?: {
             list(): Promise<NodeVersionsView>;
             install(version: string, consent: boolean): Promise<NodeInstallOutcome>;
-            remove(version: string): NodeRemoveOutcome;
+            remove(version: string): NodeRemoveOutcome | Promise<NodeRemoveOutcome>;
         };
         /** Genie's own Go (main/go-versions.ts): go.dev archives, checksum-verified, every OS. */
         go?: {
             list(): Promise<GoVersionsView>;
             install(version: string, consent: boolean): Promise<GoInstallOutcome>;
-            remove(version: string): GoRemoveOutcome;
+            remove(version: string): GoRemoveOutcome | Promise<GoRemoveOutcome>;
         };
         /** Genie's own Python (main/python-versions.ts): python.org's Windows zips, checksum-verified; elsewhere refused (TC4b). */
         python?: {
             list(): Promise<PythonVersionsView>;
             install(version: string, consent: boolean): Promise<PythonInstallOutcome>;
-            remove(version: string): PythonRemoveOutcome;
+            remove(version: string): PythonRemoveOutcome | Promise<PythonRemoveOutcome>;
         };
         /** Genie's own .NET SDKs (main/dotnet-versions.ts): Microsoft's archives, sha512-verified, every OS. */
         dotnet?: {
@@ -218,19 +218,19 @@ export interface FeaturePorts {
         rust?: {
             list(): Promise<RustVersionsView>;
             install(version: string, consent: boolean): Promise<RustInstallOutcome>;
-            remove(version: string): RustRemoveOutcome;
+            remove(version: string): RustRemoveOutcome | Promise<RustRemoveOutcome>;
         };
         /** Genie's own Ruby (main/ruby-versions.ts): built from ruby-lang.org's source on Linux. */
         ruby?: {
             list(): Promise<RubyVersionsView>;
             install(version: string, consent: boolean): Promise<RubyInstallOutcome>;
-            remove(version: string): RubyRemoveOutcome;
+            remove(version: string): RubyRemoveOutcome | Promise<RubyRemoveOutcome>;
         };
         /** Genie's own Java (main/java-versions.ts): Temurin JDKs, sha256-verified; Windows and Linux. */
         java?: {
             list(): Promise<JavaVersionsView>;
             install(version: string, consent: boolean): Promise<JavaInstallOutcome>;
-            remove(version: string): JavaRemoveOutcome;
+            remove(version: string): JavaRemoveOutcome | Promise<JavaRemoveOutcome>;
         };
         /** Genie's one Playwright browser install (main/playwright-browsers.ts): every workspace and worktree uses it (Tynn #604). */
         playwright?: {
@@ -240,7 +240,7 @@ export interface FeaturePorts {
         /** Each language's default (main/toolchain-defaults.ts): read from the `current/<lang>` links; set repoints one. */
         defaults?: {
             list(): Record<DefaultLang, string | null>;
-            set(lang: DefaultLang, version: string | null): DefaultOutcome;
+            set(lang: DefaultLang, version: string | null): DefaultOutcome | Promise<DefaultOutcome>;
             /** Whether nothing works on the language's versions now (Tynn #1369). Absent = not known. */
             free?(lang: DefaultLang): boolean;
         };

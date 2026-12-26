@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
-import { WorkBook } from '../core/at-work.js';
-import { goesFirst, isStart, listedFeature, thingOf } from '../core/feature-press.js';
+import { WorkBook, type Listed } from '../core/at-work.js';
+import { goesFirst, isStart, lanesOf, listedFeature, sameFeature, thingOf, waitWords } from '../core/feature-press.js';
 import { StopMarks, stoppedFirst } from './stop-marks.js';
-import type { LaneSays } from './work-lanes.js';
+import { answerOf, changedParts, withChange, type FeatureChange } from './feature-parts.js';
+import { TakenBack, WorkLanes, type LaneSays } from './work-lanes.js';
 import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
 import { hasFullControl } from '../core/full-control.js';
@@ -33,7 +34,7 @@ import type { DefaultLang } from '../core/toolchain-defaults.js';
 import { applyHostingFeatureAction, hostingFeatureSnapshot, sitePins, type HostingFeaturePorts, type HostingFeatureServices } from './feature-hosting.js';
 import { trustSteps } from './hosting-trust.js';
 import { applyMachineFeatureAction, machineFeatureSnapshot, type MachineFeaturePorts, type MachineFeatureServices } from './feature-machine.js';
-import { applyToolchainCoreFeatureAction, readLanguages, rowsOfLang, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
+import { applyToolchainCoreFeatureAction, readLanguages, rowsOfLang, toolOfAction, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
 import type { Elevate } from '../core/elevation.js';
 import { PersonMail, type PersonMailPort } from './feature-mail.js';
 
@@ -133,7 +134,8 @@ const CALLER_PENDING_LIMIT = 32;
 interface FeatureCaller {
     state: FeatureState;
     picks: HostPicks;
-    tail: Promise<void>;
+    /** Which press set each part of the view last. */
+    readonly last: Map<keyof FeatureState, number>;
     pending: number;
     live: boolean;
 }
@@ -167,10 +169,18 @@ export class HostFeatures {
     readonly #busy = new Map<symbol, string>();
     /** What is under way, for the buttons of every window (Tynn #1285). */
     readonly #atWork = new WorkBook(() => this.#changed(), (line, work) => { this.ports.lifecycleLog?.(work ? `${line} (${work.of.split(' ')[0]})` : line); }, WORK_SHOWN_AFTER_MS);
-    /** The Stops under way, by what they stop, and which came since a start was asked (Tynn #1285). */
-    readonly #stopping = new Map<string, Set<Promise<unknown>>>();
+    /** What each press waits for (Tynn #1369): only what was asked before it, of the same thing, by anybody. The Toolchain's own work waits in its lanes. */
+    readonly #lanes = new WorkLanes((says) => { this.laneSays(says); });
+    /** The presses under way, by their work. */
+    readonly #presses = new Map<symbol, { readonly key: string; readonly listed: Listed | null; takeBack?: (() => void) | undefined; end?: (() => void) | undefined }>();
+    #asked = 0;
+    /** Which Stops came since a start was asked (Tynn #1285). */
     readonly #stops = new StopMarks();
+    /** The long work under way that another press joins (core/feature-press.ts `sameFeature`). */
+    readonly #joined = new Set<string>();
     readonly #activeWork = new Set<symbol>();
+    /** Which tool each piece of toolchain work is about. */
+    readonly #tools = new Map<symbol, { tool: string; version?: string; work?: { action: string; of: string } }>();
     readonly #progressContext = new AsyncLocalStorage<symbol>();
     /** The sidebar Inbox's Genie Mail (Tynn #1135); null = no Genie Mail here. Watched while a window listens. */
     readonly #mail: PersonMail | null;
@@ -218,9 +228,6 @@ export class HostFeatures {
         if (m) this.#offs.push(m.onChange(changed));
     }
 
-    /** Not built yet (Tynn #1369). */
-    laneSays(_says: LaneSays): void {}
-
     async snapshot(context: CallContext): Promise<FeatureData> {
         this.#check(context);
         const caller = this.#touch(context.connectionId);
@@ -233,54 +240,85 @@ export class HostFeatures {
         try {
             this.#check(context);
             const caller = this.#caller(context.connectionId);
-            if (caller.pending >= CALLER_PENDING_LIMIT) throw new Error('this feature caller has too many pending actions; wait for them to finish');
+            if (caller.pending >= CALLER_PENDING_LIMIT && !goesFirst(action)) throw new Error('this feature caller has too many pending actions; wait for them to finish');
             caller.pending++;
-            // Same-caller actions see the last committed view, including after a refusal. Other callers never wait here.
-            // A Stop cannot queue behind what it stops, nor behind anything else: it is answered at once, outside the caller's queue.
-            const thing = thingOf(action);
-            if (goesFirst(action)) { try { return await this.#stop(thing, () => this.#act(action, context, caller)); } finally { caller.pending--; } }
-            // What is asked of the same thing after a Stop waits for that Stop, whichever window pressed it, and before it takes its turn: nothing else waits.
+            // Beside everything else this window asked: only what is about the same thing waits, whichever window asked (Tynn #1369).
+            const thing = thingOf(action), first = goesFirst(action);
+            if (thing !== null && first) this.#stops.stopped(thing);
             const overtaken = thing !== null && isStart(action) ? this.#stops.since(thing) : () => false;
-            if (thing !== null && this.#stopping.has(thing)) await this.#stopped(thing);
-            const work = caller.tail.then(async () => {
-                try {
-                    if (thing !== null) await this.#stopped(thing);
-                    if (overtaken()) throw new Error(stoppedFirst('It'));
+            const asked = ++this.#asked, listed = listedFeature(action), token = Symbol('feature work');
+            const seen = new Set<FeatureCaller>();
+            const keep = (change: FeatureChange, by: FeatureCaller) => { if (!seen.has(by)) { seen.add(by); if (by.live) by.state = withChange(by.state, change, by.last).state; } };
+            try {
+                if (action.kind === 'work.takeBack' || action.kind === 'work.end') this.#letGo(action, context);
+                else {
+                    const same = sameFeature(action);
+                    const joins = same !== undefined && this.#joined.has(same);
+                    // One that joins another is that one's work: listed once, and taken back with it.
+                    if (listed) this.#presses.set(token, { key: `${listed.work.action} ${listed.work.of}`, listed: joins ? null : this.#atWork.begin(listed.work, { most: listed.most, stays: listed.stays }) });
+                    if (same !== undefined && !joins) this.#joined.add(same);
+                    let change: FeatureChange;
+                    try {
+                        change = await this.#progressContext.run(token, () => this.#lanes.run({ lanes: lanesOf(action, context.connectionId), says: waitWords(action), same, first, run: async () => {
+                            if (overtaken()) throw new Error(stoppedFirst('It'));
+                            this.#check(context);
+                            if (!caller.live) throw new Error('this feature caller disconnected before its action began');
+                            this.#activeWork.add(token);
+                            const about = toolOfAction(action); if (about) { this.#tools.set(token, { ...about, ...(listed ? { work: listed.work } : {}) }); this.#changed(); }
+                            try {
+                                const done = await this.#actInContext(action, context, caller, token, asked);
+                                keep(done, caller);
+                                return done;
+                            } finally {
+                                // No longer listed in its own answer (Tynn #1285), nor before what waited for it begins.
+                                this.#activeWork.delete(token); if (this.#tools.delete(token)) this.#changed();
+                                if (same !== undefined) this.#joined.delete(same);
+                                this.#over(token);
+                            }
+                        } }));
+                    } finally { if (same !== undefined && !joins) this.#joined.delete(same); this.#over(token); }
                     this.#check(context);
-                    if (!caller.live) throw new Error('this feature caller disconnected before its action began');
-                    return await this.#act(action, context, caller);
-                } finally { caller.pending--; }
-            });
-            caller.tail = work.then(() => {}, () => {});
-            return await work;
+                    // One who asked for the same has the same answer.
+                    keep(change, caller);
+                    return await this.#answer(caller, context, change);
+                }
+            } catch (error) {
+                // Taken back before it began: nothing was done, and nothing is refused.
+                if (!(error instanceof TakenBack)) throw error;
+            } finally { caller.pending--; }
+            return await this.#answer(caller, context);
         } catch (error) {
             if (action.kind.startsWith('deck.')) this.ports.lifecycleLog?.(deckRefusalLine(action, error));
             throw error;
         }
     }
 
-    /** A Stop, known of while it lasts. */
-    async #stop<T>(thing: string | null, run: () => Promise<T>): Promise<T> {
-        if (thing === null) return run();
-        this.#stops.stopped(thing);
-        const all = this.#stopping.get(thing) ?? new Set<Promise<unknown>>(), one = run();
-        all.add(one); this.#stopping.set(thing, all);
-        try { return await one; } finally { all.delete(one); if (all.size === 0) this.#stopping.delete(thing); }
+    async #answer(caller: FeatureCaller, context: CallContext, change?: FeatureChange): Promise<FeatureData> {
+        const answer = await this.#snapshot({ ...caller.state, ...(change ? answerOf(change) : {}) }, context);
+        this.#check(context);
+        return answer;
     }
 
-    /** Until no Stop of it is under way. One that failed holds nothing. */
-    async #stopped(thing: string): Promise<void> {
-        for (let all = this.#stopping.get(thing); all !== undefined; all = this.#stopping.get(thing)) await Promise.allSettled([...all]);
+    #over(token: symbol): void { const press = this.#presses.get(token); if (press) { this.#presses.delete(token); press.listed?.end(); } }
+
+    /** What waits is taken back, what runs is ended: by whoever may change things here, whoever asked for it. */
+    #letGo(action: Extract<FeatureAction, { kind: 'work.takeBack' | 'work.end' }>, context: CallContext): void {
+        if (!hasFullControl(context)) throw new Error('only someone with full control of this machine stops what it is doing');
+        const key = `${String(action.action)} ${String(action.of)}`;
+        for (const press of [...this.#presses.values()].filter((one) => one.key === key)) (action.kind === 'work.end' ? press.end : press.takeBack)?.();
     }
 
-    #act(action: FeatureAction, context: CallContext, caller: FeatureCaller): Promise<FeatureData> {
-        const token = Symbol('feature work');
-        this.#activeWork.add(token);
-        return this.#progressContext.run(token, () => this.#actInContext(action, context, caller, token)).finally(() => { this.#activeWork.delete(token); });
+    /** A lane speaks to the press it was asked in: it waits, it runs, it is over (work-lanes.ts). */
+    laneSays(says: LaneSays): void {
+        const token = this.#progressContext.getStore(), press = token === undefined ? undefined : this.#presses.get(token);
+        if (!press) return;
+        const waits = says !== null && 'waits' in says ? says.waits : null;
+        press.takeBack = waits?.takeBack; press.end = waits ? waits.end : says !== null && 'runs' in says ? says.runs.end : undefined;
+        press.listed?.waits(waits?.for ?? null, press.takeBack !== undefined); press.listed?.stops(press.end !== undefined);
     }
 
-    async #actInContext(action: FeatureAction, context: CallContext, caller: FeatureCaller, token: symbol): Promise<FeatureData> {
-        const state = this.#toolFacts.toolStatuses === null ? caller.state : { ...caller.state, ...this.#toolFacts };
+    async #actInContext(action: FeatureAction, context: CallContext, caller: FeatureCaller, token: symbol, asked: number): Promise<FeatureChange> {
+        const kept = withSharedToolchain(caller.state, this.#shared), state = this.#toolFacts.toolStatuses === null ? kept : { ...kept, ...this.#toolFacts };
         const next = { ...state };
         const ui = this.#presentation(context, needsPresentation(action));
         if (action.kind.startsWith('browser.') && !ui?.browser) throw new Error(OWN_WINDOW);
@@ -326,7 +364,7 @@ export class HostFeatures {
             },
         } } : {}) };
         const deck = this.ports.deck;
-        const work = async (): Promise<void> => { try {
+        try {
             const handled = await this.#applyMail(action, next, context) || await applyPersonalFeatureAction(this.#services, action, state, next,
                 { remoteAccess: { apply: () => this.ports.applyRemote() }, ...(ui?.openFlowEditor ? { openFlowEditor: route => ui.openFlowEditor!(route) } : {}) },
                 featureOriginOf(context, caller.picks))
@@ -353,29 +391,29 @@ export class HostFeatures {
             const changedRun = this.#checkRuns.delete(token);
             const changed = changedWork || changedRun;
             if (this.#busy.delete(token) || changed) this.#changed();
-        } };
-        // Listed while it is done, and no longer in its own answer (Tynn #1285).
-        const listed = listedFeature(action);
-        await (listed ? this.#atWork.during(listed.work, work, listed.most) : work());
-        this.#check(context);
-        if (action.kind.startsWith('toolchain.') && next.toolStatuses !== null) {
-            this.#toolFacts = { toolStatuses: next.toolStatuses, toolchainCheckedAt: next.toolchainCheckedAt ?? null };
-            this.#toolsRead(next.toolStatuses);
-            this.#changed();
         }
-        // A caller's own lists, just read, are the newest ones: every caller sees them from here (Tynn #1066, #1237).
-        if (action.kind.startsWith('toolchain.')) this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => next[k] && next[k] !== state[k]).map((k) => [k, next[k]])) };
-        const answer = await this.#snapshot(next, context);
         this.#check(context);
-        // These are replies to the action that requested them, never the next read or a broadcast.
-        const { inboxThread: _thread, inboxSearch: _search, servedAttachment: _attachment,
-            servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailMessage: _mailMessage, mailPictures: _mailPictures, ...retained } = next;
-        // A completed business operation may answer, but can never recreate a view released while it waited.
-        // One that went first changes what it changed itself, and nothing a queued one did meanwhile (Tynn #1285).
-        if (caller.live) caller.state = goesFirst(action) ? { ...caller.state, ...Object.fromEntries(Object.entries(retained).filter(([part, value]) => value !== state[part as keyof FeatureState])) } : retained;
+        const change = changedParts(state, next, asked);
+        if (action.kind.startsWith('toolchain.')) this.#toolchainChanged(change);
         // Knowledge and the file-health report have no store change signal. Other owned stores invalidate themselves.
         if (action.kind === 'knowledge.add' || action.kind === 'knowledge.create' || action.kind === 'workspace.syncAgentFiles' || action.kind === 'workspace.trust') this.#changed();
-        return answer;
+        return change;
+    }
+
+    /**
+     * What an action read or changed of this machine's tools is every window's (Tynn #1066, #1237): the rows it changed, over the newest
+     * there are. What two changed at once is read again.
+     */
+    #toolchainChanged(change: FeatureChange): void {
+        const { state, langs, tools } = withChange({ ...emptyState(), ...this.#shared, ...this.#toolFacts }, change);
+        this.#shared = Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => state[k]).map((k) => [k, state[k]]));
+        if (state.toolStatuses !== null) {
+            this.#toolFacts = { toolStatuses: state.toolStatuses, toolchainCheckedAt: state.toolchainCheckedAt ?? null };
+            this.#toolsRead(state.toolStatuses);
+        }
+        this.#changed();
+        if (langs.length > 0) void this.refreshToolchain(langs).catch(() => { /* the next scan reads them */ });
+        if (tools.length > 0) void this.#reprobe(tools);
     }
 
     /** THE SIDEBAR INBOX (Tynn #1135): Genie Mail's list and one message, answered to the action that asked. */
@@ -436,7 +474,7 @@ export class HostFeatures {
         this.#mailUnwatch?.(); this.#mailUnwatch = null; this.#mail?.close();
         for (const connectionId of this.#callers.keys()) this.#release(connectionId);
         this.#listeners.clear(); this.#callers.clear();
-        this.#work.clear(); this.#checkRuns.clear(); this.#busy.clear(); this.#activeWork.clear(); this.#repairingCli.clear();
+        this.#work.clear(); this.#presses.clear(); this.#checkRuns.clear(); this.#busy.clear(); this.#activeWork.clear(); this.#tools.clear(); this.#repairingCli.clear();
     }
 
     #check(context: CallContext): void {
@@ -458,7 +496,7 @@ export class HostFeatures {
             if (!oldest) throw new Error('feature callers are busy; try again when an action finishes');
             this.#release(oldest[0]);
         }
-        const caller: FeatureCaller = { state: emptyState(), picks: new HostPicks(), tail: Promise.resolve(), pending: 0, live: true };
+        const caller: FeatureCaller = { state: emptyState(), picks: new HostPicks(), last: new Map(), pending: 0, live: true };
         this.#callers.set(connectionId, caller);
         return caller;
     }
@@ -522,6 +560,11 @@ export class HostFeatures {
         }
     }
 
+    /** Each tool being worked on now, and its step: what a card shows, and what is off, is that tool's alone. */
+    #running(): NonNullable<FeatureState['toolchainRunning']> {
+        return [...this.#tools].map(([token, about]) => ({ ...about, step: this.#work.get(token)?.step ?? this.#busy.get(token) ?? 'Starting' }));
+    }
+
     #changed(): void { if (!this.#closed && this.#listeners.size > 0) this.#push.request(); }
 
     #presentation(context: CallContext, required = false): HostFeaturePresentation | undefined {
@@ -552,7 +595,7 @@ export class HostFeatures {
         }
         const toolchain = toolchainSection({ ...withSharedToolchain(state, this.#shared), toolchainBusy: [...this.#busy.values()].at(-1) ?? state.toolchainBusy ?? null, toolStatuses: this.#toolFacts.toolStatuses ?? state.toolStatuses,
             toolchainCheckedAt: this.#toolFacts.toolchainCheckedAt ?? state.toolchainCheckedAt ?? null,
-            toolchainUpdating: [...this.#work.values()].at(-1) ?? null,
+            toolchainUpdating: [...this.#work.values()].at(-1) ?? null, toolchainRunning: this.#running(),
             toolchainCheckRun: [...this.#checkRuns.values()].at(-1) ?? state.toolchainCheckRun ?? null });
         const browser = context ? this.#presentation(context)?.browser?.snapshot() : undefined;
         const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailMessage ? { message: state.mailMessage } : {}), ...(state.mailPictures ? { pictures: state.mailPictures } : {}) } : null;

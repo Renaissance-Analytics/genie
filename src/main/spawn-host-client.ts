@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { GitChild, GitExecCallback } from './git-exec.js';
 import { randomUUID } from 'node:crypto';
 import { parseSpawnFrame, type ListedPty, type SpawnFrame, type SpawnMethod } from './spawn-host-protocol.js';
-import { execInProcess, streamInProcess, type LineStream, type RunOptions, type RunResult } from './spawn-exec.js';
+import { ended, execInProcess, streamInProcess, type LineStream, type RunOptions, type RunResult } from './spawn-exec.js';
 import type { PtyOpened, PtyPort, PtySpawnOptions } from './terminal-host.js';
 import { setExecRoute } from './toolchain-runner.js';
 import { terminalPosition, terminalDataPosition } from '../core/terminal-stream.js';
@@ -232,7 +232,12 @@ export class SpawnHostClient {
 
     exec(binary: string, args: readonly string[], options: RunOptions = {}): Promise<RunResult> {
         if (this.#fallback) return execInProcess(binary, args, options);
-        return this.#call('spawn.exec', [binary, [...args], options]) as Promise<RunResult>;
+        const { signal, ...wire } = options;
+        if (signal === undefined) return this.#call('spawn.exec', [binary, [...args], options]) as Promise<RunResult>;
+        if (signal.aborted) return Promise.reject(ended());
+        const name = randomUUID(), end = () => { this.#call('spawn.end', [name]).catch(() => { /* its own answer says how it went */ }); };
+        signal.addEventListener('abort', end, { once: true });
+        return (this.#call('spawn.exec', [binary, [...args], wire, name]) as Promise<RunResult>).finally(() => { signal.removeEventListener('abort', end); });
     }
 
     /** A detached process of Genie's own (the Genie browser, the updater), created by the spawn host (Tynn #535): its pid, or null. */

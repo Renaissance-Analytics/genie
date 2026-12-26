@@ -28,6 +28,9 @@ import { availableParallelism, userInfo } from 'node:os';
 import { dockerAccount, probeDockerHealth, startDocker, withDockerHealth } from './docker-engine.js';
 import type { ToolStatus } from '../core/toolchain.js';
 import type { PatchOutcome } from '../core/patch-line.js';
+import { eachLanguage, langLane, laneToolchain, PACKAGES } from './toolchain-lanes.js';
+import { ended } from './spawn-exec.js';
+import type { WorkLanes } from './work-lanes.js';
 import { runtimeDir, userHome } from './paths.js';
 import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -43,9 +46,14 @@ import type { ToolchainActivity } from '../core/toolchain-risk.js';
 
 /** Real native planners moved from the window. Stores and service graphs are supplied by genie-host. */
 export function nativeFeatureToolchain(deps: { home: string; providerHealth: ProviderHealthBook;
+    /**
+     * Which work waits for which (Tynn #1369, main/toolchain-lanes.ts): one for the whole host, handed to every toolchain it makes.
+     * Absent = nothing waits (a test's own).
+     */
+    lanes?: WorkLanes;
     /** Tynn #1245: a removed PHP version's cache files go with it. Absent = genie-host's next look finds them. */
     phpCache?: Pick<PhpCacheKeeper, 'drop'>;
-    activity(): Promise<ToolchainActivity>; busy(step: string | null): void; download(url: string): Promise<Response>;
+    activity(): Promise<ToolchainActivity>; busy(step: string | null): void; download(url: string, signal?: AbortSignal): Promise<Response>;
     /** Tynn #1067: genie-host's drain of a provider's running agents around its CLI's update. Absent = such an update is refused. */
     cliDrain?: NonNullable<FeaturePorts['toolchain']>['cliDrain'];
     /** Tynn #1163: a scan's own run of an agent CLI (`claude --version`) takes its turn with that CLI's updates. Absent = at once. */
@@ -72,12 +80,21 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         ? withDockerHealth(statuses, await probeDockerHealth(execFileRunner, linuxUser()))
         : statuses;
     const toolchainDataDir = () => join(deps.home, 'genie2-toolchain');
-    const httpFetch = httpFetchOver(url => deps.download(url));
+    // What an install runs and fetches ends with it, when the person ends it.
+    const lanes = deps.lanes;
+    const inLane = <T>(lane: string, says: string, run: () => Promise<T>): Promise<T> => (lanes ? lanes.run({ lanes: [lane], says, run }) : run());
+    const fetched = httpFetchOver((url) => deps.download(url, lanes?.signal()));
+    /** One that was ended says so, wherever it was. */
+    const unlessEnded = async <T extends { readonly ok: boolean }>(get: Promise<T>): Promise<T | { ok: false; error: string }> => { const signal = lanes?.signal(), got = await get; return !got.ok && signal?.aborted ? { ok: false, error: ended().message } : got; };
+    const httpFetch: typeof fetched = { bytes: (url) => unlessEnded(fetched.bytes(url)), text: (url) => unlessEnded(fetched.text(url)) };
     const packageManager = rememberedPackageManager(() => detectPackageManager(process.platform as Platform, execFileRunner));
     // Arch's sync databases, Genie's own copy (Tynn #968): one for the cards' "latest" and the installs' check.
     const pacman = pacmanSync({ run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: 120_000, ...(options?.env ? { env: options.env } : {}) }), dbPath: pacmanDbPath(toolchainDataDir()) });
     const latestFor = withPacmanLatest(latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager }), { packageManager, sync: pacman });
-    const longRunner: CommandRunner = (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) });
+    const longRunner: CommandRunner = (binary, args, options) => {
+        const signal = lanes?.signal();
+        return execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}), ...(signal ? { signal } : {}) });
+    };
     const phpCaPorts = () => ({ platform: process.platform as Platform, fs: nodeToolchainFs(), dataDir: toolchainDataDir(), run: ((binary, args) => execFileRunner(binary, args, { timeoutMs: 120_000 })) as CommandRunner });
     const phpCa: PhpCaPort = { current: () => phpCaBundleNow(phpCaPorts()), ensure: () => ensurePhpCaBundle(phpCaPorts()) };
     const phpVersionsBase = (): Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs' | 'ca' | 'dropCache'> => ({ platform: process.platform as PhpVersionsPorts['platform'], root: phpVersionsRoot(toolchainDataDir()), fs: nodePhpVersionsFs(), ca: phpCa, ...(deps.phpCache ? { dropCache: (version: string) => { deps.phpCache?.drop(version); } } : {}) });
@@ -91,6 +108,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         packageManager,
         pacman,
         progress: (step) => deps.busy(step),
+        // Check and repair reads without a lane; what it then changes of a language takes that one's (Tynn #1369).
+        ...(lanes ? { turn: (lang, run) => inLane(langLane(lang), `the repair of ${LANG_LABEL[lang]}`, run) } : {}),
         now: Date.now,
         // Genie's own Node, newest first (main/node-versions.ts): Check and repair makes it the node and npm Genie runs.
         genieNode: () => managedNode({ platform: process.platform as NodeVersionsPorts['platform'], root: nodeVersionsRoot(toolchainDataDir()), fs: nodePhpVersionsFs() })[0] ?? null,
@@ -135,7 +154,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         cpus: availableParallelism(),
         // The VC++ runtime through T1's own consented install (winget); the click on Install PHP is the consent.
         ensureVcRuntime: async (min) => {
-            const r = await installTool('vcredist', true, toolchainOps());
+            const r = await inLane(PACKAGES, 'the install of the Visual C++ runtime', () => installTool('vcredist', true, toolchainOps()));
             if (r.kind !== 'installed' && r.kind !== 'already-installed') return { ok: false, reason: r.reason };
             // Tynn #1066: present is not enough — the build's toolset needs at least `min` (vs18: 14.50).
             return min ? ensureVcRuntimeAtLeast(min, vcRuntimePorts(), { install: false }) : { ok: true };
@@ -313,7 +332,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const cliFailures = new CliUpdateFailures(join(toolchainDataDir(), 'cli-update-failures.json'));
     // Only the CLIs among these rows are asked: a check goes tool by tool, and one that does not answer takes a minute (Tynn #1229).
     const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await Promise.all(statuses.flatMap((s) => AGENT_CLI_PROVIDER[s.tool] ?? []).map((p) => providerHealth.told(p)))), cliFailures));
-    return {
+    const toolchain: NonNullable<FeaturePorts['toolchain']> = {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
             repairCli: (provider, progress) => runCliRepair(provider, cliPorts(progress)),
             // Not signed in on the Toolchain: the provider's own login, as the Agent view's Log in opens it (Tynn #698).
@@ -386,6 +405,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                         defaultVersion: () => listDefaults(linkOf()).php,
                         replaceOlder: (update) => older.replace('php', update),
                         failedBefore: (version) => older.failure('php', version),
+                        // Php.net is asked without a lane; one is taken for a patch that is due, and held until what it replaces is gone.
+                        turn: (run) => inLane(langLane('php'), 'the PHP security update', run),
                         sites: () => p?.sites() ?? [],
                         notices: p?.notices ?? silentNotices,
                         tellAgents: (workspaceId, subject, text) => p?.tellAgents(workspaceId, subject, text) ?? Promise.resolve(),
@@ -440,11 +461,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                     const first = (process.env['PATH'] ?? '').split(';').find((dir) => dir !== '' && existsSync(join(dir, 'node.exe')));
                     return managedOf('node').find((m) => first !== undefined && resolve(first).toLowerCase() === resolve(m.dir).toLowerCase())?.version ?? null;
                 },
-                tidy: async () => {
-                    const all: PatchOutcome[] = [];
-                    for (const lang of DEFAULT_LANGS) all.push(...await older.replace(lang));
-                    return all;
-                },
+                tidy: () => eachLanguage<PatchOutcome>(lanes, (lang) => older.replace(lang)),
                 kept: () => Object.fromEntries(DEFAULT_LANGS.flatMap((lang) => managedOf(lang).flatMap((m) => { const why = older.why(lang, m.version); return why === undefined ? [] : [[`${lang}:${m.version}`, why]]; }))),
             },
             // Genie's own Go (main/go-versions.ts) — same busy line. Its default is `defaults` above.
@@ -494,6 +511,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 remove: (version) => { removing('Java', version); return removeJavaVersion(version, javaVersionsPorts()); },
             },
         };
+    return lanes ? laneToolchain(toolchain, lanes, process.platform as Platform) : toolchain;
 }
 
 /** A window's old PATH must never undo the host's newly installed/default toolchain at the next agent start. */

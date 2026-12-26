@@ -62,6 +62,8 @@ export function serveSpawnHost(channel: SpawnChannel, impl: SpawnHostImpl): { ki
     let opening: { id: string; counter: TerminalOutputCounter; ended: boolean } | null = null;
     const byEngine = new Map<string, string>(); // the engine's id → main's
     const streams = new Map<string, { stop(): void }>();
+    /** The commands that can be ended, by name. */
+    const commands = new Map<string, AbortController>();
     const gits = new Map<string, GitChild>();
     const event = (ch: Extract<SpawnFrame, { kind: 'event' }>['channel'], payload: unknown) => channel.send({ kind: 'event', channel: ch, payload });
     const answer = (id: number, value: unknown) => { if (id > 0) channel.send({ kind: 'result', id, ok: true, value }); };
@@ -119,8 +121,16 @@ export function serveSpawnHost(channel: SpawnChannel, impl: SpawnHostImpl): { ki
                 return;
             }
             case 'spawn.exec': {
-                const [binary, argv, options] = args as [string, string[], RunOptions | undefined];
-                impl.exec(binary, argv, options ?? {}).then((r) => answer(id, r), (error: unknown) => refuse(id, error));
+                const [binary, argv, options, name] = args as [string, string[], RunOptions | undefined, unknown];
+                if (typeof name !== 'string') { impl.exec(binary, argv, options ?? {}).then((r) => answer(id, r), (error: unknown) => refuse(id, error)); return; }
+                const ending = new AbortController();
+                commands.set(name, ending);
+                impl.exec(binary, argv, { ...options, signal: ending.signal }).finally(() => { commands.delete(name); }).then((r) => answer(id, r), (error: unknown) => refuse(id, error));
+                return;
+            }
+            case 'spawn.end': {
+                commands.get(args[0] as string)?.abort();
+                answer(id, true);
                 return;
             }
             case 'spawn.stream': {

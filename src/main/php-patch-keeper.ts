@@ -46,6 +46,8 @@ export interface PhpPatchPorts {
     replaceOlder(update: PatchUpdate & { readonly unattended: true }): Promise<readonly PatchOutcome[]>;
     /** Why this version did not serve before, or `null`: it is then left to the person. */
     failedBefore(version: string): string | null;
+    /** Its turn on this machine's PHP versions (Tynn #1369). Absent = at once. */
+    turn?(run: () => Promise<void>): Promise<void>;
     /** The php sites. */
     sites(): readonly PhpPatchSite[];
     /** The person's Deck items. */
@@ -91,7 +93,8 @@ export async function applyDuePhpUpdates(ports: PhpPatchPorts, progress: (step: 
             continue;
         }
         try {
-            await securityPatch(ports, catalog, line, have, target, progress, result);
+            const patch = () => securityPatch(ports, catalog, line, have, target, progress, result);
+            await (ports.turn ? ports.turn(patch) : patch());
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             result.failed.push({ version: target, reason });

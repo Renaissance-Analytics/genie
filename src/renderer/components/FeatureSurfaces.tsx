@@ -1,10 +1,11 @@
 import { hasFullControl } from '../../core/full-control.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
+import type { AtWork } from '../../core/at-work.js';
 import { pressOfFeature, pressOfSetting } from '../../core/feature-press.js';
 import type { Theirs } from '../working.js';
 import { ActButton, type AskFeature } from './ActButton.js';
 import { ActForm } from './ActForm.js';
-import { HostButton, useAtWork } from './HostButton.js';
+import { HeldUp, HostButton, useAtWork, useHeldUp } from './HostButton.js';
 import { HostChoice, isNo, SAID } from './HostChoice.js';
 import { WhoHasAccess } from './WhoHasAccess.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
@@ -32,7 +33,7 @@ import { PairGuide } from './PairGuide.js';
 import { isHere, toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
-import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, checkNow, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
+import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, cardsAtWork, checkNow, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, navGroupsFor, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
@@ -1335,7 +1336,11 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
  */
 export function ToolchainSurface({ data, onAction: act, selected: initial }: SurfaceProps & { selected?: string | undefined }) {
     const tc = data.toolchain;
-    const busy = tc?.busy ?? null;
+    // EACH TOOL ON ITS OWN (Tynn #1369): the host names every tool being worked on, and only that one's card is off. An older host does
+    // one thing at a time and names none: there the page waits for it, as before.
+    const each = tc?.running, held = useHeldUp(), since = useRef(new Map<string, number>());
+    const atWork = cardsAtWork(each, since.current, Date.now());
+    const busy = each ? null : tc?.busy ?? null;
     // The click shows at once (genie#1306): an update's card says "Starting" until main's own step arrives, and is cleared
     // by the next snapshot either way — an update never looks like nothing happened.
     const [pending, setPending] = useState<{ tool: string; version?: string } | null>(null);
@@ -1353,15 +1358,15 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         if (card !== null && action.kind !== 'toolchain.setDefault' && action.kind !== 'toolchain.login') setInFlight({ card, at: Date.now(), started: false });
         return act(action);
     };
-    const updating = tc?.updating ?? (pending ? { ...pending, step: 'Starting' } : null);
-    const running = busy !== null || updating !== null;
+    const updating = (each ? null : tc?.updating) ?? (pending ? { ...pending, step: 'Starting' } : null);
+    const running = busy !== null || (!each && updating !== null);
     // Tynn #968: the mark ends when its work has ended, never on a snapshot that came before the work started.
     useEffect(() => { if (tc) setInFlight((f) => nextInFlight(f, tc, Date.now(), pending !== null)); }, [tc, pending]);
     useEffect(() => {
-        if (!running) return undefined;
+        if (!running && atWork.size === 0) return undefined;
         const tick = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(tick);
-    }, [running]);
+    }, [running, atWork.size > 0]);
     const scan = useToolScan(tc, onAction);
     const servicesWaiting = (data.services?.instances ?? []).filter((s) => s.status === 'docker-not-running').length;
     const groups = tc ? toolchainCards(tc) : [];
@@ -1394,7 +1399,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const refusals = tc?.refusals ?? [];
     const toolRefusal = (tool: string) => refusals.find((r) => r.tool === tool && r.version === undefined) ?? null;
     const rowless = refusals.filter((r) => r.version === undefined && !(tc?.tools ?? []).some((t) => t.tool === r.tool) && r.tool !== 'machine-path');
-    const progressOf = (key: string): { step: string; elapsed: string | null } | null => {
+    const progressOf = (key: string): { step: string; elapsed: string | null; held?: AtWork | null } | null => {
+        const own = atWork.get(key);
+        if (own) return { step: own.step, elapsed: formatElapsed(Math.max(now, own.since) - own.since), held: held(own.work) };
         if (updating && cardKeyOfTool(updating.tool) === key) return { step: updating.step, elapsed: inFlight?.card === key ? formatElapsed(now - inFlight.at) : null };
         if (busy !== null && inFlight?.card === key) return { step: busy, elapsed: formatElapsed(now - inFlight.at) };
         return null;
@@ -1445,8 +1452,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                                             key={c.key}
                                             card={c}
                                             selected={c.key === selectedKey}
-                                            busy={running}
-                                            updating={updating}
+                                            busy={running || atWork.has(c.key)}
+                                            updating={atWork.get(c.key) ?? updating}
                                             updated={tc.updated ?? null}
                                             refusal={c.tool ? toolRefusal(c.tool.tool) : c.systemTool ? toolRefusal(c.systemTool) : null}
                                             check={c.tool ? checkRows[c.tool.tool] : undefined}
@@ -1465,7 +1472,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                         <aside data-toolchain-aside="" className="flex min-h-0 w-full flex-col overflow-y-auto bg-[var(--bg-1)] @min-[860px]:w-[340px] @min-[860px]:shrink-0 @min-[860px]:border-l @min-[860px]:border-[var(--border-1)]">
                             {/* Tynn #1066: where the cards are hidden by the panel, what "need you" counts is still named here. */}
                             {problems.length > 0 ? <div data-toolchain-aside-problems="" className="pb-1 @min-[860px]:hidden"><ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /></div> : null}
-                            <ToolPanel card={selectedCard} tc={tc} busy={busy !== null} check={selectedCard.lang ? checkRows[selectedCard.lang] : undefined} working={working} onAction={onAction} onClose={() => setChosen(null)} />
+                            <ToolPanel card={selectedCard} tc={tc} busy={busy !== null} atWork={each ? atWork.get(selectedCard.key)?.step ?? null : tc.busy ?? null} check={selectedCard.lang ? checkRows[selectedCard.lang] : undefined} working={working} onAction={onAction} onClose={() => setChosen(null)} />
                         </aside>
                     ) : null}
                 </div>
@@ -1644,10 +1651,11 @@ function CardStatus({ card }: { card: ToolCard }) {
 }
 
 /** The step, the elapsed time, and a bar, ON the card; the rest of the page goes on working. */
-function CardProgress({ card, progress }: { card: ToolCard; progress: { step: string; elapsed: string | null } }) {
+function CardProgress({ card, progress }: { card: ToolCard; progress: { step: string; elapsed: string | null; held?: AtWork | null } }) {
     return (
         <div data-card-progress={card.key} {...(card.tool ? { 'data-tool-updating': card.tool.tool } : card.systemTool ? { 'data-tool-updating': card.systemTool } : {})} className="mt-auto flex w-full flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--fg-2)]">
+            {progress.held ? <div data-card-held={card.key} role="status" className="flex items-center justify-between gap-2 text-[11px]"><HeldUp held={progress.held} /></div> : null}
+            <div className={`${progress.held?.waits !== undefined ? 'hidden' : 'flex'} items-center justify-between gap-2 text-[11px] text-[var(--fg-2)]`}>
                 <span className="flex min-w-0 items-center gap-1.5"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="truncate">{progress.step}</span></span>
                 {progress.elapsed !== null ? <span data-card-elapsed="" className="shrink-0 font-mono">{progress.elapsed}</span> : null}
             </div>
@@ -1824,7 +1832,7 @@ const LANG_COPY: Readonly<Record<LangKey, { readonly heading: string; readonly n
  * radio, the system copy, the sites pinned to each, a patch per version, Remove, and Install another version); Playwright's
  * browsers; or, for a tool Genie keeps one copy of, what it is and where it updates from.
  */
-function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card: ToolCard; tc: ToolchainData; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; onClose: () => void }) {
+function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }: { card: ToolCard; tc: ToolchainData; busy: boolean; /** Its step now. */ atWork: string | null; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; onClose: () => void }) {
     const view = card.lang ? langView(tc, card.lang) : undefined;
     const current = card.lang ? tc.defaults?.[card.lang] ?? null : null;
     const dir = (view?.managed.find((m) => m.version === current) as { dir?: string } | undefined)?.dir;
@@ -1856,9 +1864,9 @@ function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card
             </div>
             {/* WHAT IS RUNNING NOW, in the panel the person is looking at (Tynn #1066: a click on "Install it (asks for
                 administrator)" showed nothing while Windows waited for approval). */}
-            {tc.busy ? (
+            {atWork ? (
                 <p data-panel-busy={card.key} role="status" className="flex items-center gap-2 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">
-                    <Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />{tc.busy}
+                    <Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />{atWork}
                 </p>
             ) : null}
             {card.lang && view ? (
@@ -1922,7 +1930,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             ) : null}
                             <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
                                 held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default: choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : null}
-                                busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
+                                busy={busy} ask={{ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
                             {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
                             {held?.use !== undefined && isDefault ? <ActButton size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} ask={{ kind: 'toolchain.setDefault', lang, version: held.use! }} onAction={onAction}>{`Use ${held.use}`}</ActButton> : null}
@@ -1968,8 +1976,8 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
  * a spinner from the click until the host has answered, pressed once. Then the row is gone; or the host's refusal is above the
  * versions, or, when no answer came at all, the row says that. One that cannot be removed (`held`) says why beside its button.
  */
-function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
-    const key = `remove:${what}`;
+function RemoveVersion({ name, version, what, ask, working, held, busy, onRemove }: { ask: FeatureAction; name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
+    const key = `remove:${what}`, waits = useHeldUp()(pressOfFeature(ask));
     const on = working.on(key);
     const failed = working.failed(key);
     return (
@@ -1978,6 +1986,7 @@ function RemoveVersion({ name, version, what, working, held, busy, onRemove }: {
             <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
                 {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
             </Button>
+            {waits !== null ? <span data-remove-waits="" role="status" className="flex basis-full items-center gap-2 text-xs"><HeldUp held={waits} /></span> : null}
             {failed !== null && !on ? <span data-remove-failed="" role="alert" className="basis-full text-xs text-[var(--danger)]">{`Not removed: ${failed}`}</span> : null}
         </>
     );

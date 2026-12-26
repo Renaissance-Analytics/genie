@@ -1,6 +1,7 @@
 import { Button, Popover } from '@particle-academy/react-fancy';
 import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
+import type { AtWork } from '../../core/at-work.js';
 import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
 import { Working, type Theirs } from '../working.js';
@@ -27,9 +28,15 @@ const work = new Working();
 
 /** The host spoke: what it shows as done ends the press that asked for it. */
 export function hostSays(says: HostSays): void { work.look(says); }
-/** How this window takes back what waits, or ends what runs (Tynn #1369): not built yet. */
+/** How this window takes back what waits, or ends what runs (Tynn #1369). `null`: it cannot here. */
 export type LetGo = (kind: 'work.takeBack' | 'work.end', work: { readonly action: string; readonly of: string }) => unknown;
-export function useLetGo(_ask: LetGo): void {}
+let letGo: LetGo | null = null;
+export function useLetGo(ask: LetGo): void {
+    const now = useRef(ask); now.current = ask;
+    useEffect(() => { const mine: LetGo = (kind, at) => now.current(kind, at); letGo = mine; return () => { if (letGo === mine) letGo = null; }; }, []);
+}
+/** What is held up, and says so: it waits for other work, or has gone on for longer than it can take. */
+const heldUp = (at: AtWork | null): AtWork | null => (at !== null && (at.waits !== undefined || at.late === true) ? at : null);
 type OnScreen = { readonly agent: { readonly id: string }; readonly session: LiveSession | null } | null;
 const NONE: readonly OnScreen[] = [];
 /** Passed on each time it changes, by what reads it: the window, its shell, the phone. `onScreen`: the agents shown, always as many. */
@@ -68,6 +75,8 @@ export function useHostWork(action: HostActionName, of: string | undefined, duri
         me, on: work.on(key), late: work.late(key),
         /** The host is at it, whoever asked: in this window, in another, on another machine. */
         theirs: work.theirs(action, of ?? ''),
+        /** Held up, and this is the button that says so. */
+        held: work.speaks(key) === me ? heldUp(work.listed(action, of ?? '')) : null,
         refused: work.says(key) === me ? work.failed(key) : null,
         clear: () => work.clear(key),
         heard: () => work.heard(key),
@@ -87,6 +96,13 @@ export function useAtWork(): (ask: HostAsk) => boolean {
     return (ask) => work.theirs(ask.action, ask.of ?? '') || (work.on(keyOf(ask)) && !work.late(keyOf(ask)));
 }
 
+/** The same work as the host lists it, where it is held up: for what draws its own button. */
+export function useHeldUp(): (at: { readonly action: string; readonly of: string } | undefined) => AtWork | null {
+    const [, draw] = useReducer((n: number) => n + 1, 0);
+    useLayoutEffect(() => work.subscribe(draw), []);
+    return (at) => (at === undefined ? null : heldUp(work.listed(at.action, at.of)));
+}
+
 /** What a menu's items asked, shown at the button that opens it: the menu closes with the press (HostMenu.tsx). */
 export function useMenuWork(asks: readonly HostAsk[]) {
     const [, draw] = useReducer((n: number) => n + 1, 0);
@@ -96,16 +112,34 @@ export function useMenuWork(asks: readonly HostAsk[]) {
     const said = asks.find((ask) => work.says(keyOf(ask)) === me && work.failed(keyOf(ask)) !== null) ?? null;
     /** An entry's press, when the entry is gone with its menu. */
     const start = (ask: HostAsk, run: (theirs: Theirs) => unknown) => work.start(keyOf(ask), run, { again: HOST_ACTIONS[ask.action].again, by: me, work: { action: ask.action, of: ask.of ?? '' }, over: (before, now) => pressOver(ask.action, ask.of ?? '', before, now) });
-    return { me, start, busy: asks.some((ask) => work.theirs(ask.action, ask.of ?? '')) || keys.some((key) => work.on(key) && !work.late(key)), late: asks.some((ask) => work.late(keyOf(ask)) && !work.theirs(ask.action, ask.of ?? '')), said, refused: said === null ? null : work.failed(keyOf(said)), clear: () => { if (said !== null) work.clear(keyOf(said)); } };
+    const held = asks.flatMap((ask) => (work.speaks(keyOf(ask)) === me ? heldUp(work.listed(ask.action, ask.of ?? '')) ?? [] : []))[0] ?? null;
+    return { me, start, held, busy: asks.some((ask) => work.theirs(ask.action, ask.of ?? '')) || keys.some((key) => work.on(key) && !work.late(key)), late: asks.some((ask) => work.late(keyOf(ask)) && !work.theirs(ask.action, ask.of ?? '')), said, refused: said === null ? null : work.failed(keyOf(said)), clear: () => { if (said !== null) work.clear(keyOf(said)); } };
 }
 
-/** What is said at the control: why not, or that no answer came. Only its own button closes it. */
-export function HostSaid({ action, me, refused, onDismiss }: { action: HostActionName; me: string; refused: string | null; onDismiss: () => void }) {
+/** What is said at the control: why not, what it waits for, or that no answer came. A refusal is closed by its own button alone. */
+export function HostSaid({ action, me, refused, held = null, onDismiss }: { action: HostActionName; me: string; refused: string | null; held?: AtWork | null; onDismiss: () => void }) {
+    if (refused === null && held !== null) return <Popover.Content data-work-held={held.waits !== undefined ? 'waits' : 'late'} role="status" className="flex max-w-80 items-center gap-2 px-2.5 py-1.5 text-xs"><HeldUp held={held} /></Popover.Content>;
     return (
         <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
             <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : wordsFor(refused)}</span>
             <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); onDismiss(); }} />
         </Popover.Content>
+    );
+}
+
+/** "Waits for the PHP install", with its way back; or that it has not answered, and Stop where it can be ended. */
+export function HeldUp({ held }: { held: AtWork }) {
+    const [asked, setAsked] = useState(false);
+    useEffect(() => { setAsked(false); }, [held.waits, held.late, held.stops]);
+    const end = held.stops === true ? 'work.end' : held.back === true ? 'work.takeBack' : null;
+    return (
+        <>
+            <span className="min-w-0 break-words text-[var(--fg-2)]">{held.waits !== undefined ? `Waits for ${held.waits}` : 'It has not answered yet'}</span>
+            {end !== null && letGo !== null ? <Button size="xs" type="button" className="shrink-0" data-work-let-go={end} loading={asked} disabled={asked} onClick={(event) => {
+                event.stopPropagation(); setAsked(true);
+                void Promise.resolve(letGo?.(end, held)).then(() => { setAsked(false); }, () => { setAsked(false); });
+            }}>{end === 'work.end' ? 'Stop' : 'Cancel'}</Button> : null}
+        </>
     );
 }
 
@@ -129,14 +163,14 @@ export function HostButton({ action, of, during, run, underWay: said = false, bu
     const at = placed(className);
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
-        <Popover open={refused !== null || waits} onOpenChange={() => {}} placement="bottom">
+        <Popover open={refused !== null || waits || asked.held !== null} onOpenChange={() => {}} placement="bottom">
             <Popover.Trigger className={`inline-flex min-w-0 shrink-0 ${at.box}`.trimEnd()}>
                 <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${at.button}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : busy && busyWords !== undefined ? busyWords : children}
                 </Button>
             </Popover.Trigger>
-            <HostSaid action={action} me={me} refused={refused} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />
+            <HostSaid action={action} me={me} refused={refused} held={asked.held} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />
         </Popover>
     );
 }
