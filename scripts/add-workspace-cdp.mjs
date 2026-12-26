@@ -10,7 +10,8 @@
  *   7 an existing workspace is added     8 one is built from a plain folder
  *   9 another grid is being saved     10 a tab is being removed     11 the agent files are synced
  *   12 the line is lost while one is made: nobody says that it was not added
- * 1, 2, 3 and 8 also at 1024.
+ *   13 a notice with a long reason: whole or to scroll, beside the chat and its input
+ * 1, 2, 3, 6, 8 and 13 also at 1024.
  * `### add-workspace <check>=PASS|FAIL`, then `### add-workspace=`.
  */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -66,7 +67,7 @@ async function whileHeld(g, p, name, selector, seen) {
 }
 
 try {
-    let others = '', sample = '';
+    let others = '', sample = '', deep = '';
     const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, host: { agents: [{ id: `agent_${'a7'.repeat(16)}`, name: 'atlas' }], seed: ({ workspace }) => {
         sample = workspace; others = join(dirname(workspace), 'projects');
         mkdirSync(others, { recursive: true });
@@ -75,6 +76,9 @@ try {
         mkdirSync(join(others, 'ready.agi'), { recursive: true }); writeFileSync(join(others, 'ready.agi', 'project.json'), JSON.stringify({ name: 'ready' }));
         mkdirSync(join(others, 'leaves'), { recursive: true });
         mkdirSync(join(others, 'taken.agi'), { recursive: true }); writeFileSync(join(others, 'taken.agi', 'mine.txt'), 'mine');
+        // As deep as a path may be on both systems.
+        deep = others; while (deep.length < 190) deep = join(deep, 'a-folder-with-a-rather-long-name');
+        mkdirSync(join(deep, 'taken.agi'), { recursive: true }); writeFileSync(join(deep, 'taken.agi', 'mine.txt'), 'mine');
     } } });
     await g.host.start(); await g.viewer.start();
     const here = await g.connect(), there = g.host.page;
@@ -136,6 +140,25 @@ try {
     const stays = await atBoth(here, '6-closed-and-not-added', () => fits(here, SAID));
     check(stays.every((s) => s?.fits && s.says.includes('The workspace was not added')), '6d-it-is-still-there-after-12-seconds', words(stays));
     check(await click(here, `${SAID} [data-alert-toast-dismiss]`) && await gone(here, SAID), '6e-gone-with-its-close-button');
+
+    // A LONG REASON, in a notice that stays: all of it can be read, and it lies on neither the chat nor its input.
+    await startsAt(deep);
+    check(await form('taken'), '13a-CONTROL-the-form-is-filled');
+    on = await whileHeld(g, here, '13-one-that-will-fail-in-a-deep-folder', CREATE, () => is(here, CREATE, works));
+    check(await click(here, LEAVE) && await gone(here, '[data-new-workspace]'), '13b-it-is-closed-meanwhile'); on();
+    check(await has(here, SAID, 30_000), '13c-it-is-said');
+    const beside = () => here.evaluate((s) => {
+        const t = document.querySelector(s), body = t?.querySelector('p + p'); if (!t || !body) return null;
+        const box = (e) => e.getBoundingClientRect(), a = box(t), over = (e) => { const b = box(e); return b.width > 0 && b.height > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; };
+        const close = box(t.querySelector('[data-alert-toast-dismiss]'));
+        return { inside: a.left >= 0 && a.top >= 0 && a.right <= window.innerWidth && a.bottom <= window.innerHeight, closable: close.width > 0 && close.right <= a.right && close.bottom <= a.bottom,
+            readable: body.scrollWidth <= body.clientWidth + 1 && (body.scrollHeight <= body.clientHeight + 1 || getComputedStyle(body).overflowY === 'auto'), whole: body.textContent.endsWith('or use Open existing folder on it.'),
+            chat: document.querySelector('[data-chat="pinned"]')?.getAttribute('data-chat-place') ?? null, covers: [...document.querySelectorAll('[data-chat="pinned"], [data-chat-composer]')].filter(over).length, says: body.textContent.length };
+    }, SAID);
+    const long = await atBoth(here, '13-a-long-reason', beside);
+    check(long.every((s) => s?.inside && s.closable && s.readable && s.whole && s.covers === 0 && s.says > 250), '13d-whole-and-beside-the-chat-at-both-widths', words(long));
+    check(await click(here, `${SAID} [data-alert-toast-dismiss]`) && await gone(here, SAID), '13e-gone-with-its-close-button');
+    await startsAt(others);
 
     // THE SET-UP: a workspace as it is, and one built from a plain folder.
     const EXISTING = '[data-action="add-existing"]', BUILD = '[data-action="build-workspace"]', NEXT = '[data-action="wizard-next"]';
