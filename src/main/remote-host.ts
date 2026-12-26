@@ -181,6 +181,7 @@ const COMPANION_TERMINAL_METHODS: readonly string[] = ['terminals.write', 'termi
  * and the same two asked through the settings).
  */
 const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke'];
+const neverLocked = (hostName: string): string => `${hostName} runs in the cloud and is only reached from somewhere else, so it is never locked. To keep somebody out, take their access away.`;
 const isLock = (args: unknown[]): boolean => { const kind = (args[0] as { kind?: unknown } | null | undefined)?.kind; return kind === 'remote.lock' || kind === 'remote.unlock'; };
 /** What takes FULL CONTROL of the host (core/full-control.ts): it adds to or changes the host itself (Tynn #835). */
 const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create', 'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects', 'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.restoreAgent', 'workspaces.settleLeaving', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'host.mkdir', 'crashReport.draft', 'crashReport.send', 'providers.chooseProgram',
@@ -414,6 +415,8 @@ export class RemoteHost {
     #next = 0;
     #tynnWatchSeq = 0;
     #locked = false;
+    /** A cloud machine (Tynn #1323): only ever reached from somewhere else, so a lock would leave nobody a way to change it. */
+    #neverLocks = false;
     /**
      * WHO MAY ONLY WATCH (Tynn #732), by person (label), as the person at THIS machine set it. Kept for this run, not per
      * connection: leaving and coming back does not undo it.
@@ -826,6 +829,7 @@ export class RemoteHost {
 
     /** The owner's kill-switch: every write refused for everyone until unlocked; reads still answer. */
     lock(except: string | null = null): void {
+        if (this.#neverLocks) throw new Error(neverLocked(this.#hostName));
         this.#locked = true;
         this.#baton.lock();
         this.#batonChanged(except, null);
@@ -835,6 +839,17 @@ export class RemoteHost {
         this.#locked = false;
         this.#baton.unlock();
         this.#batonChanged(except, null);
+    }
+
+    neverLocks(): boolean { return this.#neverLocks; }
+
+    /** A lock set before this was known is lifted; true = there was one. */
+    setNeverLocks(on: boolean): boolean {
+        if (on === this.#neverLocks) return false;
+        this.#neverLocks = on;
+        const lifted = on && this.#locked;
+        if (lifted) this.unlock(); else this.#changed();
+        return lifted;
     }
 
     /** A window lost the baton or left: its unused tickets go (and the TUIs they started), its Take Over windows are told why. */
@@ -1360,6 +1375,7 @@ export class RemoteHost {
             }
             case 'host.lock':
                 if (!auth.isOwner) return refuse(ownersAlone(this.#hostName));
+                if (this.#neverLocks) return refuse(neverLocked(this.#hostName));
                 this.lock(connection.id);
                 return ok({ locked: true });
             case 'host.unlock':
