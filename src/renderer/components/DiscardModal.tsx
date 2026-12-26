@@ -31,7 +31,7 @@ export function DiscardForm({ paths, onDiscard, onCancel, onSave, saving = false
             <div className="flex justify-end gap-2">
                 <Button size="sm" variant="ghost" data-action="keep-editing" onClick={onCancel}>Keep editing</Button>
                 <Button size="sm" color="red" data-action="discard" disabled={saving} onClick={onDiscard}>Discard</Button>
-                {onSave ? <Button size="sm" color="blue" data-action="save-unsaved" disabled={saving} onClick={onSave}>{saving ? 'Saving…' : 'Save'}</Button> : null}
+                {onSave ? <Button size="sm" color="blue" data-action="save-unsaved" loading={saving} disabled={saving} onClick={onSave}>{saving ? 'Saving…' : 'Save'}</Button> : null}
             </div>
         </div>
     );
