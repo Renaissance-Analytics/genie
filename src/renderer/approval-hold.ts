@@ -1,3 +1,4 @@
+import { approvalKey, type ApprovalShown } from '../core/approval-answering.js';
 import { createContext, useContext, useLayoutEffect, useSyncExternalStore } from 'react';
 
 /** How long a request's buttons are off once it is on the screen, and every other card's after an answer is pressed. */
@@ -28,6 +29,9 @@ export class ApprovalHold {
     readonly off = (request: string): boolean => this.after !== null || this.requests.get(request) !== 'live';
     /** An answer was pressed a moment ago, whichever request it was for. */
     readonly justPressed = (): boolean => this.after !== null;
+
+    /** Whether a key may answer it now. */
+    readonly answers = (approval: ApprovalShown): boolean => (approval.request ? !this.off(approvalKey(approval)) : !this.justPressed());
 
     /** A card of this request has come up. */
     readonly drawn = (request: string): void => {
