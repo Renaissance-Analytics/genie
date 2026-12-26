@@ -717,7 +717,6 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         providerLogin: (agentId) => answer<SignInResult>('providerLogin', agentId),
         // The design sign-in is the machine's one (Tynn #480): the agent that offered it names nothing more.
         designLogin: () => answer<SignInResult>('logins.design'),
-        designSignIn: () => answer<SignInResult>('logins.design'),
         switchAccount: (provider, choose) => answer<SignInResult>('accounts.switch', provider, choose ?? null),
         // The banner's crash report (Tynn #897, 2c-2): genie-host's, for its owner, from any machine.
         crashReport: {

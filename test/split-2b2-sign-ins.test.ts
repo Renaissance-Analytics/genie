@@ -207,7 +207,6 @@ describe('the sign-ins leave the window\'s IPC and its engine link (source guard
     it('the local window\'s bridge signs in over the protocol', () => {
         const session = code(src('src/renderer/local-session.ts'));
         expect(session).toMatch(/providerLogin: \(id\) => answered\(\(b\) => b\.providerLogin\(id\)\)/);
-        expect(session).toMatch(/designSignIn: \(\) => answered\(\(b\) => b\.designSignIn!\(\)\)/);
         expect(session).toMatch(/switchAccount: \(provider, choose\) => answered\(\(b\) => b\.switchAccount!\(provider, choose\)\)/);
     });
 

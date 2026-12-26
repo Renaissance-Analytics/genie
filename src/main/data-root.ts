@@ -207,7 +207,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('switch-offers.json', 'the account switches offered'),
     machine('agent-sync.json', 'only as .corrupt-<when>: an agent-sync/ list that could not be read, set aside beside its folder (Tynn #1005)'),
     machine('refused-sign-ins.json', 'the accounts whose sign-in their provider refused, until a sign-in or a reading that works: ids only (Tynn #1325)'),
-    machine('claude-design-state.json', 'what was last seen of each account’s Claude Design authorization'),
+    machine('claude-design-state.json', 'left by a Genie before beta.70, which showed Claude Design in Accounts; no longer read or written (Tynn #1333)'),
 ];
 
 /** What a write left half-done beside a file: `x.json.<pid>.<n>.tmp`, `x.json.<uuid>.tmp`, `x.json.tmp`, and a file set aside as unreadable. */
