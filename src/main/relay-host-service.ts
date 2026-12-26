@@ -20,10 +20,12 @@ export interface RelayHostServicePorts {
     /** The `remote_access` setting. */
     readonly enabled: () => boolean;
     /** Tynn's role for this sign-in. `unbound`: Tynn answered, and this sign-in is not bound to a workstation (its own null). */
-    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean; /** Tynn's answer says the machine of this sign-in is removed; its id when it names one. */ readonly removed?: { readonly workstationId: string | null } | undefined }>;
+    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean; /** Whether this is a cloud machine; absent = Tynn did not say. */ readonly cloud?: boolean | undefined; /** Tynn's answer says the machine of this sign-in is removed; its id when it names one. */ readonly removed?: { readonly workstationId: string | null } | undefined }>;
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
     readonly start: (input: { host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }) => RelayHostHandle;
     readonly onChange: () => void;
+    /** Tynn's word on whether this is a cloud machine is another than before (Tynn #1323). Not in the view, so no window is told by it. */
+    readonly onCloud?: (cloud: boolean) => void;
     /** A timer, for reading the role again when Tynn did not answer. Absent = only the callers' own reads. */
     readonly schedule?: (ms: number, fn: () => void) => () => void;
 }
@@ -61,6 +63,7 @@ export class RelayHostService {
      */
     #said: TynnRole | null = null;
     #unbound = false;
+    #cloud: boolean | null = null;
     #retries = 0;
     #registerRetries = 0;
     #registerWaiting = false;
@@ -94,6 +97,8 @@ export class RelayHostService {
     }
     said(): TynnRole | null { return this.#said; }
     role(): TynnRole | null { return this.#role; }
+    /** Whether this is a cloud machine, by Tynn's last word on it (Tynn #1323); `null` = it never said. No answer and no sign-in change nothing: it is the same machine. */
+    cloud(): boolean | null { return this.#cloud; }
 
     /** Register with the Tynn in use, one at a time. Genie 1's record arriving during a run gets a run of its own. */
     register(legacy: LegacyIdentity | null = null): Promise<void> {
@@ -169,6 +174,8 @@ export class RelayHostService {
         const answer = signedIn && account ? await this.#ports.readRole((path, init) => account.request(path, init)).catch(() => null) : null;
         const role = answer !== null && typeof answer === 'object' ? answer.role : answer;
         const unbound = answer !== null && typeof answer === 'object' && answer.unbound === true && role === null;
+        const cloud = answer !== null && typeof answer === 'object' ? answer.cloud : undefined;
+        if (cloud !== undefined && cloud !== this.#cloud) { this.#cloud = cloud; this.#ports.onCloud?.(cloud); }
         const next = signedIn ? effectiveRoleOf({ signedIn: true, role }) : effectiveRoleOf({ signedIn: false });
         // Signed in and unanswered: read again by itself, backing off, so a slow or failed first read is not the session's.
         if (signedIn && role === null) this.#readRoleLater();

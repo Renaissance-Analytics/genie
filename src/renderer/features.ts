@@ -208,6 +208,8 @@ export interface RemoteSection {
     /** Why `url` is null, in the listener's own words; `null` while something listens. */
     readonly unavailable: string | null;
     readonly locked: boolean;
+    /** A cloud machine: Genie never locks it, and offers no Lock (Tynn #1323); absent = it can be locked. */
+    readonly neverLocks?: boolean | undefined;
     readonly pin: { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751): the desktop says so and offers a new one. */
     readonly pinEnded?: PinEnded | null | undefined;

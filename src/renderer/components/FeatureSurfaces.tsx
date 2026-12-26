@@ -2261,7 +2261,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                     the items one tab stop that Up / Down / Home / End move through. The search box sits above it, outside the nav. */}
                 <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] py-3 ${narrow ? 'w-14 px-1.5' : 'w-56 px-2'}`}>
                     {narrow ? null : <Input data-settings-search type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search settings" leading={<Icon name="search" size="xs" />} />}
-                    <Sidebar embedded navLabel="Settings" keyboardNav collapsed={narrow}>
+                    <Sidebar embedded navLabel="Settings" keyboardNav collapsed={narrow} className="w-full">
                         {navGroupsFor(access !== undefined).map((g) => (
                             <div key={g.label} data-settings-nav-group={g.label} className={narrow ? 'mb-2 border-b border-[var(--border-1)] pb-2 last:mb-0 last:border-b-0' : 'mb-3 last:mb-0'}>
                                 <Sidebar.Group label={g.label} className="flex flex-col gap-0.5 py-0">
@@ -3329,10 +3329,10 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                         // Pair a device: the phone's app first, then the PIN; the address the phone keeps (Tynn #750, #752, #751).
                         <PairGuide remote={{ ...remote, url: remote.url }} pairUrl={pairUrl} now={now} onAction={onAction} button={button} />
                     )}
-                    <div className="flex items-center gap-3 text-sm">
+                    {remote.neverLocks && !remote.locked ? null : <div data-remote-lock="" className="flex items-center gap-3 text-sm">
                         <Button size="xs" type="button" className={button} onClick={() => onAction({ kind: remote.locked ? 'remote.unlock' : 'remote.lock' })}>{remote.locked ? 'Unlock' : 'Lock'}</Button>
                         <span className="text-xs text-[var(--fg-3)]">{remote.locked ? 'Locked: every remote change is refused until you unlock; reading still works.' : 'Lock refuses every remote change at once.'}</span>
-                    </div>
+                    </div>}
                     <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--fg-4)]">Paired devices</h3>
                         {remote.devices.length === 0 ? <p className="text-sm text-[var(--fg-3)]">No device has paired with {remote.host}.</p> : (

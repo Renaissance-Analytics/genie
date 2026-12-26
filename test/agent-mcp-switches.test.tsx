@@ -172,6 +172,6 @@ describe('carried to every window', () => {
     });
 
     it('the agent’s Skills page draws the switches from its record', () => {
-        expect(src('src/renderer/components/AgentView.tsx')).toMatch(/<McpServerSwitches rows=\{ops\.mcp\} agentName=\{agent\.name\} onSet=\{ops\.onSetMcpServer\} \/>/);
+        expect(src('src/renderer/components/AgentView.tsx')).toMatch(/<McpServerSwitches rows=\{ops\.mcp\} notUsed=\{ops\.codexNotUsed\} onPutBack=\{ops\.onPutBackEntry\} agentName=\{agent\.name\} onSet=\{ops\.onSetMcpServer\} \/>/);
     });
 });
