@@ -162,10 +162,10 @@ export function siteWebviewLayer(options: { readonly doc: LayerDocument; readonl
     };
 }
 
-/** A panel's site out into its own window: out from the press, and back with why when the host says no (Tynn #1285). */
+/** A panel's site out into its own window, once the host has opened it: until then its page and its button are here (Tynn #1285). */
 export async function popOutOf(layer: SiteWebviewLayer, panelKey: string, ask: () => Promise<unknown>): Promise<void> {
+    await ask();
     layer.setPopped(panelKey, true);
-    try { await ask(); } catch (error) { layer.setPopped(panelKey, false); throw error; }
 }
 /** And back into its panel, once the host has let it go. A host started anew knows of no window, says nothing more, and it is back all the same. */
 export async function popBackInto(layer: SiteWebviewLayer, panelKey: string, ask: () => Promise<unknown>): Promise<void> {

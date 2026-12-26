@@ -93,15 +93,20 @@ describe('a site in its panel', () => {
 
 describe('the page of a panel, when its site goes out and comes back', () => {
     const layer = () => siteWebviewLayer({ doc: { body: { appendChild() {} }, createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, remove() {} }) } as never, prepare: async () => ({ ok: true }) });
-    it('is out from the press; a no puts it back, and is passed on to the button', async () => {
-        const at = layer(), heard: boolean[] = [];
-        at.onPopped('ws:t:0', (out) => { heard.push(out); });
-        const asked = popOutOf(at, 'ws:t:0', () => Promise.reject(new Error('This Genie has no browser')));
-        expect(at.isPopped('ws:t:0')).toBe(true);
-        await expect(asked).rejects.toThrow('This Genie has no browser');
-        expect([at.isPopped('ws:t:0'), heard]).toEqual([false, [true, false]]);
-        await popOutOf(at, 'ws:t:0', async () => {});
-        expect(at.isPopped('ws:t:0')).toBe(true);
+    it('stays until the host has let it out: its button is there to work, and to say why not', async () => {
+        const at = layer(), out = later<[], void>(), root = createRoot(document.body.appendChild(document.createElement('div'))), nothing = () => {};
+        const live: SitePanelLive = { panelKey: 'ws:t:0', onBounds: nothing, onHide: nothing, onReload: nothing, onBack: nothing, onForward: nothing, onState: () => nothing, onOpenInWindow: () => popOutOf(at, 'ws:t:0', out.run), onPopped: (key, listener) => at.onPopped(key, listener) };
+        await act(async () => { root.render(<SitePanel host="moic.gen" live={live} onPick={nothing} />); });
+        await click(POP);
+        expect([works(POP), at.isPopped('ws:t:0')]).toEqual([WORKS, false]);
+        await out.no('This Genie has no browser');
+        expect([works(POP), at.isPopped('ws:t:0')]).toEqual([FREE, false]);
+        expect(text('[data-action-refused="site.pop-out"]')).toContain('This Genie has no browser');
+        await click(POP);
+        await out.yes(undefined, 1);
+        expect([at.isPopped('ws:t:0'), find(POP), works(BACK)]).toEqual([true, null, FREE]);
+        await act(async () => { root.unmount(); });
+        document.body.innerHTML = '';
     });
     it('is back when the host has answered, also when that host knew of no window', async () => {
         const at = layer();
