@@ -88,6 +88,10 @@ function Drive($file, $argList, $label) {
 
 $env:GENIE2_CODEX_BINARY = "$root\scripts\stub-codex.mjs"
 $env:GENIE_PAGE_PROBE = '1'
+# The person's own programs, empty and first on the app's PATH: the smoke puts one there (its check 40).
+$env:SMOKE_PROGRAMS = Join-Path ([System.IO.Path]::GetTempPath()) ('genie-programs-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force $env:SMOKE_PROGRAMS | Out-Null
+$env:PATH = "$($env:SMOKE_PROGRAMS);$($env:PATH)"
 
 if (-not $SkipSource) {
     Step 'npm ci'

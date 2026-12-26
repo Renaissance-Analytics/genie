@@ -309,6 +309,7 @@ need_keyring() {
 APP_PID=''
 SAMPLER_PID=''
 APP_HOME=''
+APP_PROGRAMS=''
 app=''
 app_why=''
 
@@ -373,7 +374,9 @@ need_app() {
     local node_bin
     node_bin="$( (command -v mise >/dev/null 2>&1 && mise which node 2>/dev/null) || readlink -f "$(command -v node)")"
     if [ ! -x "$node_bin" ]; then app_why="node could not be resolved to its own binary (got '$node_bin')"; block "$app_why"; return 1; fi
-    local app_path="$(dirname "$node_bin"):$PATH"
+    # The person's own programs, empty: the smoke puts one there while the app runs (its check 40).
+    APP_PROGRAMS="$(mktemp -d /tmp/genie-ci-programs-XXXXXX)"
+    local app_path="$APP_PROGRAMS:$(dirname "$node_bin"):$PATH"
     APP_HOME="$(mktemp -d /tmp/genie-ci-app-XXXXXX)"
     echo "--- the app's own home: $APP_HOME; node: $node_bin ($("$node_bin" --version))"
     HOME="$APP_HOME" XDG_CONFIG_HOME="$APP_HOME/.config" PATH="$app_path" "$node_bin" scripts/smoke-seed.mjs >"$SETUP/seed.out" 2>&1 || { tail -20 "$SETUP/seed.out"; app_why="the seed could not be written: $(tail -1 "$SETUP/seed.out" | cut -c1-160)"; block "$app_why"; return 1; }
@@ -510,7 +513,7 @@ row_sounds() { need_build && node scripts/sound-assets-check.mjs dist/renderer s
 
 row_seed() { need_app; }
 row_no-pty() { need_app && GENIE2_CODEX_BINARY="$PWD/scripts/stub-codex.mjs" GENIE_PAGE_PROBE=1 timeout 300 node scripts/agents-hold-no-pty-cdp.mjs; }
-row_smoke() { need_app && GENIE2_CODEX_BINARY="$PWD/scripts/stub-codex.mjs" GENIE_PAGE_PROBE=1 SMOKE_SHOT_DIR="$OUT" timeout 300 node scripts/smoke-cdp.mjs; }
+row_smoke() { need_app && GENIE2_CODEX_BINARY="$PWD/scripts/stub-codex.mjs" GENIE_PAGE_PROBE=1 SMOKE_PROGRAMS="$APP_PROGRAMS" SMOKE_SHOT_DIR="$OUT" timeout 300 node scripts/smoke-cdp.mjs; }
 row_layout() { need_app && GENIE2_CODEX_BINARY="$PWD/scripts/stub-codex.mjs" GENIE_PAGE_PROBE=1 timeout 300 node scripts/layout-sweep.mjs; }
 
 # THE ADMISSION BREAK CONTROL: the door's own check, broken on purpose, must FAIL row 1 with the refusal's words.

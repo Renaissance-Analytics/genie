@@ -260,8 +260,10 @@ check(named === true, '9. the snapshot came from the real registry, not the empt
 //    the board's metrics in it, and every surface silently collapses to unstyled blocks.
 // The rail CONTAINER (`data-rail`, w-52): since the rail became react-fancy's Sidebar (#1430) the first <nav> is Sidebar's
 // landmark inside it (191px = 208 − 1px border − 16px padding), so the container is what the 208 is about.
-const railWidth = await cdp.evaluate('(() => { const n = document.querySelector("[data-rail=expanded]"); return n ? Math.round(n.getBoundingClientRect().width) : 0; })()');
-check(railWidth === 208, '10. the rail is 208px — the stylesheet applied', `${railWidth}px`);
+// This machine's screen decides the window's width, and below 1068px the rail is its icons, w-12 (Tynn #1306).
+const railWidth = await cdp.evaluate('(() => { const n = document.querySelector("[data-rail=expanded], [data-rail=collapsed]"); return n ? Math.round(n.getBoundingClientRect().width) : 0; })()');
+const windowWidth = await cdp.evaluate('window.innerWidth'), RAIL = windowWidth < 1068 ? 48 : 208;
+check(railWidth === RAIL, `10. the rail is ${RAIL}px in this window — the stylesheet applied`, `${railWidth}px, window ${windowWidth}px`);
 
 const barHeight = await cdp.evaluate('(() => { const n = document.querySelector("[data-route]")?.parentElement; return n ? Math.round(n.getBoundingClientRect().height) : 0; })()');
 check(barHeight === 36, '11. the title bar is 36px', `${barHeight}px`);
@@ -1311,10 +1313,10 @@ if (!approvalEnabled) {
  * URL ends in `#genie://takeover/<terminalId>` — so the check is a COUNT of such targets: zero
  * before the click (the control), exactly one after.
  *
- * The TUI itself is not asserted. On CI and in the VM `claude` is not installed, so the shell
- * reports it missing and the terminal ends; the window still opens and the terminal was still
- * spawned in the agent's workspace, which is the path this build owns. Whether the TUI runs is
- * the TUI's business and the owner's machine's.
+ * The machine that runs this has no Claude Code, so both halves are proven (Tynn #1303): a Take over with no program to start
+ * opens NO window and the page says which program is missing, with Try again; once the program is there, Try again opens the
+ * window. The program is put in SMOKE_PROGRAMS, a folder the launcher (scripts/ci) made first on the app's PATH. It ends at
+ * once: whether the TUI runs is the TUI's business and the person's machine's.
  */
 {
     const takeoverTargets = async () => {
@@ -1330,20 +1332,31 @@ if (!approvalEnabled) {
     // The agent's PAGE, by its route (a row click opens its chat beside the board, genie#1209).
     await cdp.evaluate(`(() => { const id = document.querySelector('${SEEDED_AGENT_ROW}')?.getAttribute('data-agent'); if (id) window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; })()`);
     const onAgent = await waitFor(cdp, `Boolean(document.querySelector('[data-action="take-over"]'))`, 'the Agent view with its Take over control');
-    if (onAgent) {
+    /** The notice under the title bar once Take over has its answer: its words, and whether it offers Try again. */
+    const notice = async () => JSON.parse(await cdp.evaluate(`(() => { const n = document.querySelector('[data-take-over-notice]'); return JSON.stringify(n ? { is: n.getAttribute('data-take-over-notice'), says: n.querySelector('span')?.textContent ?? '', again: Boolean(n.querySelector('[data-action="take-over-again"]')) } : null); })()`));
+    const WHERE = process.env.SMOKE_PROGRAMS, PROGRAM = WHERE ? `${WHERE}/${process.platform === 'win32' ? 'claude.exe' : 'claude'}` : null;
+    if (onAgent && PROGRAM) {
+        const { copyFileSync, rmSync, writeFileSync } = await import('node:fs');
         await cdp.evaluate(`document.querySelector('[data-action="take-over"]').click(); true`);
-        let after = 0;
-        for (let i = 0; i < 40; i += 1) {
-            after = (await takeoverTargets()).length;
-            if (after > 0) break;
-            await new Promise((r) => setTimeout(r, 250));
-        }
-        const said = await cdp.evaluate(`document.querySelector('[data-take-over-notice]')?.textContent ?? null`);
-        const drawn = await cdp.send('Page.captureScreenshot', { format: 'png' });
-        if (drawn.result?.data) (await import('node:fs')).writeFileSync(shotPath('smoke-take-over.png'), Buffer.from(drawn.result.data, 'base64'));
-        check(after === 1, '40. "Take over" opens exactly ONE new window on a take-over route', `${after} target(s), and the page says ${JSON.stringify(said)}`);
+        await waitFor(cdp, `Boolean(document.querySelector('[data-take-over-notice="refused"]'))`, 'why Take over did not open');
+        const why = await notice(), none = (await takeoverTargets()).length;
+        const said = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        if (said.result?.data) writeFileSync(shotPath('smoke-take-over.png'), Buffer.from(said.result.data, 'base64'));
+        check(none === 0 && why?.is === 'refused' && why.says.endsWith(`Take Over did not open: "claude" was not found on this machine's PATH, so nothing was started.`) && why.again,
+            '40. "Take over" with no Claude Code on the machine opens no window, and the page says why, with Try again', `${none} target(s), ${JSON.stringify(why)}`);
+
+        if (process.platform === 'win32') copyFileSync(`${process.env.SystemRoot ?? 'C:/Windows'}/System32/where.exe`, PROGRAM);
+        else writeFileSync(PROGRAM, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+        await cdp.evaluate(`document.querySelector('[data-action="take-over-again"]')?.click(); true`);
+        for (let i = 0; i < 40 && (await takeoverTargets()).length === 0; i += 1) await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 1000));
+        const opened = await takeoverTargets(), left = await notice();
+        check(opened.length === 1 && left === null, '40e. once Claude Code is there, Try again opens exactly ONE new window on a take-over route, and the notice goes', `${opened.length} target(s), ${JSON.stringify(left)}`);
+        for (const t of opened) await fetch(`http://127.0.0.1:${PORT}/json/close/${t.id}`).catch(() => {});
+        for (let i = 0; i < 40 && (await takeoverTargets()).length > 0; i += 1) await new Promise((r) => setTimeout(r, 250));
+        rmSync(PROGRAM, { force: true, maxRetries: 10, retryDelay: 200 });
     } else {
-        check(false, '40. "Take over" opens exactly ONE new window on a take-over route', 'the Agent view never showed the control');
+        check(false, '40. "Take over" with no Claude Code on the machine opens no window, and the page says why, with Try again', PROGRAM ? 'the Agent view never showed the control' : 'SMOKE_PROGRAMS is not set: the launcher gives the app a folder for its programs');
     }
 }
 

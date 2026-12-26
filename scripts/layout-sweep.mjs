@@ -16,7 +16,7 @@
  *    row lands on top of whatever is below it, which is exactly what "Current target" did.
  *  - **Nothing overflows the window horizontally.** A surface wider than its viewport means a
  *    scrollbar the design never asked for, or content a reader cannot reach.
- *  - **The rail keeps its width.** 208px is a fixed measurement; a rail that squeezes is the
+ *  - **The rail keeps its width.** 208px, or 48px as its icons below 1068px (Tynn #1306), and nothing between; a rail that squeezes is the
  *    `flex: 1` margin bug that took the old build's left rail from 300px to 163px.
  *
  * Properties survive a redesign. A baseline image does not.
@@ -31,6 +31,8 @@ import { isMainWindow } from './cdp-main-window.mjs';
 
 const PORT = Number(process.env.CDP_PORT ?? 9222);
 const WIDTHS = [800, 1024, 1280, 1440, 1920, 2560];
+/** The rail at each width: its icons (w-12) below 1068px, else whole (w-52). core/narrow-window.ts decides; test/smoke-rail-measure.test.tsx holds this to it. */
+const RAIL_AT = { 800: 48, 1024: 48, 1280: 208, 1440: 208, 1920: 208, 2560: 208 };
 const HEIGHT = 900;
 
 const failures = [];
@@ -111,7 +113,7 @@ const PROBE = `
         }
 
         // The rail CONTAINER (data-rail, w-52): since #1430 the first <nav> is react-fancy Sidebar's landmark inside it (191px).
-        const rail = document.querySelector('[data-rail=expanded]');
+        const rail = document.querySelector('[data-rail=expanded], [data-rail=collapsed]');
         const doc = document.documentElement;
 
         /*
@@ -200,10 +202,7 @@ for (const width of WIDTHS) {
         result.horizontalOverflow > 0 ? `${result.horizontalOverflow}px wider than the viewport` : '',
     );
 
-    // The rail is a fixed 208px at every width. Below ~700 a real responsive design would
-    // collapse it, and there is no such rule yet — so this asserting a constant is honest
-    // about what the app currently claims rather than about what it should eventually do.
-    check(result.railWidth === 208, `${width}px — the rail keeps its 208px`, `${result.railWidth}px`);
+    check(result.railWidth === RAIL_AT[width], `${width}px — the rail is ${RAIL_AT[width]}px`, `${result.railWidth}px`);
 }
 
 /*
@@ -258,6 +257,8 @@ const BAR_PROBE = (surface) => `
             // A built-in tab is an icon named by aria-label since Tynn #945; an agent's or a designed tab says its name.
             selected: (selected?.getAttribute('aria-label') ?? selected?.textContent ?? '').trim(),
             selectedWidth: selected ? Math.round(selected.getBoundingClientRect().width) : null,
+            // Drawn whole in the strip, which scrolls.
+            selectedWhole: (() => { const s = selected?.getBoundingClientRect(), t = bar?.querySelector('[data-bar-tabs]')?.getBoundingClientRect(); return Boolean(s && t) && s.left >= t.left - 1 && s.right <= t.right + 1; })(),
             selectedLines: lines(selected),
             title: selected?.getAttribute('title') ?? null,
             actions: bar ? bar.querySelectorAll('[data-bar-actions] [data-action]').length : 0,
@@ -328,7 +329,7 @@ for (const width of pinnedWidths) {
     // right end wraps onto a line of its own, by design (TopBar.tsx), so only "it does not spill" is asked there.
     if (width >= 1280) check(r.height === workspaceHeights.get(width), `${at} — the agent bar is as tall as the workspace bar`, `agent ${r.height}px, workspace ${workspaceHeights.get(width)}px; bar ${r.barWidth}, tabs ${r.strip}, right end ${r.end}`);
     check(r.selectedLines === 1 && r.pill <= 1 && r.buttons.every((b) => /:0$/.test(b)), `${at} — its tab is ONE line, its pill at most one; its actions are icons`, `tab ${r.selectedLines}, pill ${r.pill}, actions ${r.buttons.join(' ')}`);
-    check(r.selectedWidth >= 24, `${at} — its tab keeps its name`, `${r.selectedWidth}px`);
+    check(r.selectedWidth >= 24 && r.selectedWhole, `${at} — its tab keeps its name, in view`, `${r.selectedWidth}px`);
     check(r.wide !== null && r.wide <= 1, `${at} — the agent bar does not spill past its column`, `${r.wide}px wider than its box`);
 }
 

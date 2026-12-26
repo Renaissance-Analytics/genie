@@ -49,6 +49,9 @@ echo "=== launching Electron under Xvfb ==="
 export SMOKE_APPROVAL="${SMOKE_APPROVAL:-1}"
 export GENIE2_CODEX_BINARY="$(pwd)/scripts/stub-codex.mjs"
 export GENIE_PAGE_PROBE=1
+# The person's own programs, empty and first on the app's PATH: the smoke puts one there (its check 40).
+SMOKE_PROGRAMS="$(mktemp -d)"
+export SMOKE_PROGRAMS PATH="$SMOKE_PROGRAMS:$PATH"
 chmod +x scripts/stub-codex.mjs
 
 xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' \
