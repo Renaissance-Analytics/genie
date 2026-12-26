@@ -4,11 +4,12 @@ import { HOST_ACTIONS } from '../src/core/host-actions.js';
 import { rendererSources, scanAsking } from './helpers/host-actions-scan.js';
 
 /**
- * EVERY BUTTON THAT ASKS THE HOST FOR SOMETHING SHOWS IT (Tynn #1285). The scan reads the whole renderer and finds each Button,
- * menu item and sidebar item whose press reaches the host, however many components hand the handler on. One is right when it is a
- * HostButton, named on src/core/host-actions.ts, or draws its own work with Fancy's `loading`.
+ * EVERYTHING THAT ASKS THE HOST FOR SOMETHING SHOWS IT (Tynn #1285). The scan reads the whole renderer and finds each Button,
+ * menu item and sidebar item whose press reaches the host, each form that is sent there, and each switch, checkbox and list that asks
+ * it when it is changed, however many components hand the handler on. One is right when it is a HostButton or a HostChoice, named on
+ * src/core/host-actions.ts, or draws its own work with Fancy's `loading`.
  *
- * NOT_YET names, by file, how many do neither. It may only go DOWN: a new button starts right, and one on the list is lowered
+ * NOT_YET names, by file, how many do neither. It may only go DOWN: a new one starts right, and one on the list is lowered
  * here when it is put right. Some only open a form first, and stay counted until somebody has looked at them.
  */
 const NOT_YET = new Map<string, number>([
@@ -93,9 +94,9 @@ const found = scanAsking(SOURCES);
 const count = (file: string) => found.filter((a) => a.file === file && a.how === 'not-yet').length;
 
 describe('the whole renderer', () => {
-    it('no file has more buttons that do not show it than it is known for', () => {
+    it('no file has more that do not show it than it is known for', () => {
         const over = [...new Set(found.map((a) => a.file))].filter((f) => count(f) > (NOT_YET.get(f) ?? 0))
-            .flatMap((f) => found.filter((a) => a.file === f && a.how === 'not-yet').map((a) => `${a.file}:${a.line} ${a.label} asks ${a.asks}: use HostButton`));
+            .flatMap((f) => found.filter((a) => a.file === f && a.how === 'not-yet').map((a) => `${a.file}:${a.line} ${a.label} asks ${a.asks}: use ${a.kind === 'choice' ? 'HostChoice' : a.kind === 'form' ? 'a submit button with loading' : 'HostButton'}`));
         expect(over).toEqual([]);
     });
     it('the numbers go down with the work: a file that has fewer is lowered here', () => {
@@ -136,6 +137,19 @@ describe('what the scan finds', () => {
     });
     it('right: a HostButton, and a Button that draws its own work', () => {
         expect(kinds('function App() { return <><HostButton action="agent.stop" run={() => bridge.stopAgent(1)} /><Button loading={busy} onClick={() => bridge.stopAgent(1)} /></>; }')).toEqual(['shown', 'loading']);
+    });
+    it('a form that is sent, also with Enter: right when a button in it draws the work', () => {
+        const form = (button: string) => scanAsking(new Map([['App.tsx', `function App() { return <form onSubmit={(e) => { e.preventDefault(); void bridge.addAgent(1); }}>${button}</form>; }`]])).map((a) => [a.kind, a.how]);
+        expect(form('<Button type="submit">Add</Button>')).toEqual([['form', 'not-yet']]);
+        expect(form('<Button type="submit" loading={busy}>Add</Button>')).toEqual([['form', 'loading']]);
+        expect(kinds('function App() { return <form onSubmit={() => setOpen(false)}><Button type="submit" /></form>; }')).toEqual([]);
+    });
+    it('a switch, a checkbox and a list that ask the host when changed, by whatever name the handler is handed down', () => {
+        const choices = (text: string) => scanAsking(new Map([['App.tsx', text]])).map((a) => [a.kind, a.how]);
+        const down = (tag: string) => `function Row({ onModeChange }) { return ${tag}; } function App() { return <Row onModeChange={(v) => bridge.setMode(v)} />; }`;
+        for (const tag of ['<Switch onCheckedChange={(on) => onModeChange(on)} />', '<Checkbox onCheckedChange={onModeChange} />', '<select onChange={(e) => onModeChange(e.target.value)} />', '<Select onValueChange={onModeChange} />']) expect(choices(down(tag)), tag).toEqual([['choice', 'not-yet']]);
+        expect(choices(down('<HostChoice action="agent.setting" run={onModeChange}>{(at) => <Switch onCheckedChange={at.change} />}</HostChoice>'))).toEqual([['choice', 'shown']]);
+        expect(choices('function App() { return <><Input onValueChange={setText} /><Dropdown onOpenChange={(open) => bridge.read(open)} /></>; }')).toEqual([]);
     });
     it('CONTROL: moving about in this window asks nothing', () => {
         expect(kinds('function App() { return <><Button onClick={() => navigate("/a")} /><Button onClick={() => setOpen(true)} /></>; }')).toEqual([]);
