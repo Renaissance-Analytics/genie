@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { crashReportHost } from '../src/main/crash-report-host.js';
 import { RelayHostService } from '../src/main/relay-host-service.js';
+import type { RelaySocket } from '../src/main/relay-wire.js';
 import { relayHostPorts, startRelayHost, WorkstationRemovedError, type RelayHostStatus } from '../src/main/tynn-network.js';
 import { generateHostKeypair, workstationKeyStore } from '../src/main/workstation-identity.js';
 import { readWorkstationRoleOutcome } from '../src/main/workstation-role-reader.js';
@@ -96,6 +97,9 @@ describe('this machine\'s record at Tynn', () => {
         const service = r.service();
         await service.markRemoved(HOST, 'ws_older_still');
         expect(await r.store.removed!(HOST)).toBe(false);
+        // The record asks for itself too, whoever writes to it.
+        await r.store.markRemoved!(HOST, 'ws_older_still');
+        expect(await r.store.removed!(HOST)).toBe(false);
         await service.markRemoved(HOST, 'ws_old');
         expect([await r.store.removed!(HOST), await r.store.removed!(OTHER)]).toEqual([true, false]);
         expect(JSON.parse(await readFile(file, 'utf8'))[HOST]).toMatchObject({ workstationId: 'ws_old' });
@@ -162,6 +166,27 @@ describe('the calls this machine signs', () => {
         const down = vi.fn(async () => { throw new Error('Down.'); }), again = start(down, [], removed);
         await vi.waitFor(() => expect(down.mock.calls.length).toBeGreaterThan(2));
         again.stop();
+        expect(removed).toHaveBeenCalledTimes(1);
+    });
+    it('a link that was dialled already: refused so when it is dialled again, the link ends and is not tried again', async () => {
+        const removed = vi.fn(), statuses: RelayHostStatus[] = [];
+        let opened = 0, asked = 0;
+        const ticket = async () => { asked += 1; if (asked > 1) throw new WorkstationRemovedError('removed'); return { ticket: 'ticket-1', relayEndpoint: 'wss://relay.example' }; };
+        const link = startRelayHost({
+            ports: { ticket, keys: async () => [], introspect: async () => false }, workstationId: 'ws_old', fingerprint: 'fp', sign: (d) => d, signedInHere: () => null,
+            onStatus: (s) => statuses.push(s), onRemoved: removed, reconnect: { minMs: 1, maxMs: 1 },
+            // A relay that hangs up on whoever dials it.
+            socket: () => {
+                opened += 1;
+                const socket: RelaySocket = { readyState: 1, send: () => {}, close: () => {}, onopen: null, onmessage: null, onclose: null, onerror: null };
+                setTimeout(() => socket.onclose?.({}), 0);
+                return socket;
+            },
+        });
+        await vi.waitFor(() => expect(removed).toHaveBeenCalledTimes(1));
+        await new Promise((r) => setTimeout(r, 30));
+        expect([asked, opened, link.status()]).toEqual([2, 1, { state: 'unavailable', reason: 'removed' }]);
+        link.stop();
         expect(removed).toHaveBeenCalledTimes(1);
     });
     it('a crash report is one of them', async () => {
