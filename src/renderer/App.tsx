@@ -95,7 +95,7 @@ import { fromBase64 } from '../core/mobile-wire.js';
 import type { AgentReadProblem } from './components/AgentReadState.js';
 import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
-import { withAsking, type RelayConnect } from '../core/relay-connect.js';
+import { notLetIn, withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
@@ -542,7 +542,8 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     offStep?.();
                     if (!opened.ok) {
                         wayInOver.current = opened.over === true;
-                        setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason: opened.reason, ...(opened.offline ? { offline: true } : {}) });
+                        if (notLetIn(opened.reason) !== null) wayInOver.current = true;
+                        setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason: opened.reason, ...(opened.offline ? { offline: true } : {}), ...(opened.over === true ? { over: true } : {}) });
                         setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason }));
                         return false;
                     }
@@ -563,6 +564,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                         // The relay's or the host's own words beat the protocol's generic close.
                         if (!r.ok) {
                             const reason = transport.closedBecause() ?? r.reason;
+                            if (notLetIn(reason) !== null) wayInOver.current = true;
                             setRelayConnect({ kind: 'failed', step: 'host', reason });
                             setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason }));
                         }
@@ -2531,6 +2533,26 @@ function DesktopApp({ bridge }: AppProps) {
         }),
     ];
 
+    // This window's machine cannot be opened any more (Tynn #1293): another one opens in its own window, and this one has nothing left to show.
+    const wayInGone = remote.bound !== null && remote.relayConnect.kind === 'failed' && remote.relayConnect.over === true;
+    const leaveDeadWay = (opened: string): void => { if (wayInGone && opened !== relayWorkstationOf(remote.bound ?? '') && typeof window !== 'undefined' && window.genie?.remoteWindows) window.close(); };
+    const connectingTo = connectDialog ? (
+        <ConnectDialog
+            key={connectDialog}
+            mode={connectDialog}
+            onClose={() => setConnectDialog(null)}
+            onSwitch={setConnectDialog}
+            workstations={remote.tynnWorkstations}
+            onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name).then(() => leaveDeadWay(w.id))}
+            onOpenSurface={() => setConnectDialog('other')}
+            other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} onRecheck={remote.recheckTynnWorkstations} refresh={remote.tynnRefresh} />}
+            openLink={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.openLink}
+            onWindowOpened={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.onWindowOpened}
+            refresh={remote.tynnRefresh}
+            onRefresh={remote.reloadTynnWorkstations}
+            onRecheck={remote.recheckTynnWorkstations}
+        />
+    ) : null;
     // A remote host's window (Tynn #819) shows its host's Genie or nothing of this machine's: until connected, only its
     // connecting screen — Reconnect, or the PIN when this device is not paired.
     if (remote.bound && !remote.state?.connected) {
@@ -2547,13 +2569,14 @@ function DesktopApp({ bridge }: AppProps) {
                     </div>
                 ) : null}
                 {relayWorkstationOf(remote.bound) !== null ? (
-                    <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} />
+                    <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} onMachines={() => setConnectDialog('workstations')} />
                 ) : (
                     <>
                         <h1 className="text-sm font-semibold">Connecting to {tailnetHost}…</h1>
                         <ConnectRemote state={remote.state} remembered={[remote.boundEntered ?? remote.bound]} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} onReconnect={remote.reconnect} upgrade={remote.upgrade} />
                     </>
                 )}
+                {connectingTo}
             </div>
         );
     }
@@ -3039,23 +3062,7 @@ function DesktopApp({ bridge }: AppProps) {
                 }}
             />
         ) : null}
-        {connectDialog && windowScope.kind === 'workstation' ? (
-            <ConnectDialog
-                key={connectDialog}
-                mode={connectDialog}
-                onClose={() => setConnectDialog(null)}
-                onSwitch={setConnectDialog}
-                workstations={remote.tynnWorkstations}
-                onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)}
-                onOpenSurface={() => setConnectDialog('other')}
-                other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} onRecheck={remote.recheckTynnWorkstations} refresh={remote.tynnRefresh} />}
-                openLink={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.openLink}
-                onWindowOpened={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.onWindowOpened}
-                refresh={remote.tynnRefresh}
-                onRefresh={remote.reloadTynnWorkstations}
-                onRecheck={remote.recheckTynnWorkstations}
-            />
-        ) : null}
+        {windowScope.kind === 'workstation' ? connectingTo : null}
         </PanelHostContext.Provider>
         </PluginEditorsContext.Provider>
         </HostPathPickerContext.Provider>
