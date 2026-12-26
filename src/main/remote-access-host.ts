@@ -155,6 +155,7 @@ export interface RemoteAccessStatus {
     readonly locked: boolean;
     /** A cloud machine, which is never locked (Tynn #1323); absent = it can be. */
     readonly neverLocks?: boolean;
+    /** This machine is locked at Tynn (Tynn #1351): no paired device is let in. Absent = it is not. */
     readonly machineLock?: MachineLockView;
     readonly pin: { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751); absent from an older host = not said. */
@@ -229,7 +230,7 @@ export class RemoteAccessHost {
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {
@@ -277,7 +278,7 @@ export class RemoteAccessHost {
 /** Tynn's word on whether this is a cloud machine, given to the lock (Tynn #1323). Not known (`null`) lifts nothing and refuses nothing. */
 export function cloudNeverLocks(access: RemoteAccessHost, cloud: boolean | null, log: (message: string) => void): void {
     if (cloud === null) return;
-    if (access.remote.setNeverLocks(cloud)) log(`remote: the lock on ${access.remote.hostName} is lifted: Tynn says it is a cloud machine, and a cloud machine is never locked`);
+    if (access.remote.setNeverLocks(cloud)) log(`remote: changes are allowed on ${access.remote.hostName} again: Tynn says it is a cloud machine, where they are never blocked`);
 }
 
 /** What genie-host tells its local windows about remote access. */

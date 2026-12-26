@@ -71,6 +71,7 @@ export interface RemoteState {
     readonly driving: boolean;
     readonly locked: boolean;
     readonly lastRefusal: string | null;
+    /** The machine is locked and lets this device in again once it is unlocked (Tynn #1351); said with why, and where. */
     readonly lockedOut?: LockedOut | null;
     /** The last refusal was for lack of the baton: the window offers Take control beside it (Tynn #529). */
     readonly needsBaton?: boolean;
@@ -310,6 +311,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                     return;
                 }
                 if (state.pairing) setState({ pairing: null });
+                // Only a device that is paired comes in again by itself: one that typed a PIN is told the words, and stays at the form.
+                if (m.code === 'locked' && (state.connected || auth.kind !== 'pin')) setState({ lockedOut: { reason: m.reason, url: m.unlockAt ?? null } });
                 if (!state.connected) resolveReady({ ok: false, reason: m.reason });
                 else setState({ lastRefusal: m.reason });
                 return;

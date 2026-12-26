@@ -170,6 +170,7 @@ import { startFlowsOnOutsideMail } from './outside-mail-flows.js';
 import { sayThings } from '../core/thing-sounds.js';
 import { hostDraftPrune } from './host-draft-prune.js';
 import { accountKeyOf } from '../core/remote-window-policy.js';
+import { MachineLock } from './machine-lock.js';
 import { ProcessScheduler } from './process-scheduler.js';
 import { ProcessBookReplica, ProcessesService } from './processes-host.js';
 import { FlowStore } from './flow-store.js';
@@ -1676,6 +1677,14 @@ async function main(): Promise<void> {
         agentFor: (workspaceId) => { const id = hostRegistry.defaultAgentOf(workspaceId); const agent = id === null ? undefined : hostRegistry.find(id); return agent ? { id: agent.id, name: agent.name } : null; } });
     // What the repo does not answer about what applies is asked of the person, as the running agent's question (Tynn #515).
     const complianceAsking = new ComplianceAsking({ compliance, folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, attention: own.attention, tell: complianceTell, file: join(home, 'compliance-questions.json'), log: say });
+    // Whether this machine is locked (Tynn #1351): kept here, so a device paired by PIN, which Tynn knows nothing of, stays out too.
+    const machineLock = await MachineLock.open(home, {
+        account: () => { const a = tynnAccountNow; return a ? { host: () => a.host(), signedIn: () => a.status().signedIn === true, who: () => a.userId(), request: (path, init) => a.request(path, init) } : null; },
+        reachable: () => settings.snapshot().remote_access === true,
+        cloud: () => relayHostService.cloud(),
+        schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
+        log: say,
+    });
     // Settings > Network > Who has access (Tynn #1292): this machine's people and share links, as Tynn has them.
     const accessPort = whoHasAccess({
         ready: () => tynnOpening,
@@ -1684,8 +1693,9 @@ async function main(): Promise<void> {
         register: () => relayHostService.register(),
         endSessions: async () => { await relayHostService.call('revalidate', []); },
         removed: (id) => relayHostService.removed(id),
-        locked: async () => {},
-        addAgain: () => relayHostService.addAgain(),
+        // Added again it is another machine to Tynn: whether that one is locked is asked at once.
+        addAgain: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
+        locked: (id) => machineLock.lockedHere(id),
         nowRestricted: () => relayHostService.nowRestricted(),
         log: say,
     });
@@ -1751,8 +1761,15 @@ async function main(): Promise<void> {
     });
     // The password prompt's way to a window (Tynn #973), from the moment there can be one.
     promptHost = remoteAccessHost.remote;
-    applyCloud = () => cloudNeverLocks(remoteAccessHost, relayHostService.cloud(), say);
+    applyCloud = () => { cloudNeverLocks(remoteAccessHost, relayHostService.cloud(), say); machineLock.look(); };
     applyCloud();
+    // Before the tailnet listener starts: a machine locked when Genie closed lets no paired device in, whatever Tynn answers now.
+    machineLock.onChange((lock) => remoteAccessHost.remote.setMachineLock(lock));
+    machineLock.start();
+    void tynnOpening.then((account) => {
+        account.onChange(() => { void relayHostService.register().then(() => machineLock.start(), () => machineLock.start()); machineLock.look(); });
+        machineLock.start();
+    }, () => {});
     // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
     if (hostingStack) remoteAccessHost.remote.setSharedSites({ sites: () => hostingStack.sites.list(), routes: () => hostingStack.routes(), onChange: (listener) => hostingStack.sites.onChange(listener) });
     /*
@@ -1763,7 +1780,7 @@ async function main(): Promise<void> {
     const remoteWatch = remoteWatchFeed({ read: () => remoteWatchOf(remoteAccessHost.status()), onChange: (listener) => remoteAccessHost.onChange(listener) });
     // OFF BY DEFAULT (Tynn #820): the listener runs only while `remote_access` is on, applied at boot and on every change.
     let remoteAccessService: RemoteAccessService | null = null;
-    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { remoteAccessService?.pushStatus(); void relayHostService.apply(); } });
+    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { remoteAccessService?.pushStatus(); void relayHostService.apply(); if (settings.snapshot().remote_access === true) machineLock.start(); } });
     remoteAccessService = new RemoteAccessService(remoteAccessHost, {
         switch: { ...remoteSwitch, stop: () => remoteListen.stop() },
         send: (owner, event) => engineRef?.remoteAccessEvent(owner, event),

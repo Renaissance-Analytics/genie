@@ -37,12 +37,18 @@ export function webPage(raw: unknown): string | null {
  */
 export type LockWord = 'locked' | 'open' | 'cloud';
 export function lockWordOf(raw: unknown): { readonly word: LockWord; readonly workstationId: string } | { readonly word: null; readonly why?: string } {
-    void raw;
-    return { word: null };
+    const w = (raw as { workstation?: unknown } | null | undefined)?.workstation as { id?: unknown; is_local?: unknown; status?: unknown } | null | undefined;
+    if (w === null || typeof w !== 'object' || typeof w.id !== 'string' || w.id === '') return { word: null };
+    if (w.is_local === false) return { word: 'cloud', workstationId: w.id };
+    if (w.is_local !== true) return w.status === 'locked' ? { word: null, why: 'Tynn says it is locked, and not whether it runs in the cloud' } : { word: null };
+    if (w.status === 'locked') return { word: 'locked', workstationId: w.id };
+    return w.status === 'active' || w.status === 'provisioning' ? { word: 'open', workstationId: w.id } : { word: null };
 }
 
 /** What a device goes on showing while it tries again: that it is locked out, until it is let in or hears something else. */
 export function lockedOutAfter(before: LockedOut | null, now: { readonly connected: boolean; readonly lastRefusal: string | null; readonly lockedOut?: LockedOut | null | undefined } | null): LockedOut | null {
-    void before; void now;
-    return null;
+    if (now === null) return null;
+    if (now.connected) return null;
+    if (now.lockedOut) return now.lockedOut;
+    return now.lastRefusal === null ? before : null;
 }

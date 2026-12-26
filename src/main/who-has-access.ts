@@ -33,7 +33,7 @@ export interface WhoHasAccessPorts {
     /** Tynn said that this machine, by this id, is removed: kept, and its link to Tynn ends. */
     readonly removed: (workstationId: string) => Promise<void>;
     readonly addAgain: () => Promise<AccessAnswer>;
-    /** Tynn has just locked this machine (Tynn #1351). */
+    /** Tynn has just locked this machine (Tynn #1351): the devices paired with it are cut off too. */
     readonly locked: (workstationId: string) => Promise<void>;
     /** Tynn has just narrowed whom this machine lets in: everybody's right is judged by that from now on, whatever a read of it says or fails to. */
     readonly nowRestricted: () => void;
@@ -142,8 +142,11 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
         endLink: async (linkId) => ended(await ask(`/share-links/${encodeURIComponent(linkId)}`, { method: 'DELETE' }, (id) => `${older(id)}/${encodeURIComponent(linkId)}`)),
         takeAway: async ({ id, by }) => ended(await ask(`/${by === 'invite' ? 'accepted-invites' : 'shares'}/${encodeURIComponent(id)}`, { method: 'DELETE' }, null)),
         lock: async () => {
-            const may = await notInTheCloud();
-            return may.ok ? ended(await ask('/lock', { method: 'POST' }, null, NOT_KNOWN)) : { ok: false, reason: may.reason };
+            const may = await notInTheCloud(), id = machineId();
+            if (!may.ok) return { ok: false, reason: may.reason };
+            const asked = await ask('/lock', { method: 'POST' }, null, NOT_KNOWN);
+            if (asked.ok && id !== null) await ports.locked(id);
+            return ended(asked);
         },
         letFewerIn: async (typed) => {
             // The code is sent this once and kept nowhere, nor said in a refusal or a log.

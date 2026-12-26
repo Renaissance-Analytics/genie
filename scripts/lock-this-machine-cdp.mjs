@@ -217,7 +217,7 @@ try {
     await uncover(g.host);
     await click(mine, '[data-action="lock-machine"]');
     await has(mine, '[data-lock-machine]');
-    check(/Everybody connected through Tynn is cut off now, you included .* You unlock it on tynn\.ai, not here/.test(await text(mine, '[data-lock-machine]') ?? ''), '6-lock-says-beforehand-that-it-is-undone-on-tynn', await text(mine, '[data-lock-machine]'));
+    check(/Everybody connected from somewhere else is cut off now, you included\. .* You unlock it on tynn\.ai, not here/.test(await text(mine, '[data-lock-machine]') ?? ''), '6-lock-says-beforehand-that-it-is-undone-on-tynn', await text(mine, '[data-lock-machine]'));
     await shot(mine, '08-lock');
     release = holding();
     await click(mine, '[data-action="lock-confirm"]');
@@ -258,8 +258,13 @@ try {
     // ── A DEVICE PAIRED BY PIN ──
     check(JSON.parse(readFileSync(paired, 'utf8')).devices.length === 1, '8-CONTROL-there-is-a-paired-device');
     await click(mine, '[data-action="lock-machine"]');
-    check(await has(mine, '[data-access-by-pin]', 5_000), '8b-it-is-said-that-the-lock-does-not-hold-for-it', await text(mine, '[data-access-by-pin]'));
+    check(await has(mine, '[data-lock-paired]', 5_000) && await gone(mine, '[data-access-by-pin]', 1_000), '8b-it-is-said-that-the-lock-cuts-it-off-too', await text(mine, '[data-lock-paired]'));
     await shot(mine, '12-lock-with-a-paired-device');
+    await click(mine, '[data-action="dialog-cancel"]');
+    await gone(mine, '[data-lock-machine]');
+    await click(mine, '[data-action="remove-machine"]');
+    check(await has(mine, '[data-remove-machine] [data-access-by-pin]', 5_000), '8b2-and-that-removing-does-not', await text(mine, '[data-access-by-pin]'));
+    await shot(mine, '12b-remove-with-a-paired-device');
     await click(mine, '[data-action="see-remote-access"]');
     check(await gone(mine, PAGE) && await until(async () => /Paired devices/i.test(await text(mine, 'body') ?? ''), 10_000), '8c-and-leads-to-remote-access');
 
