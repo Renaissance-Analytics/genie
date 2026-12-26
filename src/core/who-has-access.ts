@@ -107,7 +107,7 @@ export function machineAccessOf(raw: unknown): MachineAccess | null {
     const r = rowOf(raw), w = rowOf(r?.workstation), name = text(w?.name);
     if (!r || !w || !name || !whole(r.shares) || !whole(r.accepted_invites) || !whole(r.links)) return null;
     return {
-        name, cloud: w.is_local === false, held: w.status === 'locked' || w.status === 'suspended' ? w.status : null, role: tynnRoleOf(w.role),
+        name, cloud: w.is_local === true ? false : w.is_local === false ? true : null, held: w.status === 'locked' || w.status === 'suspended' ? w.status : null, role: tynnRoleOf(w.role),
         people: [...all(r.shares, (x) => personOf(x, 'share')), ...all(r.accepted_invites, (x) => personOf(x, 'invite'))],
         links: linksOf(r.links),
     };

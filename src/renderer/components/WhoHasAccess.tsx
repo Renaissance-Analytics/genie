@@ -1,8 +1,10 @@
-import { Avatar, Button, Card, Icon, Skeleton, Toast, useToast } from '@particle-academy/react-fancy';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Avatar, Button, Card, Icon, Input, Modal, Skeleton, Toast, useToast } from '@particle-academy/react-fancy';
+import { TYNN_ROLE_PRIMARY, TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { linkEnds, linkTitle, nameOfPerson, personWords, reachWords, type AccessAnswer, type AccessReading, type LinkWithAccess, type PersonWithAccess, type Reach, type WhoHasAccessApi } from '../../core/who-has-access.js';
 import { HostButton } from './HostButton.js';
 import { NewShareLinkModal, useLinksSaid } from './ShareWorkspaceModal.js';
+import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 
 /**
  * SETTINGS > NETWORK > WHO HAS ACCESS (Tynn #1292; the owner picked this page from the mockups, 2026-12-25). Everybody who may
@@ -11,6 +13,9 @@ import { NewShareLinkModal, useLinksSaid } from './ShareWorkspaceModal.js';
  *
  * It reads when it opens, when the sign-in changes and after each change, never on a timer. When Tynn cannot be reached, what
  * was read before stays, with when that was, and nothing on it can be pressed.
+ *
+ * Under them this machine itself (Tynn #1293): whom it lets in, locking it, and taking it off Tynn. What undoes a lock or lets more
+ * people in is a link to Tynn, never a button of Genie's. A machine Tynn runs has neither Lock nor Remove here.
  */
 export interface WhoHasAccessProps {
     readonly api: WhoHasAccessApi;
@@ -28,6 +33,7 @@ const hostOf = (url: string): string => { try { return new URL(url).host; } catc
 const listOf = (url: string): string => { try { return `${new URL(url).origin}/workstations`; } catch { return url; } };
 const initials = (name: string): string => { const w = name.replace(/@.*/, '').split(/[ ._-]+/).filter(Boolean); return `${w[0]?.[0] ?? '?'}${w.length > 1 ? w.at(-1)![0] : ''}`.toUpperCase(); };
 const sentence = (words: string): string => `${words.trim().replace(/[.]+$/, '')}.`;
+const many = (n: number, one: string, more: string): string | null => (n === 0 ? null : `${n} ${n === 1 ? one : more}`);
 const SECTION = 'flex flex-col border-b border-[var(--border-1)] px-6 py-4';
 const ROW = 'flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[var(--border-1)] py-2.5';
 
@@ -44,6 +50,8 @@ function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasA
     const [reading, setReading] = useState<AccessReading | null>(null);
     const [kept, setKept] = useState<{ readonly shown: Shown; readonly at: number } | null>(null);
     const [making, setMaking] = useState(false);
+    const [asking, setAsking] = useState<'lock' | 'remove' | null>(null);
+    const tooOld = useContext(TynnTooOldContext);
     const turn = useRef(0), who = useRef(signedInAs), clock = useRef(now), ask = useRef(api);
     clock.current = now;
     ask.current = api;
@@ -58,7 +66,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasA
     }, []);
     useEffect(() => {
         // Another account's list is never left on screen while the new one's is read.
-        if (who.current !== null && who.current !== signedInAs) { setReading(null); setKept(null); setMaking(false); }
+        if (who.current !== null && who.current !== signedInAs) { setReading(null); setKept(null); setMaking(false); setAsking(null); }
         who.current = signedInAs;
         void read();
         return () => { turn.current += 1; };
@@ -78,6 +86,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasA
         await read();
         return answer;
     };
+    const closeWhenDone = (answer: AccessAnswer): AccessAnswer => { if (answer.ok) setAsking(null); return answer; };
     const again = <HostButton action="access.read" size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="refresh-cw" data-action="access-try-again" run={() => read()}>Try again</HostButton>;
 
     return (
@@ -88,14 +97,18 @@ function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasA
                 {reading?.state === 'signed-out' ? <Notice title="You are signed out of Tynn" text="Tynn knows who has access to this machine. Sign in to see it." action={<Button size="sm" data-action="access-sign-in" onClick={onSignIn}>Sign in to Tynn</Button>} /> : null}
                 {reading?.state === 'not-registered' ? <Notice title="This machine is not on Tynn yet" text={sentence(reading.why)} action={again} /> : null}
                 {reading?.state === 'not-shown' ? <Notice title="Tynn does not show this machine to this Genie" text={<>It may have been removed there. See <OnTynn url={reading.tynnUrl}>{hostOf(reading.tynnUrl)}</OnTynn>.</>} action={again} /> : null}
-                {reading?.state === 'offline' ? <Notice title="Tynn could not be reached" text={`${sentence(reading.why)}${kept ? ` This is what it said at ${new Date(kept.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : ''}`} action={again} /> : null}
+                {reading?.state === 'removed' ? <Notice title="This computer is not on Tynn" text="Nobody can reach it through Tynn, and you cannot reach it from your other machines. Genie, your workspaces and files are all here. Added again, it starts with nobody else having access."
+                    action={<HostButton action="access.add-again" size="sm" data-action="access-add-again" run={() => settle(api.addAgain(), 'This computer is on Tynn again')}>Add it again</HostButton>} /> : null}
+                {/* Tynn was reached: it no longer answers this Genie. */}
+                {reading?.state === 'offline' && reading.tooOld ? (tooOld.tooOld ? <div className="pb-1"><TynnTooOldNotice tooOld={tooOld.tooOld} updates={tooOld.updates} compact /></div> : <Notice title="Genie needs an update" text={sentence(reading.why)} action={again} />) : null}
+                {reading?.state === 'offline' && !reading.tooOld ? <Notice title="Tynn could not be reached" text={`${sentence(reading.why)}${kept ? ` This is what it said at ${new Date(kept.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : ''}`} action={again} /> : null}
                 {shown?.state === 'links-only' ? <Notice title={`${hostOf(shown.tynnUrl)} cannot show everybody with access here yet`} text={<>These are its share links. See everybody on <OnTynn url={shown.tynnUrl}>{hostOf(shown.tynnUrl)}</OnTynn>.</>} /> : null}
                 {machine?.held && shown ? (
                     <Card padding="none" data-access-held={machine.held} style={{ borderColor: 'var(--warning)' }} className="mb-1 flex flex-wrap items-center gap-3 px-3.5 py-3">
                         <Icon name="lock" size="sm" className="text-[var(--warning)]" />
                         <div className="min-w-0 flex-1">
                             <p className="text-[13px] font-semibold">{machine.name} is {machine.held}</p>
-                            <p className="text-xs text-[var(--fg-3)]">Nobody can connect to it. You can still take access away here.</p>
+                            <p className="text-xs text-[var(--fg-3)]">Nobody can connect to it. You can still take access away here.{machine.held === 'locked' ? ' The rest waits until it is unlocked.' : ''}</p>
                         </div>
                         <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" href={shown.tynnUrl} target="_blank" rel="noreferrer" data-action="access-unlock">{machine.held === 'locked' ? 'Unlock on' : 'See'} {hostOf(shown.tynnUrl)}</Button>
                     </Card>
@@ -133,9 +146,85 @@ function Page({ api, workspaces, signedInAs, onSignIn, now = Date.now }: WhoHasA
                     </ul>
                 </section>
             ) : null}
+            {machine && shown && (machine.role === TYNN_ROLE_PRIMARY || machine.role === TYNN_ROLE_RESTRICTED) ? (
+                <section data-access-let-in="" className={`${SECTION} flex-row flex-wrap items-center gap-3`}>
+                    <div className="min-w-0 flex-1">
+                        <h3 className="text-sm font-semibold">Who it lets in</h3>
+                        <p className="text-xs text-[var(--fg-3)]">{machine.role === TYNN_ROLE_RESTRICTED ? 'You, from your own machines only, and people with a share link.' : 'You, from anywhere, and everybody listed here.'}</p>
+                    </div>
+                    {/* Only a machine of one's own can be opened up again, and only there. */}
+                    {machine.role === TYNN_ROLE_RESTRICTED && machine.cloud === false ? <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" href={shown.tynnUrl} target="_blank" rel="noreferrer" data-action="let-in-on-tynn">Change on {hostOf(shown.tynnUrl)}</Button> : null}
+                </section>
+            ) : null}
+            {machine && shown && machine.cloud !== null ? (
+                <section data-access-machine="" className={SECTION}>
+                    {machine.cloud ? null : (
+                        <MachineRow title="Lock this machine" text={`Cuts everybody off, and nobody can connect. You unlock it on ${hostOf(shown.tynnUrl)}.`}>
+                            <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" {...(machine.held === 'locked' ? {} : { icon: 'lock' })} data-action="lock-machine" disabled={offline || machine.held !== null} onClick={() => setAsking('lock')}>{machine.held === 'locked' ? 'Locked' : 'Lock'}</Button>
+                        </MachineRow>
+                    )}
+                    <MachineRow title="Remove this machine from Tynn" text={machine.cloud ? 'Tynn runs this machine, so removing it also removes what is on it. That is done there.' : 'Ends all access to it. Genie, your workspaces and files stay on this computer.'}>
+                        {machine.cloud ? <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" href={shown.tynnUrl} target="_blank" rel="noreferrer" data-action="remove-on-tynn">Remove on {hostOf(shown.tynnUrl)}</Button>
+                            : <Button size="sm" variant="ghost" color="red" icon="trash-2" data-action="remove-machine" disabled={offline || machine.held !== null} onClick={() => setAsking('remove')}>Remove</Button>}
+                    </MachineRow>
+                </section>
+            ) : null}
             {shown ? <p data-access-others="" className="px-6 py-4 text-xs text-[var(--fg-3)]">Your other machines are managed on <OnTynn url={listOf(shown.tynnUrl)}>{hostOf(shown.tynnUrl)}</OnTynn>.</p> : null}
+            {asking === 'lock' && machine && shown ? (
+                <LockDialog name={machine.name} tynn={hostOf(shown.tynnUrl)} onClose={() => setAsking(null)} run={() => settle(api.lock(), `${machine.name} is locked`).then(closeWhenDone)} />
+            ) : null}
+            {asking === 'remove' && machine ? (
+                <RemoveDialog name={machine.name} people={machine.people.length} links={machine.links.length} onClose={() => setAsking(null)} run={() => settle(api.remove(), `${machine.name} is not on Tynn any more`).then(closeWhenDone)} />
+            ) : null}
             {making ? <NewShareLinkModal workspaces={workspaces} machineName={machine?.name} onClose={() => setMaking(false)} onMake={async (input) => { const made = await api.newLink(input); await read(); return made; }} /> : null}
         </div>
+    );
+}
+
+function MachineRow({ title, text, children }: { title: string; text: string; children: ReactNode }) {
+    return (
+        <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-1)] py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+            <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold">{title}</h3>
+                <p className="text-xs text-[var(--fg-3)]">{text}</p>
+            </div>
+            {children}
+        </div>
+    );
+}
+
+/** What is done to this machine is asked first, with what it does; it stays until Tynn has done it, or says why not. */
+function MachineDialog({ icon, title, mark, onClose, confirm, children }: { icon: string; title: string; mark: Readonly<Record<string, string>>; onClose: () => void; confirm: ReactNode; children: ReactNode }) {
+    return (
+        <Modal open onClose={onClose} size="md">
+            <Modal.Header><span className="flex items-center gap-2"><Icon name={icon} size="sm" />{title}</span></Modal.Header>
+            <Modal.Body><div {...mark} className="flex flex-col gap-2.5 text-sm">{children}</div></Modal.Body>
+            <Modal.Footer>
+                <Button size="sm" type="button" variant="ghost" className="border border-[var(--border-2)]" data-action="dialog-cancel" onClick={onClose}>Cancel</Button>
+                {confirm}
+            </Modal.Footer>
+        </Modal>
+    );
+}
+
+function LockDialog({ name, tynn, onClose, run }: { name: string; tynn: string; onClose: () => void; run: () => Promise<AccessAnswer> }) {
+    return (
+        <MachineDialog icon="lock" title={`Lock ${name}?`} mark={{ 'data-lock-machine': '' }} onClose={onClose} confirm={<HostButton action="access.lock" size="sm" color="red" data-action="lock-confirm" run={run}>Lock it</HostButton>}>
+            <p>Everybody connected to it is cut off now, you included if you are connected from somewhere else. Nobody can connect until you unlock it.</p>
+            <p className="text-xs text-[var(--fg-3)]">You unlock it on {tynn}, not here. Genie on this computer goes on working.</p>
+        </MachineDialog>
+    );
+}
+
+function RemoveDialog({ name, people, links, onClose, run }: { name: string; people: number; links: number; onClose: () => void; run: () => Promise<AccessAnswer> }) {
+    const [typed, setTyped] = useState('');
+    const ends = [many(people, 'person', 'people'), many(links, 'share link', 'share links')].filter((x) => x !== null).join(' and ');
+    return (
+        <MachineDialog icon="trash-2" title={`Remove ${name} from Tynn?`} mark={{ 'data-remove-machine': '' }} onClose={onClose} confirm={<HostButton action="access.remove" size="sm" color="red" data-action="remove-confirm" disabled={typed.trim() !== name} run={run}>Remove it</HostButton>}>
+            <div><p className="font-semibold">Ends</p><p className="text-xs text-[var(--fg-3)]">{ends === '' ? '' : `Access of ${ends}. `}You can no longer reach this computer from your other machines.</p></div>
+            <div><p className="font-semibold">Stays</p><p className="text-xs text-[var(--fg-3)]">Genie on this computer, with its workspaces, agents and files. Your projects in Tynn.</p></div>
+            <Input size="sm" label={`Type ${name} to remove it`} value={typed} onValueChange={setTyped} autoComplete="off" autoFocus data-remove-name="" />
+        </MachineDialog>
     );
 }
 

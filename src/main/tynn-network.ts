@@ -3,6 +3,7 @@ import type { ServerTransport } from '../core/remote-protocol.js';
 import { isTynnTooOld, TynnTooOldError, tynnTooOld } from '../core/tynn-too-old.js';
 import { verifyMemberGrant, type GrantCheck, type TynnJwk } from './relay-grant.js';
 import { relayHostLink, type RelayHostLinkDeps } from './relay-host.js';
+import { REMOVED_FROM_TYNN } from './workstation-identity.js';
 import { buildTicketHostHello, type PopJwk, type RelaySocketFactory } from './relay-wire.js';
 
 /**
@@ -142,7 +143,7 @@ export async function mintConnectGrant(request: SessionRequest, workstationId: s
 
 /** Tynn's answer to a machine that was taken off it (Tynn #1321): this status with this word, and nothing else, is that. */
 export class WorkstationRemovedError extends Error {}
-export const saysRemoved = (_status: number, _body: unknown): boolean => false;
+export const saysRemoved = (status: number, body: unknown): boolean => status === 410 && typeof body === 'object' && body !== null && (body as { error?: unknown }).error === 'workstation_removed';
 
 export interface RelayHostPorts {
     ticket(): Promise<{ ticket: string; relayEndpoint: string }>;
@@ -164,6 +165,7 @@ export function relayHostPorts(input: { tynnHost: string; workstationId: string;
             const body = (await res.json().catch(() => ({}))) as { ticket?: unknown; relay_endpoint?: unknown; message?: unknown };
             const tooOld = tynnTooOld(res.status, body);
             if (tooOld) throw new TynnTooOldError(tooOld);
+            if (saysRemoved(res.status, body)) throw new WorkstationRemovedError(REMOVED_FROM_TYNN);
             if (!res.ok || typeof body.ticket !== 'string' || typeof body.relay_endpoint !== 'string') {
                 throw new Error(typeof body.message === 'string' && body.message !== '' ? body.message : `Tynn refused a relay ticket (${res.status})`);
             }
@@ -260,6 +262,8 @@ export function startRelayHost(input: {
         const reason = error instanceof Error ? error.message : String(error);
         // Too old for Tynn (Tynn #1106): asking again cannot help until Genie is updated. Said, and not asked again.
         if (isTynnTooOld(error)) { set({ state: 'unavailable', reason }); input.log?.(`unavailable: ${reason} (not asking Tynn again until Genie is updated)`); return null; }
+        // Taken off Tynn (Tynn #1293): asking again cannot help until somebody adds it again.
+        if (error instanceof WorkstationRemovedError) { set({ state: 'unavailable', reason }); input.log?.('unavailable: this machine was removed from Tynn'); input.onRemoved?.(); return null; }
         const wait = Math.min(retry.maxMs, retry.minMs * 2 ** attempt);
         set({ state: 'unavailable', reason });
         input.log?.(`unavailable: ${reason} (asking Tynn again in ${Math.round(wait / 1000)} s)`);
@@ -284,10 +288,12 @@ export function startRelayHost(input: {
             hello: async () => {
                 const t = pending ?? (await input.ports.ticket().catch((error: unknown) => {
                     // A redial refused as too old (Tynn #1106) ends the link: no redial can be served until Genie is updated.
-                    if (isTynnTooOld(error) && !stopped) {
+                    // So does one that was taken off Tynn (Tynn #1293), until somebody adds it again.
+                    if ((isTynnTooOld(error) || error instanceof WorkstationRemovedError) && !stopped) {
                         stopped = true;
                         set({ state: 'unavailable', reason: error.message });
-                        input.log?.(`unavailable: ${error.message} (not asking Tynn again until Genie is updated)`);
+                        input.log?.(`unavailable: ${error.message}${isTynnTooOld(error) ? ' (not asking Tynn again until Genie is updated)' : ''}`);
+                        if (error instanceof WorkstationRemovedError) input.onRemoved?.();
                         queueMicrotask(() => { link?.close(); detach?.(); detach = null; });
                     }
                     throw error;
@@ -297,6 +303,7 @@ export function startRelayHost(input: {
             },
             validateGrant: grantValidator({ workstationId: input.workstationId, keys: () => input.ports.keys(), introspect: (t) => input.ports.introspect(t) }),
             signedInHere: input.signedInHere,
+            ...(input.restrictedNow ? { restrictedNow: input.restrictedNow } : {}),
             ...(input.reconnect ? { reconnect: input.reconnect } : {}),
             ...(input.site ? { site: input.site } : {}),
             onState: (state, detail) => {

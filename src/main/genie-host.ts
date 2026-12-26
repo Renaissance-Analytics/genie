@@ -289,11 +289,12 @@ import { accountIdentityFrom, SIGNED_IN_AGAIN } from '../core/provider-login.js'
 import { tellDesignLoginRan } from '../core/design-login.js';
 import { workstationKeyStore } from './workstation-identity.js';
 import { WorkstationService } from './workstation-service.js';
+import { TYNN_ROLE_RESTRICTED } from '../core/tynn-role.js';
 import { setWin32ProcessReader } from '../core/process-tree.js';
 import { restrictPrivateDirectories, sharedWindowsHelper } from './private-credentials.js';
 import { writeTextPrivate } from './store.js';
 import { openRelayMember, PopKeypair } from './relay-member.js';
-import { connectableWorkstations, mintConnectGrant, relayHostPorts, startRelayHost } from './tynn-network.js';
+import { connectableWorkstations, mintConnectGrant, relayHostPorts, startRelayHost, WorkstationRemovedError } from './tynn-network.js';
 import { AgentToolCalls } from './mcp-interrupt.js';
 import { testReadyDelayMs } from './host-wait-window.js';
 import { RemoteBrowsers } from './remote-browsers.js';
@@ -1507,6 +1508,9 @@ async function main(): Promise<void> {
             readFile: (path) => readFileText(path, 'utf8'),
             exec: (command, args) => execFileText(command, [...args], { timeoutMs: 10_000 }),
         }).then((id) => (id ? machineKeyOf(id) : null)),
+        // Asked with this machine's key before a new sign-in registers it (Tynn #1293): only Tynn's own "removed" is one.
+        removedAtTynn: (host, workstationId, authHeader) => relayHostPorts({ tynnHost: host, workstationId, authHeader: () => authHeader, fetch: relayFetch })
+            .ticket().then(() => false, (error: unknown) => error instanceof WorkstationRemovedError),
     });
     /*
      * THIS MACHINE ON THE TYNN RELAY, AS A HOST (Tynn #410, host split P5d.3): registered with Tynn, its role read, and the
@@ -1526,7 +1530,7 @@ async function main(): Promise<void> {
         readRole: async (request) => {
             const outcome = await readWorkstationRoleOutcome(request);
             say(`tynn role read: ${outcome.words}`);
-            return { role: outcome.role, unbound: outcome.unbound === true };
+            return { role: outcome.role, unbound: outcome.unbound === true, removed: outcome.removed };
         },
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         start: ({ host, workstationId, fingerprint, onStatus }) => startRelayHost({
@@ -1539,6 +1543,9 @@ async function main(): Promise<void> {
             signedInHere: () => tynnAccountNow?.userId() ?? tynnAccountNow?.savedUserId() ?? null,
             attach: (transport) => remoteHub.add(transport),
             onStatus,
+            onRemoved: () => { void relayHostService.removed(workstationId); },
+            // Only what Tynn said, so no answer from Tynn cuts nobody off (Tynn #1293).
+            restrictedNow: () => relayHostService.said() === TYNN_ROLE_RESTRICTED,
             log: (message) => say(`tynn relay: ${message}`),
             ...(hostSites ? { site: hostSites } : {}),
         }),
@@ -3300,6 +3307,7 @@ async function main(): Promise<void> {
             tynnHost: TYNN_HOST,
             identity: async () => workstationService.identity(TYNN_HOST),
             authHeader: () => workstationService.authHeader(TYNN_HOST),
+            onRemoved: (id) => { void relayHostService.removed(id); },
             // This machine's network (its roots and proxies), as the relay's calls to Tynn go.
             fetch: (url, init) => relayFetch(url, init),
         }),

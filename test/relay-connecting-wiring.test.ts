@@ -73,5 +73,8 @@ describe('a way in that is gone for good leads back to the machines (Tynn #1293)
         const block = /if \(remote\.bound && !remote\.state\?\.connected\) \{([^]*?)\n {4}\}/.exec(app)?.[1] ?? '';
         expect(block).toMatch(/onMachines=\{\(\) => setConnectDialog\('workstations'\)\}/);
         expect(block).toMatch(/\{connectingTo\}/);
+        // Another machine opened: this window has nothing left to show. The same one again keeps it.
+        expect(app).toMatch(/\.then\(\(\) => leaveDeadWay\(w\.id\)\)/);
+        expect(app).toMatch(/wayInGone && opened !== relayWorkstationOf/);
     });
 });

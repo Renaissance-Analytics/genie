@@ -198,7 +198,8 @@ export interface IdentityCipher {
     decrypt(bytes: Buffer): string;
 }
 
-type IdentityFile = Record<string, { workstationId?: string; keyEnc?: string; legacyDone?: string }>;
+/** `removed`: this machine, by the id beside it, was taken off that Tynn (Tynn #1293). */
+type IdentityFile = Record<string, { workstationId?: string; keyEnc?: string; legacyDone?: string; removed?: boolean }>;
 
 /** The identities file holds which workstation this is; the private key is in the keychain. Fail closed. */
 export function workstationKeyStore(file: string, secrets: WorkstationSecrets): IdentityStore {
@@ -248,7 +249,7 @@ export function workstationKeyStore(file: string, secrets: WorkstationSecrets): 
             if (!held.ok) throw new Error(`No keyring answered, so the workstation key was not stored: ${held.reason}`);
             const all = await load();
             // A new key keeps what else this host's row says (the Genie 1 record already settled).
-            const { keyEnc: _gone, ...kept } = all[host] ?? {};
+            const { keyEnc: _gone, removed: _over, ...kept } = all[host] ?? {};
             all[host] = { ...kept, workstationId: identity.workstationId };
             await saveIdentities(file, all);
         },
@@ -264,6 +265,19 @@ export function workstationKeyStore(file: string, secrets: WorkstationSecrets): 
             const all = await load();
             all[host] = { ...all[host], legacyDone: workstationId };
             await saveIdentities(file, all);
+        },
+        removed: async (host) => (await load())[host]?.removed === true,
+        async markRemoved(host, workstationId) {
+            const all = await load();
+            // Only the machine it was said of; a file that could not be read has none, and is left as it is.
+            if (all[host]?.workstationId !== workstationId) return;
+            await saveIdentities(file, { ...all, [host]: { ...all[host], removed: true } });
+        },
+        async clearRemoved(host) {
+            const all = await load();
+            if (all[host]?.removed === undefined) return;
+            const { removed: _over, ...kept } = all[host];
+            await saveIdentities(file, { ...all, [host]: kept });
         },
     };
 }
@@ -286,8 +300,6 @@ export interface EnsureWorkstationPorts {
     readonly now?: () => number;
     /** Asked once before a machine with an identity is registered: does Tynn say, to a call signed with its key, that it was removed? */
     readonly removedAtTynn?: (identity: StoredIdentity) => Promise<boolean>;
-    /** The person adds a removed machine again: what was removed no longer stands in the way. */
-    readonly again?: boolean;
 }
 
 export type EnsureWorkstationResult =
@@ -299,6 +311,10 @@ const refusal = async (what: string, res: { status: number; json(): Promise<unkn
     const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
     return `Tynn refused to ${what} (${res.status}${typeof body?.message === 'string' && body.message ? `: ${body.message}` : ''})`;
 };
+
+/** Said wherever this machine is off Tynn; the page that adds it again is named. */
+export const REMOVED_FROM_TYNN = 'This computer was removed from Tynn. You can add it again in Settings, under Who has access';
+const REMOVED = { ok: false, removed: true, reason: REMOVED_FROM_TYNN } as const;
 
 /**
  * Registered with this Tynn already and Tynn says this pairing IS that workstation → nothing else asked. Registered, but
@@ -318,6 +334,7 @@ export async function ensureWorkstation(ports: EnsureWorkstationPorts): Promise<
     if (existing && legacy) {
         // GENIE 1'S RECORD AND GENIE 2'S, ONE MACHINE (genie#1278 adopt; the owner's AlphaR): Tynn keeps one and retires
         // the other. Asked even when Tynn says this pairing IS the Genie 2 record — that is exactly the duplicate case.
+        if (await ports.removedAtTynn?.(existing)) return REMOVED;
         const settled = await ports.request('/api/v1/workstations/self-register', {
             method: 'POST',
             body: { name: ports.hostname(), ...(machineKey ? { machine_key: machineKey } : {}), proof: buildReattachProof(existing.privateKeyPem, existing.workstationId, now()), ...legacyBody },
@@ -335,10 +352,14 @@ export async function ensureWorkstation(ports: EnsureWorkstationPorts): Promise<
     }
     if (existing) {
         const me = await ports.request('/api/v1/workstations/me', { method: 'GET' }).catch(() => null);
-        const body = me?.ok ? ((await me.json().catch(() => null)) as { workstation?: { id?: unknown } | null } | null) : null;
+        const body = me?.ok ? ((await me.json().catch(() => null)) as { workstation?: { id?: unknown } | null; removed?: unknown } | null) : null;
         // Tynn cannot say (signed out, offline): keep the identity; the next sign-in asks again.
         if (!me?.ok || body === null) return { ok: true, status: 'exists', workstationId: existing.workstationId };
+        // Tynn says that this sign-in's own machine was taken off it (Tynn #1321): exactly that, of exactly this machine.
+        if (body.removed === true && (body.workstation?.id === undefined || body.workstation.id === existing.workstationId)) return REMOVED;
         if (body.workstation?.id === existing.workstationId) return { ok: true, status: 'exists', workstationId: existing.workstationId };
+        // A NEW SIGN-IN KNOWS NO MACHINE (Tynn #1293): registering would put a removed one back. The machine asks for itself first.
+        if (await ports.removedAtTynn?.(existing)) return REMOVED;
         const proved = await ports.request('/api/v1/workstations/self-register', {
             method: 'POST',
             body: { name: ports.hostname(), ...(machineKey ? { machine_key: machineKey } : {}), proof: buildReattachProof(existing.privateKeyPem, existing.workstationId, (ports.now ?? Date.now)()) },
@@ -360,6 +381,33 @@ export async function ensureWorkstation(ports: EnsureWorkstationPorts): Promise<
     const result = await enrollAndStore(ports, host, (await registered.json()) as { enrollment?: { workstation_id?: unknown; secret?: unknown } | null } | null);
     if (result.ok && legacy) await markLegacy(ports, host, legacy);
     return result;
+}
+
+/**
+ * A REMOVED MACHINE IS ADDED AGAIN, because somebody pressed it (Tynn #1293). It proves itself with the key it has: one that was put
+ * back on Tynn meanwhile is the same machine again, and for one that is still removed Tynn drops the proof and answers with a new
+ * record. The removal stands until that is stored.
+ */
+export async function addWorkstationAgain(ports: EnsureWorkstationPorts): Promise<EnsureWorkstationResult> {
+    const host = ports.host();
+    if (!(await ports.store.canWrite())) return { ok: false, reason: 'No keyring is answering, so a key could not be kept. Nothing was sent to Tynn' };
+    // A key that is gone cannot prove anything, and is no reason to stay off Tynn: the machine is removed.
+    const old = await ports.store.read(host).catch(() => null);
+    const machineKey = await (ports.machineKey?.() ?? Promise.resolve(null)).catch(() => null);
+    let registered: Awaited<ReturnType<TynnRequest>>;
+    try {
+        registered = await ports.request('/api/v1/workstations/self-register', { method: 'POST', body: { name: ports.hostname(), ...(machineKey ? { machine_key: machineKey } : {}), ...(old ? { proof: buildReattachProof(old.privateKeyPem, old.workstationId, (ports.now ?? Date.now)()) } : {}) } });
+    } catch (error) {
+        return { ok: false, reason: `Tynn could not be reached (${error instanceof Error ? error.message : String(error)})` };
+    }
+    if (registered.status === 401 || registered.status === 404 || registered.status === 419) return { ok: false, reason: 'Sign in to Tynn to add this machine again' };
+    if (!registered.ok) return { ok: false, reason: await refusal('add this machine again', registered) };
+    const answer = (await registered.json().catch(() => null)) as { workstation?: { id?: unknown }; enrollment?: { workstation_id?: unknown; secret?: unknown } | null } | null;
+    if (old && !answer?.enrollment && answer?.workstation?.id === old.workstationId) {
+        await ports.store.clearRemoved?.(host);
+        return { ok: true, status: 'exists', workstationId: old.workstationId };
+    }
+    return enrollAndStore(ports, host, answer);
 }
 
 export type RegisterAgainResult =

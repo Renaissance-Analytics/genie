@@ -1,5 +1,6 @@
 import { createPublicKey, randomBytes, verify } from 'node:crypto';
 import type { ServerConnection, ServerTransport } from '../core/remote-protocol.js';
+import { TYNN_ROLE_RESTRICTED } from '../core/tynn-role.js';
 import { acceptMember, E2E_HOST_WORDS, E2E_REST_TEXT_MAX_BYTES, RelayE2eError, type FrameCipher, type HostExchange } from './relay-e2e.js';
 import { guestOf, principalOf, type GrantCheck, type HostGrant } from './relay-grant.js';
 import { hostSiteStreams, type HostSites } from './relay-site.js';
@@ -190,8 +191,11 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         if (frame.channel === 'site') { if (frame.reqId) session.sites.receive(frame.reqId, frame); }
     };
 
+    /** A grant says what this machine was when Tynn signed it; whom it lets in now can only be fewer (Tynn #1293). */
+    const asNow = (grant: HostGrant): HostGrant => (deps.restrictedNow?.() === true ? { ...grant, audRole: TYNN_ROLE_RESTRICTED } : grant);
+
     const accept = (sid: string, grant: HostGrant, token: string, cipher: FrameCipher) => {
-        const who = principalOf(grant, deps.signedInHere());
+        const who = principalOf(asNow(grant), deps.signedInHere());
         if (!who.ok) {
             reject(sid, who.reason);
             return;
@@ -286,7 +290,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             return;
         }
         // Who this would be, before any exchange: a grant this Genie cannot seat is refused in its own words.
-        const who = principalOf(grant, deps.signedInHere());
+        const who = principalOf(asNow(grant), deps.signedInHere());
         if (!who.ok) {
             reject(sid, who.reason);
             return;
@@ -348,7 +352,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             check = { ok: false, reason: 'grant validation error' };
         }
         if (state !== 'open' || sessions.get(sid) !== session) return;
-        const refusal = !check.ok ? check.reason : renewalRefusal(session.grant, check.grant, deps.signedInHere());
+        const refusal = !check.ok ? check.reason : renewalRefusal(asNow(session.grant), asNow(check.grant), deps.signedInHere());
         if (refusal !== null || !check.ok) {
             reject(sid, `grant renewal refused: ${refusal ?? 'invalid'}`);
             return;
@@ -558,8 +562,9 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
                 check = { ok: false, reason: 'revalidation error' };
             }
             if (state !== 'open' || sessions.get(sid) !== session) return 'this connection has ended';
-            if (check.ok) return null;
-            const reason = check.reason || 'grant revoked';
+            const who = check.ok ? principalOf(asNow(session.grant), deps.signedInHere()) : null;
+            if (who?.ok) return null;
+            const reason = (check.ok ? who?.ok === false && who.reason : check.reason) || 'grant revoked';
             reject(sid, reason);
             return reason;
         })().finally(() => { session.checking = null; });

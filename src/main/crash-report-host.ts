@@ -2,6 +2,7 @@ import { withTynnVersion } from '../core/tynn-api-version.js';
 import { checkBeforeSend, crashReportText, crashSignatures, factsFromRecord, redactCrashText, redactionWords, type CrashFacts, type RedactionContext } from '../core/crash-report.js';
 import type { SafeModeView } from '../core/safe-mode.js';
 import { hangNoticeView, type HangNotice } from '../core/crash-record.js';
+import { saysRemoved } from './tynn-network.js';
 
 /**
  * THE CRASH REPORT'S TWO STEPS IN THE WINDOW'S MAIN PROCESS (Tynn #386 part 4): the DRAFT the safe-mode banner shows —
@@ -92,6 +93,7 @@ export function crashReportHost(deps: CrashReportDeps) {
             // Tynn answers every unauthorized call with a 404: this workstation is not one it knows.
             if (res.status === 404) return { ok: false, reason: NOT_SIGNED_IN, signIn: true };
             const body = (await res.json().catch(() => ({}))) as { ok?: boolean; issueUrl?: string; reason?: string };
+            if (saysRemoved(res.status, body)) deps.onRemoved?.(id.workstationId);
             if (res.status === 200 && body.ok && typeof body.issueUrl === 'string') return { ok: true, issueUrl: body.issueUrl };
             return { ok: false, reason: body.reason ?? `Tynn refused the report (HTTP ${res.status}).` };
         },
