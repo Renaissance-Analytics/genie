@@ -13,6 +13,7 @@
  *
  * With TAKE_OVER_TYNN_SERVES=<date>, this Tynn serves only that API date, and one thing is shown instead (Tynn #1313): Genie asks
  * it nothing, so the window opens at once and says which of the two is too old, with Genie's update beside it when it is Genie.
+ * With a status there (403), a page comes instead of Tynn's version, as from a proxy, and neither is called too old.
  *
  * On a TEST MACHINE only (on Linux under scripts/with-test-keyring.sh). Tynn is reached as scripts/agent-never-minted-cdp.mjs does:
  * HTTPS_PROXY to a local CONNECT proxy, and SSL_CERT_FILE; on Windows, where Genie reads the machine's own roots, the test's is
@@ -48,7 +49,7 @@ const PORT = Number(process.env.TAKE_OVER_TYNN_CDP_PORT ?? 9521);
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
 const USER = { id: 'vm-user-1', name: 'VM Person', email: 'vm@example.invalid' };
 const PROJECT = 'vm-project-1';
-const SPOKEN = '2026-12-01', SERVES = process.env.TAKE_OVER_TYNN_SERVES ?? SPOKEN, APART = SERVES === SPOKEN ? null : SERVES > SPOKEN ? 'update-genie' : 'update-tynn';
+const SPOKEN = '2026-12-01', SERVES = process.env.TAKE_OVER_TYNN_SERVES ?? SPOKEN, PAGE = SERVES.length === 3 ? Number(SERVES) : null, APART = PAGE !== null ? `unchecked-${PAGE}` : SERVES === SPOKEN ? null : SERVES > SPOKEN ? 'update-genie' : 'update-tynn';
 const SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:inbox'];
 const ATLAS = `agent_${'12301230'.repeat(4)}`;
 const BEACON = `agent_${'12301231'.repeat(4)}`;
@@ -116,6 +117,7 @@ function answer(req, res) {
         const reply = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
         const path = (req.url ?? '').split('?')[0];
         // Which API dates it serves, asked with no key (PM GC-1). Unanswered, Genie takes this for an older Tynn and asks it nothing.
+        if (path === '/api/meta' && PAGE !== null) { res.writeHead(PAGE, { 'Content-Type': 'text/html' }); res.end('<html><body>Blocked by the proxy</body></html>'); return; }
         if (path === '/api/meta') return reply(200, { current: SERVES, versions: [{ date: SERVES, sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         if (path === '/api/v1/me') return reply(200, USER);
@@ -278,12 +280,12 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     const now = () => cdp.evaluate(() => ({ notice: document.querySelector('[data-take-over-notice]')?.getAttribute('data-take-over-notice') ?? null, words: document.querySelector('[data-take-over-notice]')?.textContent ?? null, busy: document.querySelector('[data-action="take-over"]')?.getAttribute('aria-busy') === 'true' }));
 
     if (APART) {
-        const side = APART === 'update-genie' ? 'this Genie is too old for Tynn' : 'Tynn is too old for this Genie';
-        say(`4. this Tynn serves ${SERVES}, and Genie speaks ${SPOKEN}: ${APART}`);
+        const side = PAGE !== null ? `Genie could not check Tynn’s version (status ${PAGE})` : APART === 'update-genie' ? 'this Genie is too old for Tynn' : 'Tynn is too old for this Genie';
+        say(`4. this Tynn answers ${SERVES}, and Genie speaks ${SPOKEN}: ${APART}`);
         await sleep(3000);
         await open(ATLAS);
         const strip = await until(20_000, () => cdp.evaluate(() => { const el = document.querySelector('[data-tynn-key]'); return el && { state: el.getAttribute('data-tynn-key'), words: el.textContent, update: el.querySelector('[data-tynn-update]') !== null }; }));
-        check('4a. the agent’s page says which side is too old; an update button only when it is Genie', strip?.state === APART && strip.words.toLowerCase().includes(side.toLowerCase()) && strip.update === (APART === 'update-genie'), strip);
+        check('4a. the agent’s page says which side is too old; an update button only when it is Genie', strip?.state === APART && strip.words.toLowerCase().includes(side.toLowerCase()) && strip.update === (APART === 'update-genie') && (PAGE === null || !strip.words.includes('too old')), strip);
         const row = await cdp.evaluate(() => { const edit = document.querySelector('[data-action="edit-persona"]'), box = edit?.closest('[data-stream="empty"]'); if (!edit || !box) return null; const a = edit.getBoundingClientRect(), b = box.getBoundingClientRect(); return { right: Math.round(a.right), of: Math.round(b.right), whole: a.right <= b.right && document.elementFromPoint(a.right - 3, a.y + a.height / 2)?.closest('[data-action="edit-persona"]') === edit }; });
         check('4b. at 1280 wide the empty page’s Edit button is whole', row?.whole, row);
         await cdp.shot('1-the-agents-page');
@@ -293,7 +295,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
         check('4c. the window opens without waiting for an answer nobody was asked for', opened !== null && ms < 10_000, { ms });
         const said = await Cdp.connect(opened.webSocketDebuggerUrl);
         const words = await until(15_000, () => said.evaluate(() => { const el = document.querySelector('[data-take-over-no-tynn]'); return el && { why: el.getAttribute('data-take-over-no-tynn'), words: el.textContent, update: el.querySelector('[data-tynn-update]') !== null }; }));
-        check('4d. it says which side is too old, not that Tynn did not answer; an update button only when it is Genie', words?.why === APART && words.words.includes(side) && !words.words.includes('did not answer') && words.update === (APART === 'update-genie'), words);
+        check('4d. it says which side is too old, not that Tynn did not answer; an update button only when it is Genie', words?.why === APART && words.words.includes(side) && !words.words.includes('did not answer') && words.update === (APART === 'update-genie') && (PAGE === null || !words.words.includes('too old')), words);
         check('4e. Tynn was asked nothing about its agents', tynn.asked === 0, tynn.asked);
         await sleep(1500);
         await said.shot('2-the-window');
