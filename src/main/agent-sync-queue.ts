@@ -74,8 +74,12 @@ const CHANGES_A_GO = 10;
 const NEXT_GO_MS = 15_000;
 /** A change refused because the agent moved on is made again from what Tynn has now, this often in one go. */
 const TRIES = 5;
-/** A session's start waits this long for Tynn's answer, and then goes on with what is here. */
+/**
+ * Sessions' starts wait this long for Tynn's answer, and then go on with what is here. ALL OF THEM TOGETHER in one minute: many
+ * agents started one after another do not each wait for a Tynn that is slow.
+ */
 export const START_WAIT_MS = 4_000;
+const START_WAIT_EVERY_MS = 60_000;
 /** Asked so short a time ago, a start does not ask again. */
 const FRESH_MS = 10_000;
 /** How far back one agent's history is read, in pages of 50. */
@@ -125,6 +129,15 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     const putting = new Map<string, Promise<unknown>>();
     let timer: (() => void) | null = null;
     let failures = 0;
+    /** Tynn was asked what it has and did not say: the next try asks for that too, not only for what waits here. */
+    let owed = false;
+    const waits = { from: 0, spent: 0, now: 0, since: 0 };
+    /** What is left of the starts' wait. */
+    const waitLeft = (): number => {
+        const now = Date.now();
+        if (waits.now === 0 && Math.abs(now - waits.from) >= START_WAIT_EVERY_MS) { waits.from = now; waits.spent = 0; }
+        return START_WAIT_MS - waits.spent - (waits.now > 0 ? now - waits.since : 0);
+    };
     let running: Promise<unknown> = Promise.resolve();
     const inTurn = <T>(run: () => Promise<T>): Promise<T> => { const work = running.then(run, run); running = work.catch(() => {}); return work; };
 
@@ -345,23 +358,23 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         return false;
     };
 
-    const wait = (ms: number): void => { timer?.(); timer = ports.schedule(ms, () => { timer = null; void look('retry'); }); };
+    const wait = (ms: number): void => { timer?.(); timer = ports.schedule(ms, () => { timer = null; void look(owed ? 'back' : 'retry'); }); };
     const noWait = (): void => { timer?.(); timer = null; };
 
     /** Ask Tynn about what is due, one agent after another. `only`: just these. */
-    const contact = async (reason: SyncReason, changed: ReadonlySet<string>, only: ReadonlySet<string> | null, asked = false): Promise<void> => {
+    const contact = async (reason: SyncReason, changed: ReadonlySet<string>, only: ReadonlySet<string> | null, first?: { readonly key: string; readonly settled: () => void }): Promise<void> => {
         const user = signedIn();
         if (user === null) { noWait(); failures = 0; return; }
         const all = reason === 'start' || reason === 'signed-in' || reason === 'back';
         const due = Object.entries(entries!).filter(([key, e]) => {
             if (e.userId !== user || (only !== null && !only.has(key))) return false;
             const n = note(key);
-            if (asked) return true;
+            if (first !== undefined) return true;
             if (all) { if (reason !== 'back') n.refused.clear(); n.stays.clear(); delete n.numbered; return true; }
             // Said once, it is not asked again by what else happens here: only for a new change, or when the agent starts.
             if (n.outcome !== undefined && n.outcome !== 'waiting' && !changed.has(key) && reason !== 'bound') return false;
             return e.sending !== undefined || e.tynn === null || sendable(key, e).length > 0;
-        }).map(([key]) => key);
+        }).map(([key]) => key).sort((a, b) => Number(b === first?.key) - Number(a === first?.key));
         if (due.length === 0) return;
         const go = { made: 0 };
         let more = false;
@@ -373,15 +386,18 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                     askedAt.set(entries![key]!.agentId, Date.now());
                     if (agents === null) { note(key).outcome = 'not-allowed'; continue; }
                     if (!await settle(key, agents.find((a) => a.id === entries![key]!.remoteId), user, go)) more = true;
+                    if (key === first?.key) first.settled();
                 }
             }
             await save();
             failures = 0;
+            if (all) owed = false;
             if (more) wait(NEXT_GO_MS); else if (only === null) noWait();
         } catch (error) {
             if (!(error instanceof Later)) { log(`stopped code=${said(error)}`); }
             for (const key of due) { const n = note(key); if (n.outcome === undefined) n.outcome = 'waiting'; }
             if (signedIn() === null) { noWait(); failures = 0; return; }
+            if (all || first !== undefined) owed = true;
             wait(RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]!);
             failures += 1;
         }
@@ -476,26 +492,41 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 tell();
             });
         },
-        /** BEFORE A SESSION STARTS: what was changed elsewhere, if Tynn says it soon. A start is never held for longer, and never refused. */
+        /**
+         * BEFORE A SESSION STARTS: what was changed elsewhere, if Tynn says it soon (START_WAIT_MS). Slow, away, refusing or signed out,
+         * the session starts with what is here, and Tynn is asked again by itself. One question answers for every agent of the project.
+         */
         beforeStart: async (agentId: string): Promise<void> => {
             const arrive = ports.arrive;
             if (!arrive) return;
             const fresh = () => Date.now() - (askedAt.get(agentId) ?? 0) < FRESH_MS;
+            const ms = waitLeft();
+            let over = ms <= 0, settled = (): void => {};
+            // Its own are here: it does not wait for the others'.
+            const mineAreHere = new Promise<void>((done) => { settled = done; });
             const work = (async () => {
                 await arrive.ready?.();
+                if (signedIn() === null) return;
                 await inTurn(async () => {
+                    // Its session has started: one try for all of them is enough, and the person's click does not stand behind theirs.
+                    if (over) { owed = true; if (timer === null) wait(RETRY_MS[0]!); return; }
                     if (signedIn() === null || !await load()) return;
-                    await observe('write');
+                    const changed = await observe('write');
                     const found = mine(agentId);
                     if (!found) return;
-                    if (fresh()) await take(found[0]); else await contact('bound', new Set(), new Set([found[0]]), true);
+                    if (fresh()) await take(found[0]); else await contact('bound', changed, new Set([...Object.entries(entries!).filter(([, e]) => e.userId === found[1].userId && e.projectId === found[1].projectId).map(([key]) => key), ...changed]), { key: found[0], settled });
                     try { await save(); } catch { /* As above. */ }
                     tell();
                 });
             })().catch((error: unknown) => { log(`agent=${agentId} not asked for before its start code=${said(error)}`); });
-            let stop = (): void => {};
-            await Promise.race([work, new Promise<void>((done) => { stop = ports.schedule(START_WAIT_MS, done); })]);
-            stop();
+            if (!over) {
+                if (waits.now++ === 0) waits.since = Date.now();
+                let stop = (): void => {};
+                await Promise.race([work, mineAreHere, new Promise<void>((done) => { stop = ports.schedule(ms, done); })]);
+                stop();
+                over = true;
+                if (--waits.now === 0) waits.spent += Math.max(0, Date.now() - waits.since);
+            }
             // A provider being changed is not started beside itself.
             await putting.get(agentId);
         },

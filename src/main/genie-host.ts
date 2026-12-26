@@ -215,7 +215,7 @@ import { agentSyncFile } from './agent-sync-file.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
-import { agentStart, type AgentStart } from './agent-start.js';
+import { agentStart, ASKING_FIRST, type AgentStart } from './agent-start.js';
 import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
 import { agentSyncQueue, type AgentSyncQueue } from './agent-sync-queue.js';
 import { putBackFromTrash } from './agent-trash.js';
@@ -2504,10 +2504,12 @@ async function main(): Promise<void> {
      * sessions. A restart is the graceful one: stop, the old run ended, the same conversation started, what it was owed.
      */
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
-    const startAgent: AgentStart = agentStart({
+    const sessionStarts = agentStart({
         start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
         find: (id) => hostRegistry.find(id), beforeStart: async (id) => { await agentSettingsNow?.beforeStart(id); }, stopping: () => shuttingDown,
-    }).start;
+        changed: (id) => phoneRegistryNow?.touchAgent(id),
+    });
+    const startAgent: AgentStart = sessionStarts.start;
     const trustRestart = async (id: AgentId, why: 'signed-in' | 'mcp-recovery' | 'trust'): Promise<{ ok: true } | { ok: false; reason: string | null }> => {
         const record = hostRegistry.find(id);
         if (!record) return { ok: false, reason: null };
@@ -2657,7 +2659,7 @@ async function main(): Promise<void> {
         account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
     }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
-    phoneRegistry.setComing((id) => restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
+    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: ASKING_FIRST } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {
