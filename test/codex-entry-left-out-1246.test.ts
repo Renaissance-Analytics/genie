@@ -10,6 +10,7 @@ import { leftOutWords, newlyLeftOut, type McpLeftOut } from '../src/core/codex-n
 import type { McpServerReport } from '../src/core/mcp-missing.js';
 import { codexConfigFiles, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven } from '../src/main/codex-server-names.js';
 import { SessionHost } from '../src/main/session-host.js';
+import { ownTree } from './helpers/own-tree.js';
 
 /**
  * AN MCP ENTRY CODEX WOULD NOT START WITH IS LEFT OUT (Tynn #1246): one with no address and no command, in whichever of Codex's files.
@@ -23,17 +24,8 @@ const FANCY: McpServer = { ...FANCY_UI_MCP };
 let dir: string, ws: string, home: string;
 beforeEach(() => { dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'left-out-'))); ws = join(dir, 'ws'); home = join(dir, 'home'); mkdirSync(join(ws, '.git'), { recursive: true }); mkdirSync(home); });
 const hosts: SessionHost[] = [];
-/** The stand-ins this test started, by the pid each wrote itself. The tree a test gives its host ends nothing, so the test ends its own. */
-const pidFile = () => join(dir, 'pid');
-const isUp = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
-async function endStandIn(): Promise<void> {
-    if (!existsSync(pidFile())) return;
-    const pids = readFileSync(pidFile(), 'utf8').split(' ').filter(Boolean).map(Number);
-    for (const pid of pids) if (isUp(pid)) process.kill(pid, 'SIGKILL');
-    // On Windows a folder a process still stands in cannot be removed.
-    await vi.waitFor(() => expect(pids.filter(isUp)).toEqual([]), { timeout: 10_000 });
-}
-afterEach(async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(5_000); await h.settled(); } await endStandIn(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }, 30_000);
+// The stand-in's supervisor stands in the workspace: its end is waited for, or Windows cannot remove the folder.
+afterEach(async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(10_000); } vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }, 60_000);
 
 const put = (file: string, text: string): string => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); return file; };
 const workspaceFile = () => join(ws, '.codex', 'config.toml'), personFile = () => join(home, 'config.toml'), overFile = () => join(dir, 'managed_config.toml');
@@ -142,12 +134,11 @@ describe('an agent’s start', () => {
         vi.stubEnv('CODEX_HOME', home);
         vi.stubEnv('GENIE2_CODEX_BINARY', put(join(dir, 'codex.mjs'), [
             "import { appendFileSync, writeFileSync } from 'node:fs';",
-            `appendFileSync(${JSON.stringify(pidFile())}, process.pid + ' ');`,
             `writeFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)));`,
             `process.stdin.on('data', (data) => appendFileSync(${JSON.stringify(asked)}, data));`,
             `await import(${JSON.stringify(pathToFileURL(resolve('scripts/stub-codex.mjs')).href)});`, ''].join('\n')));
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'codex', name: 'atlas' });
-        const host = new SessionHost({ userData: dir, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, stopGraceMs: 0, mcpServersFor: () => servers, ...(noteLeftOut ? { noteLeftOut } : {}) });
+        const host = new SessionHost({ userData: dir, processTree: ownTree(), stopGraceMs: 0, mcpServersFor: () => servers, ...(noteLeftOut ? { noteLeftOut } : {}) });
         hosts.push(host);
         expect(host.start(record, ws)).toEqual({ ok: true });
         const frames = (): Array<{ method?: string; params?: { config?: { mcp_servers?: Record<string, { url?: string; enabled?: boolean }> } } }> => (existsSync(asked) ? readFileSync(asked, 'utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : []);
