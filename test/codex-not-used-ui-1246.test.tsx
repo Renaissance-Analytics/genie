@@ -7,17 +7,18 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mcpRows } from '../src/core/agent-mcp.js';
-import { chatContext, chatMessages } from '../src/core/chat-view.js';
+import { chatContext, chatMessages, type ChatDetail } from '../src/core/chat-view.js';
+import type { TimedEvent } from '../src/core/stream-view.js';
 import { startFixOf } from '../src/core/claude-start-failure.js';
 import { switchedOffIds, switchedOffNotice, type CodexNotUsed, type CodexPutBack, type CodexSwitchOff } from '../src/core/codex-not-used.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
-import { agentDetailFor } from '../src/main/agent-detail.js';
+import { agentDetailFor, type AgentDetailPorts } from '../src/main/agent-detail.js';
 import { Registry } from '../src/main/registry.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { Store } from '../src/main/store.js';
 import type { WindowScope } from '../src/core/workspace-window.js';
 import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot } from '../src/renderer/bridge.js';
-import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
+import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { Shell, type ShellProps } from '../src/renderer/Shell.js';
 import { McpServerSwitches } from '../src/renderer/components/AgentSkills.js';
@@ -71,12 +72,12 @@ describe('the agent’s MCP servers', () => {
     });
 });
 
+const SAID: TimedEvent = { id: 'r1', at: 1, event: { kind: 'notice', level: 'info', message: switchedOffNotice({ name: 'keep', setting: false }, FILE), chat: true, switchedOff: 'e1' } };
+
 describe('the chat’s line', () => {
-    const agent = { id: 'a1', name: 'atlas', provider: 'codex', fidelity: 'declared' as const };
-    const rows = [{ id: 'r1', n: 1, at: 1, event: { kind: 'notice', level: 'info', message: switchedOffNotice({ name: 'keep', setting: false }, FILE), chat: true, switchedOff: 'e1' } }] as never;
+    const chat: ChatDetail = { agent: { id: 'a1', name: 'atlas', provider: 'codex', fidelity: 'declared' }, session: null, rows: [SAID] };
     const draw = (entriesOff: string, onPutBackEntry?: (agentId: string, id: string) => Promise<CodexPutBack>) => {
-        const messages = chatMessages({ agent, session: null, rows, comms: [] } as never);
-        const thread: ChatThread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: chatContext({ agent, session: null, rows: [] }), messages };
+        const thread: ChatThread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: chatContext(chat), messages: chatMessages(chat) };
         act(() => root.render(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} entriesOff={entriesOff} onPutBackEntry={onPutBackEntry} />));
     };
 
@@ -95,15 +96,14 @@ describe('the chat’s line', () => {
 
 describe('Put it back takes full control', () => {
     const WS = 'orbit', back = async (): Promise<CodexPutBack> => ({ ok: true, words: '' });
-    const LINE = { id: 'r1', n: 1, at: 1, event: { kind: 'notice', level: 'info', message: switchedOffNotice({ name: 'keep', setting: false }, FILE), chat: true, switchedOff: 'e1' } };
     const agent = { id: 'a1', name: 'atlas', provider: 'codex', fidelity: 'declared' as const, cwd: '/w/orbit', workspaceId: WS };
-    const detail = { agent, session: null, rows: [LINE], turns: 0, cost: null, refusal: null } as unknown as NonNullable<ShellProps['agentDetail']>;
-    const thread: ChatThread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: chatContext({ agent, session: null, rows: [] }), messages: chatMessages({ agent, session: null, rows: [LINE], comms: [] } as never) };
+    const detail: NonNullable<ShellProps['agentDetail']> = { agent, session: null, rows: [SAID], turns: 0, cost: null, refusal: null };
+    const thread: ChatThread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: chatContext(detail), messages: chatMessages(detail) };
     const snapshot = { ...EMPTY_SNAPSHOT, agents: [{ ...agent, state: 'idle', duration: null, ask: null, reason: null, fixes: [], step: null, target: null }], workstation: { name: 'studio', healthy: true }, workspaces: [{ id: WS, name: 'Orbit', path: '/w/orbit', agentsKnown: true }] } as unknown as GenieSnapshot;
-    const ops = {
+    const ops: NonNullable<ShellProps['agentOps']> = {
         deletePreview: null, diagnosis: null, lastOutcome: null, budgetUsd: null, mode: 'manual', accessScope: 'self', onRestart: () => {}, onSwitchDriver: () => {}, onDiagnose: () => {}, onPreviewDelete: () => {}, onConfirmDelete: () => {}, onCancelDelete: () => {}, onSetBudget: () => {}, onSetMode: () => {}, onSetAccessScope: () => {},
         mcp: mcpRows({ mcpSeen: ['keep'] }), onSetMcpServer: async () => ({ ok: true }), codexNotUsed: [OFF], onPutBackEntry: back,
-    } as unknown as NonNullable<ShellProps['agentOps']>;
+    };
     const whole: WindowScope = { kind: 'workstation' }, one: WindowScope = { kind: 'workspace', workspaceId: WS, readonly: false };
 
     it.each([['a window with full control', whole, false, 1], ['one limited to one workspace', one, false, 0], ['one that may only look', whole, true, 0]] as const)('%s: in the chat and in the agent’s settings', async (_who, windowScope, look, buttons) => {
@@ -126,7 +126,7 @@ describe('the card', () => {
         const did: string[] = [];
         const a: StartFixActions = {
             restart: async () => { did.push('restart'); return started; }, fresh: async () => ({ ok: true }), signIn: async () => ({ ok: true }),
-            repair: async () => { did.push('repair'); return { ok: true, done: true, put: null }; }, act: async () => ({}) as unknown as FeatureData,
+            repair: async () => { did.push('repair'); return { ok: true, done: true, put: null }; }, act: async () => EMPTY_FEATURES,
             switchOff: async (_id, agreed) => { did.push(`switch off ${String(agreed)}`); return answers.shift()!; },
         };
         return { did, a };
@@ -155,10 +155,10 @@ describe('the card', () => {
 
 describe('what an agent’s page and its card are given', () => {
     it('its record’s entries and the workspace’s, a Codex agent only', () => {
-        const engine = { probe: () => null, ledgerFor: () => [], turnsFor: () => 0, recentStderrFor: () => [], rowsFor: () => [], refusals: new Map() };
+        const engine: AgentDetailPorts['engine'] = { probe: () => null, ledgerFor: () => [], turnsFor: () => 0, recentStderrFor: () => [], rowsFor: () => [], refusals: new Map() };
         const detail = (provider: 'claude' | 'codex') => {
             const record = { ...agentRecord({ id: mintAgentId(), workspaceId: 'w', provider, name: 'atlas' }), mcpLeftOut: [{ name: 'more', file: FILE, mark: 'm' }] };
-            return agentDetailFor({ registry: { find: () => record, listAgents: () => [record], defaultAgentOf: () => null }, engine, cwdFor: () => '/w', codexSwitchedOff: () => [OFF] } as never, record.id)?.agent.codexNotUsed;
+            return agentDetailFor({ registry: { find: () => record, listAgents: () => [record], defaultAgentOf: () => null }, engine, cwdFor: () => '/w', codexSwitchedOff: () => [OFF] }, record.id)?.agent.codexNotUsed;
         };
         expect(detail('codex')).toEqual([OFF, LEFT]); expect(detail('claude')).toBeUndefined();
     });
