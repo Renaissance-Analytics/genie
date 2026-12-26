@@ -7,6 +7,7 @@ import { nodeAgentConfigFs } from './agent-config-host.js';
 import { moveToTrash } from './agent-trash.js';
 import type { SyncAnswer } from '../core/agent-sync-state.js';
 import { sessionHostPort, type AgentOpsHostEngine } from './agent-ops-host-port.js';
+import type { AgentStart } from './agent-start.js';
 import { deleteAgent, diagnose, listModels, previewDelete, renewTynnKey, repairClaudeConfigFor, restartAgent, settleTynnSync, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
 import type { AgentEngine } from './agent-engine.js';
 import type { Finished } from './attention-store.js';
@@ -39,6 +40,8 @@ export interface AgentOpsWiring {
     /** What the provider's own status call last said (Tynn #698, the health book). */
     readonly signedIn: AgentOpsPorts['signedIn'];
     readonly applyOnStart?: AgentOpsPorts['applyOnStart'];
+    /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). Absent = the engine's own start. */
+    readonly startSession?: AgentStart;
     /** A new Tynn key for this agent, for this machine's person (Tynn #1289). Absent = none is made here. */
     readonly renewTynnKey?: AgentOpsPorts['renewTynnKey'];
     /** An agent leaves this computer: its Tynn key here is taken back (Tynn #1016). */
@@ -80,7 +83,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
             setModel: (id, model) => registry().setModel(id, model),
         },
         // The real session host (agent-ops-host-port.ts — the same wiring the restart tests drive).
-        host: sessionHostPort(wiring.engine),
+        host: { ...sessionHostPort(wiring.engine), ...(wiring.startSession ? { start: wiring.startSession } : {}) },
         ...(wiring.models ? { models: wiring.models } : {}),
         cwdFor: wiring.cwdFor,
         workspacePathFor: workspaceOf,

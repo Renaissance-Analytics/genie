@@ -8,6 +8,7 @@ import type { InboxStore } from './inbox-store.js';
 import { inboxNotices } from './inbox-notices.js';
 import { appMailPushPorts, wireInboxPush } from './inbox-push.js';
 import { wireIssueWatchPush, type IssueWatchQueue } from './issue-watch-push.js';
+import type { AgentStart } from './agent-start.js';
 import type { SessionHost } from './session-host.js';
 import type { SettingsStore } from './settings-store.js';
 import { startForWork } from './start-on-demand.js';
@@ -28,7 +29,7 @@ export type HostWake = { readonly ok: true; readonly started: boolean } | { read
 
 /** The ports the host's one wake needs. */
 export interface HostWakePorts {
-    readonly host: Pick<SessionHost, 'probe' | 'start'>;
+    readonly host: Pick<SessionHost, 'probe'> & { start(record: AgentRecord, cwd: string): ReturnType<AgentStart> | ReturnType<SessionHost['start']> };
     readonly registry: Pick<HostRegistry, 'mailParticipantVisible' | 'find' | 'workspace' | 'listAgents'>;
     readonly settings: Pick<SettingsStore, 'snapshotFor'>;
     readonly osaDir: string;
@@ -67,6 +68,8 @@ export function hostAgentWake(p: HostWakePorts): (agentId: string) => Promise<Ho
 export function wireHostMailWake(p: {
     readonly inbox: InboxStore;
     readonly host: SessionHost;
+    /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). Absent = the session host's own start. */
+    readonly startSession?: AgentStart;
     readonly registry: HostRegistry;
     readonly settings: Pick<SettingsStore, 'snapshotFor'>;
     /** The OS agent's home: where it runs. */
@@ -82,7 +85,8 @@ export function wireHostMailWake(p: {
 }): () => void {
     const reminders = new ReminderBook();
     // The host's one wake (hostAgentWake): a refusal is said in the log, and the notice waits.
-    const hostWake = hostAgentWake(p);
+    const start = p.startSession;
+    const hostWake = hostAgentWake(start ? { ...p, host: { probe: (id) => p.host.probe(id), start: (record, cwd) => start(record, cwd) } } : p);
     const wake = async (agentId: string): Promise<boolean> => {
         const woke = await hostWake(agentId);
         if (woke.ok) return true;
