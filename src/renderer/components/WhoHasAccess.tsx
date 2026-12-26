@@ -111,7 +111,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
                         <Icon name="lock" size="sm" className="text-[var(--warning)]" />
                         <div className="min-w-0 flex-1">
                             <p className="text-[13px] font-semibold">{machine.name} is {machine.held}</p>
-                            <p className="text-xs text-[var(--fg-3)]">Nobody can connect to it through Tynn. You can still take access away here.{machine.held === 'locked' ? ' The rest waits until it is unlocked.' : ''}</p>
+                            <p className="text-xs text-[var(--fg-3)]">Nobody can connect to it{machine.held === 'locked' ? '' : ' through Tynn'}. You can still take access away here.{machine.held === 'locked' ? ' The rest waits until it is unlocked.' : ''}</p>
                         </div>
                         <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" href={shown.tynnUrl} target="_blank" rel="noreferrer" data-action="access-unlock">{machine.held === 'locked' ? 'Unlock on' : 'See'} {hostOf(shown.tynnUrl)}</Button>
                     </Card>
@@ -168,7 +168,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
             {machine && shown && machine.cloud !== null ? (
                 <section data-access-machine="" className={SECTION}>
                     {machine.cloud ? null : (
-                        <MachineRow title="Lock this machine" text={`Cuts off everybody connected through Tynn, and nobody can connect through it. You unlock it on ${hostOf(shown.tynnUrl)}.`}>
+                        <MachineRow title="Lock this machine" text={`Cuts off everybody connected from somewhere else, devices paired with a PIN too, and nobody can connect. You unlock it on ${hostOf(shown.tynnUrl)}.`}>
                             <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" {...(machine.held === 'locked' ? {} : { icon: 'lock' })} data-action="lock-machine" disabled={offline || machine.held !== null} onClick={() => setAsking('lock')}>{machine.held === 'locked' ? 'Locked' : 'Lock'}</Button>
                         </MachineRow>
                     )}
@@ -185,10 +185,10 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
                     run={(code) => settle(api.letFewerIn(code), `${machine.name} lets fewer people in now`).then(closeWhenDone)} />
             ) : null}
             {asking === 'lock' && machine && shown ? (
-                <LockDialog name={machine.name} tynn={hostOf(shown.tynnUrl)} pairedDevices={pairedDevices} onClose={() => setAsking(null)} run={() => settle(api.lock(), `${machine.name} is locked`).then(closeWhenDone)} />
+                <LockDialog name={machine.name} tynn={hostOf(shown.tynnUrl)} paired={pairedDevices !== undefined} onClose={() => setAsking(null)} run={() => settle(api.lock(), `${machine.name} is locked`).then(closeWhenDone)} />
             ) : null}
             {asking === 'remove' && machine ? (
-                <RemoveDialog name={machine.name} people={machine.people.length} links={machine.links.length} onClose={() => setAsking(null)} run={() => settle(api.remove(), `${machine.name} is not on Tynn any more`).then(closeWhenDone)} />
+                <RemoveDialog name={machine.name} people={machine.people.length} links={machine.links.length} pairedDevices={pairedDevices} onClose={() => setAsking(null)} run={() => settle(api.remove(), `${machine.name} is not on Tynn any more`).then(closeWhenDone)} />
             ) : null}
             {making ? <NewShareLinkModal workspaces={workspaces} machineName={machine?.name} onClose={() => setMaking(false)} onMake={async (input) => { const made = await api.newLink(input); await read(); return made; }} /> : null}
         </div>
@@ -269,23 +269,24 @@ function LetInDialog({ name, tynn, setUp, authenticator, pairedDevices, onClose,
     );
 }
 
-function LockDialog({ name, tynn, pairedDevices, onClose, run }: { name: string; tynn: string; pairedDevices: (() => void) | undefined; onClose: () => void; run: () => Promise<AccessAnswer> }) {
+function LockDialog({ name, tynn, paired, onClose, run }: { name: string; tynn: string; paired: boolean; onClose: () => void; run: () => Promise<AccessAnswer> }) {
     return (
         <MachineDialog icon="lock" title={`Lock ${name}?`} mark={{ 'data-lock-machine': '' }} onClose={onClose} confirm={<HostButton action="access.lockMachine" size="sm" color="red" data-action="lock-confirm" run={run}>Lock it</HostButton>}>
-            <p>Everybody connected through Tynn is cut off now, you included if you are connected from somewhere else. Nobody can connect through Tynn until you unlock it.</p>
+            <p>Everybody connected from somewhere else is cut off now, you included. Nobody can connect until you unlock it.</p>
+            {paired ? <p data-lock-paired="">Devices paired with a PIN are cut off too. After the unlock they connect again, without pairing again.</p> : null}
             <p className="text-xs text-[var(--fg-3)]">You unlock it on {tynn}, not here. Genie on this computer goes on working.</p>
-            <ByPin open={pairedDevices} />
         </MachineDialog>
     );
 }
 
-function RemoveDialog({ name, people, links, onClose, run }: { name: string; people: number; links: number; onClose: () => void; run: () => Promise<AccessAnswer> }) {
+function RemoveDialog({ name, people, links, pairedDevices, onClose, run }: { name: string; people: number; links: number; pairedDevices: (() => void) | undefined; onClose: () => void; run: () => Promise<AccessAnswer> }) {
     const [typed, setTyped] = useState('');
     const ends = [many(people, 'person', 'people'), many(links, 'share link', 'share links')].filter((x) => x !== null).join(' and ');
     return (
         <MachineDialog icon="trash-2" title={`Remove ${name} from Tynn?`} mark={{ 'data-remove-machine': '' }} onClose={onClose} confirm={<HostButton action="access.remove" size="sm" color="red" data-action="remove-confirm" disabled={typed.trim() !== name} run={run}>Remove it</HostButton>}>
             <div><p className="font-semibold">Ends</p><p className="text-xs text-[var(--fg-3)]">{ends === '' ? '' : `Access of ${ends}. `}You can no longer reach this computer through Tynn.</p></div>
             <div><p className="font-semibold">Stays</p><p className="text-xs text-[var(--fg-3)]">Genie on this computer, with its workspaces, agents and files. Your projects in Tynn.</p></div>
+            <ByPin open={pairedDevices} />
             <Input size="sm" label={`Type ${name} to remove it`} value={typed} onValueChange={setTyped} autoComplete="off" autoFocus data-remove-name="" />
         </MachineDialog>
     );

@@ -42,6 +42,7 @@ import type { QuestionMedia } from '../core/question-media.js';
 import type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { readTypingEvent } from '../core/typing-mirror.js';
 import { onlyLook } from '../core/only-look.js';
+import type { LockedOut } from '../core/machine-lock.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { CouncilAnswer, CouncilsView, ProposalView } from '../core/council-page.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
@@ -70,6 +71,8 @@ export interface RemoteState {
     readonly driving: boolean;
     readonly locked: boolean;
     readonly lastRefusal: string | null;
+    /** The machine is locked and lets this device in again once it is unlocked (Tynn #1351); said with why, and where. */
+    readonly lockedOut?: LockedOut | null;
     /** The last refusal was for lack of the baton: the window offers Take control beside it (Tynn #529). */
     readonly needsBaton?: boolean;
     /** Who took control from this window, until it drives again (Tynn #529); `null` otherwise. */
@@ -308,6 +311,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                     return;
                 }
                 if (state.pairing) setState({ pairing: null });
+                // Only a device that is paired comes in again by itself: one that typed a PIN is told the words, and stays at the form.
+                if (m.code === 'locked' && (state.connected || auth.kind !== 'pin')) setState({ lockedOut: { reason: m.reason, url: m.unlockAt ?? null } });
                 if (!state.connected) resolveReady({ ok: false, reason: m.reason });
                 else setState({ lastRefusal: m.reason });
                 return;
@@ -756,8 +761,9 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // on the host (genie#1356 refuses those): the host hands them to the composer's own attach path.
             ? promptWithFiles(agentId, text, attachments)
             : call('prompt', agentId, text).then((r) => {
-            if (!r.ok) { setState({ lastRefusal: r.reason }); return { ok: false }; }
-            return { ok: (r.value as { ok?: boolean } | null)?.ok === true };
+            // With why, or a phone says that the agent is not running (Tynn #1351).
+            if (!r.ok) { setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
+            return promptAnswer(r.value);
         }),
         resolvePrompt: (agentId, promptId, action) => answer<{ ok: true }>('resolvePrompt', agentId, promptId, action),
         // The host's reply ends the answer's flight and a refusal is said on the card (core/approval-answering.ts).
@@ -964,7 +970,11 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         }
         const r = await call('prompt', agentId, text, refs);
         if (!r.ok) { unstage(refs.map((x) => x.staged)); setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
-        const v = r.value as { ok?: boolean; reason?: string; held?: true } | null;
+        return promptAnswer(r.value);
+    }
+    /** What became of a message there: its reason when it did not go, and whether that is a wait. */
+    function promptAnswer(value: unknown): { ok: boolean; reason?: string; held?: true } {
+        const v = value as { ok?: boolean; reason?: string; held?: true } | null;
         return v?.ok === true ? { ok: true } : { ok: false, ...(v?.reason ? { reason: v.reason } : {}), ...(v?.held ? { held: true } : {}) };
     }
 

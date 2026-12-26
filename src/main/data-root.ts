@@ -114,6 +114,8 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/device-hosts.json', false, 'the machines this one is paired with; the tokens are in the keychain'),
     state('keychain-migration.json', false, 'which secrets an older Genie’s files were moved from'),
     state('runtime/remote-devices.json', false, 'the devices paired with this machine, by the hash of their token'),
+    state('runtime/machine-lock.json', false, 'whether Tynn last said that this machine is locked'),
+    state('runtime/machine-lock.damaged.json', false, 'a record of the lock that could not be read, kept aside'),
     state('runtime/guest-mail-off.json', false, 'the people whose agents\u2019 mail is turned off here, by a hash of who their share link says they are'),
     state('runtime/app-inbox.json', false, 'the app inbox’s script keys, by their hash'),
     state('runtime/mail-inboxes.json', false, 'the mail inboxes, with the hash of each password'),

@@ -109,9 +109,9 @@ describe('no button that does nothing', () => {
         expect(onOpenAgent).toHaveBeenCalledWith('a_atlas');
     });
 
-    it('the window says that the machine is locked', () => {
+    it('the window says that changes are blocked', () => {
         draw(CONTROL, [ours], { locked: true });
-        expect(at('[data-remote-badge]')?.textContent).toContain('locked');
+        expect(at('[data-remote-badge]')?.textContent).toContain('changes blocked');
     });
 
     it('a half-written answer is kept while the machine is locked, and back when it is not (#1250)', () => {

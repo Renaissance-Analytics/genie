@@ -53,7 +53,7 @@ export function connectedWords(here: ConnectedHere): string {
 
 /** The desktop notification for one arrival. */
 export function connectNotice(label: string, hostName: string): { title: string; body: string } {
-    return { title: `${label} connected to ${hostName}`, body: 'They can see and use this machine. Lock or manage it in Genie.' };
+    return { title: `${label} connected to ${hostName}`, body: 'They can see and use this machine. Block changes or manage it in Genie.' };
 }
 
 /**

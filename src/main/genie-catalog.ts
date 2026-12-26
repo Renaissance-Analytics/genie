@@ -77,7 +77,7 @@ export const REMOTE_ACCESS_ELEMENT: ElementDefinition = {
     version: BUILTIN_VERSION,
     packageId: BUILTIN_PACKAGE_ID,
     source: 'builtin',
-    docs: { name: 'Remote access', description: 'A paired phone (over the tailnet) or another of your machines (over the Tynn relay) reaches this machine, with every Genie window closed. One baton, one lock, one list of paired devices.' },
+    docs: { name: 'Remote access', description: 'A paired phone (over the tailnet) or another of your machines (over the Tynn relay) reaches this machine, with every Genie window closed. One baton, one switch that blocks changes, one list of paired devices.' },
     reach: { scopes: ['workstation'], side: 'both', requiresWindow: false, remote: 'local', link: { calls: ['engine.remoteAccess'], events: ['remoteAccess.event'] } },
     permissions: { capabilities: [], network: [] },
     payload: { start: 'remoteAccess.start', stop: 'remoteAccess.stop', health: 'remoteAccess.health', settingsSection: 'workstation' },

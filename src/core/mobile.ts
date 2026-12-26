@@ -186,16 +186,18 @@ export function fitWithin(width: number, height: number, max: number): { width: 
     return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
 
-export type MobilePhase = 'pair' | 'reconnecting' | 'ready';
+export type MobilePhase = 'pair' | 'reconnecting' | 'locked' | 'ready';
 
 /**
  * Which screen the phone is on. A phone that was in, and still holds its token, RECONNECTS over the last screen — a
  * dropped socket (it slept, it changed networks) is not a reason to ask for a PIN. Only the host saying this device is
- * not paired (removed in Settings, or expired) sends it back to pairing.
+ * not paired (removed in Settings, or expired) sends it back to pairing. A machine that is locked says so (Tynn #1351): the
+ * phone keeps its token, says where it is unlocked, and goes on dialing.
  */
-export function mobilePhase(input: { connected: boolean; everConnected: boolean; hasToken: boolean; refusal: string | null }): MobilePhase {
+export function mobilePhase(input: { connected: boolean; everConnected: boolean; hasToken: boolean; refusal: string | null; lockedOut?: boolean }): MobilePhase {
     if (input.connected) return 'ready';
     if (input.refusal && /not paired/i.test(input.refusal)) return 'pair';
+    if (input.lockedOut === true && input.hasToken) return 'locked';
     return input.everConnected && input.hasToken ? 'reconnecting' : 'pair';
 }
 

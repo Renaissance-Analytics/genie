@@ -63,10 +63,10 @@ describe('MobileShell', () => {
         expect(clear).toMatch(/Nothing needs you/);
     });
 
-    it('a locked host and the last refusal are said in words, in the shell, not swallowed', () => {
+    it('blocked changes and the last refusal are said in words, in the shell, not swallowed', () => {
         const html = shell({ locked: true, refusal: 'take the baton first' });
         expect(html).toContain('data-locked');
-        expect(html).toMatch(/alphar is locked/);
+        expect(html).toMatch(/Changes are blocked on alphar/);
         expect(html).toContain('data-refusal');
         expect(html).toContain('take the baton first');
         expect(shell()).not.toContain('data-locked');

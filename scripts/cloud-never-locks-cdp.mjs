@@ -3,8 +3,8 @@
  * Tynn #1323: a cloud machine never locks. TWO real Genies over the relay, on a TEST MACHINE only.
  *   node scripts/cloud-never-locks-cdp.mjs <out>
  * One machine, first a person's own computer and then, by Tynn's word, a cloud machine, with a guest connected all the while: its own
- * window with Lock in both places (Settings > Network > Remote access, and the bar that says who is connected), locked, and then
- * the lock lifted and neither place offering it, from the next answer of Tynn on and from the start of the host after a restart.
+ * window with Block changes in both places (Settings > Network > Remote access, and the bar that says who is connected), blocked, and
+ * then allowed again and neither place offering it, from the next answer of Tynn on and from the start of the host after a restart.
  *
  * WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs. `is_local` is what it says of the machine; the asking is genie-host's own,
  * every five minutes, so this row waits for one.
@@ -57,7 +57,7 @@ const sideways = (p) => p.evaluate(() => { const e = document.querySelector('[da
 async function offered(p) {
     await go(p, 'remote');
     await has(p, '[data-remote]'); await has(p, BAR, 30_000);
-    return { page: await text(p, PAGE_LOCK), bar: await p.evaluate((a, b) => document.querySelector(a) ? 'Lock' : document.querySelector(b) ? 'Unlock' : null, BAR_LOCK, BAR_UNLOCK) };
+    return { page: await text(p, PAGE_LOCK), bar: await p.evaluate((a, b) => document.querySelector(a) ? 'Block changes' : document.querySelector(b) ? 'Allow changes' : null, BAR_LOCK, BAR_UNLOCK) };
 }
 async function visit(g) {
     await g.viewer.page.evaluate((id, name) => window.genie.remoteWindows.open(`relay:${id}`, name), HOST_WORKSTATION, HOST_NAME);
@@ -83,26 +83,26 @@ try {
 
     // ── A PERSON'S OWN COMPUTER ──
     let now = await offered(mine);
-    check(now.page === 'Lock' && now.bar === 'Lock', '1-CONTROL-its-own-computer-offers-lock-in-both-places', JSON.stringify(now));
+    check(now.page === 'Block changes' && now.bar === 'Block changes', '1-CONTROL-its-own-computer-offers-it-in-both-places', JSON.stringify(now));
     await shot(mine, '01-own-computer');
     const menu = await sideways(mine);
     check(menu.menu === 'icons' && menu.over <= 0 && menu.offCentre.every((n) => Math.abs(n) <= 1), '1b-the-icon-list-does-not-scroll-sideways', JSON.stringify(menu));
     await click(mine, PAGE_LOCK);
-    check(await has(mine, BAR_UNLOCK) && (await text(mine, PAGE_LOCK)) === 'Unlock', '2-CONTROL-it-locks-as-before', JSON.stringify(await offered(mine)));
-    await shot(mine, '02-own-computer-locked');
+    check(await has(mine, BAR_UNLOCK) && (await text(mine, PAGE_LOCK)) === 'Allow changes', '2-CONTROL-it-blocks-as-before', JSON.stringify(await offered(mine)));
+    await shot(mine, '02-own-computer-changes-blocked');
 
     // ── TYNN SAYS IT IS A CLOUD MACHINE ── heard at genie-host's next asking, within five minutes.
     g.state.local = false;
     const began = Date.now();
-    check(await until(async () => await gone(mine, BAR_UNLOCK, 500), 330_000, 1_000), '3-the-old-lock-is-lifted-by-itself', `${Math.round((Date.now() - began) / 1000)} s after Tynn began to say so`);
+    check(await until(async () => await gone(mine, BAR_UNLOCK, 500), 330_000, 1_000), '3-changes-are-allowed-again-by-itself', `${Math.round((Date.now() - began) / 1000)} s after Tynn began to say so`);
     now = await offered(mine);
-    check(now.page === null && now.bar === null, '3b-neither-place-offers-lock', JSON.stringify(now));
-    const line = /the lock on \S+ is lifted: Tynn says it is a cloud machine, and a cloud machine is never locked/g;
-    check((g.host.log().match(line) ?? []).length === 1, '3c-the-log-says-so-once', g.host.log().split('\n').find((l) => /is lifted/.test(l)));
+    check(now.page === null && now.bar === null, '3b-neither-place-offers-it', JSON.stringify(now));
+    const line = /changes are allowed on \S+ again: Tynn says it is a cloud machine, where they are never blocked/g;
+    check((g.host.log().match(line) ?? []).length === 1, '3c-the-log-says-so-once', g.host.log().split('\n').find((l) => /changes are allowed/.test(l)));
     check(await isIn(guest), '3d-the-guest-is-still-connected');
     await shot(mine, '03-cloud-machine');
     const answer = await act(mine, { kind: 'remote.lock' });
-    check(/runs in the cloud .* never locked/.test(answer) && (await offered(mine)).bar === null, '4-genie-host-refuses-a-lock-asked-for-all-the-same', answer);
+    check(/runs in the cloud .* never blocked/.test(answer) && (await offered(mine)).bar === null, '4-genie-host-refuses-it-asked-for-all-the-same', answer);
     await act(mine, { kind: 'settings.set', key: 'theme', value: 'light' }); await until(() => mine.evaluate(() => !document.documentElement.classList.contains('dark')), 10_000);
     await shot(mine, '04-cloud-machine-light');
     await act(mine, { kind: 'settings.set', key: 'theme', value: 'dark' });

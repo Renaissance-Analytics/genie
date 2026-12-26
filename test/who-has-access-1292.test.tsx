@@ -42,7 +42,7 @@ function host(answers: Record<string, Said>, over: { opens?: Promise<unknown>; s
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => (registered ? { registered: true, workstationId: 'ws_own' } : { registered: false, reason: 'its key could not be read' }),
-        register, endSessions: ended, removed: async () => {}, addAgain: async () => ({ ok: true }), nowRestricted: () => {},
+        register, endSessions: ended, removed: async () => {}, addAgain: async () => ({ ok: true }), nowRestricted: () => {}, locked: async () => {},
     });
     return { api, asked, bodies, ended, register };
 }
