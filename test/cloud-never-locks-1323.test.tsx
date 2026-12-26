@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { inMemoryPair, parseMessage, type ClientTransport, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
+import { machineFeatureSnapshot } from '../src/main/feature-machine.js';
 import { cloudNeverLocks, hostRemoteApi, RemoteAccessHost, RemoteAccessService } from '../src/main/remote-access-host.js';
 import { RemoteAccessReplica } from '../src/main/remote-access-replica.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
@@ -165,6 +166,15 @@ describe('the lock on a cloud machine', () => {
         cloud(true);
         await replica.refresh();
         expect(replica.neverLocks()).toBe(true);
+    });
+    it('and it is in what a window is given to draw', async () => {
+        const replica = new RemoteAccessReplica('studio', async () => host.status());
+        const drawn = () => machineFeatureSnapshot({ remote: replica, pairing: replica.pairing, pluginsDir: '', catalogDefinitions: () => [], settings: { snapshot: () => ({}) }, plugins: { list: () => [] }, integrations: { list: () => [] } } as never, {} as never, {}).remote;
+        await replica.refresh();
+        expect(drawn()).not.toHaveProperty('neverLocks');
+        cloud(true);
+        await replica.refresh();
+        expect(drawn()).toMatchObject({ locked: false, neverLocks: true });
     });
 });
 
