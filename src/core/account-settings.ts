@@ -1,6 +1,7 @@
 import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowPartId } from './account-settings-follow.js';
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
+import { markOf } from './at-work.js';
 import type { HostActionName } from './host-actions.js';
 
 /**
@@ -54,9 +55,9 @@ export function confirmedAction(action: AccountsAction): AccountsAction {
     return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' ? { ...action, perUse: true } : action;
 }
 
-/** Which account an action is about: its id, or the name of the one it adds. */
+/** Which account an action is about: its id, or a mark of the name of the one it adds (never the name: the host lists it). */
 export function askedOf(action: AccountsAction): string {
-    return 'id' in action && action.id !== undefined ? action.id : `add ${'label' in action ? action.label ?? '' : ''}`;
+    return 'id' in action && action.id !== undefined ? action.id : `add ${markOf('label' in action ? action.label ?? '' : '')}`;
 }
 /** Which press an action is, by its name on the list and what it is about: the same one, wherever its button is (Tynn #1285). */
 export function pressOf(action: AccountsAction): { readonly action: HostActionName; readonly of: string } {

@@ -3,6 +3,16 @@ import type { HostActionName } from './host-actions.js';
 /** One thing the host is doing because somebody asked, by the name its button has. */
 export interface AtWork { readonly action: HostActionName; readonly of: string }
 
+/** Which one it is, and nothing of what it says: ids and names hold folders, addresses and what people typed. The same in every window. */
+export function markOf(...said: readonly string[]): string {
+    const text = JSON.stringify(said);
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < text.length; i += 1) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
 const MINUTE = 60_000;
 /** Longer than any single ask of a provider's program (30 s; 60 s to sign out). */
 const LISTED_MS = 2 * MINUTE;
