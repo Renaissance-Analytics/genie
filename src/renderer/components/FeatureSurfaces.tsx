@@ -1984,7 +1984,7 @@ function RemoveVersion({ name, version, what, ask, working, held, busy, onRemove
         <>
             {held !== null && !on ? <span data-remove-held="" className="ml-auto text-xs text-[var(--fg-3)]">{held.short}</span> : null}
             <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
-                {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
+                {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />{waits?.waits !== undefined ? 'Waiting…' : 'Removing…'}</> : <><Icon name="trash-2" size="xs" />Remove</>}
             </Button>
             {waits !== null ? <span data-remove-waits="" role="status" className="flex basis-full items-center gap-2 text-xs"><HeldUp held={waits} /></span> : null}
             {failed !== null && !on ? <span data-remove-failed="" role="alert" className="basis-full text-xs text-[var(--danger)]">{`Not removed: ${failed}`}</span> : null}

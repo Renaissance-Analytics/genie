@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+/**
+ * Tynn #1369: a long install does not hold up the other buttons of the same window; what must wait says for what, and is taken back.
+ * Two real Genies over the relay, on a TEST MACHINE only. Node's download is real, and held on the line until the row lets it.
+ *   node scripts/long-install-cdp.mjs <out>
+ * One state a picture:
+ *   1 Node installs     2 a site started meanwhile in the same window runs     3 the removal of another Node waits, with Cancel
+ *   4 the same, seen from another machine     5 cancelled there: that Node is still here     6 the install is over
+ * `### long-install <check>=PASS|FAIL`, then `### long-install=`.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, join, resolve } from 'node:path';
+import { click, has, uncover } from './cdp-hands.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { twoGenies, until } from './two-genies-relay.mjs';
+
+const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/long-install');
+/** A Node Genie lists as its own, of a line it installs nothing beside. */
+const OTHER = '20.11.0', SITE = 'tracker.gen';
+const failures = [];
+const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
+const words = (s) => JSON.stringify(s);
+const check = (ok, name, detail = '') => { console.log(`### long-install ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${String(detail).slice(0, 420)}`}`); if (!ok) failures.push(name); return ok; };
+
+let live = null;
+const over = async () => {
+    const g = live; live = null;
+    if (g) {
+        if (failures.length > 0) for (const s of [g.host, g.viewer]) { console.log(`--- ${s.name}'s host log`); for (const l of s.log().split('\n').slice(-30)) console.log(l.slice(0, 260)); }
+        await g.end().then((ok) => check(ok, 'z-everything-started-is-ended'), (e) => check(false, 'z-the-end', e.message));
+    }
+    console.log(`### long-install=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
+    process.exit(failures.length ? 1 : 0);
+};
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this runs only on CI or a test machine'); process.exit(2); }
+setTimeout(() => { check(false, 'the-14-min-cap'); void over(); }, 14 * 60_000).unref();
+mkdirSync(OUT, { recursive: true });
+
+// THE LINE TO nodejs.org: open, or held from the press until it is let. Every other place outside is refused, as in every row.
+let held = false, waiting = 0, free = () => {};
+let gate = Promise.resolve();
+const hold = () => { held = true; gate = new Promise((done) => { free = () => { held = false; done(); }; }); };
+const outside = async (host) => { if (host !== 'nodejs.org') return false; if (held) { waiting += 1; await gate; } return true; };
+
+const server = createServer((_req, res) => { res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>tracker</title><p>tracker</p>'); });
+await new Promise((r) => server.listen(0, '127.0.0.1', r)); server.unref();
+
+const go = async (p, route) => { await closeWhatsNew((e) => p.evaluate(e)); await p.evaluate((r) => { window.location.hash = r; return true; }, `#${route}`); };
+const ROW = `[data-node-version="${OTHER}"]`, REMOVE = `${ROW} button[aria-label^="Remove"]`;
+/** What the Toolchain page shows of Node. */
+const node = (p) => p.evaluate((row) => {
+    const li = document.querySelector(row), wait = li?.querySelector('[data-remove-waits]');
+    return { step: document.querySelector('[data-tool-card="node"] [data-card-progress]')?.textContent ?? null, waits: wait?.textContent ?? null, way: wait?.querySelector('[data-work-let-go]')?.textContent ?? null,
+        row: li?.textContent ?? null, here: [...document.querySelectorAll('[data-node-version]')].map((e) => e.getAttribute('data-node-version')), git: document.querySelector('[data-tool-card="git"] button[data-action]')?.disabled ?? null };
+}, ROW);
+const nodeIs = (p, is, ms) => until(async () => { const s = await node(p); return is(s) ? s : null; }, ms, 150);
+const site = (p) => p.evaluate((host) => { const li = [...document.querySelectorAll('[data-site]')].find((e) => e.textContent.includes(host)); return li ? { id: li.getAttribute('data-site'), status: li.querySelector('[data-site-status]')?.getAttribute('data-site-status') ?? null, start: li.querySelector('[data-site-action="start"]') !== null } : null; }, SITE);
+const siteIs = (p, is, ms) => until(async () => { const s = await site(p); return s !== null && is(s) ? s : null; }, ms, 100);
+const panel = async (p) => { await go(p, 'genie://settings/toolchain'); return await has(p, '[data-select-tool="node"]', 180_000) && ((await has(p, '[data-toolchain-panel="node"]', 500)) || (await click(p, '[data-select-tool="node"]') && await has(p, '[data-toolchain-panel="node"]'))); };
+const inView = (p, selector) => p.evaluate(async (sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); return true; }, selector);
+
+try {
+    const g = live = await twoGenies({ out: OUT, say, outside, grant: { cap: 'control', scope: ['host:all'] }, host: { seed: ({ genieHome, workspace }) => {
+        writeFileSync(join(workspace, 'project.json'), JSON.stringify({ name: 'sample-project', sites: { trackeraaaaaaaa0: { repo: '', runMode: 'host', kind: 'http', enabled: true, name: 'tracker', genName: SITE, hostPort: server.address().port } } }, null, 2));
+        const file = join(genieHome, 'genie2-toolchain', 'node-versions', OTHER, ...(WIN ? ['node.exe'] : ['bin', 'node']));
+        mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, '', { mode: 0o755 });
+    } } });
+    await g.host.start(); await g.viewer.start();
+    const here = await g.connect(), there = g.host.page;
+    await go(there, 'genie://hosting');
+    const before = await siteIs(there, (s) => s.start, 90_000);
+    check(before !== null && before.status !== 'running', '0-CONTROL-the-site-is-not-running', words(before ?? await site(there)));
+    check(await panel(there) && await panel(here), '0b-node-s-panel-is-open-in-both');
+    const rest = await nodeIs(there, (s) => s.here.includes(OTHER) && s.step === null, 120_000);
+    if (!check(rest !== null, '0c-CONTROL-the-other-node-is-listed-and-nothing-runs', words(rest ?? await node(there)))) throw new Error('nothing to press');
+
+    // THE INSTALL, from the panel; its download is held on the line.
+    hold();
+    await uncover(g.host);
+    check(await click(there, '[data-node-install]'), '1a-install-pressed');
+    const at = await nodeIs(there, (s) => s.step !== null, 30_000);
+    check(at !== null && await until(() => waiting > 0, 60_000), '1-node-installs', words(at ?? await node(there)));
+    await there.shot(join(OUT, '1-node-installs.png'));
+
+    // A SITE, in the same window.
+    await go(there, 'genie://hosting');
+    await siteIs(there, (s) => s.start, 20_000);
+    const pressed = Date.now();
+    check(await click(there, `[data-site="${before?.id}"] [data-site-action="start"]`), '2a-start-pressed');
+    const runs = await siteIs(there, (s) => s.status === 'running', 30_000), took = Date.now() - pressed;
+    check(runs !== null && held, '2-the-site-runs-while-the-install-still-waits-for-its-download', `${took} ms after the press; held: ${held}`);
+    await there.shot(join(OUT, '2-a-site-started-meanwhile.png'));
+
+    // THE REMOVAL OF THE OTHER NODE waits.
+    await panel(there);
+    await inView(there, ROW);
+    check(await click(there, REMOVE), '3a-remove-pressed');
+    const waits = await nodeIs(there, (s) => s.waits !== null, 10_000);
+    check(waits !== null && /Waits for the Node install/.test(waits.waits) && waits.way === 'Cancel' && waits.step !== null, '3-it-waits-says-for-what-and-can-be-taken-back', words(waits ?? await node(there)));
+    await inView(there, ROW);
+    await there.shot(join(OUT, '3-the-removal-waits.png'));
+    await uncover(g.viewer, here);
+    const same = await nodeIs(here, (s) => s.waits !== null, 10_000);
+    check(same !== null && /Waits for the Node install/.test(same.waits) && same.way === 'Cancel', '4-and-so-in-the-window-of-another-machine', words(same ?? await node(here)));
+    await inView(here, ROW);
+    await here.shot(join(OUT, '4-seen-from-another-machine.png'));
+    check(await click(here, `${ROW} [data-work-let-go]`), '5a-cancel-pressed-there');
+    const back = await nodeIs(there, (s) => s.waits === null && s.here.includes(OTHER) && !/Waiting|Removing|Not removed/.test(s.row ?? ''), 15_000);
+    check(back !== null && back.step !== null && held, '5-taken-back-that-node-is-still-here-and-the-install-goes-on', words(back ?? await node(there)));
+    await uncover(g.host); await inView(there, ROW);
+    await there.shot(join(OUT, '5-taken-back.png'));
+
+    // LET GO: it ends as any install.
+    free();
+    const done = await nodeIs(there, (s) => s.step === null && s.here.length === 2, 6 * 60_000);
+    check(done !== null && done.here.includes(OTHER), '6-the-install-ends-and-the-other-node-is-untouched', words(done ?? await node(there)));
+    await there.shot(join(OUT, '6-installed.png'));
+} catch (error) {
+    check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
+    if (live) for (const s of [live.host, live.viewer]) await s.page?.shot(join(OUT, `at-the-failure-${s.name}.png`)).catch(() => {});
+}
+free();
+await over();

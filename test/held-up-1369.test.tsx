@@ -66,6 +66,10 @@ describe('the Toolchain page', () => {
         render({ busy: 'Installing git', updating: { tool: 'git', step: 'Installing' } });
         expect([off('composer'), box.querySelector<HTMLButtonElement>('[aria-label="Check and repair"]')?.disabled]).toEqual([true, true]);
     });
+    it('two on one card: it shows the one that began first', () => {
+        const now = cardsAtWork([{ tool: 'node', version: '24', step: 'Downloading' }, { tool: 'node', version: '22', step: 'Removing' }], new Map(), 1);
+        expect([now.size, now.get('node')?.step]).toEqual([1, 'Downloading']);
+    });
     it('a card counts from when its own work was first seen', () => {
         const since = new Map<string, number>(); cardsAtWork([{ tool: 'git', step: 'a' }], since, 100); const now = cardsAtWork([{ tool: 'git', step: 'b' }, { tool: 'php', step: 'c' }], since, 300);
         expect([now.get('git')?.since, now.get('php')?.since]).toEqual([100, 300]);

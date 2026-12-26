@@ -18,6 +18,7 @@
  *   g.relay.release();                                what waited is carried, in order; g.relay.drop() loses it, and the link with it
  *   g.revoke();                                       the grant is no longer active, and none is given
  *   tynn: (method, path, body, side) => [status, answer], 'drop' (no answer) or null, or a promise of one   what else the stand-in Tynn answers
+ *   outside: async (host) => true                     that host of the real network is reached, when it answers so (a download, held until a row lets it)
  *   await g.end();                                    true when everything it started is gone
  *
  * ON WINDOWS it runs in the signed-in person's session. One Windows user has one Credential Manager, so each side's entries carry
@@ -234,7 +235,7 @@ if (process.env.STAND_IN_TAILSCALE) {
  * `state.until`: until when a share link's machine may be opened again (Tynn #1319); `state.over`: the code of a link that is over.
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it, for the visit (session_only) and not at all without one.
  */
-export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, say = console.log }) {
+export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, outside = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
     if (!WIN && process.platform !== 'linux') throw new Error('refused: Linux and Windows test machines only');
     process.env.GENIE_PAGE_PROBE ??= '1';
@@ -305,10 +306,11 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
     const tynn = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, tynnAnswers);
     await new Promise((r) => tynn.listen(0, '127.0.0.1', r));
     const proxy = createHttpServer();
-    proxy.on('connect', (req, client, head) => {
+    proxy.on('connect', async (req, client, head) => {
         client.on('error', () => client.destroy());
-        if (!(req.url ?? '').startsWith('tynn.ai:')) { client.end('HTTP/1.1 502 Only Tynn Here\r\n\r\n'); return; }
-        const up = netConnect(tynn.address().port, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
+        const [name, port] = String(req.url ?? '').split(':'), ours = name === 'tynn.ai';
+        if (!ours && !(port === '443' && outside !== null && await outside(name))) { client.end('HTTP/1.1 502 Only Tynn Here\r\n\r\n'); return; }
+        const up = netConnect(ours ? tynn.address().port : 443, ours ? '127.0.0.1' : name, () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
         up.on('error', () => client.destroy());
         client.on('error', () => up.destroy());
     });

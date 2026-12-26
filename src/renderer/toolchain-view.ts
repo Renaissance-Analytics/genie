@@ -409,7 +409,13 @@ export function nextInFlight(current: InFlight | null, tc: { readonly busy?: str
 
 /** What is at work on one card, and since when this window has seen it (Tynn #1369). */
 export function cardsAtWork(running: ToolchainSection['running'], since: Map<string, number>, now: number): ReadonlyMap<string, NonNullable<ToolchainSection['running']>[number] & { readonly since: number }> {
-    const at = new Map((running ?? []).map((row) => { const card = cardKeyOfTool(row.tool); if (!since.has(card)) since.set(card, now); return [card, { ...row, since: since.get(card)! }] as const; }));
+    const at = new Map<string, NonNullable<ToolchainSection['running']>[number] & { readonly since: number }>();
+    for (const row of running ?? []) {
+        const card = cardKeyOfTool(row.tool);
+        if (!since.has(card)) since.set(card, now);
+        // Two on one card: what waits began later, and says so at its own button.
+        if (!at.has(card)) at.set(card, { ...row, since: since.get(card)! });
+    }
     for (const card of [...since.keys()]) if (!at.has(card)) since.delete(card);
     return at;
 }
