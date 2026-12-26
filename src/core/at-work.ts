@@ -30,9 +30,9 @@ export const listedMs = (action: HostActionName): number => LONGER[action] ?? LI
  */
 export class WorkBook {
     readonly #on = new Map<string, { readonly work: AtWork; times: number }>();
-    constructor(private readonly changed: () => void, private readonly log: (line: string) => void = () => {}) {}
+    constructor(private readonly changed: () => void, private readonly log: (line: string, work?: AtWork) => void = () => {}, _after = 0) {}
 
-    async during<T>(work: AtWork, run: () => Promise<T>): Promise<T> {
+    async during<T>(work: AtWork, run: () => Promise<T>, _most?: number): Promise<T> {
         const key = `${work.action} ${work.of}`, at = this.#on.get(key) ?? { work, times: 0 }, most = listedMs(work.action);
         let listed = true;
         const end = () => {

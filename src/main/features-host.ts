@@ -524,6 +524,9 @@ export class HostFeatures {
     }
 }
 
+/** An action over sooner than this is shown in its own window alone: nothing flashes in the others, and nothing more is sent (Tynn #1285). */
+export const WORK_SHOWN_AFTER_MS = 250;
+
 const OWN_WINDOW = 'this feature action needs its caller’s own admitted local window; open Genie there and try again';
 function needsPresentation(action: FeatureAction): boolean {
     // Site opening keeps the shared hosting handler's canonical no-browser refusal; it receives only this caller's port.

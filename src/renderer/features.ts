@@ -402,6 +402,8 @@ export interface FeatureData {
     readonly version?: string | null;
     /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message`/`pictures` answer `mail.list`/`mail.read`/`mail.pictures`. Absent/`null` = no Genie Mail here. */
     readonly mail?: GenieMailSection | null;
+    /** What the host is doing with all of this now, whoever asked (Tynn #1285). Absent = an older Genie, or a viewer who may not change it. */
+    readonly atWork?: readonly import('../core/at-work.js').AtWork[];
 }
 
 /**

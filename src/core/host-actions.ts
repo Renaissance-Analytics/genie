@@ -79,6 +79,10 @@ export const HOST_ACTIONS = {
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
     // Asked again it is "back already", and nothing is written: safe.
     'codex.put-back': check,
+    // One of FeatureAction (core/feature-press.ts): `of` is its kind and a mark of which one.
+    'feature.act': check,
+    // ...one that may not run twice: a second install, run or restart is not the first one's answer.
+    'feature.once': answer,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,

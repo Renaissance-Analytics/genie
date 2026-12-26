@@ -1,0 +1,203 @@
+import type { FeatureAction } from '../renderer/features.js';
+import { markOf, type AtWork } from './at-work.js';
+
+type Kind = FeatureAction['kind'];
+type Of<K extends Kind> = Extract<FeatureAction, { kind: K }>;
+
+/** How a press of one kind is known, by the same words in every window and at the host. */
+interface Press<K extends Kind> {
+    /** May not run twice: a second press is refused until the first is over. Anything else can be asked again. */
+    readonly once?: true;
+    /** Not listed for the other windows: it changes this window's own view, or only reads. */
+    readonly quiet?: true;
+    /** A stop or a cancel: it never waits for what the same window asked before (features-host.ts). */
+    readonly now?: true;
+    /** An install, a download, a build: minutes. */
+    readonly long?: true;
+    /** Which one it is about. Only ids: never a value, a path, a text, a code or a form. What is said of them is a mark (markOf). */
+    readonly ids?: (action: Of<K>) => readonly (string | number | null | undefined)[];
+}
+
+const quiet = { quiet: true } as const;
+const once = { once: true } as const;
+const workspace = { ids: (a: { workspaceId: string }) => [a.workspaceId] };
+const flow = { ids: (a: { flowId: string }) => [a.flowId] };
+const site = { ids: (a: { siteId: string }) => [a.siteId] };
+const proc = { ids: (a: { processId: string }) => [a.processId] };
+const service = { ids: (a: { serviceId: string }) => [a.serviceId] };
+const tool = { ids: (a: { tool: string }) => [a.tool] };
+const version = { ids: (a: { version: string | null }) => [a.version] };
+const installs = { ...once, long: true as const, ...version };
+const removes = { ...once, ...version };
+
+/**
+ * WHAT EACH FEATURE ACTION IS, AS A PRESS (Tynn #1285): one row for every kind, written here and never read off the action. A new
+ * kind without a row does not compile.
+ */
+export const FEATURE_PRESSES = {
+    'mail.list': quiet,
+    'mail.read': quiet,
+    'mail.pictures': quiet,
+    'mail.setUp': { long: true },
+    'issueWatch.refresh': workspace,
+    'storage.measure': workspace,
+    'storage.trash': { ids: (a) => [a.workspaceId, a.itemId] },
+    'storage.restore': { ids: (a) => [a.workspaceId, a.trashId] },
+    'storage.cleanUp': { ...workspace, long: true },
+    'storage.emptyTrash': { ...once, ...workspace, long: true },
+    'issueWatch.setRepo': { ids: (a) => [a.workspaceId, a.owner, a.repo] },
+    'whatsNew.show': quiet,
+    'safeMode.leave': {},
+    'hangNotice.dismiss': {},
+    'rendererNotice.dismiss': {},
+    'hangNotice.stopAll': {},
+    'whatsNew.close': {},
+    'knowledge.search': quiet,
+    'knowledge.openAdd': quiet,
+    'knowledge.cancelForm': quiet,
+    'knowledge.create': once,
+    'flows.arm': flow,
+    'flows.disarm': flow,
+    'flows.remove': flow,
+    'flows.runNow': { ...once, ...flow },
+    // The run's own pill shows it in every window (FlowPills.tsx).
+    'flows.stop': { ...flow, quiet: true, now: true },
+    'flows.resumeLimit': flow,
+    'flows.add': quiet,
+    'flows.cancelForm': quiet,
+    'flows.create': once,
+    'flows.edit': { ...flow, quiet: true },
+    'flows.save': flow,
+    'flows.openEditor': { ids: (a) => [a.flowId, a.run], quiet: true },
+    'flows.newFlow': { ...workspace, quiet: true },
+    'flows.saveGraph': { ...once, ids: (a) => [a.workspaceId, a.flowId] },
+    'hosting.addSite': { ...workspace, quiet: true },
+    'hosting.cancelForm': quiet,
+    'hosting.createSite': { ...once, ...workspace },
+    'hosting.trustCertificate': {},
+    'hosting.syncHosts': {},
+    'hosting.setUpReach': {},
+    'hosting.retryFrontDoor': {},
+    'hosting.startSite': site,
+    'hosting.stopSite': { ...site, now: true },
+    'hosting.removeSite': site,
+    'hosting.restartSite': { ...once, ...site },
+    'hosting.openSite': { ...site, quiet: true },
+    'hosting.openInYourBrowser': { ids: (a) => ['siteId' in a ? a.siteId : a.host] },
+    'hosting.editSite': { ...site, quiet: true },
+    'hosting.updateSite': site,
+    'hosting.restartProcess': { ...once, ...proc },
+    'hosting.stopProcess': { ...proc, now: true },
+    'hosting.createProcess': { ...once, ...workspace },
+    'hosting.runScheduledNow': { ...once, ...proc },
+    'hosting.enableSchedule': proc,
+    'hosting.pauseSchedule': proc,
+    'hosting.startProcess': proc,
+    'hosting.removeProcess': proc,
+    'hosting.openProcessLog': { ...proc, quiet: true },
+    'hosting.closeProcessLog': quiet,
+    'services.add': { ...workspace, quiet: true },
+    'services.cancelForm': quiet,
+    'services.create': { ...once, long: true },
+    'services.setActive': { ids: (a) => [a.workspaceId, a.engine, a.version] },
+    'services.use': { ids: (a) => [a.workspaceId, a.serviceId] },
+    'services.detach': { ids: (a) => [a.workspaceId, a.serviceId] },
+    'services.start': { ...service, long: true },
+    'services.startDocker': {},
+    'services.stop': { ...service, now: true },
+    'services.update': { ...once, ...service, long: true },
+    'services.cancelUpdate': quiet,
+    'services.remove': { ...once, ...service },
+    'services.logs': { ...service, quiet: true },
+    'services.hideLogs': quiet,
+    'toolchain.check': { long: true },
+    'toolchain.checkUpdates': { ids: (a) => [a.tool], long: true },
+    'toolchain.stopCheck': { now: true },
+    'toolchain.update': { ...once, ids: (a) => [a.tool, a.version], long: true },
+    'toolchain.install': { ...once, ...tool, long: true },
+    'toolchain.login': tool,
+    'toolchain.startDocker': { long: true },
+    'toolchain.repairCli': { ...once, ...tool, long: true },
+    'toolchain.repair': { ...once, long: true },
+    'toolchain.installPhp': installs,
+    'toolchain.installVcRuntime': installs,
+    'toolchain.removePhp': removes,
+    'toolchain.installNode': installs,
+    'toolchain.removeNode': removes,
+    'toolchain.installGo': installs,
+    'toolchain.removeGo': removes,
+    'toolchain.installPython': installs,
+    'toolchain.removePython': removes,
+    'toolchain.installDotnet': installs,
+    'toolchain.removeDotnet': removes,
+    'toolchain.installRust': installs,
+    'toolchain.removeRust': removes,
+    'toolchain.installRuby': installs,
+    'toolchain.removeRuby': removes,
+    'toolchain.installJava': installs,
+    'toolchain.installPlaywright': installs,
+    'toolchain.removeJava': removes,
+    'toolchain.setDefault': { ids: (a) => [a.lang] },
+    'toolchain.machinePath': {},
+    'deck.answer': { ids: (a) => [a.item.id] },
+    'deck.answerForm': { ids: (a) => [a.item.id] },
+    'deck.dismiss': { ids: (a) => [a.item.id] },
+    'deck.dismissStale': {},
+    'deck.dismissOlder': {},
+    'knowledge.add': once,
+    'inbox.send': { ...once, ids: (a) => [a.to] },
+    'inbox.markRead': { ids: (a) => [a.messageId], quiet: true },
+    'inbox.thread': quiet,
+    'inbox.search': quiet,
+    'inbox.question': quiet,
+    'inbox.markAllRead': {},
+    'inbox.attachment': { ids: (a) => [a.attachmentId], quiet: true },
+    'inbox.deleteThread': { ids: (a) => [a.key] },
+    'settings.set': { ids: (a) => [a.key] },
+    'settings.setSoundFile': { ids: (a) => [a.key] },
+    'settings.reset': { ids: (a) => [a.key] },
+    // The Genie Browser is this window's own.
+    'browser.navigate': quiet,
+    'browser.back': quiet,
+    'browser.forward': quiet,
+    'browser.reload': quiet,
+    'remote.issuePin': once,
+    'remote.answerPair': { ids: (a) => [a.id] },
+    'remote.revokeDevice': { ids: (a) => [a.deviceId] },
+    'remote.lock': { now: true },
+    'remote.setMode': { ids: (a) => [a.label] },
+    'remote.setAgentMail': { ids: (a) => [a.id] },
+    'remote.unlock': {},
+    'remote.restart': once,
+    'remote.allowFirewall': {},
+    'remote.removeFirewall': {},
+    'remote.readFirewall': quiet,
+    'tailscale.up': {},
+    'tailscale.install': { ...once, long: true },
+    'tailscale.refresh': quiet,
+    'integrations.tynnSignIn': {},
+    'integrations.tynnCode': {},
+    'keyring.fix': { long: true },
+    'keyring.cancel': { now: true },
+    'integrations.tynnSignOut': {},
+    'integrations.githubSignIn': {},
+    'integrations.githubCancelSignIn': { now: true },
+    'integrations.githubRefresh': {},
+    'integrations.githubOpen': { ids: (a) => [a.target.page, 'installationId' in a.target ? a.target.installationId : null], quiet: true },
+    'integrations.githubSignOut': {},
+    'integrations.mcpRetry': {},
+    'workspace.syncAgentFiles': workspace,
+    'workspace.trust': workspace,
+    'workspace.untrust': workspace,
+    'plugins.setEnabled': { ids: (a) => [a.id] },
+    'plugins.setNetworkAllowed': { ids: (a) => [a.id] },
+} as const satisfies { readonly [K in Kind]: Press<K> };
+
+/** What the host lists as under way, for how long at most. `null`: nothing for the other windows, or not an action it knows. */
+export function listedFeature(_action: FeatureAction): { readonly work: AtWork; readonly most: number | undefined } | null { return null; }
+/** A stop or a cancel, which waits for nothing asked before it. */
+export const goesFirst = (_action: FeatureAction): boolean => false;
+/** A setting, by its key. */
+export const pressOfSetting = (key: string): AtWork => ({ action: 'setting.save', of: markOf(key) });
+/** Which press a feature action is, by its name on the list and what it is about: the same one, wherever its button is. */
+export function pressOfFeature(action: FeatureAction): AtWork { return { action: 'feature.act', of: action.kind }; }
