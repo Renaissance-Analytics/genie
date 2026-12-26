@@ -3,8 +3,8 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
-import { unsafeBatchArgument } from '../core/program-lookup.js';
-import { terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import { notFoundWords, unsafeBatchArgument } from '../core/program-lookup.js';
+import { providerOnPath, terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
 import { claudeMcpConfig } from '../core/take-over-env.js';
 import type { NoTynn } from '../core/take-over-tynn.js';
 import type { TakeOverKey } from './agent-tynn-prep.js';
@@ -60,6 +60,8 @@ function commandWord(text: string): string | null {
 
 export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchPorts): Promise<TakeOverLaunch> {
     const program = terminalProgram(record.provider, ports.configured(record.provider), ports.lookup);
+    // Windows' own start refuses a name nothing is found for. Elsewhere the terminal would open on a program that is not there, and end.
+    if (ports.lookup.platform !== 'win32' && !program.file.includes('/') && providerOnPath(program.file, ports.lookup) === null) return { ok: false, reason: `Take Over did not open: ${notFoundWords(program.file)}` };
     const started = program.words.map(commandWord);
     if (started.includes(null)) return { ok: false, reason: `Take Over cannot start ${program.file}: its path has a space and a quotation mark. Nothing was opened.` };
     if (record.provider !== 'claude' && record.provider !== 'codex') return { ok: true, command: started.join(' '), ended: () => {} };
