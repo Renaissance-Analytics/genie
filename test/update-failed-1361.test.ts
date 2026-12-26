@@ -164,7 +164,7 @@ describe('its notice', () => {
     it('needs the person, says what happened and why, and opens its log', () => {
         const item = book().deckItems()[0]!;
         expect(noticeClass(item)).toBe('action');
-        expect(item.title.split('\n')).toEqual(['Genie’s update to 2.0.0-beta.70 was not installed.', 'Genie still runs the version it had.']);
+        expect(item.title.split('\n')).toEqual(['Genie’s update to 2.0.0-beta.70 was not installed.', 'Genie still runs 2.0.0-beta.69.']);
         expect(item.detail).toBe('Genie was still running after 30 s.');
         expect(item.answer.kind === 'inline' ? item.answer.options.map((o) => o.label) : []).toEqual(['Open the log', 'Dismiss']);
         expect(resolveDeckAnswer(item, 'open-update-log', '')).toEqual({ kind: 'open-lifecycle-log', id: item.id });
@@ -174,7 +174,7 @@ describe('its notice', () => {
     it('with no version known it names none', () => {
         const b = new MainErrorBook();
         b.updateFailed({ at: 1, reason: 'r', log: 'l' });
-        expect(b.deckItems()[0]!.title.split('\n')[0]).toBe('Genie’s update was not installed.');
+        expect(b.deckItems()[0]!.title.split('\n')).toEqual(['Genie’s update was not installed.', 'Genie still runs the version it had.']);
     });
 
     it('the log it names is opened only in Genie’s own log folder; else Genie’s own log is', () => {
