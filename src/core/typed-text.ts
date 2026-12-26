@@ -10,8 +10,9 @@
  * - `address`: where a page is; what is typed stays while the field has the cursor.
  * - `search`: a search or a filter. Not kept.
  * - `secret`: a password, a code, a pass or a key. Never kept, in memory or on disk.
+ * - `confirm`: a name typed to say yes to something that cannot be taken back. Never kept: it is typed each time.
  */
-export type TypedText = 'kept' | 'open' | 'file' | 'address' | 'search' | 'secret';
+export type TypedText = 'kept' | 'open' | 'file' | 'address' | 'search' | 'secret' | 'confirm';
 
 export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedText>>>> = {
     'components/AccountsSettings.tsx': { '`New name for ${account.label}`': 'open' },
@@ -26,7 +27,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/AppWakeCapControl.tsx': { '`App mail turns an hour for ${agentName}`': 'open' },
     'components/ApprovalCard.tsx': { 'noteHint ?? \'Note with your answer\'': 'open' },
     'components/ArtBoardPanel.tsx': { '`Comment on ${p.title}`': 'open' },
-    'components/ChatFlyout.tsx': { '!thread ? \'Message this agent\' : mailOnly ? `send to ${thread.name}\'s inbox${elsewhere ? ` — in ${elsewhere}` : \'\'}` : approval ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`': 'kept' },
+    'components/ChatFlyout.tsx': { '!thread ? \'Message this agent\' : mailOnly ? `send to ${thread.name}\'s inbox${elsewhere ? ` — in ${elsewhere}` : \'\'}` : approval && approvalKeys ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`': 'kept' },
     'components/ChipsRow.tsx': { 'data-find': 'search' },
     'components/ClaudeSignIn.tsx': { '`Sign-in code for ${signIn.label}`': 'secret' },
     'components/CommandWindow.tsx': { 'Search prompts, actions, workspaces, agents…  (p> a> w> @>)': 'search' },
@@ -63,5 +64,6 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/TynnRulesPanel.tsx': { 'Why you reject it': 'kept', 'def.label': 'kept', 'Why (optional)': 'kept', 'Why': 'kept' },
     'components/TynnSlicePanel.tsx': { 'Why it is rejected': 'kept', 'Title': 'kept', 'Description': 'kept', 'Acceptance criteria': 'kept', 'Task title': 'kept' },
     'components/TynnSpikesPanel.tsx': { 'data-spike-decision': 'kept', '`Spike #${s.number} metric`': 'kept', '`Spike #${s.number} value`': 'kept', '`Spike #${s.number} conditions`': 'kept', 'data-spike-follow-title': 'kept', 'data-spike-follow-description': 'kept', 'data-spike-no-follow-reason': 'kept' },
+    'components/WhoHasAccess.tsx': { 'Code from your authenticator app': 'secret', '`Type ${name} to remove it`': 'confirm' },
     'components/Workspace.tsx': { 'name': 'open', 'path': 'open', 'input': 'open' },
 };

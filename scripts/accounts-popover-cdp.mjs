@@ -263,7 +263,7 @@ try {
             apartIds: [...pop.querySelectorAll('[data-accounts-per-use] [data-account]')].map((s) => s.getAttribute('data-account')),
             sparePlan: Boolean(pop.querySelector(`[data-account="${SPARE}"] [data-account-plan]`)),
             another: box(another),
-            design: Boolean(pop.querySelector('[data-design-auth]')),
+            design: /design/i.test(pop.textContent ?? '') || Boolean(pop.querySelector('[data-design-auth], [data-action*="design"]')),
         };
  })()), POP, SPARE));
     console.log(`  seen: ${JSON.stringify({ ...seen, leftText: seen.leftText.slice(0, 120) })}`);
@@ -283,7 +283,7 @@ try {
     check(!seen.sparePlan && !seen.plans.includes('unknown'), '16. no "unknown" plan chip: an account with no plan has none', JSON.stringify(seen.plans));
     check(seen.plans.includes('Pro') && seen.plans.includes('Max or Ultra'), '17. CONTROL: a known plan does draw its chip, by its name (Tynn #1236)', JSON.stringify(seen.plans));
     check(Boolean(seen.another && seen.another.width > 0 && seen.another.bottom <= seen.pop.bottom + 1), '18. Add account is there, inside the popover', JSON.stringify(seen.another));
-    console.log(`  Claude Design section: ${seen.design ? 'shown' : 'not shown (the host reports no Design state)'}`);
+    check(seen.design === false, '19. nothing in it speaks of Claude Design (Tynn #1333)');
     // A picture for the person: what this run saw.
     try {
         const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });

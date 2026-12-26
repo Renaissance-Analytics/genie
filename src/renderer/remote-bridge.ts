@@ -635,6 +635,16 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         accountsAct: (action: AccountsAction) => answer<AccountsActResult>('accounts.act', action),
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
         // THE COUNCILS (Tynn #867): what the host answers this caller; a refusal is thrown in the host's words. The host says they changed.
+        ...(local ? { access: {
+            read: () => read('access.read'),
+            newLink: (input) => answer('access.newLink', { workspaceId: input.workspaceId, capability: input.capability, expiresInDays: input.expiresInDays }),
+            endLink: (id) => answer('access.endLink', id),
+            takeAway: (person) => answer('access.takeAway', { id: person.id, by: person.by }),
+            lock: () => answer('access.lockMachine'),
+            letFewerIn: (code) => answer('access.letIn', code),
+            remove: () => answer('access.remove'),
+            addAgain: () => answer('access.addAgain'),
+        } } : {}),
         councils: {
             overview: async (more) => { const r = await call('councils.overview', ...(more ? [more] : [])); if (!r.ok) throw new Error(r.reason); return r.value as CouncilsView | null; },
             proposal: async (council, ref) => { const r = await call('councils.proposal', council, ref); if (!r.ok) throw new Error(r.reason); return r.value as ProposalView | null; },
@@ -717,7 +727,6 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         providerLogin: (agentId) => answer<SignInResult>('providerLogin', agentId),
         // The design sign-in is the machine's one (Tynn #480): the agent that offered it names nothing more.
         designLogin: () => answer<SignInResult>('logins.design'),
-        designSignIn: () => answer<SignInResult>('logins.design'),
         switchAccount: (provider, choose) => answer<SignInResult>('accounts.switch', provider, choose ?? null),
         // The banner's crash report (Tynn #897, 2c-2): genie-host's, for its owner, from any machine.
         crashReport: {
@@ -777,6 +786,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             tynnOwnerOptions: () => answer('workspaces.tynnOwnerOptions'),
             createTynnProject: (input) => answer('workspaces.createTynnProject', input),
             importedAgents: (workspaceId) => answer('workspaces.importedAgents', workspaceId),
+            restoreAgent: (workspaceId, remoteId) => answer('workspaces.restoreAgent', workspaceId, remoteId),
+            settleLeaving: (workspaceId, id, choice) => answer('workspaces.settleLeaving', workspaceId, id, choice),
             adoptAgent: (workspaceId, name, accepted) => answer('workspaces.adoptAgent', workspaceId, name, ...(accepted ? [accepted] : [])),
             previewAddFromTynn: (projectId, parent) => answer('workspaces.previewAddFromTynn', projectId, parent),
             confirmAddFromTynn: (parent, projectId) => answer('workspaces.confirmAddFromTynn', parent, projectId),
@@ -812,6 +823,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             restart: (agentId, kind) => answer('agents.restart', agentId, kind),
             previewDelete: (agentId, outcome, also) => answer('agents.previewDelete', agentId, outcome, [...also]),
             repairClaudeConfig: (agentId, agreed) => answer('agents.repairClaudeConfig', agentId, agreed),
+            switchOffCodexEntry: (agentId, agreed) => answer('agents.switchOffCodexEntry', agentId, agreed),
+            putBackCodexEntry: (agentId, id) => answer('agents.putBackCodexEntry', agentId, id),
             delete: (agentId, outcome, also, handoff) => answer('agents.delete', agentId, outcome, [...also], handoff === true),
             switchDriver: (agentId, to) => answer('agents.switchDriver', agentId, to),
             setBudget: (agentId, usd) => {

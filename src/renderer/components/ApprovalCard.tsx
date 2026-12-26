@@ -3,9 +3,12 @@ import { useState, type ReactNode } from 'react';
 import { AUTONOMY_UNTRUSTED } from '../../core/agent-ops.js';
 import type { Approval, OptionTone } from '../../core/approval.js';
 import type { DeckLine } from '../../core/deck.js';
+import { approvalKey } from '../../core/approval-answering.js';
+import { approvalChoice } from '../../core/keys.js';
 import { visibleApprovalText, type ApprovalTextPart } from '../../core/approval-text.js';
 import { foldApproval, type ApprovalBlock } from '../../core/fold-approval.js';
 import { isAlertUrl } from '../../core/security-notices.js';
+import { useApprovalHold } from '../approval-hold.js';
 import { useOnlyLook } from '../only-look.js';
 
 /**
@@ -70,6 +73,15 @@ export interface ApprovalCardProps {
     compact?: boolean | undefined;
     /** The button that opens all of it on its own page, beside the answers. */
     read?: ReactNode;
+    /** Which request it draws, where `approval` does not carry it (a Deck item: `sentKey`). */
+    heldAs?: string | undefined;
+    /**
+     * THE BUTTONS STAY WHERE THEY ARE (Tynn #1332) when what became of an answer is said. A card that lies on something, the
+     * chat's on its composer and a notice on the window's edge, grows upwards: there it is said above the buttons. Elsewhere below.
+     */
+    growsUp?: boolean | undefined;
+    /** Whether A and D answer this one. Its letters stand only on the two buttons they press. */
+    keys?: boolean | undefined;
 }
 
 /** Genie's labels on a line that warns: such a line is never folded away. */
@@ -77,9 +89,6 @@ const WARNS: ReadonlySet<string | undefined> = new Set(['Careful', 'Unusual']);
 
 /** Where "Trust this workspace" stands on a card. */
 export type CardTrustPhase = 'idle' | 'pending' | 'trusted' | { readonly failed: string };
-
-/** The board's key hints on the two decisions the keys reach (§4.2 `a` / `d`). */
-const KEY_HINT: Partial<Record<OptionTone, string>> = { ok: 'A', bad: 'D' };
 
 /**
  * THE NOTE (beta.33 item 16; the owner: "I rejected with a note in the rejection but compass did not get the rejection
@@ -106,8 +115,10 @@ export function ApprovalCard(props: ApprovalCardProps) {
     };
     // One that may only look reads what is asked (Tynn #1265): no answer, no note, no trust step (an alert's page opens on this machine). A note begun is still there after.
     const looking = useOnlyLook() !== null;
+    const { off, pressed } = useApprovalHold(props.heldAs ?? approvalKey(props.approval));
+    const answered = (optionId: string, words: string): void => { pressed(); props.onAnswer(optionId, words); };
     const shown = looking ? { ...props, approval: { ...props.approval, options: props.approval.options.filter((o) => isAlertUrl(o.link)) }, noNote: true, onTrustWorkspace: undefined, refusal: null } : props;
-    return <ApprovalCardView {...shown} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={setWhole} />;
+    return <ApprovalCardView {...shown} onAnswer={answered} off={off} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={setWhole} />;
 }
 
 /** All of an approval's text (core/approval-text.ts). The toast draws this too. */
@@ -115,7 +126,7 @@ export function ApprovalText({ text, parts }: { text: string; parts?: readonly A
     return <>{(parts ?? visibleApprovalText(text)).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
 }
 
-export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, noteOpen = false, onOpenNote, whole = false, onWhole }: ApprovalCardProps & { note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
+export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, growsUp = false, keys = !flat && !compact, off = false, noteOpen = false, onOpenNote, whole = false, onWhole }: ApprovalCardProps & { off?: boolean; note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
     const command = approval.command && approval.command !== approval.question ? approval.command : null;
     const blocks: ApprovalBlock[] = compact ? [
         { text: approval.question, columns: 44 },
@@ -136,6 +147,14 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
     const canTrust = approval.why === AUTONOMY_UNTRUSTED && onTrustWorkspace !== undefined;
     // The board's heading and meta, each only when the request reported the piece; the question itself always.
     const heading = approval.tool ? `${agentName ? `${agentName} asks` : 'asks'} to run ${approval.tool}` : null;
+    /** The letter that presses this button: `approvalChoice` is what the keys ask too. */
+    const letterOf = (id: string): string | null => (!keys ? null : approvalChoice(approval, 'allow') === id ? 'A' : approvalChoice(approval, 'deny') === id ? 'D' : null);
+    const said = growsUp ? 'mb-2 text-xs' : 'mt-2 text-xs';
+    // Pressed, and on its way: said, besides the button that turns (Tynn #1255). Refused: why, here, where the press was.
+    const became = <>
+        {answering !== null && answering !== '' ? <div data-approval-sending="" role="status" className={`${said} text-[var(--fg-3)]`}>Sending your answer</div> : null}
+        {refusal ? <div data-approval-refusal="" role="alert" className={`${said} text-[var(--danger)]`}>{refusal}</div> : null}
+    </>;
     const meta = approval.toolCallId ? `tool_call ${approval.toolCallId.replace(/^toolu_/, '').slice(0, 4)} · 1 of 1 pending` : null;
     return (
         <div
@@ -192,14 +211,15 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
             ) : canTrust && typeof trust === 'object' ? (
                 <div data-approval-trust-failed="" role="alert" className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--danger)]">
                     <span>Couldn’t trust this workspace: {trust.failed}</span>
-                    <Button size="xs" type="button" icon="rotate-ccw" data-action="approval-trust-retry" onClick={onTrust}>Retry</Button>
+                    <Button size="xs" type="button" icon="rotate-ccw" data-action="approval-trust-retry" disabled={off} onClick={onTrust}>Retry</Button>
                 </div>
             ) : canTrust ? (
                 <div className="mb-2">
-                    <Button size="xs" type="button" icon="shield-check" data-action="approval-trust-workspace" loading={trust === 'pending'} disabled={trust === 'pending'} onClick={onTrust}>Trust this workspace</Button>
+                    <Button size="xs" type="button" icon="shield-check" data-action="approval-trust-workspace" loading={trust === 'pending'} disabled={off || trust === 'pending'} onClick={onTrust}>Trust this workspace</Button>
                 </div>
             ) : null}
 
+            {growsUp ? became : null}
             {/* An optional note, sent with the answer — the agent is told "You rejected …: <note>" (item 16). */}
             {noNote || !noteShown ? null : <Input
                 autoFocus={noteOpen && note === ''}
@@ -224,22 +244,20 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                         // Once an answer is in flight the buttons stop accepting a second press.
                         // The provider is blocked on a single promise; a second answer resolves
                         // nothing and the second press would look ignored.
-                        disabled={answering !== null}
+                        disabled={answering !== null || off}
                         loading={answering === option.id}
                         onClick={() => onAnswer(option.id, note)}
-                        className={`rounded-md border px-2.5 py-1 text-xs disabled:opacity-50 ${TONE[option.tone]}`}
+                        // What turns stands in the label's place, not beside it: the button stays as wide, and none beside it moves (Tynn #1332).
+                        className={`relative rounded-md border px-2.5 py-1 text-xs disabled:opacity-50 [&>.animate-spin]:absolute ${TONE[option.tone]}`}
                     >
-                        {option.label}
-                        {!flat && KEY_HINT[option.tone] ? <span data-key-hint={KEY_HINT[option.tone]} className="ml-1.5 rounded-sm border border-current/30 px-1 font-mono text-[10px] opacity-70">{KEY_HINT[option.tone]}</span> : null}
+                        <span className={answering === option.id ? 'opacity-0' : undefined}>{option.label}</span>
+                        {letterOf(option.id) ? <span data-key-hint={letterOf(option.id)} className={`ml-1.5 rounded-sm border border-current/30 px-1 font-mono text-[10px] ${answering === option.id ? 'opacity-0' : 'opacity-70'}`}>{letterOf(option.id)}</span> : null}
                     </Button>
                 )))}
                 {read}
                 {noNote || noteShown || !onOpenNote ? null : <Button size="xs" type="button" variant="ghost" icon="pencil" data-approval-note-open="" title={noteFor} disabled={answering !== null} onClick={onOpenNote} className="text-xs">Add a note</Button>}
             </div>
-            {/* Pressed, and on its way: said, besides the button that turns (Tynn #1255). */}
-            {answering !== null && answering !== '' ? <div data-approval-sending="" role="status" className="mt-2 text-xs text-[var(--fg-3)]">Sending your answer</div> : null}
-            {/* The host would not take the last answer: say why, here, where the press was. The buttons above are live again. */}
-            {refusal ? <div data-approval-refusal="" role="alert" className="mt-2 text-xs text-[var(--danger)]">{refusal}</div> : null}
+            {growsUp ? null : became}
         </div>
     );
 }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const observed = vi.hoisted(() => ({
     launches: [] as { args: readonly string[]; env: NodeJS.ProcessEnv | undefined }[],
-    fault: null as 'exit-without-verification' | 'unexpected-output' | 'premature-verification' | 'replayed-nonce' | 'die-after-staging' | 'hang-after-staging' | 'closed-stdin' | 'stdin-eof' | null,
+    fault: null as 'exit-without-verification' | 'unexpected-output' | 'premature-verification' | 'replayed-nonce' | 'die-after-staging' | 'hang-after-staging' | 'closed-stdin' | 'stdin-eof' | 'another-account' | null,
     challenges: [] as string[],
     nativeFailures: [] as { killed: boolean; code: unknown; signal: unknown }[],
     nativeAliveAtEof: false,
@@ -33,7 +33,10 @@ vi.mock('node:child_process', async (original) => {
                 if (['die-after-staging', 'hang-after-staging', 'replayed-nonce'].includes(observed.fault) && !originalScript.includes(verification)) throw new Error('Late-stage fault requires the actual staged verifier');
                 const oldNonce = observed.challenges[0];
                 if (observed.fault === 'replayed-nonce' && !oldNonce) throw new Error('Replay requires a prior completed write');
-                const script = observed.fault === 'exit-without-verification' ? 'exit 0'
+                const owners = '$owners=@($identity.User.Value,$identity.Owner.Value)';
+                if (observed.fault === 'another-account' && !originalScript.includes(owners)) throw new Error('The owner fault requires the actual clearing');
+                const script = observed.fault === 'another-account' ? originalScript.replace(owners, "$owners=@('S-1-5-18')")
+                    : observed.fault === 'exit-without-verification' ? 'exit 0'
                     : observed.fault === 'premature-verification'
                         ? "[Console]::Out.WriteLine('PRIVATE_CREDENTIAL_PREPARED');[Console]::Out.WriteLine('PRIVATE_CREDENTIAL_VERIFIED');exit 0"
                         : observed.fault === 'replayed-nonce' ? originalScript.replace(verification, `Send-PrivateSignal 'PRIVATE_CREDENTIAL_VERIFIED:${oldNonce}'`)
@@ -100,7 +103,7 @@ vi.mock('node:fs/promises', async (original) => {
     } };
 });
 
-import { preparePrivateCredential, setPrivateCredentialFailureLog, useAclHelper, writePrivateCredential } from '../src/main/private-credentials.js';
+import { preparePrivateCredential, setPrivateCredentialFailureLog, useAclHelper, writePrivateCredential, writesEnded } from '../src/main/private-credentials.js';
 
 // These drive a launch per write, the path a helper falls back to. Its own count is in test/windows-helper-real.test.ts.
 useAclHelper(null);
@@ -235,7 +238,7 @@ describe.skipIf(process.platform !== 'win32')('credential write native launch bu
         expect((await readdir(root, { recursive: true })).some((name) => name.endsWith('.tmp'))).toBe(false);
     }, 180_000);
 
-    it('refuses an unfinished staging file on the next preparation without changing or deleting stored data', async () => {
+    it('refuses an unfinished staging file whose write is not known to be over, without changing or deleting stored data', async () => {
         const root = await mkdtemp(join(tmpdir(), 'genie-acl-restart-')); roots.push(root);
         const directory = join(root, 'private-keys'); await mkdir(directory);
         const file = join(directory, 'credential.json'); await writeFile(file, 'previous encrypted bytes');
@@ -246,6 +249,41 @@ describe.skipIf(process.platform !== 'win32')('credential write native launch bu
         expect(observed.launches.length, 'startup refuses the orphan before changing any ACL').toBe(0);
         expect(await readFile(file, 'utf8')).toBe('previous encrypted bytes');
         expect(await readFile(temp, 'utf8')).toBe('unfinished encrypted bytes');
+    }, 180_000);
+
+    // Tynn #1338. An unprivileged test cannot give a file away, so the account it is asked to belong to is another one.
+    it.each(['preparation', 'write'] as const)('refuses, on the next %s, staging files that belong to another account, although their writes are over: all stay', async (next) => {
+        const root = await mkdtemp(join(tmpdir(), 'genie-acl-owner-')); roots.push(root);
+        const directory = join(root, 'private-keys'); await mkdir(directory);
+        const file = join(directory, 'credential.json'); await writeFile(file, 'previous encrypted bytes');
+        const left = ['1', '2'].map((n) => `${file}.00000000-0000-4000-8000-00000000000${n}.tmp`);
+        for (const temp of left) await writeFile(temp, 'unfinished encrypted bytes');
+        writesEnded(left);
+        observed.fault = 'another-account';
+
+        await expect(next === 'write' ? writePrivateCredential(file, 'new encrypted bytes') : preparePrivateCredential(file)).rejects.toThrow('Private Tynn credential permissions could not be secured.');
+
+        for (const temp of left) expect(await readFile(temp, 'utf8')).toBe('unfinished encrypted bytes');
+        expect(await readFile(file, 'utf8')).toBe('previous encrypted bytes');
+        // The control: with this person's own account they go.
+        observed.fault = null;
+        await preparePrivateCredential(file);
+        expect(await readdir(directory)).toEqual(['credential.json']);
+    }, 180_000);
+
+    // Tynn #1338: known to be over, it is cleared by that same one process, and never read or adopted.
+    it.each(['preparation', 'write'] as const)('clears a staging file whose write is known to be over on the next %s, with one native process', async (next) => {
+        const root = await mkdtemp(join(tmpdir(), 'genie-acl-over-')); roots.push(root);
+        const directory = join(root, 'private-keys'); await mkdir(directory);
+        const file = join(directory, 'credential.json'); await writeFile(file, 'previous encrypted bytes');
+        const temp = `${file}.00000000-0000-4000-8000-000000000000.tmp`; await writeFile(temp, 'unfinished encrypted bytes');
+        writesEnded([temp]);
+
+        if (next === 'write') await writePrivateCredential(file, 'new encrypted bytes'); else await preparePrivateCredential(file);
+
+        expect(observed.launches.length).toBe(1);
+        expect(await readdir(directory)).toEqual(['credential.json']);
+        expect(await readFile(file, 'utf8')).toBe(next === 'write' ? 'new encrypted bytes' : 'previous encrypted bytes');
     }, 180_000);
 
     it('refuses a bounded late-stage hang in words, preserves the old credential and cleans the owned stage', async () => {

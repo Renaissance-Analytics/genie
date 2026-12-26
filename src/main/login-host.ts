@@ -64,8 +64,8 @@ export interface LoginHostOptions {
     /** The host book's account, to refuse a provider it does not know; it sets no environment (Tynn #753). */
     accountFor?: (provider: string, accountId?: string) => (ProviderAccountHome & { id?: string; label?: string; configDir?: string; method?: 'subscription' | 'console'; identity?: { readonly email: string | null } }) | null;
     onSignedIn: (provider: string, accountId?: string) => void;
-    /** The Claude Design login window ended (there is no status to ask), for the account it opened as: the agents that waited are told to retry. */
-    onDesignLoginEnded?: ((accountId: string | undefined) => void) | undefined;
+    /** The Claude Design login window ended (there is no status to ask): the agents that waited are told to retry. */
+    onDesignLoginEnded?: (() => void) | undefined;
     /** Whether a Claude sign-in is running in that account folder: one Claude Code signs in to a folder at a time (Tynn #1011). */
     folderBusy?: ((configDir: string) => boolean) | undefined;
     /** The provider CLI's resolved path, when it is not simply on PATH (`providerBinary`). */
@@ -213,7 +213,7 @@ export class LoginHost {
     async #finish(live: Live): Promise<void> {
         try {
             if (live.provider === DESIGN_LOGIN) {
-                this.#options.onDesignLoginEnded?.(live.accountId);
+                this.#options.onDesignLoginEnded?.();
                 return;
             }
             const known = providerLogin(live.provider);

@@ -15,7 +15,6 @@ import { AccountFailure } from './AccountFailure.js';
 import { AccountSettingsFollow } from './AccountSettingsFollow.js';
 import { AddAccountForm } from './AddAccountForm.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
-import { DesignAuthRow } from './DesignAuthRow.js';
 import { RowMenu } from './RowMenu.js';
 import type { RowAction } from './hosting-rows.js';
 import { UsageFailureNote } from './UsageFailureNote.js';
@@ -44,11 +43,9 @@ export interface AccountsSettingsProps {
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
     readonly now?: number | undefined;
-    /** Design sign-in, as the active Claude account (Tynn #480, #1161). */
-    readonly onDesignSignIn?: (() => void) | undefined;
 }
 
-export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, now, onDesignSignIn }: AccountsSettingsProps) {
+export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, now }: AccountsSettingsProps) {
     const at = now ?? Date.now();
     // Tynn #1084: open, this page asks for readings (under the probe's 15-min rules), and every 5 min while it stays open.
     const act = useRef(onAct);
@@ -92,7 +89,6 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                         ? <AddAccount provider={p.provider} onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => (f.provider ?? 'claude') === p.provider && !p.accounts.some((a) => a.id === f.accountId))} />
                         /* USE ANOTHER ACCOUNT (Tynn #850): naming no account, even with one known. */
                         : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>}
-                    {p.provider === 'claude' && snapshot.design ? <DesignAuthRow design={snapshot.design} account={p.accounts.find((a) => a.active)?.label} onSignIn={onDesignSignIn} /> : null}
                     {p.follow && onAct ? <AccountSettingsFollow provider={p.provider} view={p.follow} onAct={onAct} /> : null}
                 </div>
             ))}

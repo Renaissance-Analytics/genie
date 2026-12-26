@@ -13,6 +13,7 @@ import {
     resolveDefaultShell,
 } from '@particle-academy/fancy-term-host';
 import type { PtyOpened, PtyPort, PtySpawnOptions } from './terminal-host.js';
+import { terminalCloser, type ClosingPorts } from './terminal-closing.js';
 
 /**
  * `fancy-term-host` behind Genie's `PtyPort`.
@@ -74,6 +75,8 @@ export interface FancyTermPortOptions {
      * override, and `bash` is looked up on PATH like any program. Elsewhere it is never asked.
      */
     gitBash?: () => string | null;
+    /** For a person's terminals: Codex in front is asked to quit before its terminal ends (terminal-closing.ts). Absent or `null` = every pty ends at once. */
+    closing?: ClosingPorts | null;
 }
 
 export interface GitBashPorts {
@@ -139,6 +142,10 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
     const dataListeners = new Set<(id: string, data: string, position?: TerminalDataPosition) => void>();
     const exitListeners = new Set<(id: string, exitCode: number, position?: TerminalPosition) => void>();
     const cwdListeners = new Set<(id: string, cwd: string) => void>();
+    const closer = options.closing ? terminalCloser(backend, options.closing) : null;
+    /** Each live pty's process, for the closer. */
+    const pids = new Map<string, number>();
+    const closing = (id: string): boolean => closer?.closing(id) ?? false;
     // Each listener on its own (core/fan-out.ts): one that throws never reaches the engine, whose final flush during a
     // pty's exit is where a throw costs the exit.
     backend.on('data', (id, data) => {
@@ -148,7 +155,7 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
     backend.on('exit', (id, payload) => {
         // The engine reports `{ exitCode, signal? }`; the host wants the code. Flattening here
         // keeps `TerminalHost` ignorant of the engine's payload shape.
-        const position = counters.get(id)?.snapshot(); counters.delete(id);
+        const position = counters.get(id)?.snapshot(); counters.delete(id); pids.delete(id);
         fanOut(exitListeners, position ? [id, payload.exitCode, position] : [id, payload.exitCode], 'terminal exit');
     });
     // A shell's folder after `cd` (Tynn #1140): TerminalHost keeps it, so a moved workspace reopens the terminal there.
@@ -198,16 +205,22 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
                     backend.kill(created.id);
                     throw new Error(`the terminal engine could not spawn ${created.shell || command} (pid ${created.pid}) in ${spawn.cwd}`);
                 }
+                pids.set(created.id, created.pid);
                 return { id: created.id, pid: created.pid, shell: created.shell, scrollback: created.scrollback };
                 } catch (error) { counters.delete(id); throw error; }
         },
         position: id => counters.get(id)?.snapshot() ?? null,
-        write: (id, data) => backend.write(id, data),
-        resize: (id, cols, rows) => backend.resize(id, cols, rows),
-        kill: (id) => backend.kill(id),
+        // A terminal being ended is gone for whoever asks: nothing typed reaches it any more.
+        write: (id, data) => !closing(id) && backend.write(id, data),
+        resize: (id, cols, rows) => !closing(id) && backend.resize(id, cols, rows),
+        kill: (id) => {
+            const pid = pids.get(id);
+            return closer && pid !== undefined ? closer.close(id, pid) : backend.kill(id);
+        },
+        ...(closer ? { settled: (withinMs: number) => closer.settled(withinMs) } : {}),
         scrollback: (id) => backend.getScrollback(id),
         // Asked of the engine every time (the supervisor's liveness check): never a set this adapter remembers.
-        ...(backend.isLive ? { isLive: (id: string) => backend.isLive!(id) } : {}),
+        ...(backend.isLive ? { isLive: (id: string) => !closing(id) && backend.isLive!(id) } : {}),
         onData(listener) {
             dataListeners.add(listener);
             return () => dataListeners.delete(listener);

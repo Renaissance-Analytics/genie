@@ -226,8 +226,8 @@ async function launch(tag) {
 const toast = (part) => ev((want) => [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((t) => t.getAttribute('data-approval-toast').includes(want))?.textContent ?? null, part);
 const shown = (part) => until(`the toast of ${part}`, () => toast(part), 45_000);
 const gone = (part) => until(`the toast of ${part} to leave`, async () => (await toast(part)) === null, 45_000);
-/** A real press on the toast's own button. */
-const press = (part, option) => ev((want, opt) => { const t = [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((x) => x.getAttribute('data-approval-toast').includes(want)); const b = t?.querySelector(`[data-approval-option="${opt}"]`); if (!b) return false; b.click(); return true; }, part, option);
+/** A press on the toast's own button, once it takes one: a request's answers are off for its first half second (Tynn #1332). */
+const press = (part, option) => ev(async (want, opt) => { const find = () => [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((x) => x.getAttribute('data-approval-toast').includes(want))?.querySelector(`[data-approval-option="${opt}"]`); let b = find(); for (let i = 0; i < 60 && (!b || b.disabled); i += 1) { await new Promise((r) => setTimeout(r, 50)); b = find(); } if (!b || b.disabled) return false; b.click(); return true; }, part, option);
 /** Its "Add a note" pressed, when its field is not there yet (Tynn #1255). */
 const openNote = async (part) => {
     await ev((want) => { [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((x) => x.getAttribute('data-approval-toast').includes(want))?.querySelector('[data-approval-note-open]')?.click(); return true; }, part);
@@ -348,10 +348,12 @@ async function smallEnough(step, what, total) {
 /**
  * Pressed: whether its card went with the press itself (`atOnce`: before anything a host says can have been heard; this host
  * answers in some 20 ms, so a card that waited for it looked as quick), how long the card is still drawn, and the item still on the host's Deck, in ms (-1: over 25 s). */
-const pressed = (id, option) => ev((want, opt) => {
+const pressed = (id, option) => ev(async (want, opt) => {
     const mine = () => [...document.querySelectorAll('[data-approval-toast]')].find((t) => t.getAttribute('data-approval-toast') === want);
-    const button = mine()?.querySelector(`[data-approval-option="${opt}"]`);
-    if (!button) return { atOnce: false, card: null, host: null };
+    const find = () => mine()?.querySelector(`[data-approval-option="${opt}"]`);
+    let button = find();
+    for (let i = 0; i < 60 && (!button || button.disabled); i += 1) { await new Promise((r) => setTimeout(r, 50)); button = find(); }
+    if (!button || button.disabled) return { atOnce: false, card: null, host: null };
     const start = performance.now(), took = async (over) => { while (performance.now() - start < 25_000) { if (await over()) return Math.round(performance.now() - start); await new Promise((r) => setTimeout(r, 15)); } return -1; };
     button.click();
     const atOnce = (async () => { for (let i = 0; i < 10; i += 1) await null; return !mine(); })();

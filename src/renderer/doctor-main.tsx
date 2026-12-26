@@ -5,6 +5,7 @@ import { answeringFor, refusalFor } from '../core/approval-answering.js';
 import type { OsaFacts } from '../core/osa-home.js';
 import { DoctorApp, type DoctorBridge, type DoctorDetail } from './DoctorApp.js';
 import { registerAppIcons } from './icons.js';
+import { ApprovalHold, ApprovalHoldContext } from './approval-hold.js';
 import { useApprovalAnswers } from './use-approval-answers.js';
 import './styles.css';
 
@@ -47,4 +48,4 @@ initTheme();
 const host = document.getElementById('root');
 if (!host) throw new Error('#root is missing from doctor.html');
 const bridge = window.genieDoctor;
-createRoot(host).render(bridge ? <Doctor bridge={bridge} /> : <p style={{ padding: 16 }}>The doctor window’s bridge is missing.</p>);
+createRoot(host).render(bridge ? <ApprovalHoldContext.Provider value={new ApprovalHold()}><Doctor bridge={bridge} /></ApprovalHoldContext.Provider> : <p style={{ padding: 16 }}>The doctor window’s bridge is missing.</p>);

@@ -3,6 +3,7 @@ import { OS_AGENT_NAME } from './os-agent.js';
 import { isAcpProvider, type AcpProvider } from './engine.js';
 import type { IssueWatchSetting } from './issue-watch.js';
 import type { CarryOver } from './carry-over.js';
+import type { McpLeftOut } from './codex-not-used.js';
 
 /**
  * ONE ID, MINTED ONCE, USED BY EVERY SUBSYSTEM.
@@ -144,6 +145,8 @@ export interface AgentRecord {
     readonly mcpOn?: readonly string[];
     /** Every MCP server one of its sessions reported, by name: what its Settings can list while it is not running. */
     readonly mcpSeen?: readonly string[];
+    /** The entries of Codex's files its last start went without (Tynn #1246, core/codex-not-used.ts). Absent = none. */
+    readonly mcpLeftOut?: readonly McpLeftOut[];
     /**
      * SKILLS SWITCHED OFF FOR THIS AGENT (Tynn #1114), by the name its CLI reports: denied to its provider at its next
      * session start (core/agent-skill-switches.ts skillPolicyOptions). Absent = none.

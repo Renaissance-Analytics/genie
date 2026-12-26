@@ -159,8 +159,8 @@ export function knownHosts(storage: TokenStorage, held?: { hosts(): string[]; fo
 type ListedWorkstations = { readonly ok: true; readonly workstations: readonly { readonly id: string; readonly sessionOnly?: boolean | undefined }[] } | { readonly ok: false };
 
 /**
- * REMEMBER A TYNN WORKSTATION THIS DEVICE CONNECTED TO, unless a share link let it in (Tynn #1299): that is a pass for one
- * visit. Only Tynn's list tells the two apart, so one it does not name, or a list that cannot be read, is not remembered.
+ * REMEMBER A TYNN WORKSTATION THIS DEVICE CONNECTED TO, unless a share link let it in (Tynn #1299): that is listed by
+ * Tynn while the link lasts, and nowhere once it is over. Only Tynn's list tells the two apart, so one it does not name, or a list that cannot be read, is not remembered.
  */
 export async function rememberWorkstation(hosts: Pick<ReturnType<typeof knownHosts>, 'noteConnected'>, list: () => Promise<ListedWorkstations>, seen: { id: string; name: string | null; at: number }): Promise<void> {
     const said = await list().catch(() => null);

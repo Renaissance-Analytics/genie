@@ -274,8 +274,8 @@ const saidOnce = async (title) => {
 const agentRuns = (id) => ev((want) => window.genieTest.agentDetail(want).then((d) => d?.session?.running === true), id);
 const shown = (id) => until(`the toast of ${id}`, () => toast(id));
 const gone = (id) => until(`the toast of ${id} to leave`, async () => (await toast(id)) === null);
-/** A real press on the toast's own button. */
-const press = (id, option) => ev((want, opt) => { const b = document.querySelector(`[data-approval-toast^="tynnreq_${want}"] [data-approval-option="${opt}"]`); if (!b) return false; b.click(); return true; }, id, option);
+/** A press on the toast's own button, once it takes one: a request's answers are off for its first half second (Tynn #1332). */
+const press = (id, option) => ev(async (want, opt) => { const find = () => document.querySelector(`[data-approval-toast^="tynnreq_${want}"] [data-approval-option="${opt}"]`); let b = find(); for (let i = 0; i < 60 && (!b || b.disabled); i += 1) { await new Promise((r) => setTimeout(r, 50)); b = find(); } if (!b || b.disabled) return false; b.click(); return true; }, id, option);
 const agents = () => ev('window.genieTest.snapshot().then((s) => s.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId })))');
 /** What the workspace's row in the sidebar shows for its newest unseen event ('approval' = the hand; '' = nothing). */
 const cueHere = () => ev((ws) => document.querySelector(`[data-workspace="${ws}"] [data-cue-slot]`)?.getAttribute('data-cue-slot') ?? null, WORKSPACE);
@@ -388,8 +388,8 @@ try {
     tynn.down = true;
     await press('ask-4', 'approve');
     const refused = await until('the toast to say why', async () => { const t = await toast('ask-4'); return t?.includes('did not take your answer') ? t : null; }, 20_000);
-    const live = await ev(`(() => { const b = document.querySelector('[data-approval-toast^="tynnreq_ask-4"] [data-approval-option="approve"]'); return Boolean(b) && !b.disabled; })()`);
-    check(Boolean(refused) && live && !(await agents()).some((a) => a.name === 'auditor'), '6-it-stays-says-why-and-can-be-answered-again', String(refused).slice(0, 220));
+    const live = await until('its Approve to take a press again', () => ev(`(() => { const b = document.querySelector('[data-approval-toast^="tynnreq_ask-4"] [data-approval-option="approve"]'); return Boolean(b) && !b.disabled; })()`), 5_000);
+    check(Boolean(refused) && live === true && !(await agents()).some((a) => a.name === 'auditor'), '6-it-stays-says-why-and-can-be-answered-again', String(refused).slice(0, 220));
     await shot('5-tynn-did-not-take-the-answer');
 
     // 9. THE ANSWER WAS LOST (Tynn #1196): Tynn did approve it, no answer reaches Genie. It is said, with Try again.

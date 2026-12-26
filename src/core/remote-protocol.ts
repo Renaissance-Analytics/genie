@@ -68,6 +68,16 @@ export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
 export const COMPLIANCE_METHODS = ['compliance.scope', 'compliance.record', 'compliance.answer', 'compliance.reviews', 'compliance.report', 'compliance.guides', 'compliance.run', 'compliance.stop'] as const;
 export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
 
+/**
+ * WHO HAS ACCESS TO THIS MACHINE (Tynn #1292): Settings > Network > Who has access, and nothing else, asks these. Every one is
+ * `local`: this machine's own window. No other machine's window, phone or guest has them, whatever control it has, and no agent
+ * tool does; Tynn takes the machine from this Genie's pairing, so none of them names one (main/who-has-access.ts).
+ */
+export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink', 'access.takeAway',
+    // Lock it, narrow whom it lets in, take it off Tynn and put it back (Tynn #1293). There is no unlock and no way to widen: those are Tynn's.
+    'access.lockMachine', 'access.letIn', 'access.remove', 'access.addAgain'] as const;
+export type AccessMethod = (typeof ACCESS_METHODS)[number];
+
 export const REMOTE_METHODS = [
     'snapshot',
     'agentDetail',
@@ -89,6 +99,8 @@ export const REMOTE_METHODS = [
     'answerApproval',
     'agents.restart',
     'agents.repairClaudeConfig',
+    'agents.switchOffCodexEntry',
+    'agents.putBackCodexEntry',
     'agents.previewDelete',
     'agents.delete',
     'agents.switchDriver',
@@ -137,6 +149,9 @@ export const REMOTE_METHODS = [
     'workspaces.createTynnProject',
     'workspaces.importedAgents',
     'workspaces.adoptAgent',
+    // An agent archived in Tynn brought back, and one deleted here that is not archived yet (Tynn #1275).
+    'workspaces.restoreAgent',
+    'workspaces.settleLeaving',
     'workspaces.previewAddFromTynn',
     'workspaces.confirmAddFromTynn',
     'workspaces.hibernate',
@@ -277,6 +292,7 @@ export const REMOTE_METHODS = [
     ...ACTIVITY_LOG_METHODS,
     ...COUNCILS_METHODS,
     ...COMPLIANCE_METHODS,
+    ...ACCESS_METHODS,
 ] as const;
 export type RemoteMethod = (typeof REMOTE_METHODS)[number];
 
@@ -380,6 +396,9 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'agents.restart': 'write',
     // Claude Code's damaged .claude.json put right, after a yes (Tynn #1226): a write, agent-scoped, with full control of the host (remote-host.ts FULL_CONTROL_ONLY).
     'agents.repairClaudeConfig': 'write',
+    // An entry of the workspace's .codex/config.toml (Tynn #1246), off after a yes and put back: the same.
+    'agents.switchOffCodexEntry': 'write',
+    'agents.putBackCodexEntry': 'write',
     'agents.previewDelete': 'read',
     'agents.delete': 'write',
     'agents.switchDriver': 'write',
@@ -443,6 +462,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     // "It came with agents" (Add workspace parity item 6): the unregistered `.agents/*` is a read; adopting one registers it.
     'workspaces.importedAgents': 'read',
     'workspaces.adoptAgent': 'write',
+    'workspaces.restoreAgent': 'write',
+    'workspaces.settleLeaving': 'write',
     'workspaces.previewAddFromTynn': 'read',
     'workspaces.confirmAddFromTynn': 'write',
     'workspaces.hibernate': 'write',
@@ -581,6 +602,14 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'compliance.guides': 'read',
     'compliance.run': 'write',
     'compliance.stop': 'write',
+    'access.read': 'local',
+    'access.newLink': 'local',
+    'access.endLink': 'local',
+    'access.takeAway': 'local',
+    'access.lockMachine': 'local',
+    'access.letIn': 'local',
+    'access.remove': 'local',
+    'access.addAgain': 'local',
 };
 
 /**
@@ -597,7 +626,7 @@ export function capabilityOf(method: RemoteMethod): RemoteCapability {
 }
 
 /** Methods whose FIRST argument is an agent id — what a guest's workspace scope is checked against. */
-export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages', 'agents.typing', 'agents.restart', 'agents.repairClaudeConfig', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose'];
+export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages', 'agents.typing', 'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose'];
 /** Methods whose FIRST argument is a workspace id. */
 export const WORKSPACE_SCOPED_METHODS: readonly RemoteMethod[] = [...COMPLIANCE_METHODS, 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'workspaces.setMcpServer', 'addAgent', 'activity', 'terminals.open', 'terminals.scratch', 'terminals.attach', 'terminals.list', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.listRepos', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.settings', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.commitsSince', 'workspaces.locateRepo', 'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'files.children', 'files.open', 'files.readMedia', 'files.upload', 'files.openExternal', 'files.reveal'];
 

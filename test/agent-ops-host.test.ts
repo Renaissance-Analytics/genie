@@ -16,7 +16,7 @@ import { deleteAgent, diagnose, previewDelete, restartAgent, setBudget, switchDr
 const record = (over: Partial<AgentRecord> = {}): AgentRecord =>
     ({ id: 'agent_a', workspaceId: 'tynn', provider: 'claude', name: 'atlas', instructions: '.agents/atlas/AGENT.md', threadId: 'sess-1', createdAt: 't', lastUsedAt: 't', mode: 'manual', accessScope: 'self', ...over }) as unknown as AgentRecord;
 
-function fakes(over: { record?: AgentRecord; probe?: LiveSession | null; manifest?: string | null; installed?: boolean; signedIn?: boolean; linked?: string[]; models?: Record<string, ModelChoices>; realPaths?: Record<string, string | null>; handoffLandsAfterMs?: number | null } = {}) {
+function fakes(over: { record?: AgentRecord; probe?: LiveSession | null; manifest?: string | null; installed?: boolean; signedIn?: boolean; linked?: string[]; models?: Record<string, ModelChoices>; realPaths?: Record<string, string | null>; handoffLandsAfterMs?: number | null; trash?: { ok: false; reason: string }; archive?: 'written' | 'full'; leaveTynn?: AgentOpsPorts['leaveTynn'] } = {}) {
     let current: AgentRecord | null = over.record ?? record();
     const calls: string[] = [];
     const asked: string[] = [];
@@ -55,10 +55,11 @@ function fakes(over: { record?: AgentRecord; probe?: LiveSession | null; manifes
         ...(over.models ? { models: { get: async (provider: string) => over.models![provider] ?? { ok: false, provider, reason: 'no list' } } } : {}),
         cwdFor: () => '/w/tynn',
         workspacePathFor: () => '/w/tynn',
-        removeDir: async (path) => { calls.push(`rmdir:${path}`); },
+        toTrash: async (_r, rels) => { calls.push(`trash:${rels.join(',')}`); return over.trash ?? { ok: true, undo: async () => { calls.push('untrash'); } }; },
+        ...(over.archive ? { archive: { outlook: async () => 'archives' as const, begin: async (r: AgentRecord) => { calls.push(`archive:${r.id}`); if (over.archive === 'full') throw new Error('ENOSPC'); return { done: () => { calls.push('archive-done'); }, undo: async () => { calls.push('unarchive'); } }; } } } : {}),
+        ...(over.leaveTynn ? { leaveTynn: over.leaveTynn } : {}),
         // The filesystem's own answer for where a path really is (symlinks followed); `null` = nothing there.
         realPath: async (path) => (over.realPaths && resolve(path) in over.realPaths ? over.realPaths[resolve(path)]! : resolve(path)),
-        removeHandoff: async (r) => { calls.push(`rmhandoff:${r.name}`); },
         // A fake clock: sleeping moves it, and the handoff "lands" once `handoffLandsAfterMs` has passed since the ask.
         handoff: {
             ask: (id, text) => { calls.push(`ask-handoff:${id}`); asked.push(text); return true; },
@@ -107,7 +108,7 @@ describe('delete', () => {
         expect(await previewDelete(f.ports, 'agent_a', 'unmount', ['github'])).toEqual({ ok: false, reason: 'atlas is not linked to github; nothing to remove there' });
     });
 
-    it('unmount stops and forgets, keeps the folder; delete also removes .agents/<name> and the handoff; the record is gone either way', async () => {
+    it('unmount stops and forgets, keeps the folder; delete also moves .agents/<name> and the handoff to .trash; the record is gone either way', async () => {
         const u = fakes();
         expect(await deleteAgent(u.ports, 'agent_a', 'unmount', [])).toMatchObject({ ok: true, plan: { outcome: 'unmount' } });
         expect(u.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'forget:agent_a']);
@@ -117,9 +118,47 @@ describe('delete', () => {
 
         const d = fakes({ linked: ['tynn'] });
         expect(await deleteAgent(d.ports, 'agent_a', 'delete', ['tynn'])).toMatchObject({ ok: true, plan: { outcome: 'delete', external: [{ system: 'tynn', action: 'removed' }] } });
-        // The host joins the persona folder with the OS's separator; on Windows that is backslashes.
-        expect(d.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'forget:agent_a', `rmdir:${join('/w/tynn', '.agents', 'atlas')}`, 'rmhandoff:atlas']);
+        expect(d.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'trash:.agents/atlas,.ai/handoff/atlas.md', 'forget:agent_a']);
         expect(d.unshown).toEqual(['agent_a']);
+    });
+
+    it('its files first, then what Tynn is owed is written down, then it leaves the list (Tynn #1275); an unmount archives nothing', async () => {
+        const d = fakes({ archive: 'written' });
+        expect(await deleteAgent(d.ports, 'agent_a', 'delete', [])).toMatchObject({ ok: true, plan: { everyone: true } });
+        expect(d.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'trash:.agents/atlas,.ai/handoff/atlas.md', 'archive:agent_a', 'forget:agent_a', 'archive-done']);
+        const u = fakes({ archive: 'written' });
+        expect(await deleteAgent(u.ports, 'agent_a', 'unmount', [])).toMatchObject({ ok: true });
+        expect(u.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'forget:agent_a']);
+    });
+
+    it('any step that fails leaves it here, and undoes the ones before it (Tynn #1275)', async () => {
+        const inUse = fakes({ archive: 'written', trash: { ok: false, reason: 'A file in it is in use.' } });
+        expect(await deleteAgent(inUse.ports, 'agent_a', 'delete', [])).toEqual({ ok: false, reason: 'atlas is stopped but was not deleted. A file in it is in use.' });
+        expect(inUse.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'trash:.agents/atlas,.ai/handoff/atlas.md']);
+        const full = fakes({ archive: 'full' });
+        expect(await deleteAgent(full.ports, 'agent_a', 'delete', [])).toMatchObject({ ok: false, reason: expect.stringMatching(/^atlas stays here/) });
+        expect(full.calls.slice(-2)).toEqual(['archive:agent_a', 'untrash']);
+        const key = fakes({ archive: 'written', leaveTynn: async () => { throw new Error('ENOSPC'); } });
+        expect(await deleteAgent(key.ports, 'agent_a', 'delete', [])).toMatchObject({ ok: false, reason: expect.stringMatching(/its Tynn key/) });
+        expect(key.calls.slice(-3)).toEqual(['archive:agent_a', 'unarchive', 'untrash']);
+        for (const f of [inUse, full, key]) expect(f.current()).not.toBeNull();
+    });
+
+    it('the list cannot be written: still on it, everything is undone and it is refused; off it, the delete is done (Tynn #1275)', async () => {
+        const failing = (goes: boolean) => {
+            const f = fakes({ archive: 'written', leaveTynn: async () => ({ done: () => { f.calls.push('left-tynn'); } }) });
+            const forget = f.ports.registry.forget.bind(f.ports.registry);
+            (f.ports.registry as { forget: typeof forget }).forget = async (id) => { if (goes) await forget(id); throw new Error('ENOSPC'); };
+            return f;
+        };
+        const stays = failing(false);
+        expect(await deleteAgent(stays.ports, 'agent_a', 'delete', [])).toEqual({ ok: false, reason: 'atlas stays here: Genie could not take it off this computer’s list. ENOSPC' });
+        expect(stays.calls.slice(-4)).toEqual(['archive:agent_a', 'unarchive', 'left-tynn', 'untrash']);
+        expect(stays.unshown, 'its history is still shown').toEqual([]);
+        const gone = failing(true);
+        expect(await deleteAgent(gone.ports, 'agent_a', 'delete', [])).toMatchObject({ ok: true });
+        expect(gone.calls.slice(-3)).toEqual(['forget:agent_a', 'left-tynn', 'archive-done']);
+        expect(gone.unshown).toEqual(['agent_a']);
     });
 });
 
@@ -204,7 +243,7 @@ describe('delete only ever removes a folder inside the workspace’s .agents/', 
         const real = resolve('/data/tynn-agents');
         const f = fakes({ realPaths: { [agents]: real, [resolve(agents, 'atlas')]: resolve(real, 'atlas') } });
         expect(await deleteAgent(f.ports, 'agent_a', 'delete', [])).toMatchObject({ ok: true });
-        expect(f.calls).toContain(`rmdir:${join('/w/tynn', '.agents', 'atlas')}`);
+        expect(f.calls).toContain('trash:.agents/atlas,.ai/handoff/atlas.md');
     });
 
     it('a persona folder already gone is no reason to refuse: the record still goes', async () => {
@@ -228,9 +267,9 @@ describe('ask for a handoff first (Genie 1’s AgentDeleteModal)', () => {
         const r = await deleteAgent(f.ports, 'agent_a', 'delete', [], { handoff: true });
         expect(r).toMatchObject({ ok: true, handoff: 'landed' });
         // The note it just wrote (.ai/handoff/atlas.md) is the point of asking: the delete keeps it, and its plan says so.
-        expect(f.calls).toEqual(['ask-handoff:agent_a', 'stop:agent_a', 'ended:agent_a', 'forget:agent_a', `rmdir:${join('/w/tynn', '.agents', 'atlas')}`]);
+        expect(f.calls).toEqual(['ask-handoff:agent_a', 'stop:agent_a', 'ended:agent_a', 'trash:.agents/atlas', 'forget:agent_a']);
         expect(r.ok && r.plan.keeps).toContain('its stored handoff');
-        expect(r.ok && r.plan.removes).not.toContain('its stored handoff');
+        expect(r.ok && r.plan.removes).not.toContain('its stored handoff, to .trash');
         expect(f.asked[0]).toMatch(/imDone/);
         expect(f.asked[0]).toMatch(/handoff/);
         expect(f.asked[0]).toMatch(/deleted/);

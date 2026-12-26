@@ -86,6 +86,11 @@ export interface PtyPort {
     write(id: string, data: string): boolean;
     resize(id: string, cols: number, rows: number): boolean;
     kill(id: string): boolean;
+    /**
+     * Every pty `kill` still waits for has ended (terminal-closing.ts), what it waits for getting at most `withinMs` more: asked
+     * before the process that holds them ends. Optional: a port whose `kill` ends a pty at once has nothing to wait for.
+     */
+    settled?(withinMs: number): Promise<void>;
     scrollback(id: string): string | undefined;
     /** Producer-authoritative position, when this port has one. A legacy/adopted producer may remain unknown. */
     position?(id: string): TerminalPosition | null;

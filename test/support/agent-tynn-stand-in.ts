@@ -24,6 +24,7 @@ export function agentTynn(project = 'project-42') {
         /** Nothing answers. */ down: false,
         /** The next change is made, and its answer never arrives. */ loseAnswer: false,
         /** Who maintains the project: everybody else is answered 404. */ maintainer: true,
+        /** What the account route answers; null = nothing. */ me: 200 as number | null,
         /** Every change is answered with this status instead. */ patchStatus: null as number | null,
         /** Run once, between Genie's reading and its sending. */ beforePatch: null as null | (() => void),
         open: 0, mostOpen: 0,
@@ -77,6 +78,7 @@ export function agentTynn(project = 'project-42') {
             try {
                 await new Promise((done) => setTimeout(done, 0));
                 if (state.down) throw new Error('fetch failed');
+                if (path === '/api/v1/me') { if (state.me === null) throw new Error('fetch failed'); return answer(state.me, {}); }
                 if (!state.maintainer) return answer(404, {});
                 if (path === base && init.method === 'GET') return answer(200, { project_id: project, agents: agents.map(said) });
                 if (init.method === 'PATCH' && path.startsWith(`${base}/`)) {
