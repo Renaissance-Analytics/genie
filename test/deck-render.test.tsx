@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { DeckOnDashboard } from './helpers/deck-on-dashboard.js';
+import { markupText } from './helpers/markup-text.js';
 import type { DeckItem, SignalState } from '../src/core/deck.js';
 
 /**
@@ -49,6 +50,23 @@ describe('clearing the band without navigating', () => {
         const html = render();
         expect(html).toContain('data-deck-item="i1"');
         expect(html).toContain('data-approval-option="allow"');
+    });
+
+    it('says what an approval asks once: on its card, and in the row where the card is elsewhere (Tynn #1332)', () => {
+        const asks = 'Allow npm run build?\nIt writes to release/web.';
+        const said = (html: string, what = 'Allow npm run build?') => markupText(html, ' ').split(what).length - 1;
+        for (const over of [{}, { initiallyExpanded: ['i1'] }]) {
+            const html = render({ items: [item({ title: asks })], ...over });
+            expect(html).toContain('data-approval-question');
+            expect([said(html), said(html, 'It writes to release/web.')]).toEqual([1, 1]);
+            // The rest of the row stands as before.
+            expect(html).toContain('data-deck-open="i1"');
+        }
+        // CONTROL: its notice has the card, so the row is where it is named.
+        const row = render({ items: [item({ title: asks })], toastIds: new Set(['i1']) });
+        expect(row).not.toContain('data-approval-question');
+        expect(row).toContain('data-deck-title="i1"');
+        expect(said(row)).toBe(1);
     });
 
     it('offers an in-place expansion for a multi-part question, not a navigation', () => {
