@@ -91,6 +91,10 @@ export type SignInResult = { readonly ok: true; readonly user: TynnUser } | { re
 export type SignOutResult = { readonly ok: true; readonly revoked: true } | { readonly ok: true; readonly revoked: false; readonly reason: string };
 export type TynnResponse = { ok: boolean; status: number; json(): Promise<unknown> };
 
+/** The record of who is signed in could not be read or saved (Tynn #1338): not the connection, and not the keychain. */
+class RecordRefused extends Error { constructor() { super('Genie could not read or save its record of this sign-in. Restart Genie, then try again.'); } }
+const whyNot = (error: unknown): string => error instanceof RecordRefused ? error.message : 'Tynn pairing could not be completed. Check your connection and OS keychain, then try again.';
+
 /** What the Settings surface and the IPC need — the account as a port, faked in tests. */
 export interface TynnAccountPort {
     /** The proxy Tynn cannot be reached through, while that is so. */
@@ -181,7 +185,8 @@ export function tynnPairingSource(options: { file: string; legacyFile?: string; 
             },
             remove: async () => {
                 const data = await record();
-                if (!data) return;
+                // As above: a window writes this file only to take a sealed key out of it (ended-writes.ts).
+                if (typeof data?.tokenEnc !== 'string') { if (options.legacyFile) await rm(options.legacyFile, { force: true }); return; }
                 const { tokenEnc: _gone, ...kept } = data;
                 await store.write(options.file, JSON.stringify(kept));
                 if (options.legacyFile) await rm(options.legacyFile, { force: true });
@@ -259,7 +264,7 @@ export class TynnAccount implements TynnAccountPort {
 
     async #prepareStorage(): Promise<void> {
         if (this.#ports.legacyFile) await bringLegacyAcross(this.#store, this.#ports.legacyFile, this.#ports.file);
-        await this.#store.prepare(this.#ports.file);
+        await this.#store.prepare(this.#ports.file).catch(() => { throw new RecordRefused(); });
     }
 
     async #restore(): Promise<void> {
@@ -288,7 +293,7 @@ export class TynnAccount implements TynnAccountPort {
                 const held = await this.#ports.secrets.set(PAIRING, credential.token);
                 if (!held.ok) throw new Error(held.reason);
             }
-            await this.#store.write(this.#ports.file, JSON.stringify(data));
+            await this.#store.write(this.#ports.file, JSON.stringify(data)).catch(() => { throw new RecordRefused(); });
             // Signed out is on disk. An entry a locked keychain would not give up is revoked below and overwritten by the next sign-in.
             if (!credential) await this.#ports.secrets.delete(PAIRING).catch(() => {});
         };
@@ -453,7 +458,7 @@ export class TynnAccount implements TynnAccountPort {
         return { url };
     }
 
-    signIn(input: string): Promise<SignInResult> { return this.#serial(() => this.#signIn(input)).catch(() => ({ ok: false, reason: 'Tynn pairing could not be completed. Check your connection and OS keychain, then try again.' })); }
+    signIn(input: string): Promise<SignInResult> { return this.#serial(() => this.#signIn(input)).catch((error: unknown) => ({ ok: false, reason: whyNot(error) })); }
     async #signIn(input: string): Promise<SignInResult> {
         const code = signInCodeFrom(input);
         if (code === null) return { ok: false, reason: 'That is not a Tynn sign-in code. Paste the code Tynn shows after you sign in — 64 letters and digits.' };
@@ -485,7 +490,7 @@ export class TynnAccount implements TynnAccountPort {
             this.#credential = issued; this.#savedUser = issued.userId; this.#set(me, host); accepted = true;
             await this.#checkMeta();
             return { ok: true, user: me!.user };
-        } catch { return { ok: false, reason: 'Tynn pairing could not be completed. Check your connection and OS keychain, then try again.' }; }
+        } catch (error) { return { ok: false, reason: whyNot(error) }; }
         finally {
             if (!accepted) {
                 this.#credential = previous.credential;
