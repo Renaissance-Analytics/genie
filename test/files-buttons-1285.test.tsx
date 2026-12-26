@@ -3,15 +3,18 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_WORKBENCH, dirtyPaths, workbench } from '../src/core/editor-workbench.js';
+import { noticeAfterMove, type DockNotice } from '../src/core/dock.js';
 import type { ClaimingEditor } from '../src/core/plugin-editors.js';
-import { NO_FILES, type GenieBridge } from '../src/renderer/bridge.js';
+import { EMPTY_SNAPSHOT, NO_FILES, type GenieBridge } from '../src/renderer/bridge.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
 import { hostSays, NO_ANSWER_MS } from '../src/renderer/components/HostButton.js';
 import { Inspector } from '../src/renderer/components/Inspector.js';
 import { PluginEditorBody } from '../src/renderer/components/PluginEditorBody.js';
-import { moveFilePanel, refusedMove } from '../src/renderer/file-window-action.js';
+import { DOCK_NOTICE_MS, useDockNotice } from '../src/renderer/dock-notice.js';
+import { moveFilePanel } from '../src/renderer/file-window-action.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { revertAt } from '../src/renderer/revert-at.js';
+import { Shell } from '../src/renderer/Shell.js';
 
 /**
  * THE FILE PANEL SHOWS WHAT IT DOES (Tynn #1285): a file that is opened, saved, compared or put back, and what the tree's menu asks
@@ -191,6 +194,9 @@ describe('the tree’s file dialog', () => {
     it('no answer is not a no: closed, and the line lost after that', async () => {
         const p = panel(); await p.show(); await menu('b.ts', 'Delete'); await click(GO); await click(LEAVE); await p.op.no(CLOSED);
         expect(text(`${PROBLEM} span`)).toBe('No answer about b.ts. Look in the tree before you try again.');
+        // Another thing that is asked for does not put it away; the same one, asked again, does.
+        await menu('a.ts', 'Duplicate'); expect(text(`${PROBLEM} span`)).toContain('No answer about b.ts.');
+        await menu('b.ts', 'Delete'); await click(GO); expect(find(PROBLEM)).toBeNull();
     });
 });
 
@@ -221,7 +227,26 @@ describe('a panel that is moved, and an edit that is put back', () => {
     it('a move answers whether it was made', async () => {
         const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
         const moved = await moveFilePanel(async () => {}, () => {}, () => {}), refused = await moveFilePanel(async () => { throw new Error('no'); }, () => {}, () => {}), none = await moveFilePanel(() => undefined, () => {}, () => {});
-        expect([moved, refused, none].map(refusedMove)).toEqual([false, true, true]); expect(refusedMove(undefined)).toBe(false); quiet.mockRestore();
+        expect([moved, refused, none]).toEqual([{ moved: true }, { moved: false }, { moved: false }]); quiet.mockRestore();
+    });
+    it('the dock’s button works until its panel is out', async () => {
+        const move = later<[string], { moved: boolean }>(), OUT = '[data-dock-notice] [data-action="pop-out-files"]', nothing = () => {};
+        await draw(<Shell route="genie://dashboard?group=workspace" snapshot={{ ...EMPTY_SNAPSHOT, workspaces: [{ id: 'orbit-dock', path: '/w/orbit', agentsKnown: true }] }} servable={['dashboard']} agentDetail={null} agentResolved={false} selectedRowId={null} chatThread={null} pinned={null}
+            onNavigate={nothing} onOpenAgent={nothing} onAddAgent={nothing} onAddWorkspace={nothing} onOpenPalette={nothing} onSelectRow={nothing} onSend={nothing} onCloseChat={nothing} answeringApproval={null} onAnswerApproval={nothing} onAnswerDeckItem={nothing}
+            dockNotice={{ kind: 'refused', reason: 'The file panel has unsaved edits.', workspaceId: 'orbit-dock' }} onPopOutFiles={move.run} onDismissDockNotice={nothing} />);
+        await click(OUT); await click(OUT); expect([move.asked, works(OUT)]).toEqual([[['orbit-dock']], ['true', true]]);
+        await move.yes({ moved: false }); expect(works(OUT)).toEqual([null, false]);
+    });
+    it('what the dock says stays while there is something to do about it, and goes with the move', async () => {
+        vi.useFakeTimers(); let set!: ReturnType<typeof useDockNotice>[1];
+        const Dock = () => { const [notice, put] = useDockNotice(); set = put; return <p data-dock="">{notice === null ? '' : 'reason' in notice ? notice.reason : notice.kind}</p>; };
+        await draw(<Dock />); const say = (notice: DockNotice) => act(async () => { set(notice); }), over = async () => { await pass(DOCK_NOTICE_MS + 1); return text('[data-dock]'); };
+        const refused: DockNotice = { kind: 'refused', reason: 'It could not be moved.', workspaceId: 'w1' };
+        await say(refused); expect(await over()).toBe('It could not be moved.');
+        await say({ kind: 'replaced', replaced: 'chat', pinned: 'files' }); expect(await over()).toBe('');
+        await say({ kind: 'refused', reason: 'It did not start.', workspaceId: null }); expect(await over()).toBe('');
+        const other: DockNotice = { kind: 'refused', reason: 'x', workspaceId: 'w2' };
+        expect([noticeAfterMove(refused, 'w1'), noticeAfterMove(other, 'w1'), noticeAfterMove(null, 'w1')]).toEqual([null, other, null]);
     });
     const EVENT = { kind: 'tool', rawInput: { file_path: 'a.ts', old_string: 'one', new_string: 'two' } } as never;
     it('writes the text before it against what was read, and answers why not', async () => {

@@ -88,7 +88,9 @@ export const HOST_ACTIONS = {
     'files.bring-back': check,
     'files.window': check,
     'files.read-git': check,
+    // Put back once, a second one finds nothing to put back, and says so.
     'files.revert': check,
+    // Written already, the file holds what is asked, and that is as good as saved.
     'files.save': check,
     'files.show-diff': check,
     'flow.open': check,

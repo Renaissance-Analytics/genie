@@ -17,9 +17,26 @@ import { openOrError, settle } from '../../core/files-reads.js';
 import { ancestorsOf, revealFor, treeFromLoaded } from '../../core/files-tree-lazy.js';
 import type { GenieBridge } from '../bridge.js';
 import { FileOpModal } from './FileOpModal.js';
+import { lineLost, whyNot } from './HostButton.js';
+import { refusalReason } from '../site-actions.js';
+import { useWorking, type Theirs } from '../working.js';
 import { useCopyText } from './CopyText.js';
 import { GitReadProblem } from './GitReadProblem.js';
 import { FilesPanel, type FilesEdit, type FilesPanelState, type OpenFile, type PluginTabView } from './FilesPanel.js';
+
+/** One run of the tree's file dialog. `open`: how many of its presses have no answer from the host; `done`: one of them did it. */
+interface FileOpRun { readonly id: number; readonly dialog: FileOpDialog; open: number; done: boolean }
+const nameOf = (path: string): string => path.split('/').pop() ?? path;
+/** What each says while it goes on, and when the host said no. */
+const OP_WORDS: Readonly<Record<FileOpAction, readonly [doing: (name: string) => string, failed: string]>> = {
+    'new-file': [(n) => `Creating ${n}…`, 'was not created'],
+    'new-folder': [(n) => `Creating ${n}…`, 'was not created'],
+    rename: [(n) => `Renaming ${n}…`, 'was not renamed'],
+    duplicate: [(n) => `Duplicating ${n}…`, 'was not duplicated'],
+    delete: [(n) => `Moving ${n} to the trash…`, 'was not moved to the trash'],
+};
+/** The host may still do it: never said as a no. */
+const unanswered = (name: string, reason: string | null): string => `No answer about ${name}. Look in the tree before you try again.${reason === null ? '' : ` (${reason})`}`;
 
 /**
  * The file panel's WIRING (§4.3): loads the tree and the attribution state from the bridge, re-reads
@@ -34,7 +51,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     onPin?: (() => void) | undefined;
     onClose: () => void;
     popped?: boolean | undefined;
-    onPopOut?: (() => void) | undefined;
+    onPopOut?: (() => unknown) | undefined;
     /**
      * An agent is writing a file you have dirty (§4.3): ask it to pause; lifted when the buffer is clean again.
      * `why === 'conflict'`: your save met its write — the notice says so (`conflictMessage`), and it stays paused.
@@ -105,8 +122,8 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     const [gitProblem, setGitProblem] = useState<string | null>(null);
     // Colours from the last good read stay; a read that failed says so, with a Retry, and never reads as "nothing changed".
     const readGit = useCallback(() => {
-        if (single || !files.gitStatus) return;
-        void files.gitStatus(workspace.id).then((next) => { setGit(next); setGitProblem(null); }, () => { setGitProblem('Git did not answer in time, so changes may not be marked.'); });
+        if (single || !files.gitStatus) return undefined;
+        return files.gitStatus(workspace.id).then((next) => { setGit(next); setGitProblem(null); }, () => { setGitProblem('Git did not answer in time, so changes may not be marked.'); });
     }, [files, workspace.id, single]);
     // The editor follows GENIE's theme, not the OS's (Genie 1 useResolvedTheme): a light Genie on a dark OS is a light editor.
     const { resolved: theme } = useTheme();
@@ -149,13 +166,11 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     }, [state, dirtyKey, paused, onPause, onResume, looking]);
 
     // Read a text tab (never a plugin tab: its editor reads the bytes itself). A dirty tab's read is kept out by the workbench.
-    // One read per path at a time: a click and a disk change landing together read once.
-    const inflight = useRef(new Set<string>());
+    // One read per path at a time: a click and a disk change landing together read once. One without an answer can be asked anew.
+    const working = useWorking();
     const load = useCallback((path: string) => {
-        if (inflight.current.has(path)) return;
-        inflight.current.add(path);
-        void read(path).then((file) => { inflight.current.delete(path); act({ kind: 'loaded', file }); });
-    }, [read, act]);
+        working.start(`read:${path}`, async () => { const file = await read(path); act({ kind: 'loaded', file }); }, { again: true });
+    }, [read, act, working]);
 
     const refresh = useCallback(() => {
         // Single mode draws no tree (§4.6), so it does not walk one: on a large workspace that walk is the whole disk
@@ -176,7 +191,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         refresh();
         // Git is read ONCE here; after that it comes pushed with the batches (the host split, P2.2), computed once on the
         // host however many views want it — never a git run per view per batch.
-        readGit();
+        void readGit();
         const onBatch = (paths: readonly string[] | undefined) => {
             if (!lazy || !paths || paths.length === 0) { refresh(); return; }
             // Only the folders the changes are in, and only those already listed; the attribution state as before.
@@ -191,7 +206,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
                 onBatch(event.paths);
             });
         }
-        return files.onChange((id, paths) => { if (id === workspace.id) { onBatch(paths); readGit(); } });
+        return files.onChange((id, paths) => { if (id === workspace.id) { onBatch(paths); void readGit(); } });
     }, [files, workspace.id, refresh, readGit, single, lazy, loadDir, visible]);
 
     // Every folder that is open is listed (opening one is what loads it).
@@ -224,6 +239,8 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         // A text tab is (re-)read unless it holds your edits — clicking a dirty tab brings it forward as you left it.
         if (!editor && !w.plugins[path] && w.buffers[path] === undefined) load(path);
     }, [editors, act, load]);
+    // The tab in front has its text, or is being read: one that was renamed while it was read is read by its new name.
+    useEffect(() => { const w = benchRef.current; if (w.active !== null && !w.plugins[w.active] && w.texts[w.active] === undefined) load(w.active); }, [bench.active, load]);
     // A code pane (§4.6) opens its one file on mount.
     useEffect(() => { if (single) openPath(single); }, [single]);
     // The open tabs come back after a relaunch (Genie 1's open_files / active_file), the front one last so it is in front.
@@ -300,30 +317,38 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         if (unsaved.length === 0) then(); else setDiscard({ paths: unsaved, then });
     };
     const closeTabs = (paths: readonly string[]) => askClose(paths, () => { for (const t of paths) closeTab(t); });
-    // A save that fails without a conflict is SAID (Tynn #840): it used to vanish, leaving a dirty buffer and no reason.
-    const [saveError, setSaveError] = useState<string | null>(null);
+    /*
+     * WHAT THE TREE'S MENU ASKED FOR (Tynn #1285) is said over the tabs while it goes on: the menu closes with the press. What did not
+     * go to plan, and has no button or dialog left to say it, stays in the panel until it is put away or the same is asked again.
+     */
+    const [asked, setAsked] = useState<readonly { readonly key: string; readonly name: string; readonly words: string }[]>([]);
+    const [problems, setProblems] = useState<readonly { readonly of: string; readonly words: string }[]>([]);
+    const forget = (of: string) => setProblems((all) => all.filter((p) => p.of !== of));
+    const problem = (of: string, words: string) => setProblems((all) => [...all.filter((p) => p.of !== of), { of, words }]);
+    const goesOn = (key: string, name: string, words: string) => setAsked((all) => [...all.filter((a) => a.key !== key && working.on(a.key)), { key, name, words }]);
     // Copy path / Copy relative path (the right-click menu): what the last one did, for the panel to say.
     const pathCopy = useCopyText();
-    const save = (expected: string | null) => {
+    // Its answer is the button's: why it was not saved (Tynn #840). A conflict is said in place.
+    const save = async (expected: string | null) => {
         const buffer = open?.ok ? bench.buffers[open.path] : undefined;
-        if (!open?.ok || buffer === undefined) return;
-        setSaveError(null);
-        void files.write(workspace.id, open.path, buffer, expected).then((r) => {
-            if (r.ok) { act({ kind: 'saved', path: open.path, text: buffer, sha: r.sha }); setConflict(null); }
-            else if (!r.conflict) setSaveError(r.reason);
-            else if (r.conflict) {
-                const based = bench.texts[open.path];
-                setConflict({ ...r.conflict, baseline: based?.ok ? based.text : open.text });
-                // The known writer is TOLD, once, and held paused until your buffer is clean (then `resumeMessage`).
-                // Without a known writer nobody is told, and the banner does not say anyone was.
-                const writer = state?.activity.find((a) => a.verb === 'writing' && a.path === open.path)?.agent ?? null;
-                if (writer !== null && onPause) {
-                    onPause(writer, open.path, 'conflict');
-                    setPaused((p) => (p.some((x) => x.agent === writer && x.path === open.path) ? p : [...p, { agent: writer, path: open.path }]));
-                    setTold(writer);
-                }
-            }
-        }, (error: unknown) => setSaveError(error instanceof Error ? error.message : String(error)));
+        if (!open?.ok || buffer === undefined) return undefined;
+        const { path } = open, based = bench.texts[path], read = open.text;
+        const written = (sha: string) => { act({ kind: 'written', path, text: buffer, sha }); setConflict((c) => (c?.path === path ? null : c)); };
+        const r = await files.write(workspace.id, path, buffer, expected);
+        if (r.ok) { written(r.sha); return undefined; }
+        if (!r.conflict) return r;
+        // The disk has what is asked already: the answer to an earlier press was lost on its way.
+        if (r.conflict.onDisk === buffer) { written(r.conflict.sha); return undefined; }
+        setConflict({ ...r.conflict, baseline: based?.ok ? based.text : read });
+        // The known writer is TOLD, once, and held paused until your buffer is clean (then `resumeMessage`).
+        // Without a known writer nobody is told, and the banner does not say anyone was.
+        const writer = state?.activity.find((a) => a.verb === 'writing' && a.path === path)?.agent ?? null;
+        if (writer !== null && onPause) {
+            onPause(writer, path, 'conflict');
+            setPaused((p) => (p.some((x) => x.agent === writer && x.path === path) ? p : [...p, { agent: writer, path }]));
+            setTold(writer);
+        }
+        return undefined;
     };
     const edit: FilesEdit | undefined = open?.ok && !looking
         ? {
@@ -333,44 +358,73 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
               onChange: (text) => act({ kind: 'edit', path: open.path, text }),
               onSave: () => save(open.sha),
               // keep mine: write against the CURRENT sha — an explicit choice, never implicit.
-              onKeepMine: () => { if (conflict) save(conflict.sha); },
+              onKeepMine: () => (conflict ? save(conflict.sha) : undefined),
               onTakeTheirs: () => { if (conflict) { act({ kind: 'saved', path: open.path, text: conflict.onDisk, sha: conflict.sha }); setConflict(null); } },
               // Compare (the board's primary): your buffer against the disk, read-only. Nothing is written by looking.
               told,
               comparing,
               onCompare: () => setComparing((c) => !c),
-              saveError,
           }
         : undefined;
     // RIGHT-CLICK A FILE (Tynn #841): the host's own app / file manager where this window is the host; copy and close anywhere.
     // The host's own separator: a Windows workspace copies C:\…\src\a.ts, not a mix.
     const absolutePath = (rel: string) => { const sep = workspace.path.includes('\\') ? '\\' : '/'; return `${workspace.path.replace(/[\\/]+$/, '')}${sep}${rel.split('/').join(sep)}`; };
-    const say = (r: { ok: true } | { ok: false; reason: string }) => { if (!r.ok) setSaveError(r.reason); };
+    /** One of the menu's that is no dialog. `ask` gets what marks the person's own time. */
+    const fromMenu = (what: string, path: string, words: string, failed: string, ask: ((theirs: Theirs) => Promise<{ ok: true } | { ok: false; reason?: string }>) | undefined) => {
+        if (!ask) return;
+        const name = nameOf(path), key = `${what}:${path}`;
+        if (working.start(key, async (theirs) => {
+            forget(key);
+            try { const r = await ask(theirs); if (!r.ok && r.reason !== undefined) problem(key, `${name} ${failed}: ${r.reason}`); }
+            catch (error) { problem(key, lineLost(error) ? `No answer about ${name}.` : `${name} ${failed}: ${refusalReason(error)}`); }
+        }, { again: true })) goesOn(key, name, words);
+    };
     /*
      * THE TREE'S FILE OPERATIONS (Tynn #844): the dialog, then the host does it (confined, never overwriting, Delete to the
      * trash). The tree is listed again, a new file opens, and open tabs follow a rename or close with a delete. A refusal
-     * stays in the dialog so it can be fixed.
+     * stays in the dialog so it can be fixed; closed before its answer, the panel says it, and nothing opens by itself.
      */
     const ops = !looking && files.create && files.rename && files.duplicate && files.trash ? { create: files.create, rename: files.rename, duplicate: files.duplicate, trash: files.trash } : null;
-    const [fileOp, setFileOp] = useState<{ dialog: FileOpDialog; error: string | null; busy: boolean } | null>(null);
+    const [fileOp, setFileOp] = useState<FileOpRun | null>(null);
+    const fileOpNow = useRef(fileOp); fileOpNow.current = fileOp;
+    const opIds = useRef(0);
+    /** The last copy asked for of each file, by its run. */
+    const copies = useRef(new Map<string, number>());
     // Where an operation landed is shown: its folders open (a new folder itself too), and the tree listed again.
     const landed = (path: string, expand: boolean) => {
         setExpanded((e) => { const out = revealFor(path, e); return expand && !out.includes(path) ? [...out, path] : out; });
         refresh();
     };
-    const runFileOp = (dialog: FileOpDialog, name: string) => {
+    const runFileOp = (op: FileOpRun, typed: string) => {
         if (!ops) return;
-        const target = targetOf(dialog, name);
-        const call = dialog.action === 'new-file' ? ops.create(workspace.id, target, 'file')
+        const { dialog } = op, key = `op:${op.id}`, target = targetOf(dialog, typed), of = `${dialog.action}:${target}`;
+        const name = nameOf(dialog.action === 'new-file' || dialog.action === 'new-folder' ? target : dialog.node.path), [words, failed] = OP_WORDS[dialog.action];
+        const ask = () => (dialog.action === 'new-file' ? ops.create(workspace.id, target, 'file')
             : dialog.action === 'new-folder' ? ops.create(workspace.id, target, 'folder')
             : dialog.action === 'rename' ? ops.rename(workspace.id, dialog.node.path, target)
             : dialog.action === 'duplicate' ? ops.duplicate(workspace.id, dialog.node.path)
-            : ops.trash(workspace.id, dialog.node.path);
-        setFileOp((f) => (f ? { ...f, busy: true, error: null } : f));
-        void call.then((r) => {
-            // Duplicate has no dialog to keep open: its refusal is said where a failed save is.
-            if (!r.ok) { if (dialog.action === 'duplicate') { setFileOp(null); setSaveError(r.reason); } else setFileOp({ dialog, error: r.reason, busy: false }); return; }
-            setFileOp(null);
+            : ops.trash(workspace.id, dialog.node.path));
+        const started = working.start(key, async () => {
+            op.open += 1;
+            forget(of);
+            let r: Awaited<ReturnType<typeof ask>>;
+            try { r = await ask(); } catch (error) {
+                if (op.done) return undefined;
+                if (fileOpNow.current === op) throw new Error(whyNot(error));
+                problem(of, unanswered(name, lineLost(error) ? null : refusalReason(error)));
+                return undefined;
+            }
+            op.open -= 1;
+            const inDialog = fileOpNow.current === op;
+            if (!r.ok) {
+                // Pressed again when no answer came, and the first did it: that no has nothing to say.
+                if (op.done) return undefined;
+                if (inDialog) return r;
+                problem(of, op.open > 0 ? unanswered(name, r.reason) : `${name} ${failed}: ${r.reason}`);
+                return undefined;
+            }
+            op.done = true;
+            if (inDialog) setFileOp(null);
             if (dialog.action === 'rename') {
                 const from = dialog.node.path;
                 const active = benchRef.current.active;
@@ -378,22 +432,29 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
                 const moved = active === null ? null : tabsAfterRename([active], from, r.path)[0] ?? null;
                 if (moved !== null && moved !== active) setRequested(moved);
             } else if (dialog.action === 'delete') {
-                const gone = dialog.node.path;
-                const kept = tabsAfterDelete(tabs, gone);
-                for (const t of tabs) if (!kept.includes(t)) closeTab(t);
+                const now = benchRef.current.tabs, kept = tabsAfterDelete(now, dialog.node.path);
+                for (const t of now) if (!kept.includes(t)) closeTab(t);
             }
             if (dialog.action !== 'delete') landed(r.path, dialog.action === 'new-folder');
             else refresh();
-            if (dialog.action === 'new-file' || dialog.action === 'duplicate') select(r.path);
-        }, (error: unknown) => setFileOp({ dialog, error: error instanceof Error ? error.message : String(error), busy: false }));
+            if (dialog.action === 'duplicate' || (dialog.action === 'new-file' && inDialog)) select(r.path);
+            return undefined;
+        }, { again: true });
+        if (started) goesOn(key, name, words(name));
     };
     const startFileOp = (action: FileOpAction, path: string, target: FileMenuTarget) => {
         const creating = action === 'new-file' || action === 'new-folder';
         const at = creating ? createIn(path, target === 'tree-folder' ? 'tree-folder' : target === 'tree-root' ? 'tree-root' : 'tree-file') : path;
         const dialog = fileOpDialog(action, { path: at, type: creating ? (at === '' ? 'root' : 'folder') : target === 'tree-folder' ? 'folder' : 'file' });
         // Duplicate needs no answer (Genie 1): it just happens, beside the file.
-        if (action === 'duplicate') runFileOp(dialog, '');
-        else setFileOp({ dialog, error: null, busy: false });
+        if (action === 'duplicate') {
+            const before = `op:${copies.current.get(path) ?? ''}`;
+            // The same one is under way: that press is it.
+            if (working.on(before) && !working.late(before)) return;
+            copies.current.set(path, opIds.current + 1);
+        }
+        const op: FileOpRun = { id: ++opIds.current, dialog, open: 0, done: false };
+        if (action === 'duplicate') runFileOp(op, ''); else setFileOp(op);
     };
     const fileActions = {
         external: files.openExternal !== undefined,
@@ -404,10 +465,10 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         onAction: (action: FileMenuAction, path: string, target: FileMenuTarget = 'tree-file') => {
             switch (action) {
                 case 'new-file': case 'new-folder': case 'rename': case 'duplicate': case 'delete': startFileOp(action, path, target); break;
-                case 'open-external': void files.openExternal?.(workspace.id, path).then(say); break;
-                case 'reveal': void files.reveal?.(workspace.id, path).then(say); break;
-                // Export… (genie#1264): a cancel says nothing; a failure says why where a failed save does.
-                case 'export': void files.export?.(workspace.id, path).then((r) => { if (!r.ok && 'reason' in r) setSaveError(r.reason); }, (error: unknown) => setSaveError(error instanceof Error ? error.message : String(error))); break;
+                case 'open-external': fromMenu(action, path, `Opening ${nameOf(path)}…`, 'could not be opened', files.openExternal && (() => files.openExternal!(workspace.id, path))); break;
+                case 'reveal': fromMenu(action, path, `Showing ${nameOf(path)} in its folder…`, 'could not be shown', files.reveal && (() => files.reveal!(workspace.id, path))); break;
+                // Export… (genie#1264): a cancel says nothing, and picking the place is the person's time.
+                case 'export': fromMenu(action, path, `Exporting ${nameOf(path)}…`, 'was not exported', files.export && ((theirs) => theirs(files.export!(workspace.id, path)))); break;
                 // Through main's clipboard, and the panel says whether it landed (CopyText).
                 case 'copy-path': void pathCopy.copy(absolutePath(path)); break;
                 case 'copy-relative-path': void pathCopy.copy(path); break;
@@ -420,7 +481,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         },
     };
     const lastCommitted = files.lastCommitted;
-    const onShowDiff = lastCommitted && open?.ok ? () => { const path = open.path; void lastCommitted(workspace.id, path).then((before) => setBlindDiff({ path, before })); } : undefined;
+    const onShowDiff = lastCommitted && open?.ok ? () => { const path = open.path; return lastCommitted(workspace.id, path).then((before) => { setBlindDiff({ path, before }); }); } : undefined;
     // PLUGIN TABS (item 14): each in its plugin's editor, keyed by its rev so a disk change under a clean one re-reads it.
     const pluginTabs: PluginTabView[] = tabs.flatMap((t) => {
         const p = bench.plugins[t];
@@ -429,19 +490,21 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
             path: t,
             pluginName: p.editor.pluginName,
             dirty: p.dirty && !looking,
-            onSave: () => { void pluginSaves.current.get(t)?.(); },
+            onSave: () => pluginSaves.current.get(t)?.(),
             node: <PluginEditorBody key={`${t}:${p.rev}`} pluginId={p.editor.pluginId} fancyExport={p.editor.fancyEditor.export} workspaceId={workspace.id} path={t} files={files} onDirtyChange={(d) => act({ kind: 'plugin-dirty', path: t, dirty: d })} registerSave={(fn) => { pluginSaves.current.set(t, fn); }} />,
         }];
     });
-    const gitProblemRow = gitProblem ? <GitReadProblem reason={gitProblem} onRetry={readGit} /> : null;
-    const panel = <FilesPanel active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => askClose(tabs, onClose)} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
+    const gitProblemRow = gitProblem ? <GitReadProblem reason={gitProblem} of={workspace.id} onRetry={readGit} /> : null;
+    const opening = bench.active !== null && open === null && !bench.plugins[bench.active] ? bench.active : null;
+    const now = [...asked].reverse().find((a) => working.on(a.key) && a.key !== `op:${fileOp?.id ?? ''}`), late = now !== undefined && working.late(now.key);
+    const panel = <FilesPanel waiting={opening === null ? null : { late: working.late(`read:${opening}`), onAgain: () => load(opening) }} doing={now === undefined ? null : { words: late ? `No answer yet: ${now.name}` : now.words, late }} problems={problems} onProblemRead={forget} active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => askClose(tabs, onClose)} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
     return (
         <>
             {gitProblemRow}
             {looking ? <OnlyLookLine className="shrink-0 px-3 py-1.5" /> : null}
             {panel}
             {discard ? <DiscardModal paths={discard.paths} onCancel={() => setDiscard(null)} onDiscard={() => { const then = discard.then; setDiscard(null); then(); }} /> : null}
-            {fileOp && !looking && fileOp.dialog.action !== 'duplicate' ? <FileOpModal key={`${fileOp.dialog.action}:${fileOp.dialog.node.path}`} dialog={fileOp.dialog} error={fileOp.error} busy={fileOp.busy} onConfirm={(name) => runFileOp(fileOp.dialog, name)} onCancel={() => setFileOp(null)} /> : null}
+            {fileOp && !looking ? <FileOpModal key={fileOp.id} dialog={fileOp.dialog} error={working.failed(`op:${fileOp.id}`)} busy={working.on(`op:${fileOp.id}`) && !working.late(`op:${fileOp.id}`)} late={working.late(`op:${fileOp.id}`)} onConfirm={(name) => runFileOp(fileOp, name)} onCancel={() => setFileOp(null)} /> : null}
         </>
     );
 }

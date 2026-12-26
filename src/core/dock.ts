@@ -136,3 +136,8 @@ export type DockNotice =
     | { kind: 'refused'; reason: string; workspaceId: string | null }
     /** A Start that waits and goes ahead by itself (core/start-refused.ts): progress, gone once that agent runs. */
     | { kind: 'held'; reason: string; agentId: string };
+
+/** A file panel that could not be moved, or holds unsaved edits: the person has to do something, with the button beside it. */
+export const noticeStays = (notice: DockNotice): boolean => notice.kind === 'refused' && notice.workspaceId !== null;
+/** That panel was moved: what was said about it is over. Any other notice stays as it is. */
+export const noticeAfterMove = (notice: DockNotice | null, workspaceId: string): DockNotice | null => (notice?.kind === 'refused' && notice.workspaceId === workspaceId ? null : notice);

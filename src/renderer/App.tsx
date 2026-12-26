@@ -44,7 +44,7 @@ import { TakeOverWindow } from './components/TakeOverWindow.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { FilesWindow } from './components/FilesWindow.js';
 import { conflictMessage, pauseMessage, resumeMessage } from '../core/files-popout.js';
-import { dockHolder, pinPanel, routeAfterPin, type DockNotice, type PinnedPanel } from '../core/dock.js';
+import { dockHolder, noticeAfterMove, pinPanel, routeAfterPin, type PinnedPanel } from '../core/dock.js';
 import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../core/keys.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
 import { deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
@@ -156,6 +156,7 @@ import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
 import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
+import { useDockNotice } from './dock-notice.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
 import { openExistingFolder } from './open-existing.js';
@@ -2146,13 +2147,9 @@ function DesktopApp({ bridge }: AppProps) {
     const [pinned, setPinned] = useState<PinnedPanel | null>(null);
     // The docked file panel's dirty buffers (§4.4): the one thing that makes a pin refuse. Reported by the panel.
     const [filesDirty, setFilesDirty] = useState(false);
-    // The dock's notice (§4.4): a handoff or a refusal, said under the title bar for a few seconds.
-    const [dockNotice, setDockNotice] = useState<DockNotice | null>(null);
-    useEffect(() => {
-        if (!dockNotice) return;
-        const t = setTimeout(() => setDockNotice(null), 8_000);
-        return () => clearTimeout(t);
-    }, [dockNotice]);
+    // The dock's notice (§4.4): a handoff or a refusal, said under the title bar.
+    const [dockNotice, setDockNotice] = useDockNotice();
+    const panelMoved = (id: string) => (answer: { readonly moved: boolean }) => { if (answer.moved) setDockNotice((notice) => noticeAfterMove(notice, id)); return answer; };
     // A held Start's notice (Tynn #1159) goes the moment its agent runs.
     useEffect(() => {
         if (dockNotice?.kind === 'held' && snapshot.agents.some((a) => a.id === dockNotice.agentId && a.state !== 'stopped')) setDockNotice(null);
@@ -2176,6 +2173,7 @@ function DesktopApp({ bridge }: AppProps) {
         if (outcome.refused !== null) { setDockNotice({ kind: 'refused', reason: outcome.refused, workspaceId: filesWorkspaceId }); return; }
         setPinned(outcome.pinned === 'chat' ? null : outcome.pinned);
         setFilesWorkspaceId(outcome.pinned === 'files' ? id : null);
+        setDockNotice((notice) => noticeAfterMove(notice, id));
         if (outcome.replaced !== null) setDockNotice({ kind: 'replaced', replaced: outcome.replaced, pinned: outcome.pinned });
         // A displaced chat must leave the route too, or `chat=` reopens it in the dock on the next navigation.
         const after = routeAfterPin(route, outcome);
@@ -2886,10 +2884,10 @@ function DesktopApp({ bridge }: AppProps) {
             onPopOutFiles={filesWindows ? (id) => moveFilePanel(() => filesWindows.popOut(id), () => {
                 // The route says where the panel is: on this workspace, `?files=detached`.
                 if (parsed.surface === 'workspace' && parsed.workspaceId === id && !parsed.detached) navigate(formatRoute({ ...parsed, panel: 'files', file: null, filter: null, detached: true }));
-            }, (reason) => setDockNotice({ kind: 'refused', reason, workspaceId: id }), () => (window.location.hash.slice(1) || DEFAULT_ROUTE) === address) : undefined}
+            }, (reason) => setDockNotice({ kind: 'refused', reason, workspaceId: id }), () => (window.location.hash.slice(1) || DEFAULT_ROUTE) === address).then(panelMoved(id)) : undefined}
             onBringBackFiles={(id) => moveFilePanel(() => filesWindows?.bringBack(id), () => {
                 if (parsed.surface === 'workspace' && parsed.workspaceId === id && parsed.detached) navigate(formatRoute({ ...parsed, panel: 'files', detached: false }));
-            }, (reason) => setDockNotice({ kind: 'refused', reason, workspaceId: id }), () => (window.location.hash.slice(1) || DEFAULT_ROUTE) === address)}
+            }, (reason) => setDockNotice({ kind: 'refused', reason, workspaceId: id }), () => (window.location.hash.slice(1) || DEFAULT_ROUTE) === address).then(panelMoved(id))}
             onPauseAgent={(agent: string, path: string, why?: 'conflict') => tellAgent(agent, why === 'conflict' ? conflictMessage(path) : pauseMessage(path))}
             onResumeAgent={(agent, path) => tellAgent(agent, resumeMessage(path))}
             // Attachments (§6.4) are the HOST's files, picked over its disk (Tynn #835).

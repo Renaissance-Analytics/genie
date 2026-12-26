@@ -11,6 +11,8 @@ import type { PanelPrefs } from '../../core/files-panel-prefs.js';
 import { EditorWand } from './EditorWand.js';
 import { EditorCursor, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
 import { CopyAnnounce } from './CopyText.js';
+import { HostButton } from './HostButton.js';
+import { HostItem, HostMenu } from './HostMenu.js';
 import { PreviewFullButton, PreviewFullFrame, usePreviewFull } from './PreviewFull.js';
 import type { CopyState } from './ChatProse.js';
 
@@ -41,16 +43,15 @@ export interface FilesEdit {
     /** `baseline` = the text as it was OPENED (the container's), so the banner can say which lines each side changed. */
     readonly conflict: { path: string; onDisk: string; sha: string; baseline?: string | undefined } | null;
     readonly onChange: (text: string) => void;
-    readonly onSave: () => void;
-    readonly onKeepMine: () => void;
+    /** Its answer is the button's to show: why it was not saved. */
+    readonly onSave: () => unknown;
+    readonly onKeepMine: () => unknown;
     readonly onTakeTheirs: () => void;
     /** The agent Genie TOLD about this conflict (and holds paused), or `null` — the banner says so only then. */
     readonly told?: string | null | undefined;
     /** `Compare` is open: your buffer against the disk, in the kit's diff. */
     readonly comparing?: boolean | undefined;
     readonly onCompare?: (() => void) | undefined;
-    /** A save that failed WITHOUT a conflict (permission, a full disk, the host gone): its reason, until the next save. */
-    readonly saveError?: string | null | undefined;
 }
 
 /** Ctrl+S / Cmd+S (Genie 1's CodePanel) — not with Shift (Save As in most editors) or Alt. */
@@ -73,9 +74,9 @@ export interface FilesPanelProps {
     readonly onClose: () => void;
     readonly edit?: FilesEdit | undefined;
     /** Pop the panel into its own window (§4.3); absent on a bridge that cannot open host windows. */
-    readonly onPopOut?: (() => void) | undefined;
+    readonly onPopOut?: (() => unknown) | undefined;
     /** `Show diff` on the blind banner: ask for the last committed text. Absent = no baseline to offer, no button. */
-    readonly onShowDiff?: (() => void) | undefined;
+    readonly onShowDiff?: (() => unknown) | undefined;
     /** The last commit's text for the open file (`null` = not in the last commit), once asked. */
     readonly blindDiff?: { path: string; before: string | null } | null | undefined;
     /** In its own window: no pin, no pop-out — one control docks it back (`onClose`). */
@@ -124,6 +125,13 @@ export interface FilesPanelProps {
      * way, and a failure also said on screen — a menu item has no button of its own to say it. Absent = none yet.
      */
     readonly copied?: CopyState | undefined;
+    /** The file in front is being read. `late`: no answer came for a while, and `onAgain` asks anew. */
+    readonly waiting?: { readonly late: boolean; readonly onAgain: () => void } | null | undefined;
+    /** What the tree's menu asked for and is under way, in words; absent while nothing is. */
+    readonly doing?: { readonly words: string; readonly late: boolean } | null | undefined;
+    /** What did not go to plan and has no button left to say it, newest last; each there until it is put away. */
+    readonly problems?: readonly { readonly of: string; readonly words: string }[] | undefined;
+    readonly onProblemRead?: ((of: string) => void) | undefined;
 }
 
 /** A plugin tab as the panel draws it: the editor body the container built, and its save. */
@@ -132,7 +140,7 @@ export interface PluginTabView {
     readonly pluginName: string;
     readonly node: ReactNode;
     readonly dirty?: boolean | undefined;
-    readonly onSave?: (() => void) | undefined;
+    readonly onSave?: (() => unknown) | undefined;
 }
 
 /** How many files changed this session — the `Changed N` chip's number; `0` reads as plain `Changed`. */
@@ -241,7 +249,9 @@ export function filesViewMenu(p: { readonly onPin?: (() => void) | undefined; re
     ];
 }
 
-export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied }: FilesPanelProps) {
+export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied, waiting = null, doing = null, problems = [], onProblemRead }: FilesPanelProps) {
+    // Ctrl+S is a press of this button: off while it saves, and it shows the same.
+    const saveButton = useRef<HTMLButtonElement>(null);
     const rows = { unsaved: new Set(unsaved), git };
     // The open file filling the window (core/preview-full.ts; the owner, beta.65). Esc or the crumb's button restores it.
     const previewFull = usePreviewFull();
@@ -256,7 +266,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     const folders = useTreeExpansion(expanded, onExpandedChange);
     const menuItems = (path: string, target: FileMenuTarget) => fileActions ? fileMenuItems(target, fileActions).map((m, i) => (m.id === '-'
         ? <ContextMenu.Separator key={`sep-${i}`} />
-        : <ContextMenu.Item key={m.id} onClick={() => fileActions.onAction(m.id as FileMenuAction, path, target)}>{m.label}</ContextMenu.Item>)) : null;
+        : <ContextMenu.Item key={m.id} data-file-act={m.id} onClick={() => fileActions.onAction(m.id as FileMenuAction, path, target)}>{m.label}</ContextMenu.Item>)) : null;
     const marks = marksOf(state);
     const touched = new Set<string>([...(state?.files.map((f) => f.path) ?? []), ...(state?.unreported ?? [])]);
     const button = 'rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]';
@@ -269,8 +279,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
         <section data-files-panel={workspace.id} {...(single ? { 'data-single': single } : {})} className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col bg-[var(--bg-0)]"
             onKeyDown={(e) => {
                 if (!isSaveShortcut(e)) return;
-                if (activePlugin) { e.preventDefault(); if (activePlugin.dirty) activePlugin.onSave?.(); return; }
-                if (edit && open?.ok) { e.preventDefault(); if (edit.dirty && !edit.conflict) edit.onSave(); }
+                if (activePlugin || (edit && open?.ok)) { e.preventDefault(); saveButton.current?.click(); }
             }}>
             {/* The board's 38px header: Files · All | Changed N · "one per workspace" · the controls. */}
             <header className="flex h-[38px] shrink-0 items-center gap-2.5 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 text-sm">
@@ -304,20 +313,23 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                 ) : (
                     // ONE VIEW MENU, NOT THREE WORDS (Tynn #945; the owner, 2026-11-20, on "Pop out" and "Close" in the header):
                     // Pin, Pop out and Close are its items. The trigger carries the pin lamp, so the dock's state still shows.
+                    <HostMenu asks={onPopOut ? [{ action: 'files.window', of: workspace.id, during: 'panel' }] : []}>{({ busy }) => (
                     <Dropdown placement="bottom-end">
                         <Dropdown.Trigger>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="files-view-menu" {...(onPin ? { 'data-pin': pinned ? 'on' : 'off' } : {})} aria-label="View" title="View: pin, pop out or close the panel" className={button}>
-                                <Icon name="ellipsis" size="xs" />
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="files-view-menu" {...(onPin ? { 'data-pin': pinned ? 'on' : 'off' } : {})} aria-label="View" title="View: pin, pop out or close the panel" className={button} loading={busy}>
+                                {busy ? null : <Icon name="ellipsis" size="xs" />}
                             </Button>
                         </Dropdown.Trigger>
                         <Dropdown.Items>
-                            {filesViewMenu({ onPin, onPopOut, pinned }).map((item) => (
-                                <Dropdown.Item key={item.action} onClick={() => { if (item.action === 'pin-files') onPin?.(); else if (item.action === 'pop-out-files') onPopOut?.(); else onClose(); }}>
-                                    <span data-action={item.action} title={item.hint} className="whitespace-nowrap">{item.label}</span>
-                                </Dropdown.Item>
-                            ))}
+                            {filesViewMenu({ onPin, onPopOut, pinned }).map((item) => {
+                                const words = <span data-action={item.action} title={item.hint} className="whitespace-nowrap">{item.label}</span>;
+                                return item.action === 'pop-out-files'
+                                    ? <HostItem key={item.action} action="files.window" of={workspace.id} during="panel" run={() => onPopOut?.()}>{words}</HostItem>
+                                    : <Dropdown.Item key={item.action} onClick={() => { if (item.action === 'pin-files') onPin?.(); else onClose(); }}>{words}</Dropdown.Item>;
+                            })}
                         </Dropdown.Items>
                     </Dropdown>
+                    )}</HostMenu>
                 )}
             </header>
             <div className="flex min-h-0 flex-1">
@@ -369,14 +381,14 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                 <ContextMenu.Trigger className="h-full">
                                     {/* Capture runs before the row's own handler: empty space targets the root (New file / New folder, Tynn #844), a row sets its own. */}
                                     <div data-file-menu="tree" className="h-full" onContextMenuCapture={() => setMenuFor({ path: '', target: 'tree-root' })} onClickCapture={folders.onClickCapture} onKeyDownCapture={folders.onKeyDownCapture}>
-                                        <TreeNav nodes={decorate(tree, marks, rows)} {...(activePath ? { selectedId: activePath } : {})} onSelect={(id, node) => { if (node.type !== 'folder') onSelect(id); }} expandedIds={folders.expandedIds} onExpandedChange={folders.onExpandedChange} onNodeContextMenu={(_e, node) => setMenuFor({ path: node.id, target: node.type === 'folder' ? 'tree-folder' : 'tree-file' })} virtualize height="100%" rowHeight={26} />
+                                        <TreeNav data-file-row="" nodes={decorate(tree, marks, rows)} {...(activePath ? { selectedId: activePath } : {})} onSelect={(id, node) => { if (node.type !== 'folder') onSelect(id); }} expandedIds={folders.expandedIds} onExpandedChange={folders.onExpandedChange} onNodeContextMenu={(_e, node) => setMenuFor({ path: node.id, target: node.type === 'folder' ? 'tree-folder' : 'tree-file' })} virtualize height="100%" rowHeight={26} />
                                     </div>
                                 </ContextMenu.Trigger>
                                 {menuFor && menuFor.target !== 'tab' && (menuItems(menuFor.path, menuFor.target)?.length ?? 0) > 0 ? <ContextMenu.Content>{menuItems(menuFor.path, menuFor.target)}</ContextMenu.Content> : null}
                             </ContextMenu>
                         ) : (
                         <div data-files-tree="" className="h-full" onClickCapture={folders.onClickCapture} onKeyDownCapture={folders.onKeyDownCapture}>
-                            <TreeNav nodes={decorate(tree, marks, rows)} {...(activePath ? { selectedId: activePath } : {})} onSelect={(id, node) => { if (node.type !== 'folder') onSelect(id); }} expandedIds={folders.expandedIds} onExpandedChange={folders.onExpandedChange} virtualize height="100%" rowHeight={26} />
+                            <TreeNav data-file-row="" nodes={decorate(tree, marks, rows)} {...(activePath ? { selectedId: activePath } : {})} onSelect={(id, node) => { if (node.type !== 'folder') onSelect(id); }} expandedIds={folders.expandedIds} onExpandedChange={folders.onExpandedChange} virtualize height="100%" rowHeight={26} />
                         </div>
                         )
                     )}
@@ -390,7 +402,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             const plugin = pluginTabs.find((p) => p.path === t);
                             const tab = (
                                 <div key={t} data-file-tab={t} {...(fileActions ? { 'data-file-menu': 'tab' } : {})} {...(tabDirty(t) ? { 'data-dirty': 'true' } : {})} {...(plugin ? { 'data-plugin-tab': t } : {})} {...(paused.some((p) => p.path === t) ? { 'data-paused': 'true' } : {})} className={`flex items-center gap-1 border-r border-[var(--border-1)] px-3 text-xs ${active ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'} ${mark?.tone === 'writing' ? 'shadow-[inset_0_-2px_0_var(--accent)]' : ''}`}>
-                                    <Button variant="ghost" size="xs" type="button" onClick={() => onSelect(t)} className="font-mono">{t.split('/').pop()}</Button>
+                                    <Button variant="ghost" size="xs" type="button" data-file-open={t} onClick={() => onSelect(t)} className="font-mono">{t.split('/').pop()}</Button>
                                     {plugin ? <span data-plugin-name="" className="rounded bg-[var(--bg-2)] px-1 text-[10px] text-[var(--fg-3)]" title={`Open in the ${plugin.pluginName} plugin's editor`}>{plugin.pluginName}</span> : null}
                                     {tabDirty(t) ? <span data-dirty-dot="" title="Unsaved changes (Ctrl+S saves)" className="text-[var(--accent)]">●</span> : null}
                                     {onOpenInPane && !single ? <Button size="xs" type="button" data-action="open-in-pane" aria-label={`open ${t} in a pane`} title="Open in its own pane beside the terminals" onClick={() => onOpenInPane(t)} className="text-[var(--fg-4)] hover:text-[var(--fg-1)]">⧉</Button> : null}
@@ -404,18 +416,31 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                 </ContextMenu>
                             ) : tab;
                         })}
-                        {activePlugin ? (
-                            activePlugin.dirty ? <Button size="xs" type="button" data-action="save-file" onClick={() => activePlugin.onSave?.()} className="ml-auto mr-2 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</Button> : null
-                        ) : edit && open?.ok && edit.dirty && !edit.conflict ? (
-                            <Button size="xs" type="button" data-action="save-file" onClick={edit.onSave} className="ml-auto mr-2 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</Button>
-                        ) : null}
+                        <span className="ml-auto flex min-w-0 items-center">
+                            {doing ? (
+                                <span data-file-doing="" role="status" className="flex min-w-0 items-center gap-1.5 px-2 text-xs text-[var(--fg-3)]">
+                                    {doing.late ? null : <Icon name="loader" size="xs" className="shrink-0 animate-spin" />}
+                                    <span className="truncate">{doing.words}</span>
+                                </span>
+                            ) : null}
+                            {(activePlugin ? activePlugin.dirty : edit && open?.ok && edit.dirty && !edit.conflict) ? (
+                                <HostButton ref={saveButton} action="files.save" of={`${workspace.id}:${activePath ?? ''}`} size="xs" type="button" data-action="save-file" busyWords="Saving…" run={() => (activePlugin ? activePlugin.onSave?.() : edit?.onSave())} className="mr-2 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</HostButton>
+                            ) : null}
+                        </span>
                     </div>
                     {fileActions || copied !== undefined ? <CopyAnnounce state={copied ?? 'idle'} /> : null}
                     {copied === 'failed' ? (
                         <p data-copy-path="failed" className="m-3 rounded-lg border border-[var(--danger)] p-2 text-xs">Copy failed: the path did not reach the clipboard.</p>
                     ) : null}
-                    {edit?.saveError && !edit.conflict ? (
-                        <p data-save-error="" className="m-3 rounded-lg border border-[var(--danger)] p-2 text-xs">Not saved: {edit.saveError}</p>
+                    {problems.length > 0 ? (
+                        <div className="max-h-40 shrink-0 overflow-y-auto">
+                            {problems.map((p) => (
+                                <div key={p.of} data-file-problem={p.of} role="alert" className="m-3 flex items-start gap-2 rounded-lg border border-[var(--danger)] p-2 text-xs">
+                                    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{p.words}</span>
+                                    <Button size="xs" type="button" variant="ghost" icon="x" data-action="file-problem-dismiss" aria-label="Dismiss" onClick={() => onProblemRead?.(p.of)} />
+                                </div>
+                            ))}
+                        </div>
                     ) : null}
                     {edit?.conflict ? (
                         <div data-conflict={edit.conflict.path} data-tone="bad" className="m-3 rounded-lg border border-[var(--danger)] p-3 text-sm">
@@ -431,7 +456,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             <p className="mt-1 text-[var(--fg-3)]">{conflictBody(edit.told ?? null)}</p>
                             <div className="mt-2 flex gap-2">
                                 <Button size="xs" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md border border-[var(--primary)] bg-[var(--primary)] px-2 py-0.5 text-xs text-white hover:opacity-90">Compare</Button>
-                                <Button size="xs" type="button" data-action="keep-mine" onClick={edit.onKeepMine} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Keep mine</Button>
+                                <HostButton action="files.save" of={`${workspace.id}:${activePath ?? ''}`} size="xs" type="button" data-action="keep-mine" run={() => edit.onKeepMine()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Keep mine</HostButton>
                                 <Button size="xs" type="button" data-action="take-theirs" onClick={edit.onTakeTheirs} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{takeLabel(state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</Button>
                             </div>
                             </div>
@@ -450,7 +475,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             <div data-unreported-banner={open.path} className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-xs text-[var(--fg-3)]">
                                 <Icon name="eye-off" size="xs" />
                                 No agent reported this change
-                                {onShowDiff ? <Button size="xs" type="button" data-action="show-diff" onClick={onShowDiff} className="ml-auto rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Show diff</Button> : null}
+                                {onShowDiff ? <HostButton action="files.show-diff" of={`${workspace.id}:${open.path}`} size="xs" type="button" data-action="show-diff" run={onShowDiff} className="ml-auto rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Show diff</HostButton> : null}
                             </div>
                         ) : null}
                         {/* Show diff: git's last commit against the open text — captioned as that, never as anyone's change. */}
@@ -473,8 +498,8 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                         {/* The open file NEVER waits for the tree: the tree is the workspace's whole walk (single mode never
                             even draws it), and gating the body on it left a file that HAD been read as a blank pane. */}
                         {activePlugin ? null : open === null ? (
-                            single ? (
-                                <p data-file-opening={single} className="p-4 text-sm text-[var(--fg-3)]">Opening {single}…</p>
+                            single || waiting ? (
+                                <p data-file-opening={activePath ?? single} role="status" className="p-4 text-sm text-[var(--fg-3)]">{waiting?.late ? <>No answer yet <Button size="xs" type="button" data-action="read-again" onClick={waiting.onAgain}>Try again</Button></> : `Opening ${activePath ?? single}…`}</p>
                             ) : tree === null ? null : (
                                 <p className="p-4 text-sm text-[var(--fg-3)]">No file open. Pick one in the tree.</p>
                             )
