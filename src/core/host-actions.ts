@@ -87,6 +87,10 @@ export const HOST_ACTIONS = {
     // Its own window, brought up when it is open already.
     'files.bring-back': check,
     'files.window': check,
+    'files.read-git': check,
+    'files.revert': check,
+    'files.save': check,
+    'files.show-diff': check,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,

@@ -31,7 +31,9 @@ export interface InspectorProps {
     filesRoute?: string | null | undefined;
     onNavigate?: ((route: string) => void) | undefined;
     /** The footer door `Revert this edit` — puts the call's own before-text back; absent = no door. */
-    onRevert?: (() => void) | undefined;
+    onRevert?: (() => unknown) | undefined;
+    /** Which edit that is. */
+    revertOf?: string | undefined;
     /** What the last revert did (`reverted src/a.ts`) or why not; `null` = nothing attempted. */
     revertOutcome?: string | null | undefined;
 }

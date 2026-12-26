@@ -38,6 +38,7 @@ export type WorkbenchAction =
     | { kind: 'loaded'; file: TabText }
     | { kind: 'edit'; path: string; text: string }
     | { kind: 'saved'; path: string; text: string; sha: string }
+    | { kind: 'written'; path: string; text: string; sha: string }
     | { kind: 'close'; path: string }
     | { kind: 'plugin-dirty'; path: string; dirty: boolean }
     | { kind: 'disk-changed'; paths: readonly string[] }
@@ -93,6 +94,7 @@ export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
             const file: TabText = read?.ok ? { ...read, text: action.text, sha: action.sha } : { ok: true, path: action.path, text: action.text, sha: action.sha };
             return { ...w, texts: { ...w.texts, [action.path]: file }, buffers: without(w.buffers, (k) => k !== action.path) };
         }
+        case 'written': return workbench(w, { ...action, kind: 'saved' });
         case 'close': {
             const t = closeTab(w.tabs, w.active, action.path);
             const keep = (k: string) => k !== action.path;

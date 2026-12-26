@@ -278,7 +278,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     }, [onRouteChange, requested, bench.active]);
 
     // Each plugin tab hands its save over (PluginEditorBody registerSave): the Save button and Ctrl/Cmd+S drive it.
-    const pluginSaves = useRef(new Map<string, () => Promise<void>>());
+    const pluginSaves = useRef(new Map<string, () => Promise<unknown>>());
     const closeTab = useCallback((path: string) => {
         const before = benchRef.current;
         const after = workbench(before, { kind: 'close', path });

@@ -4,7 +4,7 @@ export function moveFilePanel(
     moved: () => void,
     refused: (reason: string) => void,
     stillCurrent: () => boolean = () => true,
-): Promise<void> {
+): Promise<{ readonly moved: boolean } | void> {
     const failed = (error: unknown): void => {
         try { console.error('[files] Could not move the file panel.', error); }
         catch { /* A diagnostic reporter failure must not prevent the refusal. */ }
@@ -17,3 +17,6 @@ export function moveFilePanel(
         return pending.then(() => { if (stillCurrent()) moved(); }).catch(failed);
     } catch (error) { failed(error); return Promise.resolve(); }
 }
+
+/** Whether a move answered that it was not made. */
+export const refusedMove = (_answer: unknown): boolean => false;

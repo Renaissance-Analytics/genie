@@ -34,7 +34,7 @@ export interface PluginEditorBodyProps {
     readonly files: GenieBridge['files'];
     readonly onDirtyChange: (dirty: boolean) => void;
     /** Hands the parent this body's save, so its Save button and Ctrl/Cmd+S drive it. */
-    readonly registerSave: (save: () => Promise<void>) => void;
+    readonly registerSave: (save: () => Promise<unknown>) => void;
 }
 
 type Model =
