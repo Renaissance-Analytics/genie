@@ -123,6 +123,11 @@ describe('what the scan finds', () => {
         expect(kinds('function App() { const stops = useStops({ ask: (id) => bridge.stopAgent(id) }); return <Button onClick={() => stops.start(1)} />; }')).toEqual(['not-yet']);
         expect(kinds('function App() { const stop = () => { void go(); }; const go = async () => bridge.stopAgent(1); return <Button onClick={stop} />; }')).toEqual(['not-yet']);
     });
+    it('by the name of a setter too: the bridge’s, and one of the component’s own, but not a state’s', () => {
+        expect(kinds('function App() { return <Button onClick={() => { void bridge.agents.setMode(1); }} />; }')).toEqual(['not-yet']);
+        expect(kinds('function App() { const setMode = (to) => { void bridge.agents.mode(to); }; return <Button onClick={() => setMode(1)} />; }')).toEqual(['not-yet']);
+        expect(kinds('function App() { const [mode, setMode] = useState(bridge.mode); return <Button onClick={() => setMode(1)} />; }')).toEqual([]);
+    });
     it('one handed down through components, a spread, an object of handlers and a wrapper', () => {
         const body = 'const Row = stable(RowBody); function RowBody({ ops }) { return <Button onClick={() => ops.onStop(1)} />; } function List(props) { return <Row {...props} />; }';
         expect(kinds(`${body} function App() { return <List ops={{ onStop: (id) => bridge.stopAgent(id) }} />; }`)).toEqual(['not-yet']);

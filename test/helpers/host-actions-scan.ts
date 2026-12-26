@@ -26,6 +26,8 @@ const BRIDGE = new Set(['bridge', 'resolvedBridge', 'ownBridge', 'localBridge', 
 /** Reads and moves inside this window: pressing them starts nothing on the host. */
 const HARMLESS = /^(?:onNavigate|navigate|set[A-Z]\w*|onOpenChange|onClose|onToggle|subscribe\w*|on[A-Z]\w*Bounds)$/;
 
+const SETS = /^set[A-Z]/;
+
 /** What a switch, a checkbox or a list calls when it is changed. */
 const CHANGED = /^on(?!Open)(?:[A-Z][A-Za-z]*)?Change$|^onSelect$/;
 
@@ -95,8 +97,10 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
                 const p = path(n);
                 if (p.length === 0) return null;
                 const end = p[p.length - 1]!;
+                // `bridge.agents.setMode` asks the host, and so does a function of this component's own that is called `setMode`.
+                if (BRIDGE.has(p[0]!) && p.length > 1) return HARMLESS.test(end) && !SETS.test(end) ? null : p.join('.');
+                if (p.length === 1 && SETS.test(end) && names.has(end)) return names.get(end)!;
                 if (HARMLESS.test(end)) return null;
-                if (BRIDGE.has(p[0]!) && p.length > 1) return p.join('.');
                 if (names.has(p[0]!)) return names.get(p[0]!)!;
                 if ((p[0] === c.all || p[0] === c.rest) && p.length > 1 && mine.has(p[1]!)) return mine.get(p[1]!)!;
                 return null;
@@ -133,7 +137,7 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
                 if (x.type === 'FunctionDeclaration' && isN(x.id)) own.push([String(x.id.name), x]);
                 return false;
             });
-            for (let more = true; more;) { more = false; for (const [name, init] of own) if (!names.has(name) && !HARMLESS.test(name)) { const r = carried(init); if (r) { names.set(name, r); more = true; } } }
+            for (let more = true; more;) { more = false; for (const [name, init] of own) if (!names.has(name) && (!HARMLESS.test(name) || (SETS.test(name) && isFn(init)))) { const r = carried(init); if (r) { names.set(name, r); more = true; } } }
             some(c.fn.body as N, (x) => {
                 if (x.type !== 'JSXElement') return false;
                 const open = x.openingElement as N, tag = isN(open.name) && (open.name as N).type === 'JSXIdentifier' ? String((open.name as N).name) : '';
