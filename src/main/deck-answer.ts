@@ -61,6 +61,8 @@ export interface DeckAnswerPorts {
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
+    /** Open the agents' mail now (Tynn #1257); a refusal is thrown in words. */
+    readonly openMail?: () => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** Save now a chat that is not being saved (Tynn #1251); a refusal is thrown in words. */
     readonly saveChat?: (agentId: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** A turn Genie ended as stalled (Tynn #855): Stop or Restart the agent, or Dismiss; `false` when there is no such item. */
@@ -251,6 +253,12 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.saveChat) throw new Error('this Genie cannot save that chat from here; nothing was done');
             const saved = await ports.saveChat(command.agentId);
             if (!saved.ok) throw new Error(saved.reason);
+            break;
+        }
+        case 'open-mail': {
+            if (!ports.openMail) throw new Error('this Genie cannot open the mail from here; nothing was done');
+            const opened = await ports.openMail();
+            if (!opened.ok) throw new Error(opened.reason);
             break;
         }
         case 'stalled-turn':

@@ -4,14 +4,17 @@
  * shipped (fixtures/inbox-store-69-1.ts), on the same folder.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { needsYouCount, noticeClass } from '../src/core/deck.js';
 import { mintAgentId } from '../src/core/identity.js';
+import { mailClosedDeckItem } from '../src/core/mail-closed.js';
 import { AgentStoresService } from '../src/main/agent-stores-host.js';
+import { answerDeck, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { InboxStore, type InboxMessage, type InboxStoreOptions } from '../src/main/inbox-store.js';
 import { MAIL_COPY_SOURCE } from '../src/main/mail-copy.js';
 import { InboxStore as Older } from './fixtures/inbox-store-69-1.js';
@@ -94,11 +97,15 @@ describe('the move out of mail.json', () => {
         expect(texts(JSON.parse(await readFile(json(), 'utf8')).messages)).toEqual(['one', 'two', 'three']);
     });
 
-    it('a mail.json that cannot be read stops the start, as before, and leaves nothing beside it', async () => {
+    it('a first mail.json that cannot be read is left as it is: Genie starts, sends nothing, and says why', async () => {
         await mkdir(box(), { recursive: true });
         writeFileSync(json(), '{ "messages": [');
-        await expect(open()).rejects.toThrow('is not valid JSON and was NOT overwritten');
+        const store = await open({ openWaits: [] });
+        expect(store.closed()?.why).toContain('is not valid JSON and was NOT overwritten');
+        await expect(send(store, a, b, 'x')).rejects.toThrow('nothing was sent');
+        await store.close();
         expect(readdirSync(box())).toEqual(['mail.json']);
+        expect(await readFile(json(), 'utf8')).toBe('{ "messages": [');
     });
 });
 
@@ -166,6 +173,87 @@ for (let n = Number(process.argv[3]); ; n += 1) { add.run('m' + n, n, JSON.strin
         d.exec("INSERT INTO mail VALUES ('broken', 9, 9, '{ not a message')");
         d.close();
         expect(texts((await open()).all())).toEqual(['in the copy', 'later']);
+        expect(said.join()).toContain('1 messages the copy did not have yet');
+    });
+
+    it('when the copy cannot be read either, it is said that they are not in the mail, and where they are', async () => {
+        const store = await open();
+        await send(store, a, b, 'later');
+        kill();
+        const d = new DatabaseSync(db());
+        d.exec("INSERT INTO mail VALUES ('broken', 9, 9, '{ not a message')");
+        d.close();
+        writeFileSync(json(), '{ "messages": [');
+        const back = await open({ openWaits: [] });
+        expect(back.closed()?.why).toContain('is not valid JSON');
+        expect(said.join()).toContain('1 messages could still be read from the damaged one and are NOT in the mail');
+        expect(readdirSync(box()).some((n) => n.startsWith('mail.db.damaged-'))).toBe(true);
+        expect(readFileSync(json(), 'utf8')).toBe('{ "messages": [');
+    });
+});
+
+describe('a database that cannot be opened now', () => {
+    /** Another program has the whole file, as a backup may. */
+    const hold = (): DatabaseSync => { const d = new DatabaseSync(db()); d.exec('PRAGMA locking_mode = EXCLUSIVE'); d.exec('BEGIN EXCLUSIVE'); d.exec("INSERT INTO meta VALUES ('held', '1')"); return d; };
+    const quick = { openWaits: [1], againMs: 3_600_000 };
+    async function held(): Promise<DatabaseSync> {
+        await send(await open(), a, b, 'kept');
+        kill();
+        return hold();
+    }
+
+    it('is asked for again, and nobody hears of a short one', async () => {
+        const other = await held();
+        setTimeout(() => { other.close(); }, 300);
+        const store = await open();
+        expect([store.closed(), texts(store.all())]).toEqual([null, ['kept']]);
+    }, 15_000);
+
+    it('Genie starts without it and says why; nothing is sent, read or begun in mail.json meanwhile', async () => {
+        const other = await held();
+        const before = existsSync(json());
+        const store = await open(quick);
+        const why = 'another program is using the file, for example a backup or a virus scanner';
+        expect(store.closed()?.why).toBe(why);
+        for (const did of [send(store, a, b, 'x'), store.receive({ participant: b }), store.deleteThread(a, b), store.peerRead('s2', ['x'], NOW), store.receiveFromStation({ station: 's2', stationName: 'Two', id: '1', from: a, to: b, text: 'x', sentAt: NOW })]) {
+            await expect(did).rejects.toThrow(why);
+        }
+        expect(existsSync(json())).toBe(before);
+        expect(await store.openNow()).toEqual({ ok: false, reason: `The agents’ mail still cannot be opened: ${why}.` });
+        const heard = vi.fn(), changed: string[] = [];
+        store.onOpen(heard);
+        store.onChanged((c) => { changed.push(...texts(c.put)); });
+        other.close();
+        expect(await store.openNow()).toEqual({ ok: true });
+        expect(store.closed()).toBeNull();
+        expect(heard).toHaveBeenCalledTimes(1);
+        expect(changed).toEqual(['kept']);
+        expect(texts((await store.receive({ participant: b })).messages)).toEqual(['kept']);
+    }, 15_000);
+
+    it('it opens by itself once it can', async () => {
+        const other = await held();
+        const store = await open({ openWaits: [], againMs: 50 });
+        expect(store.closed()).not.toBeNull();
+        other.close();
+        await vi.waitFor(() => { expect(store.closed()).toBeNull(); }, 10_000);
+        expect(texts(store.all())).toEqual(['kept']);
+    }, 15_000);
+
+    it('the person is told with one button, which opens it or says why not', async () => {
+        const item = mailClosedDeckItem({ why: 'the disk is full', since: 5 });
+        expect([noticeClass(item), needsYouCount([item]), item.title]).toEqual(['action', 1, 'The agents’ mail cannot be opened']);
+        expect(item.detail).toContain('Reason: the disk is full.');
+        let answer: { ok: true } | { ok: false; reason: string } = { ok: true };
+        const openMail = vi.fn(async () => answer);
+        const ports = { deckItems: () => [item], openMail } as unknown as DeckAnswerPorts;
+        await answerDeck({ kind: 'deck.answer', item, optionId: 'open' }, ports);
+        expect(openMail).toHaveBeenCalledTimes(1);
+        answer = { ok: false, reason: 'still held' };
+        await expect(answerDeck({ kind: 'deck.answer', item, optionId: 'open' }, ports)).rejects.toThrow('still held');
+        const source = readFileSync('src/main/genie-host.ts', 'utf8');
+        expect(source).toContain('...mailClosed(),');
+        expect(source).toContain('openMail: () => own.inbox.openNow(),');
     });
 });
 
@@ -218,6 +306,24 @@ describe('the copy older versions read', () => {
         expect(statSync(json()).mtimeMs).toBe(at);
     });
 
+    it('a deletion while it is made does not wait for it, and its words are out of the log once it is done', async () => {
+        const store = await open();
+        await send(store, a, b, 'a secret of ours');
+        // The copy is at its reading.
+        const reader = new DatabaseSync(db(), { readOnly: true });
+        reader.exec('BEGIN');
+        reader.prepare('SELECT count(*) FROM mail').get();
+        const began = Date.now();
+        await store.deleteThread(a, b);
+        expect(Date.now() - began).toBeLessThan(1_000);
+        const log = () => readFileSync(`${db()}-wal`, 'latin1') + readFileSync(db(), 'latin1');
+        expect(log()).toContain('a secret of ours');
+        reader.exec('COMMIT');
+        reader.close();
+        await store.copyNow();
+        expect(log()).not.toContain('a secret of ours');
+    });
+
     it('a deletion reaches it at once', async () => {
         const store = await open();
         await send(store, a, b, 'a secret of ours');
@@ -230,6 +336,28 @@ describe('the copy older versions read', () => {
     it('the worker is source that runs as text, with no import of ours', () => {
         expect(MAIL_COPY_SOURCE).toContain('renameSync');
         expect(() => new Function('require', MAIL_COPY_SOURCE)).not.toThrow();
+    });
+});
+
+describe('damaged, and no new database can be made', () => {
+    it('what was still read of it is in the mail, and in mail.json', async () => {
+        const store = await open();
+        await send(store, a, b, 'in the copy');
+        await store.copyNow();
+        await send(store, a, b, 'later');
+        kill();
+        const d = new DatabaseSync(db());
+        d.exec("INSERT INTO mail VALUES ('broken', 9, 9, '{ not a message')");
+        d.close();
+        // The move does not come out: one message twice in the copy.
+        const copy = JSON.parse(readFileSync(json(), 'utf8'));
+        writeFileSync(json(), JSON.stringify({ ...copy, messages: [...copy.messages, copy.messages[0]] }));
+        const back = await open();
+        expect(existsSync(db())).toBe(false);
+        expect(new Set(texts(back.all()))).toEqual(new Set(['in the copy', 'later']));
+        expect(readFileSync(json(), 'utf8')).toContain('later');
+        await send(back, a, b, 'and on');
+        expect(readFileSync(json(), 'utf8')).toContain('and on');
     });
 });
 
@@ -333,7 +461,78 @@ describe('back to 69.1 and forward again', () => {
     });
 });
 
+describe('a mail.json an older Genie left that cannot be read', () => {
+    /** 69.1 wrote after this version did, and this is what is in its file now. */
+    async function left(text: string, age: number): Promise<void> {
+        await send(await open(), a, b, 'here');
+        kill();
+        await mkdir(box(), { recursive: true });
+        writeFileSync(json(), text);
+        const at = (Date.now() - age) / 1000;
+        utimesSync(json(), at, at);
+    }
+
+    it.each([['cut off', '{ "messages": ['], ['no mail', '{}'], ['nothing', 'null']])('damaged (%s): it is set aside, not written over, and the mail goes on', async (_what, text) => {
+        await left(text, 3_600_000);
+        const store = await open();
+        expect(texts(store.all())).toEqual(['here']);
+        const aside = readdirSync(box()).filter((n) => n.startsWith('mail.json.damaged-'));
+        expect(aside).toHaveLength(1);
+        expect(readFileSync(join(box(), aside[0]!), 'utf8')).toBe(text);
+        expect(said.join()).toContain('set aside');
+        await store.copyNow();
+        expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['here']);
+    });
+
+    it('written a moment ago, perhaps not to its end: it is left, no copy goes over it, and it is taken over once it is whole', async () => {
+        await left('{ "messages": [', 0);
+        const store = await open();
+        await send(store, a, b, 'and on');
+        await store.copyNow();
+        expect(readFileSync(json(), 'utf8')).toBe('{ "messages": [');
+        expect(said.join()).toContain('looked at again');
+        writeFileSync(json(), JSON.stringify({ messages: [{ seq: 1, id: 'msg_theirs', from: a, to: c, text: 'theirs', attachments: [], sentAt: NOW, readAt: null }], cursors: {} }));
+        await store.copyNow();
+        expect(texts(store.all())).toEqual(['here', 'and on', 'theirs']);
+        expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['here', 'and on', 'theirs']);
+    });
+
+    it('one that may not be read now is left too, and asked for again after a while', async () => {
+        await left(JSON.stringify({ messages: [], cursors: {} }), 3_600_000);
+        const store = await open({ copy: { quietMs: 200, longestMs: 400 } });
+        await store.copyNow();
+        kill();
+        rmSync(json());
+        await mkdir(json());
+        const again = await open({ copy: { quietMs: 200, longestMs: 400 } });
+        expect(said.join()).toContain('looked at again');
+        expect(readdirSync(box()).filter((n) => n.includes('damaged'))).toEqual([]);
+        expect(statSync(json()).isDirectory()).toBe(true);
+        rmdirSync(json());
+        await vi.waitFor(() => { expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['here']); }, 10_000);
+        await again.close();
+    }, 15_000);
+});
+
 describe('two programs at the mail at once', () => {
+    it('what an older Genie writes in the moment after the copy is never taken for ours', async () => {
+        const theirs = JSON.stringify({ messages: [{ seq: 1, id: 'msg_theirs', from: a, to: c, text: 'theirs', attachments: [], sentAt: NOW, readAt: null }], cursors: {} });
+        const { Worker } = await import('node:worker_threads');
+        let once = true;
+        const store = await open({ copy: { ...never, startWorker: (source, workerData) => {
+            const between = once ? source.replace('fs.renameSync(temp, json);', `fs.renameSync(temp, json); fs.writeFileSync(json, ${JSON.stringify(theirs)});`) : source;
+            expect(between === source).toBe(!once);
+            once = false;
+            return new Worker(between, { eval: true, workerData });
+        } } });
+        await send(store, a, b, 'ours');
+        await store.copyNow();
+        expect(readFileSync(json(), 'utf8')).toBe(theirs);
+        await store.copyNow();
+        expect(texts(store.all())).toEqual(['ours', 'theirs']);
+        expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['ours', 'theirs']);
+    });
+
     it('the one before writes nothing more: its send is refused, and the next one has all that was kept', async () => {
         const first = await open();
         await send(first, a, b, 'kept');

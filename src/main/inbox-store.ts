@@ -10,7 +10,7 @@ import { asAgentId } from '../core/identity.js';
 import { DELETED_KEYS_KEPT, type DeletedKey, type MailState } from '../core/mail-take-over.js';
 import { sequenceV1Mail, type V1InboxPlan } from '../core/v1-inbox.js';
 import { MailCopier, type MailCopyPorts } from './mail-copy.js';
-import { MailDb } from './mail-db.js';
+import { MailDb, whyClosed, type OpenedMail } from './mail-db.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
 import { confineRead, confineWrite } from './workspace-confine.js';
@@ -203,13 +203,23 @@ export interface InboxStoreOptions {
     readonly say?: (line: string) => void;
     /** The copy's times, and what runs it (mail-copy.ts). */
     readonly copy?: Pick<MailCopyPorts, 'quietMs' | 'longestMs' | 'startWorker'>;
+    /** The waits between the tries to open the mail, and how often it is tried again once Genie runs without it. */
+    readonly openWaits?: readonly number[];
+    readonly againMs?: number;
 }
+
+/** The mail that could not be opened is asked for this often. */
+export const MAIL_AGAIN_MS = 30_000;
 
 export class InboxStore {
     readonly #dir: string;
     /** `null`: the mail could not be moved into its database, and mail.json is still it. */
     #db: MailDb | null = null;
     #copier: MailCopier | null = null;
+    /** Why the mail is not open, for the person; `null` = it is. Until then this holds none, and every write and `receive` is refused with it. */
+    #closed: { readonly why: string; readonly since: number } | null = null;
+    #again: (() => Promise<void>) | null = null;
+    readonly #openListeners = new Set<() => void>();
     /** What is in memory and not on disk yet: the message, or the one that was deleted. A write that failed leaves it for the next. */
     readonly #owed = new Map<string, { readonly message: InboxMessage; readonly gone: boolean }>();
     #mail: MailState;
@@ -255,14 +265,60 @@ export class InboxStore {
         const dir = join(runtimeDir(userData), 'inbox');
         const say = options.say ?? ((line: string) => { console.log(`[genie] ${line}`); });
         const readMail = (): Promise<MailState> => readJson<MailState>(join(dir, 'mail.json'), { messages: [], cursors: {} });
-        const opened = await MailDb.open({ dir, readJson: readMail, now, say });
-        const store = new InboxStore(dir, opened?.mail ?? await readMail(), now, sessionOf);
-        if (opened) {
-            const db = opened.db;
+        const store = new InboxStore(dir, { messages: [], cursors: {} }, now, sessionOf);
+        const writeJson = (mail: MailState): Promise<void> => writeJsonAtomic(join(dir, 'mail.json'), mail);
+        const read = async (waits?: readonly number[]): Promise<OpenedMail> => (await MailDb.open({ dir, readJson: readMail, writeJson, now, say, ...(waits ? { waits } : {}) })) ?? { db: null, mail: await readMail() };
+        const adopt = ({ db, mail }: OpenedMail): void => {
+            store.#mail = mail;
+            store.#origins = null;
             store.#db = db;
-            store.#copier = new MailCopier({ db, dir, say, foreign: () => store.#follow(db, readMail, say), ...options.copy });
+            if (db) store.#copier = new MailCopier({ db, dir, say, foreign: () => store.#follow(db, readMail, say), ...options.copy });
+        };
+        try { adopt(await read(options.openWaits)); } catch (error) {
+            // GENIE STARTS WITHOUT ITS MAIL rather than not at all, says so, and goes on asking. It never begins another mailbox meanwhile.
+            const say1 = (failed: unknown): void => { store.#closed = { why: whyClosed(failed), since: store.#closed?.since ?? Date.now() }; };
+            say1(error);
+            say(`the mail cannot be opened, so none is sent or handed on until it can: ${(error as Error).message}`);
+            let asking: Promise<void> | null = null;
+            const timer = setInterval(() => { void store.#again?.().catch(() => undefined); }, options.againMs ?? MAIL_AGAIN_MS);
+            timer.unref?.();
+            store.#again = () => (asking ??= (async () => {
+                try {
+                    const opened = await read([]);
+                    if (store.#again === null) { opened.db?.close(); return; }
+                    adopt(opened);
+                    store.#closed = null;
+                    store.#endAgain();
+                    say('the mail is open again');
+                    store.#told({ put: [...store.#mail.messages], removed: [] });
+                } catch (failed) { say1(failed); throw failed; } finally {
+                    asking = null;
+                    for (const l of store.#openListeners) l();
+                }
+            })());
+            store.#endAgain = () => { clearInterval(timer); store.#again = null; };
         }
         return store;
+    }
+    #endAgain: () => void = () => {};
+
+    /** Why there is no mail now, and since when; `null` when there is. */
+    closed(): { readonly why: string; readonly since: number } | null {
+        return this.#closed;
+    }
+    /** The mail opened after all, or is refused for another reason. */
+    onOpen(listener: () => void): () => void {
+        this.#openListeners.add(listener);
+        return () => { this.#openListeners.delete(listener); };
+    }
+    /** The person's "Try again". */
+    async openNow(): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+        await this.#again?.().catch(() => undefined);
+        return this.#closed === null ? { ok: true } : { ok: false, reason: `The agents’ mail still cannot be opened: ${this.#closed.why}.` };
+    }
+
+    #ready(): void {
+        if (this.#closed !== null) throw new Error(`the agents’ mail cannot be opened now: ${this.#closed.why}; nothing was sent, read or changed, and Genie tries again by itself`);
     }
 
     /** An older Genie wrote mail.json while this one runs (it was not quite gone): what it did is taken over, and its new mail arrives. */
@@ -278,6 +334,7 @@ export class InboxStore {
 
     /** The mail is closed: the last copy for older versions within its limit, then the database. Nothing is written after. */
     async close(limitMs?: number): Promise<void> {
+        this.#endAgain();
         await this.#copier?.stop(limitMs);
         this.#db?.close();
     }
@@ -342,6 +399,7 @@ export class InboxStore {
      * Returns how many messages went.
      */
     async deleteThread(a: Participant, b: Participant): Promise<number> {
+        this.#ready();
         const before = this.#mail.messages.length;
         const removed: InboxMessage[] = [];
         this.#mail.lastSeq = Math.max(this.#mail.lastSeq ?? 0, this.#mail.messages.at(-1)?.seq ?? 0);
@@ -366,6 +424,7 @@ export class InboxStore {
     }
 
     async send(input: SendInput): Promise<InboxMessage & { readonly pauseNotice?: string }> {
+        this.#ready();
         // AN APP'S IDENTITY, BOTH WAYS (genie#1345): only the app door sends as an app — with the facts of the very app
         // its `from` names — and nothing sends app facts under anyone else's `from`. An app attaches nothing: attachments
         // are PATHS this store reads, which would let an app make Genie read any file. Nobody writes TO an app.
@@ -438,6 +497,7 @@ export class InboxStore {
      * origin is the station's id and its message id there; a repeat of the same origin is the message already here.
      */
     async receiveFromStation(input: StationArrival, limits: StationArrivalLimits = STATION_ARRIVAL_LIMITS): Promise<{ message: InboxMessage; repeat: boolean }> {
+        this.#ready();
         // BY AN INDEX of origins (the review of #2180, finding 3), not a scan of the mailbox per arrival; it keeps an origin
         // whose thread was deleted since, so a repeat of it is still a repeat.
         const origins = this.#originIndex();
@@ -535,6 +595,7 @@ export class InboxStore {
 
     /** Replace the messages `match` picks with `next` of each, in one durable write. Returns what changed. */
     async #patch(match: (m: InboxMessage) => boolean, next: (m: InboxMessage) => InboxMessage): Promise<InboxMessage[]> {
+        this.#ready();
         const changed: InboxMessage[] = [];
         this.#mail.messages = this.#mail.messages.map((m) => {
             if (!match(m)) return m;
@@ -547,6 +608,7 @@ export class InboxStore {
     }
 
     async receive(input: ReceiveInput): Promise<ReceivePage> {
+        this.#ready();
         const participant = input.participant;
         const from = input.cursor ?? this.#cursorOf(participant);
         let page = this.#after(participant, from, input.limit, input.cursor === undefined);
@@ -684,6 +746,7 @@ export class InboxStore {
      * do not match their hash) is left off its message, noted. One write: the messages, cursors and record land together.
      */
     async importFromV1(plan: V1InboxPlan | null, blob: (sha256: string) => Buffer | null): Promise<V1InboxImportResult> {
+        this.#ready();
         const prior = this.v1Import();
         if (prior?.sawV1) return { imported: 0, kept: 0, alreadyDone: true };
         if (plan === null) {

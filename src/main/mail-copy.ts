@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import type { MailDb } from './mail-db.js';
+import { fileMark, type MailDb } from './mail-db.js';
 
 /**
  * THE COPY OF THE MAIL AN OLDER GENIE READS (Tynn #1257). The mail is in a database an older version does not know; it reads
@@ -13,7 +13,8 @@ import type { MailDb } from './mail-db.js';
  * database to read, writes beside mail.json and renames over it, so there is a whole file at every moment.
  *
  * NEVER OVER ANOTHER'S WORK. If mail.json is not the file this version last saw there, an older Genie wrote it. The worker leaves it
- * and says so, and it is taken over first.
+ * and says so, and it is taken over first. What it calls its own is the size and time of the file it wrote, taken before the rename,
+ * which keeps both: whatever is written there a moment later is another's.
  */
 
 /** The worker's own source, as text, run with `eval`: a literal, never a function's `toString()` (files-watch-worker.ts says why). */
@@ -23,10 +24,10 @@ export const MAIL_COPY_SOURCE = [
     "const { basename, dirname, join } = require('node:path');",
     "const { DatabaseSync } = require('node:sqlite');",
     'const { db: file, json, seen, pid } = workerData;',
-    "const mark = () => { try { const s = fs.statSync(json); return s.size + ':' + s.mtimeMs; } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };",
+    "const mark = (f) => { try { const s = fs.statSync(f); return s.size + ':' + s.mtimeMs; } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };",
     "const temp = json + '.' + pid + '.copy.tmp';",
     'const run = () => {',
-    '    if (mark() !== seen) return { foreign: true };',
+    '    if (mark(json) !== seen) return { foreign: true };',
     '    const dir = dirname(json);',
     // What a copy that was cut off left: this name's own, of any process.
     "    for (const name of fs.readdirSync(dir)) if (name.startsWith(basename(json) + '.') && name.endsWith('.copy.tmp')) fs.rmSync(join(dir, name), { force: true });",
@@ -52,7 +53,8 @@ export const MAIL_COPY_SOURCE = [
     "        db.exec('COMMIT');",
     '        fs.fsyncSync(fd);',
     '    } finally { fs.closeSync(fd); db.close(); }',
-    '    if (mark() !== seen) { fs.rmSync(temp, { force: true }); return { foreign: true }; }',
+    '    const own = mark(temp);',
+    '    if (mark(json) !== seen) { fs.rmSync(temp, { force: true }); return { foreign: true }; }',
     '    for (let n = 0; ; n += 1) {',
     '        try { fs.renameSync(temp, json); break; } catch (e) {',
     // Windows: a scanner holds the file for a moment.
@@ -61,7 +63,7 @@ export const MAIL_COPY_SOURCE = [
     '        }',
     '    }',
     "    if (process.platform !== 'win32') { const d = fs.openSync(dir, 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } }",
-    '    return { rev, seen: mark() };',
+    '    return { rev, seen: own };',
     '};',
     'let said;',
     'try { said = run(); } catch (e) { try { fs.rmSync(temp, { force: true }); } catch {} said = { failed: String(e && e.message || e) }; }',
@@ -79,7 +81,7 @@ type CopyWorker = Pick<Worker, 'on' | 'terminate' | 'unref'>;
 type Said = { readonly foreign: true } | { readonly failed: string } | { readonly rev: number; readonly seen: string | null };
 
 export interface MailCopyPorts {
-    readonly db: Pick<MailDb, 'file' | 'rev' | 'seen' | 'copied' | 'sawCopy'>;
+    readonly db: Pick<MailDb, 'file' | 'rev' | 'seen' | 'copied' | 'sawCopy' | 'wipe'>;
     readonly dir: string;
     /** mail.json is an older Genie's: taken over before anything is written there. */
     readonly foreign: () => Promise<void>;
@@ -101,8 +103,14 @@ export class MailCopier {
 
     constructor(ports: MailCopyPorts) {
         this.#ports = ports;
-        // What a crash kept from the copy.
-        if (ports.db.copied !== ports.db.rev) this.changed();
+        // What a crash kept from the copy, or an older Genie's work that could not be taken over yet.
+        if (this.#owed()) this.changed();
+    }
+
+    /** The copy lacks something, or is not ours. */
+    #owed(): boolean {
+        const { db, dir } = this.#ports;
+        try { return db.copied !== db.rev || fileMark(join(dir, 'mail.json')) !== db.seen; } catch { return true; }
     }
 
     /** The mail changed. `soon`: something was deleted, and the copy still says it. */
@@ -120,7 +128,7 @@ export class MailCopier {
     /** One copy now, when there is something it lacks. One at a time: a second ask waits for the first and then looks again. */
     async copy(): Promise<void> {
         while (this.#running) await this.#running;
-        if (this.#ports.db.copied === this.#ports.db.rev) return;
+        if (!this.#owed()) return;
         this.#running = this.#once().finally(() => { this.#running = null; });
         await this.#running;
     }
@@ -130,6 +138,8 @@ export class MailCopier {
             this.#since = null;
             this.#soon = false;
             const said = await this.#ask();
+            // Nobody reads the database now: what a deletion could not empty meanwhile.
+            this.#ports.db.wipe();
             if ('failed' in said) {
                 this.#ports.say(`the copy of the mail for older versions was not written: ${said.failed}`);
                 // Not at once: the reason is mostly still there. The next change, or this wait, asks again.
@@ -139,6 +149,7 @@ export class MailCopier {
             if ('foreign' in said) {
                 try { await this.#ports.foreign(); } catch (error) {
                     this.#ports.say(`what an older Genie did with the mail was not taken over yet: ${(error as Error).message}`);
+                    this.changed();
                     return;
                 }
                 continue;
