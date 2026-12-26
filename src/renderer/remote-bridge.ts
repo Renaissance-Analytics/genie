@@ -761,8 +761,9 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // on the host (genie#1356 refuses those): the host hands them to the composer's own attach path.
             ? promptWithFiles(agentId, text, attachments)
             : call('prompt', agentId, text).then((r) => {
-            if (!r.ok) { setState({ lastRefusal: r.reason }); return { ok: false }; }
-            return { ok: (r.value as { ok?: boolean } | null)?.ok === true };
+            // With why, or a phone says that the agent is not running (Tynn #1351).
+            if (!r.ok) { setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
+            return promptAnswer(r.value);
         }),
         resolvePrompt: (agentId, promptId, action) => answer<{ ok: true }>('resolvePrompt', agentId, promptId, action),
         // The host's reply ends the answer's flight and a refusal is said on the card (core/approval-answering.ts).
@@ -967,7 +968,11 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         }
         const r = await call('prompt', agentId, text, refs);
         if (!r.ok) { unstage(refs.map((x) => x.staged)); setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
-        const v = r.value as { ok?: boolean; reason?: string; held?: true } | null;
+        return promptAnswer(r.value);
+    }
+    /** What became of a message there: its reason when it did not go, and whether that is a wait. */
+    function promptAnswer(value: unknown): { ok: boolean; reason?: string; held?: true } {
+        const v = value as { ok?: boolean; reason?: string; held?: true } | null;
         return v?.ok === true ? { ok: true } : { ok: false, ...(v?.reason ? { reason: v.reason } : {}), ...(v?.held ? { held: true } : {}) };
     }
 
