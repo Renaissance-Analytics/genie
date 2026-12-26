@@ -152,6 +152,8 @@ try {
     await letIn(g);
     check(await until(async () => (await inside(mine)).length === 2, 60_000), '0b-CONTROL-and-another-computer', JSON.stringify(await inside(mine)));
     let began = 0;
+    // On disk a moment after the second one is in.
+    await until(() => paired().split(',').length === 2, 15_000);
     const ids = paired(), d = { desk, phone, mine: () => mine };
 
     if (REAL) { await measured(d); await over(); }
@@ -235,7 +237,7 @@ try {
     await uncover(g.viewer, desk);
     await shot(desk, '11-locked-on-the-other-computer');
     await sleep(20_000);
-    check(await bothOut(d) && (await inside(mine)).length === 0 && paired() === ids, '3e-they-try-again-and-stay-out-and-paired');
+    check(await bothOut(d) && (await inside(mine)).length === 0 && ids.includes(',') && paired() === ids, '3e-they-try-again-and-stay-out-and-paired', `${ids} | ${paired()}`);
     await uncover(g.host);
     await act(mine, { kind: 'settings.set', key: 'theme', value: 'light' });
     check(await until(() => mine.evaluate(() => !document.documentElement.classList.contains('dark')), 10_000), '3f-this-computer-goes-on');
@@ -254,7 +256,7 @@ try {
     // ── UNLOCKED ON TYNN ──
     tynn.away = false; tynn.status = 'active';
     began = Date.now();
-    check(await until(() => bothIn(d), 330_000, 250) && paired() === ids, '5-unlocked-on-tynn-both-are-back-without-pairing', `${since(began)} s after Tynn answered again`);
+    check(await until(() => bothIn(d), 330_000, 250) && paired() === ids, '5-unlocked-on-tynn-both-are-back-without-pairing', `${since(began)} s after Tynn answered again; ${paired()}`);
 
     // ── LOCKED ON TYNN ──
     tynn.status = 'locked';
