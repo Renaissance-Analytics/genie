@@ -11,6 +11,7 @@ import type { PluginEditorBodyProps } from '../src/renderer/components/PluginEdi
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { PluginEditorsContext } from '../src/renderer/plugin-editors-context.js';
 import { Workspace } from '../src/renderer/components/Workspace.js';
+import type { ClaimingEditor } from '../src/core/plugin-editors.js';
 import { installQuit, quitSequence } from '../src/core/quit.js';
 import { filesWindowsRig } from './helpers/unsaved-port.js';
 
@@ -25,7 +26,7 @@ vi.mock('../src/renderer/components/PluginEditorBody.js', () => ({ PluginEditorB
 
 registerAppIcons();
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const WS = 'harbour', EDITORS = [{ id: 'document', title: 'Document', extensions: ['.md'], fancyEditor: { export: 'Editor' }, pluginId: 'ai.genie.document', pluginName: 'Document' }];
+const WS = 'harbour', EDITORS: readonly ClaimingEditor[] = [{ id: 'document', title: 'Document', extensions: ['.md'], fancyEditor: { export: 'Editor' }, pluginId: 'ai.genie.document', pluginName: 'Document' }];
 let rig: ReturnType<typeof filesWindowsRig>;
 let disk: Record<string, { text: string; sha: string }>;
 let write: ReturnType<typeof vi.fn>;
@@ -69,12 +70,14 @@ describe('text goes along', () => {
         expect(docked.now().unsaved).toEqual(['a.txt']);
     });
 
-    it('Dock it back asks nothing about text', async () => {
+    it('Dock it back asks nothing about text, and leaves it itself: a page that closes its own window is told nothing', async () => {
         const out = await panel(true);
         await open(out, 'a.txt'); await type(out, 'one and more');
+        const left: number[] = []; out.closed.mockImplementation(() => { left.push(rig.main.take(WS).length); });
         await act(async () => { out.now().onClose(); });
         expect(out.closed).toHaveBeenCalledTimes(1);
         expect(button('discard')).toBeNull();
+        expect(left).toEqual([1]);
     });
 
     it('several files, and the one in front stays in front', async () => {
@@ -155,6 +158,20 @@ describe('text goes along', () => {
     });
 });
 
+it('a document that comes back as a tab opens in its own editor, also when that is known before the tab is', async () => {
+    const first = await panel(true); await open(first, 'note.md'); await first.go();
+    drawn.bodies.clear();
+    const box = document.createElement('div'); document.body.append(box);
+    const root = createRoot(box); mounted.push({ root, box });
+    let read = (): void => {};
+    const f = { ...files(), open: (_w: string, path: string) => new Promise<{ ok: true; path: string; text: string; sha: string }>((done) => { read = () => done({ ok: true, path, ...disk[path]! }); }) };
+    const show = (editors: readonly ClaimingEditor[]) => act(async () => root.render(<PluginEditorsContext.Provider value={editors}><FilesPanelContainer workspace={{ id: WS, path: '/w/harbour' }} files={f} pinned={false} popped onClose={() => {}} /></PluginEditorsContext.Provider>));
+    await show([]);
+    await show(EDITORS);
+    await act(async () => { read(); });
+    expect([...drawn.bodies.keys()]).toEqual(['note.md']);
+});
+
 describe('a document cannot go along', () => {
     const dirty = async () => {
         const out = await panel(true);
@@ -210,11 +227,10 @@ describe('a document cannot go along', () => {
 
     it('Discard lets the window go, with the text still along', async () => {
         const out = await dirty();
-        out.closed.mockImplementation(() => { expect(rig.main.mayClose(WS)).toBe(true); });
+        const may: boolean[] = []; out.closed.mockImplementation(() => { may.push(rig.main.mayClose(WS)); });
         await act(async () => { out.now().onClose(); });
         await press('discard');
-        expect(out.closed).toHaveBeenCalledTimes(1);
-        await out.go();
+        expect(may).toEqual([true]);
         expect((await panel(false)).now().unsaved).toEqual(['a.txt']);
     });
 
@@ -222,11 +238,12 @@ describe('a document cannot go along', () => {
         const out = await dirty();
         const saved = vi.fn(async () => { body('note.md').onDirtyChange(false); return true; });
         await act(async () => { body('note.md').registerSave(saved); });
-        out.closed.mockImplementation(() => { expect(rig.main.mayClose(WS)).toBe(true); });
+        const may: boolean[] = []; out.closed.mockImplementation(() => { may.push(rig.main.mayClose(WS)); });
         await act(async () => { rig.ask(WS); });
         await press('save-unsaved');
         expect(saved).toHaveBeenCalledTimes(1);
-        expect(out.closed).toHaveBeenCalledTimes(1);
+        expect(may).toEqual([true]);
+        expect((await panel(false)).now().unsaved).toEqual(['a.txt']);
     });
 
     it('a save that did not go well keeps the window, on that document', async () => {
