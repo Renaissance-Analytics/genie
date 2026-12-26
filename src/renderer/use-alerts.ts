@@ -63,7 +63,7 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
     }, []);
 }
 
-/** What an alert says, and how. `deckId`: the waiting item it is about, by its id. */
+/** What an alert says, and how. `deckId`: the waiting item it is about, by its id. `stays`: it goes with its close button alone. */
 export interface AlertShown { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean; deckId?: string; brokenAgent?: string; stays?: true }
 
 /**
@@ -100,11 +100,13 @@ export function useAlertToasts(deckItems: GenieSnapshot['deckItems'], agents: Ge
         const { osOnly, ...shown } = toast;
         const delivery = alertDelivery(typeof document !== 'undefined' && document.hasFocus(), { osOnly: osOnly === true });
         if (delivery === 'none') return;
-        if (delivery === 'in-app') {
+        // One that stays is in the window too when the system says it: what the system says goes by itself.
+        if (delivery === 'in-app' || shown.stays) {
             const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
             setAlertToasts((prev) => withAlert(prev, { id, ...shown }));
-            setTimeout(() => dismissAlert(id), shown.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
-        } else if (typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
+            if (!shown.stays) setTimeout(() => dismissAlert(id), shown.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
+        }
+        if (delivery === 'os' && typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
             try {
                 const n = new Notification(toast.title, { body: toast.body });
                 if (toast.deckId !== undefined || toast.brokenAgent !== undefined) outside.current.set(n, toast);

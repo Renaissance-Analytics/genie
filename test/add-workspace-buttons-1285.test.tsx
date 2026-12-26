@@ -217,7 +217,7 @@ describe('the set-up', () => {
             if (before) { await click(LEAVE); await w.show(null); }
             await w.ask.yes({ ok: false, reason: 'It is there already.' }, 1);
             if (!before) await click(LEAVE);
-            expect(w.went, name).toEqual(['closed']); vi.useRealTimers();
+            expect([w.went, w.said], name).toEqual([['closed'], before ? [{ title: `No answer about ${name}`, body: `${LOOK} (It is there already.)`, stays: true }] : []]); vi.useRealTimers();
         }
     });
     it('CONTROL: refused by the host while it is open, its clone goes when it is closed', async () => {

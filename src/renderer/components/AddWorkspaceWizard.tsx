@@ -366,7 +366,7 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
     const [projectId, setProjectId] = useState<string | null>(null);
     const [step, setStep] = useState(0);
     const [parent, setParent] = useState(primaryWorkspace);
-    const { asked, error, setError, leave, ask } = useAdding(onLater);
+    const { mayGoOn, error, setError, leave, ask } = useAdding(onLater);
     const press = !read ? null : !read.existing ? addPress.built(read.analysis.root) : read.staged && read.url ? addPress.cloned(read.url, parent) : addPress.listed(read.path);
     const atWork = useAtWork(), busy = press !== null && atWork(press);
     // Untouched, the remote follows the GitHub sign-in as it loads (None without one); once picked, the pick stays.
@@ -385,8 +385,9 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
     if (!read || !press) return null;
 
     const stagedPath = read.existing ? (read.staged ? read.path : null) : read.staged ? read.analysis.root : null;
-    // What is asked goes on when this closes; until it has answered it may read the clone, which is left to it.
-    const close = () => { if (stagedPath && !asked) discard(stagedPath); onClose(); };
+    // What is asked goes on when this closes; until the host has answered it may read the clone, which is left to it.
+    const goesOn = press !== null && mayGoOn(press.of);
+    const close = () => { if (stagedPath && !goesOn) discard(stagedPath); onClose(); };
     const pickParent = (apply: (p: string) => void, current: string) => { void browseParent(current).then((p) => { if (p) { apply(p); setError(null); } }); };
 
     let body: ReactNode;
@@ -473,9 +474,9 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
                     <LookOff><fieldset disabled={busy} className="contents">{body}</fieldset></LookOff>
                     <OnlyLookLine />
                     {error ? <p data-add-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
-                    {asked && busy ? <GoesOn /> : null}
+                    {goesOn && busy ? <GoesOn /> : null}
                     <div className="flex items-center justify-end gap-2">
-                        <Button size="xs" type="button" data-action="cancel-add" onClick={close} className={button}>{asked ? 'Close' : 'Cancel'}</Button>
+                        <Button size="xs" type="button" data-action="cancel-add" onClick={close} className={button}>{goesOn ? 'Close' : 'Cancel'}</Button>
                         <span className="flex-1" />
                         <LookOff>{footer}</LookOff>
                     </div>

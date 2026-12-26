@@ -9,7 +9,8 @@
  *   5 closed while it is made: nothing opens     6 ...and one that failed is said in the window
  *   7 an existing workspace is added     8 one is built from a plain folder
  *   9 another grid is being saved     10 a tab is being removed     11 the agent files are synced
- * 1 and 2 also at 1024.
+ *   12 the line is lost while one is made: nobody says that it was not added
+ * 1, 2, 3 and 8 also at 1024.
  * `### add-workspace <check>=PASS|FAIL`, then `### add-workspace=`.
  */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,13 +36,15 @@ const over = async () => {
     process.exit(failures.length ? 1 : 0);
 };
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this runs only on CI or a test machine'); process.exit(2); }
-setTimeout(() => { check(false, 'the-14-min-cap'); void over(); }, 14 * 60_000).unref();
+setTimeout(() => { check(false, 'the-18-min-cap'); void over(); }, 18 * 60_000).unref();
 mkdirSync(OUT, { recursive: true });
 
 /** A button: whether it works, and whether it can be pressed. `null`: it is not there. */
 const at = (p, sel) => p.evaluate((s) => { const b = document.querySelector(s); return b ? { busy: b.getAttribute('aria-busy') === 'true', off: b.matches(':disabled'), says: b.innerText.replace(/\s+/g, ' ').trim() } : null; }, sel);
 const is = (p, sel, want, ms = 10_000) => until(async () => { const s = await at(p, sel); return want(s) ? s ?? true : null; }, ms, 100);
 const works = (s) => s !== null && s.busy && s.off, free = (s) => s !== null && !s.off && !s.busy;
+/** Back after the line was lost, the window is let in again at the host's own screen. */
+const letIn = (g) => g.host.page.evaluate(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (!b || b.disabled) return false; b.click(); return true; });
 /** Wide and at 1024: a picture of each, and what `look` finds there. */
 async function atBoth(p, name, look) {
     const seen = [];
@@ -111,7 +114,8 @@ try {
     on = await whileHeld(g, here, '3-a-workspace-is-made', CREATE, () => is(here, CREATE, works));
     const during = [await at(here, NAME), await at(here, LEAVE), await text(here, GOES_ON), await at(here, CREATE)];
     check(during[0]?.off && !during[1]?.off && during[1]?.says === 'Close' && during[2] !== null && during[3]?.says === 'Creating the workspace…', '3b-the-form-waits-and-can-be-closed', words(during));
-    await here.shot(join(OUT, '3-a-workspace-is-made.png')); on();
+    const makes = await atBoth(here, '3-a-workspace-is-made', () => fits(here, GOES_ON));
+    check(makes.every((s) => s?.fits && s.says.startsWith('You can close this.')), '3d-the-line-can-be-read-at-both-widths', words(makes)); on();
     check(await gone(here, '[data-new-workspace]', 60_000) && await listed('orchard') && (await hash()).includes('orchard') && existsSync(join(others, 'orchard.agi', 'project.json')), '3c-it-is-there-and-open', await hash());
     check(await form('taken') && await click(here, CREATE) && await has(here, WHY, 30_000) && await is(here, CREATE, free) !== null && !(await has(here, '[data-action-refused]', 500)), '4-a-no-is-said-in-the-form-once', await text(here, WHY));
     await here.shot(join(OUT, '4-a-workspace-that-was-refused.png'));
@@ -128,7 +132,10 @@ try {
     on = await whileHeld(g, here, '6-one-that-will-fail', CREATE, () => is(here, CREATE, works));
     check(await click(here, LEAVE) && await gone(here, '[data-new-workspace]'), '6b-it-is-closed-meanwhile'); on();
     check(await until(async () => (await text(here, SAID))?.includes('The workspace was not added'), 30_000) && (await text(here, SAID)).includes('is not empty'), '6c-why-is-said-in-the-window', await text(here, SAID));
-    await here.shot(join(OUT, '6-closed-and-not-added.png'));
+    await new Promise((r) => setTimeout(r, 12_000));
+    const stays = await atBoth(here, '6-closed-and-not-added', () => fits(here, SAID));
+    check(stays.every((s) => s?.fits && s.says.includes('The workspace was not added')), '6d-it-is-still-there-after-12-seconds', words(stays));
+    check(await click(here, `${SAID} [data-alert-toast-dismiss]`) && await gone(here, SAID), '6e-gone-with-its-close-button');
 
     // THE SET-UP: a workspace as it is, and one built from a plain folder.
     const EXISTING = '[data-action="add-existing"]', BUILD = '[data-action="build-workspace"]', NEXT = '[data-action="wizard-next"]';
@@ -141,7 +148,8 @@ try {
     on = await whileHeld(g, here, '8-it-is-built', BUILD, () => is(here, BUILD, works));
     const built = [await at(here, BUILD), await at(here, NAME), await at(here, '[data-action="wizard-back"]'), await at(here, LEAVE)];
     check(built[0]?.says === 'Building the workspace…' && built[1]?.off && built[2]?.off && !built[3]?.off, '8b-its-steps-wait-and-it-can-be-closed', words(built));
-    await here.shot(join(OUT, '8-a-workspace-is-built.png')); on();
+    const lines = await atBoth(here, '8-a-workspace-is-built', () => fits(here, GOES_ON));
+    check(lines.every((s) => s?.fits && s.says.startsWith('You can close this.')), '8d-the-line-can-be-read-at-both-widths', words(lines)); on();
     check(await gone(here, '[data-wizard-steps]', 90_000) && await listed('recipes') && (await hash()).includes('recipes'), '8c-it-is-there-and-open', `${await hash()} ${await text(here, WHY)}`);
 
     // A TAB YOU DESIGNED: another grid, and Remove.
@@ -166,6 +174,17 @@ try {
     check((await at(here, SYNC))?.says === 'Syncing…', '11b-it-says-so', words(await at(here, SYNC)));
     await here.shot(join(OUT, '11-agent-files-are-synced.png')); on();
     check(await is(here, SYNC, free, 30_000) !== null && await until(async () => (await text(here, STATE))?.includes('by you'), 20_000), '11c-by-you', await text(here, STATE));
+
+    // THE LINE IS LOST while one is made, its dialog closed: the host goes on, and that is no "no".
+    await startsAt(others);
+    check(await form('harbor'), '12a-CONTROL-the-form-is-filled');
+    await whileHeld(g, here, '12-one-more-is-made', CREATE, () => is(here, CREATE, works));
+    check(await click(here, LEAVE) && await gone(here, '[data-new-workspace]') && await until(() => existsSync(join(others, 'harbor.agi', 'project.json')), 60_000), '12b-closed-and-the-host-goes-on');
+    g.relay.drop();
+    const lost = await until(async () => { await letIn(g); const t = await text(here, SAID); return t?.includes('No answer about harbor') ? t : null; }, 90_000, 500);
+    check(lost?.includes('Look in the sidebar before you try again.') && !lost.includes('was not added'), '12c-no-answer-is-not-a-no', lost ?? await text(here, SAID));
+    await here.shot(join(OUT, '12-no-answer-came.png'));
+    check(await listed('harbor', 90_000), '12d-and-it-was-added');
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
     if (live) for (const s of [live.host, live.viewer]) await s.page?.shot(join(OUT, `at-the-failure-${s.name}.png`)).catch(() => {});
