@@ -1,9 +1,15 @@
 // @vitest-environment happy-dom
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { explainProviderStop, providerStopNote } from '../src/core/provider-stops.js';
+import { mintAgentId } from '../src/core/identity.js';
 import type { LiveSession } from '../src/core/roster.js';
+import { AgentSession, type DriverEvents } from '../src/core/session.js';
+import { openAgentThread, openDurableStore } from '../src/core/thread-store.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
 import { MobileAgent } from '../src/renderer/components/MobileShell.js';
 import { ProviderQuote } from '../src/renderer/components/ProviderQuote.js';
@@ -60,6 +66,37 @@ describe('Genie’s own sentence', () => {
         const note = providerStopNote(stop, 1);
         expect(note).not.toMatch(/no more detail|no specific reason/);
         expect(note.endsWith(JSON.stringify(WHY))).toBe(true);
+    });
+
+    // Genie cannot tell a refused request from a network fault here, and "change approach" is wrong for the second.
+    it.each(['other', 'unknown', 'aCodeNobodyKnows'])('%s: both ways out, for the person and for the agent', (code) => {
+        const stop = said(WHY, code), note = providerStopNote(stop, 2);
+        expect(stop.words.endsWith('Read the reason: if it is about the request, the agent should change it; otherwise try again.')).toBe(true);
+        expect(note).toContain('Read the reason: if it is about the request, change it; otherwise try again.');
+        for (const text of [stop.words, note]) expect(text).not.toMatch(/change approach|do not repeat/i);
+    });
+
+    it('CONTROL: the agent is still told to change approach after a stop Genie knows, and where no reason came', () => {
+        for (const stop of [said(WHY, 'cyberPolicy'), explainProviderStop('other'), explainProviderStop('aCodeNobodyKnows')]) expect(providerStopNote(stop, 1)).toContain('Change approach; do not repeat what triggered it.');
+    });
+
+    // This row has no room for the quote, so it must not point at one. Only these three stops reach it, and each has its own words.
+    it.each(['refusal', 'max_tokens', 'max_turn_requests'] as const)('the row for a turn that ended without an error (%s) never points at words it does not show', async (stopReason) => {
+        const dir = mkdtempSync(join(tmpdir(), 'genie2-stop-row-')), store = openDurableStore(dir), id = mintAgentId();
+        let events: DriverEvents = {};
+        const session = new AgentSession({
+            agentId: id, cwd: dir, store, processTree: { snapshot: () => [], killTree: (p) => ({ killed: p.length, refused: false }) },
+            driverFactory: (options) => { events = options.events; return { start: () => {}, prompt: () => {}, kill: () => {}, get running() { return true; }, get cliSessionId() { return null; } }; },
+        });
+        try {
+            session.start();
+            session.prompt('write it', 'you');
+            events.onTurnEnd?.({ stopReason, isError: false, raw: stopReason, failure: { kind: 'other', reason: 'other', providerMessage: WHY } });
+            await session.settled();
+            const rows = JSON.stringify((await openAgentThread(store, id).messages()).map((r) => r.message));
+            expect(rows).toContain(`Stopped by the provider (${stopReason})`);
+            expect(rows).not.toMatch(/its own words|Read the reason/);
+        } finally { rmSync(dir, { recursive: true, force: true }); }
     });
 
     it.each(['other', 'unknown', 'aCodeNobodyKnows'])('CONTROL: %s with nothing said still says that there is no more detail', (code) => {
