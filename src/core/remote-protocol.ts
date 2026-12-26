@@ -844,7 +844,10 @@ export function filterSnapshotForWorkspace<T extends { agents?: readonly { works
     return {
         ...(s.agents ? { agents: s.agents.filter((a) => a.workspaceId === workspaceId) } : {}),
         ...(s.workspaces !== undefined ? { workspaces: s.workspaces === null ? null : s.workspaces.filter((w) => w.id === workspaceId) } : {}),
-        ...(s.hibernatedWorkspaces ? { hibernatedWorkspaces: s.hibernatedWorkspaces.filter((w) => w.id === workspaceId) } : {}),
+        ...(s.hibernatedWorkspaces ? {
+            // Not where it stands among them all: that counts the others.
+            hibernatedWorkspaces: s.hibernatedWorkspaces.filter((w) => w.id === workspaceId).map((w) => Object.fromEntries(Object.entries(w).filter(([key]) => key !== 'place'))),
+        } : {}),
         ...(s.deckItems !== undefined ? { deckItems: s.deckItems === null ? null : s.deckItems.filter((d) => d.workspaceId === workspaceId) } : {}),
         ...(s.signals !== undefined ? { signals: { ...QUIET_SIGNALS } } : {}),
         ...(s.workstation !== undefined ? { workstation: s.workstation } : {}),

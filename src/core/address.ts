@@ -77,7 +77,11 @@ const folderOf = (path: string): string => path.split(/[\\/]/).filter(Boolean).p
  * end. The hibernated ones are listed apart in a snapshot, each with its `place` in that order.
  */
 export function addressed({ workspaces, hibernatedWorkspaces }: { readonly workspaces: readonly AddressWorkspace[]; readonly hibernatedWorkspaces?: readonly (AddressWorkspace & { readonly place?: number | undefined })[] | undefined }): AddressWorkspace[] {
-    return [...workspaces, ...(hibernatedWorkspaces ?? []).filter((h) => !workspaces.some((w) => w.id === h.id))];
+    const all = [...workspaces], asleep = (hibernatedWorkspaces ?? []).filter((h) => !workspaces.some((w) => w.id === h.id));
+    // From the first place on, each lands where it stands. An older host says none: after the others.
+    const placeOf = (w: { readonly place?: number | undefined }): number => w.place ?? Number.MAX_SAFE_INTEGER;
+    for (const w of [...asleep].sort((a, b) => placeOf(a) - placeOf(b))) all.splice(placeOf(w), 0, w);
+    return all;
 }
 
 /** A unique slug per workspace, in list order: never a page word, a repeat gets -2, -3… */
