@@ -135,7 +135,8 @@ export const FEATURE_PRESSES = {
     'toolchain.installRuby': installs,
     'toolchain.removeRuby': removes,
     'toolchain.installJava': installs,
-    'toolchain.installPlaywright': installs,
+    // Another browser of the same version is another install.
+    'toolchain.installPlaywright': { ...once, long: true, ids: (a) => [a.version, ...(a.browsers ?? [])] },
     'toolchain.removeJava': removes,
     'toolchain.setDefault': { ids: (a) => [a.lang] },
     'toolchain.machinePath': {},

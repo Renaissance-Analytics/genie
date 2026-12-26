@@ -39,7 +39,15 @@ export interface RowActions {
     readonly menu: readonly RowAction[];
 }
 
-export async function sendAll(acts: readonly FeatureAction[], send: (action: FeatureAction) => void | Promise<ActOutcome>): Promise<ActOutcome> { for (const act of acts) void send(act); return { ok: true }; }
+/** Sends what an action holds, in order, and stops at the first no. Its answer is that no, or the last yes, for its button to show. */
+export async function sendAll(acts: readonly FeatureAction[], send: (action: FeatureAction) => void | Promise<ActOutcome>): Promise<ActOutcome> {
+    let answer: ActOutcome = { ok: true };
+    for (const act of acts) {
+        answer = (await send(act)) ?? { ok: true };
+        if (!answer.ok) return answer;
+    }
+    return answer;
+}
 
 type ProcessView = NonNullable<FeatureData['hosting']>['processes'][number];
 
