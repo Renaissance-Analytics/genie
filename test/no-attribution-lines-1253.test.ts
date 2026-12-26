@@ -85,7 +85,7 @@ describe('the settings Genie gives Claude Code at launch', () => {
 describe('Take Over starts Claude Code with them', () => {
     async function takeOver(provider: 'claude' | 'codex', folder: string) {
         const got = await takeOverLaunch(agentRecord({ id: mintAgentId(), workspaceId: 'fixture', provider, name: 'fixture' }), {
-            configured: () => undefined, lookup: { platform: 'linux', env: {}, isFile: () => false, readText: () => '' }, tynn: async () => ({ server: null, why: null }), places: [join(dir, folder)], restrict: async () => {},
+            configured: () => undefined, lookup: { platform: 'linux', env: { PATH: '/usr/bin' }, isFile: (path) => path === `/usr/bin/${provider}`, readText: () => '' }, tynn: async () => ({ server: null, why: null }), places: [join(dir, folder)], restrict: async () => {},
         });
         if (!got.ok) throw new Error(got.reason);
         return parseCommandLine(got.command);

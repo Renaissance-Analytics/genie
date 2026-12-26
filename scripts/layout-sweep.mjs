@@ -16,7 +16,7 @@
  *    row lands on top of whatever is below it, which is exactly what "Current target" did.
  *  - **Nothing overflows the window horizontally.** A surface wider than its viewport means a
  *    scrollbar the design never asked for, or content a reader cannot reach.
- *  - **The rail keeps its width.** 208px is a fixed measurement; a rail that squeezes is the
+ *  - **The rail keeps its width.** 208px, or 48px as its icons below 1068px (Tynn #1306), and nothing between; a rail that squeezes is the
  *    `flex: 1` margin bug that took the old build's left rail from 300px to 163px.
  *
  * Properties survive a redesign. A baseline image does not.
@@ -27,10 +27,14 @@
  * mode at a hostile width is what tells you whether the layout degrades or breaks. 2560 catches
  * the opposite — things that only look right because they were cramped.
  */
+import { existsSync, writeFileSync } from 'node:fs';
+import { callFunction } from './cdp-call.mjs';
 import { isMainWindow } from './cdp-main-window.mjs';
 
 const PORT = Number(process.env.CDP_PORT ?? 9222);
 const WIDTHS = [800, 1024, 1280, 1440, 1920, 2560];
+/** The rail at each width: its icons (w-12) below 1068px, else whole (w-52). core/narrow-window.ts decides; test/smoke-rail-measure.test.tsx holds this to it. */
+const RAIL_AT = { 800: 48, 1024: 48, 1280: 208, 1440: 208, 1920: 208, 2560: 208 };
 const HEIGHT = 900;
 
 const failures = [];
@@ -111,7 +115,7 @@ const PROBE = `
         }
 
         // The rail CONTAINER (data-rail, w-52): since #1430 the first <nav> is react-fancy Sidebar's landmark inside it (191px).
-        const rail = document.querySelector('[data-rail=expanded]');
+        const rail = document.querySelector('[data-rail=expanded], [data-rail=collapsed]');
         const doc = document.documentElement;
 
         /*
@@ -200,10 +204,7 @@ for (const width of WIDTHS) {
         result.horizontalOverflow > 0 ? `${result.horizontalOverflow}px wider than the viewport` : '',
     );
 
-    // The rail is a fixed 208px at every width. Below ~700 a real responsive design would
-    // collapse it, and there is no such rule yet — so this asserting a constant is honest
-    // about what the app currently claims rather than about what it should eventually do.
-    check(result.railWidth === 208, `${width}px — the rail keeps its 208px`, `${result.railWidth}px`);
+    check(result.railWidth === RAIL_AT[width], `${width}px — the rail is ${RAIL_AT[width]}px`, `${result.railWidth}px`);
 }
 
 /*
@@ -258,6 +259,8 @@ const BAR_PROBE = (surface) => `
             // A built-in tab is an icon named by aria-label since Tynn #945; an agent's or a designed tab says its name.
             selected: (selected?.getAttribute('aria-label') ?? selected?.textContent ?? '').trim(),
             selectedWidth: selected ? Math.round(selected.getBoundingClientRect().width) : null,
+            // Drawn whole in the strip, which scrolls.
+            selectedWhole: (() => { const s = selected?.getBoundingClientRect(), t = bar?.querySelector('[data-bar-tabs]')?.getBoundingClientRect(); return Boolean(s && t) && s.left >= t.left - 1 && s.right <= t.right + 1; })(),
             selectedLines: lines(selected),
             title: selected?.getAttribute('title') ?? null,
             actions: bar ? bar.querySelectorAll('[data-bar-actions] [data-action]').length : 0,
@@ -274,6 +277,8 @@ const BAR_PROBE = (surface) => `
             chatWidth: pinned ? Math.round(pinned.getBoundingClientRect().width) : 0,
             height: box ? Math.round(box.height) : null,
             barWidth: box ? Math.round(box.width) : null,
+            strip: bar?.querySelector('[data-bar-tabs]') ? Math.round(bar.querySelector('[data-bar-tabs]').getBoundingClientRect().width) : null,
+            end: bar?.querySelector('[data-bar-trailing]') ? Math.round(bar.querySelector('[data-bar-trailing]').getBoundingClientRect().width * 10) / 10 : null,
             wide: bar ? bar.scrollWidth - bar.clientWidth : null,
             column: column ? column.scrollWidth - column.clientWidth : null,
         });
@@ -324,10 +329,28 @@ for (const width of pinnedWidths) {
     check(r.bar && r.pinned && r.subviews && r.logo && r.crumbs === 0, `${at} — an agent page with the chat in the dock: ONE bar, its views and logo chip in it, no crumbs`, `bar ${r.bar}, pinned ${r.pinned} (${r.chatWidth}px), views ${r.subviews}, logo ${r.logo}, crumbs ${r.crumbs}`);
     // From 1280px the page beside the pinned chat holds the whole bar on one line; at 1024px (~296px of page) the agent's
     // right end wraps onto a line of its own, by design (TopBar.tsx), so only "it does not spill" is asked there.
-    if (width >= 1280) check(r.height === workspaceHeights.get(width), `${at} — the agent bar is as tall as the workspace bar`, `agent ${r.height}px, workspace ${workspaceHeights.get(width)}px`);
+    if (width >= 1280) check(r.height === workspaceHeights.get(width), `${at} — the agent bar is as tall as the workspace bar`, `agent ${r.height}px, workspace ${workspaceHeights.get(width)}px; bar ${r.barWidth}, tabs ${r.strip}, right end ${r.end}`);
     check(r.selectedLines === 1 && r.pill <= 1 && r.buttons.every((b) => /:0$/.test(b)), `${at} — its tab is ONE line, its pill at most one; its actions are icons`, `tab ${r.selectedLines}, pill ${r.pill}, actions ${r.buttons.join(' ')}`);
-    check(r.selectedWidth >= 24, `${at} — its tab keeps its name`, `${r.selectedWidth}px`);
+    check(r.selectedWidth >= 24 && r.selectedWhole, `${at} — its tab keeps its name, in view`, `${r.selectedWidth}px`);
     check(r.wide !== null && r.wide <= 1, `${at} — the agent bar does not spill past its column`, `${r.wide}px wider than its box`);
+}
+
+/*
+ * AT 1280px WITH THE CHAT, BOTH KINDS OF BAR: an agent never started, which has Start in it, and one that runs, which keeps the
+ * place for "Stop this turn" and has Restart. Each on one line, and drawn for a person to look at.
+ */
+say('the two bars at 1280px, chat pinned');
+const running = await evaluate(`(async () => { const s = await window.genieTest.snapshot(); return s.agents.find((a) => a.provider === 'codex' && a.state !== 'idle' && a.state !== 'broken')?.id ?? null; })()`);
+await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+for (const [kind, id] of [['never started', seededAgent], ['running', running]]) {
+    await callFunction(send, (hash) => { window.location.hash = hash; return true; }, [`#genie://agent/${id}?tab=stream&chat=${id}`]);
+    await new Promise((r) => setTimeout(r, 1200));
+    const r = JSON.parse(await evaluate(BAR_PROBE('agent')));
+    const has = JSON.parse(await evaluate(`JSON.stringify({ start: Boolean(document.querySelector('[data-top-bar] [data-action="start"]')), stop: Boolean(document.querySelector('[data-top-bar] :is([data-stop-slot], [data-action="stop-turn"])')), says: document.querySelector('[data-top-bar] [data-pill]')?.getAttribute('data-pill') ?? null })`));
+    check(id !== null && r.id === id && has.start === (kind === 'never started') && has.stop === (kind === 'running') && r.height === workspaceHeights.get(1280), `1280px, chat pinned — the bar of an agent ${kind} is one line, with ${kind === 'running' ? 'the place for Stop' : 'Start'} in it`,
+        `${r.height}px; ${JSON.stringify(has)}; bar ${r.barWidth}, tabs ${r.strip}, right end ${r.end}`);
+    const drawn = await send('Page.captureScreenshot', { format: 'png' });
+    if (drawn.result?.data) writeFileSync(`${existsSync('ci-out') ? 'ci-out/' : ''}layout-1280-${kind.replace(' ', '-')}.png`, Buffer.from(drawn.result.data, 'base64'));
 }
 
 await send('Emulation.clearDeviceMetricsOverride');

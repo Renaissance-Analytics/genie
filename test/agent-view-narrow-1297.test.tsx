@@ -164,6 +164,21 @@ describe('the bar', () => {
         for (const width of [712, 552]) { draw(width); expect(controls()).toEqual(wide); }
     });
 
+    it('an agent that offers Start keeps no empty place for Stop beside it; one that runs, with no turn, does', () => {
+        act(() => root.render(
+            <AgentTabsProvider agents={[{ id: 'a1', name: 'sable', state: 'idle' }]}><AgentView agent={agent} session={null} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} onTakeOver={() => {}} now={() => 2_000} onStart={() => {}} onCancelTurn={() => {}} ops={ops} width={552}
+                strip={{ designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} }} /></AgentTabsProvider>,
+        ));
+        expect(q('[data-action="start"]')).not.toBeNull();
+        expect(q('[data-stop-slot]')).toBeNull();
+        act(() => root.render(
+            <AgentTabsProvider agents={[{ id: 'a1', name: 'sable', state: 'idle' }]}><AgentView agent={agent} session={{ ...session({}), turnState: 'idle' }} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} onTakeOver={() => {}} now={() => 2_000} onStart={() => {}} onCancelTurn={() => {}} ops={ops} width={552}
+                strip={{ designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} }} /></AgentTabsProvider>,
+        ));
+        expect(q('[data-action="start"]')).toBeNull();
+        expect(q('[data-stop-slot]')).not.toBeNull();
+    });
+
     it('in a narrow bar the tabs keep room for the agent’s name, and draw no scrollbar over it', () => {
         draw(552);
         expect(classes('[data-bar-tabs]')).toEqual(expect.arrayContaining([`@max-[${BAR_FOLDS_BELOW}px]:min-w-[min(11rem,100%)]`, '[scrollbar-width:none]!', '[&_*]:[scrollbar-width:none]!']));

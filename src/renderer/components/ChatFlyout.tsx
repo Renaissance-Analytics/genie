@@ -45,7 +45,7 @@ import { draftChange, typingTail } from '../../core/typing-mirror.js';
 import { applyChatInsert, type ChatInsert, type DraftHandle } from '../../core/plan-pill.js';
 import { TurnStop } from './TurnStop.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
-import { ProviderQuote } from './ProviderQuote.js';
+import { FailureLine } from './FailureLine.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import { PutBackEntry } from './AgentSkills.js';
@@ -1042,21 +1042,7 @@ function ChatFlyoutBody({
                     </div>
                 ) : thread?.context?.tone === 'bad' ? (
                     <div data-chat-error="" className="flex items-center gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
-                        <Icon name="circle-alert" size="xs" />
-                        {thread.context.stop ? (
-                            // A PROVIDER STOP, in words (Tynn #859): what it means and what to do, and how often it has happened.
-                            <div data-chat-stop={thread.context.stop.code} className="min-w-0 whitespace-normal font-sans">
-                                {thread.context.stop.words}
-                                {thread.context.stop.count > 1 ? <span data-chat-stop-count="" className="ml-2 rounded-full border border-[var(--danger)] px-1.5 font-mono">{thread.context.stop.count} times</span> : null}
-                                {/* The provider's own words (Tynn #921): a quote marked as the provider's, never Genie's sentence. */}
-                                <ProviderQuote message={thread.context.stop.providerMessage} details={thread.context.stop.providerDetails} />
-                            </div>
-                        ) : (
-                            <div className="min-w-0">
-                                <span>{thread.context.text.replace(/^Broken · /, '')}</span>
-                                {thread.context.note ? <p data-failure-note="" className="mt-1 whitespace-normal font-sans text-[12px] text-[var(--fg-1)] [overflow-wrap:anywhere]">{thread.context.note}</p> : null}
-                            </div>
-                        )}
+                        <FailureLine context={thread.context} />
                     </div>
                 ) : null}
             </div>
