@@ -35,7 +35,7 @@ import { applyHostingFeatureAction, hostingFeatureSnapshot, sitePins, type Hosti
 import { trustSteps } from './hosting-trust.js';
 import { applyMachineFeatureAction, machineFeatureSnapshot, type MachineFeaturePorts, type MachineFeatureServices } from './feature-machine.js';
 import { applyToolchainCoreFeatureAction, readLanguages, rowsOfLang, toolOfAction, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
-import type { Elevate } from '../core/elevation.js';
+import type { ElevatedBatch, ElevatedResult, Elevate } from '../core/elevation.js';
 import { PersonMail, type PersonMailPort } from './feature-mail.js';
 
 /** Owned machine contributors. Supplying these ports never constructs another service graph. */
@@ -140,6 +140,14 @@ interface FeatureCaller {
     live: boolean;
 }
 
+/** One who waits for a piece of work, with the connection it asked over: its right to ask, and where it is asked back. */
+interface FeatureAsker { readonly caller: FeatureCaller; readonly context: CallContext }
+/** All who wait for one piece of work (Tynn #1369), and whose view has what it changed. */
+interface FeatureAskers { readonly each: Set<FeatureAsker>; readonly kept: Set<FeatureCaller> }
+/** One of them who is still there. */
+const present = ({ each }: FeatureAskers): FeatureAsker | undefined => [...each].find((one) => one.caller.live);
+const NOT_STARTED = 'It was not started: the window that asked for it was closed';
+
 /**
  * The host aggregator (Tynn #720), over owned services and shared business rules.
  * Caller views are transient; this opens no store or scheduler of its own.
@@ -170,14 +178,14 @@ export class HostFeatures {
     /** What is under way, for the buttons of every window (Tynn #1285). */
     readonly #atWork = new WorkBook(() => this.#changed(), (line, work) => { this.ports.lifecycleLog?.(work ? `${line} (${work.of.split(' ')[0]})` : line); }, WORK_SHOWN_AFTER_MS);
     /** What each press waits for (Tynn #1369): only what was asked before it, of the same thing, by anybody. The Toolchain's own work waits in its lanes. */
-    readonly #lanes = new WorkLanes((says) => { this.laneSays(says); });
-    /** The presses under way, by their work. */
-    readonly #presses = new Map<symbol, { readonly key: string; readonly listed: Listed | null; takeBack?: (() => void) | undefined; end?: (() => void) | undefined }>();
+    readonly #lanes = new WorkLanes((says) => { this.#said(says, false); }, (line) => { this.ports.lifecycleLog?.(line); });
+    /** The presses under way, by their work. `began`: a part of it was done, so it is taken back no more. */
+    readonly #presses = new Map<symbol, { readonly key: string | null; readonly listed: Listed | null; readonly askers: FeatureAskers; began: boolean; takeBack?: (() => void) | undefined; end?: (() => void) | undefined }>();
     #asked = 0;
     /** Which Stops came since a start was asked (Tynn #1285). */
     readonly #stops = new StopMarks();
     /** The long work under way that another press joins (core/feature-press.ts `sameFeature`). */
-    readonly #joined = new Set<string>();
+    readonly #joined = new Map<string, FeatureAskers>();
     readonly #activeWork = new Set<symbol>();
     /** Which tool each piece of toolchain work is about. */
     readonly #tools = new Map<symbol, { tool: string; version?: string; work?: { action: string; of: string } }>();
@@ -247,36 +255,37 @@ export class HostFeatures {
             if (thing !== null && first) this.#stops.stopped(thing);
             const overtaken = thing !== null && isStart(action) ? this.#stops.since(thing) : () => false;
             const asked = ++this.#asked, listed = listedFeature(action), token = Symbol('feature work');
-            const seen = new Set<FeatureCaller>();
-            const keep = (change: FeatureChange, by: FeatureCaller) => { if (!seen.has(by)) { seen.add(by); if (by.live) by.state = withChange(by.state, change, by.last).state; } };
             try {
                 if (action.kind === 'work.takeBack' || action.kind === 'work.end') this.#letGo(action, context);
                 else {
-                    const same = sameFeature(action);
-                    const joins = same !== undefined && this.#joined.has(same);
-                    // One that joins another is that one's work: listed once, and taken back with it.
-                    if (listed) this.#presses.set(token, { key: `${listed.work.action} ${listed.work.of}`, listed: joins ? null : this.#atWork.begin(listed.work, { most: listed.most, stays: listed.stays }) });
-                    if (same !== undefined && !joins) this.#joined.add(same);
+                    // One that joins another is that one's work: listed once, and taken back with it. The work is everybody's who waits for
+                    // it, not the first one's: it goes on for whoever is still there.
+                    const same = sameFeature(action), joined = same === undefined ? undefined : this.#joined.get(same);
+                    const askers: FeatureAskers = joined ?? { each: new Set(), kept: new Set() }, me: FeatureAsker = { caller, context };
+                    askers.each.add(me);
+                    const over = () => { if (same !== undefined && this.#joined.get(same) === askers) this.#joined.delete(same); };
+                    const keep = (change: FeatureChange, by: FeatureCaller) => { if (!askers.kept.has(by)) { askers.kept.add(by); if (by.live) by.state = withChange(by.state, change, by.last).state; } };
+                    this.#presses.set(token, { key: listed ? `${listed.work.action} ${listed.work.of}` : null, listed: listed && !joined ? this.#atWork.begin(listed.work, { most: listed.most, stays: listed.stays }) : null, askers, began: false });
+                    if (same !== undefined && !joined) this.#joined.set(same, askers);
                     let change: FeatureChange;
                     try {
                         change = await this.#progressContext.run(token, () => this.#lanes.run({ lanes: lanesOf(action, context.connectionId), says: waitWords(action), same, first, run: async () => {
-                            if (overtaken()) throw new Error(stoppedFirst('It'));
-                            this.#check(context);
-                            if (!caller.live) throw new Error('this feature caller disconnected before its action began');
-                            this.#activeWork.add(token);
-                            const about = toolOfAction(action); if (about) { this.#tools.set(token, { ...about, ...(listed ? { work: listed.work } : {}) }); this.#changed(); }
                             try {
-                                const done = await this.#actInContext(action, context, caller, token, asked);
-                                keep(done, caller);
+                                if (overtaken()) throw new Error(stoppedFirst('It'));
+                                this.#check(context);
+                                const by = present(askers); if (!by) throw new Error(NOT_STARTED);
+                                this.#activeWork.add(token);
+                                const about = toolOfAction(action); if (about) { this.#tools.set(token, { ...about, ...(listed ? { work: listed.work } : {}) }); this.#changed(); }
+                                const done = await this.#actInContext(action, askers, by, token, asked);
+                                for (const one of askers.each) keep(done, one.caller);
                                 return done;
                             } finally {
                                 // No longer listed in its own answer (Tynn #1285), nor before what waited for it begins.
                                 this.#activeWork.delete(token); if (this.#tools.delete(token)) this.#changed();
-                                if (same !== undefined) this.#joined.delete(same);
-                                this.#over(token);
+                                over(); this.#over(token);
                             }
                         } }));
-                    } finally { if (same !== undefined && !joins) this.#joined.delete(same); this.#over(token); }
+                    } finally { askers.each.delete(me); if (askers.each.size === 0) over(); this.#over(token); }
                     this.#check(context);
                     // One who asked for the same has the same answer.
                     keep(change, caller);
@@ -285,6 +294,8 @@ export class HostFeatures {
             } catch (error) {
                 // Taken back before it began: nothing was done, and nothing is refused.
                 if (!(error instanceof TakenBack)) throw error;
+                this.#check(context);
+                if (!caller.live) throw new Error(NOT_STARTED);
             } finally { caller.pending--; }
             return await this.#answer(caller, context);
         } catch (error) {
@@ -308,16 +319,31 @@ export class HostFeatures {
         for (const press of [...this.#presses.values()].filter((one) => one.key === key)) (action.kind === 'work.end' ? press.end : press.takeBack)?.();
     }
 
-    /** A lane speaks to the press it was asked in: it waits, it runs, it is over (work-lanes.ts). */
-    laneSays(says: LaneSays): void {
+    /** A lane of the Toolchain speaks to the press it was asked in: it waits, it runs, it is over (work-lanes.ts). */
+    laneSays(says: LaneSays): void { this.#said(says, true); }
+
+    /** `begins`: what runs there does something. In the features' own lanes it may come to a wait in the Toolchain's first. */
+    #said(says: LaneSays, begins: boolean): void {
         const token = this.#progressContext.getStore(), press = token === undefined ? undefined : this.#presses.get(token);
         if (!press) return;
         const waits = says !== null && 'waits' in says ? says.waits : null;
-        press.takeBack = waits?.takeBack; press.end = waits ? waits.end : says !== null && 'runs' in says ? says.runs.end : undefined;
+        if (begins && says !== null && 'runs' in says) press.began = true;
+        press.takeBack = press.began ? undefined : waits?.takeBack; press.end = waits ? waits.end : says !== null && 'runs' in says ? says.runs.end : undefined;
         press.listed?.waits(waits?.for ?? null, press.takeBack !== undefined); press.listed?.stops(press.end !== undefined);
     }
 
-    async #actInContext(action: FeatureAction, context: CallContext, caller: FeatureCaller, token: symbol, asked: number): Promise<FeatureChange> {
+    /** The password is asked of one who is still there. Its window closed with the question open: the next one is asked. */
+    async #elevated(askers: FeatureAskers, by: FeatureAsker, batch: ElevatedBatch): Promise<ElevatedResult> {
+        for (;;) {
+            const one = present(askers) ?? by, elevate = this.ports.elevation?.elevateFor(one.context);
+            if (!elevate) return { kind: 'refused', reason: 'nobody is there to be asked for the administrator password; nothing was run' };
+            const said = await elevate(batch);
+            if (said.kind !== 'refused' || one.caller.live || !present(askers)) return said;
+        }
+    }
+
+    async #actInContext(action: FeatureAction, askers: FeatureAskers, by: FeatureAsker, token: symbol, asked: number): Promise<FeatureChange> {
+        const { caller, context } = by;
         const kept = withSharedToolchain(caller.state, this.#shared), state = this.#toolFacts.toolStatuses === null ? kept : { ...kept, ...this.#toolFacts };
         const next = { ...state };
         const ui = this.#presentation(context, needsPresentation(action));
@@ -333,8 +359,8 @@ export class HostFeatures {
         }
         const machine = this.ports.machine?.effectsFor?.(context) ?? this.ports.machine?.effects;
         const tc = machine?.toolchain;
-        // This caller's elevation (Tynn #973): an elevated install or update asks THIS connection for the password.
-        const elevate = this.ports.elevation?.elevateFor(context);
+        // This caller's elevation (Tynn #973): an elevated install or update asks THIS connection for the password, or another that asked for the same.
+        const elevate: Elevate | undefined = this.ports.elevation?.elevateFor(context) && ((batch) => this.#elevated(askers, by, batch));
         const keyring = machine?.keyring;
         const effects: MachineFeaturePorts = { ...machine,
             // The keyring's Install asks THIS connection for the password too (Tynn #973).
@@ -454,6 +480,8 @@ export class HostFeatures {
         if (caller) {
             caller.live = false; caller.state = emptyState(); caller.picks = new HostPicks();
             this.#callers.delete(connectionId);
+            // What only waits, and nobody who is still there asked for, is not started. What runs finishes.
+            for (const press of [...this.#presses.values()]) if (!present(press.askers)) press.takeBack?.();
         }
     }
 

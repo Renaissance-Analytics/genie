@@ -25,7 +25,7 @@ const DONE_MS = 8_000;
 export function StartFailureCard({ agentId, failure, programsAtWork, onFix, instead }: { readonly agentId?: string | undefined; readonly failure: StartFailure; /** The programs the host is updating or installing now. */ readonly programsAtWork?: readonly string[] | undefined; /** What to do, or who can, said where the button would be: it cannot be done from here (Tynn #1220). */ readonly instead?: string | undefined; readonly onFix?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined }) {
     const { fix, label, busy } = startFixOf(failure);
     const own = useId(), of = agentId ?? own;
-    const running = useHostWork('agent.start-fix', of).on, program = PROGRAM[fix], underWay = program !== undefined && programsAtWork?.at(-1) === program;
+    const running = useHostWork('agent.start-fix', of).on, program = PROGRAM[fix], underWay = program !== undefined && programsAtWork?.includes(program) === true;
     const [refused, setRefused] = useState<string | null>(null);
     const [ask, setAsk] = useState<StartFixAsk | null>(null);
     const [done, setDone] = useState<string | null>(null);

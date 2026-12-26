@@ -92,7 +92,7 @@ describe('wired in genie-host', () => {
     const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
     it('both toolchains it builds are in the same lanes, and each lane is said to the windows', () => {
         expect([host.match(/= nativeFeatureToolchain\(\{/g)?.length, host.match(/= nativeFeatureToolchain\(\{ home, lanes: toolLanes,/g)?.length]).toEqual([2, 2]);
-        expect(host).toContain('new WorkLanes((says) => { hostFeatures?.laneSays(says); })');
+        expect(host).toContain('new WorkLanes((says) => { hostFeatures?.laneSays(says); }, (line) => { lifecycleLog(line); })');
     });
     it('what an agent asks of the Playwright tool goes through that toolchain, never past it', () => {
         expect(host).toContain('(await toolchainBuilt).playwright!.install(version, browsers, true)');

@@ -60,8 +60,8 @@ export class WorkLanes {
     /** What the running code is inside of: work asked in there does not wait for the lanes its own work holds. */
     readonly #inside = new AsyncLocalStorage<readonly Job[]>();
 
-    /** `said`: called for each one who asked, in the context it asked in. */
-    constructor(private readonly said: (says: LaneSays) => void = () => {}, _log: (line: string) => void = () => {}) {}
+    /** `said`: called for each one who asked, in the context it asked in. `log`: what is ours to read, and nobody else's. */
+    constructor(private readonly said: (says: LaneSays) => void = () => {}, private readonly log: (line: string) => void = () => {}) {}
 
     run<T>(work: LaneWork<T>): Promise<T> {
         const inside = (this.#inside.getStore() ?? []).filter((job) => !job.over);
@@ -70,7 +70,8 @@ export class WorkLanes {
         if (work.lanes.length > 0 && lanes.size === 0) return (async () => work.run(inside.at(-1)!.ending.signal))();
         // Two that each hold what the other asks for next would wait for ever. Inside a lane only the last one may still be asked for.
         if (inside.some((job) => job.lanes.size > 0) && [...lanes].some((lane) => lane !== LAST_LANE || inside.some((job) => job.lanes.has(LAST_LANE)))) {
-            return Promise.reject(new Error(`${[...lanes].join(', ')} cannot be asked for by work that holds ${inside.flatMap((job) => [...job.lanes]).join(', ')}`));
+            this.log(`${[...lanes].join(', ')} was asked for by work that holds ${inside.flatMap((job) => [...job.lanes]).join(', ')}: refused`);
+            return Promise.reject(new Error('Genie could not do this now'));
         }
         const twin = work.same === undefined ? undefined : this.#jobs.find((job) => job.same === work.same && !job.over);
         if (twin) return this.#ask<T>(twin, inside);
@@ -85,8 +86,14 @@ export class WorkLanes {
     /** Whether nothing holds it, and nothing waits for it. */
     free(lane: string): boolean { return !this.#jobs.some((job) => job.lanes.has(lane)); }
 
-    /** The signal of the work the running code is part of, where that work can be ended. */
-    signal(): AbortSignal | undefined { return this.#inside.getStore()?.find((job) => job.endable && !job.over)?.ending.signal; }
+    /**
+     * The signal of the work the running code is part of, where that work can be ended. An installer of the system inside of it is not cut
+     * off half way: it goes on to its end, and the next command does not begin.
+     */
+    signal(): AbortSignal | undefined {
+        const inside = (this.#inside.getStore() ?? []).filter((job) => !job.over);
+        return inside.some((job) => job.lanes.has(LAST_LANE)) ? undefined : inside.find((job) => job.endable)?.ending.signal;
+    }
 
     async #go(job: Job, before: readonly Job[], inside: readonly Job[], work: LaneWork<unknown>): Promise<void> {
         // A stop asked later goes before one that has not started: it is looked for each time.

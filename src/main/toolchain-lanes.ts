@@ -40,7 +40,7 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
         return { [lang]: {
             ...own,
             // Without the person's yes nothing is done, so nothing is waited for.
-            install: (version: string, consent: boolean) => (consent !== true ? install(version, consent) : lanes.run({ lanes: [at], says: `the ${label} install`, same: `install ${lang} ${version}`, endable: true, run: () => install(version, consent) })),
+            install: (version: string, consent: boolean) => (consent !== true ? install(version, consent) : lanes.run({ lanes: [at], says: `the ${label} install`, same: `install ${lang} ${version}`, endable: true, run: (signal) => unlessStopped(signal, `${label} ${version}`, () => install(version, consent)) })),
             remove: (version: string) => change(at, `the ${label} removal`, () => (tc.defaults?.list()[lang] === version ? isDefault(lang, version) : remove(version))),
         } } as unknown as Partial<Pick<Toolchain, K>>;
     };
@@ -62,7 +62,7 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
         ...(tc.startDocker ? { startDocker: (elevate) => change('tool docker', 'Docker starting', () => tc.startDocker!(elevate), 'start docker') } : {}),
         ...(tc.php ? { php: {
             ...tc.php,
-            install: (version, consent) => (consent !== true ? tc.php!.install(version, consent) : lanes.run({ lanes: [langLane('php')], says: 'the PHP install', same: `install php ${version}`, endable: true, run: () => tc.php!.install(version, consent) })),
+            install: (version, consent) => (consent !== true ? tc.php!.install(version, consent) : lanes.run({ lanes: [langLane('php')], says: 'the PHP install', same: `install php ${version}`, endable: true, run: (signal) => unlessStopped(signal, `PHP ${version}`, () => tc.php!.install(version, consent)) })),
             // The sites that hold it are read when its turn comes: one may have been set to it meanwhile.
             remove: (version, pins) => change(langLane('php'), 'the PHP removal', () => (tc.defaults?.list().php === version ? isDefault('php', version) : tc.php!.remove(version, typeof pins === 'function' ? pins() : pins))),
             ...(tc.php.installVcRuntime ? { installVcRuntime: (version: string) => change(PACKAGES, 'the install of the Visual C++ runtime', () => tc.php!.installVcRuntime!(version), `vc ${version}`) } : {}),
@@ -72,7 +72,7 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
             ...tc.playwright,
             install: (version, browsers, consent) => {
                 const run = () => tc.playwright!.install(version, browsers, consent);
-                return consent !== true ? run() : lanes.run({ lanes: ['playwright'], says: 'the install of Playwright’s browsers', same: `playwright ${version ?? PLAYWRIGHT_STABLE} ${[...new Set(browsers.length > 0 ? browsers : MANAGED_BROWSERS)].sort().join(' ')}`, endable: true, run });
+                return consent !== true ? run() : lanes.run({ lanes: ['playwright'], says: 'the install of Playwright’s browsers', same: `playwright ${version ?? PLAYWRIGHT_STABLE} ${[...new Set(browsers.length > 0 ? browsers : MANAGED_BROWSERS)].sort().join(' ')}`, endable: true, run: (signal) => unlessStopped(signal, `Playwright ${version ?? PLAYWRIGHT_STABLE}`, run) });
             },
         } } : {}),
         ...(tc.defaults ? { defaults: { ...tc.defaults, free: (lang) => lanes.free(langLane(lang)), set: (lang, version) => change(langLane(lang), `the change of ${LANG_LABEL[lang]}’s default`, () => tc.defaults!.set(lang, version)) } } : {}),
@@ -88,6 +88,18 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
             remove: () => change('path', 'the change of your PATH', () => tc.machinePath!.remove()),
         } } : {}),
     };
+}
+
+/** An install that was ended says so in these words, whatever its last command said of it. What it had come to is taken away where it was made. */
+async function unlessStopped<T extends { readonly kind: string }>(signal: AbortSignal, what: string, run: () => T | Promise<T>): Promise<T> {
+    const stopped = () => ({ kind: 'not-installed', reason: `${what} was stopped. Nothing was installed` }) as unknown as T;
+    try {
+        const outcome = await run();
+        return signal.aborted && outcome.kind === 'not-installed' ? stopped() : outcome;
+    } catch (error) {
+        if (signal.aborted) return stopped();
+        throw error;
+    }
 }
 
 const isDefault = (lang: DefaultLang, version: string) => ({ kind: 'refused' as const, reason: `${LANG_LABEL[lang]} ${version} is the default; make another version the default (or use the system's) first, then remove it` });

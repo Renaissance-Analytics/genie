@@ -672,7 +672,7 @@ async function main(): Promise<void> {
     const savedPath = new SavedPath({ platform: process.platform as 'win32' | 'darwin' | 'linux', env: processEnv, run: execFileRunner, now: Date.now });
     const measureProvider = (provider: AcpProvider) => savedPath.check(() => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider)), (health) => health.fault === 'missing');
     // WHAT MAY NOT RUN BESIDE WHAT ON THIS MACHINE'S TOOLS (Tynn #1369): one for the whole host. Whoever waits is told for what.
-    const toolLanes = new WorkLanes((says) => { hostFeatures?.laneSays(says); });
+    const toolLanes = new WorkLanes((says) => { hostFeatures?.laneSays(says); }, (line) => { lifecycleLog(line); });
     /** A toolchain whose update or repair of an agent CLI has it to itself. */
     const withCliReadings = (toolchain: ReturnType<typeof nativeFeatureToolchain>): ReturnType<typeof nativeFeatureToolchain> => ({
         ...toolchain,

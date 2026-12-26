@@ -407,9 +407,9 @@ export function nextInFlight(current: InFlight | null, tc: { readonly busy?: str
     return now - current.at > NEVER_STARTED_MS ? null : current;
 }
 
-/** The tools being worked on now. */
+/** Every tool being worked on now (Tynn #1369); an older host names its one update. */
 export function toolsAtWork(tc: ToolchainSection | null | undefined): readonly string[] {
-    return tc?.updating ? [tc.updating.tool] : [];
+    return [...new Set([...(tc?.running ?? []).map((row) => row.tool), ...(tc?.updating ? [tc.updating.tool] : [])])];
 }
 
 /** What is at work on one card, and since when this window has seen it (Tynn #1369). */

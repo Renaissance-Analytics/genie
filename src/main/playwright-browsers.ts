@@ -118,6 +118,8 @@ export function browserSetFor(version: string, ports: { readonly toolchainDir: s
  * registry's newest, so the default does not move under projects). Consent is the click, or Genie's own installer for its
  * own toolchain. Only the browsers the version does not already have ON DISK are downloaded; none missing is
  * `already-installed`, with nothing downloaded. After an install, `--dry-run` names the revision folders, and they are recorded.
+ * One that fails or is ended (Tynn #1369) leaves nothing: npm's half and each folder that was not there before are taken away here, and
+ * a download goes to a folder of Genie's own, not the machine's, which goes with it (or, after a crash, with the next install).
  */
 export async function installPlaywrightBrowsers(version: string | null, browsers: readonly string[], consent: boolean, ports: PlaywrightBrowsersPorts): Promise<PlaywrightInstallOutcome> {
     if (!consent) return { kind: 'refused', reason: 'Genie installs nothing without your go-ahead' };
@@ -132,18 +134,28 @@ export async function installPlaywrightBrowsers(version: string | null, browsers
     const onDisk = readyOnDisk(ports).includes(target);
     const plan = planBrowserInstall(target, wanted, onDisk ? manifest : {});
     if (plan.download.length === 0) return { kind: 'already-installed', version: target, browsers: manifest[target] ?? [] };
-    const cli = join(dirs.cli(target), 'node_modules', 'playwright', 'cli.js');
+    const cli = join(dirs.cli(target), 'node_modules', 'playwright', 'cli.js'), downloads = join(dirs.root, '.downloads');
+    const away = (path: string) => { try { if (ports.fs.exists(path)) ports.fs.removeTree(path); } catch { /* why it failed is what matters */ } };
     if (!ports.fs.exists(cli)) {
         ports.progress?.(`Installing the Playwright ${target} command line`);
         ports.fs.mkdirp(dirs.cli(target));
         const [binary, args] = platformArgv('npm', ['install', '--prefix', dirs.cli(target), `playwright@${target}`, '--no-audit', '--no-fund', '--no-save'], ports.platform);
-        const r = await ports.run(binary, args);
-        if (r.exitCode !== 0 || !ports.fs.exists(cli)) return { kind: 'not-installed', reason: `npm could not install playwright@${target}` };
+        let whole = false;
+        try { whole = (await ports.run(binary, args)).exitCode === 0 && ports.fs.exists(cli); } finally { if (!whole) away(dirs.cli(target)); }
+        if (!whole) return { kind: 'not-installed', reason: `npm could not install playwright@${target}` };
     }
     ports.fs.mkdirp(dirs.browsers);
+    const before = new Set(ports.fs.list(dirs.browsers));
+    away(downloads); ports.fs.mkdirp(downloads);
     ports.progress?.(`Downloading Playwright ${target}'s ${plan.download.join(', ')}`);
-    const installed = await ports.run('node', [cli, 'install', ...plan.download], { env: { PLAYWRIGHT_BROWSERS_PATH: dirs.browsers } });
-    if (installed.exitCode !== 0) return { kind: 'not-installed', reason: `playwright install ${plan.download.join(' ')} failed (exit ${installed.exitCode})` };
+    let exit: number | null = null;
+    try {
+        exit = (await ports.run('node', [cli, 'install', ...plan.download], { env: { PLAYWRIGHT_BROWSERS_PATH: dirs.browsers, TMPDIR: downloads, TEMP: downloads, TMP: downloads } })).exitCode;
+    } finally {
+        away(downloads);
+        if (exit !== 0) for (const name of ports.fs.list(dirs.browsers)) if (!before.has(name)) away(join(dirs.browsers, name));
+    }
+    if (exit !== 0) return { kind: 'not-installed', reason: `playwright install ${plan.download.join(' ')} failed (exit ${exit})` };
     const browsersNow = [...new Set([...(onDisk ? manifest[target] ?? [] : []), ...plan.download])];
     const next: Manifest = { ...manifest, [target]: browsersNow };
     // Where Playwright put them: its own answer, so "installed" can be checked against the folder later (Tynn #846).

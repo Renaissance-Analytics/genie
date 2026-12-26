@@ -96,11 +96,14 @@ export function useAtWork(): (ask: HostAsk) => boolean {
     return (ask) => work.theirs(ask.action, ask.of ?? '') || (work.on(keyOf(ask)) && !work.late(keyOf(ask)));
 }
 
-/** The same work as the host lists it, where it is held up: for what draws its own button. */
-export function useHeldUp(): (at: { readonly action: string; readonly of: string } | undefined) => AtWork | null {
+/** The same work as the host lists it, where it is held up: for what draws its own button. `running`: also while it runs, where it can be ended. */
+export function useHeldUp(): (at: { readonly action: string; readonly of: string } | undefined, running?: boolean) => AtWork | null {
     const [, draw] = useReducer((n: number) => n + 1, 0);
     useLayoutEffect(() => work.subscribe(draw), []);
-    return (at) => (at === undefined ? null : heldUp(work.listed(at.action, at.of)));
+    return (at, running = false) => {
+        const listed = at === undefined ? null : work.listed(at.action, at.of);
+        return heldUp(listed) ?? (running && listed?.stops === true ? listed : null);
+    };
 }
 
 /** What a menu's items asked, shown at the button that opens it: the menu closes with the press (HostMenu.tsx). */
@@ -127,14 +130,14 @@ export function HostSaid({ action, me, refused, held = null, onDismiss }: { acti
     );
 }
 
-/** "Waits for the PHP install", with its way back; or that it has not answered, and Stop where it can be ended. */
+/** "Waits for the PHP install", with its way back; or that it has not answered. Stop where it can be ended; alone while it goes as it should. */
 export function HeldUp({ held }: { held: AtWork }) {
     const [asked, setAsked] = useState(false);
     useEffect(() => { setAsked(false); }, [held.waits, held.late, held.stops]);
     const end = held.stops === true ? 'work.end' : held.back === true ? 'work.takeBack' : null;
     return (
         <>
-            <span className="min-w-0 break-words text-[var(--fg-2)]">{held.waits !== undefined ? `Waits for ${held.waits}` : 'It has not answered yet'}</span>
+            {heldUp(held) !== null ? <span className="min-w-0 break-words text-[var(--fg-2)]">{held.waits !== undefined ? `Waits for ${held.waits}` : 'It has not answered yet'}</span> : null}
             {end !== null && letGo !== null ? <Button size="xs" type="button" className="shrink-0" data-work-let-go={end} loading={asked} disabled={asked} onClick={(event) => {
                 event.stopPropagation(); setAsked(true);
                 void Promise.resolve(letGo?.(end, held)).then(() => { setAsked(false); }, () => { setAsked(false); });

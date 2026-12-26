@@ -1401,7 +1401,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const rowless = refusals.filter((r) => r.version === undefined && !(tc?.tools ?? []).some((t) => t.tool === r.tool) && r.tool !== 'machine-path');
     const progressOf = (key: string): { step: string; elapsed: string | null; held?: AtWork | null } | null => {
         const own = atWork.get(key);
-        if (own) return { step: own.step, elapsed: formatElapsed(Math.max(now, own.since) - own.since), held: held(own.work) };
+        if (own) return { step: own.step, elapsed: formatElapsed(Math.max(now, own.since) - own.since), held: held(own.work, true) };
         if (updating && cardKeyOfTool(updating.tool) === key) return { step: updating.step, elapsed: inFlight?.card === key ? formatElapsed(now - inFlight.at) : null };
         if (busy !== null && inFlight?.card === key) return { step: busy, elapsed: formatElapsed(now - inFlight.at) };
         return null;
@@ -1652,12 +1652,14 @@ function CardStatus({ card }: { card: ToolCard }) {
 
 /** The step, the elapsed time, and a bar, ON the card; the rest of the page goes on working. */
 function CardProgress({ card, progress }: { card: ToolCard; progress: { step: string; elapsed: string | null; held?: AtWork | null } }) {
+    const held = progress.held ?? null, late = held !== null && (held.waits !== undefined || held.late === true);
     return (
         <div data-card-progress={card.key} {...(card.tool ? { 'data-tool-updating': card.tool.tool } : card.systemTool ? { 'data-tool-updating': card.systemTool } : {})} className="mt-auto flex w-full flex-col gap-1.5">
-            {progress.held ? <div data-card-held={card.key} role="status" className="flex items-center justify-between gap-2 text-[11px]"><HeldUp held={progress.held} /></div> : null}
-            <div className={`${progress.held?.waits !== undefined ? 'hidden' : 'flex'} items-center justify-between gap-2 text-[11px] text-[var(--fg-2)]`}>
+            {late ? <div data-card-held={card.key} role="status" className="flex items-center justify-between gap-2 text-[11px]"><HeldUp held={held!} /></div> : null}
+            <div className={`${held?.waits !== undefined ? 'hidden' : 'flex'} items-center justify-between gap-2 text-[11px] text-[var(--fg-2)]`}>
                 <span className="flex min-w-0 items-center gap-1.5"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="truncate">{progress.step}</span></span>
-                {progress.elapsed !== null ? <span data-card-elapsed="" className="shrink-0 font-mono">{progress.elapsed}</span> : null}
+                {progress.elapsed !== null ? <span data-card-elapsed="" className="ml-auto shrink-0 font-mono">{progress.elapsed}</span> : null}
+                {held !== null && !late ? <HeldUp held={held} /> : null}
             </div>
             <Progress indeterminate size="sm" color="blue" aria-label={`${card.title}: ${progress.step}`} />
         </div>
