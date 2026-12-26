@@ -284,6 +284,12 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (failed !== null) throw new Error(`Genie could not open the log: ${failed}`);
             break;
         }
+        case 'open-launcher-updates': {
+            if (!ports.mainErrors?.openUpdates) throw new Error(NEEDS_WINDOW('opening the Updates window'));
+            const failed = await ports.mainErrors.openUpdates(command.id);
+            if (failed !== null) throw new Error(failed);
+            break;
+        }
         case 'report-main-error': {
             if (!ports.mainErrors?.report) throw new Error(NEEDS_WINDOW('opening an issue draft'));
             const failed = await ports.mainErrors.report(command.id);

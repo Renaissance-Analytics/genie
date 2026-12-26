@@ -44,7 +44,14 @@ export function updateIsIn(record: UpdateFailedRecord, running: string): boolean
     return record.from ? compareVersions(running, record.from) > 0 : false;
 }
 
-/** Several places a failed update is kept in, as one. */
+/**
+ * The places a failed update is kept in (the updater's own record, the launcher's), as one: one notice, for the latest. Put
+ * away, they all are: an older one behind it, or the same one told twice, is not news.
+ */
 export function latestFailed(sources: readonly UpdateFailedSource[]): UpdateFailedSource {
-    return sources[0]!;
+    return {
+        read: () => sources.map((s) => s.read()).reduce((last, r) => (r !== null && (last === null || r.at > last.at) ? r : last), null),
+        clear: async () => { for (const s of sources) await s.clear(); },
+        onChange: (listener) => { const offs = sources.map((s) => s.onChange?.(listener)); return () => { for (const off of offs) off?.(); }; },
+    };
 }

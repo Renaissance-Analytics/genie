@@ -277,6 +277,11 @@ export class UpdatesService {
         try { return this.#options.failed?.read() ?? null; } catch (error) { this.#log(`updater: the record of a failed update could not be read: ${error instanceof Error ? error.message : String(error)}`); return null; }
     }
 
+    /** That may have changed while this host runs: the launcher's record of its update did. */
+    onFailedChange(listener: () => void): () => void {
+        return this.#options.failed?.onChange?.(listener) ?? (() => {});
+    }
+
     /** A window's (or, through it, an owner's remote) call. */
     async call(method: string, args: readonly unknown[], caller: UpdatesCaller): Promise<unknown> {
         switch (method) {

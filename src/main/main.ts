@@ -196,6 +196,7 @@ import { installContextMenu, type MenuWebContents } from './context-menu.js';
  */
 const mainErrors = new MainErrorBook();
 installMainErrorPolicy(process, mainErrors);
+const NO_UPDATES_WINDOW = 'Genie’s launcher did not answer, so its Updates window could not be opened. Try again in a moment.';
 /** Clear the record of the update that failed, on genie-host, for its Dismiss (Tynn #1361). Set at boot, before one can be shown. */
 let clearFailedUpdate: (at: number) => Promise<void> = async () => { throw new Error('Genie has not finished starting; try again in a moment'); };
 /** Make genie-host's copy again, for the Deck item's Try again (Tynn #693): its error, or `null` when it is made. Set at boot. */
@@ -1931,6 +1932,7 @@ async function boot(): Promise<void> {
             deckItems: () => mainErrors.deckItems(),
             dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at)),
             retryHostCopy: (id) => retryHostCopy(mainErrors, id, () => remakeHostCopy()),
+            openUpdates: () => ownProtocol.call('updates.openLauncher', []).then((answer) => (answer.ok && answer.value === true ? null : NO_UPDATES_WINDOW), () => NO_UPDATES_WINDOW),
             openLog: (id) => {
                 const update = id ? mainErrors.list().find((error) => error.id === id)?.update : undefined;
                 const logs = join(genieRoot(), 'logs');

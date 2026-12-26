@@ -22,6 +22,7 @@ export function featureWindow(door: LocalProtocolDoor, ports: HostFeaturePresent
                 case 'mainErrors.dismiss': if (ports.mainErrors) return ports.mainErrors.dismiss(String(args[0])); break;
                 case 'mainErrors.retryHostCopy': if (ports.mainErrors?.retryHostCopy) return ports.mainErrors.retryHostCopy(String(args[0])); break;
                 case 'mainErrors.openLog': if (ports.mainErrors?.openLog) return ports.mainErrors.openLog(typeof args[0] === 'string' ? args[0] : undefined); break;
+                case 'mainErrors.openUpdates': if (ports.mainErrors?.openUpdates) return ports.mainErrors.openUpdates(String(args[0])); break;
                 case 'mainErrors.report': if (ports.mainErrors?.report) return ports.mainErrors.report(String(args[0])); break;
                 case 'browser.navigate': return browser().navigate(String(args[0]));
                 case 'browser.back': return browser().back();
