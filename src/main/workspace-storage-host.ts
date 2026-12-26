@@ -146,7 +146,7 @@ async function move(from: string, to: string): Promise<void> {
 }
 
 /** A folder rename that Windows refuses for a moment while a handle inside it closes (see TRANSIENT_GIT_FAILURE): tried again. */
-async function renameRetrying(from: string, to: string, attempts = 8): Promise<void> {
+export async function renameRetrying(from: string, to: string, attempts = 8): Promise<void> {
     for (let n = 1; ; n += 1) {
         try { await rename(from, to); return; } catch (error) {
             const code = (error as NodeJS.ErrnoException).code ?? '';
@@ -565,7 +565,7 @@ export class WorkspaceStorage {
                 if (await exists(target)) return taken(o.rel);
                 await mkdir(dirname(target), { recursive: true });
                 if (parentRel !== '' && inside(rootReal, await realpath(dirname(target))) !== parentRel) return cannot;
-                await rename(payload, target);
+                await renameRetrying(payload, target);
             } else if (o.kind === 'worktree') {
                 // A worktree that was outside the workspace goes back to its absolute place; one inside, to its relative one.
                 const target = o.external === true ? o.rel : join(rootReal, ...o.rel.split('/'));

@@ -108,6 +108,8 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('github.json', false, 'who is signed in to GitHub; the tokens are in the keychain'),
     state('agent-credentials/', false, 'the agents’ Tynn identities; their keys are in the keychain', { transient: [TEMPS] }),
     state('agent-sync/', false, 'the changes of agents’ settings still owed to Tynn, by the account they were made under', { names: ['changes.json'], transient: [TEMPS] }),
+    state('agent-mounts/', false, 'the agents whose mounting has no Tynn key yet, so it is finished later: ids only (Tynn #1275)', { names: ['unfinished.json'], transient: [TEMPS] }),
+    state('agent-archive/', false, 'the agents deleted here that Tynn has not archived yet, by the account they were deleted under (Tynn #1275)', { names: ['waiting.json'], transient: [TEMPS] }),
     state('runtime/device-hosts.json', false, 'the machines this one is paired with; the tokens are in the keychain'),
     state('keychain-migration.json', false, 'which secrets an older Genie’s files were moved from'),
     state('runtime/remote-devices.json', false, 'the devices paired with this machine, by the hash of their token'),
@@ -206,8 +208,10 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('tynn-approves.json', 'the agents the person approved in Genie whose start is not finished: the request, never a key (Tynn #1196)'),
     machine('switch-offers.json', 'the account switches offered'),
     machine('agent-sync.json', 'only as .corrupt-<when>: an agent-sync/ list that could not be read, set aside beside its folder (Tynn #1005)'),
+    machine('agent-mounts.json', 'only as .corrupt-<when>: an agent-mounts/ list that could not be read, set aside beside its folder (Tynn #1275)'),
+    machine('agent-archive.json', 'only as .corrupt-<when>: an agent-archive/ list that could not be read, set aside beside its folder (Tynn #1275)'),
     machine('refused-sign-ins.json', 'the accounts whose sign-in their provider refused, until a sign-in or a reading that works: ids only (Tynn #1325)'),
-    machine('claude-design-state.json', 'what was last seen of each account’s Claude Design authorization'),
+    machine('claude-design-state.json', 'left by a Genie before beta.70, which showed Claude Design in Accounts; no longer read or written (Tynn #1333)'),
 ];
 
 /** What a write left half-done beside a file: `x.json.<pid>.<n>.tmp`, `x.json.<uuid>.tmp`, `x.json.tmp`, and a file set aside as unreadable. */

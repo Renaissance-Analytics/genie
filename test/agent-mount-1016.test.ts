@@ -174,7 +174,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
         ended: async () => (run.ends ? { verified: true, ended: 1 } : { verified: false, reason: 'one process is still there', survivors: [{ pid: 1 }] }),
     };
     const leaveTynn = async (ids: readonly string[]) => late().leave?.(ids);
-    const ops = { registry, host: session, linkedSystems: () => [], workspacePathFor: () => ws, realPath: async () => null, removeDir: async () => {}, removeHandoff: async () => {}, leaveTynn, hasTynnKey: async (id: string) => await late().hasKey?.(id) ?? false } as unknown as AgentOpsPorts;
+    const ops = { registry, host: session, linkedSystems: () => [], workspacePathFor: () => ws, realPath: async () => null, toTrash: async () => ({ ok: true, undo: async () => {} }), leaveTynn, hasTynnKey: async (id: string) => await late().hasKey?.(id) ?? false } as unknown as AgentOpsPorts;
     const workspaces = { registry, host: { ...session, probe: () => ({ running: true }) }, leaveTynn } as unknown as WorkspaceOpsPorts;
     const agent = (named = 'atlas'): AgentRecord => registry.agentsOf('ws').find((a) => a.name === named)!;
     const then = async <T>(work: Promise<T>): Promise<T> => { const result = await work; await host.refresh(); return result; };
@@ -569,6 +569,8 @@ describe('unmounting', () => {
         let go = () => {};
         t.hold = new Promise((done) => { go = done; });
         await here.mount();
+        // The mount answers after its wait, wherever it is by then: the key is being made once Tynn was asked for it.
+        await expect.poll(() => t.count('POST /api/v1/projects/agent-token')).toBe(1);
         const off = here.off();
         setTimeout(() => { go(); }, 30);
         expect(await off).toMatchObject({ ok: true });
