@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity
 import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type GenieToolsDeps } from '../src/main/mcp-tools.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AGENTINBOX LIST SAYS WHO IS RUNNING (a friction report from the impactopia agent, sent for the owner, 2026-10-14:
@@ -16,7 +17,7 @@ import { genieTools, type GenieToolsDeps } from '../src/main/mcp-tools.js';
  */
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-liveness-')); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 const me = agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'claude', name: 'impactium' });
 const slave = agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'codex', name: 'impactium-slave' });

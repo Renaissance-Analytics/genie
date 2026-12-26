@@ -4080,6 +4080,8 @@ async function main(): Promise<void> {
             await appInboxDoor.close().catch(() => undefined);
             await gappServer?.close().catch(() => undefined);
             await takeOverFilesGone();
+            // After every door mail comes in by, and before the next host may open it (Tynn #1257).
+            await own.inbox.close();
             // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
             // so a record that cannot be removed does not stop it from ending.
             server.close();

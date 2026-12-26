@@ -21,6 +21,7 @@ import { Store } from '../../src/main/store.js';
 import type { DockerRunner } from '../../src/main/service-driver.js';
 import type { PtyPort } from '../../src/main/terminal-host.js';
 import type { FeatureData } from '../../src/renderer/features.js';
+import { rmHome } from './helpers/mail.js';
 
 export const groupTwoContext: CallContext = Object.freeze({ connectionId: 'group-two-owner', origin: 'relay', profile: 'desktop',
     isOwner: true, workspaceId: null, readonly: false, label: 'fixture owner' });
@@ -141,7 +142,7 @@ export async function groupTwoFixture(machine?: HostFeatureMachinePorts) {
         for (const off of offs.splice(0)) off(); service.close(); scheduler.stop();
         for (const row of supervisor.list()) supervisor.stop(row.id);
         await scheduler.settled(); await hosting.shutdown(); knowledge.close();
-        await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
+        await rmHome(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
     };
     return { dir, workspace, service, api, outcome, settings, hosting, hostingCalls, supervisor, book, scheduler, docker, dockerCalls, opened, print,
         seedEngine, seedSite, seedManagedSite, seedProcess, changes, visible, close,

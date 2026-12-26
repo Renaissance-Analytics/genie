@@ -31,6 +31,7 @@ import { KnowledgeStore } from '../src/main/knowledge-store.js';
 import { complianceTools } from '../src/main/mcp-tools-compliance.js';
 import { ReviewSessions } from '../src/main/review-session.js';
 import { SettingsStore } from '../src/main/settings-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * TYNN #515: "WHICH OBLIGATIONS APPLY", run by an agent on a fixture repo. The Flow, its engine, the review's session, the
@@ -123,7 +124,7 @@ const askOf = (id: string): string => OBLIGATIONS.flatMap((o) => o.questions).fi
 const standingIn = async (g: Awaited<ReturnType<typeof host>>, id: string) => { const s = await g.compliance.scope('shop'); if (!s.ok) throw new Error(s.reason); return s.scope.obligations.find((o) => o.id === id)!; };
 
 beforeEach(async () => { closes = []; dir = await mkdtemp(join(tmpdir(), 'genie-515-')); await mkdir(join(dir, 'home')); for (const [path, text] of Object.entries(REPO)) await put(path, text); });
-afterEach(async () => { for (const close of closes) close(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+afterEach(async () => { for (const close of closes) close(); await rmHome(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 describe('a repo with Stripe and no health data', () => {
     it('PCI DSS applies, with the file that shows it; HIPAA does not once the person says no beside what was seen; the profile is saved', async () => {

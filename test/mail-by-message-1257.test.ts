@@ -1,0 +1,407 @@
+/**
+ * THE MAIL, ONE ROW A MESSAGE (Tynn #1257): moved out of mail.json whole or not at all, kept through a kill at any moment, and never
+ * lost, doubled or brought back by going to an older Genie and forward again. The older Genie here is the store 2.0.0-beta.69.1
+ * shipped (fixtures/inbox-store-69-1.ts), on the same folder.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mintAgentId } from '../src/core/identity.js';
+import { AgentStoresService } from '../src/main/agent-stores-host.js';
+import { InboxStore, type InboxMessage, type InboxStoreOptions } from '../src/main/inbox-store.js';
+import { MAIL_COPY_SOURCE } from '../src/main/mail-copy.js';
+import { InboxStore as Older } from './fixtures/inbox-store-69-1.js';
+import { closeMail, rmHome } from './helpers/mail.js';
+
+let home: string;
+let said: string[];
+const [a, b, c] = [mintAgentId(), mintAgentId(), mintAgentId()];
+const box = (): string => join(home, 'runtime', 'inbox');
+const json = (): string => join(box(), 'mail.json');
+const db = (): string => join(box(), 'mail.db');
+const NOW = '2026-12-26T12:00:00.000Z';
+const never = { quietMs: 3_600_000, longestMs: 3_600_000 };
+const open = (options: InboxStoreOptions = {}): Promise<InboxStore> => InboxStore.open(home, () => NOW, () => null, { say: (l) => { said.push(l); }, copy: never, ...options });
+const older = (): Promise<Older> => Older.open(home, () => NOW);
+/** Genie is killed: nothing more is written, no copy made. */
+const kill = (): void => { closeMail(home); };
+const texts = (mail: readonly { readonly text: string }[]): string[] => mail.map((m) => m.text);
+const send = (on: InboxStore | Older, from: string, to: string, text: string) => on.send({ from: from as never, to: to as never, text });
+/** As genie-host has it: only mail not read yet is handed on. */
+const seen = <T extends InboxStore | Older>(on: T): T => { on.setVisibility(() => true); return on; };
+const reads = async (on: InboxStore | Older, who: string): Promise<string[]> => texts((await on.receive({ participant: who as never })).messages);
+
+beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'mail-1257-')); said = []; });
+afterEach(async () => { vi.restoreAllMocks(); await rmHome(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+
+describe('the move out of mail.json', () => {
+    it('everything 69.1 kept is there: messages, who read what, names of deleted mail; mail.json is untouched', async () => {
+        const was = await older();
+        for (let i = 0; i < 30; i += 1) await send(was, a, i % 3 ? b : c, `note ${i}`);
+        await was.receive({ participant: b, limit: 7 });
+        await was.send({ from: 'app:genie:councils' as never, to: b, text: 'x', key: 'k1', app: { source: { kind: 'genie', id: 'councils', name: 'Councils', workspaceId: 'w' }, label: 'l', subject: 's', level: 'info' } });
+        await was.deleteThread('app:genie:councils' as never, b);
+        const before = await readFile(json(), 'utf8'), at = statSync(json()).mtimeMs;
+        const now = await open();
+        expect(existsSync(db())).toBe(true);
+        expect(now.snapshot()).toEqual(was.snapshot());
+        expect(texts(now.unread(b))).toEqual(texts(was.unread(b)));
+        expect([await readFile(json(), 'utf8'), statSync(json()).mtimeMs]).toEqual([before, at]);
+        kill();
+        const again = await open();
+        expect(again.snapshot()).toEqual(was.snapshot());
+        const next = await send(again, a, b, 'the next one');
+        expect(next.seq).toBe(32);
+    });
+
+    it('a send writes that message and not the rest', async () => {
+        const was = await older();
+        for (let i = 0; i < 400; i += 1) await send(was, a, b, `note ${i} `.padEnd(3000, 'x'));
+        const store = await open();
+        const wal = (): number => { try { return statSync(`${db()}-wal`).size; } catch { return 0; } };
+        const before = wal();
+        await send(store, a, b, 'one more');
+        expect(existsSync(db())).toBe(true);
+        expect(wal() - before).toBeLessThan(100_000);
+    });
+
+    it.each([
+        ['made and never filled', () => { writeFileSync(db(), ''); }],
+        ['killed before the commit', () => { const d = new DatabaseSync(db()); d.exec("PRAGMA journal_mode = WAL; CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('owner', 'nobody')"); d.close(); }],
+    ])('%s: it is done again, whole', async (_when, leave) => {
+        const was = await older();
+        for (let i = 0; i < 5; i += 1) await send(was, a, b, `note ${i}`);
+        leave();
+        const store = await open();
+        expect(texts(store.all())).toEqual(['note 0', 'note 1', 'note 2', 'note 3', 'note 4']);
+        kill();
+        expect(texts((await open()).all())).toHaveLength(5);
+        expect(existsSync(db())).toBe(true);
+    });
+
+    it('a move that does not come out the same is dropped: the mail stays in mail.json and goes on there', async () => {
+        await mkdir(box(), { recursive: true });
+        const twice = { id: 'msg_1', from: a, to: b, text: 'one', attachments: [], sentAt: NOW, readAt: null };
+        writeFileSync(json(), JSON.stringify({ messages: [{ seq: 1, ...twice }, { seq: 2, ...twice, text: 'two' }], cursors: {} }));
+        const store = await open();
+        expect(existsSync(db())).toBe(false);
+        expect(said.join()).toContain('the mail stays in mail.json');
+        await send(store, a, b, 'three');
+        expect(texts(JSON.parse(await readFile(json(), 'utf8')).messages)).toEqual(['one', 'two', 'three']);
+    });
+
+    it('a mail.json that cannot be read stops the start, as before, and leaves nothing beside it', async () => {
+        await mkdir(box(), { recursive: true });
+        writeFileSync(json(), '{ "messages": [');
+        await expect(open()).rejects.toThrow('is not valid JSON and was NOT overwritten');
+        expect(readdirSync(box())).toEqual(['mail.json']);
+    });
+});
+
+describe('killed while it writes', () => {
+    it('no message that was said to be kept is missing, and the file is whole', async () => {
+        await send(await older(), a, b, 'the first');
+        await open();
+        kill();
+        const child = join(home, 'w.cjs');
+        await writeFile(child, `const { DatabaseSync } = require('node:sqlite'); const fs = require('node:fs');
+const d = new DatabaseSync(process.argv[2]); d.exec('PRAGMA synchronous = FULL');
+const add = d.prepare('INSERT INTO mail VALUES (?, ?, 2, ?)');
+for (let n = Number(process.argv[3]); ; n += 1) { add.run('m' + n, n, JSON.stringify({ seq: n, id: 'm' + n, from: 'x', to: 'y', text: 'z'.repeat(3000), attachments: [], sentAt: 't', readAt: null })); fs.writeSync(1, n + String.fromCharCode(10)); }`);
+        let from = 2, told = 0;
+        for (let round = 0; round < 4; round += 1) {
+            const p = spawn(process.execPath, [child, db(), String(from)], { stdio: ['ignore', 'pipe', 'inherit'] });
+            let text = '';
+            const some = new Promise<void>((r) => { p.stdout.on('data', (d: Buffer) => { text += d.toString(); if (text.split('\n').length > 5 + round) r(); }); });
+            const closed = new Promise((r) => { p.on('close', r); });
+            await some;
+            p.kill('SIGKILL');
+            await closed;
+            told = Number(text.split('\n').slice(0, -1).at(-1));
+            const store = await open();
+            expect(store.all().filter((m) => m.seq <= told)).toHaveLength(told);
+            from = store.all().at(-1)!.seq + 1;
+            kill();
+        }
+    }, 60_000);
+
+    it('a write the disk refused is thrown; the message is written with the next one', async () => {
+        const store = await open();
+        const other = new DatabaseSync(db());
+        other.exec("CREATE TRIGGER full BEFORE INSERT ON mail WHEN NEW.message LIKE '%no room%' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+        await expect(send(store, a, b, 'no room')).rejects.toThrow('disk is full');
+        other.exec('DROP TRIGGER full');
+        other.close();
+        await send(store, a, b, 'after it');
+        kill();
+        expect(texts((await open()).all())).toEqual(['no room', 'after it']);
+    });
+
+    it('a damaged database is set aside, never removed; the mail comes from the copy and nothing stops the start', async () => {
+        const store = await open();
+        await send(store, a, b, 'in the copy');
+        await store.close();
+        const bytes = readFileSync(db());
+        writeFileSync(db(), Buffer.concat([Buffer.from('not a database at all'), bytes.subarray(21)]));
+        const back = await open();
+        expect(texts(back.all())).toEqual(['in the copy']);
+        expect(readdirSync(box()).filter((n) => n.startsWith('mail.db.damaged-'))).not.toEqual([]);
+        expect(said.join()).toContain('damaged');
+        await send(back, a, b, 'and on');
+        kill();
+        expect(texts((await open()).all())).toEqual(['in the copy', 'and on']);
+    });
+
+    it('what the copy lacks and the damaged one still gives is kept', async () => {
+        const store = await open();
+        await send(store, a, b, 'in the copy');
+        await store.copyNow();
+        await send(store, a, b, 'later');
+        kill();
+        const d = new DatabaseSync(db());
+        d.exec("INSERT INTO mail VALUES ('broken', 9, 9, '{ not a message')");
+        d.close();
+        expect(texts((await open()).all())).toEqual(['in the copy', 'later']);
+    });
+});
+
+describe('the copy older versions read', () => {
+    it('69.1 opens it: the same mail, the same unread, and its next number is above all', async () => {
+        const store = seen(await open());
+        for (let i = 0; i < 9; i += 1) await send(store, a, i % 2 ? b : c, `note ${i}`);
+        await reads(store, b);
+        await store.close();
+        const back = seen(await older());
+        expect(back.all()).toEqual(JSON.parse(await readFile(json(), 'utf8')).messages);
+        expect(texts(back.all())).toHaveLength(9);
+        expect([texts(back.unread(b)), texts(back.unread(c))]).toEqual([[], ['note 0', 'note 2', 'note 4', 'note 6', 'note 8']]);
+        expect((await send(back, a, b, 'on 69.1')).seq).toBe(10);
+    });
+
+    it('is made once the mail was quiet for a while, at the latest after the longest wait, and not per message', async () => {
+        const made: number[] = [];
+        const { Worker } = await import('node:worker_threads');
+        const store = await open({ copy: { quietMs: 400, longestMs: 1_500, startWorker: (source, workerData) => { made.push(Date.now()); return new Worker(source, { eval: true, workerData }); } } });
+        const began = Date.now();
+        while (Date.now() - began < 1_900) { await send(store, a, b, 'x'); await new Promise((r) => { setTimeout(r, 50); }); }
+        expect(made.length).toBe(1);
+        expect(made[0]! - began).toBeGreaterThanOrEqual(1_400);
+        await vi.waitFor(() => { expect(made.length).toBe(2); expect(JSON.parse(readFileSync(json(), 'utf8')).messages).toHaveLength(store.all().length); }, 10_000);
+        await new Promise((r) => { setTimeout(r, 900); });
+        expect(made.length).toBe(2);
+    }, 20_000);
+
+    it('a clean stop makes it, and does not wait longer than its limit', async () => {
+        const store = await open();
+        await send(store, a, b, 'the last one');
+        await store.close();
+        expect(texts(JSON.parse(await readFile(json(), 'utf8')).messages)).toEqual(['the last one']);
+        // One that never answers.
+        const stuck = await open({ copy: { ...never, startWorker: () => ({ on: () => undefined, unref: () => undefined, terminate: async () => 0 }) as never } });
+        await send(stuck, a, b, 'after');
+        const began = Date.now();
+        await stuck.close(200);
+        expect(Date.now() - began).toBeLessThan(2_000);
+        expect(texts(JSON.parse(await readFile(json(), 'utf8')).messages)).toEqual(['the last one']);
+        expect(said.join()).toContain('not ready within 200 ms');
+    });
+
+    it('a stop with nothing new writes nothing', async () => {
+        await send(await older(), a, b, 'x');
+        const at = statSync(json()).mtimeMs;
+        await (await open()).close();
+        expect(existsSync(db())).toBe(true);
+        expect(statSync(json()).mtimeMs).toBe(at);
+    });
+
+    it('a deletion reaches it at once', async () => {
+        const store = await open();
+        await send(store, a, b, 'a secret of ours');
+        await store.copyNow();
+        expect(await readFile(json(), 'utf8')).toContain('a secret of ours');
+        await store.deleteThread(a, b);
+        await vi.waitFor(async () => { expect(await readFile(json(), 'utf8')).not.toContain('a secret of ours'); }, 10_000);
+    }, 15_000);
+
+    it('the worker is source that runs as text, with no import of ours', () => {
+        expect(MAIL_COPY_SOURCE).toContain('renameSync');
+        expect(() => new Function('require', MAIL_COPY_SOURCE)).not.toThrow();
+    });
+});
+
+describe('back to 69.1 and forward again', () => {
+    /** An update that fails its check: the new version took the mail, did a little, and 69.1 is back on the mail.json it left. */
+    async function rolledBack(): Promise<Older> {
+        const first = seen(await older());
+        for (const t of ['one', 'two', 'three']) await send(first, a, b, t);
+        await reads(first, b);
+        await send(first, a, b, 'four');
+        const store = seen(await open());
+        await send(store, c, a, 'said on the new version');
+        expect(await reads(store, b)).toEqual(['four']);
+        kill();
+        return seen(await older());
+    }
+
+    it('nothing is lost and nobody gets anything twice', async () => {
+        const back = await rolledBack();
+        await send(back, a, b, 'five');
+        expect(await reads(back, b)).toEqual(['four', 'five']);
+        await send(back, a, b, 'six');
+        await send(back, b, c, 'for c');
+        const store = seen(await open());
+        expect(texts(store.all()).sort()).toEqual(['five', 'for c', 'four', 'one', 'said on the new version', 'six', 'three', 'two']);
+        expect(new Set(store.all().map((m) => m.seq)).size).toBe(8);
+        expect(await reads(store, b)).toEqual(['six']);
+        expect(await reads(store, c)).toEqual(['for c']);
+        expect(await reads(store, a)).toEqual(['said on the new version']);
+        expect([await reads(store, a), await reads(store, b), await reads(store, c)]).toEqual([[], [], []]);
+        // And what comes now reaches everybody.
+        await send(store, a, b, 'seven');
+        expect(await reads(store, b)).toEqual(['seven']);
+    });
+
+    it('a second start takes nothing over again', async () => {
+        const back = await rolledBack();
+        await send(back, a, b, 'five');
+        const first = (await open()).snapshot();
+        kill();
+        said = [];
+        expect((await open()).snapshot()).toEqual(first);
+        expect(said.join()).not.toContain('taken over');
+    });
+
+    it('what the person deleted on 69.1 stays deleted, and what they deleted here does not come back', async () => {
+        const back = await rolledBack();
+        await back.deleteThread(a, b);
+        await send(back, a, b, 'a new start');
+        const store = await open();
+        expect(texts(store.all())).toEqual(['said on the new version', 'a new start']);
+        await store.copyNow();
+        await store.deleteThread(a, b);
+        kill();
+        // 69.1 on a copy that still has it, before the deletion reached it.
+        await send(await older(), b, c, 'on 69.1');
+        expect(texts((await open()).all())).toEqual(['said on the new version', 'on 69.1']);
+    });
+
+    it('a mail.json that is new or from long ago deletes nothing', async () => {
+        const was = await older();
+        await send(was, a, b, 'one');
+        const longAgo = await readFile(json(), 'utf8');
+        for (const t of ['two', 'three']) await send(was, a, b, t);
+        await open();
+        kill();
+        for (const text of [longAgo, JSON.stringify({ messages: [], cursors: {} })]) {
+            await writeFile(json(), text);
+            expect(texts((await open()).all())).toEqual(['one', 'two', 'three']);
+            kill();
+        }
+    });
+
+    it('mail to another workstation that 69.1 delivered is not sent again, and a repeat from one is still a repeat', async () => {
+        const store = await open();
+        const mine = await store.send({ from: a, to: 'agent-there' as never, text: 'to the other one', outbound: { station: 's2' } });
+        await store.receiveFromStation({ station: 's2', stationName: 'Two', id: 'their-1', from: 'agent-there' as never, to: b, text: 'from there', sentAt: NOW });
+        await store.close();
+        const back = await older();
+        await back.settleOutbound(mine.id, { state: 'delivered' });
+        await back.receiveFromStation({ station: 's2', stationName: 'Two', id: 'their-2', from: 'agent-there' as never, to: b, text: 'the second', sentAt: NOW });
+        const again = await open();
+        expect(again.outboundFor()).toEqual([]);
+        const repeat = await again.receiveFromStation({ station: 's2', stationName: 'Two', id: 'their-2', from: 'agent-there' as never, to: b, text: 'the second', sentAt: NOW });
+        expect(repeat.repeat).toBe(true);
+        expect(texts(again.all())).toEqual(['to the other one', 'from there', 'the second']);
+    });
+
+    it('named mail sent on both sides is one', async () => {
+        const app = { source: { kind: 'genie' as const, id: 'councils', name: 'Councils', workspaceId: 'w' }, label: 'l', subject: 's', level: 'info' as const };
+        const named = (on: InboxStore | Older) => on.send({ from: 'app:genie:councils' as never, to: b, text: 'a vote waits', key: 'vote-1', app });
+        await send(await older(), a, b, 'before');
+        await named(await open());
+        kill();
+        const back = seen(await older());
+        await named(back);
+        expect(await reads(back, b)).toEqual(['before', 'a vote waits']);
+        const store = seen(await open());
+        expect(texts(store.all())).toEqual(['before', 'a vote waits']);
+        expect(await reads(store, b)).toEqual([]);
+    });
+});
+
+describe('two programs at the mail at once', () => {
+    it('the one before writes nothing more: its send is refused, and the next one has all that was kept', async () => {
+        const first = await open();
+        await send(first, a, b, 'kept');
+        // Another process, so nothing here closes it: its handle is still open.
+        const other = new DatabaseSync(db());
+        other.prepare("UPDATE meta SET value = 'the next genie-host' WHERE key = 'owner'").run();
+        other.close();
+        await expect(send(first, a, b, 'too late')).rejects.toThrow('another Genie has opened the mail since; nothing was written');
+        kill();
+        expect(texts((await open()).all())).toEqual(['kept']);
+    });
+
+    it('a 69.1 host that is not quite gone writes mail.json: its mail arrives here, and the copy does not go over it', async () => {
+        const was = await older();
+        await send(was, a, b, 'one');
+        const store = await open();
+        const heard: string[] = [];
+        store.onSend((_to, m) => { heard.push(m.text); });
+        await send(store, a, b, 'two');
+        await send(was, a, b, 'said late by the old one');
+        await store.copyNow();
+        expect(heard).toEqual(['two', 'said late by the old one']);
+        const all = ['one', 'two', 'said late by the old one'];
+        expect(texts(store.all())).toEqual(all);
+        expect(texts(JSON.parse(await readFile(json(), 'utf8')).messages)).toEqual(all);
+        kill();
+        expect(texts((await open()).all())).toEqual(all);
+    });
+});
+
+describe('what the windows are told of a change', () => {
+    const service = (inbox: InboxStore) => {
+        const events: { appended: InboxMessage[]; updated: InboxMessage[]; removed: string[] }[] = [];
+        const s = new AgentStoresService({
+            inbox, attention: { snapshot: () => ({}), onChange: () => () => {}, onLeave: () => () => {} }, knowledge: {},
+            approvals: { onChange: () => () => {}, deckItems: () => [], autoApproved: () => [], lastCancelled: () => [] },
+        } as never);
+        s.onEvent((e) => { if (e.store === 'inbox' && e.kind === 'delta') events.push(e as never); });
+        return events;
+    };
+
+    it('what changed, without a look at the rest', async () => {
+        const store = await open();
+        const version = new Set<string>();
+        const hidden = new Set<string>();
+        store.setVisibility((m) => !hidden.has(m.to), () => version);
+        for (let i = 0; i < 200; i += 1) await send(store, a, c, `note ${i}`);
+        const events = service(store);
+        const walk = vi.spyOn(Map.prototype, 'keys');
+        const sent = await send(store, a, b, 'x');
+        expect(walk).not.toHaveBeenCalled();
+        walk.mockRestore();
+        expect(events).toMatchObject([{ appended: [{ id: sent.id }], updated: [], removed: [] }]);
+        await store.receive({ participant: b });
+        expect(events[1]).toMatchObject({ appended: [], updated: [{ id: sent.id, readAt: NOW }], removed: [] });
+        await store.deleteThread(a, b);
+        expect(events[2]).toMatchObject({ appended: [], updated: [], removed: [sent.id] });
+    });
+
+    it('mail of a workspace that sleeps is not told, and is once it wakes', async () => {
+        const store = await open();
+        let version: ReadonlySet<string> = new Set([b]);
+        store.setVisibility((m) => !version.has(m.to), () => version);
+        const events = service(store);
+        await send(store, a, b, 'while it sleeps');
+        expect(events.flatMap((e) => texts(e.appended))).toEqual([]);
+        version = new Set();
+        await send(store, a, c, 'after');
+        expect(events.flatMap((e) => texts(e.appended)).sort()).toEqual(['after', 'while it sleeps']);
+    });
+});

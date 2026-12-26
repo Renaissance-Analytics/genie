@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { AgentStoresService } from '../src/main/agent-stores-host.js';
 import { openAgentStores } from '../src/main/agent-stores-open.js';
 import { ApprovalQueue } from '../src/main/approval-queue.js';
 import { Store } from '../src/main/store.js';
+import { rmHome } from './helpers/mail.js';
 
 it('story394: genie-host’s inbox (what every window’s inbox and Deck are read from) hides a hibernated workspace’s mail and restores its original order, with no reopen', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'genie2-ghost-replica-394-'));
@@ -41,5 +42,5 @@ it('story394: genie-host’s inbox (what every window’s inbox and Deck are rea
         expect(replica.unread('human').map((m) => m.text)).toEqual(['Older hidden mail']);
         await own.inbox.receive({ participant: 'human' });
         expect(replica.unread('human')).toEqual([]);
-    } finally { off(); own.knowledge.close(); await rm(dir, { recursive: true, force: true }); }
+    } finally { off(); own.knowledge.close(); await rmHome(dir, { recursive: true, force: true }); }
 });

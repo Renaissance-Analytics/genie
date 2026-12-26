@@ -7,7 +7,10 @@ import { basename, dirname, join } from 'node:path';
 import { appSenderId, isAppSender, readAppSender, type AppMessageMeta } from '../core/app-inbox.js';
 import { ATTACHMENT_LIMITS, HUMAN, attachmentRefusal, isExecutableName, pausedAgentReply, type InboxSessionProbe, type Participant } from '../core/inbox.js';
 import { asAgentId } from '../core/identity.js';
+import { DELETED_KEYS_KEPT, type DeletedKey, type MailState } from '../core/mail-take-over.js';
 import { sequenceV1Mail, type V1InboxPlan } from '../core/v1-inbox.js';
+import { MailCopier, type MailCopyPorts } from './mail-copy.js';
+import { MailDb } from './mail-db.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
 import { confineRead, confineWrite } from './workspace-confine.js';
@@ -15,10 +18,11 @@ import { confineRead, confineWrite } from './workspace-confine.js';
 /**
  * AGENTINBOX — the durable half (§6.4).
  *
- * One JSON file under the runtime directory holds every message's envelope and every
- * participant's read cursor, written atomically the way `store.ts` writes agent records; the
- * attachment BYTES live beside it, content-addressed, so a file sent twice is stored once and a
- * recipient reads it after the sender's copy is gone.
+ * A database under the runtime directory (mail-db.ts, Tynn #1257) holds one row for every message's
+ * envelope and every participant's read cursor; all of it is in memory too, where it is read. A copy
+ * of it is kept in mail.json for older versions of Genie (mail-copy.ts). The attachment BYTES live
+ * beside it, content-addressed, so a file sent twice is stored once and a recipient reads it after
+ * the sender's copy is gone.
  *
  * ## Read semantics, which are the whole point
  *
@@ -111,27 +115,6 @@ export interface StationArrival {
     readonly sentAt: string;
 }
 
-type DeletedKey = Pick<InboxMessage, 'id' | 'seq' | 'sentAt'> & { readonly key: string };
-const DELETED_KEYS_KEPT = 2_000;
-
-interface MailFile {
-    messages: InboxMessage[];
-    /** participant → seq of the last acknowledged message. */
-    cursors: Record<string, number>;
-    /**
-     * The highest seq ever given, kept when a thread is deleted (`deleteThread`): a seq is never given twice, so a cursor or
-     * a told batch that reached a deleted message never swallows the next one. Absent = the newest message's seq.
-     */
-    lastSeq?: number;
-    /**
-     * Named mail (`SendInput.key`) whose thread was deleted, the newest {@link DELETED_KEYS_KEPT} (Tynn #1199): its sender may
-     * send it again, and what the person deleted must not come back. Which mail it was, and nothing of what it said.
-     */
-    deletedKeys?: DeletedKey[];
-    /** Genie 1's history import (core/v1-inbox.ts), once it ran — `sawV1: false` is a blind boot, provisional. */
-    v1Import?: V1InboxImportRecord;
-}
-
 export interface V1InboxImportRecord {
     readonly at: string;
     readonly sawV1: boolean;
@@ -210,9 +193,26 @@ interface Waiter {
     wake: () => void;
 }
 
+/** One durable change, as the follower of the mail is told it: every message put or changed, and every one deleted. */
+export interface MailChanged {
+    readonly put: readonly InboxMessage[];
+    readonly removed: readonly InboxMessage[];
+}
+
+export interface InboxStoreOptions {
+    readonly say?: (line: string) => void;
+    /** The copy's times, and what runs it (mail-copy.ts). */
+    readonly copy?: Pick<MailCopyPorts, 'quietMs' | 'longestMs' | 'startWorker'>;
+}
+
 export class InboxStore {
     readonly #dir: string;
-    #mail: MailFile;
+    /** `null`: the mail could not be moved into its database, and mail.json is still it. */
+    #db: MailDb | null = null;
+    #copier: MailCopier | null = null;
+    /** What is in memory and not on disk yet: the message, or the one that was deleted. A write that failed leaves it for the next. */
+    readonly #owed = new Map<string, { readonly message: InboxMessage; readonly gone: boolean }>();
+    #mail: MailState;
     readonly #waiters = new Set<Waiter>();
     readonly #sendListeners = new Set<(to: Participant, message: InboxMessage) => void>();
     readonly #readListeners = new Set<(reader: Participant, ids?: readonly string[]) => void>();
@@ -244,19 +244,50 @@ export class InboxStore {
         return this.#view;
     }
 
-    private constructor(dir: string, mail: MailFile, now: () => string, sessionOf: InboxSessionProbe) {
+    private constructor(dir: string, mail: MailState, now: () => string, sessionOf: InboxSessionProbe) {
         this.#dir = dir;
         this.#mail = mail;
         this.#now = now;
         this.#sessionOf = sessionOf;
     }
 
-    static async open(userData: string, now: () => string = () => new Date().toISOString(), sessionOf: InboxSessionProbe = () => null): Promise<InboxStore> {
+    static async open(userData: string, now: () => string = () => new Date().toISOString(), sessionOf: InboxSessionProbe = () => null, options: InboxStoreOptions = {}): Promise<InboxStore> {
         const dir = join(runtimeDir(userData), 'inbox');
-        const mail = await readJson<MailFile>(join(dir, 'mail.json'), { messages: [], cursors: {} });
-        return new InboxStore(dir, mail, now, sessionOf);
+        const say = options.say ?? ((line: string) => { console.log(`[genie] ${line}`); });
+        const readMail = (): Promise<MailState> => readJson<MailState>(join(dir, 'mail.json'), { messages: [], cursors: {} });
+        const opened = await MailDb.open({ dir, readJson: readMail, now, say });
+        const store = new InboxStore(dir, opened?.mail ?? await readMail(), now, sessionOf);
+        if (opened) {
+            const db = opened.db;
+            store.#db = db;
+            store.#copier = new MailCopier({ db, dir, say, foreign: () => store.#follow(db, readMail, say), ...options.copy });
+        }
+        return store;
     }
 
+    /** An older Genie wrote mail.json while this one runs (it was not quite gone): what it did is taken over, and its new mail arrives. */
+    async #follow(db: MailDb, readMail: () => Promise<MailState>, say: (line: string) => void): Promise<void> {
+        const over = await db.follow({ dir: this.#dir, readJson: readMail, now: this.#now, say }, () => this.#mail);
+        if (over === null) return;
+        this.#mail = over.next;
+        this.#origins = null;
+        this.#told({ put: [...over.updated, ...over.added], removed: over.removed });
+        for (const m of over.added) if (m.readAt === null) this.#arrived(m);
+        for (const reader of new Set(over.updated.map((m) => m.to))) for (const l of this.#readListeners) l(reader, over.updated.filter((m) => m.to === reader && m.readAt !== null).map((m) => m.id));
+    }
+
+    /** The mail is closed: the last copy for older versions within its limit, then the database. Nothing is written after. */
+    async close(limitMs?: number): Promise<void> {
+        await this.#copier?.stop(limitMs);
+        this.#db?.close();
+    }
+
+    /** The copy for older versions, now and whole; for a caller that hands the file on. */
+    async copyNow(): Promise<void> {
+        await this.#copier?.copy();
+    }
+
+    /** The file older versions of Genie read. */
     get mailFile(): string {
         return join(this.#dir, 'mail.json');
     }
@@ -323,7 +354,7 @@ export class InboxStore {
         if (named.length > 0) this.#mail.deletedKeys = [...(this.#mail.deletedKeys ?? []), ...named].slice(-DELETED_KEYS_KEPT);
         const gone = before - this.#mail.messages.length;
         if (gone > 0) {
-            await this.#flush(removed);
+            await this.#flush([], removed);
             for (const l of this.#readListeners) l(a, []);
         }
         return gone;
@@ -391,16 +422,14 @@ export class InboxStore {
             await this.#flush(arrivals);
         } catch (error) {
             // Mail with a key is sent again by its sender: what was not kept must not pass for already sent.
-            if (input.key !== undefined) this.#mail.messages.splice(0, this.#mail.messages.length, ...this.#mail.messages.filter((m) => !arrivals.includes(m)));
+            if (input.key !== undefined) {
+                this.#mail.messages.splice(0, this.#mail.messages.length, ...this.#mail.messages.filter((m) => !arrivals.includes(m)));
+                for (const m of arrivals) this.#owed.delete(m.id);
+            }
             throw error;
         }
 
-        for (const arrival of arrivals) {
-            for (const w of [...this.#waiters]) {
-                if (w.participant === arrival.to) w.wake();
-            }
-            for (const l of this.#sendListeners) l(arrival.to, arrival);
-        }
+        for (const arrival of arrivals) this.#arrived(arrival);
         return pauseNotice === null ? message : { ...message, pauseNotice };
     }
 
@@ -431,9 +460,14 @@ export class InboxStore {
         origins.set(key, message);
         this.#arrivals.set(input.station, [...seen, at]);
         await this.#flush([message]);
+        this.#arrived(message);
+        return { message, repeat: false };
+    }
+
+    /** It is kept: whoever waits for it wakes, and the reminders are told. */
+    #arrived(message: InboxMessage): void {
         for (const w of [...this.#waiters]) if (w.participant === message.to) w.wake();
         for (const l of this.#sendListeners) l(message.to, message);
-        return { message, repeat: false };
     }
 
     /** Every origin another station's mail came from, built once from the mailbox and kept as mail arrives. */
@@ -643,7 +677,7 @@ export class InboxStore {
     }
 
     /**
-     * Bring Genie 1's AgentInbox history in, ONCE (core/v1-inbox.ts has the rules). Recorded in mail.json itself, so
+     * Bring Genie 1's AgentInbox history in, ONCE (core/v1-inbox.ts has the rules). Recorded with the mail itself, so
      * a second boot does nothing; a blind boot (`plan` null) is recorded as provisional and a later boot that sees v1
      * still imports. Mail already here is never renumbered, rewritten or re-read: history takes the seqs below it,
      * and only a participant with no cursor yet gets one. An attachment whose bytes v1 no longer has (or whose bytes
@@ -684,7 +718,7 @@ export class InboxStore {
             lowestSeq: seqs.length ? Math.min(...seqs) : null,
         }, this.#now());
         notes.push(...done.notes);
-        const next: MailFile = {
+        const next: MailState = {
             // What else the file keeps stays: the highest seq given, and the named mail that was deleted.
             ...this.#mail,
             messages: [...done.messages, ...this.#mail.messages],
@@ -692,7 +726,10 @@ export class InboxStore {
             v1Import: { at: this.#now(), sawV1: true, imported: done.messages.length, kept: done.kept, notes },
         };
         // Written first, adopted after: a failed write leaves this process on the mail it had, and the next boot retries.
-        await writeJsonAtomic(this.mailFile, next);
+        if (this.#db) this.#db.write(next, { put: [...done.messages, ...[...this.#owed.values()].flatMap((o) => (o.gone ? [] : [o.message]))], removed: [...this.#owed.values()].flatMap((o) => (o.gone ? [o.message.id] : [])) });
+        else await writeJsonAtomic(this.mailFile, next);
+        this.#owed.clear();
+        this.#copier?.changed();
         this.#mail = next;
         return { imported: done.messages.length, kept: done.kept };
     }
@@ -800,22 +837,38 @@ export class InboxStore {
         await renameOver(tmp, target);
     }
 
-    async #flush(changed: readonly InboxMessage[] = []): Promise<void> {
-        await writeJsonAtomic(this.mailFile, this.#mail);
-        for (const l of this.#changeListeners) l();
-        if (changed.length > 0) for (const listener of [...this.#messageListeners]) {
-            try { listener(changed); } catch { /* A view failing cannot interrupt mail delivery. */ }
+    /**
+     * What changed, on disk when this returns. One that fails is thrown, stays in memory, and is written with the next change; so
+     * the whole of what is owed goes in one transaction, never a part of it.
+     */
+    async #flush(changed: readonly InboxMessage[] = [], removed: readonly InboxMessage[] = []): Promise<void> {
+        for (const message of changed) this.#owed.set(message.id, { message, gone: false });
+        for (const message of removed) this.#owed.set(message.id, { message, gone: true });
+        const owed = [...this.#owed.values()];
+        const change: MailChanged = { put: owed.flatMap((o) => (o.gone ? [] : [o.message])), removed: owed.flatMap((o) => (o.gone ? [o.message] : [])) };
+        if (this.#db) this.#db.write(this.#mail, { put: change.put, removed: change.removed.map((m) => m.id) });
+        else await writeJsonAtomic(this.mailFile, this.#mail);
+        for (const o of owed) if (this.#owed.get(o.message.id) === o) this.#owed.delete(o.message.id);
+        this.#told(change);
+    }
+
+    #told(change: MailChanged): void {
+        this.#copier?.changed(change.removed.length > 0);
+        for (const l of this.#changeListeners) l(change);
+        const messages = [...change.put, ...change.removed];
+        if (messages.length > 0) for (const listener of [...this.#messageListeners]) {
+            try { listener(messages); } catch { /* A view failing cannot interrupt mail delivery. */ }
         }
     }
 
-    readonly #changeListeners = new Set<() => void>();
+    readonly #changeListeners = new Set<(change: MailChanged) => void>();
     readonly #messageListeners = new Set<(messages: readonly InboxMessage[]) => void>();
 
     /**
      * Every change that reached the disk (the host split, P3.1): what genie-host sends the window's replica, before the
      * `onSend`/`onRead` of the same change, so a listener there reads the state the event describes.
      */
-    onChanged(listener: () => void): () => void {
+    onChanged(listener: (change: MailChanged) => void): () => void {
         this.#changeListeners.add(listener);
         return () => { this.#changeListeners.delete(listener); };
     }
@@ -824,6 +877,14 @@ export class InboxStore {
     onMessagesChanged(listener: (messages: readonly InboxMessage[]) => void): () => void {
         this.#messageListeners.add(listener);
         return () => { this.#messageListeners.delete(listener); };
+    }
+
+    /** Whether the person sees it now, and what that is decided by: while it is the same thing, only changed mail can look different. */
+    sees(message: InboxMessage): boolean {
+        return this.#visible?.(message) !== false;
+    }
+    visibility(): unknown {
+        return this.#visibilityVersion ? this.#visibilityVersion() : this.#visible === null ? null : {};
     }
 
     /** The mail as it is: oldest first, and each participant's committed cursor. Read-only: never written through. */

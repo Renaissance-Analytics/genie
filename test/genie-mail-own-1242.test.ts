@@ -25,6 +25,7 @@ import { SettingsStore } from '../src/main/settings-store.js';
 import { hostingRig, type HostingRig } from './helpers/hosting-rig.js';
 import { until } from './helpers/until.js';
 import { fakeMailpit, fullMessage, INBOXES, settle } from './inbox-genie-mail-1135.fixtures.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * GENIE MAIL WORKS BY ITSELF (Tynn #1242). On a workstation whose only shared Mailpit came from Genie 1, the Inbox said its
@@ -94,7 +95,7 @@ const isOwn = (i: ServiceInstance) => i.engine === 'mailpit' && i.scope.kind ===
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-mail-1242-')); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 async function seed(home: string, instances: readonly ServiceInstance[]) {
     await mkdir(runtimeDir(home), { recursive: true });
@@ -168,7 +169,7 @@ describe('1. Genie makes and starts its own', () => {
         expect(steps).toEqual(['download', 'start']);
         expect(docker.calls.filter((c) => c[0] === 'pull').map((c) => c[1])).toEqual([PULLED]);
         const again: string[] = [];
-        await rm(dir, { recursive: true, force: true });
+        await rmHome(dir, { recursive: true, force: true });
         await (await registryOver(fakeDocker())).ensureMail((s) => again.push(s));
         expect(again).toEqual(['start']);
     });

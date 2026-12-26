@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * THE DECK SHOWS WHAT AGENTS ASK (the owner, 2026-10-14: "I have not seen in FTQ modals pop up at all. I do not see any
@@ -18,7 +19,7 @@ import { Store } from '../src/main/store.js';
  */
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-deckwire-')); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 const question = (id: string): DeckItem => ({ id, source: 'agent-question', agentId: 'agent_x', agentName: 'kai', workspaceId: 'ws', title: 'Which?', blocking: false, priority: 'high', at: 1, answer: { kind: 'form', fields: 1 }, forwardedFrom: null } as unknown as DeckItem);
 

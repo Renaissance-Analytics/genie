@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { Store } from '../src/main/store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * MAIL WAKES AN AGENT WITH NO WINDOW (the host split, P3.2; the owner, 2026-10-31: "the person must never have to type for
@@ -63,7 +64,7 @@ async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: bo
     const subscribe = options.sessionEvents === false ? vi.spyOn(host, 'subscribe').mockReturnValue(() => {}) : null;
     const log: string[] = [];
     const off = wireHostMailWake({ inbox, host, registry, settings, osaDir: dir, log: (l) => log.push(l) });
-    cleanups.push(async () => { off(); subscribe?.mockRestore(); host.stopAll(); await host.settled(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rm(ws, { recursive: true, force: true }); });
+    cleanups.push(async () => { off(); subscribe?.mockRestore(); host.stopAll(); await host.settled(); await rmHome(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rmHome(ws, { recursive: true, force: true }); });
     return { dir, inbox, host, atlas, other, log };
 }
 

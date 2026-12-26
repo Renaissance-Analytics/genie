@@ -1,10 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { AttentionStore } from '../src/main/attention-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AN AGENT NAMES ITS QUESTION BY THE SHORT ID IT WAS SHOWN (Tynn #600). Measured on the owner's machine: prism withdrew
@@ -27,7 +28,7 @@ beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-short-id-'));
     store = await AttentionStore.open(dir, await InboxStore.open(dir, now), now);
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 describe('withdraw by a short id', () => {
     it('the agent’s own question, by the 8 characters after q_: withdrawn, and the full id answered', async () => {
