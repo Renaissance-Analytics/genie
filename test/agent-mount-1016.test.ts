@@ -569,6 +569,8 @@ describe('unmounting', () => {
         let go = () => {};
         t.hold = new Promise((done) => { go = done; });
         await here.mount();
+        // The mount answers after its wait, wherever it is by then: the key is being made once Tynn was asked for it.
+        await expect.poll(() => t.count('POST /api/v1/projects/agent-token')).toBe(1);
         const off = here.off();
         setTimeout(() => { go(); }, 30);
         expect(await off).toMatchObject({ ok: true });
