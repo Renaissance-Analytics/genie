@@ -110,6 +110,6 @@ describe('the window asks before it goes', () => {
     });
 
     it('the window goes only with nothing in hand', () => {
-        expect(read('renderer/App.tsx')).toMatch(/onShowPage\?\.\(\(asked\) => \{ if \(!work\.held\(\)\) navigateRef\.current\(asked\); \}\)/);
+        expect(read('renderer/App.tsx')).toMatch(/onShowPage\(\(asked\) => \{ if \(!work\.held\(\)\) navigateRef\.current\(asked\); \}\)/);
     });
 });

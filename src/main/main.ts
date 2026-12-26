@@ -677,9 +677,10 @@ function openFilesWindow(route: string, activation: Activation): void {
 
 /** A WORKSPACE'S TERMINALS IN A WINDOW OF ITS OWN (Tynn #706): the Dashboard's windows column. One per workspace. */
 function openTerminalsWindow(route: string, activation: Activation): void {
-    // It has the workspace's whole page, so the person may have gone elsewhere in it: it is brought up on what was asked for.
+    // It has the workspace's whole page, so the person may have gone elsewhere in it: it goes back to the terminals, unless
+    // something typed there would be lost (renderer/work-in-hand.ts).
     const there = separateWindows.find(route);
-    if (there) showRouteIn(there, route);
+    if (there) there.webContents.send('genie:show-page', route);
     openRouteWindow(route, activation, 'terminals', { width: 1100, height: 720 });
 }
 

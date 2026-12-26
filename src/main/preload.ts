@@ -30,6 +30,12 @@ const bridge: PreloadBridge = {
         ipcRenderer.on('genie:navigate', listener);
         return () => ipcRenderer.removeListener('genie:navigate', listener);
     },
+    // This window was asked for again, on a page it may have left (Tynn #1312).
+    onShowPage: (onRoute) => {
+        const listener = (_event: unknown, route: string): void => onRoute(route);
+        ipcRenderer.on('genie:show-page', listener);
+        return () => ipcRenderer.removeListener('genie:show-page', listener);
+    },
     // An agent acted in a workspace (genie#1265): the window marks it and never moves (core/view-requests.ts).
     onWorkspacePulse: (onPulse) => {
         const listener = (_event: unknown, pulse: WorkspacePulse): void => onPulse(pulse);

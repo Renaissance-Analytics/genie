@@ -57,6 +57,7 @@ import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, SERVAB
 import { setDashboardFilter } from './dashboard-filter.js';
 import { useHostHome, withPickerStart } from './host-home.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
+import { WorkInHand } from './work-in-hand.js';
 import { fixStart, phoneStartFixes } from './start-fix.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
@@ -1625,6 +1626,12 @@ function DesktopApp({ bridge }: AppProps) {
     const [addBusy, setAddBusy] = useState(false);
     const navigateRef = useRef(navigate);
     navigateRef.current = navigate;
+    useEffect(() => {
+        if (!resolvedBridge?.onShowPage) return;
+        const work = new WorkInHand(document);
+        const off = resolvedBridge.onShowPage((asked) => { if (!work.held()) navigateRef.current(asked); });
+        return () => { work.stop(); off(); };
+    }, [resolvedBridge]);
     /*
      * "IT CAME WITH AGENTS" (Add workspace parity item 6; Genie 1's WorkspaceBroughtAgents): after ANY add, the `.agents/*`
      * the workspace brought and has not registered, offered for adoption over the workspace it opened. Nothing to offer =

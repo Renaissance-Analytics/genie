@@ -313,6 +313,8 @@ export interface GenieBridge {
 
     /** The host asking the window to go somewhere (the tray's Settings…). Absent on a remote bridge: a remote window is not this host's tray. */
     onNavigate?(onRoute: (route: string) => void): () => void;
+    /** This separate window was asked for again (Tynn #1312): it goes to that page if nothing typed is lost. Absent on a remote bridge. */
+    onShowPage?(onRoute: (route: string) => void): () => void;
     /**
      * An agent acted in a workspace (genie#1265): the window marks the workspace and pulses its row — it never navigates
      * (core/view-requests.ts). Absent on a remote bridge for now: the host's own window shows it.
