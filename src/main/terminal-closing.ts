@@ -53,7 +53,7 @@ export interface TerminalCloser {
 /** How long Codex gets, all presses together (measured: 2.3 s at most in any state). */
 export const CLOSING_LIMIT_MS = 3_000;
 /** Between two presses: one may only clear the line or stop the turn. Short, for Codex takes 2 s to close after the last one it needs. */
-export const CLOSING_PRESS_MS = 450;
+export const CLOSING_PRESS_MS = 120;
 /** How long a signal gets to show. */
 export const CLOSING_SIGNAL_MS = 300;
 /** What Codex gets when the process that holds the terminals ends too: with the signal's time inside the 3 s its owners give it (spawn-relay.ts, spawn-host-client.ts). */
@@ -122,7 +122,7 @@ export function terminalCloser(engine: ClosingEngine, ports: ClosingPorts): Term
         close(id, pid) {
             if (ending.has(id)) return false;
             let found: ReturnType<typeof codexInFront> = null;
-            /* not yet */
+            try { found = codexInFront(pid, ports); } catch { /* cannot be read: at once */ }
             if (found === null) return engine.kill(id);
             const work = hold(id, pid, found)
                 .catch((error: unknown) => { console.error(`[terminal] ${id} ended, not as asked: ${error instanceof Error ? error.message : String(error)}`); })
