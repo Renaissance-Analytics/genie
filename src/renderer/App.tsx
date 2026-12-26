@@ -32,7 +32,7 @@ import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute,
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
 import { parseTabs } from '../core/workspace-tabs.js';
-import { addressOf, type AddressContext } from '../core/address.js';
+import { addressOf, addressed, type AddressContext } from '../core/address.js';
 import { currentAddress, replaceAddress, routeFor, useAddressBack, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
 import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
@@ -1347,8 +1347,8 @@ function DesktopApp({ bridge }: AppProps) {
     // A workspace's designed tabs, once its settings are read (its tab addresses resolve from them).
     const [tabsByWorkspace, setTabsByWorkspace] = useState<ReadonlyMap<string, ReadonlyArray<{ id: string; name: string }>>>(() => new Map());
     const addressContext: AddressContext | null = snapshot.workstation && snapshot.workspaces
-        // The hibernated ones after them (Tynn #1285): their address still names them, so Hibernate and a link lead to their page.
-        ? { workstation: snapshot.workstation.name, workspaces: [...snapshot.workspaces, ...(snapshot.hibernatedWorkspaces ?? []).filter((h) => !snapshot.workspaces!.some((w) => w.id === h.id))], agents: snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents, tabsOf: (id) => tabsByWorkspace.get(id) }
+        // The hibernated ones too (Tynn #1285): their address still names them, so Hibernate and a link lead to their page.
+        ? { workstation: snapshot.workstation.name, workspaces: addressed({ workspaces: snapshot.workspaces, hibernatedWorkspaces: snapshot.hibernatedWorkspaces }), agents: snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents, tabsOf: (id) => tabsByWorkspace.get(id) }
         : null;
     // WHAT THIS WINDOW MAY SHOW (Tynn #690): the host's welcome, never a flag of this client's — a guest the host admitted to
     // one workspace gets a window of that workspace, and every route outside it (a deep link included) lands on its page.

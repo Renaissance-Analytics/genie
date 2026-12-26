@@ -98,6 +98,12 @@ describe('story 394: a hibernated workspace supplies no data', () => {
         expect(color.mock.calls.flat()).not.toContain('/ghost');
         expect(JSON.stringify(ghosts)).not.toContain(ghost.id);
     });
+    it('says where a ghost stands among all of them, so the window’s addresses keep their numbers (Tynn #1285)', async () => {
+        const places = () => (registry.snapshot().hibernatedWorkspaces ?? []).map((w) => [w.id, w.place]);
+        expect(places()).toEqual([['ghost', 1]]);
+        await registry.setAsleep('awake', true); expect(places()).toEqual([['awake', 0], ['ghost', 1]]);
+        await registry.setAsleep('ghost', false); expect(places()).toEqual([['awake', 0]]);
+    });
     it('removes ghosts from window tool rosters, workspace selectors, search slugs and direct agent lookups', () => {
         expect(registry.listAgents().map((a) => a.id)).toContain(awake.id);
         expect(registry.listAgents().map((a) => a.id)).not.toContain(ghost.id);

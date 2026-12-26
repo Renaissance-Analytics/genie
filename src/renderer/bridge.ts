@@ -105,7 +105,9 @@ export interface GenieSnapshot {
      */
     workspaces: readonly RailWorkspace[] | null;
     /** Known folders only: consumed exclusively by the sidebar's explicit Show hibernated control. */
-    hibernatedWorkspaces?: readonly { id: string; path: string; name: string; asleep: true }[];
+    hibernatedWorkspaces?: readonly { id: string; path: string; name: string; asleep: true;
+        /** Where it stands among all of them, awake or not: its address keeps its number (core/address.ts `addressed`). Absent: an older host. */
+        place?: number | undefined }[];
     /**
      * The attention band, or `null` until the queue has been read.
      *

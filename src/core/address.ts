@@ -72,6 +72,14 @@ export function slugify(name: string): string {
 
 const folderOf = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
+/**
+ * EVERY WORKSPACE THAT HAS AN ADDRESS, in the order its number is given by (`web`, `web-2`): the host's own, which only grows at its
+ * end. The hibernated ones are listed apart in a snapshot, each with its `place` in that order.
+ */
+export function addressed({ workspaces, hibernatedWorkspaces }: { readonly workspaces: readonly AddressWorkspace[]; readonly hibernatedWorkspaces?: readonly (AddressWorkspace & { readonly place?: number | undefined })[] | undefined }): AddressWorkspace[] {
+    return [...workspaces, ...(hibernatedWorkspaces ?? []).filter((h) => !workspaces.some((w) => w.id === h.id))];
+}
+
 /** A unique slug per workspace, in list order: never a page word, a repeat gets -2, -3… */
 export function slugsFor(workspaces: readonly AddressWorkspace[]): Map<string, string> {
     const taken = new Set<string>(PAGES);

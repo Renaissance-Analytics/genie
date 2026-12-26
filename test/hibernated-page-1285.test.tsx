@@ -98,13 +98,13 @@ describe('in the window', () => {
         get: (had, name) => name in had ? (had as Record<PropertyKey, unknown>)[name] : typeof name === 'symbol' || name === 'then' ? undefined : /^(on[A-Z]|subscribe)/.test(name) ? () => () => {} : () => new Promise(() => {}),
     }) as T;
     const CONTEXT = { workstation: 'desk', workspaces: awake.workspaces!, agents: TEAM };
-    async function open(at: string, first: GenieSnapshot) {
+    async function open(at: string, first: GenieSnapshot, names: Parameters<typeof addressOf>[1] = CONTEXT) {
         let push: (s: GenieSnapshot) => void = () => {}, answer!: (r: unknown) => void;
         const bridge = {
             snapshot: async () => first, subscribe: (hear: typeof push) => { push = hear; return () => {}; }, subscribeAgent: () => () => {}, agentDetail: () => new Promise(() => {}),
             workspaces: quiet({ hibernate: () => new Promise((ok) => { answer = ok; }) }), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES, features: NO_FEATURES,
         } as unknown as GenieBridge;
-        window.location.hash = `#${addressOf(at, CONTEXT)}`;
+        window.location.hash = `#${addressOf(at, names)}`;
         await draw(<App bridge={bridge} />); await settle();
         return { lists: async (s: GenieSnapshot) => { await act(async () => { push(s); }); await settle(); }, answers: async (handoffs: object) => { await act(async () => { answer({ ok: true, asleep: true, handoffs }); }); await settle(); } };
     }
@@ -138,6 +138,27 @@ describe('in the window', () => {
         expect([text(PAGE)?.includes('meadow is hibernated.'), find(SAID)]).toEqual([true, null]);
         await act(async () => { window.location.hash = `#${HOME}`; window.dispatchEvent(new Event('hashchange')); }); await settle();
         expect(text(SAID)).toBe('Handoff from atlas.');
+    });
+    describe('two of the same name', () => {
+        const FIRST = { ...other, id: 'ws_first', path: '/first', name: 'web' }, SECOND = { ...other, id: 'ws_second', path: '/second', name: 'web' };
+        const both = { ...desk, workspaces: [FIRST, SECOND], agents: [] } as unknown as GenieSnapshot;
+        const one = { ...desk, workspaces: [SECOND], hibernatedWorkspaces: [{ id: FIRST.id, path: FIRST.path, name: 'web', asleep: true, place: 0 }], agents: [] } as unknown as GenieSnapshot;
+        const names = { workstation: 'desk', workspaces: [FIRST, SECOND], agents: [] };
+        const at = () => window.location.hash.slice(1), shown = () => document.querySelector('[data-surface="workspace"]')?.getAttribute('data-workspace') ?? null;
+        it('the first, hibernated from its Settings: its own page, never the second one; woken, the same address', async () => {
+            const w = await open(`genie://workspace/${FIRST.id}?view=settings`, both, names), was = at();
+            expect([shown(), was]).toEqual([FIRST.id, 'genie://desk/web/settings']);
+            await click('[data-action="hibernate"]'); await w.lists(one);
+            expect([shown(), text(PAGE)?.includes('web is hibernated.'), at()]).toEqual([null, true, was]);
+            await w.answers({ landed: [], missing: [] });
+            await w.lists(both);
+            expect([shown(), at()]).toEqual([FIRST.id, was]);
+        });
+        it('a window on the second stays on it through both', async () => {
+            const w = await open(`genie://workspace/${SECOND.id}?view=settings`, both, names), was = at();
+            expect([shown(), was]).toEqual([SECOND.id, 'genie://desk/web-2/settings']);
+            for (const next of [one, both]) { await w.lists(next); expect([shown(), at()]).toEqual([SECOND.id, was]); }
+        });
     });
     it('a link to it opens it, and it is listed nowhere for that', async () => {
         await open(HOME, asleep);
