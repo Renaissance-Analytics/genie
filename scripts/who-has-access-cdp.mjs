@@ -154,9 +154,9 @@ const connected = (g, p) => until(async () => { if (await letIn(g)) say('  the p
 /**
  * Windows PowerShell: the windows of the Genie started as `root` are brought back if minimised, and every other Genie's window is
  * minimised, as a press on its own minimise button does it. By whose window it is, not by which lies on top: the one wanted may
- * have been minimised itself, when the other one's turn came.
+ * have been minimised itself, when the other one's turn came. `under`: the topmost of its own goes too, for the one behind it.
  */
-const ONLY = (root) => `
+const ONLY = (root, under) => `
 Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -169,20 +169,22 @@ $parent = @{}
 Get-CimInstance Win32_Process | ForEach-Object { $parent[[int]$_.ProcessId] = [int]$_.ParentProcessId }
 $all = @(); $h = [IntPtr]::Zero
 while (($h = [W.U]::FindWindowEx([IntPtr]::Zero, $h, 'Chrome_WidgetWin_1', [NullString]::Value)) -ne [IntPtr]::Zero) { if ([W.U]::IsWindowVisible($h) -and [W.U]::GetWindowTextLength($h) -gt 0) { $all += $h } }
+$top = $${under ? 'true' : 'false'}
 foreach ($h in $all) {
   $owner = [uint32]0; $null = [W.U]::GetWindowThreadProcessId($h, [ref]$owner)
   $at = [int]$owner; $mine = $false
   for ($n = 0; $n -lt 32 -and $at; $n++) { if ($at -eq ${Number(root)}) { $mine = $true; break }; $at = $parent[$at] }
-  if ($mine) { if ([W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 9); "window $h of $owner brought back" } else { "window $h of $owner stays" } }
+  if ($mine -and $top) { $top = $false; $null = [W.U]::ShowWindow($h, 6); "window $h of $owner, on top, minimised" }
+  elseif ($mine) { if ([W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 9); "window $h of $owner brought back" } else { "window $h of $owner stays" } }
   elseif (-not [W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 6); "window $h of $owner minimised" }
 }
 `;
-/** Windows gives a page that another window covers wholly no presses, so only the windows of `side` are left on the screen. */
-async function uncover(side) {
+/** Windows gives a page that another window covers wholly no presses and no pictures, so only the windows of `side` are left on the screen, and `page` is seen. */
+async function uncover(side, page = side.page) {
     if (process.platform !== 'win32') return;
-    const visible = () => side.page.evaluate('document.visibilityState === "visible"');
-    for (let n = 0; n < 3 && !(await visible()); n += 1) {
-        const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ONLY(side.child.pid), 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    const visible = () => page.evaluate('document.visibilityState === "visible"');
+    for (let n = 0; n < 4 && !(await visible()); n += 1) {
+        const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ONLY(side.child.pid, n % 2 === 1), 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
         say(`  ${side.name}'s window: ${(r.stdout || r.stderr || String(r.error)).trim().replace(/\s*\n\s*/g, '; ').slice(0, 300)}`);
         await until(visible, 8_000);
     }
@@ -288,6 +290,7 @@ try {
     check(await gone(mine, `[data-access-id="${tynn.guestLink}"]`), '6c-the-link-is-gone-from-the-page');
     await mine.shot(join(OUT, '09-link-ended.png'));
     check(await until(() => there.evaluate((w) => document.body.innerText.includes(w) && !document.body.innerText.includes('is restarting'), WHY), 30_000), '6d-and-their-window-says-why', await text(there, 'body'));
+    await uncover(g.viewer, there);
     await shot(there, '10-the-guest-is-cut-off');
     await there.evaluate('setTimeout(() => window.close(), 50); true'); there.close();
     await until(async () => (await visits(g)).length === 0, 20_000);
@@ -303,7 +306,7 @@ try {
     await click(theirs, '[data-action="open-share-link"]');
     const told = await until(async () => { for (const t of (await g.viewer.targets()).filter((x) => x.type === 'page')) { const p = await Page.connect(t.webSocketDebuggerUrl); const yes = await p.evaluate((w) => document.body.innerText.includes(w), WHY).catch(() => false); if (yes) return p; p.close(); } return null; }, 60_000, 1_000);
     check(told !== null, '7b-the-cancelled-link-says-so-in-plain-words');
-    if (told) { await shot(told, '11-the-cancelled-link'); told.close(); }
+    if (told) { await uncover(g.viewer, told); await shot(told, '11-the-cancelled-link'); told.close(); }
 
     // ── LOCKED ──
     await uncover(g.host);
