@@ -169,6 +169,10 @@ try {
         const before = await card(sel);
         const spot = { x: before.places[0][0] + before.places[0][2] / 2, y: before.places[0][1] + before.places[0][3] / 2 };
         check(`${name}-before`, before.said === null && JSON.stringify(before.letters) === JSON.stringify(letters), 'live, nothing said, a letter on the button it presses alone', before);
+        if (name === 'dashboard') {
+            const times = await page.evaluate((s, c) => { const row = document.querySelector(s).closest('[data-deck-item]'); return row.textContent.split(c).length - 1; }, sel, first);
+            check('dashboard-says-it-once', times === 1, 'the row says what is asked once, on its card', times);
+        }
         await shot(`${name}-1-before`);
 
         await hold(); asksNext(LONG);
