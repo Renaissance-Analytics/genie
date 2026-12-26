@@ -39,7 +39,10 @@ export type WorkbenchAction =
     | { kind: 'edit'; path: string; text: string }
     | { kind: 'saved'; path: string; text: string; sha: string }
     /** The host wrote this text; what was typed while it did is kept, and starts from it. */
-    | { kind: 'written'; path: string; text: string; sha: string }
+    | { kind: 'written'; path?: string; id?: number; text: string; sha: string }
+    | { kind: 'sending'; path: string; id: number; text: string }
+    | { kind: 'answered'; id: number }
+    | { kind: 'conflicted'; id: number }
     | { kind: 'close'; path: string }
     | { kind: 'plugin-dirty'; path: string; dirty: boolean }
     | { kind: 'disk-changed'; paths: readonly string[] }
@@ -96,10 +99,11 @@ export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
             return { ...w, texts: { ...w.texts, [action.path]: file }, buffers: without(w.buffers, (k) => k !== action.path) };
         }
         case 'written': {
-            if (!w.tabs.includes(action.path)) return w;
-            const typed = w.buffers[action.path], saved = workbench(w, { ...action, kind: 'saved' });
+            if (action.path === undefined || !w.tabs.includes(action.path)) return w;
+            const typed = w.buffers[action.path], saved = workbench(w, { kind: 'saved', path: action.path, text: action.text, sha: action.sha });
             return typed === undefined || typed === action.text ? saved : { ...saved, buffers: { ...saved.buffers, [action.path]: typed } };
         }
+        case 'sending': case 'answered': case 'conflicted': return w;
         case 'close': {
             const t = closeTab(w.tabs, w.active, action.path);
             const keep = (k: string) => k !== action.path;

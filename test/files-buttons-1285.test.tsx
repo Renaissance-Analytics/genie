@@ -1,16 +1,17 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EMPTY_WORKBENCH, dirtyPaths, workbench } from '../src/core/editor-workbench.js';
-import { noticeAfterMove, type DockNotice } from '../src/core/dock.js';
+import { EMPTY_WORKBENCH, dirtyPaths, workbench, type WorkbenchAction } from '../src/core/editor-workbench.js';
+import type { DockNotice } from '../src/core/dock.js';
 import type { ClaimingEditor } from '../src/core/plugin-editors.js';
 import { EMPTY_SNAPSHOT, NO_FILES, type GenieBridge } from '../src/renderer/bridge.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
 import { hostSays, NO_ANSWER_MS } from '../src/renderer/components/HostButton.js';
 import { Inspector } from '../src/renderer/components/Inspector.js';
 import { PluginEditorBody } from '../src/renderer/components/PluginEditorBody.js';
-import { DOCK_NOTICE_MS, useDockNotice } from '../src/renderer/dock-notice.js';
+import { DOCK_NOTICE_MS, useDockNotices } from '../src/renderer/dock-notice.js';
 import { moveFilePanel } from '../src/renderer/file-window-action.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { revertAt } from '../src/renderer/revert-at.js';
@@ -67,21 +68,23 @@ const menu = async (of: string | null, entry: string) => {
 /** The panel over a host that answers when the test says; `at` gives each file's text at once instead. */
 function panel(over: Partial<Files> = {}, at: Readonly<Record<string, string>> | null = { 'a.ts': 'one', 'b.ts': 'two' }) {
     WS = `orbit-${++panels}`;
-    const open = later<[string, string], Opened>(), write = later<[string, string, string, string | null], Wrote>(), went: string[] = [];
+    const told: string[] = [], heard = new Set<(id: string, paths?: readonly string[]) => void>(), open = later<[string, string], Opened>(), write = later<[string, string, string, string | null], Wrote>(), went: string[] = [];
     const op = later<unknown[], Done>();
     const files = {
         ...NO_FILES,
         tree: async () => ['a.ts', 'b.ts'].map((n) => ({ id: n, label: n, type: 'file', ext: 'ts' })),
-        state: async () => ({ files: [], activity: [], unreported: ['a.ts'], changed: null }),
+        state: async () => ({ files: [], activity: [{ agent: 'wren', verb: 'writing', path: 'a.ts', at: 1 }], unreported: ['a.ts'], changed: null }),
         open: async (ws: string, path: string) => (at === null ? open.run(ws, path) : file(path, at[path] ?? '')),
         write: write.run,
         create: (...a: unknown[]) => op.run('create', ...a), rename: (...a: unknown[]) => op.run('rename', ...a), duplicate: (...a: unknown[]) => op.run('duplicate', ...a), trash: (...a: unknown[]) => op.run('trash', ...a),
-        onChange: () => () => {}, children: undefined, subscribe: undefined, gitStatus: undefined, ...over,
+        onChange: (listener: (id: string, paths?: readonly string[]) => void) => { heard.add(listener); return () => { heard.delete(listener); }; }, children: undefined, subscribe: undefined, gitStatus: undefined, ...over,
     } as unknown as Files;
-    const show = () => draw(<FilesPanelContainer workspace={{ id: WS, path: '/w/orbit' }} files={files} pinned={false} onClose={() => { went.push('closed'); }} />);
+    const show = () => draw(<FilesPanelContainer workspace={{ id: WS, path: '/w/orbit' }} files={files} pinned={false} onClose={() => { went.push('closed'); }} onPause={(_agent, path, why) => { if (why === 'conflict') told.push(path); }} />);
+    /** The host says that these changed on its disk. */
+    const pushed = (...paths: string[]) => act(async () => { for (const listener of [...heard]) listener(WS, paths); });
     /** The tree goes away with the file it opens; it is brought back for the next. */
     const pick = async (name: string) => { if (!row(name)) await click('[data-action="toggle-tree"]'); await press(row(name), name); };
-    return { open, write, op, went, show, pick };
+    return { open, write, op, went, told, show, pick, pushed };
 }
 
 describe('opening a file', () => {
@@ -136,13 +139,61 @@ describe('saving', () => {
         await p.pick('b.ts'); await type(EDITOR, 'two, mine'); await click(SAVE); await p.write.yes({ ok: true, sha: 'sha:b' }, 1); await p.pick('a.ts');
         expect(find('[data-conflict="a.ts"]')).not.toBeNull();
     });
-    it('what was written is what the next edit starts from; a tab that is gone stays gone', () => {
-        const one = workbench(workbench(EMPTY_WORKBENCH, { kind: 'open', path: 'a.ts', editor: null }), { kind: 'loaded', file: { ok: true, path: 'a.ts', text: 'one', sha: '1' } });
-        const typed = workbench(one, { kind: 'edit', path: 'a.ts', text: 'more' });
-        const kept = workbench(typed, { kind: 'written', path: 'a.ts', text: 'mine', sha: '2' }), clean = workbench(typed, { kind: 'written', path: 'a.ts', text: 'more', sha: '2' });
+    it('an undo while it saves is kept, also when the disk is heard first, and is not saved yet', async () => {
+        const disk = { 'a.ts': 'one', 'b.ts': 'two' }, p = panel({}, disk); await dirty(p); await click(SAVE); await type(EDITOR, 'one');
+        disk['a.ts'] = 'one, mine'; await p.pushed('a.ts');
+        expect([find<HTMLTextAreaElement>(EDITOR)!.value, find(SAVE) !== null]).toEqual(['one', true]);
+        await p.write.yes({ ok: true, sha: 'sha:2' }); expect([find<HTMLTextAreaElement>(EDITOR)!.value, works(SAVE)]).toEqual(['one', [null, false]]);
+        await click(SAVE); expect(p.write.asked[1]).toEqual([WS, 'a.ts', 'one', 'sha:2']);
+    });
+    it('an undo while a save was refused is no edit any more', async () => {
+        const p = panel(); await dirty(p); await click(SAVE); await type(EDITOR, 'one'); await p.write.yes({ ok: false, reason: 'The disk is full.' });
+        expect([find(SAVE), find<HTMLTextAreaElement>(EDITOR)!.value]).toEqual([null, 'one']);
+    });
+    /** The first press has no answer for 30 seconds; more is typed, and the second is saved. */
+    const twice = async () => {
+        vi.useFakeTimers(); const p = panel(); await dirty(p, 'a.ts', 'A'); await click(SAVE); await pass(NO_ANSWER_MS);
+        await type(EDITOR, 'B'); await click(SAVE); await p.write.yes({ ok: true, sha: 'sha:B' }, 1); expect([p.write.asked.length, find(SAVE)]).toEqual([2, null]); return p;
+    };
+    it('the yes to an older press changes nothing after a newer one was saved', async () => {
+        const p = await twice(); await p.write.yes({ ok: true, sha: 'sha:A' });
+        expect([find<HTMLTextAreaElement>(EDITOR)!.value, find(SAVE)]).toEqual(['B', null]);
+        await type(EDITOR, 'C'); await click(SAVE); expect(p.write.asked[2]).toEqual([WS, 'a.ts', 'C', 'sha:B']);
+    });
+    it('the no to an older press opens no conflict after a newer one was saved, and tells no agent', async () => {
+        const p = await twice(); await p.write.yes({ ok: false, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'theirs', sha: 'sha:t' } });
+        expect([find('[data-conflict]'), p.told, find<HTMLTextAreaElement>(EDITOR)!.value]).toEqual([null, [], 'B']);
+    });
+    it('one’s own text on the disk, from a save without an answer, is written over once without a question', async () => {
+        const p = panel(); await dirty(p, 'a.ts', 'A'); await click(SAVE); await p.write.no(CLOSED); await type(EDITOR, 'B'); await click(SAVE);
+        await p.write.yes({ ok: false, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'A', sha: 'sha:A' } }, 1);
+        expect([p.write.asked[2], find('[data-conflict]'), p.told, works(SAVE)]).toEqual([[WS, 'a.ts', 'B', 'sha:A'], null, [], ['true', true]]);
+        await p.write.yes({ ok: false, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'A', sha: 'sha:A' } }, 2);
+        expect([p.write.asked.length, find('[data-conflict="a.ts"]') !== null, p.told]).toEqual([3, true, ['a.ts']]);
+    });
+    it('the older press answers while the newer one is out: what it wrote is one’s own too', async () => {
+        vi.useFakeTimers(); const p = panel(); await dirty(p, 'a.ts', 'A'); await click(SAVE); await pass(NO_ANSWER_MS); await type(EDITOR, 'B'); await click(SAVE);
+        await p.write.yes({ ok: true, sha: 'sha:A' }); await p.write.yes({ ok: false, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'A', sha: 'sha:A' } }, 1);
+        expect([p.write.asked[2], find('[data-conflict]')]).toEqual([[WS, 'a.ts', 'B', 'sha:A'], null]);
+        await p.write.yes({ ok: true, sha: 'sha:B' }, 2); expect([find(SAVE), find<HTMLTextAreaElement>(EDITOR)!.value]).toEqual([null, 'B']);
+    });
+    it('CONTROL: a text that was saved earlier, and is back on the disk, was put there by somebody', async () => {
+        const p = panel(); await dirty(p, 'a.ts', 'A'); await click(SAVE); await p.write.yes({ ok: true, sha: 'sha:A' }); await type(EDITOR, 'B'); await click(SAVE); await p.write.yes({ ok: true, sha: 'sha:B' }, 1);
+        await type(EDITOR, 'C'); await click(SAVE); await p.write.yes({ ok: false, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'A', sha: 'sha:A' } }, 2);
+        expect([p.write.asked.length, find('[data-conflict="a.ts"]') !== null]).toEqual([3, true]);
+    });
+    it('what was written is what the next edit starts from; it goes with its tab, by its new name too', () => {
+        const run = (...actions: WorkbenchAction[]) => actions.reduce(workbench, EMPTY_WORKBENCH);
+        const typed: WorkbenchAction[] = [{ kind: 'open', path: 'a.ts', editor: null }, { kind: 'loaded', file: { ok: true, path: 'a.ts', text: 'one', sha: '1' } }, { kind: 'edit', path: 'a.ts', text: 'mine' }, { kind: 'sending', path: 'a.ts', id: 1, text: 'mine' }];
+        const more: WorkbenchAction = { kind: 'edit', path: 'a.ts', text: 'more' }, written: WorkbenchAction = { kind: 'written', id: 1, text: 'mine', sha: '2' };
+        const kept = run(...typed, more, written), clean = run(...typed, written), renamed = run(...typed, { kind: 'renamed', from: 'a.ts', to: 'b.ts' }, written);
         expect([dirtyPaths(kept), kept.buffers['a.ts'], kept.texts['a.ts'], dirtyPaths(clean)]).toEqual([['a.ts'], 'more', { ok: true, path: 'a.ts', text: 'mine', sha: '2' }, []]);
-        const closed = workbench(typed, { kind: 'close', path: 'a.ts' });
-        expect(workbench(closed, { kind: 'written', path: 'a.ts', text: 'mine', sha: '2' })).toEqual(closed);
+        expect([dirtyPaths(renamed), renamed.texts['b.ts']]).toEqual([[], { ok: true, path: 'b.ts', text: 'mine', sha: '2' }]);
+        const closed = run(...typed, { kind: 'close', path: 'a.ts' }); expect(workbench(closed, written)).toEqual(closed);
+        // Closed, and opened again with what is on the disk by then: that press is not about this reading.
+        const again = run(...typed, { kind: 'close', path: 'a.ts' }, { kind: 'open', path: 'a.ts', editor: null }, { kind: 'loaded', file: { ok: true, path: 'a.ts', text: 'newer', sha: '3' } });
+        expect(workbench(again, written)).toEqual(again);
+        const theirs = run(...typed, { kind: 'saved', path: 'a.ts', text: 'theirs', sha: 't' }); expect(workbench(theirs, written)).toEqual(theirs);
     });
 });
 
@@ -237,16 +288,45 @@ describe('a panel that is moved, and an edit that is put back', () => {
         await click(OUT); await click(OUT); expect([move.asked, works(OUT)]).toEqual([[['orbit-dock']], ['true', true]]);
         await move.yes({ moved: false }); expect(works(OUT)).toEqual([null, false]);
     });
-    it('what the dock says stays while there is something to do about it, and goes with the move', async () => {
-        vi.useFakeTimers(); let set!: ReturnType<typeof useDockNotice>[1];
-        const Dock = () => { const [notice, put] = useDockNotice(); set = put; return <p data-dock="">{notice === null ? '' : 'reason' in notice ? notice.reason : notice.kind}</p>; };
-        await draw(<Dock />); const say = (notice: DockNotice) => act(async () => { set(notice); }), over = async () => { await pass(DOCK_NOTICE_MS + 1); return text('[data-dock]'); };
-        const refused: DockNotice = { kind: 'refused', reason: 'It could not be moved.', workspaceId: 'w1' };
-        await say(refused); expect(await over()).toBe('It could not be moved.');
-        await say({ kind: 'replaced', replaced: 'chat', pinned: 'files' }); expect(await over()).toBe('');
-        await say({ kind: 'refused', reason: 'It did not start.', workspaceId: null }); expect(await over()).toBe('');
-        const other: DockNotice = { kind: 'refused', reason: 'x', workspaceId: 'w2' };
-        expect([noticeAfterMove(refused, 'w1'), noticeAfterMove(other, 'w1'), noticeAfterMove(null, 'w1')]).toEqual([null, other, null]);
+    describe('what the dock says', () => {
+        type Said = ReturnType<typeof useDockNotices>;
+        let dock!: Said;
+        const Dock = ({ agents }: { agents: readonly { id: string; state: string }[] }) => { dock = useDockNotices(agents); return <p data-dock="">{dock.notice === null ? '' : 'reason' in dock.notice ? dock.notice.reason : dock.notice.kind}</p>; };
+        const at = (state: string) => draw(<Dock agents={[{ id: 'a1', state }, { id: 'a2', state: 'idle' }]} />), now = () => text('[data-dock]');
+        const say = (notice: DockNotice) => act(async () => { dock.say(notice); }), over = async (is: (notice: DockNotice) => boolean) => { await act(async () => { dock.over(is); }); };
+        const wait = async () => { await pass(DOCK_NOTICE_MS + 1); return now(); };
+        const panelNo: DockNotice = { kind: 'refused', reason: 'It could not be moved.', workspaceId: 'w1' }, startNo: DockNotice = { kind: 'refused', reason: 'It did not start.', workspaceId: null, agentId: 'a1' };
+        const PASSING: readonly DockNotice[] = [{ kind: 'replaced', replaced: 'chat', pinned: 'files' }, { kind: 'held', reason: 'It waits.', agentId: 'a1' }];
+        it('what was refused stays, a panel and a Start alike; what only passes goes', async () => {
+            vi.useFakeTimers(); await at('stopped');
+            await say(panelNo); expect(await wait()).toBe('It could not be moved.'); await over(() => true); expect(now()).toBe('');
+            await say(startNo); expect(await wait()).toBe('It did not start.'); await over(() => true);
+            for (const passing of PASSING) { await say(passing); expect(now()).not.toBe(''); expect(await wait()).toBe(''); }
+        });
+        it('what only passes does not push out what stays', async () => {
+            vi.useFakeTimers(); await at('stopped'); await say(startNo);
+            for (const passing of PASSING) { await say(passing); expect(now()).toBe('It did not start.'); }
+            expect(await wait()).toBe('It did not start.');
+        });
+        it('two that were refused are both there, one after the other', async () => {
+            await at('stopped'); await say(startNo); await say(panelNo); expect(now()).toBe('It could not be moved.');
+            await over((notice) => notice === dock.notice); expect(now()).toBe('It did not start.');
+            // The same one again takes its own place.
+            await say({ ...startNo, reason: 'Still not.' }); expect(now()).toBe('Still not.'); await over((notice) => notice === dock.notice); expect(now()).toBe('');
+        });
+        it('a refused Start is over when that agent runs, and not while it runs on as it did', async () => {
+            await at('stopped'); await say(startNo); for (const state of ['broken', 'starting']) { await at(state); expect(now()).toBe('It did not start.'); }
+            await at('idle'); expect(now()).toBe('');
+            // A Restart that was refused: it runs, and was not restarted.
+            await say(startNo); await at('working'); expect(now()).toBe('It did not start.');
+        });
+        it('one that is held goes as soon as its agent is no longer stopped', async () => { await at('stopped'); await say(PASSING[1]!); expect(now()).toBe('It waits.'); await at('starting'); expect(now()).toBe(''); });
+        it('the app says whose Start it was, and takes it back when it is asked again or the panel is moved', () => {
+            const app = readFileSync('src/renderer/App.tsx', 'utf8'), start = app.slice(app.indexOf('const startSaid ='), app.indexOf('// As this window draws it'));
+            expect(start.indexOf("overOnDock((notice) => 'agentId' in notice && notice.agentId === agentId)")).toBeGreaterThan(-1);
+            expect(start.match(/workspaceId: null, agentId [}]/g)).toHaveLength(2);
+            expect(app.match(/ofPanel[(]notice, id[)]/g)).toHaveLength(2);
+        });
     });
     const EVENT = { kind: 'tool', rawInput: { file_path: 'a.ts', old_string: 'one', new_string: 'two' } } as never;
     it('writes the text before it against what was read, and answers why not', async () => {
@@ -283,6 +363,16 @@ describe('a file in a plugin’s editor', () => {
         const b = await body(); await type(DOC, 'mine'); const done = b.save(); await b.asked(1); await type(DOC, 'mine and more'); await b.write.yes({ ok: true, sha: 's2' }); await act(async () => { await done; });
         expect([find<HTMLTextAreaElement>(DOC)!.value, b.marks.at(-1)]).toEqual(['mine and more', true]);
         void b.save(); await b.asked(2); expect(b.write.asked[1]!.at(-1)).toBe('s2');
+    });
+    it('the yes to an older save changes nothing after a newer one was saved', async () => {
+        const b = await body(); await type(DOC, 'mine'); const first = b.save(); await b.asked(1); await type(DOC, 'mine and more'); const second = b.save(); await b.asked(2);
+        await b.write.yes({ ok: true, sha: 's2' }, 1); await act(async () => { await second; }); await b.write.yes({ ok: true, sha: 's1' }); await act(async () => { await first; });
+        await type(DOC, 'and more still'); void b.save(); await b.asked(3); expect(b.write.asked[2]!.at(-1)).toBe('s2');
+    });
+    it('the no to an older save opens no conflict after a newer one was saved', async () => {
+        const b = await body(); await type(DOC, 'mine'); const first = b.save(); await b.asked(1); await type(DOC, 'mine and more'); const second = b.save(); await b.asked(2);
+        await b.write.yes({ ok: true, sha: 's2' }, 1); await act(async () => { await second; }); await b.write.yes({ ok: false, reason: 'It changed on disk.', conflict: { path: 'a.md', sha: 's0' } }); await act(async () => { await first; });
+        expect(find('[data-plugin-error]')).toBeNull();
     });
     it('Keep mine works until its answer', async () => {
         const b = await body(); await type(DOC, 'mine'); const first = b.save(); await b.asked(1); await b.write.yes({ ok: false, reason: 'It changed on disk.', conflict: { path: 'a.md', sha: 'st' } }); await act(async () => { await first; });

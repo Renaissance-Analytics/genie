@@ -14,3 +14,8 @@ export function useDockNotice(): [DockNotice | null, Dispatch<SetStateAction<Doc
     }, [notice]);
     return [notice, setNotice];
 }
+
+export function useDockNotices(_agents: readonly { readonly id: string; readonly state: string }[]): { notice: DockNotice | null; say: (next: DockNotice) => void; over: (is: (notice: DockNotice) => boolean) => void } {
+    const [notice, setNotice] = useDockNotice();
+    return { notice, say: setNotice, over: (is) => setNotice((now) => (now !== null && is(now) ? null : now)) };
+}
