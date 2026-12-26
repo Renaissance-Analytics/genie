@@ -11,7 +11,7 @@ export async function readWorkstationRole(request: TynnRequest): Promise<TynnRol
 }
 
 /** The same read, with what happened in words for the log (beta.61.1): Tynn's role, no answer, or failed and why. */
-export async function readWorkstationRoleOutcome(request: TynnRequest): Promise<{ role: TynnRole | null; words: string; unbound?: boolean }> {
+export async function readWorkstationRoleOutcome(request: TynnRequest): Promise<{ role: TynnRole | null; words: string; unbound?: boolean; removed?: { workstationId: string | null } }> {
     try {
         const res = await request('/api/v1/workstations/me', { method: 'GET' });
         if (!res.ok) return { role: null, words: `no answer (HTTP ${res.status})` };

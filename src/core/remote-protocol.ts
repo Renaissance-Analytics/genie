@@ -73,7 +73,9 @@ export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
  * `local`: this machine's own window. No other machine's window, phone or guest has them, whatever control it has, and no agent
  * tool does; Tynn takes the machine from this Genie's pairing, so none of them names one (main/who-has-access.ts).
  */
-export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink', 'access.takeAway'] as const;
+export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink', 'access.takeAway',
+    // Lock it, narrow whom it lets in, take it off Tynn and put it back (Tynn #1293). There is no unlock and no way to widen: those are Tynn's.
+    'access.lock', 'access.letIn', 'access.remove', 'access.addAgain'] as const;
 export type AccessMethod = (typeof ACCESS_METHODS)[number];
 
 export const REMOTE_METHODS = [
@@ -594,6 +596,10 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'access.newLink': 'local',
     'access.endLink': 'local',
     'access.takeAway': 'local',
+    'access.lock': 'local',
+    'access.letIn': 'local',
+    'access.remove': 'local',
+    'access.addAgain': 'local',
 };
 
 /**

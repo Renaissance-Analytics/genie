@@ -29,6 +29,8 @@ export interface CrashReportDeps {
     readonly tynnHost: string;
     readonly identity: () => Promise<{ workstationId: string } | null>;
     readonly authHeader: () => Promise<string>;
+    /** Tynn answered this machine's signed call that it was removed (Tynn #1293). */
+    readonly onRemoved?: (workstationId: string) => void;
     readonly fetch: (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ status: number; json(): Promise<unknown> }>;
 }
 

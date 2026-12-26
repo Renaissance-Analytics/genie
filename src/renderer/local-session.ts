@@ -344,6 +344,10 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             newLink: (input) => requestBridge((bridge) => bridge.access!.newLink(input)),
             endLink: (id) => requestBridge((bridge) => bridge.access!.endLink(id)),
             takeAway: (person) => requestBridge((bridge) => bridge.access!.takeAway(person)),
+            lock: () => requestBridge((bridge) => bridge.access!.lock()),
+            letFewerIn: (code) => requestBridge((bridge) => bridge.access!.letFewerIn(code)),
+            remove: () => requestBridge((bridge) => bridge.access!.remove()),
+            addAgain: () => requestBridge((bridge) => bridge.access!.addAgain()),
         },
         // The councils (Tynn #867), over the same connection.
         councils: {

@@ -1662,6 +1662,9 @@ async function main(): Promise<void> {
         workstation: () => relayHostService.status().workstation,
         register: () => relayHostService.register(),
         endSessions: async () => { await relayHostService.call('revalidate', []); },
+        removed: (id) => relayHostService.removed(id),
+        addAgain: () => relayHostService.addAgain(),
+        rereadRole: () => relayHostService.readRole(),
         log: say,
     });
     const remoteAccessHost = await RemoteAccessHost.open({

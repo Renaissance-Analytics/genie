@@ -42,7 +42,7 @@ function host(answers: Record<string, Said>, over: { opens?: Promise<unknown>; s
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => (registered ? { registered: true, workstationId: 'ws_own' } : { registered: false, reason: 'its key could not be read' }),
-        register, endSessions: ended,
+        register, endSessions: ended, removed: async () => {}, addAgain: async () => ({ ok: true }), rereadRole: async () => {},
     });
     return { api, asked, bodies, ended, register };
 }
@@ -134,7 +134,7 @@ describe('genie-host asks Tynn', () => {
         ['the older call is down', { [`GET ${OLDER}`]: { status: 500 } }, 'Tynn answered 500'],
         ['the older call says nothing', { [`GET ${OLDER}`]: { status: 200, body: {} } }, 'Tynn answered 200'],
     ])('%s: offline, never "nobody"', async (_name, answers, why) => { expect((await read(answers)).got).toEqual({ state: 'offline', why }); });
-    it('too old for Tynn is said as that', async () => { expect((await read({}, { signedIn: false, tooOld: 'Update Genie to use Tynn.' })).got).toEqual({ state: 'offline', why: 'Update Genie to use Tynn.' }); });
+    it('too old for Tynn is said as that', async () => { expect((await read({}, { signedIn: false, tooOld: 'Update Genie to use Tynn.' })).got).toEqual({ state: 'offline', why: 'Update Genie to use Tynn.', tooOld: true }); });
 });
 
 describe('genie-host changes it at Tynn', () => {
@@ -178,13 +178,13 @@ describe('genie-host changes it at Tynn', () => {
 
 describe('only this machine\'s own window', () => {
     const me: CallContext = { connectionId: 'c1', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'here' };
-    const calls = () => { const api = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })) }; return { api, own: accessOwnAnswers(() => api) }; };
+    const calls = () => { const api = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) }; return { api, own: accessOwnAnswers(() => api) }; };
     it('every call is `local`: no other machine, phone or guest gets them, whatever control it has', () => { for (const m of ACCESS_METHODS) expect(capabilityOf(m), m).toBe('local'); });
     it('and genie-host refuses one from anywhere else itself', async () => {
         const { api, own: answers } = calls();
         for (const context of [undefined, RESTRICTED_CALL_CONTEXT, { ...me, origin: 'remote-window' as const }, { ...me, origin: 'device' as const }, { ...me, origin: 'relay' as const }])
             for (const m of ACCESS_METHODS) await expect(answers[m]!([{ id: 'sh_1', by: 'share' }], context), m).rejects.toThrow(/its own window/);
-        expect([api.read, api.newLink, api.endLink, api.takeAway].every((f) => f.mock.calls.length === 0)).toBe(true);
+        expect(Object.values(api).every((f) => f.mock.calls.length === 0)).toBe(true);
         expect(await answers['access.read']!([], me)).toEqual({ state: 'signed-out' });
     });
     it('nothing is shared wider than was said', async () => {
@@ -233,7 +233,7 @@ describe('the page', () => {
     const press = (s: string) => act(async () => { q(s)!.click(); });
     const signIn = vi.fn();
     async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}, signedInAs: string | null = 'me@example.com') {
-        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), ...(over as object) };
+        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })), ...(over as object) };
         const draw = (as: string | null) => act(async () => { root.render(<WhoHasAccess api={api} signedInAs={as} onSignIn={signIn} now={() => NOW} workspaces={[{ id: 'shop', name: 'Shop front' }, { id: 'desk', name: 'Booking desk' }]} />); });
         await draw(signedInAs);
         return { api, draw };

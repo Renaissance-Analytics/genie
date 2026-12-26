@@ -43,6 +43,8 @@ export interface RelayHostLinkDeps {
      * caller, whatever Tynn says, is a guest who meets the Allow. Read at each admission.
      */
     signedInHere(): string | null;
+    /** This machine lets fewer people in than when a grant was signed (Tynn #1293): every session is judged by that, a live one too. */
+    restrictedNow?: (() => boolean) | undefined;
     popTimeoutMs?: number;
     /** Re-check every admitted grant this often; 0 = never (tests call `revalidate`). */
     revalidateMs?: number;

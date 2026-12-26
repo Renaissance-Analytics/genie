@@ -14,6 +14,8 @@ export interface WorkstationServiceOptions {
     readonly now?: () => number;
     /** What each registration sent and what Tynn answered, for the lifecycle log (beta.61.1). */
     readonly log?: (line: string) => void;
+    /** Whether Tynn says, to a call signed with this header, that the machine was removed (Tynn #1293). No answer, and any other one, is `false`. */
+    readonly removedAtTynn?: (host: string, workstationId: string, authHeader: string) => Promise<boolean>;
 }
 
 /** The answers a window, or a window's own engine, reads. */
@@ -23,6 +25,9 @@ export interface WorkstationPort {
     authHeader(host: string): Promise<string>;
     ensure(options: { readonly host: string; readonly legacy?: LegacyIdentity | null }): Promise<EnsureWorkstationResult>;
     legacyDone(host: string): Promise<string | null>;
+    /** Tynn said that this machine, as it was known there, is removed (Tynn #1293): kept until it is added again. */
+    markRemoved?(host: string, workstationId: string): Promise<void>;
+    addAgain?(host: string): Promise<EnsureWorkstationResult>;
 }
 
 export class WorkstationService implements WorkstationPort {
@@ -110,6 +115,9 @@ export class WorkstationService implements WorkstationPort {
             },
         });
     }
+
+    async markRemoved(_host: string, _workstationId: string): Promise<void> {}
+    async addAgain(_host: string): Promise<EnsureWorkstationResult> { return { ok: false, reason: 'not yet' }; }
 
     /** This machine registered again with a new key, its old one gone (workstation-identity.ts `registerWorkstationAgain`); one registration at a time, as `ensure`. */
     registerAgain(host: string): Promise<RegisterAgainResult> {

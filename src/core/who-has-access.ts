@@ -29,7 +29,8 @@ export interface LinkWithAccess extends Reach {
 
 export interface MachineAccess {
     readonly name: string;
-    readonly cloud: boolean;
+    /** Tynn runs it (`true`), it is somebody's own computer (`false`), or Tynn did not say (`null`): then nothing is offered that only fits one. */
+    readonly cloud: boolean | null;
     readonly held: 'locked' | 'suspended' | null;
     readonly role: TynnRole | null;
     readonly people: readonly PersonWithAccess[];
@@ -40,7 +41,10 @@ export interface MachineAccess {
 export type AccessReading =
     | { readonly state: 'signed-out' }
     | { readonly state: 'not-registered'; readonly why: string }
-    | { readonly state: 'offline'; readonly why: string }
+    /** `tooOld`: Tynn answers, but no longer this Genie. */
+    | { readonly state: 'offline'; readonly why: string; readonly tooOld?: true }
+    /** Taken off Tynn, here or there (Tynn #1293): it stays off until somebody adds it again. */
+    | { readonly state: 'removed'; readonly tynnUrl: string }
     | { readonly state: 'not-shown'; readonly tynnUrl: string }
     /** A Tynn that cannot say everybody yet: its share links are all there is to show. */
     | { readonly state: 'links-only'; readonly tynnUrl: string; readonly links: readonly LinkWithAccess[] }
@@ -57,6 +61,12 @@ export interface WhoHasAccessApi {
     newLink(input: NewLinkInput): Promise<NewLinkAnswer>;
     endLink(linkId: string): Promise<AccessAnswer>;
     takeAway(person: Pick<PersonWithAccess, 'id' | 'by'>): Promise<AccessAnswer>;
+    /** Everybody is cut off, and only Tynn unlocks it. Never a cloud machine. */
+    lock(): Promise<AccessAnswer>;
+    /** From now on only the owner's own machines and share links, with the owner's authenticator code of this moment. Only Tynn widens it again. */
+    letFewerIn(code: string): Promise<AccessAnswer>;
+    remove(): Promise<AccessAnswer>;
+    addAgain(): Promise<AccessAnswer>;
 }
 
 type Row = Readonly<Record<string, unknown>>;

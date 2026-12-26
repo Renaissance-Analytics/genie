@@ -66,3 +66,12 @@ describe('a relay window shows its own connecting screen, never the tailnet form
         expect(block).not.toMatch(/Connecting to \{remote\.bound/);
     });
 });
+
+describe('a way in that is gone for good leads back to the machines (Tynn #1293)', () => {
+    it('Tynn\'s "over" reaches the page, whose button opens the list in this window', () => {
+        expect(app).toMatch(/opened\.over === true \? \{ over: true \} : \{\}/);
+        const block = /if \(remote\.bound && !remote\.state\?\.connected\) \{([^]*?)\n {4}\}/.exec(app)?.[1] ?? '';
+        expect(block).toMatch(/onMachines=\{\(\) => setConnectDialog\('workstations'\)\}/);
+        expect(block).toMatch(/\{connectingTo\}/);
+    });
+});

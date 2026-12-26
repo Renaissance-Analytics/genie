@@ -37,6 +37,11 @@ export const HOST_ACTIONS = {
     // Asked again it is gone at Tynn already, and the list says so: safe.
     'access.end-link': check,
     'access.take-away': check,
+    // Each asked again finds it done, and says so: a locked machine stays locked, a removed one is not added twice (Tynn #1293).
+    'access.lock': check,
+    'access.let-in': check,
+    'access.remove': check,
+    'access.add-again': check,
     // It may wait 45 s for a handoff.
     'agent.unmount': answer,
     'accounts.dismiss-offer': answer,

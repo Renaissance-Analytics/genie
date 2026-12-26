@@ -11,18 +11,23 @@ import { normalizeExpiryDays } from './tynn-share-links.js';
  */
 
 type Response = { readonly ok: boolean; readonly status: number; json(): Promise<unknown> };
-type Request = (path: string, init: { method: 'GET' | 'POST' | 'DELETE'; body?: unknown }) => Promise<Response>;
+type Request = (path: string, init: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown }) => Promise<Response>;
 
 export interface WhoHasAccessPorts {
     /** Settles once this host knows its account, or that it cannot open it: before that it is not known to be signed out. */
     readonly ready: () => Promise<unknown>;
     /** This host's Tynn account; `null` = none. */
     readonly account: () => { readonly host: () => string; readonly signedIn: () => boolean; readonly tooOld: () => string | null; readonly request: Request } | null;
-    readonly workstation: () => { readonly registered: true; readonly workstationId: string } | { readonly registered: false; readonly reason: string } | null;
+    readonly workstation: () => { readonly registered: true; readonly workstationId: string } | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined } | null;
     /** Register this machine now, when it is not yet; settles once that was tried. */
     readonly register: () => Promise<void>;
     /** Every connection's right is asked again now, so whoever lost theirs is dropped at once. */
     readonly endSessions: () => Promise<void>;
+    /** Tynn said that this machine, by this id, is removed: kept, and its link to Tynn ends. */
+    readonly removed: (workstationId: string) => Promise<void>;
+    readonly addAgain: () => Promise<AccessAnswer>;
+    /** Read again from Tynn whom this machine lets in, before anybody's right is asked again. */
+    readonly rereadRole: () => Promise<void>;
     readonly log?: (line: string) => void;
 }
 
@@ -35,6 +40,7 @@ const said = async (res: Response): Promise<string | null> => {
 };
 export const SIGNED_OUT = 'This Genie is signed out of Tynn. Sign in, then try again.';
 export const GONE = 'Tynn no longer has this. The list has been read again.';
+export const NOT_YET = 'not yet';
 export const NOT_SHOWN = 'Tynn does not show this machine to this Genie, so no link was made.';
 
 export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
@@ -101,6 +107,10 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
         },
         endLink: async (linkId) => ended(await ask(`/share-links/${encodeURIComponent(linkId)}`, { method: 'DELETE' }, (id) => `${older(id)}/${encodeURIComponent(linkId)}`)),
         takeAway: async ({ id, by }) => ended(await ask(`/${by === 'invite' ? 'accepted-invites' : 'shares'}/${encodeURIComponent(id)}`, { method: 'DELETE' }, null)),
+        lock: async () => ({ ok: false, reason: NOT_YET }),
+        letFewerIn: async () => ({ ok: false, reason: NOT_YET }),
+        remove: async () => ({ ok: false, reason: NOT_YET }),
+        addAgain: async () => ({ ok: false, reason: NOT_YET }),
     };
 }
 
@@ -133,5 +143,9 @@ export function accessOwnAnswers(port: () => WhoHasAccessApi | null): Partial<Re
             const p = (arg ?? {}) as { id?: unknown; by?: unknown };
             return typeof p.id === 'string' && p.id !== '' && (p.by === 'share' || p.by === 'invite') ? api.takeAway({ id: p.id, by: p.by }) : Promise.resolve(no);
         }),
+        'access.lock': here((api) => api.lock()),
+        'access.letIn': here((api, arg) => api.letFewerIn(typeof arg === 'string' ? arg : '')),
+        'access.remove': here((api) => api.remove()),
+        'access.addAgain': here((api) => api.addAgain()),
     };
 }

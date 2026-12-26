@@ -22,7 +22,7 @@ export type RelayConnect =
      * `skew` (Tynn #651): the host runs a Genie older than this client needs: its build (`null`: it did not say) and this
      * client's, to update it to. Said in place of the reason, which is the host's protocol words.
      */
-    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; readonly skew?: { readonly host: string | null; readonly client: string | null } }
+    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; readonly skew?: { readonly host: string | null; readonly client: string | null } }
     /** The host went away after it was up (an upgrade's restart, a quit): the window dials again by itself (Tynn #651). */
     | { readonly kind: 'reconnecting' };
 export interface RelayConnectView {

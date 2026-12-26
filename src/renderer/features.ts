@@ -243,7 +243,8 @@ export type TynnRelayState =
 /** Whether this machine is registered with Tynn as a workstation, and with which Tynn; or why not. */
 export type TynnWorkstationState =
     | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: TynnRole | null | undefined }
-    | { readonly registered: false; readonly reason: string; readonly role?: TynnRole | null | undefined };
+    /** `removed`: taken off Tynn, and not put back by itself (Tynn #1293). */
+    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; readonly role?: TynnRole | null | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {

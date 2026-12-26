@@ -140,6 +140,10 @@ export async function mintConnectGrant(request: SessionRequest, workstationId: s
     return { ok: true, token: body.token, relayEndpoint: body.relay_endpoint, hostPublicKey: typeof body.host_public_key === 'string' && body.host_public_key !== '' ? body.host_public_key : null };
 }
 
+/** Tynn's answer to a machine that was taken off it (Tynn #1321): this status with this word, and nothing else, is that. */
+export class WorkstationRemovedError extends Error {}
+export const saysRemoved = (_status: number, _body: unknown): boolean => false;
+
 export interface RelayHostPorts {
     ticket(): Promise<{ ticket: string; relayEndpoint: string }>;
     keys(): Promise<TynnJwk[]>;
@@ -226,6 +230,10 @@ export function startRelayHost(input: {
     signedInHere: () => string | null;
     attach?: (transport: ServerTransport) => () => void;
     onStatus?: (status: RelayHostStatus) => void;
+    /** Tynn answered that this machine was removed (Tynn #1293): the link has ended and is not dialled again. */
+    onRemoved?: () => void;
+    /** Tynn's last word on this machine is that it lets only the owner's machines and share links in (Tynn #1293). */
+    restrictedNow?: () => boolean;
     reconnect?: { minMs: number; maxMs: number };
     /** How long to wait before asking Tynn again for a first ticket that failed: doubling from `minMs` up to `maxMs`. */
     ticketRetry?: { minMs: number; maxMs: number };

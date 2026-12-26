@@ -96,6 +96,10 @@ export interface IdentityStore {
     /** The Genie 1 record already settled with this Tynn (genie#1278 adopt), or null. */
     legacyDone?(host: string): Promise<string | null>;
     markLegacyDone?(host: string, workstationId: string): Promise<void>;
+    /** The machine on record for that Tynn was taken off it (Tynn #1293). Writing a new identity ends it. */
+    removed?(host: string): Promise<boolean>;
+    markRemoved?(host: string, workstationId: string): Promise<void>;
+    clearRemoved?(host: string): Promise<void>;
 }
 
 /** The record GENIE 1 registered for this machine (its genie.db), and its key when this Genie can decrypt it. */
@@ -280,11 +284,16 @@ export interface EnsureWorkstationPorts {
     /** Genie 1's record of this machine (genie#1278 adopt on sign-in), or null. */
     readonly legacy?: () => Promise<LegacyIdentity | null>;
     readonly now?: () => number;
+    /** Asked once before a machine with an identity is registered: does Tynn say, to a call signed with its key, that it was removed? */
+    readonly removedAtTynn?: (identity: StoredIdentity) => Promise<boolean>;
+    /** The person adds a removed machine again: what was removed no longer stands in the way. */
+    readonly again?: boolean;
 }
 
 export type EnsureWorkstationResult =
     | { readonly ok: true; readonly status: 'exists' | 'enrolled'; readonly workstationId: string }
-    | { readonly ok: false; readonly reason: string };
+    /** `removed`: Tynn says this machine was taken off it, so it was not registered (Tynn #1293). */
+    | { readonly ok: false; readonly reason: string; readonly removed?: true };
 
 const refusal = async (what: string, res: { status: number; json(): Promise<unknown> }): Promise<string> => {
     const body = (await res.json().catch(() => null)) as { message?: unknown } | null;

@@ -16,11 +16,11 @@ type TynnRequest = Parameters<typeof readWorkstationRole>[0];
 export interface RelayHostServicePorts {
     /** The Tynn account in use, once it is open. */
     readonly account: () => { host(): string; status(): { signedIn: boolean; tooOld?: { readonly reason: string } }; readonly request: TynnRequest } | null;
-    readonly workstation: Pick<WorkstationPort, 'identity' | 'ensure' | 'legacyDone'>;
+    readonly workstation: Pick<WorkstationPort, 'identity' | 'ensure' | 'legacyDone' | 'markRemoved' | 'addAgain'>;
     /** The `remote_access` setting. */
     readonly enabled: () => boolean;
     /** Tynn's role for this sign-in. `unbound`: Tynn answered, and this sign-in is not bound to a workstation (its own null). */
-    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean }>;
+    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean; /** Tynn's answer says the machine of this sign-in is removed; its id when it names one. */ readonly removed?: { readonly workstationId: string | null } | undefined }>;
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
     readonly start: (input: { host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }) => RelayHostHandle;
     readonly onChange: () => void;
@@ -126,6 +126,9 @@ export class RelayHostService {
         await this.apply();
         this.#changed();
     }
+
+    async removed(_workstationId: string): Promise<void> {}
+    async addAgain(): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> { return { ok: false, reason: 'not yet' }; }
 
     /** What Tynn says this machine is: Tynn's answer only; signed in, no answer is restricted. */
     async readRole(): Promise<void> {

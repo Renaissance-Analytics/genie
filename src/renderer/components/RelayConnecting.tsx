@@ -9,7 +9,7 @@ const STEP_TONE = { done: 'text-[var(--fg-2)]', working: 'text-[var(--fg-1)]', f
  * each stands, and — on a failure — the sentence and a real Retry. No host field, no PIN, no ids: this window is bound
  * to one machine through Tynn, and the tailnet form is a different way in (Settings → Remote access).
  */
-export function RelayConnecting({ name, state, onRetry }: { name: string | null; state: RelayConnect; onRetry: () => void }) {
+export function RelayConnecting({ name, state, onRetry }: { name: string | null; state: RelayConnect; onRetry: () => void; /** The person's other machines, when this way in is gone for good (Tynn #1293). */ onMachines?: (() => void) | undefined }) {
     const view = relayConnectView(name, state);
     return (
         <div data-relay-connecting={state.kind} className="flex w-full max-w-sm flex-col items-center gap-5">
