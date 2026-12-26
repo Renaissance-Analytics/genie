@@ -70,7 +70,6 @@ import { nextEditAfter, rowsInRange, type TimeRange } from '../../core/lanes.js'
 import { findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
 import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
 import type { RepoCommit } from '../../core/commits.js';
-import { approvalKey } from '../../core/approval-answering.js';
 import { ApprovalHoldContext } from '../approval-hold.js';
 import { agentViewAction, approvalChoice, inspectorOnEnter, isTypingTarget, stepRow, toggleThoughts } from '../../core/keys.js';
 import { useStreamPrep } from '../use-stream-prep.js';
@@ -756,7 +755,7 @@ function AgentViewBody({
                     if (!optionId) return;
                     e.preventDefault();
                     // One that has just come up is not what the person saw (approval-hold.ts).
-                    if (hold && (approval?.request ? hold.off(approvalKey(approval)) : hold.justPressed())) return;
+                    if (hold && approval && !hold.answers(approval)) return;
                     hold?.pressed();
                     onAnswerApproval?.(optionId);
                     return;
@@ -1090,7 +1089,7 @@ function AgentViewBody({
                     ) : null}
 
                     {approval && placement === 'chat' ? <ApprovalMarker where="the chat" /> : null}
-                    {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" /> : null}
+                    {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" item={`approval:${agent.id}`} /> : null}
                 </div>
             ) : null}
 
