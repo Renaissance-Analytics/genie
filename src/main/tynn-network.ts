@@ -38,8 +38,10 @@ export interface TynnWorkstation {
      * known (the relay could not be asked, or an older Tynn that does not say). `active` above is the RECORD's state.
      */
     readonly online: boolean | null;
-    /** Reached by a share LINK this person opened: a pass for one visit (Tynn #724, #1299). Listed while it lasts, never `mine`, never remembered. */
+    /** Reached by a share LINK this person opened (Tynn #724, #1299). Listed while it lasts, never `mine`, never remembered. */
     readonly sessionOnly?: true | undefined;
+    /** Until when it may be opened again (Tynn #1319), `null` = until it is cancelled. Absent: a Tynn where a link is good for one visit. */
+    readonly accessUntil?: string | null | undefined;
 }
 
 /** `refusedByTynn`: Tynn refused THIS caller (401/404/419 — it never says why), as against Tynn unreachable or broken. */
@@ -81,8 +83,8 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
         // No entitlement at all: Tynn still lists a machine whose share link was claimed, after its one session is over
         // (tynn.ai #394), with no source and not connectable. It is not this person's to reach, so it is not offered.
         if (typeof r.source !== 'string' || r.source === '') continue;
-        // A redeemed share LINK is a pass for one visit (Tynn #724): listed while Tynn says it can be opened, so its window
-        // can be opened again (#1299), and marked. (An older Tynn that does not say is not session-only.)
+        // A share LINK this person opened (Tynn #724): listed while Tynn says it can be opened, so its window can be opened again
+        // (#1299), and marked. Since Tynn #1319 that is until its end date or until it is cancelled, however often they leave. (An older Tynn that does not say is not session-only.)
         const pass = r.session_only === true;
         if (pass && r.connectable !== true) continue;
         byId.set(r.id, {
@@ -96,10 +98,18 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
             mine: !pass && r.source === 'owner' && r.registered_by_you === true,
             online: typeof r.online === 'boolean' ? r.online : null,
             ...(pass ? { sessionOnly: true as const } : {}),
+            ...(pass && 'access_until' in r ? { accessUntil: typeof r.access_until === 'string' ? r.access_until : null } : {}),
         });
     }
     return { ok: true, workstations: [...byId.values()] };
 }
+
+/** What Tynn answers for a share link that opens nothing any more (410), in the person's words. */
+const LINK_OVER: Readonly<Record<string, string>> = {
+    link_expired: 'The share link that opened this machine has expired. Ask its owner for a new one.',
+    link_cancelled: 'The owner of this machine cancelled the share link that opened it. Ask them for a new one.',
+    link_ended: 'The share link that opened this machine has ended. Ask its owner for a new one.',
+};
 
 /** `POST /api/v1/workstations/{id}/connect-grant {pop_jwk}`: the grant and the relay to dial. */
 /**
@@ -120,8 +130,10 @@ export async function mintConnectGrant(request: SessionRequest, workstationId: s
     if (signedOut(res.status)) return { ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true };
     if (!res.ok) {
         const said = (await res.json().catch(() => null)) as { error?: unknown } | null;
-        const ended = res.status === 403 && said?.error === 'workspace_out_of_scope';
-        return { ok: false, reason: await tynnSays({ status: res.status, json: async () => said }, 'Tynn refused a connection'), ...(ended ? { accessEnded: true as const } : {}) };
+        // A share link that is over (Tynn #1319) is said as what became of it, and ends here as access that is taken away does.
+        const over = res.status === 410 && typeof said?.error === 'string' ? LINK_OVER[said.error] : undefined;
+        const ended = over !== undefined || (res.status === 403 && said?.error === 'workspace_out_of_scope');
+        return { ok: false, reason: over ?? await tynnSays({ status: res.status, json: async () => said }, 'Tynn refused a connection'), ...(ended ? { accessEnded: true as const } : {}) };
     }
     const body = (await res.json().catch(() => null)) as { token?: unknown; relay_endpoint?: unknown; host_public_key?: unknown } | null;
     if (typeof body?.token !== 'string' || typeof body.relay_endpoint !== 'string' || body.relay_endpoint === '') return { ok: false, reason: 'Tynn answered without a grant and a relay' };

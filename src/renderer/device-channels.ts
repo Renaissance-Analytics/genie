@@ -11,7 +11,7 @@ import { DEVICE_PIECE_CHARS, FrameJoiner, framePieces } from '../core/device-fra
  * can say so over the connection that went. `lost` says it here, once for each channel still open.
  */
 export type DeviceOpened = { ok: true; channel: string } | { ok: false; reason: string };
-export type RelayOpenedForWindow = { ok: true; channel: string } | { ok: false; reason: string; stage?: 'tynn' | 'relay'; offline?: boolean };
+export type RelayOpenedForWindow = { ok: true; channel: string } | { ok: false; reason: string; stage?: 'tynn' | 'relay'; offline?: boolean; over?: boolean };
 /** Where the browser window opens, and what it is called (cosmetic; device-link-protocol.ts). */
 export interface BrowserView { readonly title?: string; /** That machine's name, and why none of its sites opens (Tynn #1261). */ readonly machine?: string; readonly notice?: string; /** In a new window, whatever is open (Tynn #1078). */ readonly newWindow?: boolean; readonly anchor?: { x: number; y: number; width: number; height: number } | null }
 

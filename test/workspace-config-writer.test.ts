@@ -45,6 +45,43 @@ describe('writeWorkspaceConfig', () => {
     });
 });
 
+describe('written twice in a row, as when the person trusts a workspace while Genie is still asking about it (Tynn #1231)', () => {
+    const FILES = ['.mcp.json', '.cursor/mcp.json', '.codex/config.toml', '.claude/settings.local.json', '.gitignore'];
+    const all = async () => Object.fromEntries(await Promise.all(FILES.map(async (file) => [file, await readFile(join(dir, file), 'utf8')])));
+    const theirs = async () => {
+        await writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { keep: { command: 'user-server' } } }));
+        await mkdir(join(dir, '.codex'), { recursive: true });
+        await writeFile(join(dir, '.codex', 'config.toml'), 'model = "user-model"\n');
+        await mkdir(join(dir, '.claude'), { recursive: true });
+        await writeFile(join(dir, '.claude', 'settings.local.json'), JSON.stringify({ hooks: { Stop: [{ matcher: '', hooks: [{ type: 'command', command: 'their-own' }] }] } }));
+    };
+    const write = (withConfig: ReturnType<typeof configWriter>, url: string) => withConfig(dir, () => writeWorkspaceConfig({ workspacePath: dir, flags: { ...flags, mcp_sync_hooks: true }, endpoint: { ...endpoint, url } }));
+
+    it('the second write leaves every file byte for byte as the first', async () => {
+        await theirs();
+        const withConfig = configWriter();
+        let once: Record<string, string> = {};
+        const first = write(withConfig, endpoint.url);
+        const between = withConfig(dir, async () => { once = await all(); });
+        const second = write(withConfig, endpoint.url);
+        const results = [...await first, ...await second];
+        await between;
+        expect(results.every((r) => r.ok), JSON.stringify(results.map((r) => [r.id, r.ok]))).toBe(true);
+        expect(await all()).toEqual(once);
+        expect(once['.mcp.json']).toContain('user-server');
+        expect(once['.codex/config.toml']).toContain('user-model');
+        expect(once['.claude/settings.local.json']).toContain('their-own');
+    });
+
+    it('what was asked for last is what stays', async () => {
+        await theirs();
+        const withConfig = configWriter();
+        await Promise.all([write(withConfig, 'http://127.0.0.1:1/older'), write(withConfig, 'http://127.0.0.1:1/newer')]);
+        const now = await all();
+        for (const file of FILES.slice(0, 4)) { expect(now[file], file).toContain('/newer'); expect(now[file], file).not.toContain('/older'); }
+    });
+});
+
 describe('the one lock', () => {
     it('work on a workspace runs one at a time, in order, and a failure does not stop what follows', async () => {
         const withConfig = configWriter();

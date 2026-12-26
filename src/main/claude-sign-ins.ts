@@ -8,6 +8,7 @@ import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
 import { claudePlanName, type ClaudePlanFacts } from '../core/plan-name.js';
 import type { CallContext } from '../core/remote-protocol.js';
+import { signedInNotice } from '../core/signed-in-notice.js';
 import { withPlanDisplay } from './claude-plan-display.js';
 import { afterSignedIn } from './login-host.js';
 
@@ -434,13 +435,13 @@ export class ClaudeSignIns {
         const payment = running.activate && !running.perUse && this.#p.activeId() !== account.id ? (await this.#payment(account.id, true)).payment : 'subscription';
         // (A yes may have come while its provider was asked.)
         if (payment !== 'subscription' && !running.perUse) {
-            this.#say(`${account.label} is signed in. ${payment === 'perUse' ? 'It is paid per use, so Genie' : 'Genie does not know how it is paid, so it'} has not switched to it. Switch to it from the account menu.`);
+            this.#say(`${account.label} is signed in. ${payment === 'perUse' ? 'It is paid per use, so Genie' : 'Genie does not know how it is paid, so it'} has not switched to it. Switch to it from the account menu.`, signedInNotice(account.id));
             return;
         }
         if (running.activate) {
             try { await this.#p.setActive(account.id); } catch (error) {
                 // Signed in and in the book, the active account unchanged: consistent, and said.
-                this.#say(`${account.label} is signed in, but Genie could not make it the active account: ${words(error)}. Switch to it from the account menu.`);
+                this.#say(`${account.label} is signed in, but Genie could not make it the active account: ${words(error)}. Switch to it from the account menu.`, signedInNotice(account.id));
                 return;
             }
             if (how.replaces) await this.#p.forget(how.replaces).catch(() => undefined);
@@ -448,7 +449,7 @@ export class ClaudeSignIns {
         }
         // The account every agent runs on is signed in now, whether it was switched to or signed ITSELF in again.
         if (this.#p.activeId() === account.id) running.signedInActive = true;
-        this.#say(`${account.label} is signed in.`);
+        this.#say(`${account.label} is signed in.`, signedInNotice(account.id));
     }
 
     async #failed(running: Running, account: AccountRecord, how: How, error: unknown): Promise<void> {
@@ -483,7 +484,7 @@ export class ClaudeSignIns {
         this.#quietly(() => this.#p.tell(reason, retry, how.intent));
     }
 
-    #say(text: string): void { this.#quietly(() => this.#p.tell(text)); }
+    #say(text: string, about?: string): void { this.#quietly(() => (about === undefined ? this.#p.tell(text) : this.#p.tell(text, undefined, about))); }
     #quietly(run: () => void): void { try { run(); } catch { /* a listener's own failure never undoes a sign-in */ } }
 
     /**

@@ -720,6 +720,16 @@ describe('when it does not go', () => {
         expect(g.view()?.state).toBe('synced');
     });
 
+    it.each([404, 503, null])('refused with an account route that does not stand by it (%s): Tynn did not answer, and it is tried again (Tynn #1275)', async (me) => {
+        const { t, g, remote } = await start();
+        t.state.maintainer = false; t.state.me = me;
+        await g.set('atlas', { model: 'opus' });
+        expect(g.view()?.state).toBe('waiting');
+        expect(g.waits()).toHaveLength(1);
+        t.state.maintainer = true; t.state.me = 200; await g.fire();
+        expect(remote.config?.model).toBe('opus');
+    });
+
     it('archived in Tynn: said, the change is kept, nothing is retried; it goes once the agent is back', async () => {
         const { t, g, remote } = await start();
         t.elsewhere(remote, {}, { status: 'archived' });

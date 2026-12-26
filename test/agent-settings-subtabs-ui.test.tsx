@@ -85,7 +85,7 @@ describe('General', () => {
         expect(remove).toMatch(/data-remove-action="delete-unmount"[^>]*>[\s\S]*?Unmount from Genie…/);
         expect(remove).toMatch(/data-remove-action="delete-delete"[^>]*>[\s\S]*?Delete…/);
         expect(remove).toContain('keeps every .agents/* file');
-        expect(remove).toContain('removes the persona folder too');
+        expect(remove).toContain('its files go to .trash; asks first, and says what happens in Tynn');
     });
 });
 

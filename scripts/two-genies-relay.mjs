@@ -17,7 +17,7 @@
  *   g.relay.hold('answers');                         the host hears the viewer, its answers wait; 'both': neither hears the other
  *   g.relay.release();                                what waited is carried, in order; g.relay.drop() loses it, and the link with it
  *   g.revoke();                                       the grant is no longer active, and none is given
- *   tynn: (method, path, body) => [status, answer] or null   what else the stand-in Tynn answers
+ *   tynn: (method, path, body, side) => [status, answer], 'drop' (no answer) or null, or a promise of one   what else the stand-in Tynn answers
  *   await g.end();                                    true when everything it started is gone
  *
  * ON WINDOWS it runs in the signed-in person's session. One Windows user has one Credential Manager, so each side's entries carry
@@ -229,6 +229,7 @@ if (process.env.STAND_IN_TAILSCALE) {
 /**
  * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
  * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs. `agents`: rows for its agents.json (id, name, and more).
+ * `state.until`: until when a share link's machine may be opened again (Tynn #1319); `state.over`: the code of a link that is over.
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it, for the visit (session_only) and not at all without one.
  */
 export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, say = console.log }) {
@@ -256,7 +257,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
     const tynnAnswers = (req, res) => {
         let sent = '';
         req.on('data', (chunk) => { sent += chunk; });
-        req.on('end', () => {
+        req.on('end', async () => {
             const path = (req.url ?? '/').split('?')[0];
             const body = sent ? JSON.parse(sent) : null;
             const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
@@ -275,12 +276,14 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
             if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation }, role: 'pilot' });
             if (path === '/api/v1/workstations/connectable') {
                 if (person.side === 'viewer' && state.link && !state.active) return reply(200, { workstations: [] });
-                return reply(200, { workstations: person.side === 'viewer' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: 'active', connectable: state.active, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link ? { share_origin: 'link', session_only: true } : {}) }] : [] });
+                return reply(200, { workstations: person.side === 'viewer' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: 'active', connectable: state.active, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link ? { share_origin: 'link', session_only: true, ...(state.until === undefined ? {} : { access_until: state.until }) } : {}) }] : [] });
             }
             if (person.side === 'viewer' && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant` && state.active) {
                 return reply(201, { token: mint(person, body.pop_jwk), relay_endpoint: relay.url, host_public_key: state.enrolled.get(HOST_WORKSTATION) ?? null });
             }
-            const given = more?.(req.method, path, body);
+            if (person.side === 'viewer' && state.over && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant`) return reply(410, { error: state.over, message: 'This share link is over.' });
+            const given = await more?.(req.method, path, body, person.side, req.headers);
+            if (given === 'drop') return req.socket.destroy();
             if (given) return reply(given[0], given[1]);
             state.unknown.add(`${req.method} ${path}`);
             return reply(404, { message: 'Not Found' });
