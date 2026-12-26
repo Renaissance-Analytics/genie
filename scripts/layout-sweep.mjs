@@ -27,6 +27,8 @@
  * mode at a hostile width is what tells you whether the layout degrades or breaks. 2560 catches
  * the opposite — things that only look right because they were cramped.
  */
+import { existsSync, writeFileSync } from 'node:fs';
+import { callFunction } from './cdp-call.mjs';
 import { isMainWindow } from './cdp-main-window.mjs';
 
 const PORT = Number(process.env.CDP_PORT ?? 9222);
@@ -331,6 +333,24 @@ for (const width of pinnedWidths) {
     check(r.selectedLines === 1 && r.pill <= 1 && r.buttons.every((b) => /:0$/.test(b)), `${at} — its tab is ONE line, its pill at most one; its actions are icons`, `tab ${r.selectedLines}, pill ${r.pill}, actions ${r.buttons.join(' ')}`);
     check(r.selectedWidth >= 24 && r.selectedWhole, `${at} — its tab keeps its name, in view`, `${r.selectedWidth}px`);
     check(r.wide !== null && r.wide <= 1, `${at} — the agent bar does not spill past its column`, `${r.wide}px wider than its box`);
+}
+
+/*
+ * AT 1280px WITH THE CHAT, BOTH KINDS OF BAR: an agent never started, which has Start in it, and one that runs, which keeps the
+ * place for "Stop this turn" and has Restart. Each on one line, and drawn for a person to look at.
+ */
+say('the two bars at 1280px, chat pinned');
+const running = await evaluate(`(async () => { const s = await window.genieTest.snapshot(); return s.agents.find((a) => a.provider === 'codex' && a.state !== 'idle' && a.state !== 'broken')?.id ?? null; })()`);
+await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+for (const [kind, id] of [['never started', seededAgent], ['running', running]]) {
+    await callFunction(send, (hash) => { window.location.hash = hash; return true; }, [`#genie://agent/${id}?tab=stream&chat=${id}`]);
+    await new Promise((r) => setTimeout(r, 1200));
+    const r = JSON.parse(await evaluate(BAR_PROBE('agent')));
+    const has = JSON.parse(await evaluate(`JSON.stringify({ start: Boolean(document.querySelector('[data-top-bar] [data-action="start"]')), stop: Boolean(document.querySelector('[data-top-bar] :is([data-stop-slot], [data-action="stop-turn"])')), says: document.querySelector('[data-top-bar] [data-pill]')?.getAttribute('data-pill') ?? null })`));
+    check(id !== null && r.id === id && has.start === (kind === 'never started') && has.stop === (kind === 'running') && r.height === workspaceHeights.get(1280), `1280px, chat pinned — the bar of an agent ${kind} is one line, with ${kind === 'running' ? 'the place for Stop' : 'Start'} in it`,
+        `${r.height}px; ${JSON.stringify(has)}; bar ${r.barWidth}, tabs ${r.strip}, right end ${r.end}`);
+    const drawn = await send('Page.captureScreenshot', { format: 'png' });
+    if (drawn.result?.data) writeFileSync(`${existsSync('ci-out') ? 'ci-out/' : ''}layout-1280-${kind.replace(' ', '-')}.png`, Buffer.from(drawn.result.data, 'base64'));
 }
 
 await send('Emulation.clearDeviceMetricsOverride');
