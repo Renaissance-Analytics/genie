@@ -430,7 +430,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             )}
                             <p className="mt-1 text-[var(--fg-3)]">{conflictBody(edit.told ?? null)}</p>
                             <div className="mt-2 flex gap-2">
-                                <Button size="xs" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md border border-[var(--primary)] bg-[var(--primary)] px-2 py-0.5 text-xs text-white hover:opacity-90">Compare</Button>
+                                <Button size="xs" color="blue" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md px-2 py-0.5 text-xs">Compare</Button>
                                 <Button size="xs" type="button" data-action="keep-mine" onClick={edit.onKeepMine} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Keep mine</Button>
                                 <Button size="xs" type="button" data-action="take-theirs" onClick={edit.onTakeTheirs} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{takeLabel(state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</Button>
                             </div>

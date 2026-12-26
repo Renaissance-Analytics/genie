@@ -166,7 +166,7 @@ export function PublishedView({ name, path, published, onOpen, onGithub }: Publi
             <div className="flex items-center justify-end gap-2">
                 {notInstalled ? <LookOff><HostButton action="github.open" of="github-install" size="xs" type="button" data-action="github-install" run={() => onGithub('install')} className={button}>Install Genie on {notInstalled.account}…</HostButton></LookOff> : null}
                 {needsApproval ? <LookOff><HostButton action="github.open" of="github-approve" size="xs" type="button" data-action="github-approve" run={() => onGithub({ approve: needsApproval.installationId })} className={button}>Approve on GitHub…</HostButton></LookOff> : null}
-                <Button size="xs" labelClassName="contents" type="button" data-action="open-workspace" onClick={onOpen} className="flex items-center gap-1.5 rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)]"><Icon name="check" size="xs" />Open workspace</Button>
+                <Button size="xs" color="violet" labelClassName="contents" type="button" data-action="open-workspace" onClick={onOpen} className="flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium"><Icon name="check" size="xs" />Open workspace</Button>
             </div>
         </div>
     );

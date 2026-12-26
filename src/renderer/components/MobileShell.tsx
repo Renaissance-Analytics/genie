@@ -932,7 +932,7 @@ export function MobilePair({ host, refusal, connecting, onConnect, waiting = nul
                             <p data-mobile-waiting="" role="status" className="text-center text-xs text-[var(--fg-2)]">{`Press Allow on ${host} to finish pairing · ${timeLeftWords(waiting.expiresAt - now)}`}</p>
                         ) : null}
                         {refusal ? <p data-refusal className="text-xs text-[var(--danger)]">{refusal}</p> : null}
-                        <Button size="xs" type="submit" disabled={connecting || waiting !== null} className="rounded-lg bg-[var(--primary)] px-3 py-2 text-sm font-medium text-white disabled:opacity-60">{waiting ? 'Waiting for Allow…' : connecting ? 'Connecting…' : 'Connect'}</Button>
+                        <Button size="xs" color="blue" type="submit" disabled={connecting || waiting !== null} className="rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-60">{waiting ? 'Waiting for Allow…' : connecting ? 'Connecting…' : 'Connect'}</Button>
                     </form>
                 </div>
             </div>
