@@ -580,11 +580,8 @@ function requestQuit(answer?: 'shut-down'): void {
     app.quit();
 }
 
+/** The windows of their own, found again when they are asked for (Tynn #1312). */
 const separateWindows = new SeparateWindows<BrowserWindow>();
-/** An open window is moved to `route`, another page of what it shows. */
-function showRouteIn(win: BrowserWindow, route: string): void {
-    void win.webContents.executeJavaScript(`window.location.replace(${JSON.stringify(`#${route}`)})`).catch(() => {});
-}
 
 /**
  * A Take Over window: the OS frame (there is no Genie chrome to replace it), one terminal.
@@ -694,7 +691,7 @@ function openFlowEditorWindow(route: string, activation: Activation): void {
     const there = separateWindows.find(route);
     if (there) {
         // The flow is open already (Tynn #860): a link to one of its runs moves THAT window to the run, never a second window.
-        if (route.includes('?run=')) showRouteIn(there, route);
+        if (route.includes('?run=')) void there.webContents.executeJavaScript(`window.location.replace(${JSON.stringify(`#${route}`)})`).catch(() => {});
         bringUp(there, request);
         return;
     }

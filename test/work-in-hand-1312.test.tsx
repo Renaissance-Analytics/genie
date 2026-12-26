@@ -100,7 +100,7 @@ describe('the chat’s box keeps its own text', () => {
 });
 
 describe('the window asks before it goes', () => {
-    const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
+    const read = (path: string) => readFileSync(`src/${path}`, 'utf8');
 
     it('main asks the window to show the page, and never moves it itself', () => {
         const main = read('main/main.ts'), at = main.indexOf('function openTerminalsWindow('), body = main.slice(at, main.indexOf('\n}\n', at));
