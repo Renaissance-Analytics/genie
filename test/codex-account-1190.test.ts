@@ -7,7 +7,8 @@ import type { AccountRecord } from '../src/core/accounts.js';
 import { isCodexSignInUrl } from '../src/core/codex-accounts.js';
 import { tomlStatements, withOwnStores, withTrustedFolder } from '../src/core/codex-config.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
-import { sameProcess, subtreeOf, systemProcessTree, type ProcessInfo, type ProcessTree } from '../src/core/process-tree.js';
+import { type ProcessInfo, type ProcessTree } from '../src/core/process-tree.js';
+import { ownTree } from './helpers/own-tree.js';
 import { AccountsHost, type AccountsOptions } from '../src/main/accounts-host.js';
 import { ClaudeSignIns, CODEX_SIGN_IN, type ClaudeLoginOptions } from '../src/main/claude-sign-ins.js';
 import { claudeSignedInNow } from '../src/main/claude-accounts-live.js';
@@ -278,21 +279,6 @@ describe('the book', () => {
         expect(existsSync(own)).toBe(false);
     });
 });
-
-/**
- * The machine's processes, but only this worker's own: a stop here can neither see nor end what another worker started. One seen under
- * this worker once stays its own, so one whose parent ended first is not lost sight of.
- */
-function ownTree(): ProcessTree {
-    let seen: ProcessInfo[] = [];
-    const own = (table: readonly ProcessInfo[] | null): readonly ProcessInfo[] | null => {
-        if (table === null) return null;
-        const self = table.filter((p) => p.pid === process.pid);
-        seen = subtreeOf(table, [...self, ...seen.filter((s) => table.some((p) => sameProcess(p, s)))]);
-        return seen;
-    };
-    return { ...systemProcessTree, snapshot: () => own(systemProcessTree.snapshot()), read: async () => own(await systemProcessTree.read!()) };
-}
 
 describe('what runs on the account runs in its folder', () => {
     const account = (over: Partial<AccountRecord> = {}): AccountRecord => ({ id: `account_${'1'.repeat(32)}`, provider: 'codex', label: 'Second', labelEdited: true, home: main, legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-22T00:00:00Z', configDir: own, ...over });
