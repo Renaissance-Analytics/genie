@@ -12,16 +12,15 @@
  * `tynn-answers.json`: the stand-in's have to have the same fields. Signing in and the relay stay stand-ins either way.
  * `### who-has-access <check>=PASS|FAIL`, then `### who-has-access=`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { askReal, REAL } from './real-tynn.mjs';
 import { HOST_NAME, HOST_WORKSTATION, Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/who-has-access');
-const REAL = process.env.GENIE_REAL_TYNN ? JSON.parse(readFileSync(process.env.GENIE_REAL_TYNN, 'utf8')) : null;
 const OTHER = 'booking-desk', DAY = 86_400_000;
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -54,16 +53,9 @@ const tynn = {
 };
 const lasting = (l) => ({ ...l, state: l.claimed ? 'connected' : 'unclaimed', claimed_by: l.claimed ? { id: 'user-viewer', name: 'Rosa Quill', email: 'rosa@example.com' } : null });
 const OWN = '/api/v1/this-workstation', OLDER = `/api/v1/workstations/${HOST_WORKSTATION}/share-links`;
-/** That Tynn, asked under the name this Genie knows it by, and with the version this Genie itself said: a Genie that says none is refused. */
+/** That Tynn, asked, and what it answers kept in shape. */
 async function real(method, path, body) {
-    const sent = body ? JSON.stringify(body) : null;
-    const [status, said] = await new Promise((done, fail) => {
-        const req = request(`${REAL.url}${path}`, { method, headers: { Host: 'tynn.ai', Authorization: `Bearer ${REAL.token}`, Accept: 'application/json', 'X-Forwarded-Proto': 'https', ...(tynn.version ? { 'Tynn-Version': tynn.version } : {}), ...(sent ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(sent) } : {}) } }, (res) => {
-            let all = '';
-            res.setEncoding('utf8').on('data', (d) => { all += d; }).on('end', () => { let json = null; try { json = JSON.parse(all); } catch { /* no JSON: said as nothing */ } done([res.statusCode, json]); });
-        });
-        req.on('error', fail).end(sent ?? undefined);
-    });
+    const [status, said] = await askReal(method, path, body, tynn.version);
     say(`  Tynn itself: ${method} ${path} -> ${status}`);
     tynn.answers[`${method} ${path.replace(/[0-9a-z]{26}/gi, 'ID')} ${status}`] ??= JSON.parse(JSON.stringify(said).replace(/[0-9A-Za-z]{64}/g, 'SAMPLE-LINK'));
     return [status, said];

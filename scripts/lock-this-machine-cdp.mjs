@@ -10,6 +10,7 @@
  *
  * WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs. It goes on calling both people's grants active after fewer are let in, as
  * tynn.ai does until they run out: that the first one's session ends is this machine's own doing.
+ * With GENIE_REAL_TYNN (real-tynn.mjs) this machine's own calls are answered by that Tynn, and only what depends on it is checked.
  * `### lock-this-machine <check>=PASS|FAIL`, then `### lock-this-machine=`.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ import { join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { askReal, authenticator, onTynn, REAL } from './real-tynn.mjs';
 import { HOST_NAME, HOST_WORKSTATION, Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/lock-this-machine');
@@ -44,10 +46,18 @@ const share = (id, grantee_name, email, capability, workspaces, days) => ({ id, 
 const tynn = { status: 'active', local: true, twoFactor: undefined, tooOld: false, hold: null, asked: [], codes: [],
     shares: [share('sh_second', 'Second Person', 'second@example.invalid', 'control', null, 104), share('sh_ines', 'Ines Okafor', 'ines@example.com', 'readonly', [WORKSPACE], 82)] };
 const WRONG = 'That authenticator code is not valid. Enter the current code from your authenticator app.';
-async function answers(method, path, body, side) {
+async function answers(method, path, body, side, headers) {
     if (side !== 'host' || !path.startsWith(OWN)) return null;
     const { state } = live;
     tynn.asked.push(`${method} ${path}`);
+    if (REAL) {
+        const [status, said] = await askReal(method, path, body, headers['tynn-version']);
+        say(`  Tynn itself: ${method} ${path} -> ${status}${status >= 400 ? ` ${JSON.stringify(said).slice(0, 200)}` : ''}`);
+        // What follows for the guests' calls, which the stand-in answers.
+        if (status < 300 && method === 'PUT') state.role = body.role;
+        if (status < 300 && ((method === 'POST' && path === `${OWN}/lock`) || (method === 'DELETE' && path === OWN))) { state.active = false; state.removed = method === 'DELETE'; }
+        return [status, said];
+    }
     if (tynn.tooOld) return [426, { code: 'update_genie', message: 'This Genie is older than Tynn.', min_genie: '2.0.0-beta.99' }];
     if (state.removed) return [410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }];
     if (method !== 'GET' && tynn.hold) await tynn.hold;
@@ -102,6 +112,44 @@ async function visit(g, side) {
     return p;
 }
 
+/**
+ * WITH THE REAL TYNN (GENIE_REAL_TYNN): every call of this page is answered by it, the guests' own calls by the stand-in. What it
+ * refuses, and what is so there afterwards, is what the page has to go by; how each state looks is the rest of this row's.
+ */
+async function withTynnItself(mine, guest, other) {
+    const app = authenticator(), dialog = () => text(mine, '[data-let-in]').then((t) => t ?? '');
+    const confirm = async (code) => { await type(mine, FIELD, code); await click(mine, '[data-action="let-in-confirm"]'); };
+    const now = async () => (await askReal('GET', OWN, null, '2026-12-01'));
+    const were = await now();
+    check(were[0] === 200 && were[1].workstation.role === 'pilot' && were[1].workstation.is_local === true, 'r0-CONTROL-the-machine-at-tynn', JSON.stringify(were[1]?.workstation));
+    await click(mine, '[data-action="let-in-change"]');
+    if (await has(mine, FIELD, 5_000)) await confirm('111222');
+    check(await has(mine, '[data-access-no-authenticator]') && await isIn(other), 'r1-no-authenticator-at-tynn-is-said', await dialog());
+    onTynn('two-factor', app.secret);
+    await click(mine, '[data-action="authenticator-look"]');
+    check(await has(mine, FIELD), 'r1b-set-up-there-the-field-is-here');
+    const right = app.code();
+    await confirm(right === '111222' ? '222111' : '111222');
+    check(await until(async () => /That authenticator code is not valid/.test(await dialog()), 15_000) && await isIn(other) && (await now())[1].workstation.role === 'pilot', 'r2-tynn-refuses-a-wrong-code-and-nobody-is-cut-off', await dialog());
+    await confirm(app.code());
+    check(await until(async () => !(await isIn(other)), 20_000, 100) && await isIn(guest), 'r3-the-right-code-cuts-off-the-one-without-a-link-only');
+    check((await now())[1].workstation.role === 'drone' && await has(mine, '[data-access-not-let-in]') && await has(mine, '[data-action="let-in-on-tynn"]'), 'r3b-so-at-tynn-and-on-the-page');
+    await click(mine, '[data-action="lock-machine"]');
+    await click(mine, '[data-action="lock-confirm"]');
+    check(await until(async () => !(await isIn(guest)), 20_000, 200) && await has(mine, '[data-access-held="locked"]') && (await now())[1].workstation.status === 'locked', 'r4-locked-at-tynn-and-the-guest-is-cut-off');
+    const held = await askReal('DELETE', OWN, null, '2026-12-01');
+    check(held[0] === 409, 'r4b-CONTROL-tynn-removes-no-locked-machine', JSON.stringify(held));
+    onTynn('unlock'); live.state.active = true;
+    await reopen(mine, 'read');
+    await click(mine, '[data-action="remove-machine"]');
+    await type(mine, '[data-remove-name]', 'Studio PC');
+    await click(mine, '[data-action="remove-confirm"]');
+    check(await has(mine, '[data-who-has-access="removed"]', 30_000), 'r5-removed-and-said-so', await text(mine, PAGE));
+    const gone410 = await now();
+    check(gone410[0] === 410 && gone410[1]?.error === 'workstation_removed', 'r5b-and-tynn-says-the-same-to-it', JSON.stringify(gone410));
+    await shot(mine, 'r5-removed-at-tynn');
+}
+
 try {
     const g = live = await twoGenies({
         out: OUT, say, tynn: answers, grant: { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, second: { grant: { cap: 'control', scope: ['host:all'], share_origin: 'member' } },
@@ -117,6 +165,8 @@ try {
     check(await reopen(mine, 'read'), '1-the-page-opens');
     check(/You, from anywhere, and everybody listed here\. Change$/.test(await text(mine, '[data-access-let-in]') ?? '') && /Lock this machine .* You unlock it on tynn\.ai\. Lock Remove this machine from Tynn .* Remove$/.test(await text(mine, '[data-access-machine]') ?? ''), '1b-whom-it-lets-in-lock-and-remove', `${await text(mine, '[data-access-let-in]')} | ${await text(mine, '[data-access-machine]')}`);
     await shot(mine, '01-this-machine');
+
+    if (REAL) { await withTynnItself(mine, guest, other); await over(); }
 
     // ── WITHOUT AN AUTHENTICATOR APP ──
     tynn.twoFactor = false;
