@@ -282,7 +282,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'c
                 return reply(201, { token: mint(person, body.pop_jwk), relay_endpoint: relay.url, host_public_key: state.enrolled.get(HOST_WORKSTATION) ?? null });
             }
             if (person.side === 'viewer' && state.over && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant`) return reply(410, { error: state.over, message: 'This share link is over.' });
-            const given = await more?.(req.method, path, body, person.side);
+            const given = await more?.(req.method, path, body, person.side, req.headers);
             if (given === 'drop') return req.socket.destroy();
             if (given) return reply(given[0], given[1]);
             state.unknown.add(`${req.method} ${path}`);

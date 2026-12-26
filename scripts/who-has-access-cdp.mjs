@@ -47,18 +47,18 @@ const share = (id, grantee_name, email, capability, workspaces, days) => ({ id, 
 const link = (id, capability, workspaces, days, claimed) => ({ id, email: null, capability, all_workspaces: workspaces === null, workspace_ids: workspaces ?? [], expires_at: at(days), created_at: at(-1), claimed });
 const tynn = {
     /** `own`: these calls are there; `older`: only the share-link calls; `hidden`: neither; `drop`: no answer; `out`: signed out. */
-    mode: 'own', status: 'active', hold: null, made: 0, asked: [], answers: {},
+    mode: 'own', status: 'active', hold: null, made: 0, asked: [], answers: {}, version: null,
     shares: [share('sh_mara', 'Mara Lindqvist', 'mara@example.com', 'control', null, 104), share('sh_tobias', 'Tobias Renner', 'tobias@example.com', 'control', [WORKSPACE], 83), share('sh_ines', 'Ines Okafor', 'ines@example.com', 'readonly', [WORKSPACE], 82)],
     invites: [{ id: 'inv_sana', email: 'sana@example.com', capability: 'readonly', all_workspaces: true, workspace_ids: [], expires_at: null, created_at: at(-58), claimed: false }],
     links: [link('ln_new', 'readonly', [OTHER], 6, false), link('ln_rosa', 'control', [WORKSPACE], 2, true)],
 };
 const lasting = (l) => ({ ...l, state: l.claimed ? 'connected' : 'unclaimed', claimed_by: l.claimed ? { id: 'user-viewer', name: 'Rosa Quill', email: 'rosa@example.com' } : null });
 const OWN = '/api/v1/this-workstation', OLDER = `/api/v1/workstations/${HOST_WORKSTATION}/share-links`;
-/** That Tynn, asked under the name this Genie knows it by. */
+/** That Tynn, asked under the name this Genie knows it by, and with the version this Genie itself said: a Genie that says none is refused. */
 async function real(method, path, body) {
     const sent = body ? JSON.stringify(body) : null;
     const [status, said] = await new Promise((done, fail) => {
-        const req = request(`${REAL.url}${path}`, { method, headers: { Host: 'tynn.ai', Authorization: `Bearer ${REAL.token}`, Accept: 'application/json', 'X-Forwarded-Proto': 'https', ...(sent ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(sent) } : {}) } }, (res) => {
+        const req = request(`${REAL.url}${path}`, { method, headers: { Host: 'tynn.ai', Authorization: `Bearer ${REAL.token}`, Accept: 'application/json', 'X-Forwarded-Proto': 'https', ...(tynn.version ? { 'Tynn-Version': tynn.version } : {}), ...(sent ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(sent) } : {}) } }, (res) => {
             let all = '';
             res.setEncoding('utf8').on('data', (d) => { all += d; }).on('end', () => { let json = null; try { json = JSON.parse(all); } catch { /* no JSON: said as nothing */ } done([res.statusCode, json]); });
         });
@@ -87,9 +87,10 @@ function standIn(method, path, body) {
     return [200, { ok: true }];
 }
 /** The guest came in by the link in use: once that is ended, its right is gone, and its grant with it. */
-async function answers(method, path, body, side) {
+async function answers(method, path, body, side, headers) {
     const own = path.startsWith(OWN);
     if (side !== 'host' || !(own || path.startsWith(OLDER))) return null;
+    tynn.version = headers['tynn-version'] ?? null;
     tynn.asked.push(`${method} ${path}`);
     if (tynn.mode === 'drop') return 'drop';
     if (tynn.mode === 'out') return [401, { message: 'Unauthenticated.' }];
@@ -213,7 +214,8 @@ try {
     await uncover(g.viewer);
     await click(theirs, '[data-system-icon="Connect"]');
     await has(theirs, MENU_ROW, 30_000);
-    const until1 = await text(theirs, MENU_ROW);
+    // The menu is placed before it is seen: until then it has no words.
+    const until1 = await until(() => text(theirs, MENU_ROW), 10_000);
     check(until1?.includes(`until ${day(g.state.until)}`), '1-the-machine-stands-under-shared-with-you-with-its-end-date', until1);
     check(await click(theirs, `${MENU_ROW} [data-action="open-workstation"]`), '1b-open-was-pressed');
     let there = await visit(g);
