@@ -143,11 +143,9 @@ export const noticeStays = (notice: DockNotice): boolean => notice.kind === 'ref
 /** What was said about that workspace's file panel: over once the panel was moved. */
 export const ofPanel = (notice: DockNotice, workspaceId: string): boolean => notice.kind === 'refused' && notice.workspaceId === workspaceId;
 const sameSubject = (a: DockNotice, b: DockNotice): boolean => a.kind === 'refused' && b.kind === 'refused' && a.workspaceId === b.workspaceId && a.agentId === b.agentId;
-/** There is one place for them and the last is shown: what stays waits behind it, and what only passes never takes its place. */
-export function withNotice(all: readonly DockNotice[], next: DockNotice): readonly DockNotice[] {
-    const staying = all.filter((n) => noticeStays(n) && !sameSubject(n, next));
-    return noticeStays(next) || staying.length === 0 ? [...staying, next] : staying;
-}
+/** There is one place for them and the last is shown. What only passes is in front for its time, and nothing that stays is lost by it. */
+export const withNotice = (all: readonly DockNotice[], next: DockNotice): readonly DockNotice[] =>
+    [...all.filter((n) => (noticeStays(n) || noticeStays(next)) && !sameSubject(n, next)), next];
 const RUNS_NOT: readonly string[] = ['stopped', 'broken', 'starting', 'remote'];
 /** That agent runs now and did not before: a refused Start of it is over. A Restart that was refused is not, it runs on as it did. */
 export const beganToRun = (before: string | undefined, now: string): boolean => before !== undefined && RUNS_NOT.includes(before) && !RUNS_NOT.includes(now);

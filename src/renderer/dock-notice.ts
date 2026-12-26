@@ -12,11 +12,13 @@ export function useDockNotices(agents: readonly { readonly id: string; readonly 
     const say = useCallback((next: DockNotice) => setAll((now) => withNotice(now, next)), []);
     const over = useCallback((is: (notice: DockNotice) => boolean) => setAll((now) => without(now, is)), []);
     const notice = all.at(-1) ?? null;
+    // One at a time only passes. Its time starts when it is said, also when one that stays comes in front of it.
+    const passing = all.find((n) => !noticeStays(n)) ?? null;
     useEffect(() => {
-        if (!notice || noticeStays(notice)) return;
-        const t = setTimeout(() => over((n) => n === notice), DOCK_NOTICE_MS);
+        if (!passing) return;
+        const t = setTimeout(() => over((n) => n === passing), DOCK_NOTICE_MS);
         return () => clearTimeout(t);
-    }, [notice, over]);
+    }, [passing, over]);
     // A held Start's notice (Tynn #1159) goes the moment its agent runs.
     useEffect(() => { over((n) => n.kind === 'held' && agents.some((a) => a.id === n.agentId && a.state !== 'stopped')); }, [notice, agents, over]);
     const before = useRef<ReadonlyMap<string, string>>(new Map());

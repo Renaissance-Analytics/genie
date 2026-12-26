@@ -309,10 +309,16 @@ describe('a panel that is moved, and an edit that is put back', () => {
             await say(startNo); expect(await wait()).toBe('It did not start.'); await over(() => true);
             for (const passing of PASSING) { await say(passing); expect(now()).not.toBe(''); expect(await wait()).toBe(''); }
         });
-        it('what only passes does not push out what stays', async () => {
-            vi.useFakeTimers(); await at('stopped'); await say(startNo);
-            for (const passing of PASSING) { await say(passing); expect(now()).toBe('It did not start.'); }
-            expect(await wait()).toBe('It did not start.');
+        it('what only passes is said in front of what stays, for its time, and then that is there again', async () => {
+            vi.useFakeTimers(); await at('stopped');
+            const other: DockNotice = { kind: 'held', reason: 'The other waits.', agentId: 'a3' };
+            for (const [passing, words] of [[other, 'The other waits.'], [PASSING[0]!, 'replaced']] as const) {
+                await say(startNo); await say(passing); expect(now()).toBe(words); expect(await wait()).toBe('It did not start.');
+            }
+        });
+        it('what is refused is said at once, and what only passes comes back for the rest of its time', async () => {
+            vi.useFakeTimers(); await at('stopped'); await say(PASSING[1]!); await pass(1_000); await say(panelNo); expect(now()).toBe('It could not be moved.');
+            await over((notice) => notice === dock.notice); expect(now()).toBe('It waits.'); await pass(DOCK_NOTICE_MS - 1_000); expect(now()).toBe('');
         });
         it('two that were refused are both there, one after the other', async () => {
             await at('stopped'); await say(startNo); await say(panelNo); expect(now()).toBe('It could not be moved.');
