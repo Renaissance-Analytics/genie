@@ -1334,7 +1334,7 @@ if (!approvalEnabled) {
     await cdp.evaluate(`(() => { const id = document.querySelector('${SEEDED_AGENT_ROW}')?.getAttribute('data-agent'); if (id) window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; })()`);
     const onAgent = await waitFor(cdp, `Boolean(document.querySelector('[data-action="take-over"]'))`, 'the Agent view with its Take over control');
     /** The notice under the title bar once Take over has its answer: its words, and whether it offers Try again. */
-    const notice = async () => JSON.parse(await cdp.evaluate(`(() => { const n = document.querySelector('[data-take-over-notice]'); return JSON.stringify(n ? { is: n.getAttribute('data-take-over-notice'), says: n.querySelector('span')?.textContent ?? '', again: Boolean(n.querySelector('[data-action="take-over-again"]')) } : null); })()`));
+    const notice = async () => JSON.parse(await cdp.evaluate(`(() => { const n = document.querySelector('[data-take-over-notice]'); return JSON.stringify(n ? { is: n.getAttribute('data-take-over-notice'), says: n.textContent, again: Boolean(n.querySelector('[data-action="take-over-again"]')) } : null); })()`));
     const WHERE = process.env.SMOKE_PROGRAMS, PROGRAM = WHERE ? `${WHERE}/${process.platform === 'win32' ? 'claude.exe' : 'claude'}` : null;
     if (onAgent && PROGRAM) {
         const { copyFileSync, rmSync, writeFileSync } = await import('node:fs');
@@ -1343,7 +1343,7 @@ if (!approvalEnabled) {
         const why = await notice(), none = (await takeoverTargets()).length;
         const said = await cdp.send('Page.captureScreenshot', { format: 'png' });
         if (said.result?.data) writeFileSync(shotPath('smoke-take-over.png'), Buffer.from(said.result.data, 'base64'));
-        check(none === 0 && why?.is === 'refused' && why.says.endsWith(`Take Over did not open: "claude" was not found on this machine's PATH, so nothing was started.`) && why.again,
+        check(none === 0 && why?.is === 'refused' && why.says.includes(`: Take Over did not open: "claude" was not found on this machine's PATH, so nothing was started.`) && why.again,
             '40. "Take over" with no Claude Code on the machine opens no window, and the page says why, with Try again', `${none} target(s), ${JSON.stringify(why)}`);
 
         if (process.platform === 'win32') copyFileSync(`${process.env.SystemRoot ?? 'C:/Windows'}/System32/where.exe`, PROGRAM);
