@@ -126,6 +126,6 @@ describe('main', () => {
     });
 
     it('a terminals window that went to another page is brought up on its terminals', () => {
-        expect(body('openTerminalsWindow')).toContain('showRouteIn(there, route)');
+        expect(body('openTerminalsWindow')).toContain("there.webContents.send('genie:show-page', route)");
     });
 });
