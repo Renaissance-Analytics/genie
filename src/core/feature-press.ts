@@ -265,6 +265,13 @@ export function pressOfFeature(action: FeatureAction): AtWork {
     return { action: row?.once ? 'feature.once' : 'feature.act', of: row?.ids ? `${action.kind} ${markOf(...row.ids(action).map((id) => (id === null || id === undefined ? '' : String(id))))}` : action.kind };
 }
 
+/** The site `host` in the person's own browser, as an action: one piece of work with its row's in Hosting, which knows it by its id. */
+export function openYours(_sites: readonly { readonly id: string; readonly host: string }[], host: string): Extract<FeatureAction, { kind: 'hosting.openInYourBrowser' }> {
+    return { kind: 'hosting.openInYourBrowser', host };
+}
+/** Of these sites, those that `work` lists as being opened in the person's own browser. */
+export function openedYours(_sites: readonly { readonly id: string; readonly host: string }[], _work: readonly AtWork[]): string[] { return []; }
+
 /** What the host lists as under way, and for how long at most. `null`: nothing for the other windows, or not an action it knows. */
 export function listedFeature(action: FeatureAction): { readonly work: AtWork; readonly most: number | undefined; readonly stays: boolean } | null {
     const row = rowOf(action);

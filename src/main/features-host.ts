@@ -96,6 +96,8 @@ export interface HostFeaturesPorts {
     readonly workspaceSlugs?: () => ReadonlyMap<string, string>;
     readonly slowPart?: FeaturePorts['slowPart'];
     readonly lifecycleLog?: (line: string) => void;
+    /** What is under way is another list now: for what shows it and is no window of this host's features (the Genie browser, Tynn #1285). */
+    readonly atWorkChanged?: (list: readonly AtWork[]) => void;
     readonly resolveAddress: (address: string) => Resolution;
     readonly mailRefusal: (address: string) => string | null;
     readonly workspaceIds: () => readonly string[];

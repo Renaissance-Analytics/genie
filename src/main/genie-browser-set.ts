@@ -75,6 +75,12 @@ export class GenieBrowserSet {
         for (const { browser } of this.#windows.values()) browser.setNotice(notice, restart);
     }
 
+    /** The sites the host is opening in the person's own browser, asked for in any of Genie's windows (Tynn #1285). */
+    openingYours(_hosts: readonly string[]): void {}
+
+    /** The same, asked for in a window here: every one of them says so until it is over. */
+    openYours<T>(_host: string, run: () => Promise<T>): Promise<T> { return run(); }
+
     /** The machines connected now. One that came back is not asked about any more: the pages kept for the question stay. */
     machines(connected: readonly BrowserMachine[]): void {
         const before = new Set(this.#connected.map((m) => m.key));

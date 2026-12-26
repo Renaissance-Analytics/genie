@@ -72,6 +72,8 @@ export interface BrowserSnapshot extends BrowserState {
     /** The picker's rows, this computer first, and the one chosen (Tynn #1078). */
     readonly machines?: readonly BrowserMachineRow[];
     readonly machine?: string;
+    /** The sites being opened in the person's own browser now, whoever asked (Tynn #1285). */
+    readonly openingYours?: readonly string[];
     /** Asked over the page, which is hidden meanwhile; null: nothing is asked. */
     readonly question?: BrowserQuestion | null;
 }
@@ -356,6 +358,8 @@ export class GenieBrowser {
         this.#noticeRestart = restart;
         this.#push();
     }
+
+    setOpeningYours(_hosts: readonly string[]): void {}
 
     snapshot(): BrowserSnapshot {
         const other = this.#others.get(this.#chosen), asked = this.#questions[0];

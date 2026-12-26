@@ -3,6 +3,7 @@ import { LostEdits } from './LostEdits.js';
 import type { ActivityFeed } from '../../core/activity-feed.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import type { McpRow } from '../../core/agent-mcp.js';
+import type { AtWork } from '../../core/at-work.js';
 import { pluginPaneState } from '../../core/catalog-projections.js';
 import { flushSync } from 'react-dom';
 import { terminalAction, watchTerminal } from '../local-terminal-client.js';
@@ -207,6 +208,8 @@ export interface WorkspaceProps {
     sitePanels?: GenieBridge['sitePanels'] | undefined;
     /** Tynn #1103: a site panel's "Open in your browser" — this machine's host sets it up when due, then this window's normal browser. */
     onOpenSiteInYourBrowser?: ((host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
+    /** The same, as the host lists it (Tynn #1285). */
+    yoursOf?: ((host: string) => AtWork) | undefined;
     /** Each agent's activity feed, pushed by the host (beta.33 item 10): the lanes' heartbeat, plan and feed. Absent = none yet. */
     feeds?: Readonly<Record<string, ActivityFeed>> | undefined;
     /** Start a stopped agent from its lane. Absent = no Start is offered. */

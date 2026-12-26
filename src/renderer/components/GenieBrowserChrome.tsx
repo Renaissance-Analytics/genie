@@ -20,6 +20,8 @@ export interface GenieBrowserChromeProps {
     readonly snapshot: BrowserSnapshot;
     /** The last address the person typed that was refused, in the rule's words; `null` when none. */
     readonly refusal: string | null;
+    /** The person read it and puts it away. */
+    readonly onDismissRefusal?: () => void;
     readonly onNavigate: (address: string) => void;
     /** A site chip: that site's own tab is shown, as the person left it — or a new tab opens on it (genie#1196). */
     readonly onOpen: (address: string) => void;

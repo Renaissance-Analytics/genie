@@ -1,5 +1,6 @@
 import { Button } from '@particle-academy/react-fancy';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { AtWork } from '../../core/at-work.js';
 import { NO_SITE_STATE, SingleSiteBar, type SiteState } from './SingleSiteBar.js';
 
 /** What the window offers a live panel: main's view placed over the box, hidden, reloaded, or the site in the browser. */
@@ -13,10 +14,11 @@ export interface SitePanelLive {
     readonly onForward: (panelKey: string) => void;
     /** What the page can do, as it changes. Answers the leaving function. */
     readonly onState: (panelKey: string, listener: (state: SiteState) => void) => () => void;
-    readonly onOpenInWindow: (host: string) => void;
+    /** Out into its own window: answered, or refused with why. */
+    readonly onOpenInWindow: (host: string) => unknown;
     /** Its site is out in its own window. */
     readonly popped?: boolean;
-    readonly onPopBack?: (panelKey: string) => void;
+    readonly onPopBack?: (panelKey: string) => unknown;
     /** Why this panel shows no page. */
     readonly refused?: { readonly error: string; readonly locked?: boolean };
     readonly onRefused?: (panelKey: string, listener: (why: { readonly error: string; readonly locked?: boolean } | null) => void) => () => void;
@@ -25,6 +27,8 @@ export interface SitePanelLive {
     readonly onPopped?: (panelKey: string, listener: (out: boolean) => void) => () => void;
     /** Tynn #1103: the site in the person's normal browser (the host's setup first when due); answers why when it could not. */
     readonly onOpenInYourBrowser?: (host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
+    /** The same, as the host lists it: one piece of work with the site's row in Hosting (Tynn #1285). */
+    readonly yours?: AtWork;
 }
 
 /**
@@ -34,7 +38,7 @@ export interface SitePanelLive {
  * screen hides the page, which is kept. With no site chosen the panel asks for one. A window with no live panels (one
  * driving another machine) says where the site opens instead.
  */
-export function SitePanel({ host, onPick, live }: { host: string | null; onPick: (host: string) => void; live?: SitePanelLive | undefined }) {
+export function SitePanel({ host, onPick, live }: { host: string | null; onPick: (host: string) => unknown; live?: SitePanelLive | undefined }) {
     const [typed, setTyped] = useState('');
     if (!host) {
         const valid = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.gen$/i.test(typed.trim());

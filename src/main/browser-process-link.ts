@@ -29,6 +29,8 @@ export interface BrowserLinkPorts {
     remoteRefused?(key: string, host: string, reason: string): void;
     /** The person left another machine, or this device was `removed` there (Tynn #1078). */
     remoteLeft?(key: string, removed: boolean): void;
+    /** The sites being opened in the person's own browser, whichever of Genie's windows asked (Tynn #1285). */
+    opening?(hosts: readonly string[]): void;
     openSingle?(panelKey: string, url: string): void;
     closeSingle?(panelKey: string): void;
     /** A call into a page, from the `pages` tool. */

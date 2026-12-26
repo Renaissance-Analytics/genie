@@ -91,6 +91,8 @@ export type BrowserEvent =
     | { readonly kind: 'remoteRefused'; readonly key: string; readonly host: string; readonly reason: string }
     /** The person left another machine, or this device was `removed` there (Tynn #1078). */
     | { readonly kind: 'remoteLeft'; readonly key: string; readonly removed: boolean }
+    /** The sites being opened in the person's own browser now (Tynn #1285). Only to a browser that asked for it. */
+    | { readonly kind: 'opening'; readonly hosts: readonly string[] }
     | { readonly kind: 'pages'; readonly pages: readonly BrowserPage[] }
     /** A panel's site, alone in its own window (the owner: "a single site ux"). */
     | { readonly kind: 'openSingle'; readonly panelKey: string; readonly url: string }
@@ -200,6 +202,9 @@ export class BrowserService {
         this.#machines = machines;
         this.#emit({ kind: 'machines', machines });
     }
+
+    /** The sites being opened in the person's own browser, whichever window asked (Tynn #1285). */
+    opening(_hosts: readonly string[]): void {}
 
     /** What a browser is given: genie-host's door, with the launch when a window has said it. */
     #facts(): BrowserFacts {

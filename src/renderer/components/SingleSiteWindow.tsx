@@ -12,7 +12,10 @@ export function SingleSiteWindow(p: {
     readonly onBack: () => void;
     readonly onForward: () => void;
     readonly onReload: () => void;
-    readonly onPop: () => void;
+    readonly onPop: () => unknown;
+    /** Why the last press did nothing; null when it did (Tynn #1285). */
+    readonly refusal?: string | null;
+    readonly onDismissRefusal?: () => void;
     readonly onOpenInYourBrowser?: (host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
 }) {
     const tab = p.snapshot.tabs.find((t) => t.id === p.snapshot.active) ?? null;

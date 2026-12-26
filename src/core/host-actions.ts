@@ -137,6 +137,10 @@ export const HOST_ACTIONS = {
     'workspace.locate': check,
     // A shell in the workspace, in a window of its own. One more is only one more.
     'terminal.open': check,
+    // A site out of its panel, and back: out or back already, it is. In the person's own browser it opens once more.
+    'site.open-yours': check,
+    'site.pop-back': check,
+    'site.pop-out': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,

@@ -31,6 +31,8 @@ export interface HostButtonProps extends Omit<ComponentProps<typeof Button>, 'on
     refusedAtFoot?: string | undefined;
     /** What the host lists it as, where the button keeps a name of its own: of several that ask the same, the one pressed says why not. */
     listed?: AtWork | undefined;
+    /** Why not is said elsewhere, by whoever draws it: for a window whose page lies over everything it draws there (the Genie browser). */
+    quietly?: true | undefined;
 }
 
 /** Kept by the window, not by the button: a menu closed and opened again still shows what is at work. */
@@ -190,7 +192,7 @@ export function HeldUp({ held }: { held: AtWork }) {
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, refusedAtFoot, listed, disabled, children, className, ref, ...button }: HostButtonProps) {
+export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, refusedAtFoot, listed, quietly: _quietly, disabled, children, className, ref, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
     const asked = useHostWork(action, of, during, refusedOf, listed), { me, refused } = asked;
     const underWay = said || asked.theirs;
