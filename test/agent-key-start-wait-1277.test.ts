@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import { hostAgentKeys } from '../src/main/host-agent-keys.js';
+import { hostTynnRecovery } from '../src/main/host-tynn-recovery.js';
 import { startWait } from '../src/main/start-wait.js';
 import { TynnAccount } from '../src/main/tynn-account.js';
 import type { TynnSessionPort } from '../src/main/tynn-agent-token.js';
@@ -132,6 +133,56 @@ describe('an agent that has a key here', () => {
         await g.starts.within(new Promise<never>(() => {}));
         expect(await g.start(atlas)).toMatchObject({ tools: ['tynn'], note: null });
         expect(c.state.asked).toBe(asked);
+    }, TIME);
+});
+
+describe('the key it started on is refused later', () => {
+    const revoke = (c: ReturnType<typeof computer>) => { c.remote[0]!.tokens[0]!.active = false; };
+    it('in the middle of a turn it is not restarted; when the turn has ended it is, once, without that key', async () => {
+        const c = computer(), atlas = c.agent('atlas');
+        await c.genie().start(atlas);
+        c.state.silent = true;
+        const g = c.genie(), runs: Array<{ tools: string[]; note: string | null }> = [], said: string[] = [];
+        const live = { inTurn: false }, heard: Array<(id: AgentRecord['id']) => void> = [];
+        const begin = async () => { const { tools, note } = await g.start(atlas); runs.push({ tools, note }); };
+        const recovery = hostTynnRecovery({
+            names: (asked) => g.keys.recovery(asked), waiting: () => g.keys.waiting(), recheck: async () => {}, schedule: () => () => {},
+            host: {
+                probe: () => ({ running: true, inTurn: live.inTurn }), subscribe: (listener) => { heard.push(listener); return () => {}; }, notice: () => true,
+                stop: () => { said.push('stopped'); return true; }, ended: async () => ({ verified: true, ended: 1 }) as never,
+                start: async () => { await begin(); return { ok: true }; }, deliverOwed: async () => 0,
+            },
+            record: () => atlas, threadOf: () => 'thread-1', cwdFor: () => workspace,
+        });
+        await begin();
+        expect(runs).toEqual([{ tools: ['tynn'], note: null }]);
+        live.inTurn = true;
+        c.answers(); await settled(); revoke(c);
+        const asked = c.state.asked;
+        await recovery.recover();
+        expect(c.state.asked, 'Tynn was asked, and said no').toBeGreaterThan(asked);
+        for (const tell of heard) tell(atlas.id);
+        await recovery.recover(); await settled();
+        expect(said, 'its turn goes on').toEqual([]);
+        expect(runs).toHaveLength(1);
+        live.inTurn = false;
+        for (const tell of heard) tell(atlas.id);
+        for (let i = 0; i < 200 && runs.length < 2; i++) await settled();
+        await recovery.recover(); await settled();
+        expect(said).toEqual(['stopped']);
+        expect(runs).toHaveLength(2);
+        expect(runs[1]).toMatchObject({ tools: [], note: expect.stringContaining('This agent’s Tynn key on this computer no longer works') as unknown });
+        expect(c.state.minted, 'no other key is made by itself').toBe(1);
+    }, TIME);
+    it.each(['never answers', 'is not signed in to'] as const)('it is not used again at a later start: Tynn %s', async (how) => {
+        const c = computer(), atlas = c.agent('atlas'), g = c.genie();
+        await g.start(atlas);
+        revoke(c);
+        expect((await g.start(atlas)).tools).toEqual([]);
+        if (how === 'never answers') c.state.silent = true; else c.state.signedIn = false;
+        const again = await g.start(atlas);
+        expect(again.tools).toEqual([]);
+        expect(again.note).toContain('This agent’s Tynn key on this computer no longer works');
     }, TIME);
 });
 
