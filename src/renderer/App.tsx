@@ -86,6 +86,7 @@ import { ApprovalHold, ApprovalHoldContext } from './approval-hold.js';
 import { useApprovalAnswers } from './use-approval-answers.js';
 import { useSentAnswers } from './use-sent-answers.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
+import { everyWorkspace } from '../core/press-over.js';
 import { useHostSays, useLetGo } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AuthRequest } from '../core/remote-protocol.js';
@@ -1603,8 +1604,9 @@ function DesktopApp({ bridge }: AppProps) {
     // from the same stream the Agent view reads (`core/chat-view.ts`).
     const { detail: chatDetail, problem: chatProblem } = useAgentDetail(resolvedBridge, chatSubject, false);
     // What was pressed is over once the host shows its outcome, answered or not (Tynn #1285).
+    const allWorkspaces = useMemo(() => everyWorkspace(snapshot), [snapshot.workspaces, snapshot.hibernatedWorkspaces]);
     const knownAccounts = useMemo(() => accountsSnapshot?.providers.flatMap((p) => p.accounts), [accountsSnapshot]);
-    useHostSays({ rows: snapshot.agents, workspaces: snapshot.workspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined, featuresAtWork: features.atWork ?? NO_WORK, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
+    useHostSays({ rows: snapshot.agents, workspaces: allWorkspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined, featuresAtWork: features.atWork ?? NO_WORK, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
 
     useLetGo((kind, { action, of }) => (resolvedBridge?.features ?? NO_FEATURES).act({ kind, action, of }).then((data) => { setFeatures((cur) => newestSnapshot(cur, data)); }));
 

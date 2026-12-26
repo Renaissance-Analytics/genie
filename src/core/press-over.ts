@@ -85,3 +85,9 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
     }
     return outcome(action, of, now) === true && (before === null || outcome(action, of, before) !== true);
 }
+
+type Known = readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | null | undefined;
+/** Every workspace of a snapshot, as `HostSays` takes them. `undefined`: not known yet. */
+export function everyWorkspace({ workspaces }: { readonly workspaces: Known; readonly hibernatedWorkspaces?: Known }): HostSays['workspaces'] {
+    return workspaces ?? undefined;
+}

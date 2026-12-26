@@ -7,7 +7,7 @@ import { askedOf } from '../src/core/account-settings.js';
 import { turnNamed } from '../src/core/agent-view.js';
 import { workspacePress } from '../src/core/feature-press.js';
 import { HOST_ACTIONS, type HostActionName } from '../src/core/host-actions.js';
-import { pressOver, type HostSays } from '../src/core/press-over.js';
+import { everyWorkspace, pressOver, type HostSays } from '../src/core/press-over.js';
 import type { LiveSession } from '../src/core/roster.js';
 import { HostButton, hostSays, NO_ANSWER_MS } from '../src/renderer/components/HostButton.js';
 import { TurnStop } from '../src/renderer/components/TurnStop.js';
@@ -128,6 +128,13 @@ describe('a press the host never answered ends when the host shows its outcome',
     it('each action that cannot be repeated has its outcome', () => {
         // `feature.once` is over when the host no longer lists it: test/act-button-1285.test.tsx.
         expect([...Object.keys(ENDS), 'feature.once'].sort()).toEqual((Object.keys(HOST_ACTIONS) as HostActionName[]).filter((a) => !HOST_ACTIONS[a].again).sort());
+    });
+
+    it('a workspace that is hibernated is listed apart by the host: hibernating it is over, and it was not removed', () => {
+        const before = { workspaces: everyWorkspace({ workspaces: [{ id: 'a' }, { id: 'b' }] }) }, slept = { workspaces: everyWorkspace({ workspaces: [{ id: 'b' }], hibernatedWorkspaces: [{ id: 'a', asleep: true }] }) };
+        const of = workspacePress('workspace.hibernate', 'a').of;
+        expect([pressOver('workspace.hibernate', of, before, slept), pressOver('workspace.remove', of, before, slept), pressOver('workspace.remove', of, before, { workspaces: everyWorkspace({ workspaces: [{ id: 'b' }], hibernatedWorkspaces: [] }) })]).toEqual([true, false, true]);
+        expect(everyWorkspace({ workspaces: null, hibernatedWorkspaces: [] })).toBeUndefined();
     });
 
     it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
