@@ -376,6 +376,9 @@ export class SessionEngineClient {
             case 'updates.failed':
                 this.updates().failedInstall(payload as UpdateFailedRecord);
                 return;
+            case 'updates.noneFailed':
+                this.updates().failedInstall(null);
+                return;
             case 'takeOver.event':
                 this.takeOvers().deliver(payload as TakeOverView);
                 return;

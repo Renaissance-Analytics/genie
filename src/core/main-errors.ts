@@ -35,6 +35,12 @@ import type { UpdateFailedRecord } from './update-failed.js';
  * At most `MAX_MAIN_ERRORS` distinct errors are kept; a new one past that replaces the one seen LEAST recently, and
  * the number replaced is itself a Deck item — nothing leaves the Deck without the person being told.
  *
+ * ## How it reaches the window
+ *
+ * genie-host serves the window's page, and its Deck does not know this book. So the window's process says the book's items to
+ * it on that window's own connection (main/window-errors.ts, main/window-tunnel.ts), and it puts them before its own items in
+ * that window's Deck alone (Tynn #1361): another window, a phone or another machine never has them.
+ *
  * ## Errors before the window exists
  *
  * The book exists from main.ts's first statement, so an error raised while Genie is still starting — before the
@@ -68,6 +74,8 @@ export interface MainError {
     readonly lastAt: number;
     /** `host-copy` only: Try again made the copy. The item then says so and offers Dismiss alone. */
     readonly settled?: boolean;
+    /** `update-failed` only: the record it was made from, which Dismiss clears. */
+    readonly update?: UpdateFailedRecord;
 }
 
 export interface Recorded {
@@ -139,6 +147,7 @@ export function mainErrorTitle(e: MainError): string {
     // Its first line is the title; the lines after it are read when the row is opened (core/deck.ts deckBody).
     if (e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection') return 'Genie recovered from an internal error.';
     if (e.kind === 'host-copy') return (e.settled ? [HOST_COPY_WORDS.madeTitle, ...HOST_COPY_WORDS.madeText] : [HOST_COPY_WORDS.title, ...HOST_COPY_WORDS.text]).join('\n');
+    if (e.kind === 'update-failed') return [e.update?.to ? `Genie’s update to ${e.update.to} was not installed.` : 'Genie’s update was not installed.', 'Genie still runs the version it had.'].join('\n');
     const times = e.count === 1 ? '' : ` — ${e.count} times`;
     // prism-acp 0.21's supervisor could not be built or verified: its drivers refuse to start rather than run uncontained.
     if (e.kind === 'containment-unready') return `Agents cannot start contained: ${e.message.replace(/\.$/, '')}${times}. Until this is fixed an agent will not start, so none is left running uncontained. Each step is in ~/.genie/runtime/lifecycle.log.`;
@@ -148,8 +157,11 @@ export function mainErrorTitle(e: MainError): string {
     return `Genie kept running after an ${KIND_LABEL[e.kind]}: ${e.message}${e.topFrame ? ` (${e.topFrame})` : ''}${times}. The stack is in Genie’s log.`;
 }
 
+/** Opens the log of the update that failed, not the lifecycle log. */
+export const OPEN_UPDATE_LOG_OPTION = 'open-update-log';
 const DISMISS = [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' as const }];
 const OPEN_LOG = { id: 'open-log', label: 'Open the log', tone: 'neutral' as const };
+const OPEN_UPDATE_LOG = { id: OPEN_UPDATE_LOG_OPTION, label: 'Open the log', tone: 'neutral' as const };
 const REPORT = { id: 'report', label: 'Report', tone: 'neutral' as const };
 const RETRY = { id: 'retry', label: 'Try again', tone: 'neutral' as const };
 
@@ -188,9 +200,15 @@ export class MainErrorBook {
     }
 
     record(kind: MainErrorKind, thrown: unknown): Recorded {
+        const recorded = this.#keep(kind, thrown);
+        this.#changed();
+        return recorded;
+    }
+
+    #keep(kind: MainErrorKind, thrown: unknown): Recorded {
         const { message, stack, topFrame } = describeThrown(thrown);
-        // The host's copy is ONE item however it fails (Tynn #693): its error is its detail, so the latest replaces the last.
-        const id = kind === 'host-copy' ? mainErrorId(kind, '', '') : mainErrorId(kind, message, topFrame);
+        // The host's copy is ONE item however it fails (Tynn #693): its error is its detail, so the latest replaces the last. So is a failed update.
+        const id = kind === 'host-copy' || kind === 'update-failed' ? mainErrorId(kind, '', '') : mainErrorId(kind, message, topFrame);
         const at = this.#now();
         const known = this.#errors.find((e) => e.id === id);
         let recorded: Recorded;
@@ -210,11 +228,21 @@ export class MainErrorBook {
             this.#errors = [...this.#errors, fresh];
             recorded = { error: fresh, first: true, log: true };
         }
-        this.#changed();
         return recorded;
     }
 
-    updateFailed(_record: UpdateFailedRecord | null): void {}
+    /**
+     * An update that was not installed (Tynn #1361): one item, the latest failure's. Told again on every connection, so the same one
+     * changes nothing; `null` = none any more.
+     */
+    updateFailed(record: UpdateFailedRecord | null): void {
+        const known = this.#errors.find((e) => e.kind === 'update-failed');
+        if (record === null) { if (known) this.dismiss(known.id); return; }
+        if (known?.update?.at === record.at) return;
+        const { error } = this.#keep('update-failed', record.reason);
+        this.#errors = this.#errors.map((e) => (e.id === error.id ? { ...e, firstAt: record.at, count: 1, update: record } : e));
+        this.#changed();
+    }
 
     list(): readonly MainError[] {
         return this.#errors;
@@ -265,9 +293,9 @@ export class MainErrorBook {
             priority: 'high',
             at: e.firstAt,
             // Actions that do something (Tynn #693): the copy made now, the log opened; then Dismiss.
-            answer: { kind: 'inline', options: e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? [OPEN_LOG, REPORT, ...DISMISS] : e.kind === 'host-copy' && !e.settled ? [RETRY, OPEN_LOG, ...DISMISS] : POINTS_AT_LIFECYCLE_LOG.includes(e.kind) ? [OPEN_LOG, ...DISMISS] : DISMISS },
+            answer: { kind: 'inline', options: e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? [OPEN_LOG, REPORT, ...DISMISS] : e.kind === 'host-copy' && !e.settled ? [RETRY, OPEN_LOG, ...DISMISS] : e.kind === 'update-failed' && e.update ? [OPEN_UPDATE_LOG, ...DISMISS] : POINTS_AT_LIFECYCLE_LOG.includes(e.kind) ? [OPEN_LOG, ...DISMISS] : DISMISS },
             forwardedFrom: null,
-            ...(e.kind === 'host-copy' && !e.settled ? { detail: e.message } : {}),
+            ...((e.kind === 'host-copy' && !e.settled) || e.kind === 'update-failed' ? { detail: e.message } : {}),
             ...(e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? { detail: `Genie kept running, but an operation may not have finished.${e.count > 1 ? ` This happened ${e.count} times.` : ''} Open the log for technical details. If this affected your work, choose Report to describe what happened.` } : {}),
         }));
         if (this.#replaced > 0) {
@@ -302,8 +330,16 @@ export class MainErrorBook {
     }
 }
 
-export async function dismissMainError(book: MainErrorBook, id: string, _clearUpdate: (record: UpdateFailedRecord) => Promise<void>): Promise<boolean> {
-    return book.dismiss(id);
+/**
+ * THE PERSON'S DISMISS. A failed update is kept on the machine until then (Tynn #1361), so its record is cleared first: when that
+ * fails, `clearUpdate` throws why, and the item stays.
+ */
+export async function dismissMainError(book: MainErrorBook, id: string, clearUpdate: (record: UpdateFailedRecord) => Promise<void>): Promise<boolean> {
+    const record = book.list().find((e) => e.id === id)?.update;
+    if (!record) return book.dismiss(id);
+    await clearUpdate(record);
+    // A later failure may have come meanwhile: that one has not been read.
+    return book.list().find((e) => e.id === id)?.update === record ? book.dismiss(id) : true;
 }
 
 /**

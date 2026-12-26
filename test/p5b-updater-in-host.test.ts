@@ -14,8 +14,9 @@ import { SessionEngineServer } from '../src/main/session-engine-server.js';
 import { SessionHost } from '../src/main/session-host.js';
 import type { UpdaterPort } from '../src/main/updater.js';
 import { connectUpdaterLink, runUpdaterHelper } from '../src/main/updater-helper.js';
-import { clearUpdateFailed, hostDrainAgents, readUpdateFailed, relaunchSpec, updaterHelperEnv, UpdatesService, writeUpdateFailed, type HelperLaunch, type UpdaterConfig } from '../src/main/updates-host.js';
+import { clearUpdateFailed, hostDrainAgents, relaunchSpec, updaterHelperEnv, UpdatesService, writeUpdateFailed, type HelperLaunch, type UpdaterConfig } from '../src/main/updates-host.js';
 import type { UpdateFailedRecord, UpdateFailedSource } from '../src/core/update-failed.js';
+import { updateFailedFile } from '../src/main/update-failed-file.js';
 import type { RunningProcess } from '../src/main/upgrade.js';
 
 /**
@@ -538,51 +539,51 @@ describe('electron-updater: the helper mode imports it; main and genie-host neve
     });
 });
 
-describe('a failed install, told to the next window once', () => {
+describe('a failed install, told to every window until it is cleared', () => {
+    const kept = (home: string): UpdateFailedSource => updateFailedFile(home, '2.0.0', () => {});
     const record = (home: string): UpdateFailedRecord => ({ at: 42, reason: 'the update was not installed: Genie was still running from its install after 30 s — pid 4242 (Genie).', log: join(home, 'logs', 'genie-updater.log') });
 
     it('the record round-trips under <home>/runtime/update-failed.json, and clears', () => {
         const home = mkdtempSync(join(tmpdir(), 'p5b-failed-'));
-        expect(readUpdateFailed(home)).toBeNull();
+        expect(kept(home).read()).toBeNull();
         writeUpdateFailed(home, record(home));
         expect(existsSync(join(home, 'runtime', 'update-failed.json'))).toBe(true);
-        expect(readUpdateFailed(home)).toEqual(record(home));
+        expect(kept(home).read()).toEqual(record(home));
         clearUpdateFailed(home);
-        expect(readUpdateFailed(home)).toBeNull();
+        expect(kept(home).read()).toBeNull();
     });
 
-    it('the host reads it at start; the FIRST local window is told, with the log’s path; a second window and a restart are not', async () => {
+    // Restated for Tynn #1361: it was cleared as soon as the first window had been told, so closing that window lost it.
+    it('every local window is told, with the log’s path, and so is the next start, until one of them clears it', async () => {
         const home = mkdtempSync(join(tmpdir(), 'p5b-failed-'));
         writeUpdateFailed(home, record(home));
-        const r = rig({ failed: { read: () => readUpdateFailed(home), clear: () => clearUpdateFailed(home) } });
-        const first = await r.window();
-        const told: UpdateFailedRecord[] = [];
-        // Subscribed after the link, as main is: the notice waits for it.
-        first.replica.onFailedInstall((n) => { if (n) told.push(n); });
-        expect(told).toEqual([record(home)]);
-        expect(readUpdateFailed(home)).toBeNull();
-        const second = await r.window();
-        const toldSecond: UpdateFailedRecord[] = [];
-        second.replica.onFailedInstall((n) => { if (n) toldSecond.push(n); });
-        // CONTROL that the second window would hear one: the first did, over the same path.
-        expect(toldSecond).toEqual([]);
-        // A restart: a new host reads the record again, and there is none.
-        const restarted = rig({ failed: { read: () => readUpdateFailed(home), clear: () => {} } });
-        const third = await restarted.window();
-        const toldThird: UpdateFailedRecord[] = [];
-        third.replica.onFailedInstall((n) => { if (n) toldThird.push(n); });
-        expect(toldThird).toEqual([]);
+        const toldTo = async (host: ReturnType<typeof rig>) => {
+            const { replica } = await host.window();
+            const told: UpdateFailedRecord[] = [];
+            // Subscribed after the link, as main is: the notice waits for it.
+            replica.onFailedInstall((n) => { if (n) told.push(n); });
+            return { replica, told };
+        };
+        const r = rig({ failed: kept(home) });
+        expect((await toldTo(r)).told).toEqual([record(home)]);
+        const second = await toldTo(r);
+        expect(second.told).toEqual([record(home)]);
+        expect(kept(home).read()).toEqual(record(home));
+        expect((await toldTo(rig({ failed: kept(home) }))).told).toEqual([record(home)]);
+        await second.replica.clearFailed(record(home).at);
+        expect(kept(home).read()).toBeNull();
+        expect((await toldTo(rig({ failed: kept(home) }))).told).toEqual([]);
     });
 
     it('a non-local link is never told', async () => {
         const home = mkdtempSync(join(tmpdir(), 'p5b-failed-'));
         writeUpdateFailed(home, record(home));
-        const r = rig({ failed: { read: () => readUpdateFailed(home), clear: () => clearUpdateFailed(home) } });
+        const r = rig({ failed: kept(home) });
         const other = await r.window(false);
         const told: UpdateFailedRecord[] = [];
         other.replica.onFailedInstall((n) => { if (n) told.push(n); });
         expect(told).toEqual([]);
-        expect(readUpdateFailed(home)).toEqual(record(home));
+        expect(kept(home).read()).toEqual(record(home));
     });
 
     it('relaunch: the installed executable (or the AppImage), the window’s own switches, never the updater mode', () => {
@@ -619,14 +620,14 @@ describe('a failed install, told to the next window once', () => {
         expect(windowExitOf(4242)).toBeNull();
     });
 
-    it('wired: the helper records and relaunches; the host reads, clears and relaunches; the window says it on the Deck', () => {
+    it('wired: the helper records and relaunches; the host keeps it and relaunches; the window says it on the Deck', () => {
         const helper = strip('src/main/updater-process.ts');
-        expect(helper).toMatch(/recordFailure: \(reason\) => \{ writeUpdateFailed\(home,/);
+        expect(helper).toMatch(/recordFailure: \(reason, to\) => \{ writeUpdateFailed\(home,/);
         expect(helper).toMatch(/relaunch: \(\) => \{ spawnGenieWindow\(relaunchSpec\(\{ file: process\.execPath, args: process\.argv\.slice\(1\) \}, process\.env\), process\.env\)/);
         const host = strip('src/main/genie-host.ts');
-        expect(host).toMatch(/failed: \{ read: \(\) => readUpdateFailed\(home\), clear: \(\) => \{ clearUpdateFailed\(home\); \} \},/);
+        expect(host).toMatch(/failed: updateFailedFile\(home, runningVersion, say\),/);
         expect(host).toMatch(/handOverFailed: \(reason, launch\) => \{[\s\S]{0,300}writeUpdateFailed\(home,[\s\S]{0,300}spawnGenieWindow\(relaunchSpec\(launch, process\.env\)/);
         const main = strip('src/main/main.ts');
-        expect(main).toMatch(/onFailedInstall\(\(notice\) => \{[\s\S]{0,300}mainErrors\.record\('update-failed'/);
+        expect(main).toMatch(/onFailedInstall\(\(notice\) => \{[\s\S]{0,700}mainErrors\.updateFailed\(isIn \? null : notice\)/);
     });
 });

@@ -29,7 +29,11 @@ export interface TunnelDoorOptions {
     readonly browser?: (connectionId: string) => FeatureBrowser | null;
     /** A window's "the page came back" notice, by the RemoteHost connection its welcome said; null = none (or not this window). */
     readonly notice?: (connectionId: string) => RendererNotice | null;
-    /** Genie's own errors of this window's process, as Deck items; none for a connection that is not its main window's. */
+    /**
+     * What this process recorded of its own (core/main-errors.ts), as Deck items (Tynn #1361); none for a connection that is not its main
+     * window's. They go with the notice, in a field of its message: a genie-host from before reads the notice alone, while an
+     * op it does not know would close the window's connection.
+     */
     readonly errors?: (connectionId: string) => readonly DeckItem[];
     readonly newId?: () => string;
     /** This door is main's own protocol client (own-protocol-client.ts), never a page's: its tunnels open as `own`. */
@@ -57,7 +61,9 @@ export function tunnelDoor(door: ServerTransport, link: TunnelLink, options: Tun
         if (options.browser && c.connectionId !== null) link.send('browser', tunnel, options.browser(c.connectionId));
     };
     const sayNotice = (tunnel: string, c: Carried) => {
-        if (options.notice && c.connectionId !== null) link.send('notice', tunnel, options.notice(c.connectionId));
+        if (c.connectionId === null || (!options.notice && !options.errors)) return;
+        const notice = options.notice?.(c.connectionId) ?? null, errors = options.errors?.(c.connectionId) ?? [];
+        link.send('notice', tunnel, errors.length > 0 ? { ...notice, errors } : notice);
     };
     const drop = (tunnel: string, c: Carried) => {
         if (carried.get(tunnel) !== c) return;
@@ -103,7 +109,7 @@ export function tunnelDoor(door: ServerTransport, link: TunnelLink, options: Tun
         });
     });
     return {
-        // What the window owns changed (its browser pane, its notice): said again for every connection it carries.
+        // What the window owns changed (its browser pane, its notice, its own errors): said again for every connection it carries.
         refreshWindow: () => { for (const [tunnel, c] of carried) { sayBrowser(tunnel, c); sayNotice(tunnel, c); } },
         dispose: () => {
             offDoor(); offFrame(); offDown();

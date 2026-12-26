@@ -15,7 +15,7 @@ describe('main.ts wires the error policy', () => {
     it('the policy is installed exactly once, on `process`, with the book the Deck reads', () => {
         const src = main();
         // Tynn #693 added the Deck's "make the host copy now" (retryHostCopy) to the same import.
-        expect(src).toMatch(/^import \{ MainErrorBook, installMainErrorPolicy, retryHostCopy \} from '\.\.\/core\/main-errors\.js';$/m);
+        expect(src).toMatch(/^import \{ MainErrorBook, dismissMainError, installMainErrorPolicy, retryHostCopy \} from '\.\.\/core\/main-errors\.js';$/m);
         expect(src.match(/installMainErrorPolicy\(/g) ?? []).toHaveLength(1);
         expect(src).toMatch(/^const mainErrors = new MainErrorBook\(\);\ninstallMainErrorPolicy\(process, mainErrors\);$/m);
         // Nothing else in main.ts listens for these: one listener each, and it is the policy's.
@@ -35,13 +35,13 @@ describe('main.ts wires the error policy', () => {
         }
     });
 
-    it('what it records is on the Deck, refreshed at once, and the Deck’s Dismiss reaches it', () => {
+    // What is DRAWN is proved from this process to the page in window-errors-shown-1361.test.tsx: the lines that stood here were
+    // right while nothing was drawn (Tynn #1361). Here is only that main.ts joins the parts that test runs.
+    it('main gives the book’s items to the main window’s tunnel, says them again at every change, and the Deck’s Dismiss reaches it', () => {
         const src = main();
-        // On the Deck through this window's own features (mainErrors.deckItems below), and at once on the tray's count: since
-        // Tynn #998 (2g-4b1) not through the window registry's Deck, which nothing read.
-        // AT ONCE: a recorded error says this window's features again down the tunnel, so the in-app Deck shows it now.
-        expect(src).toMatch(/mainErrors\.onChange\(\(\) => \{ requestFeaturePush\(\); \}\);/);
-        expect(src.indexOf('mainErrors.onChange(() => { requestFeaturePush(); });')).toBeGreaterThan(src.indexOf('requestFeaturePush = pushFeatures;'));
+        const tunnel = src.slice(src.indexOf('tunnelDoor(localDoor, tunnelLinkOf('), src.indexOf('sayErrors(mainErrors,'));
+        expect(tunnel).toMatch(/errors: \(connectionId\) => \{\s*const contents = localDoor\.contentsFor\(connectionId\);\s*return contents && contents\.id === window\?\.webContents\.id \? mainErrors\.deckItems\(\) : \[\];/);
+        expect(src.indexOf('sayErrors(mainErrors, () => { requestFeaturePush(); });')).toBeGreaterThan(src.indexOf('requestFeaturePush = pushFeatures;'));
         expect(src).toMatch(/const pushFeatures = \(\) => \{\s*windowTunnel\.refreshWindow\(\);/);
         // The tray's waiting count went with the client's tray (Tynn #1058 L5): the launcher's tray reads the host's Deck.
         expect(src).not.toMatch(/refreshTrayWaiting|trayWaiting/);
@@ -50,7 +50,7 @@ describe('main.ts wires the error policy', () => {
         expect(src).toContain('featureEffectNow = ownFeatureUi;');
         // Tynn #693: the Deck's actions on a recorded error, each reaching the book: Dismiss, the host copy made now, the log.
         expect(ports).toMatch(/^\s*mainErrors: \{$/m);
-        expect(ports).toMatch(/^\s*dismiss: \(id\) => mainErrors\.dismiss\(id\),$/m);
+        expect(ports).toMatch(/^\s*dismiss: \(id\) => dismissMainError\(mainErrors, id, \(update\) => clearFailedUpdate\(update\.at\)\),$/m);
         expect(ports).toMatch(/^\s*retryHostCopy: \(id\) => retryHostCopy\(mainErrors, id, \(\) => remakeHostCopy\(\)\),$/m);
     });
 });

@@ -9,7 +9,8 @@ import { dismissMainError, MainErrorBook } from '../src/core/main-errors.js';
 import { updateIsIn, type UpdateFailedRecord, type UpdateFailedSource } from '../src/core/update-failed.js';
 import { SessionEngineClient } from '../src/main/session-engine-client.js';
 import { SessionEngineServer } from '../src/main/session-engine-server.js';
-import { updateFailedFile, updateLogToOpen } from '../src/main/update-failed-file.js';
+import { updateFailedFile } from '../src/main/update-failed-file.js';
+import { updateLogToOpen } from '../src/main/update-log.js';
 import { UpdatesService, writeUpdateFailed } from '../src/main/updates-host.js';
 
 /**
@@ -163,7 +164,7 @@ describe('its notice', () => {
     it('needs the person, says what happened and why, and opens its log', () => {
         const item = book().deckItems()[0]!;
         expect(noticeClass(item)).toBe('action');
-        expect(item.title.split('\n')).toEqual(['Genie’s update to 2.0.0-beta.70 was not installed.', 'Genie is still the version it was.']);
+        expect(item.title.split('\n')).toEqual(['Genie’s update to 2.0.0-beta.70 was not installed.', 'Genie still runs the version it had.']);
         expect(item.detail).toBe('Genie was still running after 30 s.');
         expect(item.answer.kind === 'inline' ? item.answer.options.map((o) => o.label) : []).toEqual(['Open the log', 'Dismiss']);
         expect(resolveDeckAnswer(item, 'open-update-log', '')).toEqual({ kind: 'open-lifecycle-log', id: item.id });

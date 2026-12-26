@@ -27,7 +27,8 @@ export class UpdatesReplica {
     readonly #installing = new Set<(scope: UpdateScope | undefined) => void>();
     #told = false;
     readonly #failedListeners = new Set<(notice: UpdateFailedRecord | null) => void>();
-    #failedPending: UpdateFailedRecord | null = null;
+    /** `undefined`: the host has not said. */
+    #failedPending: UpdateFailedRecord | null | undefined;
 
     constructor(call: (method: string, args: readonly unknown[]) => Promise<unknown>, pid: number) {
         this.#call = call;
@@ -99,18 +100,19 @@ export class UpdatesReplica {
         await this.#call('launch', [launch]);
     }
 
-    /** Why the last install did not happen, told once to the first window after it (a later subscriber still hears it). */
+    /** Why the last install did not happen, on every connection; `null` = none (any more). A later subscriber still hears it. */
     onFailedInstall(listener: (notice: UpdateFailedRecord | null) => void): () => void {
         this.#failedListeners.add(listener);
         const pending = this.#failedPending;
-        if (pending !== null) { this.#failedPending = null; listener(pending); }
+        if (pending !== undefined) { this.#failedPending = undefined; listener(pending); }
         return () => { this.#failedListeners.delete(listener); };
     }
 
-    async clearFailed(_at: number): Promise<void> {}
+    /** The person put that failure away: its record is cleared on the host. Throws why, when it could not be. */
+    async clearFailed(at: number): Promise<void> { await this.#call('clearFailed', [at]); }
 
     /** The host's `updates.failed`: to the listeners now, or held for the first. */
-    failedInstall(notice: UpdateFailedRecord): void {
+    failedInstall(notice: UpdateFailedRecord | null): void {
         if (this.#failedListeners.size === 0) { this.#failedPending = notice; return; }
         for (const l of [...this.#failedListeners]) l(notice);
     }

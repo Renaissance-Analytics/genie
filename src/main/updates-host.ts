@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, isAbsolute } from 'node:path';
 import { channelFrom, type UpdateChannel } from '../core/update-channel.js';
 import type { AgentId } from '../core/identity.js';
@@ -95,6 +95,7 @@ export interface UpdatesServiceOptions {
     readonly installWaitMs?: number;
     readonly defer?: (fn: () => void, ms: number) => void;
     readonly log?: (line: string) => void;
+    /** The update that was not installed, if one was not: said to every local window as it connects, until its Dismiss (Tynn #1361). */
     readonly failed?: UpdateFailedSource;
     /** The helper could not be handed the install (it went): record why and start Genie again. */
     readonly handOverFailed?: (reason: string, launch: HelperLaunch) => void;
@@ -109,25 +110,16 @@ export interface UpdatesServiceOptions {
     readonly openLauncher?: () => Promise<boolean>;
 }
 
-const failedFile = (home: string): string => join(home, 'runtime', 'update-failed.json');
-
-export function readUpdateFailed(home: string): UpdateFailedRecord | null {
-    try {
-        const raw = JSON.parse(readFileSync(failedFile(home), 'utf8')) as Partial<UpdateFailedRecord>;
-        if (typeof raw.at !== 'number' || typeof raw.reason !== 'string' || typeof raw.log !== 'string') return null;
-        return { at: raw.at, reason: raw.reason, log: raw.log };
-    } catch {
-        return null;
-    }
-}
+/** Why the last install did not happen (core/update-failed.ts), as the updater leaves it (update-failed-file.ts reads it). */
+export const updateFailedPath = (home: string): string => join(home, 'runtime', 'update-failed.json');
 
 export function writeUpdateFailed(home: string, record: UpdateFailedRecord): void {
     mkdirSync(join(home, 'runtime'), { recursive: true });
-    writeFileSync(failedFile(home), JSON.stringify(record));
+    writeFileSync(updateFailedPath(home), JSON.stringify(record));
 }
 
 export function clearUpdateFailed(home: string): void {
-    rmSync(failedFile(home), { force: true });
+    rmSync(updateFailedPath(home), { force: true });
 }
 
 /**
@@ -210,13 +202,11 @@ export class UpdatesService {
     #windowPids: number[] = [];
     /** Every local window linked now, by its link, with its pid (Tynn #898): each is spared by the teardown and waited for. */
     readonly #windows = new Map<string, number>();
-    #failed: UpdateFailedRecord | null;
     /** The launcher's own update, being waited for before an install. */
     #first: Promise<void> | null = null;
 
     constructor(options: UpdatesServiceOptions) {
         this.#options = options;
-        this.#failed = options.failed?.read() ?? null;
         this.#launch = options.defaultLaunch;
         const port: UpdaterPort = {
             configure: (config) => {
@@ -282,13 +272,9 @@ export class UpdatesService {
         this.#host.setChannel(channel);
     }
 
-    /** Why the last install did not happen, for the first local window after it: taken once, and the record cleared. */
-    takeFailed(): UpdateFailedRecord | null {
-        const failed = this.#failed;
-        if (failed === null) return null;
-        this.#failed = null;
-        try { void this.#options.failed?.clear(); } catch (error) { this.#log(`updater: the failed-install record could not be cleared: ${error instanceof Error ? error.message : String(error)}`); }
-        return failed;
+    /** The update that was not installed, for a window that connects: until the person puts it away, or it is in. */
+    failed(): UpdateFailedRecord | null {
+        try { return this.#options.failed?.read() ?? null; } catch (error) { this.#log(`updater: the record of a failed update could not be read: ${error instanceof Error ? error.message : String(error)}`); return null; }
     }
 
     /** A window's (or, through it, an owner's remote) call. */
@@ -316,6 +302,16 @@ export class UpdatesService {
                 return this.#host.refreshNotes();
             case 'lastInstall':
                 return this.#host.lastInstall();
+            case 'clearFailed': {
+                if (!caller.window) throw new Error('Only a local window puts a failed update away.');
+                const kept = this.failed();
+                if (kept === null) return null;
+                if (kept.at !== args[0]) throw new Error('A newer update was not installed either, so nothing was put away. Open Genie again to see it.');
+                try { await this.#options.failed?.clear(); } catch (error) {
+                    throw new Error(`Genie could not put this away: ${error instanceof Error ? error.message : String(error)}. It stays until it can.`, { cause: error });
+                }
+                return null;
+            }
             case 'setChannel':
                 this.setChannel(channelFrom(args[0]));
                 return null;

@@ -1,4 +1,9 @@
-/** An update that was not installed: why, and which one. */
+import { compareVersions } from './host-version.js';
+
+/**
+ * AN UPDATE THAT WAS NOT INSTALLED (Tynn #1361): kept on this machine, and said in its window until the person puts it away or
+ * the update is in. It was cleared as soon as one window had been told, so closing that window lost it.
+ */
 export interface UpdateFailedRecord {
     /** Epoch ms; it names this failure. */
     readonly at: number;
@@ -12,15 +17,25 @@ export interface UpdateFailedRecord {
 
 /** Where a failed update is kept, and cleared by the person's Dismiss. The updater's file is one; another installer is one more. */
 export interface UpdateFailedSource {
+    /** The latest failure still to be said, read each time it is asked. Never throws. */
     read(): UpdateFailedRecord | null;
     /** Throws, in words, when it could not be cleared. */
     clear(): void | Promise<void>;
 }
 
-export function updateFailedOf(_value: unknown): UpdateFailedRecord | null {
-    return null;
+const version = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
+
+/** A record as it was written; null for anything else. */
+export function updateFailedOf(value: unknown): UpdateFailedRecord | null {
+    if (typeof value !== 'object' || value === null) return null;
+    const v = value as Record<string, unknown>;
+    if (typeof v.at !== 'number' || !Number.isFinite(v.at) || typeof v.reason !== 'string' || typeof v.log !== 'string') return null;
+    const to = version(v.to), from = version(v.from);
+    return { at: v.at, reason: v.reason, log: v.log, ...(to === null ? {} : { to }), ...(from === null ? {} : { from }) };
 }
 
-export function updateIsIn(_record: UpdateFailedRecord, _running: string): boolean {
-    return false;
+/** Whether what runs now is that update, or a later one: then nothing is left to say. With no version known, never. */
+export function updateIsIn(record: UpdateFailedRecord, running: string): boolean {
+    if (record.to) return compareVersions(running, record.to) >= 0;
+    return record.from ? compareVersions(running, record.from) > 0 : false;
 }
