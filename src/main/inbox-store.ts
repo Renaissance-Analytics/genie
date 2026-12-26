@@ -413,7 +413,7 @@ export class InboxStore {
             const attachment = message.attachments.find((a) => a.id === attachmentId);
             if (!attachment) continue;
             // Said to the person as it is: by its name, without the path it was kept under.
-            const bytes = await readFile(join(this.attachmentsDir, attachment.sha256)).catch((error: NodeJS.ErrnoException) => { throw error.code === 'ENOENT' ? new Error(`${attachment.name} is not on this machine any more.`) : error; });
+            const bytes = await readFile(join(this.attachmentsDir, attachment.sha256)).catch((error: NodeJS.ErrnoException) => { throw error.code === 'ENOENT' ? new Error(`${attachment.name} is not kept any more.`) : error; });
             return { name: attachment.name, bytes };
         }
         throw new Error(`no attachment ${attachmentId}`);

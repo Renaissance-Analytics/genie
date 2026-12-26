@@ -96,7 +96,7 @@ describe('attachments', () => {
         await writeFile(file, '# the plan');
         const msg = await services.inbox.send({ from: 'agent_atlas' as never, to: 'human' as never, text: 'see attached', attachments: [file], workspaceRoot: dir });
         await rm(services.inbox.attachmentsDir, { recursive: true, force: true });
-        await expect(handleFeatureAction(services, { kind: 'inbox.attachment', attachmentId: msg.attachments[0]!.id }, state)).rejects.toThrow(/^plan[.]md is not on this machine any more[.]$/);
+        await expect(handleFeatureAction(services, { kind: 'inbox.attachment', attachmentId: msg.attachments[0]!.id }, state)).rejects.toThrow(/^plan[.]md is not kept any more[.]$/);
     });
 });
 

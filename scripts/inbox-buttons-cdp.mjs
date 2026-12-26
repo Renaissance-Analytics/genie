@@ -129,7 +129,7 @@ try {
     // WHY A FILE WAS NOT SAVED: it is not on the disk any more.
     check(await click(p, MISSING) && await has(p, WHY), '4-why-not-is-said-at-its-button', await text(p, WHY));
     const why = await fits(p, WHY);
-    check(why?.fits && why.says.includes('is not on this machine any more') && !/ENOENT|att_/.test(why.says), '4b-it-can-be-read', words(why));
+    check(why?.fits && why.says.includes('is not kept any more') && !/ENOENT|att_/.test(why.says), '4b-it-can-be-read', words(why));
     await p.shot(join(OUT, '4-a-file-was-not-saved.png'));
     check(await click(p, `${WHY} [data-action="refusal-dismiss"]`) && await gone(p, WHY), '4c-put-away');
 
