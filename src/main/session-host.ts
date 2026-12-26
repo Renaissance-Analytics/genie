@@ -17,7 +17,8 @@ import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
 import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
-import { codexConfigFiles, codexFileProblem, codexGiven, reportedAsGiven, type CodexGiven } from './codex-server-names.js';
+import { codexConfigFiles, codexFileInvalid, codexFileProblem, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven, type CodexGiven } from './codex-server-names.js';
+import { leftOutWords, type McpLeftOut } from '../core/codex-not-used.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { Comms } from '../core/comms.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
@@ -216,7 +217,7 @@ import type { StartWhy } from '../core/start-why.js';
 
 /** Injected so a test can run this host without spawning a provider CLI. */
 /** `extras.mcpServers`: the MCP servers this session starts with (Genie's own, with the agent's caller key). */
-export type DriverFor = (record: AgentRecord, cwd: string, resumeSessionId: string | null, extras?: { account?: AccountRecord; mcpServers?: readonly McpServer[]; untrusted?: GenieInstructionFiles; serviceEnv?: Readonly<Record<string, string>>; /** The MCP servers its workspace has off by default (Tynn #628). */ workspaceMcpOff?: readonly string[]; /** Codex's own entries of Genie's names, off for this run (codex-server-names.ts). */ mcpHeldOff?: readonly string[] }) => SessionDriverFactory | null;
+export type DriverFor = (record: AgentRecord, cwd: string, resumeSessionId: string | null, extras?: { account?: AccountRecord; mcpServers?: readonly McpServer[]; untrusted?: GenieInstructionFiles; serviceEnv?: Readonly<Record<string, string>>; /** The MCP servers its workspace has off by default (Tynn #628). */ workspaceMcpOff?: readonly string[]; /** Codex's own entries of Genie's names, off for this run (codex-server-names.ts). */ mcpHeldOff?: readonly string[]; /** What Codex is told at its launch of the entries left out (codex-server-names.ts `codexLeftOutArgs`). */ codexArgs?: readonly string[] }) => SessionDriverFactory | null;
 
 /**
  * THE AGENT'S SERVICE VARIABLES, AS PRISM-ACP TAKES THEM (the owner, 2026-10-16: "ONLY let through Genie-managed
@@ -660,7 +661,7 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
             })));
 
         case 'codex':
-            return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...codexDriverAccountOptions(extras?.account, launch), ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? [], extras?.mcpHeldOff ?? []), ...codexConfigOptions(extras?.untrusted ?? null, record) }, driverEvents(options.events));
+            return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...(extras?.codexArgs?.length ? { binaryArgs: [...(launch.binaryArgs ?? []), ...extras.codexArgs] } : {}), ...codexDriverAccountOptions(extras?.account, launch), ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? [], extras?.mcpHeldOff ?? []), ...codexConfigOptions(extras?.untrusted ?? null, record) }, driverEvents(options.events));
 
         default:
             return null;
@@ -817,6 +818,8 @@ export class SessionHost {
     readonly #onPersonTurn: ((agentId: AgentId) => void) | undefined;
     readonly #onHeadroom: ((provider: string, headroom: Headroom, stamp?: ReadingStamp) => void) | undefined;
     readonly #onDesignAuth: ((agentId: string, event: import('../core/design-auth.js').DesignAuthEvent, accountId: string) => void) | undefined;
+    readonly #noteLeftOut: ((agentId: AgentId, left: readonly McpLeftOut[]) => Promise<readonly McpLeftOut[]>) | undefined;
+    readonly #codexSwitchOffered: ((record: AgentRecord) => boolean) | undefined;
     readonly #onMcpServers: ((agentId: AgentId, reports: readonly McpServerReport[]) => void) | undefined;
     /** The workspace's managed-service variables now, for a session starting (serviceEnvDriverOptions). Absent = none. */
     readonly #serviceEnvFor: ((workspaceId: string) => Readonly<Record<string, string>>) | undefined;
@@ -989,6 +992,10 @@ export class SessionHost {
         onDesignAuth?: (agentId: string, event: import('../core/design-auth.js').DesignAuthEvent, accountId: string) => void;
         /** Each MCP server's state as an agent's provider reports it (genie#1202): main decides whether one is missing. */
         onMcpServers?: (agentId: AgentId, reports: readonly McpServerReport[]) => void;
+        /** The entries of Codex's files an agent was started without (Tynn #1246), kept on its record; back come those not said yet. */
+        noteLeftOut?: (agentId: AgentId, left: readonly McpLeftOut[]) => Promise<readonly McpLeftOut[]>;
+        /** Whether the damaged entry of a workspace's .codex/config.toml can be switched off (codex-config-off.ts). */
+        codexSwitchOffered?: (record: AgentRecord) => boolean;
         serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
         /** Make that account's folder ready for a launch in it (Tynn #1182). Never throws. */
         prepareAccount?: (account: AccountRecord) => void;
@@ -1069,6 +1076,8 @@ export class SessionHost {
         this.#onHeadroom = options.onHeadroom;
         this.#onDesignAuth = options.onDesignAuth;
         this.#onMcpServers = options.onMcpServers;
+        this.#noteLeftOut = options.noteLeftOut;
+        this.#codexSwitchOffered = options.codexSwitchOffered;
         this.#serviceEnvFor = options.serviceEnvFor;
         this.#prepareAccount = options.prepareAccount;
         this.#accountReady = options.accountReady;
@@ -1460,10 +1469,12 @@ export class SessionHost {
         // CODEX MERGES A SERVER INTO ITS FILES' ENTRY OF THAT NAME (Tynn #1230): beside one that is not Genie's, Genie's own goes by
         // another name. Its files are read at each launch, and everything after this knows the servers by Genie's names.
         let given: CodexGiven | null = null;
-        const handedOver = (servers: readonly McpServer[]): { mcpServers: readonly McpServer[]; mcpHeldOff?: readonly string[] } => {
+        const handedOver = (servers: readonly McpServer[]): { mcpServers: readonly McpServer[]; mcpHeldOff?: readonly string[]; codexArgs?: readonly string[] } => {
             if (record.provider !== 'codex') return { mcpServers: servers };
-            given = codexGiven(servers, codexConfigFiles(cwd, account?.configDir ?? legacyProviderHomes().codex));
-            return { mcpServers: given.servers, mcpHeldOff: given.off };
+            const codexHome = account?.configDir ?? legacyProviderHomes().codex;
+            given = codexGiven(servers, codexConfigFiles(cwd, codexHome), undefined, codexManagedFile(codexHome));
+            // An entry Codex would not start with is left out of this start (Tynn #1246).
+            return { mcpServers: given.servers, mcpHeldOff: [...new Set([...given.off, ...given.leftOut.keys()])], codexArgs: codexLeftOutArgs(given.leftOut) };
         };
         const serviceEnv = this.#serviceEnvFor?.(record.workspaceId) ?? {};
         // Its account's folder follows the main one (Tynn #1182): made ready now, so a change there reaches this start.
@@ -1592,7 +1603,11 @@ export class SessionHost {
             store: this.#store(),
             driverFactory,
             cliMissing: () => missingCli(record.provider),
-            problemWords: (problem) => (given === null ? null : codexFileProblem(problem, given.broken)),
+            problemWords: (problem) => {
+                const words = given === null ? null : codexFileProblem(problem, given.broken);
+                // One of the workspace's own files that is not valid TOML: the card can switch the damaged entry off (Tynn #1246).
+                return words !== null && codexFileInvalid(problem) && this.#codexSwitchOffered?.(record) === true ? { cause: 'unknown', words, said: [], ended: null, switchOff: 'codex-entry' } : words;
+            },
             runId,
             clock: () => this.#clock(),
             ...(record.threadId ? { resumeSessionId: record.threadId } : {}),
@@ -1604,6 +1619,7 @@ export class SessionHost {
             onStartSettled: (ok) => {
                 if (startReport !== null) clearTimeout(startReport);
                 if (this.#running.get(record.id)?.session === session) startPhase(ok ? 'ready' : 'failed');
+                if (ok && record.provider === 'codex') void this.#sayLeftOut(record.id, given?.left ?? [], session);
                 if (ok && entry.sayRunning === true && this.#running.get(record.id)?.session === session) this.#trackMove(this.#moveIsUp(record.id, entry));
                 // A move to a new account that did not come up goes back to the account it came from, same thread (Tynn #1011).
                 if (!ok && entry.movedFrom && this.#running.get(record.id)?.session === session) this.#moveBack(record, cwd, entry.movedFrom, entry.account, session.failure ?? session.recentStderr.at(-1) ?? null);
@@ -2972,9 +2988,16 @@ export class SessionHost {
         return true;
     }
 
-    /** One line of Genie's in its chat, nothing being wrong (Tynn #1226). It is kept with the conversation, ended run or not. */
-    chatNotice(agentId: AgentId, words: string): void {
-        this.#running.get(agentId)?.session.notice(words, { level: 'info', chat: true });
+    /** What this start left out is kept at every start; the chat hears of it when it is new, or another entry than before. */
+    async #sayLeftOut(agentId: AgentId, left: readonly McpLeftOut[], session: AgentSession): Promise<void> {
+        const fresh = await (this.#noteLeftOut?.(agentId, left) ?? Promise.resolve(left)).catch(() => left);
+        const words = leftOutWords(fresh);
+        if (words !== null) session.notice(words, { level: 'info', chat: true });
+    }
+
+    /** One line of Genie's in its chat, nothing being wrong (Tynn #1226). It is kept with the conversation, ended run or not. `switchedOff`: the entry its button puts back. */
+    chatNotice(agentId: AgentId, words: string, switchedOff?: string): void {
+        this.#running.get(agentId)?.session.notice(words, { level: 'info', chat: true, ...(switchedOff === undefined ? {} : { switchedOff }) });
         this.#emit(agentId);
     }
 

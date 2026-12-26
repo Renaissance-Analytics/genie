@@ -1,5 +1,6 @@
 import { startFixOf, type StartFailure, type StartFix } from '../core/claude-start-failure.js';
 import { repairAsk, repairedWords, type ClaudeConfigRepair } from '../core/claude-config-repair.js';
+import { switchedOffWords, switchOffAsk, type CodexSwitchOff } from '../core/codex-not-used.js';
 import { needsFullControl } from '../core/full-control.js';
 import type { StartFixAnswer } from './components/StartFailureCard.js';
 import { toolchainRefusalOf, type FeatureAction, type FeatureData } from './features.js';
@@ -8,7 +9,7 @@ type Answer = { readonly ok: true } | { readonly ok: false; readonly reason: str
 
 /** The part of a phone's connection the buttons use. */
 export interface PhoneBridge {
-    readonly agents: { readonly restart: (agentId: string, kind: 'graceful' | 'fresh') => Promise<Answer>; readonly repairClaudeConfig: (agentId: string, agreed: string | null) => Promise<ClaudeConfigRepair> };
+    readonly agents: { readonly restart: (agentId: string, kind: 'graceful' | 'fresh') => Promise<Answer>; readonly repairClaudeConfig: (agentId: string, agreed: string | null) => Promise<ClaudeConfigRepair>; readonly switchOffCodexEntry: (agentId: string, agreed: string | null) => Promise<CodexSwitchOff> };
     readonly features: { readonly act: (action: FeatureAction) => Promise<FeatureData> };
 }
 
@@ -22,6 +23,8 @@ export interface StartFixActions {
     readonly signIn: (agentId: string) => Promise<Answer>;
     /** Claude Code's damaged .claude.json: `null` asks for the plan, its `agreed` does it (Tynn #1226). */
     readonly repair: (agentId: string, agreed: string | null) => Promise<ClaudeConfigRepair>;
+    /** The damaged entry of a workspace's .codex/config.toml (Tynn #1246), asked and done the same way. */
+    readonly switchOff: (agentId: string, agreed: string | null) => Promise<CodexSwitchOff>;
     readonly act: (action: FeatureAction) => Promise<FeatureData>;
 }
 
@@ -51,6 +54,7 @@ export function phoneStartFixes(bridge: PhoneBridge, host: string): StartFixActi
         // for from a phone, it would start a sign-in nobody can finish.
         signIn: () => Promise.resolve({ ok: false, reason: signInThere(host) }),
         repair: (agentId, agreed) => bridge.agents.repairClaudeConfig(agentId, agreed),
+        switchOff: (agentId, agreed) => bridge.agents.switchOffCodexEntry(agentId, agreed),
         act: (action) => bridge.features.act(action),
     };
 }
@@ -70,6 +74,17 @@ export async function fixStart(agentId: string, fix: StartFix, actions: StartFix
             const started = await actions.restart(agentId);
             // The file is right either way: a start that is refused after it says both.
             return started.ok ? { ok: true, done: `${put} The agent is starting.` } : { ok: false, reason: `${put} ${started.reason}` };
+        };
+        return step(null);
+    }
+    if (fix === 'switch-off') {
+        const step = async (agreed: string | null): Promise<StartFixAnswer> => {
+            const answer = await actions.switchOff(agentId, agreed);
+            if (!answer.ok) return { ok: false, reason: answer.reason };
+            if (!answer.done) return { ok: false, ask: { ...switchOffAsk(answer.plan), busy: 'Switching off…', go: () => step(answer.plan.agreed) } };
+            const off = switchedOffWords(answer.off);
+            const started = await actions.restart(agentId);
+            return started.ok ? { ok: true, done: `${off} The agent is starting.` } : { ok: false, reason: `${off} ${started.reason}` };
         };
         return step(null);
     }

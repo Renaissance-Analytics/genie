@@ -412,7 +412,7 @@ export interface AgentSessionOptions {
     /** The provider's CLI when it is not on this machine, looked for now; `null` when it is there. Asked when the CLI could not be started. */
     cliMissing?: () => InstallableCli | null;
     /** What to say of a provider's own problem, when Genie knows more than it says (Tynn #1230); `null` = its own words. */
-    problemWords?: (problem: string) => string | null;
+    problemWords?: (problem: string) => string | StartFailure | null;
     /** Resume this provider-side conversation instead of starting a fresh one. */
     resumeSessionId?: string | null;
     /**
@@ -1716,8 +1716,9 @@ export class AgentSession {
                     if (this.#failure === null) {
                         // prism-acp's refusal of an old Claude Code becomes what to do (core/claude-cli-version.ts).
                         const missing = LAUNCH_FAILED.test(problem) ? this.#options.cliMissing?.() ?? null : null;
-                        this.#startFailure = missing === null ? null : cliNotInstalled(missing);
-                        this.#failure = this.#startFailure?.words ?? this.#options.problemWords?.(problem) ?? startProblemWords(providerProblemWords(problem));
+                        const told = missing === null ? this.#options.problemWords?.(problem) ?? null : cliNotInstalled(missing);
+                        this.#startFailure = typeof told === 'string' ? null : told;
+                        this.#failure = (typeof told === 'string' ? told : told?.words) ?? startProblemWords(providerProblemWords(problem));
                         this.#failedAt = this.#now();
                         // Its last lines tell why, once its process is gone; one that does not go is told as it is.
                         if (this.#failure === QUIT_AT_START) this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
@@ -1790,7 +1791,7 @@ export class AgentSession {
                     if (this.#startFailure) {
                         this.#failure = this.#startFailure.words;
                         // These lines go to the ledger and to the screen: without the secrets an error may quote.
-                        this.#stderr = this.#startFailure.repair ? [...this.#startFailure.said] : this.#stderr.map(shownLine);
+                        this.#stderr = this.#startFailure.repair || this.#startFailure.switchOff ? [...this.#startFailure.said] : this.#stderr.map(shownLine);
                         // As a turn refused for want of a login: Genie brings the agent back once the person is signed in.
                         if (this.#startFailure.cause === 'signed-out') this.#signedOut = true;
                     }
@@ -2544,8 +2545,8 @@ export class AgentSession {
 
     /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
      * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
-    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean } = {}): void {
-        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}) });
+    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean; readonly switchedOff?: string } = {}): void {
+        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }) });
         this.#changed();
     }
 

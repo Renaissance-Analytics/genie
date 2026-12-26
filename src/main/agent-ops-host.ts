@@ -13,6 +13,7 @@ import { withMcpServer } from '../core/agent-mcp.js';
 import { appWakeCapOf, parseAppWakeCap, type AppWakeCap } from '../core/app-inbox.js';
 import type { AgentPermissions, AgentRecord } from '../core/identity.js';
 import { repairedNotice, type ClaudeConfigRepair } from '../core/claude-config-repair.js';
+import { switchedOffNotice, type CodexPutBack, type CodexSwitchOff } from '../core/codex-not-used.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { StartWhy } from '../core/start-why.js';
 import { parseIssueWatchSetting, type IssueWatchSetting } from '../core/issue-watch.js';
@@ -139,7 +140,12 @@ export interface AgentOpsPorts {
     /** Claude Code's .claude.json of the account in use (Tynn #1226): the plan, or the repair once `agreed` to. Absent = refused. */
     repairClaudeConfig?(agreed: string | null): Promise<ClaudeConfigRepair>;
     /** One line of Genie's in the agent's chat. Absent = nothing is said there. */
-    chatNotice?(id: AgentRecord['id'], words: string): void;
+    chatNotice?(id: AgentRecord['id'], words: string, switchedOff?: string): void;
+    /** The damaged entry of its workspace's .codex/config.toml (Tynn #1246, codex-config-off.ts). Absent = refused. */
+    codexEntries?: {
+        switchOff(record: AgentRecord, agreed: string | null): Promise<CodexSwitchOff>;
+        putBack(record: AgentRecord, id: string): Promise<CodexPutBack>;
+    };
     /** The host's lifecycle log: a changed setting is one line (Tynn #1053). Absent = nothing is logged; it is never why a write fails. */
     log?(line: string): void;
 }
@@ -230,6 +236,35 @@ export async function repairClaudeConfigFor(ports: Pick<AgentOpsPorts, 'log' | '
         ports.log?.(`claude config repaired agent=${record.id} put=${answer.put}`);
         // The card goes as the agent starts: what was done to the person's file stays readable in its chat.
         ports.chatNotice?.(record.id, repairedNotice(answer.put));
+    }
+    return answer;
+}
+
+/** The same of a Codex agent's: the damaged entry of its workspace's .codex/config.toml, off after a yes (Tynn #1246). One line in the chat for each, with its Put it back. */
+export async function switchOffCodexEntryFor(ports: Pick<AgentOpsPorts, 'log' | 'codexEntries' | 'chatNotice'> & { registry: Pick<AgentOpsPorts['registry'], 'find'> }, agentId: string, agreed: string | null): Promise<CodexSwitchOff> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    if (record.provider !== 'codex') return { ok: false, reason: `${record.name} does not run on Codex.` };
+    if (!ports.codexEntries) return { ok: false, reason: 'This Genie cannot do that.' };
+    const answer = await ports.codexEntries.switchOff(record, agreed);
+    if (answer.ok && answer.done) {
+        for (const entry of answer.off) {
+            ports.log?.(`codex entry switched off agent=${record.id} ${entry.setting ? 'setting' : 'server'}=${entry.name}`);
+            ports.chatNotice?.(record.id, switchedOffNotice(entry, entry.file), entry.id);
+        }
+    }
+    return answer;
+}
+
+/** Any agent of the workspace may be the one it is asked on: the file is theirs together. */
+export async function putBackCodexEntryFor(ports: Pick<AgentOpsPorts, 'log' | 'codexEntries' | 'chatNotice'> & { registry: Pick<AgentOpsPorts['registry'], 'find'> }, agentId: string, id: string): Promise<CodexPutBack> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    if (!ports.codexEntries) return { ok: false, reason: 'This Genie cannot do that.' };
+    const answer = await ports.codexEntries.putBack(record, id);
+    if (answer.ok) {
+        ports.log?.(`codex entry put back agent=${record.id}`);
+        ports.chatNotice?.(record.id, answer.words);
     }
     return answer;
 }

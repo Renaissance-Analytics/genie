@@ -100,6 +100,8 @@ export interface ChatMessage {
      * as a collapsed marker that opens to it. Absent on every other message.
      */
     carried?: string;
+    /** Genie switched off an entry of a .codex/config.toml (Tynn #1246): its id, for Put it back while it is off. */
+    switchedOff?: string;
     /** The names of the files sent with it (your message only); absent when there were none. */
     attachments?: readonly string[];
     /** Put back from that provider's own file, by the provider's name: this chat was not being saved when it was said (Tynn #1251). */
@@ -307,7 +309,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         }
         // Said by Genie in the chat itself (Tynn #1248): the steps of an account move.
         if (e.kind === 'notice' && e.chat === true) {
-            out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at });
+            out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
             continue;
         }
         if (e.kind === 'divider' && e.variant === 'compaction') {

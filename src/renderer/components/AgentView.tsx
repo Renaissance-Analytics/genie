@@ -18,6 +18,7 @@ import { agentIndex, type IndexLive } from '../../core/agent-index.js';
 import { agentColumns, barFolds } from '../../core/agent-columns.js';
 import { readIndexCollapsed, turnNumbers, writeIndexCollapsed } from '../../core/index-column.js';
 import type { McpRow } from '../../core/agent-mcp.js';
+import type { CodexNotUsed, CodexPutBack } from '../../core/codex-not-used.js';
 import { McpServerSwitches, SkillsAndCommands } from './AgentSkills.js';
 import { AppWakeCapControl } from './AppWakeCapControl.js';
 import { FidelityDot } from './Dashboard.js';
@@ -214,6 +215,9 @@ export interface AgentOpsProps {
     /** Its MCP servers (Tynn #628): the rows, and the switch. Absent rows = no list; absent setter = a list with no switch. */
     readonly mcp?: readonly McpRow[];
     readonly onSetMcpServer?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
+    /** What it does not use of Codex's own files, and Put it back (Tynn #1246); absent = this window may not. */
+    readonly codexNotUsed?: readonly CodexNotUsed[];
+    readonly onPutBackEntry?: ((id: string) => Promise<CodexPutBack>) | undefined;
     /** Its skills switched off (Tynn #1114), and the switch; absent = the list alone. */
     readonly skillsOff?: readonly string[];
     readonly onSetSkill?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -1566,7 +1570,7 @@ function AgentViewBody({
                                             {/* ── SKILLS: what the agent's OWN CLI can run (the owner, 2026-10-14), read-only; run one from the chat's `/` menu. */}
                                             {/* ── MCP SERVERS: one switch each, kept on the agent, applied at its next session start (Tynn #628); its own tab (Tynn #1062). */}
                                             {ops?.mcp && has.has('mcp') ? (
-                                                <McpServerSwitches rows={ops.mcp} agentName={agent.name} onSet={ops.onSetMcpServer} />
+                                                <McpServerSwitches rows={ops.mcp} notUsed={ops.codexNotUsed} onPutBack={ops.onPutBackEntry} agentName={agent.name} onSet={ops.onSetMcpServer} />
                                             ) : null}
                                             {/* A skill switched off stays listed while no session has reported the list, so it can be switched back on (Tynn #1114). */}
                                             {(session?.extensions || (ops?.skillsOff?.length ?? 0) > 0) && has.has('skills') ? (

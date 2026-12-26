@@ -5,6 +5,7 @@ import type { NativeTerminalPort } from './local-terminal-native.js';
 import { startWhyOf, type StartWhy } from '../core/start-why.js';
 import { isLocalTerminalMethod, decodeTerminalNativeArguments } from '../core/local-terminals.js';
 import type { ClaudeConfigRepair } from '../core/claude-config-repair.js';
+import type { CodexPutBack, CodexSwitchOff } from '../core/codex-not-used.js';
 import type { Headroom } from '../core/headroom.js';
 import { isAcpProvider } from '../core/engine.js';
 import { homedir } from 'node:os';
@@ -309,6 +310,8 @@ export interface HostApiDeps {
         restart(agentId: string, kind: 'graceful' | 'fresh', why?: StartWhy): Promise<{ ok: true; kind: 'graceful' | 'fresh'; discarded?: string | null } | StartRefused>;
         /** Claude Code's damaged .claude.json (Tynn #1226): the plan, or, with that plan's `agreed`, the repair. */
         repairClaudeConfig(agentId: string, agreed: string | null): Promise<ClaudeConfigRepair>;
+        switchOffCodexEntry(agentId: string, agreed: string | null): Promise<CodexSwitchOff>;
+        putBackCodexEntry(agentId: string, id: string): Promise<CodexPutBack>;
         previewDelete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
         /** `handoff`: ask a running agent for a handoff first (bounded wait); see agent-ops-host `deleteAgent`. */
         delete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], handoff: boolean): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
@@ -577,6 +580,12 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'agents.repairClaudeConfig':
                 if (typeof args[0] !== 'string' || (args[1] !== null && typeof args[1] !== 'string')) return { ok: false, reason: 'a repair names an agent, and what was agreed to' };
                 return deps.agentOps.repairClaudeConfig(args[0], args[1]);
+            case 'agents.switchOffCodexEntry':
+                if (typeof args[0] !== 'string' || (args[1] !== null && typeof args[1] !== 'string')) return { ok: false, reason: 'this names an agent, and what was agreed to' };
+                return deps.agentOps.switchOffCodexEntry(args[0], args[1]);
+            case 'agents.putBackCodexEntry':
+                if (typeof args[0] !== 'string' || typeof args[1] !== 'string') return { ok: false, reason: 'this names an agent, and what is put back' };
+                return deps.agentOps.putBackCodexEntry(args[0], args[1]);
             case 'agents.previewDelete':
                 if (typeof args[0] !== 'string' || (args[1] !== 'unmount' && args[1] !== 'delete')) return { ok: false, reason: 'a delete names an agent and an outcome: unmount or delete' };
                 return deps.agentOps.previewDelete(args[0], args[1], Array.isArray(args[2]) ? args[2].map(String) : []);

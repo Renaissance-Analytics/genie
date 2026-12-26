@@ -382,6 +382,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         agents: {
             restart: (id, kind) => requestAgent((agents) => agents.restart(id, kind)),
             repairClaudeConfig: (id, agreed) => requestAgent((agents) => agents.repairClaudeConfig(id, agreed)),
+            switchOffCodexEntry: (id, agreed) => requestAgent((agents) => agents.switchOffCodexEntry(id, agreed)),
+            putBackCodexEntry: (id, entry) => requestAgent((agents) => agents.putBackCodexEntry(id, entry)),
             previewDelete: (id, outcome, also) => requestAgent((agents) => agents.previewDelete(id, outcome, also)),
             delete: (id, outcome, also, handoff) => requestAgent((agents) => agents.delete(id, outcome, also, handoff)),
             switchDriver: (id, to) => requestAgent((agents) => agents.switchDriver(id, to)),
