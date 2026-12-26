@@ -75,7 +75,7 @@ const NEXT_GO_MS = 15_000;
 /** A change refused because the agent moved on is made again from what Tynn has now, this often in one go. */
 const TRIES = 5;
 /** A session's start waits this long for Tynn's answer, and then goes on with what is here. */
-const START_WAIT_MS = 4_000;
+export const START_WAIT_MS = 4_000;
 /** Asked so short a time ago, a start does not ask again. */
 const FRESH_MS = 10_000;
 /** How far back one agent's history is read, in pages of 50. */

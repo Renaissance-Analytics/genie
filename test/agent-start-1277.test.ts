@@ -12,7 +12,7 @@ function rig(record: AgentRecord, came: Partial<AgentRecord> | null = {}) {
         start: (...a) => { started.push(a); return { ok: true }; }, running: () => state.running, find: () => state.now, stopping: () => state.stopping,
         beforeStart: async (id) => { asked.push(id); state.now = came === null ? null : { ...record, ...came }; },
     };
-    return { state, started, asked, start: agentStart(ports) };
+    return { state, started, asked, ports, start: agentStart(ports).start };
 }
 
 describe('a session starts on what Tynn has', () => {
@@ -45,9 +45,14 @@ describe('a session starts on what Tynn has', () => {
         expect([...r.asked, ...o.asked]).toEqual([]);
         expect([r.started.length, o.started.length]).toEqual([1, 1]);
     });
+    it('the question fails: the session starts with what is here', async () => {
+        const a = agent(), r = rig(a); r.ports.beforeStart = async () => { throw new Error('no answer'); };
+        expect(await r.start(a, '/work')).toEqual({ ok: true });
+        expect(r.started).toEqual([[a, '/work', undefined]]);
+    });
     it('taken off this computer meanwhile, or Genie is closing: said, and not started', async () => {
         const a = agent(), gone = rig(a, null);
-        expect(await gone.start(a, '/work')).toEqual({ ok: false, reason: 'atlas is no longer on this computer.' });
+        expect(await gone.start(a, '/work')).toEqual({ ok: false, reason: 'atlas is no longer open on this computer.' });
         const closing = rig(a); closing.state.stopping = true;
         expect(await closing.start(a, '/work')).toMatchObject({ ok: false });
         expect([...gone.started, ...closing.started]).toEqual([]);

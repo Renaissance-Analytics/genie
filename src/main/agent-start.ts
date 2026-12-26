@@ -14,11 +14,12 @@ export interface AgentStartPorts {
     find(id: string): AgentRecord | null;
     beforeStart(id: string): Promise<void>;
     stopping(): boolean;
+    changed?(id: AgentId): void;
 }
 export type AgentStart = (record: AgentRecord, cwd: string, how?: StartHow) => Promise<{ ok: true } | StartRefused>;
 
-export function agentStart(ports: AgentStartPorts): AgentStart {
-    return async (record, cwd, how) => {
+export function agentStart(ports: AgentStartPorts): { readonly start: AgentStart; readonly starting: (id: string) => boolean } {
+    const start: AgentStart = async (record, cwd, how) => {
         if (record.workspaceId === OS_WORKSPACE || ports.running(record.id)) return ports.start(record, cwd, how);
         const was = ports.find(record.id);
         await ports.beforeStart(record.id);
@@ -31,4 +32,5 @@ export function agentStart(ports: AgentStartPorts): AgentStart {
         const anew = record.threadId === null && was !== null && was.threadId !== null;
         return ports.start({ ...now, threadId: anew ? null : now.provider === record.provider ? record.threadId : now.threadId }, cwd, how);
     };
+    return { start, starting: () => false };
 }
