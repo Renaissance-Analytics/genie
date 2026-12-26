@@ -44,7 +44,7 @@ export function WhoHasAccess(props: WhoHasAccessProps) {
 }
 
 function OnTynn({ url, children }: { url: string; children: ReactNode }) {
-    return <Button variant="ghost" size="xs" href={url} target="_blank" rel="noreferrer" data-access-tynn="" className="inline h-auto p-0 align-baseline text-xs text-[var(--primary)] hover:underline">{children}</Button>;
+    return <Button variant="ghost" size="xs" href={url} target="_blank" rel="noreferrer" data-access-tynn="" className="inline h-auto p-0 align-baseline text-xs text-[var(--primary)] dark:text-[var(--primary)] hover:underline">{children}</Button>;
 }
 
 function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date.now }: WhoHasAccessProps) {
@@ -101,7 +101,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
                 {reading?.state === 'not-registered' ? <Notice title="This machine is not on Tynn yet" text={sentence(reading.why)} action={again} /> : null}
                 {reading?.state === 'not-shown' ? <Notice title="Tynn does not show this machine to this Genie" text={<>It may have been removed there. See <OnTynn url={reading.tynnUrl}>{hostOf(reading.tynnUrl)}</OnTynn>.</>} action={again} /> : null}
                 {reading?.state === 'removed' ? <Notice title="This computer is not on Tynn" text="Nobody can reach it through Tynn, and you cannot reach it from your other machines. Genie, your workspaces and files are all here. Added again, it starts with nobody else having access."
-                    action={<HostButton action="access.add-again" size="sm" data-action="access-add-again" run={() => settle(api.addAgain(), 'This computer is on Tynn again')}>Add it again</HostButton>} /> : null}
+                    action={<HostButton action="access.add-again" size="sm" color="blue" data-action="access-add-again" run={() => settle(api.addAgain(), 'This computer is on Tynn again')}>Add it again</HostButton>} /> : null}
                 {/* Tynn was reached: it no longer answers this Genie. */}
                 {reading?.state === 'offline' && reading.tooOld ? (tooOld.tooOld ? <div className="pb-1"><TynnTooOldNotice tooOld={tooOld.tooOld} updates={tooOld.updates} compact /></div> : <Notice title="Genie needs an update" text={sentence(reading.why)} action={again} />) : null}
                 {reading?.state === 'offline' && !reading.tooOld ? <Notice title="Tynn could not be reached" text={`${sentence(reading.why)}${kept ? ` This is what it said at ${new Date(kept.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : ''}`} action={again} /> : null}
@@ -223,7 +223,7 @@ function MachineDialog({ icon, title, mark, onClose, confirm, children }: { icon
 
 /** Those come in over the person's own network, which Tynn has no part in: said only to somebody who has one. */
 function ByPin({ open }: { open: (() => void) | undefined }) {
-    return open ? <p data-access-by-pin="" className="text-xs text-[var(--fg-3)]">Devices paired with a PIN connect without Tynn and are not affected. <Button variant="ghost" size="xs" className="inline h-auto p-0 align-baseline text-xs text-[var(--primary)] hover:underline" data-action="see-remote-access" onClick={open}>See Remote access</Button></p> : null;
+    return open ? <p data-access-by-pin="" className="text-xs text-[var(--fg-3)]">Devices paired with a PIN are not affected. <Button variant="ghost" size="xs" className="inline h-auto p-0 align-baseline text-xs text-[var(--primary)] dark:text-[var(--primary)] hover:underline" data-action="see-remote-access" onClick={open}>See Remote access</Button></p> : null;
 }
 
 /** Only fewer (Tynn #1293): letting more in again is done on Tynn. A refused code stays in the field, with why under it. */
@@ -251,8 +251,8 @@ function LetInDialog({ name, tynn, setUp, authenticator, pairedDevices, onClose,
     };
     return (
         <MachineDialog icon="users" title={`Let fewer people into ${name}?`} mark={{ 'data-let-in': without ? 'no-authenticator' : 'code' }} onClose={onClose} confirm={without
-            ? <Button size="sm" icon="external-link" href={setUp} target="_blank" rel="noreferrer" data-action="authenticator-set-up">Set it up on {tynn}</Button>
-            : <HostButton action="access.let-in" size="sm" data-action="let-in-confirm" disabled={!/^\d{6}$/.test(digits)} run={send}>Let fewer in</HostButton>}>
+            ? <Button size="sm" color="blue" icon="external-link" href={setUp} target="_blank" rel="noreferrer" data-action="authenticator-set-up">Set it up on {tynn}</Button>
+            : <HostButton action="access.let-in" size="sm" color="blue" data-action="let-in-confirm" disabled={!/^\d{6}$/.test(digits)} run={send}>Let fewer in</HostButton>}>
             <div><p className="font-semibold">Still let in</p><p className="text-xs text-[var(--fg-3)]">You, from your own machines, and people with a share link.</p></div>
             <div><p className="font-semibold">No longer let in</p><p className="text-xs text-[var(--fg-3)]">People who have access without a share link, and you from a phone or a browser. Whoever of them is connected now is cut off.</p></div>
             <p>You can let more people in again only on {tynn}, not here.</p>

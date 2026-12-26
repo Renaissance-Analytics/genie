@@ -36,8 +36,10 @@ export interface RelayConnectView {
 const ORDER: readonly RelayStep[] = ['tynn', 'relay', 'host'];
 
 /** The machine's refusal of somebody it does not let in any more, in words for that person; `null` for any other reason. */
-export function notLetIn(_reason: string): string | null {
-    return null;
+export function notLetIn(reason: string): string | null {
+    // As relay-grant.ts `principalOf` says it, on this Genie and on older ones.
+    if (/^this workstation admits a guest only through a share link/.test(reason)) return 'This machine does not let you in any more: only its owner and people with a share link. Ask its owner for one.';
+    return /^this workstation accepts only its owner/.test(reason) ? 'This machine lets you in only from your own machines in Tynn, and this is not one of them.' : null;
 }
 
 /** A machine with no name we know is "your workstation" — never its id. */
@@ -81,7 +83,7 @@ export function relayConnectView(name: string | null, state: RelayConnect): Rela
             label: labels[step],
             status: i < at ? 'done' : i > at ? 'waiting' : state.kind === 'failed' ? 'failed' : 'working',
         })),
-        problem: state.kind !== 'failed' ? null : state.skew ? skewSentence(name, state.skew) : state.offline ? offlineSentence(name) : state.reason,
+        problem: state.kind !== 'failed' ? null : state.skew ? skewSentence(name, state.skew) : state.offline ? offlineSentence(name) : notLetIn(state.reason) ?? state.reason,
         notice: state.kind === 'working' && state.asking === true ? `Waiting for ${who} to let you in…` : null,
     };
 }

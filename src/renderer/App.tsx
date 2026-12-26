@@ -93,7 +93,7 @@ import { fromBase64 } from '../core/mobile-wire.js';
 import type { AgentReadProblem } from './components/AgentReadState.js';
 import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
-import { withAsking, type RelayConnect } from '../core/relay-connect.js';
+import { notLetIn, withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
@@ -539,6 +539,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     offStep?.();
                     if (!opened.ok) {
                         wayInOver.current = opened.over === true;
+                        if (notLetIn(opened.reason) !== null) wayInOver.current = true;
                         setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason: opened.reason, ...(opened.offline ? { offline: true } : {}), ...(opened.over === true ? { over: true } : {}) });
                         setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason }));
                         return false;
@@ -560,6 +561,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                         // The relay's or the host's own words beat the protocol's generic close.
                         if (!r.ok) {
                             const reason = transport.closedBecause() ?? r.reason;
+                            if (notLetIn(reason) !== null) wayInOver.current = true;
                             setRelayConnect({ kind: 'failed', step: 'host', reason });
                             setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason }));
                         }

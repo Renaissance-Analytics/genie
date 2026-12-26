@@ -159,12 +159,13 @@ try {
     await sleep(35_000);
     check((await isIn(guest)) && !(await isIn(other)), '5h-35-s-later-it-is-still-so');
     await uncover(g.second, other);
+    check(await until(async () => /This machine does not let you in any more: only its owner and people with a share link\. Ask its owner for one\./.test(await text(other, 'body') ?? ''), 20_000) && !/is restarting/.test(await text(other, 'body') ?? ''), '5i-their-window-says-why', await text(other, 'body'));
     await shot(other, '07-the-one-cut-off');
-    say(`  their window: ${await text(other, 'body')}`);
 
     // ── LOCKED ──
     await uncover(g.host);
     await click(mine, '[data-action="lock-machine"]');
+    await has(mine, '[data-lock-machine]');
     check(/Everybody connected through Tynn is cut off now, you included .* You unlock it on tynn\.ai, not here/.test(await text(mine, '[data-lock-machine]') ?? ''), '6-lock-says-beforehand-that-it-is-undone-on-tynn', await text(mine, '[data-lock-machine]'));
     await shot(mine, '08-lock');
     release = holding();
@@ -181,6 +182,7 @@ try {
     tynn.status = 'active'; g.state.role = undefined;
     await reopen(mine, 'read');
     await click(mine, '[data-action="remove-machine"]');
+    await has(mine, '[data-remove-machine]');
     check(/Ends Access of 2 people and 1 share link\. .* Stays Genie on this computer, with its workspaces, agents and files/.test(await text(mine, '[data-remove-machine]') ?? '') && await off(mine, 'remove-confirm'), '7-remove-names-what-ends-and-what-stays-and-waits-for-the-name', await text(mine, '[data-remove-machine]'));
     await type(mine, '[data-remove-name]', 'Studio PC');
     await shot(mine, '10-remove');
