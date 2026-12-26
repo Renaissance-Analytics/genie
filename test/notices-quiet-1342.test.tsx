@@ -48,12 +48,35 @@ describe('a notice that only informs, come while Do Not Disturb is on', () => {
         expect(there()).toEqual([]);
         expect(away).toEqual(['genie:says']);
     });
-    it('that the host took back meanwhile does not come', () => {
+    it('of many three are there, the rest behind “+N more”, and each has its own time from when it is there', () => {
+        const many = ['a', 'b', 'c', 'd', 'e'].map((n) => item(`genie:${n}`, 'info'));
+        draw(NONE, true);
+        for (let n = 1; n < many.length; n++) draw(many.slice(0, n), true);
+        draw(many, true);
+        pass(NOTICE_INFO_MS + 1_000);
+        draw(many, false);
+        expect(view).toMatchObject({ more: 2, total: 5, expanded: false });
+        const first = there();
+        expect(first).toHaveLength(3);
+        pass(NOTICE_INFO_MS);
+        expect(away).toEqual(first);
+        expect(there()).toEqual(many.map((i) => i.id).filter((id) => !first.includes(id)));
+        pass(NOTICE_INFO_MS - 1_000);
+        expect(there()).toHaveLength(2);
+        pass(1_000);
+        expect([...away].sort()).toEqual(many.map((i) => i.id));
+    });
+    it('whose cause is over, before Do Not Disturb goes off or as it does, does not come', () => {
         draw(NONE, true);
         draw([SAYS], true);
         draw(NONE, true);
         draw(NONE, false);
         expect(there()).toEqual([]);
+        draw(NONE, true);
+        draw([SAYS], true);
+        draw(NONE, false);
+        expect(there()).toEqual([]);
+        pass(NOTICE_INFO_MS + 1_000);
         expect(away).toEqual([]);
     });
     it('CONTROL: while it is on it is neither shown nor counted, also with the waiting ones opened', () => {
