@@ -268,9 +268,11 @@ function Need-App {
     $script:AppState = 'something already answers on the debugger port 9222 (an app this run did not start)'
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 'http://127.0.0.1:9222/json/version' | Out-Null; Block $script:AppState } catch { if ($script:Blocked) { throw } }
     $script:AppHome = Join-Path ([System.IO.Path]::GetTempPath()) ("genie-ci-app-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local")) { New-Item -ItemType Directory -Force $d | Out-Null }
+    # The person's own programs, empty: the smoke puts one there while the app runs (its check 40).
+    $env:SMOKE_PROGRAMS = "$($script:AppHome)\programs"
+    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local", $env:SMOKE_PROGRAMS)) { New-Item -ItemType Directory -Force $d | Out-Null }
     Write-Output "--- the app's own home: $($script:AppHome)"
-    $saved = @{ USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; APPDATA = $env:APPDATA; LOCALAPPDATA = $env:LOCALAPPDATA }
+    $saved = @{ PATH = $env:PATH; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; APPDATA = $env:APPDATA; LOCALAPPDATA = $env:LOCALAPPDATA }
     try {
         $env:USERPROFILE = $script:AppHome; $env:HOME = $script:AppHome
         $env:APPDATA = "$($script:AppHome)\AppData\Roaming"; $env:LOCALAPPDATA = "$($script:AppHome)\AppData\Local"
@@ -279,6 +281,7 @@ function Need-App {
         if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $Setup 'seed.out') -Tail 20; Block $script:AppState }
         $env:GENIE2_CODEX_BINARY = "$Repo\scripts\stub-codex.mjs"
         $env:GENIE_PAGE_PROBE = '1'
+        $env:PATH = "$($env:SMOKE_PROGRAMS);$($env:PATH)"
         # Electron by its own path, not through npx: npm would look for its cache and config under the moved APPDATA.
         # node itself is C:\tools\node on the machine PATH and reads nothing from APPDATA to run the seed.
         $script:App = Start-Process -FilePath $script:ElectronExe -ArgumentList '.', '--remote-debugging-port=9222' -PassThru -WindowStyle Hidden `

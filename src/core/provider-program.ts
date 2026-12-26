@@ -17,6 +17,8 @@ export interface ProviderProgramPorts {
     readonly platform: NodeJS.Platform;
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly isFile: (path: string) => boolean;
+    /** Whether it is a file, or leads to one, that may be run. Asked on Linux and macOS only. */
+    readonly runs?: (path: string) => boolean;
     readonly readText: (path: string) => string;
     /** The program the person chose for this provider, or `null`. */
     readonly chosen: (provider: string) => string | null;

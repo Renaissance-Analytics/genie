@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
-import { unsafeBatchArgument } from '../core/program-lookup.js';
+import { notFoundWords, startsByName, unsafeBatchArgument } from '../core/program-lookup.js';
 import { terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
 import { claudeMcpConfig } from '../core/take-over-env.js';
 import type { NoTynn } from '../core/take-over-tynn.js';
@@ -34,7 +34,9 @@ export interface TakeOverLaunchPorts {
     readonly caller?: string;
     /** The CLI's own file, found the way a session finds it, or `undefined`: its bare name. */
     readonly configured: (provider: string) => string | undefined;
-    readonly lookup: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>;
+    readonly lookup: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'runs' | 'readText'>;
+    /** The folder its window opens in: a PATH may name places from there. */
+    readonly folder?: (record: AgentRecord) => string | undefined;
     /** The agent's own Tynn server with its key, or why it has none (`null`: its workspace is not linked to Tynn). */
     readonly tynn: (record: AgentRecord) => Promise<TakeOverKey>;
     /** Where Genie's own server listens now, or `null`. */
@@ -60,6 +62,9 @@ function commandWord(text: string): string | null {
 
 export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchPorts): Promise<TakeOverLaunch> {
     const program = terminalProgram(record.provider, ports.configured(record.provider), ports.lookup);
+    // Windows' own start refuses a name nothing is found for. Elsewhere the terminal would open on a program that is not there, and end.
+    const name = program.file.replace(/^"([^"]+)"$/, '$1'), { platform, env, isFile, runs = isFile } = ports.lookup;
+    if (platform !== 'win32' && !name.includes('/') && !startsByName(name, { env, folder: ports.folder?.(record) ?? '/', runs })) return { ok: false, reason: `Take Over did not open: ${notFoundWords(name)}` };
     const started = program.words.map(commandWord);
     if (started.includes(null)) return { ok: false, reason: `Take Over cannot start ${program.file}: its path has a space and a quotation mark. Nothing was opened.` };
     if (record.provider !== 'claude' && record.provider !== 'codex') return { ok: true, command: started.join(' '), ended: () => {} };

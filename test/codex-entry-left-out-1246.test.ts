@@ -10,6 +10,7 @@ import { leftOutWords, newlyLeftOut, type McpLeftOut } from '../src/core/codex-n
 import type { McpServerReport } from '../src/core/mcp-missing.js';
 import { codexConfigFiles, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven } from '../src/main/codex-server-names.js';
 import { SessionHost } from '../src/main/session-host.js';
+import { codeLiteral } from '../scripts/code-literal.mjs';
 import { ownTree } from './helpers/own-tree.js';
 
 /**
@@ -134,9 +135,9 @@ describe('an agent’s start', () => {
         vi.stubEnv('CODEX_HOME', home);
         vi.stubEnv('GENIE2_CODEX_BINARY', put(join(dir, 'codex.mjs'), [
             "import { appendFileSync, writeFileSync } from 'node:fs';",
-            `writeFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)));`,
-            `process.stdin.on('data', (data) => appendFileSync(${JSON.stringify(asked)}, data));`,
-            `await import(${JSON.stringify(pathToFileURL(resolve('scripts/stub-codex.mjs')).href)});`, ''].join('\n')));
+            `writeFileSync(${codeLiteral(argv)}, JSON.stringify(process.argv.slice(2)));`,
+            `process.stdin.on('data', (data) => appendFileSync(${codeLiteral(asked)}, data));`,
+            `await import(${codeLiteral(pathToFileURL(resolve('scripts/stub-codex.mjs')).href)});`, ''].join('\n')));
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'codex', name: 'atlas' });
         const host = new SessionHost({ userData: dir, processTree: ownTree(), stopGraceMs: 0, mcpServersFor: () => servers, ...(noteLeftOut ? { noteLeftOut } : {}) });
         hosts.push(host);
