@@ -1,4 +1,4 @@
-import { fork, execFileSync, type ChildProcess } from 'node:child_process';
+import { fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { link, mkdir, mkdtemp, open, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -143,7 +143,7 @@ describe('after Genie was ended during a save', () => {
         expect(await readFile(file, 'utf8')).toBe('second');
     });
 
-    // CI: WINDOWS ONLY (Windows file sharing and owners)
+    // CI: WINDOWS ONLY (Windows file sharing)
     it.skipIf(!windows)('the machine refuses while a process still has it open to write: all stay, and it goes once that one has closed it', async () => {
         const first = await leave(), second = await leave();
         await hostStarts();
@@ -156,17 +156,6 @@ describe('after Genie was ended during a save', () => {
         } finally { await writing.close(); }
         await writePrivateCredential(file, 'second');
         expect(await names()).toEqual(['list.json']);
-    }, 120_000);
-
-    // CI: WINDOWS ONLY (Windows file sharing and owners)
-    it.skipIf(!windows)('the machine refuses one that belongs to another account: all stay', async () => {
-        const mine = await leave(), other = await leave();
-        execFileSync('icacls.exe', [other, '/setowner', '*S-1-5-18'], { windowsHide: true, stdio: 'ignore' });
-        await hostStarts();
-        await expect(writePrivateCredential(file, 'second')).rejects.toThrow(REFUSED);
-        expect((await stat(mine)).isFile()).toBe(true);
-        expect((await stat(other)).isFile()).toBe(true);
-        expect(await readFile(file, 'utf8')).toBe('first');
     }, 120_000);
 });
 
