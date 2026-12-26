@@ -44,17 +44,17 @@ describe('the row', () => {
     const asks: DeckItem = { id: 'approval:kai', source: 'agent-question', agentId: 'kai', agentName: 'kai', workspaceId: 'ws', title: 'npm test', blocking: true, priority: 'normal', at: 1, answer: { kind: 'inline', options: [{ id: 'allow', label: 'Allow', tone: 'ok' }] }, forwardedFrom: null };
     const draw = (boardWidth?: number) => markupRoot(renderToStaticMarkup(<DeckOnDashboard items={[asks]} signals={{ flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false } as DeckOnDashboardProps['signals']} answering={null} onAnswer={() => {}} onOpenItem={() => {}} boardWidth={boardWidth} />)).querySelector('[data-waiting-badge="approval"]')!;
     it('a badge that shows its count is still named, and says what it is on hover', () => {
-        const badge = draw(300);
+        const badge = draw(250);
         expect([badge.textContent, badge.getAttribute('aria-label')]).toEqual(['1', '1 approval']);
         expect(badge.getAttribute('title')).toContain('1 approval');
     });
     it('and it is the same button, in the same colour', () => {
         const as = (badge: Element) => [badge.className, badge.getAttribute('aria-expanded'), badge.tagName];
-        expect(as(draw(300))).toEqual(as(draw(1_200)));
-        expect(draw(300).className).toContain('text-[var(--warning)]');
+        expect(as(draw(250))).toEqual(as(draw(1_200)));
+        expect(draw(250).className).toContain('text-[var(--warning)]');
     });
     it('what opens under it is as wide as the board, and says nothing of how wide the columns are', () => {
-        const opened = markupRoot(renderToStaticMarkup(<DeckOnDashboard items={[asks]} signals={{ flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false } as DeckOnDashboardProps['signals']} answering={null} onAnswer={() => {}} onOpenItem={() => {}} boardWidth={300} />)).querySelector('[data-waiting-items="kai"]')!;
+        const opened = markupRoot(renderToStaticMarkup(<DeckOnDashboard items={[asks]} signals={{ flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false } as DeckOnDashboardProps['signals']} answering={null} onAnswer={() => {}} onOpenItem={() => {}} boardWidth={250} />)).querySelector('[data-waiting-items="kai"]')!;
         expect(opened.querySelector('[data-approval]')).not.toBeNull();
         expect([...opened.classList]).toEqual(expect.arrayContaining(['col-span-full', 'contain-inline-size']));
     });
