@@ -44,7 +44,7 @@ export function WhoHasAccess(props: WhoHasAccessProps) {
 }
 
 function OnTynn({ url, children }: { url: string; children: ReactNode }) {
-    return <a href={url} target="_blank" rel="noreferrer" data-access-tynn="" className="text-[var(--primary)] hover:underline">{children}</a>;
+    return <Button variant="ghost" size="xs" href={url} target="_blank" rel="noreferrer" data-access-tynn="" className="inline h-auto p-0 align-baseline text-xs text-[var(--primary)] hover:underline">{children}</Button>;
 }
 
 function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date.now }: WhoHasAccessProps) {
@@ -223,7 +223,7 @@ function MachineDialog({ icon, title, mark, onClose, confirm, children }: { icon
 
 /** Those come in over the person's own network, which Tynn has no part in: said only to somebody who has one. */
 function ByPin({ open }: { open: (() => void) | undefined }) {
-    return open ? <p data-access-by-pin="" className="text-xs text-[var(--fg-3)]">Devices paired with a PIN connect without Tynn and are not affected. <Button size="xs" type="button" variant="ghost" labelClassName="contents" className="!h-auto !p-0 text-xs text-[var(--primary)] hover:bg-transparent hover:underline" data-action="see-remote-access" onClick={open}>See Remote access</Button></p> : null;
+    return open ? <p data-access-by-pin="" className="text-xs text-[var(--fg-3)]">Devices paired with a PIN connect without Tynn and are not affected. <Button variant="ghost" size="xs" className="inline h-auto p-0 align-baseline text-xs text-[var(--primary)] hover:underline" data-action="see-remote-access" onClick={open}>See Remote access</Button></p> : null;
 }
 
 /** Only fewer (Tynn #1293): letting more in again is done on Tynn. A refused code stays in the field, with why under it. */
