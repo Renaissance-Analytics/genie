@@ -101,7 +101,7 @@ describe('the move out of mail.json', () => {
         await mkdir(box(), { recursive: true });
         writeFileSync(json(), '{ "messages": [');
         const store = await open({ openWaits: [] });
-        expect(store.closed()?.why).toContain('is not valid JSON and was NOT overwritten');
+        expect(store.closed()?.why).toBe('the file with the mail cannot be read now');
         await expect(send(store, a, b, 'x')).rejects.toThrow('nothing was sent');
         await store.close();
         expect(readdirSync(box())).toEqual(['mail.json']);
@@ -173,22 +173,53 @@ for (let n = Number(process.argv[3]); ; n += 1) { add.run('m' + n, n, JSON.strin
         d.exec("INSERT INTO mail VALUES ('broken', 9, 9, '{ not a message')");
         d.close();
         expect(texts((await open()).all())).toEqual(['in the copy', 'later']);
-        expect(said.join()).toContain('1 messages the copy did not have yet');
+        expect(said.join()).toContain('1 messages its copy did not have');
     });
 
-    it('when the copy cannot be read either, it is said that they are not in the mail, and where they are', async () => {
+    /** Damaged, with one message its copy does not have. */
+    async function brokenWithMore(): Promise<string> {
         const store = await open();
+        await send(store, a, b, 'in the copy');
+        await store.copyNow();
         await send(store, a, b, 'later');
         kill();
         const d = new DatabaseSync(db());
         d.exec("INSERT INTO mail VALUES ('broken', 9, 9, '{ not a message')");
         d.close();
+        return readFileSync(json(), 'utf8');
+    }
+    const aside = (): string[] => readdirSync(box()).filter((n) => n.includes('.damaged-'));
+
+    it('while the copy cannot be read, the damaged one stays where it is; then all of it is in the mail', async () => {
+        const copy = await brokenWithMore();
         writeFileSync(json(), '{ "messages": [');
-        const back = await open({ openWaits: [] });
-        expect(back.closed()?.why).toContain('is not valid JSON');
-        expect(said.join()).toContain('1 messages could still be read from the damaged one and are NOT in the mail');
-        expect(readdirSync(box()).some((n) => n.startsWith('mail.db.damaged-'))).toBe(true);
+        const back = await open({ openWaits: [1, 1] });
+        expect(back.closed()?.why).toBe('the file with the mail cannot be read now');
+        expect(existsSync(db())).toBe(true);
+        expect(aside()).toEqual([]);
         expect(readFileSync(json(), 'utf8')).toBe('{ "messages": [');
+        writeFileSync(json(), copy);
+        expect(await back.openNow()).toEqual({ ok: true });
+        expect(texts(back.all())).toEqual(['in the copy', 'later']);
+        expect(aside().length).toBeGreaterThan(0);
+    });
+
+    it('one try that cannot read the copy loses nothing for the next', async () => {
+        const copy = await brokenWithMore();
+        rmSync(json());
+        await mkdir(json());
+        setTimeout(() => { rmdirSync(json()); writeFileSync(json(), copy); }, 300);
+        const back = await open();
+        expect([back.closed(), texts(back.all())]).toEqual([null, ['in the copy', 'later']]);
+    }, 15_000);
+
+    it('what only the damaged one had is in mail.json before it is set aside: a crash right after loses nothing', async () => {
+        await brokenWithMore();
+        await open();
+        kill();
+        expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['in the copy', 'later']);
+        for (const end of ['', '-wal', '-shm']) rmSync(db() + end, { force: true });
+        expect(texts((await open()).all())).toEqual(['in the copy', 'later']);
     });
 });
 
@@ -253,7 +284,83 @@ describe('a database that cannot be opened now', () => {
         await expect(answerDeck({ kind: 'deck.answer', item, optionId: 'open' }, ports)).rejects.toThrow('still held');
         const source = readFileSync('src/main/genie-host.ts', 'utf8');
         expect(source).toContain('...mailClosed(),');
-        expect(source).toContain('openMail: () => own.inbox.openNow(),');
+        expect(source).toContain('openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),');
+    });
+});
+
+describe('the first move, from a mail.json that is damaged', () => {
+    /** No mail in it, and nobody has written it for `age` ms. */
+    async function wreck(text: string, age: number): Promise<void> {
+        await mkdir(box(), { recursive: true });
+        writeFileSync(json(), text);
+        const at = new Date(Date.now() - age);
+        utimesSync(json(), at, at);
+    }
+    const now = { openWaits: [], againMs: 3_600_000 };
+    const options = (store: InboxStore) => (mailClosedDeckItem(store.closed()!).answer as unknown as { options: { id: string; label: string }[] }).options.map((o) => o.label);
+
+    it.each([['no JSON', '{ "messages": ['], ['JSON that is no mail', '[]']])('%s: the person may start with an empty mailbox, and the file is kept beside it', async (_name, text) => {
+        await wreck(text, 3_600_000);
+        const store = await open(now);
+        expect(store.closed()?.why).toBe('the file with the mail is damaged');
+        expect(options(store)).toEqual(['Try again', 'Start with an empty mailbox']);
+        const detail = mailClosedDeckItem(store.closed()!).detail!;
+        expect(detail).toContain('The damaged file is kept beside it.');
+        expect(detail).not.toMatch(/JSON|Move it|mail\.json/);
+        // Nothing but that press sets it aside.
+        expect((await store.openNow()).ok).toBe(false);
+        expect([readdirSync(box()), readFileSync(json(), 'utf8')]).toEqual([['mail.json'], text]);
+        expect(await store.startEmpty()).toEqual({ ok: true });
+        expect([store.closed(), store.all()]).toEqual([null, []]);
+        const kept = readdirSync(box()).filter((n) => n.startsWith('mail.json.damaged-'));
+        expect(kept).toHaveLength(1);
+        expect(readFileSync(join(box(), kept[0]!), 'utf8')).toBe(text);
+        await send(store, a, b, 'the first');
+        kill();
+        expect(texts((await open()).all())).toEqual(['the first']);
+    });
+
+    it('it is refused when the file can be read by then, or is another one', async () => {
+        await wreck('{ "messages": [', 3_600_000);
+        const store = await open(now);
+        await wreck('{ "messages": [ {', 3_600_000);
+        expect(await store.startEmpty()).toEqual({ ok: false, reason: 'The file with the mail has changed since, so nothing was set aside. Look again.' });
+        expect(readdirSync(box())).toEqual(['mail.json']);
+        writeFileSync(json(), JSON.stringify({ messages: [{ seq: 1, id: 'msg_1', from: a, to: b, text: 'whole again', attachments: [], sentAt: NOW, readAt: null }], cursors: {} }));
+        expect((await store.startEmpty()).ok).toBe(false);
+        expect(readdirSync(box())).toEqual(['mail.json']);
+        expect(await store.openNow()).toEqual({ ok: true });
+        expect(texts(store.all())).toEqual(['whole again']);
+        expect((await store.startEmpty()).ok).toBe(false);
+        expect(texts(store.all())).toEqual(['whole again']);
+    });
+
+    it('it is not offered for a file somebody may still be writing, or one that may not be read', async () => {
+        await wreck('{ "messages": [', 0);
+        const store = await open(now);
+        expect(options(store)).toEqual(['Try again']);
+        expect((await store.startEmpty()).ok).toBe(false);
+        expect(readdirSync(box())).toEqual(['mail.json']);
+        rmSync(json());
+        await mkdir(json());
+        utimesSync(json(), new Date(0), new Date(0));
+        expect((await store.openNow()).ok).toBe(false);
+        expect(options(store)).toEqual(['Try again']);
+    });
+
+    it('why it is closed never names a file, a folder or what a program said', async () => {
+        await wreck('{ "messages": [', 0);
+        const why = (await open(now)).closed()!.why;
+        expect(why).not.toMatch(/[\\/]|JSON|json|Move/);
+    });
+
+    it('its button is the one that sets aside, and no other does', async () => {
+        const item = mailClosedDeckItem({ why: 'the file with the mail is damaged', since: 5, damaged: '1:1' });
+        const openMail = vi.fn(async () => ({ ok: true as const }));
+        const ports = { deckItems: () => [item], openMail } as unknown as DeckAnswerPorts;
+        await answerDeck({ kind: 'deck.answer', item, optionId: 'empty' }, ports);
+        await answerDeck({ kind: 'deck.answer', item, optionId: 'open' }, ports);
+        expect(openMail.mock.calls).toEqual([[true], [false]]);
     });
 });
 
