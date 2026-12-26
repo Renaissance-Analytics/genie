@@ -8,6 +8,7 @@
  *   6 a terminal opens from the header     7 a folder is looked at for a move     8 the move begins     9 it is moved
  *   10 it is being hibernated     10c its page then, with who left a handoff     11 it is being woken from the sidebar     12 it is being removed     13 it is gone
  *   14 a terminal opens from an agent's row in the sidebar
+ *   15 of two with the same name, the first is hibernated: its own page, never the other one
  * 3, 10c and 11 also at 1024, where the sidebar is its icons.
  * `### workspace-buttons <check>=PASS|FAIL`, then `### workspace-buttons=`.
  */
@@ -18,7 +19,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/workspace-buttons');
-const ATLAS = `agent_${'a7'.repeat(16)}`, BIRCH = `agent_${'b1'.repeat(16)}`, NOVA = `agent_${'c2'.repeat(16)}`, KESTREL = `agent_${'d3'.repeat(16)}`, ORCHARD = 'orchard', MEADOW = 'meadow';
+const ATLAS = `agent_${'a7'.repeat(16)}`, BIRCH = `agent_${'b1'.repeat(16)}`, NOVA = `agent_${'c2'.repeat(16)}`, KESTREL = `agent_${'d3'.repeat(16)}`, ORCHARD = 'orchard', MEADOW = 'meadow', TWINS = ['harbour-1', 'harbour-2'];
 const failures = [];
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
 const words = (s) => JSON.stringify(s);
@@ -67,9 +68,10 @@ try {
         marks = join(temp, 'genie-stub-codex-');
         others = dirname(workspace); folder = join(others, ORCHARD);
         for (const name of [ORCHARD, MEADOW]) { mkdirSync(join(others, name), { recursive: true }); writeFileSync(join(others, name, 'project.json'), JSON.stringify({ name })); }
+        for (const name of TWINS) { mkdirSync(join(others, name), { recursive: true }); writeFileSync(join(others, name, 'project.json'), JSON.stringify({ name: 'harbour' })); }
         mkdirSync(join(others, 'archive'), { recursive: true });
         const list = join(runtime, 'workspaces.json');
-        writeFileSync(list, JSON.stringify([...JSON.parse(readFileSync(list, 'utf8')), { id: ORCHARD, path: folder }, { id: MEADOW, path: join(others, MEADOW) }]));
+        writeFileSync(list, JSON.stringify([...JSON.parse(readFileSync(list, 'utf8')), { id: ORCHARD, path: folder }, { id: MEADOW, path: join(others, MEADOW) }, ...TWINS.map((id) => ({ id, path: join(others, id) }))]));
     } } });
     await g.host.start(); await g.viewer.start();
     const here = await g.connect();
@@ -175,6 +177,21 @@ try {
     on = await whileHeld(g, here, '14-a-terminal-opens-from-its-row', DOOR, () => is(here, DOOR, works));
     await here.shot(join(OUT, '14-a-terminal-opens-from-a-row.png')); on();
     check(await is(here, DOOR, free, 30_000) !== null && !(await text(here, '[data-action-refused]')), '14b-it-opened', words([await at(here, DOOR), await text(here, '[data-action-refused]')]));
+
+    // TWO OF THE SAME NAME: this window is on the first one's Settings, the other machine's own window on the second's.
+    const place = (p) => p.evaluate(() => ({ hash: window.location.hash.slice(1), workspace: document.querySelector('[data-surface="workspace"]')?.getAttribute('data-workspace') ?? null }));
+    const settles = (p, id) => until(async () => { const s = await place(p); return s.workspace === id && s.hash.endsWith('/settings') && !s.hash.includes(id) ? s : null; }, 30_000);
+    await go(`workspace/${TWINS[0]}?view=settings`);
+    await there.evaluate((hash) => { window.location.hash = hash; return true; }, `#genie://workspace/${TWINS[1]}?view=settings`);
+    const first = await settles(here, TWINS[0]), second = await settles(there, TWINS[1]);
+    check(first?.hash.endsWith('/harbour/settings') && second?.hash.endsWith('/harbour-2/settings'), '15-CONTROL-each-has-its-own-address', words([first, second]));
+    check(await click(here, HIBERNATE) && await has(here, PAGE, 60_000), '15-the-first-is-hibernated', words(await place(here)));
+    const after = await place(here), beside = await place(there);
+    check(after.workspace === null && after.hash === first?.hash, '15b-this-window-is-on-its-page-and-not-on-the-other-one', words(after));
+    check(beside.workspace === TWINS[1] && beside.hash === second?.hash, '15c-the-other-window-stays-on-the-second', words(beside));
+    await here.shot(join(OUT, '15-the-first-of-two-is-hibernated.png'));
+    check(await click(here, '[data-action="wake-from-page"]') && await until(async () => (await place(here)).workspace === TWINS[0], 60_000), '15d-woken-it-is-the-first-again', words(await place(here)));
+    check((await place(here)).hash.includes('/harbour/') && (await place(there)).hash === second?.hash && (await place(there)).workspace === TWINS[1], '15e-and-no-address-has-moved', words([await place(here), await place(there)]));
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
     if (live) for (const s of [live.host, live.viewer]) await s.page?.shot(join(OUT, `at-the-failure-${s.name}.png`)).catch(() => {});
