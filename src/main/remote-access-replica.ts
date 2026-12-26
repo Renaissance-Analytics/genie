@@ -31,6 +31,8 @@ export interface RemoteAccessView {
     issuePin(options?: { replaces?: string }): unknown;
     revokeDevice(id: string): boolean | Promise<boolean>;
     lock(): unknown;
+    /** Ask Tynn now whether this machine is still locked (Tynn #1355): rejects, in words, when it does not answer. */
+    askLock?(): Promise<unknown>;
     unlock(): unknown;
     /** Watch only, or full control, for one connected person (Tynn #732). */
     setMode(label: string, mode: DriveMode): unknown;
@@ -85,6 +87,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     issuePin(options: { replaces?: string } = {}): Promise<unknown> { return this.#call('issuePin', [options]); }
     async revokeDevice(id: string): Promise<boolean> { return (await this.#call('revokeDevice', [id])) === true; }
     lock(): Promise<unknown> { return this.#call('lock', []); }
+    askLock(): Promise<unknown> { return this.#call('askLock', []); }
     unlock(): Promise<unknown> { return this.#call('unlock', []); }
     setMode(label: string, mode: DriveMode): Promise<unknown> { return this.#call('setMode', [label, mode]); }
     setAgentMail(connectionId: string, on: boolean): Promise<unknown> { return this.#call('setAgentMail', [connectionId, on]); }

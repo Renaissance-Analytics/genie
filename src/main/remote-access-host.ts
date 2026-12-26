@@ -289,6 +289,8 @@ export interface RemoteAccessServicePorts {
     readonly switch: { apply(): Promise<void>; restart(): Promise<void>; stop(): Promise<void> };
     /** To one window (`owner`), or every local window (`null`). */
     readonly send: (owner: string | null, event: RemoteAccessEvent) => void;
+    /** Ask Tynn now whether this machine is still locked (Tynn #1355); false = it did not answer. */
+    readonly askLock?: () => Promise<boolean>;
 }
 
 /**

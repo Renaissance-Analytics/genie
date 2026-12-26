@@ -691,6 +691,8 @@ export type FeatureAction =
     /** Take or refuse mail from the agents of the person behind that connection (Tynn #1268): from this machine's own window only. */
     | { kind: 'remote.setAgentMail'; id: string; on: boolean }
     | { kind: 'remote.unlock' }
+    /** Ask Tynn now whether this machine is still locked (Tynn #1355): the person came back to Genie, maybe from unlocking it. */
+    | { kind: 'remote.askLock' }
     /** Stop and start the listener (Genie 1's restart). */
     | { kind: 'remote.restart' }
     /** Windows: add the tailnet-scoped inbound rule for the port, one UAC prompt (Genie 1's allowFirewall). */

@@ -25,6 +25,7 @@ export interface MachineLockPorts {
     readonly cloud: () => boolean | null;
     readonly schedule: (ms: number, fn: () => void) => () => void;
     readonly random?: () => number;
+    readonly now?: () => number;
     readonly log: (line: string) => void;
 }
 
@@ -131,6 +132,9 @@ export class MachineLock {
         this.#asking = (async () => { do { this.#again = false; await this.#ask(); } while (this.#again); })().finally(() => { this.#asking = null; });
         return this.#asking;
     }
+
+    /** The person came back to a locked Genie (Tynn #1355). */
+    askNow(): Promise<boolean> { return Promise.resolve(true); }
 
     async #ask(): Promise<void> {
         this.look();
