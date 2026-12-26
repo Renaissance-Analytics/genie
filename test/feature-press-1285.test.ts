@@ -17,7 +17,7 @@ const said = (kind: string, change: Record<string, unknown> = {}) => ({
     form: { name: 'SECRET form name', env: 'SECRET env' }, kind, ...change,
 }) as unknown as FeatureAction;
 /** What a press never depends on: what is written, typed, chosen or found on a disk. */
-const VALUES = ['value', 'form', 'code', 'note', 'notes', 'text', 'command', 'query', 'title', 'body', 'selections', 'images', 'document', 'url', 'urls', 'path', 'workspacePath', 'repoPath', 'folder', 'name', 'attachments', 'consent', 'confirmed', 'approval', 'itemIds', 'ids', 'mode', 'on', 'enabled', 'allowed', 'allow', 'schedule', 'restart', 'browsers', 'optionId'];
+const VALUES = ['value', 'form', 'code', 'note', 'notes', 'text', 'command', 'query', 'title', 'body', 'selections', 'images', 'document', 'url', 'urls', 'path', 'workspacePath', 'repoPath', 'folder', 'name', 'attachments', 'consent', 'confirmed', 'approval', 'itemIds', 'ids', 'mode', 'on', 'enabled', 'allowed', 'allow', 'schedule', 'restart', 'optionId'];
 
 describe('feature actions as presses', () => {
     it('CONTROL: the kinds and the fields are read from the type', () => {

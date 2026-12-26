@@ -7,7 +7,7 @@ import { parseAst } from 'vite';
  * where asking begins; a function that makes one carries it, and so does a component's prop that is given such a function, as
  * far down as it is handed. A Button whose press calls one of those asks the host.
  *
- * - `shown`: a HostButton or a HostChoice (its name is on src/core/host-actions.ts).
+ * - `shown`: a HostButton or a HostChoice (its name is on src/core/host-actions.ts), or an ActButton (core/feature-press.ts names it).
  * - `loading`: a Button that draws its own work with Fancy's `loading`.
  * - `not-yet`: neither. test/host-actions-1285.test.ts holds their number, per file, to one that may only go down.
  *
@@ -43,6 +43,9 @@ function path(n: unknown): string[] {
 const isFn = (n: unknown): n is N => isN(n) && (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression' || n.type === 'FunctionDeclaration');
 
 interface Component { name: string; file: string; fn: N; props: Map<string, string>; rest: string | null; all: string | null }
+
+/** The buttons that show their own work, and what each hands on. */
+const SHOWN: Readonly<Record<string, string>> = { HostButton: 'run', ActButton: 'onAction' };
 
 export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
     const trees = new Map([...files].map(([file, text]) => [file, parseAst(text, { lang: 'tsx' }, file) as unknown as N]));
@@ -158,10 +161,10 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
                 if (target) for (const [k, v] of attrs) if (!target.has(k) && !HARMLESS.test(k)) { const r = carried(v); if (r) { target.set(k, r); moved = true; } }
                 // A menu's or a sidebar's item is pressed as a button is.
                 const item = isN(open.name) && (open.name as N).type === 'JSXMemberExpression' && String(((open.name as N).property as N).name) === 'Item';
-                if (last && (item || tag === 'Button' || tag === 'button' || tag === 'HostButton')) {
-                    const what = carried(attrs.get(tag === 'HostButton' ? 'run' : 'onClick'));
-                    if (what !== null || tag === 'HostButton') {
-                        add(c, open, attrs, 'button', what ?? '', tag === 'HostButton' ? 'shown' : attrs.has('loading') ? 'loading' : 'not-yet');
+                if (last && (item || tag === 'Button' || tag === 'button' || SHOWN[tag] !== undefined)) {
+                    const what = carried(attrs.get(SHOWN[tag] ?? 'onClick'));
+                    if (what !== null || SHOWN[tag] !== undefined) {
+                        add(c, open, attrs, 'button', what ?? '', SHOWN[tag] !== undefined ? 'shown' : attrs.has('loading') ? 'loading' : 'not-yet');
                     }
                 }
                 // Sent by its button or with Enter; its button draws the work.

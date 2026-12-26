@@ -35,8 +35,21 @@ describe('SiteActions', () => {
         const h = held();
         h.actions.click(restart);
         expect(h.actions.click(restart)).toBe(false);
-        expect(h.actions.click({ kind: 'hosting.stopSite', siteId: 'site_web' })).toBe(false);
+        expect(h.actions.click({ kind: 'hosting.openInYourBrowser', siteId: 'site_web' })).toBe(false);
         expect(h.sent).toEqual([restart]);
+    });
+
+    it('a Stop goes past a restart that is under way, once, and the answer of the restart neither ends it nor is said (Tynn #1285)', async () => {
+        const h = held(), stop = { kind: 'hosting.stopSite', siteId: 'site_web' } as const;
+        h.actions.click(restart);
+        expect([h.actions.click(stop), h.actions.click(stop), h.actions.click(restart)]).toEqual([true, false, false]);
+        expect([h.sent, h.actions.pending('site_web')]).toEqual([[restart, stop], 'stop']);
+        h.answers[0]!({ ok: false, reason: 'stopped while it was starting' });
+        await settle();
+        expect([h.actions.pending('site_web'), h.actions.refusal('site_web')]).toEqual(['stop', null]);
+        h.answers[1]!({ ok: true });
+        await settle();
+        expect(h.actions.pending('site_web')).toBeNull();
     });
 
     it('another site is not blocked by this one (positive control of the same shape)', () => {
@@ -88,7 +101,9 @@ describe('the surfaces use it', () => {
         const list = /export function SiteList[\s\S]*?\n}\n/.exec(surfaces)?.[0] ?? '';
         expect(list).not.toBe('');
         expect(list).toMatch(/useSiteActions\(onAction\)/);
-        expect(list).toMatch(/<SiteRow [^>]*pending=\{siteActions\.pending\(s\.id\)\}[^>]*refusal=\{siteActions\.refusal\(s\.id\)\}[^>]*onAction=\{\(a\) => \{ siteActions\.click\(a\); \}\}/);
+        // This window's own press first, then what the host lists (Tynn #1285).
+        expect(list).toMatch(/const pendingOf = \(siteId: string\) => siteActions\.pending\(siteId\) \?\?/);
+        expect(list).toMatch(/<SiteRow [^>]*pending=\{pendingOf\(s\.id\)\}[^>]*refusal=\{siteActions\.refusal\(s\.id\)\}[^>]*onAction=\{\(a\) => \{ siteActions\.click\(a\); \}\}/);
         for (const src of [surfaces, modal]) {
             expect(src).toMatch(/<SiteList sites=\{/);
             // The only SiteRow outside SiteList's own body is none.

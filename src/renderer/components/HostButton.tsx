@@ -43,6 +43,8 @@ const wordsFor = (reason: string): string => (reason === CLOSED ? 'The connectio
 /** Whether a button says anything: one with an icon alone has no room for a spinner beside it, nor for words in it. */
 const hasWords = (node: ReactNode): boolean => Children.toArray(node).some((child) => (isValidElement<{ children?: ReactNode }>(child) ? hasWords(child.props.children) : String(child).trim() !== ''));
 
+export function placed(className = ''): { readonly box: string; readonly button: string } { return { box: '', button: className }; }
+
 /** One piece of work with the host, as this control shows it: what HostButton and HostChoice have in common. */
 export function useHostWork(action: HostActionName, of: string | undefined, during?: string | number | null) {
     const [, draw] = useReducer((n: number) => n + 1, 0);
