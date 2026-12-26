@@ -165,7 +165,7 @@ describe('the tree’s file dialog', () => {
     it('says what goes on, takes one press, and opens the file it made', async () => {
         const p = panel(); await p.show(); await menu(null, 'New file'); await type(NAME, 'c.ts'); await click(GO); await click(GO);
         await act(async () => { find<HTMLFormElement>(FORM)!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-        expect([p.op.asked, works(GO), text(GO), find<HTMLInputElement>(NAME)!.readOnly, text(LEAVE)]).toEqual([[['create', WS, 'c.ts', 'file']], ['true', true], 'Creating…', true, 'Close']);
+        expect([p.op.asked, works(GO), text(GO), find<HTMLInputElement>(NAME)!.readOnly, text(LEAVE), find(DOING)]).toEqual([[['create', WS, 'c.ts', 'file']], ['true', true], 'Creating…', true, 'Close', null]);
         await p.op.yes({ ok: true, path: 'c.ts' }); expect([find(FORM), find('[data-file-tab="c.ts"]') !== null, find(DOING)]).toEqual([null, true, null]);
     });
     it('a no is said in it, and its name can be changed', async () => {
