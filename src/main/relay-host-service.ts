@@ -24,6 +24,8 @@ export interface RelayHostServicePorts {
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
     readonly start: (input: { host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }) => RelayHostHandle;
     readonly onChange: () => void;
+    /** Tynn's word on whether this is a cloud machine is another than before (Tynn #1323). Not in the view, so no window is told by it. */
+    readonly onCloud?: (cloud: boolean) => void;
     /** A timer, for reading the role again when Tynn did not answer. Absent = only the callers' own reads. */
     readonly schedule?: (ms: number, fn: () => void) => () => void;
 }
@@ -172,7 +174,8 @@ export class RelayHostService {
         const answer = signedIn && account ? await this.#ports.readRole((path, init) => account.request(path, init)).catch(() => null) : null;
         const role = answer !== null && typeof answer === 'object' ? answer.role : answer;
         const unbound = answer !== null && typeof answer === 'object' && answer.unbound === true && role === null;
-        const cloud = answer !== null && typeof answer === 'object' && answer.cloud !== undefined ? answer.cloud : this.#cloud;
+        const cloud = answer !== null && typeof answer === 'object' ? answer.cloud : undefined;
+        if (cloud !== undefined && cloud !== this.#cloud) { this.#cloud = cloud; this.#ports.onCloud?.(cloud); }
         const next = signedIn ? effectiveRoleOf({ signedIn: true, role }) : effectiveRoleOf({ signedIn: false });
         // Signed in and unanswered: read again by itself, backing off, so a slow or failed first read is not the session's.
         if (signedIn && role === null) this.#readRoleLater();
@@ -180,11 +183,10 @@ export class RelayHostService {
         const gone = answer !== null && typeof answer === 'object' ? answer.removed : undefined, here = this.#workstation?.registered ? this.#workstation.workstationId : null;
         // Not waited for: a registration that is under way reads the role itself.
         if (gone && here !== null && (gone.workstationId === null || gone.workstationId === here)) void this.removed(here).catch(() => {});
-        if (next === this.#role && role === this.#said && unbound === this.#unbound && cloud === this.#cloud) return;
+        if (next === this.#role && role === this.#said && unbound === this.#unbound) return;
         this.#role = next;
         this.#said = role;
         this.#unbound = unbound;
-        this.#cloud = cloud;
         if (this.#workstation) this.#workstation = { ...this.#workstation, role };
         this.#changed();
     }

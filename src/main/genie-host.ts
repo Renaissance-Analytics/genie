@@ -1562,7 +1562,8 @@ async function main(): Promise<void> {
             log: (message) => say(`tynn relay: ${message}`),
             ...(hostSites ? { site: hostSites } : {}),
         }),
-        onChange: () => { applyCloud(); featureChanged(); pokeSummary(); },
+        onChange: () => { featureChanged(); pokeSummary(); },
+        onCloud: () => applyCloud(),
     });
     /*
      * WHAT THIS HOST RUNS, AS THIS MACHINE'S TRAY AND QUIT READ IT (Tynn #953, 2g-2): its live terminals, armed flows and

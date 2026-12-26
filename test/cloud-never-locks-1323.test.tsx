@@ -64,20 +64,19 @@ describe('what Tynn says this machine is', () => {
         const s = new RelayHostService({
             account: () => ({ host: () => 'https://tynn.example', status: () => ({ signedIn: signedIn() }), request: async () => { throw new Error('not asked'); } }),
             workstation: { identity: async () => null, ensure: async () => ({ ok: false, reason: 'not here' }), legacyDone: async () => null } as never,
-            enabled: () => false, start: () => { throw new Error('no link'); }, onChange: () => { changes += 1; },
+            enabled: () => false, start: () => { throw new Error('no link'); }, onChange: () => {}, onCloud: () => { changes += 1; },
             readRole: async () => { const a = answers.shift(); if (a instanceof Error) throw a; return a as never; },
         });
         return { s, changes: () => changes };
     };
-    it('is told on when that alone changed, and only then', async () => {
-        const { s, changes } = service([{ role: 'drone' }, { role: 'drone', cloud: true }, { role: 'drone', cloud: true }]);
+    it('is told on when that changed, and only then', async () => {
+        const { s, changes } = service([{ role: 'drone' }, { role: 'drone', cloud: true }, { role: 'drone', cloud: true }, { role: 'pilot', cloud: true }]);
         await s.readRole();
-        expect(s.cloud()).toBeNull();
-        const before = changes();
+        expect([s.cloud(), changes()]).toEqual([null, 0]);
         await s.readRole();
-        expect([s.cloud(), changes()]).toEqual([true, before + 1]);
-        await s.readRole();
-        expect(changes()).toBe(before + 1);
+        expect([s.cloud(), changes()]).toEqual([true, 1]);
+        await s.readRole(); await s.readRole();
+        expect([s.role(), changes()]).toEqual(['pilot', 1]);
     });
     it('is kept while Tynn does not answer or nobody is signed in, and changed only by its word', async () => {
         let signedIn = true;
@@ -154,7 +153,7 @@ describe('the lock on a cloud machine', () => {
     });
     it('genie-host asks after every answer of Tynn, and the log is its own', () => {
         const src = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
-        expect(src).toMatch(/onChange: \(\) => \{ applyCloud\(\); featureChanged\(\); pokeSummary\(\); \}/);
+        expect(src).toMatch(/onCloud: \(\) => applyCloud\(\),/);
         expect(src).toMatch(/applyCloud = \(\) => cloudNeverLocks\(remoteAccessHost, relayHostService\.cloud\(\), say\);\s+applyCloud\(\);/);
         expect(src).toMatch(/return \{ role: outcome\.role, unbound: outcome\.unbound === true, removed: outcome\.removed, cloud: outcome\.cloud \};/);
     });
