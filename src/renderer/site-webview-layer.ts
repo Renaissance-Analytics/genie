@@ -162,7 +162,7 @@ export function siteWebviewLayer(options: { readonly doc: LayerDocument; readonl
     };
 }
 
-/** A panel's site out into its own window, once the host has opened it: until then its page and its button are here (Tynn #1285). */
+/** A panel's site out into its own window, once the host has taken it: until then its page and its button are here (Tynn #1285). */
 export async function popOutOf(layer: SiteWebviewLayer, panelKey: string, ask: () => Promise<unknown>): Promise<void> {
     await ask();
     layer.setPopped(panelKey, true);
