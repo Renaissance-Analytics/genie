@@ -210,6 +210,14 @@ describe('when Tynn is asked', () => {
         await h.run();
         expect(h.timers.map((t) => t.ms)).toEqual([30_000]);
     });
+    it('added again after a time without an answer: from that answer on it is every 30 s again, not at the end of the long wait', async () => {
+        const h = await lockOf(new Error('offline'));
+        h.lock.start(); await h.lock.check();
+        for (let i = 0; i < 6; i++) await h.run();
+        expect(h.timers.map((t) => t.ms)).toEqual([300_000]);
+        await h.say(ok(own()));
+        expect(h.timers.map((t) => t.ms)).toEqual([30_000]);
+    });
     it('started again (remote access turned on, another sign-in) it asks at once and keeps one timer', async () => {
         const h = await lockOf();
         h.lock.start(); await h.lock.check();
