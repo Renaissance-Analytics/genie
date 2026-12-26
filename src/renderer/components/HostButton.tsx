@@ -27,6 +27,9 @@ const work = new Working();
 
 /** The host spoke: what it shows as done ends the press that asked for it. */
 export function hostSays(says: HostSays): void { work.look(says); }
+/** How this window takes back what waits, or ends what runs (Tynn #1369): not built yet. */
+export type LetGo = (kind: 'work.takeBack' | 'work.end', work: { readonly action: string; readonly of: string }) => unknown;
+export function useLetGo(_ask: LetGo): void {}
 type OnScreen = { readonly agent: { readonly id: string }; readonly session: LiveSession | null } | null;
 const NONE: readonly OnScreen[] = [];
 /** Passed on each time it changes, by what reads it: the window, its shell, the phone. `onScreen`: the agents shown, always as many. */

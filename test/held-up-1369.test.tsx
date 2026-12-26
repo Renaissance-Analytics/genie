@@ -1,0 +1,95 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkBook, type AtWork } from '../src/core/at-work.js';
+import { pressOfFeature } from '../src/core/feature-press.js';
+import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
+import { ActButton } from '../src/renderer/components/ActButton.js';
+import { hostSays, HostButton, useLetGo, type LetGo } from '../src/renderer/components/HostButton.js';
+import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
+import { cardsAtWork } from '../src/renderer/toolchain-view.js';
+
+/** WHAT IS HELD UP SAYS SO (Tynn #1369): at its own button, for what it waits, with its way back; and each tool's card is its own. */
+let root: Root; let box: HTMLElement;
+beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.append(box); root = createRoot(box); });
+afterEach(async () => { await act(async () => { root.unmount(); hostSays({ featuresAtWork: [] }); }); box.remove(); vi.useRealTimers(); });
+const INSTALL: FeatureAction = { kind: 'toolchain.installPhp', version: '8.5.1', consent: true };
+const Page = ({ ask, letGo, twice = false }: { ask: FeatureAction; letGo: LetGo; twice?: boolean }) => { useLetGo(letGo); return <>{(twice ? [1, 2] : [1]).map((i) => <ActButton key={i} ask={ask} onAction={() => new Promise(() => {})}>Install</ActButton>)}</>; };
+const says = (more: Partial<AtWork> | null) => act(async () => { hostSays({ featuresAtWork: more === null ? [] : [{ ...pressOfFeature(INSTALL), ...more }] }); });
+const heldUp = () => [...document.querySelectorAll<HTMLElement>('[data-work-held]')];
+const way = () => document.querySelector<HTMLButtonElement>('[data-work-let-go]');
+
+describe('at its own button', () => {
+    it('it says what it waits for, and Cancel takes it back', async () => {
+        const letGo = vi.fn(async () => undefined); await act(async () => { root.render(<Page ask={INSTALL} letGo={letGo} />); });
+        await says({ waits: 'the PHP install', back: true });
+        expect([heldUp().map((e) => e.textContent), way()?.textContent]).toEqual([['Waits for the PHP installCancel'], 'Cancel']);
+        await act(async () => { way()!.click(); });
+        expect(letGo).toHaveBeenCalledWith('work.takeBack', expect.objectContaining(pressOfFeature(INSTALL)));
+        await says(null); expect(heldUp()).toEqual([]);
+    });
+    it('under way it says nothing more than before; not over in time it says so, with Stop where it can be ended', async () => {
+        const letGo = vi.fn(async () => undefined); await act(async () => { root.render(<Page ask={INSTALL} letGo={letGo} />); });
+        await says({ stops: true }); expect(heldUp()).toEqual([]);
+        await says({ late: true }); expect([heldUp()[0]?.textContent, way()]).toEqual(['It has not answered yet', null]);
+        await says({ late: true, stops: true }); expect(way()?.textContent).toBe('Stop');
+        await act(async () => { way()!.click(); }); expect(letGo).toHaveBeenCalledWith('work.end', expect.objectContaining(pressOfFeature(INSTALL)));
+    });
+    it('what has begun and waits inside offers no way back', async () => {
+        await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} />); });
+        await says({ waits: 'the install of Git' }); expect([heldUp()[0]?.textContent, way()]).toEqual(['Waits for the install of Git', null]);
+    });
+    it('two buttons of the same work: one of them says it', async () => {
+        await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} twice />); });
+        await says({ waits: 'the PHP install', back: true });
+        expect(heldUp()).toHaveLength(1);
+    });
+    it('CONTROL: another work\'s button says nothing', async () => {
+        await act(async () => { root.render(<HostButton action="agent.stop" of="x" run={() => undefined}>Stop</HostButton>); });
+        await says({ waits: 'the PHP install', back: true }); expect(heldUp()).toEqual([]);
+    });
+});
+
+describe('the Toolchain page', () => {
+    const tools = [{ tool: 'git', installed: '2.50', latest: '2.51', tone: 'update-available' as const, source: 'winget' }, { tool: 'composer', installed: '2.7', latest: '2.8', tone: 'update-available' as const, source: 'winget' }];
+    const render = (more: Partial<NonNullable<FeatureData['toolchain']>>) => { box.innerHTML = renderToStaticMarkup(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools, checkedAt: 1, ...more } }} onAction={() => {}} onNavigate={() => {}} />); };
+    const card = (key: string) => box.querySelector<HTMLElement>(`[data-tool-card="${key}"]`)!;
+    const off = (key: string) => { const all = [...card(key).querySelectorAll<HTMLButtonElement>('[data-card-primary] button, button[data-card-primary]')]; return all.length > 0 && all.every((b) => b.disabled); };
+    it('one tool at work: its card shows the step, and the other cards and the page can be used', () => {
+        render({ busy: 'Installing git', updating: { tool: 'git', step: 'Installing' }, running: [{ tool: 'git', step: 'Installing', work: { action: 'feature.once', of: 'x' } }] });
+        expect(card('git').querySelector('[data-card-progress]')?.textContent).toContain('Installing');
+        expect([off('composer'), card('composer').querySelector('[data-card-progress]'), box.querySelector<HTMLButtonElement>('[aria-label="Check and repair"]')?.disabled]).toEqual([false, null, false]);
+    });
+    it('CONTROL: an older host names none, and the page waits for its one thing as before', () => {
+        render({ busy: 'Installing git', updating: { tool: 'git', step: 'Installing' } });
+        expect([off('composer'), box.querySelector<HTMLButtonElement>('[aria-label="Check and repair"]')?.disabled]).toEqual([true, true]);
+    });
+    it('a card counts from when its own work was first seen', () => {
+        const since = new Map<string, number>(); cardsAtWork([{ tool: 'git', step: 'a' }], since, 100); const now = cardsAtWork([{ tool: 'git', step: 'b' }, { tool: 'php', step: 'c' }], since, 300);
+        expect([now.get('git')?.since, now.get('php')?.since]).toEqual([100, 300]);
+        cardsAtWork([], since, 400); expect(cardsAtWork([{ tool: 'git', step: 'a' }], since, 500).get('git')?.since).toBe(500);
+    });
+});
+
+describe('the list of what is at work', () => {
+    const PHP: AtWork = { action: 'feature.once', of: 'php' };
+    it('says a wait while every press of it waits, and tells when it changes', () => {
+        const told = vi.fn(), book = new WorkBook(told), one = book.begin(PHP), two = book.begin(PHP);
+        one.waits('the Node install', true); expect(book.list()).toEqual([PHP]);
+        two.waits('the Node install', true); expect(book.list()).toEqual([{ ...PHP, waits: 'the Node install', back: true }]);
+        const before = told.mock.calls.length; two.waits('the Node install', true); expect(told.mock.calls.length).toBe(before);
+        one.end(); expect(book.list()).toHaveLength(1); two.waits(null); expect(book.list()).toEqual([PHP]);
+        two.stops(true); expect(book.list()).toEqual([{ ...PHP, stops: true }]); two.end(); expect(book.list()).toEqual([]);
+    });
+    it('one that others wait for stays listed when its time is over, as not answered; the time it waited does not count', async () => {
+        vi.useFakeTimers();
+        const book = new WorkBook(() => {}), stays = book.begin(PHP, { most: 1_000, stays: true }); stays.waits('x', true);
+        await vi.advanceTimersByTimeAsync(5_000); expect(book.list()).toEqual([{ ...PHP, waits: 'x', back: true }]);
+        stays.waits(null); await vi.advanceTimersByTimeAsync(900); expect(book.list()).toEqual([PHP]);
+        await vi.advanceTimersByTimeAsync(200); expect(book.list()).toEqual([{ ...PHP, late: true }]);
+        stays.end(); expect(book.list()).toEqual([]);
+        const goes = book.begin(PHP, { most: 1_000 }); await vi.advanceTimersByTimeAsync(1_100); expect(book.list()).toEqual([]); goes.end();
+    });
+});

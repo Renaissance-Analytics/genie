@@ -5,22 +5,24 @@ import { CALLER_A, CALLER_B, deferred, presentationFixture, type PresentationFix
 let f: PresentationFixture;
 beforeEach(async () => { f = await presentationFixture(); });
 afterEach(async () => { await f?.close(); vi.restoreAllMocks(); });
+/** Waits for the held setting: it is the same one (Tynn #1369: what is about something else no longer waits). */
+const waits = () => f.invoke({ kind: 'settings.set', key: 'publisher_checks_off', value: true });
 
 describe('feature queues refuse overflow and dispose work that has not started (Tynn #720)', () => {
     it('CONTROL: one caller permits exactly 32 unfinished actions and refuses the next before it can run', async () => {
         const held = f.holdSetting(), pending = [held.start()]; await held.entered;
-        for (let i = 1; i < 32; i++) pending.push(f.invoke({ kind: 'knowledge.search', query: `queued-${i}` }));
+        for (let i = 1; i < 32; i++) pending.push(waits());
         let overflow: unknown = null;
         const extra = f.invoke({ kind: 'knowledge.search', query: 'must not run' }).then(result => { overflow = result; return result; });
         await f.settle();
         try { expect(overflow).toMatchObject({ ok: false, reason: expect.stringContaining('too many pending actions') }); }
         finally { held.release(); await Promise.all([...pending, extra]); }
-        expect((await f.snapshot()).knowledge.query).toBe('queued-31');
+        expect([f.settings.get('publisher_checks_off'), (await f.snapshot()).knowledge.query]).toEqual([true, '']);
         expect((await f.invoke({ kind: 'knowledge.search', query: 'slot recovered' })).ok).toBe(true);
     });
     it('CONTROL: a full caller queue never blocks a second caller', async () => {
         const held = f.holdSetting(), pending = [held.start()]; await held.entered;
-        for (let i = 1; i < 32; i++) pending.push(f.invoke({ kind: 'knowledge.search', query: `queued-${i}` }));
+        for (let i = 1; i < 32; i++) pending.push(waits());
         try { await f.answer({ kind: 'knowledge.search', query: 'other caller' }, CALLER_B);
             expect((await f.snapshot(CALLER_B)).knowledge.query).toBe('other caller'); }
         finally { held.release(); await Promise.all(pending); }
@@ -33,7 +35,8 @@ describe('feature queues refuse overflow and dispose work that has not started (
             { kind: 'settings.set', key: 'publisher_checks_off', value: false }, { ...CALLER_A, connectionId: `busy-${i}` }));
         await f.settle();
         try {
-            expect(entered).toBe(64);
+            // One setting is saved one at a time, whichever window asks: the others wait, and are as busy.
+            expect(entered).toBe(1);
             expect(await f.invoke({ kind: 'knowledge.search', query: 'overflow' }, { ...CALLER_A, connectionId: 'busy-overflow' }))
                 .toMatchObject({ ok: false, reason: expect.stringContaining('callers are busy') });
         } finally { finish.resolve(); await Promise.all(pending); }
@@ -58,11 +61,11 @@ describe('feature queues refuse overflow and dispose work that has not started (
     });
     it('CONTROL: reconnecting with a fresh cell cannot release an old queued mutation', async () => {
         const held = f.holdSetting(), first = held.start(); await held.entered;
-        const old = f.invoke({ kind: 'knowledge.search', query: 'old queued caller' });
+        const old = waits();
         f.service.releaseCaller(CALLER_A);
         try { await f.answer({ kind: 'knowledge.search', query: 'new caller' }); }
         finally { held.release(); await first; }
-        expect((await old).ok).toBe(false); expect((await f.snapshot()).knowledge.query).toBe('new caller');
+        expect((await old).ok).toBe(false); expect([f.settings.get('publisher_checks_off'), (await f.snapshot()).knowledge.query]).toEqual([false, 'new caller']);
     });
     it('CONTROL: service close refuses queued mutations and the active late answer', async () => {
         const held = f.holdSetting(), first = held.start(); await held.entered;

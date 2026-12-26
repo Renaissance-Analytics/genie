@@ -105,7 +105,7 @@ export async function phpPythonDotnetVersionsFixture() {
     const installVcRuntime = async (version: string) => { vcRuntimeInstalls.push(version); faults.vcTooOld = null; return { ok: true as const }; };
     const pythonPorts: PythonVersionsPorts = portsFor('python'), dotnetPorts: DotnetVersionsPorts = portsFor('dotnet');
     const managers = {
-        php: { list: (pins: readonly SitePin[] = []) => listPhpVersions(phpPorts, pins), install: (v: string, consent: boolean) => installPhpVersion(v, consent, phpPorts), remove: (v: string, pins: readonly SitePin[] = []) => removePhpVersion(v, pins, phpPorts), installVcRuntime },
+        php: { list: (pins: readonly SitePin[] = []) => listPhpVersions(phpPorts, pins), install: (v: string, consent: boolean) => installPhpVersion(v, consent, phpPorts), remove: (v: string, pins: readonly SitePin[] | (() => readonly SitePin[]) = []) => removePhpVersion(v, typeof pins === 'function' ? pins() : pins, phpPorts), installVcRuntime },
         python: { list: () => listPythonVersions(pythonPorts), install: (v: string, consent: boolean) => installPythonVersion(v, consent, pythonPorts), remove: (v: string) => removePythonVersion(v, pythonPorts) },
         dotnet: { list: () => listDotnetVersions(dotnetPorts), install: (v: string, consent: boolean) => installDotnetVersion(v, consent, dotnetPorts), remove: (v: string) => removeDotnetVersion(v, dotnetPorts) },
     };

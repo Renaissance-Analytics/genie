@@ -58,7 +58,7 @@ describe('feature actions as presses', () => {
         expect([again({ kind: 'toolchain.stopCheck' }), again({ kind: 'services.stop', serviceId: 's' }), again({ kind: 'settings.set', key: 'k', value: 1 as unknown as string }), again({ kind: 'keyring.cancel' })]).toEqual([true, true, true, true]);
     });
     it('a stop and a cancel go first, and nothing else does', () => {
-        expect(KINDS.filter((kind) => goesFirst(said(kind))).sort()).toEqual(['flows.stop', 'hosting.stopProcess', 'hosting.stopSite', 'integrations.githubCancelSignIn', 'keyring.cancel', 'remote.lock', 'services.stop', 'toolchain.stopCheck']);
+        expect(KINDS.filter((kind) => goesFirst(said(kind))).sort()).toEqual(['flows.stop', 'hosting.stopProcess', 'hosting.stopSite', 'integrations.githubCancelSignIn', 'keyring.cancel', 'remote.lock', 'services.stop', 'toolchain.stopCheck', 'work.end', 'work.takeBack']);
     });
     it('what is stopped is named, so that what follows on the same one waits, and what it overtook does not start', () => {
         const things = (kinds: readonly string[]) => kinds.filter((kind) => thingOf(said(kind)) !== null).sort();

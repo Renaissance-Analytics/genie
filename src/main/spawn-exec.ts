@@ -30,6 +30,8 @@ export interface RunOptions {
     readonly input?: string;
     /** With `input`: the input ends when the child's output first matches this pattern (a regular expression's source). */
     readonly endInputOnOutput?: string;
+    /** Ends it, with what it started (Tynn #1369): not built yet. */
+    readonly signal?: AbortSignal;
 }
 
 export const DEFAULT_TIMEOUT_MS = 20_000;

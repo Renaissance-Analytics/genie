@@ -64,7 +64,7 @@ describe('wired through the owning process\'s network', () => {
     const native = readFileSync('src/main/feature-native-toolchain.ts', 'utf8');
     const host = readFileSync('src/main/genie-host.ts', 'utf8');
     it('every toolchain and PHP download', () => {
-        expect(native).toContain('const httpFetch = httpFetchOver(url => deps.download(url));');
+        expect(native).toContain('httpFetchOver((url) => deps.download(url, lanes?.signal()));');
         expect(host).toContain("const downloadFeature = featureDownload({ proxyRoutes: url => (proxyMemoryNow?.routesFor(url) ?? [{ kind: 'direct' }]) });");
         expect(host).toContain('download: downloadFeature');
         const network = readFileSync('src/main/feature-download.ts', 'utf8');

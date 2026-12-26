@@ -407,6 +407,9 @@ export function nextInFlight(current: InFlight | null, tc: { readonly busy?: str
     return now - current.at > NEVER_STARTED_MS ? null : current;
 }
 
+/** What is at work on one card, and since when this window has seen it (Tynn #1369): not built yet. */
+export function cardsAtWork(_running: ToolchainSection['running'], _since: Map<string, number>, _now: number): ReadonlyMap<string, NonNullable<ToolchainSection['running']>[number] & { readonly since: number }> { return new Map(); }
+
 export function formatElapsed(ms: number): string {
     const s = Math.max(0, Math.floor(ms / 1000));
     const pad = (n: number) => String(n).padStart(2, '0');

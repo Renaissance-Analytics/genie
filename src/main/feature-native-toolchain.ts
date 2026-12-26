@@ -367,7 +367,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                     return listPhpVersions(phpVersionsPorts(), pins);
                 },
                 install: async (version, consent) => { await phpFeed.refresh(); return installPhpVersion(version, consent, phpVersionsPorts()); },
-                remove: (version, pins) => { removing('PHP', version); return removePhpVersion(version, pins, phpVersionsBase()); },
+                remove: (version, pins) => { removing('PHP', version); return removePhpVersion(version, typeof pins === 'function' ? pins() : pins, phpVersionsBase()); },
                 // Tynn #1066: the runtime a version's build needs, installed by the person's click (asks for administrator).
                 installVcRuntime: async (version) => {
                     const toolset = catalogLine(currentPhpCatalog(), version.split('.').slice(0, 2).join('.'))?.toolset;

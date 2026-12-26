@@ -334,6 +334,8 @@ export interface ToolchainSection {
     readonly warning?: { readonly tool: string; readonly version?: string; readonly reason: string; readonly affected: readonly string[] };
     /** An update running now (genie#1306): its row shows the step, and its buttons are off. */
     readonly updating?: { readonly tool: string; readonly version?: string; readonly step: string };
+    /** Every tool being worked on now, whoever asked (Tynn #1369): only its own card is off. Absent = an older Genie, which does one at a time. */
+    readonly running?: readonly { readonly tool: string; readonly version?: string; readonly step: string; /** The press it is, as `atWork` lists it. */ readonly work?: { readonly action: string; readonly of: string } }[];
     /** The last update that took: its row says so, with the version now answering. */
     readonly updated?: { readonly tool: string; readonly version: string };
     readonly result?: string;
@@ -587,6 +589,9 @@ export type FeatureAction =
     /** Tynn #714: re-check every installed tool one at a time (installs nothing), or only `tool` (Tynn #1241, a row's Check now); and stop it after the tool in flight. */
     | { kind: 'toolchain.checkUpdates'; tool?: string }
     | { kind: 'toolchain.stopCheck' }
+    /** What waits for something else is not started (Tynn #1369), or what runs is ended: `action` and `of` as the host lists it (FeatureData.atWork). */
+    | { kind: 'work.takeBack'; action: string; of: string }
+    | { kind: 'work.end'; action: string; of: string }
     /**
      * `confirmed`: the person read the warning (Docker's restart, what runs on the old PHP) and chose to go ahead. A
      * REFUSAL is never confirmable. `version` (genie#1306): the version the button names — a language's patch or another

@@ -179,7 +179,8 @@ export interface FeaturePorts {
         php?: {
             list(pins: readonly SitePin[]): Promise<PhpVersionsView>;
             install(version: string, consent: boolean): Promise<PhpInstallOutcome>;
-            remove(version: string, pins: readonly SitePin[]): PhpRemoveOutcome;
+            /** `pins` as a function: read when it is done, not when it is asked (Tynn #1369). */
+            remove(version: string, pins: readonly SitePin[] | (() => readonly SitePin[])): PhpRemoveOutcome;
             /**
              * Tynn #1066: install the php.net SECURITY patches due in each installed line (never another line), move the
              * default and restart the line's running sites onto them, and tell the person and the sites' agents. Never
@@ -240,6 +241,8 @@ export interface FeaturePorts {
         defaults?: {
             list(): Record<DefaultLang, string | null>;
             set(lang: DefaultLang, version: string | null): DefaultOutcome;
+            /** Whether nothing works on the language's versions now (Tynn #1369). Absent = not known. */
+            free?(lang: DefaultLang): boolean;
         };
         /**
          * Tynn #1237: a new patch takes the older one's place (main/patch-replace.ts). `replace`: after an update from `replaces`
@@ -295,6 +298,8 @@ export interface FeatureState {
     toolchainRepairedAt?: number | null;
     toolchainWarning?: ToolchainSection['warning'] | null;
     toolchainUpdating?: ToolchainSection['updating'] | null;
+    /** Every tool being worked on now (Tynn #1369). */
+    toolchainRunning?: ToolchainSection['running'] | null;
     toolchainUpdated?: ToolchainSection['updated'] | null;
     toolchainResult?: string | null;
     /** The last or current "Check for updates" run (Tynn #714). */

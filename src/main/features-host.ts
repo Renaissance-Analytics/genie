@@ -4,6 +4,7 @@ import { agentAddress } from '../core/inbox.js';
 import { WorkBook } from '../core/at-work.js';
 import { goesFirst, isStart, listedFeature, thingOf } from '../core/feature-press.js';
 import { StopMarks, stoppedFirst } from './stop-marks.js';
+import type { LaneSays } from './work-lanes.js';
 import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
 import { hasFullControl } from '../core/full-control.js';
@@ -216,6 +217,9 @@ export class HostFeatures {
             h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed));
         if (m) this.#offs.push(m.onChange(changed));
     }
+
+    /** Not built yet (Tynn #1369). */
+    laneSays(_says: LaneSays): void {}
 
     async snapshot(context: CallContext): Promise<FeatureData> {
         this.#check(context);

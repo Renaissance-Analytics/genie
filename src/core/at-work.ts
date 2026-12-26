@@ -1,7 +1,27 @@
 import type { HostActionName } from './host-actions.js';
 
 /** One thing the host is doing because somebody asked, by the name its button has. */
-export interface AtWork { readonly action: HostActionName; readonly of: string }
+export interface AtWork {
+    readonly action: HostActionName;
+    readonly of: string;
+    /** It waits for this ("the PHP install"; Tynn #1369). */
+    readonly waits?: string;
+    /** It has not started, and can be taken back. */
+    readonly back?: true;
+    /** Under way for longer than anything of its kind takes, and not over. */
+    readonly late?: true;
+    /** It can be ended while it runs. */
+    readonly stops?: true;
+}
+
+/** One press on the list, while it lasts. */
+export interface Listed {
+    /** `null`: it waits for nothing (any more). */
+    waits(words: string | null, back?: boolean): void;
+    /** Whether it can be ended now. */
+    stops(can: boolean): void;
+    end(): void;
+}
 
 /** Which one it is, and nothing of what it says: ids and names hold folders, addresses and what people typed. The same in every window. */
 export function markOf(...said: readonly string[]): string {
@@ -32,6 +52,13 @@ export class WorkBook {
     readonly #on = new Map<string, { readonly work: AtWork; times: number; shown: boolean }>();
     /** `after`: what is over sooner is never listed, and nobody is told of it. */
     constructor(private readonly changed: () => void, private readonly log: (line: string, work?: AtWork) => void = () => {}, private readonly after = 0) {}
+
+    /** Not built yet (Tynn #1369): it says neither what it waits for nor that it can be ended. */
+    begin(work: AtWork, { most }: { readonly most?: number | undefined; readonly stays?: boolean } = {}): Listed {
+        let end!: () => void;
+        void this.during(work, () => new Promise<void>((done) => { end = done; }), most);
+        return { waits: () => {}, stops: () => {}, end };
+    }
 
     async during<T>(work: AtWork, run: () => Promise<T>, most = listedMs(work.action)): Promise<T> {
         const key = `${work.action} ${work.of}`, at = this.#on.get(key) ?? { work, times: 0, shown: false };

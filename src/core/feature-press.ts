@@ -39,6 +39,8 @@ const removes = { ...once, ...version };
  * kind without a row does not compile.
  */
 export const FEATURE_PRESSES = {
+    'work.takeBack': quiet,
+    'work.end': quiet,
     'mail.list': quiet,
     'mail.read': quiet,
     'mail.pictures': quiet,
