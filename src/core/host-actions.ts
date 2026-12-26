@@ -29,10 +29,10 @@ export const HOST_ACTIONS = {
     'agent.diagnose': check,
     'agent.models': check,
     'agent.mount': answer,
-    // Tynn answers a second one as it did the first (Tynn #1275).
     // What goes and what stays, read before anything is done.
     'agent.preview-delete': check,
     'agent.restart': answer,
+    // Tynn answers a second one as it did the first (Tynn #1275).
     'agent.restore': check,
     'agent.settle-delete': check,
     // Set again to the same, it is the same: safe. Shown as saving until the agent has it (components/HostChoice.tsx).

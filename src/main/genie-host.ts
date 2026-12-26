@@ -1986,7 +1986,7 @@ async function main(): Promise<void> {
         return switched;
     };
     /** What is under way, for every window's buttons (Tynn #1285). A read of usage says so on its account. */
-    const accountsAtWork = new WorkBook(() => { accountsChangedNow?.(); });
+    const accountsAtWork = new WorkBook(() => { accountsChangedNow?.(); }, (line) => { say(line); lifecycleLog(line); });
     const accountsAct = (action: AccountsAction, context?: CallContext): Promise<AccountsActResult> => (action.kind === 'read-usage' ? doAccounts(action, context) : accountsAtWork.during(pressOf(action), () => doAccounts(action, context)));
     const doAccounts = async (action: AccountsAction, context?: CallContext): Promise<AccountsActResult> => {
         try {
