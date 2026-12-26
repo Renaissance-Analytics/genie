@@ -47,7 +47,7 @@ describe('who may only look', () => {
     it('each says why, and names the machine', () => {
         expect(onlyLookWords('link', 'studio')).toBe('This link only reads: you can look, not change anything.');
         expect(onlyLookWords('view', 'studio')).toBe('studio set you to View: you can look, not change anything.');
-        expect(onlyLookWords('locked', 'studio')).toBe('studio is locked: you can look, not change anything.');
+        expect(onlyLookWords('locked', 'studio')).toBe('Changes are blocked on studio: you can look, not change anything.');
         expect(onlyLookWords('view', null)).toBe('The other machine set you to View: you can look, not change anything.');
     });
 });

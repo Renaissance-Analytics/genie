@@ -1684,6 +1684,7 @@ async function main(): Promise<void> {
         register: () => relayHostService.register(),
         endSessions: async () => { await relayHostService.call('revalidate', []); },
         removed: (id) => relayHostService.removed(id),
+        locked: async () => {},
         addAgain: () => relayHostService.addAgain(),
         nowRestricted: () => relayHostService.nowRestricted(),
         log: say,

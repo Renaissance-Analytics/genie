@@ -395,7 +395,7 @@ describe('reads, writes, the baton', () => {
         const o = await owner('laptop');
         expect(await o.call('updates.install')).toMatchObject({ ok: true, value: { report: 'stopped 2 processes' } });
         expect(await o.call('host.lock')).toMatchObject({ ok: true });
-        expect(await guest.call('prompt', 'agent_a', 'x')).toEqual({ kind: 'result', id: 4, ok: false, reason: 'this Genie is locked' });
+        expect(await guest.call('prompt', 'agent_a', 'x')).toEqual({ kind: 'result', id: 4, ok: false, reason: 'changes from other machines are blocked on this Genie' });
         expect(await guest.call('snapshot')).toMatchObject({ ok: true });
         expect(await o.call('host.unlock')).toMatchObject({ ok: true });
     });

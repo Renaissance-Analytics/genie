@@ -42,6 +42,7 @@ import type { QuestionMedia } from '../core/question-media.js';
 import type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { readTypingEvent } from '../core/typing-mirror.js';
 import { onlyLook } from '../core/only-look.js';
+import type { LockedOut } from '../core/machine-lock.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { CouncilAnswer, CouncilsView, ProposalView } from '../core/council-page.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
@@ -70,6 +71,7 @@ export interface RemoteState {
     readonly driving: boolean;
     readonly locked: boolean;
     readonly lastRefusal: string | null;
+    readonly lockedOut?: LockedOut | null;
     /** The last refusal was for lack of the baton: the window offers Take control beside it (Tynn #529). */
     readonly needsBaton?: boolean;
     /** Who took control from this window, until it drives again (Tynn #529); `null` otherwise. */

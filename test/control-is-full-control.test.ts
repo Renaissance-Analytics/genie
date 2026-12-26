@@ -384,7 +384,7 @@ describe('the one rule', () => {
         for (const [method, args] of [['features.act', [{ kind: 'settings.set', key: 'theme', value: 'light' }]], ['host.update', []], ['updates.install', []], ['takeOver', [A]], ['host.unlock', []]] as const) expect(await c.call(method, ...args), method).toMatchObject({ ok: false });
         expect(asked('features.act') + asked('updates.install') + asked('takeOver')).toBe(0);
         // This host has no launcher to ask: that it is locked is said before that.
-        expect(await c.call('host.update')).toMatchObject({ ok: false, reason: 'this Genie is locked' });
+        expect(await c.call('host.update')).toMatchObject({ ok: false, reason: 'changes from other machines are blocked on this Genie' });
         expect(await o.call('host.unlock')).toMatchObject({ ok: true });
         expect(await act(c, { kind: 'settings.set', key: 'theme', value: 'light' })).toMatchObject({ ok: true });
     });

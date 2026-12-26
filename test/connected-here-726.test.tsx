@@ -38,7 +38,7 @@ describe('who is connected, in few words', () => {
     });
 
     it('the notice names who and where', () => {
-        expect(connectNotice('Work laptop', 'client-box')).toEqual({ title: 'Work laptop connected to client-box', body: 'They can see and use this machine. Lock or manage it in Genie.' });
+        expect(connectNotice('Work laptop', 'client-box')).toEqual({ title: 'Work laptop connected to client-box', body: 'They can see and use this machine. Block changes or manage it in Genie.' });
     });
 });
 
@@ -71,18 +71,18 @@ describe('the banner', () => {
         expect(banner([])).toBe('');
     });
 
-    it('while connected: who, Lock, and the way to Remote access', () => {
+    it('while connected: who, Block changes, and the way to Remote access', () => {
         const html = banner([PILOT, GUEST]);
         expect(html).toMatch(/role="status"/);
         expect(html).toMatch(/data-connected-here="2"/);
         expect(html).toContain('Work laptop and Guest tablet are connected · Work laptop driving');
-        expect(html).toMatch(/data-action="connected-here-lock"[^>]*>[\s\S]*?Lock</);
+        expect(html).toMatch(/data-action="connected-here-lock"[^>]*>[\s\S]*?Block changes</);
         expect(html).toMatch(/data-action="connected-here-manage"/);
     });
 
-    it('locked: says so, and offers Unlock', () => {
+    it('changes blocked: offers Allow changes', () => {
         const html = banner([PILOT], true);
-        expect(html).toMatch(/data-action="connected-here-unlock"[^>]*>[\s\S]*?Unlock</);
+        expect(html).toMatch(/data-action="connected-here-unlock"[^>]*>[\s\S]*?Allow changes</);
         expect(html).not.toMatch(/data-action="connected-here-lock"/);
     });
 });

@@ -59,6 +59,7 @@ import { LocalUploads } from './local-uploads.js';
 import { LocalPages } from './local-pages.js';
 import { LocalFilesContent } from './local-files-content.js';
 
+import type { MachineLockView } from '../core/machine-lock.js';
 import { isLocalFilesMethod } from '../core/local-files.js';
 import { repoCallNeedsOwner } from '../core/release-tag.js';
 import { localFilesArguments } from './local-files-arguments.js';
@@ -660,6 +661,9 @@ export class RemoteHost {
     locked(): boolean {
         return this.#locked;
     }
+
+    machineLock(): MachineLockView | null { return null; }
+    setMachineLock(lock: MachineLockView | null): void { void lock; }
 
     devices(): Device[] {
         return this.#devices.list();

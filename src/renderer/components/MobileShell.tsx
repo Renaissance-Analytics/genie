@@ -35,6 +35,7 @@ import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
+import type { LockedOut } from '../../core/machine-lock.js';
 import { KeptAway, LookOff, OnlyLookLine } from '../only-look.js';
 import { insteadOnPhone } from '../start-fix.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
@@ -886,6 +887,8 @@ export function MobileConnecting({ host }: { host: string }) {
         </div>
     );
 }
+
+export function MobileLocked(_: { lockedOut: LockedOut }) { return null; }
 
 export interface MobilePairProps {
     /** The page's own origin — where the socket is. Shown, never typed. */

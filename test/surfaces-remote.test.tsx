@@ -34,7 +34,7 @@ describe('Remote access', () => {
         expect(html).not.toMatch(/Pair a device/);
     });
 
-    it('shows the PIN, the paired devices with Revoke, who is connected and driving, and the lock as one button', () => {
+    it('shows the PIN, the paired devices with Revoke, who is connected and driving, and Block changes as one button', () => {
         const html = render(remote);
         expect(html).toMatch(/Pair a device/);
         expect(html).toContain('data-pin="482913"');
@@ -45,8 +45,8 @@ describe('Remote access', () => {
         expect((html.match(/>Revoke</g) ?? []).length).toBe(1); // the one paired device
         expect(html).toContain('data-connection="conn_1"');
         expect(html).toMatch(/driving/);
-        expect(html).toMatch(/>Lock</);
-        expect(render({ ...remote, locked: true })).toMatch(/>Unlock</);
+        expect(html).toMatch(/>Block changes</);
+        expect(render({ ...remote, locked: true })).toMatch(/>Allow changes</);
     });
 
     it('with no transport listening it says devices cannot connect yet and offers no PIN', () => {
