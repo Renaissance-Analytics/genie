@@ -27,8 +27,9 @@ let ws: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-delete-1275-')); ws = join(dir, 'ws'); });
 /** The list of unfinished mounts is still being written when a click has its answer: that ends before its folder does. */
 const writing = new Set<Promise<void>>();
+const written = async (): Promise<void> => { do { await new Promise((turn) => setImmediate(turn)); await Promise.allSettled(writing); await new Promise((turn) => setImmediate(turn)); } while (writing.size > 0); };
 afterEach(async () => {
-    do { await new Promise((turn) => setImmediate(turn)); await Promise.allSettled(writing); } while (writing.size > 0);
+    await written();
     await rm(dir, { recursive: true, force: true });
 });
 
@@ -589,7 +590,7 @@ describe('an agent made or mounted before the sign-in', () => {
         expect(await here.unfinished(), 'never written over unread').toEqual(['cobalt']);
         here.broken.mounts = false;
         await here.look();
-        await Promise.allSettled(writing);
+        await written();
         expect(await here.unfinished()).toEqual(['bolt', 'cobalt']);
         await here.restart();
         t.signedIn = true;
@@ -606,7 +607,7 @@ describe('an agent made or mounted before the sign-in', () => {
         expect(await here.start('cobalt')).toEqual(['tynn']);
         here.broken.mounts = false;
         await here.look();
-        await Promise.allSettled(writing);
+        await written();
         expect(await here.unfinished()).toEqual([]);
         expect(t.live()).toHaveLength(1);
     });

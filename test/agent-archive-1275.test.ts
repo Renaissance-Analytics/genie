@@ -10,6 +10,7 @@ function setUp() {
     const s = {
         text: null as string | null, user: 'user-7' as string | null, account: 200, agents: 200, revision: 4, remote: 'active', registered: false, taken: false,
         /** Run when the archive is asked for, before its answer. */ atArchive: (): void => {}, sent: [] as Sent[], asked: 0, ids: 0,
+        /** The disk takes no write. */ full: false, timers: new Set<() => void>(),
     };
     const answer = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body });
     const tynn = {
@@ -26,10 +27,10 @@ function setUp() {
         },
     };
     const open = () => agentArchive({
-        file: { read: async () => s.text, write: async (text: string) => { s.text = text; }, setAside: async () => { s.text = null; } } as unknown as AgentArchivePorts['file'],
+        file: { read: async () => s.text, write: async (text: string) => { if (s.full) throw new Error('ENOSPC'); s.text = text; }, setAside: async () => { s.text = null; } } as unknown as AgentArchivePorts['file'],
         tynn: () => tynn as never,
         placeOf: async () => ({ userId: 'user-7', projectId: 'project-42', remoteId: 'remote-1' }), placeTaken: async () => s.taken, projectOf: async () => 'project-42',
-        registered: () => s.registered, putBack: async () => null, restored: async () => {}, schedule: () => () => {}, now: () => 1_000, newId: () => `id-${++s.ids}`, onChange: () => {},
+        registered: () => s.registered, putBack: async () => null, restored: async () => {}, schedule: (_ms, run) => { s.timers.add(run); return () => { s.timers.delete(run); }; }, now: () => 1_000, newId: () => `id-${++s.ids}`, onChange: () => {},
     });
     const waiting = (): Array<{ state: string; sending?: { changeId: string; revision: number } }> => (JSON.parse(s.text ?? '{"agents":[]}') as { agents: never[] }).agents;
     const atlas = { id: 'agent_a', workspaceId: 'ws', name: 'atlas', provider: 'claude' };
@@ -83,6 +84,20 @@ describe('what is owed to Tynn after a Delete', () => {
         expect(waiting()).toHaveLength(1);
         await begun.undo();
         expect(waiting()).toEqual([]);
+    });
+    it('a delete that did not happen, and that cannot be written off either: looked at again by itself, and never sent', async () => {
+        const { s, open, waiting, atlas } = setUp(), archive = open();
+        const begun = await archive.begin(atlas);
+        s.registered = true; s.full = true;
+        await expect(begun.undo()).rejects.toThrow('ENOSPC');
+        await new Promise((turn) => { setImmediate(turn); });
+        expect(waiting()).toHaveLength(1);
+        expect(s.timers.size).toBe(1);
+        s.full = false;
+        for (const run of s.timers) run();
+        await new Promise((turn) => { setImmediate(turn); });
+        expect(waiting()).toEqual([]);
+        expect(s.sent).toEqual([]);
     });
     it('a refusal while the account itself is refused is an ended sign-in: it waits. While the account stands, this person may not', async () => {
         const { s, open, waiting, atlas } = setUp(), archive = open();
