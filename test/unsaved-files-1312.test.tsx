@@ -11,6 +11,7 @@ import type { PluginEditorBodyProps } from '../src/renderer/components/PluginEdi
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { PluginEditorsContext } from '../src/renderer/plugin-editors-context.js';
 import { Workspace } from '../src/renderer/components/Workspace.js';
+import { installQuit, quitSequence } from '../src/core/quit.js';
 import { filesWindowsRig } from './helpers/unsaved-port.js';
 
 /**
@@ -111,6 +112,17 @@ describe('text goes along', () => {
         expect(textOf(docked)).toBe('mine');
     });
 
+    it('it is saved from the docked panel, over the read it was typed on, and is then not unsaved', async () => {
+        const out = await panel(true);
+        await open(out, 'a.txt'); await type(out, 'one and more');
+        await out.go();
+        const docked = await panel(false);
+        await act(async () => { docked.now().edit!.onSave(); });
+        expect(write.mock.calls).toEqual([[WS, 'a.txt', 'one and more', 's1']]);
+        expect(docked.now().unsaved).toEqual([]);
+        expect(textOf(docked)).toBe('one and more');
+    });
+
     it('CONTROL: what was saved, or given up on closing its tab, does not come back', async () => {
         const out = await panel(true);
         await open(out, 'a.txt'); await type(out, 'saved'); await act(async () => { out.now().edit!.onSave(); });
@@ -169,6 +181,31 @@ describe('a document cannot go along', () => {
         expect(out.closed).not.toHaveBeenCalled();
         expect(rig.main.waiting()).toEqual([]);
         expect(rig.main.mayClose(WS)).toBe(false);
+    });
+
+    it('asked again while it asks: one question, and nothing is lost', async () => {
+        const out = await dirty();
+        for (let i = 0; i < 3; i += 1) { expect(rig.main.mayClose(WS)).toBe(false); await act(async () => { rig.ask(WS); }); }
+        expect(document.querySelectorAll('[data-discard-prompt]')).toHaveLength(1);
+        expect(rig.main.waiting()).toEqual([{ workspaceId: WS, paths: ['note.md'] }]);
+        expect(out.closed).not.toHaveBeenCalled();
+        expect(out.now().unsaved).toEqual(['a.txt', 'note.md']);
+        await press('keep-editing');
+        expect(document.querySelector('[data-discard-prompt]')).toBeNull();
+    });
+
+    it('asked again while it saves: it is saved once, and the window goes once', async () => {
+        const out = await dirty();
+        let done = (_ok: boolean): void => {};
+        const saved = vi.fn(() => new Promise<boolean>((r) => { done = r; }));
+        await act(async () => { body('note.md').registerSave(saved); });
+        await act(async () => { rig.ask(WS); });
+        await press('save-unsaved');
+        await act(async () => { rig.ask(WS); });
+        expect(button('save-unsaved')?.hasAttribute('disabled')).toBe(true);
+        await act(async () => { body('note.md').onDirtyChange(false); done(true); });
+        expect(saved).toHaveBeenCalledTimes(1);
+        expect(out.closed).toHaveBeenCalledTimes(1);
     });
 
     it('Discard lets the window go, with the text still along', async () => {
@@ -249,6 +286,27 @@ describe('main', () => {
         expect(files).toContain('filesWindows.mayClose(workspaceId)');
         expect(files).toContain('webContents.isCrashed()');
         expect(files).toContain("send('genie:files-unsaved-asked', workspaceId)");
+    });
+
+    it('nor the restart of an update, or any other end of Genie: each has chosen its quit before the windows close', () => {
+        for (const launched of [true, false]) for (const scope of [undefined, { kind: 'client-only' }, { kind: 'full', why: 'another host' }] as const) {
+            const how = installQuit(scope, launched);
+            if (how === 'stay') continue;
+            const quit = quitSequence();
+            expect(quit.quitting).toBe(false);
+            quit.choose(how);
+            expect(quit.quitting).toBe(true);
+        }
+        const chosenFirst = (from: string, chosen: string) => {
+            const part = main.slice(main.indexOf(from), main.indexOf('app.quit()', main.indexOf(from)));
+            expect(main.indexOf(from), from).toBeGreaterThan(0);
+            expect(part, from).toContain(chosen);
+        };
+        chosenFirst('replica.onInstalling(', 'quit.choose(how)');
+        chosenFirst('function endClient(', "quit.choose('exit-window')");
+        chosenFirst("window.on('session-end'", 'quit.force()');
+        // The library's own hand-over closes the windows before anything is chosen: the updater's process calls it, never this one.
+        expect(main).not.toContain('quitAndInstall');
     });
 
     it('every call a window waits in is answered', () => {
