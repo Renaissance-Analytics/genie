@@ -38,9 +38,9 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); box.remove(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 /** An agent's keys, with a Tynn that `says`: throws, or answers this status and body. */
-function keysWith(says: () => unknown) {
+function keysWith(says: (path: string, method: string) => unknown) {
     const held = new Map<string, string>(), asked: string[] = [];
-    const account = { status: () => ({ signedIn: true }), userId: () => 'user-7', savedUserId: () => 'user-7', request: async (path: string) => { asked.push(path); return says(); } };
+    const account = { status: () => ({ signedIn: true }), userId: () => 'user-7', savedUserId: () => 'user-7', request: async (path: string, init: { method: string }) => { asked.push(path); return says(path, init.method); } };
     const keys = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: join(dir, 'ws') }], takeOverWaitMs: 5_000,
         keychain: { probe: async () => ({ ok: true as const }), get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; },
             set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; }, delete: async (name: string) => { held.delete(name); return { ok: true as const }; } } });
@@ -68,6 +68,24 @@ describe('an agent with no key', () => {
             expect(await t.keys.takeOver(t.agent)).toEqual({ server: null, why: 'offline' });
             expect((await t.keys(t.agent, join(dir, 'ws'))).note).toMatch(NO_ANSWER);
         }
+    });
+
+    it.each(APART)('%s: the key an agent already has is used as it is, and it is never made a second time', async (_name, error) => {
+        let apart = false, made = 0;
+        const row = { id: 'remote-1', name: 'atlas', external_id: '', status: 'active', tokens: [] as { public_id: string; active: boolean }[] };
+        const reply = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+        const t = keysWith((path, method) => {
+            if (apart) throw error();
+            if (path.endsWith('/agents')) return method === 'GET' ? reply({ project_id: 'project-42', agents: row.external_id ? [row] : [] }) : (row.external_id = t.agent.id, reply({ created: true, agent: row }));
+            made += 1; row.tokens.push({ public_id: '0'.repeat(26), active: true });
+            return reply({ token: `rpk_${'0'.repeat(26)}.${'cd'.repeat(32)}`, agent: { id: row.id, name: row.name }, mcp_url: 'https://tynn.ai/mcp/tynn' });
+        });
+        const before = await t.keys.takeOver(t.agent);
+        expect(before.server).not.toBeNull();
+        apart = true;
+        expect((await t.keys.takeOver(t.agent)).server).toEqual(before.server);
+        expect((await t.keys(t.agent, join(dir, 'ws'))).servers).toHaveLength(1);
+        expect(made).toBe(1);
     });
 
     it('CONTROL: any other refusal is not a version', async () => {
