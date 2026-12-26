@@ -1,0 +1,264 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NO_FILES, NO_TERMINALS, type GenieBridge } from '../src/renderer/bridge.js';
+import type { FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
+import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
+import type { PluginEditorBodyProps } from '../src/renderer/components/PluginEditorBody.js';
+import { registerAppIcons } from '../src/renderer/icons.js';
+import { PluginEditorsContext } from '../src/renderer/plugin-editors-context.js';
+import { Workspace } from '../src/renderer/components/Workspace.js';
+import { filesWindowsRig } from './helpers/unsaved-port.js';
+
+/**
+ * WHAT IS TYPED IN A FILE IS NEVER LOST WITH ITS PANEL (Tynn #1312). A workspace's files go into a window of their own and come
+ * back by Bring back, Dock it back or that window's own close button. Unsaved text goes along, each time. A plugin's document
+ * cannot, so its window stays open, says which one it is and offers Save and Discard, and the main window says that it waits.
+ */
+const drawn = vi.hoisted(() => ({ panels: [] as unknown[], bodies: new Map<string, unknown>() }));
+vi.mock('../src/renderer/components/FilesPanel.js', async (original) => ({ ...(await original<object>()), FilesPanel: (props: FilesPanelProps) => { drawn.panels.push(props); return <div>{props.pluginTabs?.map((t) => <div key={t.path}>{t.node}</div>)}</div>; } }));
+vi.mock('../src/renderer/components/PluginEditorBody.js', () => ({ PluginEditorBody: (props: PluginEditorBodyProps) => { drawn.bodies.set(props.path, props); return null; } }));
+
+registerAppIcons();
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const WS = 'harbour', EDITORS = [{ id: 'document', title: 'Document', extensions: ['.md'], fancyEditor: { export: 'Editor' }, pluginId: 'ai.genie.document', pluginName: 'Document' }];
+let rig: ReturnType<typeof filesWindowsRig>;
+let disk: Record<string, { text: string; sha: string }>;
+let write: ReturnType<typeof vi.fn>;
+let mounted: { root: Root; box: HTMLElement }[];
+beforeEach(() => {
+    rig = filesWindowsRig(); mounted = []; drawn.panels = []; drawn.bodies.clear(); window.localStorage.clear();
+    disk = { 'a.txt': { text: 'one', sha: 's1' }, 'b.txt': { text: 'two', sha: 's1' }, 'note.md': { text: '# Note', sha: 's1' } };
+    write = vi.fn(async (_ws: string, path: string, text: string, sha: string | null) => (disk[path]!.sha === sha ? { ok: true, sha: 's9' } : { ok: false, reason: 'changed', conflict: { path, onDisk: disk[path]!.text, sha: disk[path]!.sha } }));
+    vi.spyOn(rig.port.unsaved, 'hold');
+});
+afterEach(async () => { for (const m of mounted) await act(async () => m.root.unmount()); document.body.innerHTML = ''; });
+
+const files = (): GenieBridge['files'] => ({ ...NO_FILES, open: async (_w, path) => ({ ok: true, path, ...disk[path]! }), write: write as unknown as GenieBridge['files']['write'], windows: rig.port });
+interface Panel { now(): FilesPanelProps; go(): Promise<void>; closed: ReturnType<typeof vi.fn>; out: ReturnType<typeof vi.fn> }
+/** One panel in one window. `go` is the panel leaving the page. */
+async function panel(popped: boolean, over: { single?: string } = {}): Promise<Panel> {
+    const box = document.createElement('div'); document.body.append(box);
+    const root = createRoot(box), closed = vi.fn(), out = vi.fn(), at = drawn.panels.length, f = files();
+    mounted.push({ root, box });
+    await act(async () => root.render(<PluginEditorsContext.Provider value={EDITORS}><FilesPanelContainer workspace={{ id: WS, path: '/w/harbour' }} files={f} pinned={false} popped={popped} onClose={closed} {...(popped ? {} : { onPopOut: out })} {...over} /></PluginEditorsContext.Provider>));
+    // Drawn by this one: panels are drawn one at a time here, so the last is it.
+    expect(drawn.panels.length).toBeGreaterThan(at);
+    return { now: () => drawn.panels[drawn.panels.length - 1] as FilesPanelProps, go: async () => { await act(async () => root.unmount()); mounted = mounted.filter((m) => m.root !== root); }, closed, out };
+}
+const open = async (p: Panel, path: string) => { await act(async () => { p.now().onSelect(path); }); };
+const type = async (p: Panel, text: string) => { await act(async () => { p.now().edit!.onChange(text); }); };
+const textOf = (p: Panel) => { const o = p.now().open; return o?.ok ? o.text : null; };
+const body = (path: string) => drawn.bodies.get(path) as PluginEditorBodyProps;
+const button = (action: string) => document.querySelector<HTMLElement>(`[data-discard-prompt] [data-action="${action}"]`);
+const press = async (action: string) => { const b = button(action); if (!b) throw new Error(`no ${action}`); await act(async () => { b.click(); }); };
+
+describe('text goes along', () => {
+    it('the window closes with its page still up: what was typed is in the next panel, unsaved', async () => {
+        const out = await panel(true);
+        await open(out, 'a.txt'); await type(out, 'one and more');
+        // As Bring back and the window's close button end it: the page is told, and nothing is taken apart.
+        window.dispatchEvent(new Event('pagehide'));
+        const docked = await panel(false);
+        expect(textOf(docked)).toBe('one and more');
+        expect(docked.now().edit!.dirty).toBe(true);
+        expect(docked.now().unsaved).toEqual(['a.txt']);
+    });
+
+    it('Dock it back asks nothing about text', async () => {
+        const out = await panel(true);
+        await open(out, 'a.txt'); await type(out, 'one and more');
+        await act(async () => { out.now().onClose(); });
+        expect(out.closed).toHaveBeenCalledTimes(1);
+        expect(button('discard')).toBeNull();
+    });
+
+    it('several files, and the one in front stays in front', async () => {
+        const out = await panel(true);
+        await open(out, 'a.txt'); await type(out, 'one!'); await open(out, 'b.txt'); await type(out, 'two!'); await open(out, 'a.txt');
+        await out.go();
+        const docked = await panel(false);
+        expect(docked.now().unsaved).toEqual(['a.txt', 'b.txt']);
+        expect(textOf(docked)).toBe('one!');
+        await open(docked, 'b.txt');
+        expect(textOf(docked)).toBe('two!');
+    });
+
+    it('out of the main window as well, and when the window was there before the docked panel had gone', async () => {
+        const docked = await panel(false);
+        await open(docked, 'a.txt'); await type(docked, 'typed first');
+        await act(async () => { docked.now().onPopOut!(); });
+        expect(docked.out).toHaveBeenCalledTimes(1);
+        const out = await panel(true);
+        expect(textOf(out)).not.toBe('typed first');
+        await docked.go();
+        await act(async () => { rig.tellLeft(WS); });
+        expect(textOf(out)).toBe('typed first');
+    });
+
+    it('a file that changed meanwhile is a conflict, not overwritten', async () => {
+        const out = await panel(true);
+        await open(out, 'a.txt'); await type(out, 'mine');
+        await out.go();
+        disk['a.txt'] = { text: 'theirs', sha: 's2' };
+        const docked = await panel(false);
+        await act(async () => { docked.now().edit!.onSave(); });
+        expect(write).toHaveBeenCalledWith(WS, 'a.txt', 'mine', 's1');
+        expect(docked.now().edit!.conflict).toMatchObject({ onDisk: 'theirs', baseline: 'one' });
+        expect(textOf(docked)).toBe('mine');
+    });
+
+    it('CONTROL: what was saved, or given up on closing its tab, does not come back', async () => {
+        const out = await panel(true);
+        await open(out, 'a.txt'); await type(out, 'saved'); await act(async () => { out.now().edit!.onSave(); });
+        disk['a.txt'] = { text: 'saved', sha: 's9' };
+        await open(out, 'b.txt'); await type(out, 'given up');
+        await act(async () => { out.now().onCloseTab('b.txt'); }); await press('discard');
+        await out.go();
+        expect((await panel(false)).now().unsaved).toEqual([]);
+    });
+
+    it('CONTROL: closing the docked panel still asks, and Discard means it', async () => {
+        const docked = await panel(false);
+        await open(docked, 'a.txt'); await type(docked, 'given up');
+        await act(async () => { docked.now().onClose(); });
+        expect(docked.closed).not.toHaveBeenCalled();
+        await press('discard');
+        expect(docked.closed).toHaveBeenCalledTimes(1);
+        await docked.go();
+        expect((await panel(false)).now().unsaved).toEqual([]);
+    });
+
+    it('CONTROL: a pane of one file takes nothing', async () => {
+        const out = await panel(true);
+        await open(out, 'a.txt'); await type(out, 'mine');
+        await out.go();
+        const pane = await panel(false, { single: 'b.txt' });
+        expect(pane.now().tabs).toEqual(['b.txt']);
+        await pane.go();
+        expect(textOf(await panel(false))).toBe('mine');
+    });
+});
+
+describe('a document cannot go along', () => {
+    const dirty = async () => {
+        const out = await panel(true);
+        await open(out, 'a.txt'); await type(out, 'one and more');
+        await open(out, 'note.md');
+        await act(async () => { body('note.md').onDirtyChange(true); });
+        return out;
+    };
+
+    it('its window may not close, and main says what it waits for', async () => {
+        const told: unknown[] = []; rig.main.onWaiting((w) => told.push(w));
+        await dirty();
+        expect(rig.main.mayClose(WS)).toBe(false);
+        expect(told).toEqual([[{ workspaceId: WS, paths: ['note.md'] }]]);
+    });
+
+    it('asked to close, the window says which it is, with Save and Discard; Keep editing ends the wait', async () => {
+        const out = await dirty();
+        rig.main.mayClose(WS);
+        await act(async () => { rig.ask(WS); });
+        expect(document.querySelector('[data-discard-prompt]')?.textContent).toContain('note.md is not saved.');
+        expect(button('save-unsaved')).not.toBeNull(); expect(button('discard')).not.toBeNull();
+        await press('keep-editing');
+        expect(out.closed).not.toHaveBeenCalled();
+        expect(rig.main.waiting()).toEqual([]);
+        expect(rig.main.mayClose(WS)).toBe(false);
+    });
+
+    it('Discard lets the window go, with the text still along', async () => {
+        const out = await dirty();
+        out.closed.mockImplementation(() => { expect(rig.main.mayClose(WS)).toBe(true); });
+        await act(async () => { out.now().onClose(); });
+        await press('discard');
+        expect(out.closed).toHaveBeenCalledTimes(1);
+        await out.go();
+        expect((await panel(false)).now().unsaved).toEqual(['a.txt']);
+    });
+
+    it('Save saves it, and then the window goes', async () => {
+        const out = await dirty();
+        const saved = vi.fn(async () => { body('note.md').onDirtyChange(false); return true; });
+        await act(async () => { body('note.md').registerSave(saved); });
+        out.closed.mockImplementation(() => { expect(rig.main.mayClose(WS)).toBe(true); });
+        await act(async () => { rig.ask(WS); });
+        await press('save-unsaved');
+        expect(saved).toHaveBeenCalledTimes(1);
+        expect(out.closed).toHaveBeenCalledTimes(1);
+    });
+
+    it('a save that did not go well keeps the window, on that document', async () => {
+        const out = await dirty();
+        await open(out, 'a.txt');
+        await act(async () => { body('note.md').registerSave(async () => false); });
+        rig.main.mayClose(WS);
+        await act(async () => { rig.ask(WS); });
+        await press('save-unsaved');
+        expect(out.closed).not.toHaveBeenCalled();
+        expect(out.now().active).toBe('note.md');
+        expect(rig.main.waiting()).toEqual([]);
+        expect(rig.main.mayClose(WS)).toBe(false);
+    });
+
+    it('it is asked before the panel goes into a window of its own too', async () => {
+        const docked = await panel(false);
+        await open(docked, 'note.md');
+        await act(async () => { body('note.md').onDirtyChange(true); });
+        await act(async () => { docked.now().onPopOut!(); });
+        expect(docked.out).not.toHaveBeenCalled();
+        expect(button('save-unsaved')).not.toBeNull();
+        await press('discard');
+        expect(docked.out).toHaveBeenCalledTimes(1);
+    });
+
+    it('CONTROL: with nothing unsaved the window closes unasked', async () => {
+        const out = await panel(true);
+        await open(out, 'note.md');
+        expect(rig.main.mayClose(WS)).toBe(true);
+        await act(async () => { rig.ask(WS); });
+        expect(out.closed).toHaveBeenCalledTimes(1);
+    });
+
+    it('the main window says what it waits for, and only then', () => {
+        const page = (filesWaiting?: readonly string[]) => renderToStaticMarkup(<Workspace view="terminals" workspace={{ id: WS, name: 'Harbour', path: '/w/harbour' }} terminals={NO_TERMINALS} panel="files" files={NO_FILES} filesPopped filesWaiting={filesWaiting} />);
+        expect(page(['docs/note.md'])).toContain('note.md is not saved. Save or discard in the files window.');
+        expect(page()).not.toContain('data-files-waiting');
+        expect(page()).toContain('files are open in their own window.');
+    });
+});
+
+describe('main', () => {
+    const main = readFileSync('src/main/main.ts', 'utf8');
+
+    it('a window that is gone waits for nothing', () => {
+        rig.main.popOut(WS); rig.main.hold(WS, ['note.md']); rig.main.mayClose(WS);
+        rig.main.windowClosed(WS);
+        expect(rig.main.waiting()).toEqual([]);
+        expect(rig.main.mayClose(WS)).toBe(true);
+    });
+
+    it('the files window is asked before it closes, comes up when it stays, and never holds up a quit', () => {
+        const closing = main.slice(main.indexOf("win.on('close', (event)"), main.indexOf("win.on('close', (event)") + 260);
+        expect(closing).toMatch(/if \(quit\.quitting \|\| mayClose\(win\)\) return;\s*event\.preventDefault\(\);\s*bringUp\(win/);
+        const files = main.slice(main.indexOf('function openFilesWindow('), main.indexOf('function openTerminalsWindow('));
+        expect(files).toContain('filesWindows.mayClose(workspaceId)');
+        expect(files).toContain('webContents.isCrashed()');
+        expect(files).toContain("send('genie:files-unsaved-asked', workspaceId)");
+    });
+
+    it('every call a window waits in is answered', () => {
+        const preload = readFileSync('src/main/preload.ts', 'utf8');
+        const sync = [...preload.matchAll(/sendSync\('([^']+)'/g)].map((m) => m[1]!);
+        expect(sync.sort()).toEqual(['genie:files-unsaved-hold', 'genie:files-unsaved-leave', 'genie:files-unsaved-take']);
+        for (const channel of sync) {
+            const from = main.indexOf(`ipcMain.on('${channel}'`);
+            expect(from, channel).toBeGreaterThan(0);
+            expect(main.slice(from, main.indexOf('ipcMain.', from + 10)), channel).toContain('event.returnValue =');
+        }
+    });
+});
