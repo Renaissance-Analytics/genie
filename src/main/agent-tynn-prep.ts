@@ -302,9 +302,10 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
      */
     const takeOver = async (agent: AgentRecord, waitMs: number): Promise<TakeOverKey> => {
         // Its page hears what is the matter with the key; only the session's own start may say that nothing is.
-        const own = book((id, result) => { if (result?.status === 'failed' && result.key) keep(id, result.key); });
+        let key: TynnKeyState | undefined;
+        const own = book((id, result) => { key = result?.status === 'failed' ? result.key : undefined; if (key) keep(id, key); });
         const asked = prepareIn(own, agent, new AbortController().signal).then(
-            ([server]): TakeOverKey => ({ server: server ?? null, why: server ? null : own.without.get(agent.id) ?? null }),
+            ([server]): TakeOverKey => ({ server: server ?? null, why: server ? null : key === 'not-kept' ? key : own.without.get(agent.id) ?? null }),
             (error: unknown): TakeOverKey => ({ server: null, why: error instanceof McpPreparationError && isNoTynn(error.code) ? error.code : 'failed' }),
         );
         void asked.then(() => options.onTakeOverAsked?.());

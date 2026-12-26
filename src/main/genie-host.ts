@@ -39,7 +39,7 @@ import { hostname, uptime } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENGINE_PROTOCOL, hostEndpoint, parseHostRecord, type HostRecord } from '../core/engine-protocol.js';
-import { stopProgress } from '../core/stop-progress.js';
+import { stopProgress, stopProgressFile } from '../core/stop-progress.js';
 import { hostActivityOf } from '../core/host-activity.js';
 import { needsYouCount } from '../core/deck.js';
 import { renameOverSync } from '../core/atomic-rename.js';
@@ -47,6 +47,8 @@ import { lineTransport } from '../core/line-transport.js';
 import { describeProcesses, systemProcessTree } from '../core/process-tree.js';
 import { makeServiceExec } from './service-exec.js';
 import { doctorHoldNow } from './genie-running-file.js';
+import { genieRunningFile } from '../core/genie-running.js';
+import { noteEndedWrites, type WriterRecord } from './ended-writes.js';
 import { openLifecycleLog } from './lifecycle-log.js';
 import { chatHomesOf, sessionAccountsOf } from './session-accounts.js';
 import { genieRoot, legacyProviderHomes, osaHomeDir, runtimeDir, sessionsDir, userHome } from './paths.js';
@@ -485,11 +487,16 @@ async function main(): Promise<void> {
     const pipeAcl = await restrictHostPipe(server, endpoint);
     if (pipeAcl?.ok === true) lifecycleLog(`host pipe: its user and SYSTEM only (${pipeAcl.sddl})`);
     else if (pipeAcl) { say(`the host pipe keeps Windows' default access: ${pipeAcl.reason}`); lifecycleLog(`host pipe: NOT restricted: ${pipeAcl.reason}`); }
+    // Who may still be writing (Tynn #1338; below), read before the attach moves another machine's records away.
+    const writersBefore = { hosts: previousHosts(), window: windowRecord(home) };
     // THE DATA ROOT, ATTACHED TO THIS MACHINE (P7.2, P7.3; data-root.ts), by the host that holds the endpoint and before any machine file is read:
     // another machine's machine files are moved away, and the manifest (what is state, what is this machine's) is written.
     const attached = await attachDataRoot(home, { build, machine: machineMarkOf(await machineIdRead), log: (line) => { say(line); lifecycleLog(line); } })
         .catch((error: unknown) => { const line = `data root: not attached: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); return { kind: 'first' as const, moved: [], notRemoved: [], swept: Promise.resolve() }; });
     void attached.swept;
+    // WHAT A GENIE ENDED DURING A SAVE LEFT (Tynn #1338; ended-writes.ts): said to be over here, before any private file is opened, and cleared as each is first read or saved.
+    await noteEndedWrites({ home, attached: attached.kind, ...writersBefore, log: (line) => { say(line); lifecycleLog(line); } })
+        .catch((error: unknown) => { lifecycleLog(`unfinished saves: not looked at: ${error instanceof Error ? error.message : String(error)}`); });
     // THIS HOST'S TOOLCHAIN ENVIRONMENT, BEFORE ANYTHING IS SPAWNED (its spawn hosts, sessions, kept processes, sites): the
     // launcher starts the host now (Launcher L4), so nothing hands it a client's restored process.env any more. Without this,
     // a restarted host gave its agents and processes no PLAYWRIGHT_BROWSERS_PATH, PATH order or PHP ini (beta.67 regression).
@@ -3999,17 +4006,24 @@ async function main(): Promise<void> {
             await appInboxDoor.close().catch(() => undefined);
             await gappServer?.close().catch(() => undefined);
             await takeOverFilesGone();
-            server.close();
-            // Only this host's record: a newer host may already have written its own.
-            const current = parseHostRecord(readOrNull(recordFile));
-            if (current?.pid === process.pid) {
-                rmSync(recordFile, { force: true });
-                rmSync(tokenFile, { force: true });
-            }
-            stopping.step('exit');
-            // THE CLEAN-EXIT MARKER, LAST (Tynn #386): everything above ended; its absence at the next boot is safe mode.
-            safeMode.writeCleanExit(why);
-            process.exit(0);
+            // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
+            // so it ends now, whatever fails on the way.
+            try {
+                try {
+                    server.close();
+                    // Only this host's record: a newer host may already have written its own.
+                    const current = parseHostRecord(readOrNull(recordFile));
+                    if (current?.pid === process.pid) {
+                        rmSync(recordFile, { force: true });
+                        rmSync(tokenFile, { force: true });
+                    }
+                    stopping.step('exit');
+                } catch (error) {
+                    lifecycleLog(`host shutdown: its record could not be removed: ${error instanceof Error ? error.message : String(error)}`);
+                }
+                // THE CLEAN-EXIT MARKER, LAST (Tynn #386): everything above ended; its absence at the next boot is safe mode.
+                safeMode.writeCleanExit(why);
+            } finally { process.exit(0); }
         } finally {
             // Normal exit never returns. If teardown throws or an exit hook returns, this host
             // must not retain a permanent work hold or an updater stuck in installing.
@@ -4034,6 +4048,21 @@ async function main(): Promise<void> {
         say('idle exit off (GENIE_HOST_IDLE_MS=0)');
     }
     // Kept alive by the server; the interval above is unref'd so it never holds a host that is otherwise done.
+}
+
+/** The host before this one: by its record, and by the note of its stop when that is all it left. */
+function previousHosts(): (WriterRecord | null)[] {
+    const record = parseHostRecord(readOrNull(recordFile));
+    return [record && { pid: record.pid, at: record.startedAt }, writerOf(readOrNull(stopProgressFile(runtime)), (r) => r['at'])];
+}
+function windowRecord(root: string): WriterRecord | null {
+    return writerOf(readOrNull(genieRunningFile(root)), (r) => Date.parse(String(r['startedAt'])));
+}
+function writerOf(text: string | null, at: (record: Record<string, unknown>) => unknown): WriterRecord | null {
+    try {
+        const record = JSON.parse(text ?? 'null') as Record<string, unknown> | null, when = record && at(record);
+        return record && Number.isSafeInteger(record['pid']) && (record['pid'] as number) > 0 ? { pid: record['pid'] as number, at: typeof when === 'number' && Number.isFinite(when) ? when : null } : null;
+    } catch { return null; }
 }
 
 function readOrNull(file: string): string | null {

@@ -51,6 +51,8 @@ class ProvisionFailure extends Error {
     /** `key`: what is the matter with this agent's key here. `answered`: Tynn itself said no, so what was asked was not done. */
     constructor(readonly code: FailureCode, message: string, readonly key?: TynnKeyState, readonly answered = false, readonly conflict?: TynnConflict, readonly status?: number) { super(message); }
 }
+/** What this file is kept in could not be read or saved (Tynn #1338): not the keychain, and nothing a new key would cure. */
+const notKept = (what: string): ProvisionFailure => new ProvisionFailure('storage', `Genie could not ${what} its record of its agents’ Tynn keys. Restart Genie, then try again.`, 'not-kept');
 /** This agent has no record here: only a mount registers it and makes its first key (Tynn #1016). */
 class NotMounted extends ProvisionFailure { constructor() { super('refused', 'This agent has no Tynn key on this computer yet.'); } }
 const conflict = (of: TynnConflict | TynnConflictWhy): ProvisionFailure => { const c = typeof of === 'string' ? { why: of } : of; return new ProvisionFailure('conflict', tynnConflictWords(c), undefined, false, c); };
@@ -142,7 +144,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             await (prepared ??= preparePrivateCredential(ports.file).catch((error: unknown) => { prepared = null; throw error; }));
             text = await readFile(ports.file, 'utf8');
         }
-        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; throw new ProvisionFailure('storage', 'The private Tynn agent vault could not be read.'); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; throw notKept('read'); }
         try {
             const parsed = object(JSON.parse(text));
             const records = object(parsed?.records);
@@ -158,7 +160,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             if (next === null) return;
             try {
                 await writePrivateCredential(ports.file, JSON.stringify({ version: 1, records: next }));
-            } catch { throw new ProvisionFailure('storage', 'The private Tynn agent vault could not be saved. Review any pending key before trying again.'); }
+            } catch { throw notKept('save'); }
         };
         const work = writes.then(run, run); writes = work.catch(() => {}); return work;
     };
@@ -402,7 +404,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
         const token = await issue().catch(async (error: unknown): Promise<never> => {
             // Tynn said no to a renewal: no key was made, so the record is as it was and the button is there again.
             if (known && error instanceof ProvisionFailure && error.answered) { await save(key, known); throw error; }
-            if (error instanceof ProvisionFailure) throw new ProvisionFailure(error.code, error.message, 'unconfirmed');
+            if (error instanceof ProvisionFailure) throw new ProvisionFailure(error.code, error.message, error.key === 'not-kept' ? error.key : 'unconfirmed');
             throw error;
         });
         currentAccount();
@@ -531,7 +533,8 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
                     },
                     remove: async (): Promise<void> => {
                         const now = (await load())[key];
-                        if (!now) return;
+                        // Nothing sealed in it any more: a window writes this file for that alone (ended-writes.ts).
+                        if (!now?.tokenEnc) return;
                         const { tokenEnc: _gone, ...kept } = now;
                         await save(key, kept);
                     },
@@ -562,7 +565,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
                     }
                     if (lost > 0) {
                         try { await writePrivateCredential(ports.file, JSON.stringify({ version: 1, records: kept })); }
-                        catch { throw new ProvisionFailure('storage', 'The private Tynn agent vault could not be saved. No key was made again.'); }
+                        catch { throw notKept('save'); }
                     }
                     return lost;
                 };
