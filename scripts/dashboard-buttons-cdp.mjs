@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
  * Tynn #1285, part 2d: the Dashboard answers at every button. Two real Genies over the relay, on a TEST MACHINE only; an agent of the
- * other machine asks through Genie's own question, and one of its workspaces' folders was moved away.
+ * other machine asks through Genie's own question, and the folders of two of its workspaces were moved away: one has an agent.
  *   node scripts/dashboard-buttons-cdp.mjs <out>
  * One state a picture:
  *   1 a question, an option picked     2 its Answer is being sent     3 answered: it is gone
- *   4 another one is put aside: Dismiss works     5 a terminal opens from the row: its menu works
- *   6 a folder that is not there     7 another workspace's folder was picked: why not     8 its own is being taken     9 it is there again
+ *   4 no answer to the next one     5 another is put aside: Dismiss works     6 a terminal opens from the row: its menu works
+ *   7 on an agent's row, a folder that is refused     8 the same without agents     9 its own is being taken     10 it is there again
+ * 4, 7 and 8 also at 1024.
  * `### dashboard-buttons <check>=PASS|FAIL`, then `### dashboard-buttons=`.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,7 +17,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/dashboard-buttons');
-const ATLAS = `agent_${'a7'.repeat(16)}`, ORCHARD = 'orchard';
+const ATLAS = `agent_${'a7'.repeat(16)}`, BIRCH = `agent_${'b8'.repeat(16)}`, ORCHARD = 'orchard', MEADOW = 'meadow';
 const failures = [];
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
 const words = (s) => JSON.stringify(s);
@@ -53,6 +54,28 @@ const inView = (p, selector) => p.evaluate(async (sel) => { document.querySelect
 const at = (p, sel) => p.evaluate((s) => { const b = document.querySelector(s); return b ? { busy: b.getAttribute('aria-busy') === 'true', off: b.disabled === true, says: b.textContent } : null; }, sel);
 const is = (p, sel, want, ms = 10_000) => until(async () => { const s = await at(p, sel); return want(s) ? s ?? true : null; }, ms, 100);
 const works = (s) => s !== null && s.busy && s.off, off = (s) => s !== null && s.off && !s.busy;
+/** Wide and at 1024: a picture of each, and what `look` finds there. */
+async function atBoth(p, name, selector, look = async () => true) {
+    const seen = [];
+    for (const [width, height] of [[1440, 900], [1024, 768]]) {
+        await p.size(width, height); await new Promise((r) => setTimeout(r, 700)); await inView(p, selector);
+        seen.push(await look()); await p.shot(join(OUT, `${name}-${width}.png`));
+    }
+    await p.size(1440, 900); await new Promise((r) => setTimeout(r, 700));
+    return seen;
+}
+/** What is said at a button: whole on the screen, and over nothing that its own row says. */
+const readable = (p, said, row) => p.evaluate((s, r) => {
+    const box = document.querySelector(s), its = document.querySelector(r); if (!box || !its) return { fits: false, over: ['it is not there'], says: '' };
+    const b = box.getBoundingClientRect(), over = [];
+    for (const e of its.querySelectorAll('*')) {
+        if (box.contains(e) || e.children.length > 0 || !e.textContent.trim()) continue;
+        const c = e.getBoundingClientRect();
+        if (c.width > 0 && c.left < b.right && c.right > b.left && c.top < b.bottom && c.bottom > b.top) over.push(e.textContent.trim().slice(0, 40));
+    }
+    return { fits: b.left >= 0 && b.top >= 0 && b.right <= window.innerWidth && b.bottom <= window.innerHeight && box.scrollWidth <= box.clientWidth + 1, over, says: box.innerText.trim() };
+}, said, row);
+const reads = (r) => r.fits === true && r.over.length === 0 && r.says.length > 10;
 /** The question's row, opened under its agent's. */
 async function opened(p, id) {
     const row = `[data-deck-item="${id}"]`, badge = `[data-agent="${ATLAS}"] [data-waiting-badge="question"]`;
@@ -63,12 +86,12 @@ async function opened(p, id) {
 
 try {
     let moved = '', others = '';
-    const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, host: { agents: [{ id: ATLAS, name: 'atlas' }], seed: ({ runtime, temp, workspace }) => {
+    const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, host: { agents: [{ id: ATLAS, name: 'atlas' }, { id: BIRCH, name: 'birch', workspaceId: MEADOW }], seed: ({ runtime, temp, workspace }) => {
         asker = join(temp, 'genie-stub-codex-ask');
         others = dirname(workspace); moved = join(others, 'orchard-2');
         mkdirSync(moved, { recursive: true }); writeFileSync(join(moved, 'project.json'), JSON.stringify({ name: ORCHARD }));
         const list = join(runtime, 'workspaces.json'), settings = join(runtime, 'settings.json');
-        writeFileSync(list, JSON.stringify([...JSON.parse(readFileSync(list, 'utf8')), { id: ORCHARD, path: join(others, ORCHARD) }]));
+        writeFileSync(list, JSON.stringify([...JSON.parse(readFileSync(list, 'utf8')), { id: ORCHARD, path: join(others, ORCHARD) }, { id: MEADOW, path: join(others, MEADOW) }]));
         // Folders are picked from here.
         writeFileSync(settings, JSON.stringify({ ...(existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}), primary_workspace: moved }));
     } } });
@@ -94,47 +117,67 @@ try {
     check(await gone(here, one, 30_000), '3-answered-and-gone', await text(here, one));
     await here.shot(join(OUT, '3-answered.png'));
 
-    // PUT ASIDE: the same, the other way round.
+    // NO ANSWER FOR 30 S: said beside Answer, which can be pressed again. The answer that was held ends it all the same.
     const second = await asks(there, 'When should the export start?', first), two = second ? await opened(here, second) : null;
     if (check(two !== null, '4-CONTROL-another-question', second)) {
+        await click(here, `${two} [data-question-option="Now"]`);
         g.relay.hold('answers');
-        check(await click(here, DISMISS(two)), '4a-dismiss-pressed');
-        check(works(await is(here, DISMISS(two), works)) && off(await at(here, SUBMIT(two))), '4-dismiss-works-and-answer-waits', words([await at(here, DISMISS(two)), await at(here, SUBMIT(two))]));
-        await inView(here, DISMISS(two));
-        await here.shot(join(OUT, '4-it-is-put-aside.png'));
+        check(await click(here, SUBMIT(two)) && works(await is(here, SUBMIT(two), works)), '4a-answer-pressed');
+        check(await has(here, `${two} [data-question-late]`, 45_000) && (await text(here, `${two} [data-question-late]`)) === 'No answer yet' && (await at(here, SUBMIT(two)))?.off === false, '4-no-answer-is-said-and-it-can-be-pressed-again', words(await at(here, SUBMIT(two))));
+        await atBoth(here, '4-no-answer-yet', SUBMIT(two));
         g.relay.release();
-        check(await gone(here, two, 30_000), '4b-gone', await text(here, two));
+        check(await gone(here, two, 30_000), '4b-answered', await text(here, two));
+    }
+
+    // PUT ASIDE: the same, the other way round.
+    const third = await asks(there, 'When should the check start?', second), three = third ? await opened(here, third) : null;
+    if (check(three !== null, '5-CONTROL-a-third-question', third)) {
+        g.relay.hold('answers');
+        check(await click(here, DISMISS(three)), '5a-dismiss-pressed');
+        check(works(await is(here, DISMISS(three), works)) && off(await at(here, SUBMIT(three))), '5-dismiss-works-and-answer-waits', words([await at(here, DISMISS(three)), await at(here, SUBMIT(three))]));
+        await inView(here, DISMISS(three));
+        await here.shot(join(OUT, '5-it-is-put-aside.png'));
+        g.relay.release();
+        check(await gone(here, three, 30_000), '5b-gone', await text(here, three));
     }
 
     // A TERMINAL FROM THE ROW: the menu closes, its button works.
     const MENU = `[data-agent="${ATLAS}"] [data-windows-menu]`;
-    check(await click(here, MENU) && await has(here, '[data-windows-entry="terminal"]'), '5a-the-menu-is-open');
+    check(await click(here, MENU) && await has(here, '[data-windows-entry="terminal"]'), '6a-the-menu-is-open');
     g.relay.hold('answers');
-    check(await click(here, '[role="menuitem"]:has([data-windows-entry="terminal"])'), '5b-terminal-pressed');
-    check(await is(here, MENU, (s) => s !== null && s.busy) !== null && await gone(here, '[data-windows-entry="terminal"]', 3_000), '5-the-menu-is-closed-and-its-button-works', words(await at(here, MENU)));
+    check(await click(here, '[role="menuitem"]:has([data-windows-entry="terminal"])'), '6b-terminal-pressed');
+    check(await is(here, MENU, (s) => s !== null && s.busy) !== null && await gone(here, '[data-windows-entry="terminal"]', 3_000), '6-the-menu-is-closed-and-its-button-works', words(await at(here, MENU)));
     await inView(here, MENU);
-    await here.shot(join(OUT, '5-a-terminal-opens.png'));
+    await here.shot(join(OUT, '6-a-terminal-opens.png'));
     g.relay.release();
-    check(await is(here, MENU, (s) => s !== null && !s.busy, 30_000) !== null && !(await text(here, '[data-action-refused="terminal.open"]')), '5c-it-opened', words([await at(here, MENU), await text(here, '[data-action-refused="terminal.open"]')]));
+    check(await is(here, MENU, (s) => s !== null && !s.busy, 30_000) !== null && !(await text(here, '[data-action-refused="terminal.open"]')), '6c-it-opened', words([await at(here, MENU), await text(here, '[data-action-refused="terminal.open"]')]));
     await uncover(g.viewer, here);
 
     // A FOLDER THAT IS NOT THERE: the wrong one is refused at the button, its own is taken.
-    const LOCATE = `[data-empty-workspace="${ORCHARD}"] [data-action="locate-folder"]`, PICK = '[data-host-path-picker] [data-action="pick-path"]', PICKED = '[data-host-path-picker] [data-picked]', NO = '[data-action-refused="workspace.locate"]';
+    const EMPTY = `[data-empty-workspace="${ORCHARD}"]`, ROW = `[data-agent="${BIRCH}"]`, DOOR = '[data-action="locate-folder"]';
+    const PICK = '[data-host-path-picker] [data-action="pick-path"]', PICKED = '[data-host-path-picker] [data-picked]', NO = '[data-action-refused="workspace.locate"]';
     const shown = (leaf) => until(async () => ((await text(here, PICKED)) ?? '').endsWith(leaf), 15_000);
-    check(await is(here, LOCATE, (s) => s !== null && !s.busy, 60_000) !== null, '6-it-says-that-the-folder-is-not-there', await text(here, `[data-empty-workspace="${ORCHARD}"]`));
-    await inView(here, LOCATE);
-    await here.shot(join(OUT, '6-a-folder-is-not-there.png'));
-    check(await click(here, LOCATE) && await shown('orchard-2') && await click(here, '[data-action="picker-up"]') && await until(async () => !((await text(here, PICKED)) ?? '').endsWith('orchard-2'), 10_000), '7a-the-folder-that-holds-both-is-shown', await text(here, PICKED));
-    check(works(await at(here, LOCATE)), '7b-the-button-works-while-a-folder-is-picked', words(await at(here, LOCATE)));
-    check(await click(here, PICK) && await has(here, NO, 20_000) && !(await at(here, LOCATE)).busy, '7-why-not-is-said-at-the-button', await text(here, NO));
-    await here.shot(join(OUT, '7-another-workspace-is-in-it.png'));
-    check(await click(here, LOCATE) && await gone(here, NO) && await shown('orchard-2'), '8a-again', await text(here, PICKED));
+    /** The folder that holds the others is picked for it: they are in it. */
+    const refused = async (place, step, name) => {
+        const LOCATE = `${place} ${DOOR}`;
+        check(await is(here, LOCATE, (s) => s !== null && !s.busy, 60_000) !== null, `${step}a-it-says-that-the-folder-is-not-there`, await text(here, place));
+        check(await click(here, LOCATE) && await shown('orchard-2') && await click(here, '[data-action="picker-up"]') && await until(async () => !((await text(here, PICKED)) ?? '').endsWith('orchard-2'), 10_000), `${step}b-the-folder-that-holds-the-others-is-shown`, await text(here, PICKED));
+        check(works(await at(here, LOCATE)), `${step}c-the-button-works-while-a-folder-is-picked`, words(await at(here, LOCATE)));
+        check(await click(here, PICK) && await has(here, NO, 20_000) && !(await at(here, LOCATE))?.busy, `${step}-why-not-is-said-at-the-button`, await text(here, NO));
+        const seen = await atBoth(here, name, LOCATE, () => readable(here, NO, place));
+        check(seen.every(reads), `${step}d-it-can-be-read-and-hides-nothing-of-its-row`, words(seen));
+        check(await click(here, `${NO} [data-action="refusal-dismiss"]`) && await gone(here, NO), `${step}e-put-away`);
+    };
+    await refused(ROW, '7', '7-refused-on-an-agents-row');
+    await refused(EMPTY, '8', '8-refused-without-agents');
+    const LOCATE = `${EMPTY} ${DOOR}`;
+    check(await click(here, LOCATE) && await shown('orchard-2'), '9a-again', await text(here, PICKED));
     g.relay.hold('answers');
-    check(await click(here, PICK) && await gone(here, '[data-host-path-picker]') && works(await is(here, LOCATE, works)), '8-it-is-being-taken', words(await at(here, LOCATE)));
-    await here.shot(join(OUT, '8-its-folder-is-taken.png'));
+    check(await click(here, PICK) && await gone(here, '[data-host-path-picker]') && works(await is(here, LOCATE, works)), '9-it-is-being-taken', words(await at(here, LOCATE)));
+    await here.shot(join(OUT, '9-its-folder-is-taken.png'));
     g.relay.release();
-    check(await gone(here, LOCATE, 30_000), '9-it-is-there-again', await text(here, `[data-empty-workspace="${ORCHARD}"]`));
-    await here.shot(join(OUT, '9-the-folder-is-there.png'));
+    check(await gone(here, LOCATE, 30_000), '10-it-is-there-again', await text(here, EMPTY));
+    await here.shot(join(OUT, '10-the-folder-is-there.png'));
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
     if (live) for (const s of [live.host, live.viewer]) await s.page?.shot(join(OUT, `at-the-failure-${s.name}.png`)).catch(() => {});
