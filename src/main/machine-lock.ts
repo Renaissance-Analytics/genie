@@ -4,6 +4,7 @@ import { lockWordOf, webPage, type MachineLockView } from '../core/machine-lock.
 import { tynnUrlOf } from '../core/who-has-access.js';
 import { runtimeDir } from './paths.js';
 import { makePrivate, PRIVATE_FILE, writeJsonAtomic } from './store.js';
+import { OWN } from './who-has-access.js';
 
 /**
  * WHETHER THIS MACHINE IS LOCKED, KEPT (Tynn #1351): Tynn's last definite word, over a restart and for as long as Tynn cannot be
@@ -29,7 +30,6 @@ export interface MachineLockPorts {
 
 interface Kept { readonly locked: boolean; readonly host: string; readonly workstationId: string; readonly url: string }
 
-const PATH = '/api/v1/this-workstation';
 export const LOCK_ASK_MS = 30_000;
 const LONGEST_ASK_MS = 5 * 60_000;
 const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -137,7 +137,7 @@ export class MachineLock {
         const host = account.host(), who = account.who(), learned = this.#learned;
         let body: unknown;
         try {
-            const res = await account.request(PATH, { method: 'GET' });
+            const res = await account.request(OWN, { method: 'GET' });
             if (!res.ok) { this.#failures += 1; return; }
             body = await res.json();
         } catch { this.#failures += 1; return; }

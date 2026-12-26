@@ -40,7 +40,7 @@ export interface WhoHasAccessPorts {
     readonly log?: (line: string) => void;
 }
 
-const OWN = '/api/v1/this-workstation';
+export const OWN = '/api/v1/this-workstation';
 const older = (id: string) => `/api/v1/workstations/${encodeURIComponent(id)}/share-links`;
 const unreachable = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 type Body = { message?: unknown; error?: unknown; [key: string]: unknown } | null;
