@@ -151,30 +151,42 @@ async function visit(g) {
 const letIn = (g) => g.host.page.evaluate(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (!b || b.disabled) return false; b.click(); return true; });
 const isIn = (p) => p.evaluate(() => window.genieTestRemote?.state()?.connected === true);
 const connected = (g, p) => until(async () => { if (await letIn(g)) say('  the person there let them in'); return isIn(p); }, 60_000, 700);
-/** Windows PowerShell: the topmost Genie window is minimised, as a press on its own minimise button does it (shared-listed-cdp.mjs). */
-const MINIMISE_TOP = `
+/**
+ * Windows PowerShell: the windows of the Genie started as `root` are brought back if minimised, and every other Genie's window is
+ * minimised, as a press on its own minimise button does it. By whose window it is, not by which lies on top: the one wanted may
+ * have been minimised itself, when the other one's turn came.
+ */
+const ONLY = (root) => `
 Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
 [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 '@
-$h = [IntPtr]::Zero
-do { $h = [W.U]::FindWindowEx([IntPtr]::Zero, $h, 'Chrome_WidgetWin_1', [NullString]::Value) }
-while ($h -ne [IntPtr]::Zero -and (-not [W.U]::IsWindowVisible($h) -or [W.U]::IsIconic($h) -or [W.U]::GetWindowTextLength($h) -eq 0))
-if ($h -eq [IntPtr]::Zero) { 'no window' } else { $null = [W.U]::ShowWindow($h, 6); "window $h minimised: " + [W.U]::IsIconic($h) }
+$parent = @{}
+Get-CimInstance Win32_Process | ForEach-Object { $parent[[int]$_.ProcessId] = [int]$_.ParentProcessId }
+$all = @(); $h = [IntPtr]::Zero
+while (($h = [W.U]::FindWindowEx([IntPtr]::Zero, $h, 'Chrome_WidgetWin_1', [NullString]::Value)) -ne [IntPtr]::Zero) { if ([W.U]::IsWindowVisible($h) -and [W.U]::GetWindowTextLength($h) -gt 0) { $all += $h } }
+foreach ($h in $all) {
+  $owner = [uint32]0; $null = [W.U]::GetWindowThreadProcessId($h, [ref]$owner)
+  $at = [int]$owner; $mine = $false
+  for ($n = 0; $n -lt 32 -and $at; $n++) { if ($at -eq ${Number(root)}) { $mine = $true; break }; $at = $parent[$at] }
+  if ($mine) { if ([W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 9); "window $h of $owner brought back" } else { "window $h of $owner stays" } }
+  elseif (-not [W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 6); "window $h of $owner minimised" }
+}
 `;
-/** Windows gives a page that another window covers wholly no presses, so what lies over `mine` is minimised until it is seen. */
-async function uncover(mine) {
+/** Windows gives a page that another window covers wholly no presses, so only the windows of `side` are left on the screen. */
+async function uncover(side) {
     if (process.platform !== 'win32') return;
-    const visible = () => mine.evaluate('document.visibilityState === "visible"');
+    const visible = () => side.page.evaluate('document.visibilityState === "visible"');
     for (let n = 0; n < 3 && !(await visible()); n += 1) {
-        const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(MINIMISE_TOP, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
-        say(`  over the window: ${(r.stdout || r.stderr || String(r.error)).trim().slice(0, 200)}`);
+        const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ONLY(side.child.pid), 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+        say(`  ${side.name}'s window: ${(r.stdout || r.stderr || String(r.error)).trim().replace(/\s*\n\s*/g, '; ').slice(0, 300)}`);
         await until(visible, 8_000);
     }
-    if (!(await visible())) throw new Error('the window is covered, so nothing pressed there would count');
+    if (!(await visible())) throw new Error(`${side.name}: its window is covered, so nothing pressed there would count`);
 }
 const MENU_ROW = `[data-connect-menu] [data-tynn-workstations="shared"] [data-tynn-workstation-row="${HOST_WORKSTATION}"]`;
 const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
@@ -196,7 +208,7 @@ try {
     if (!(await until(() => g.relay.hosts.has(HOST_WORKSTATION), 90_000))) throw new Error('the host never reached the relay');
 
     // ── THE PERSON WHO OPENED A LINK (#1320) ──
-    await uncover(theirs);
+    await uncover(g.viewer);
     await click(theirs, '[data-system-icon="Connect"]');
     await has(theirs, MENU_ROW, 30_000);
     const until1 = await text(theirs, MENU_ROW);
@@ -207,7 +219,7 @@ try {
     await there.evaluate('setTimeout(() => window.close(), 50); true');
     check(await until(async () => (await visits(g)).length === 0, 20_000), '2-CONTROL-disconnected');
     there.close();
-    await uncover(theirs);
+    await uncover(g.viewer);
     if (!(await theirs.evaluate((s) => document.querySelector(s) !== null, MENU_ROW))) await click(theirs, '[data-system-icon="Connect"]');
     check(await has(theirs, `${MENU_ROW} [data-action="open-workstation"]`, 30_000), '2a-after-disconnecting-it-is-still-there', await text(theirs, MENU_ROW));
     await shot(theirs, '01-shared-with-you-after-disconnecting');
@@ -216,7 +228,7 @@ try {
     check(await connected(g, there), '2b-one-press-connects-again');
 
     // ── WHO HAS ACCESS ──
-    await uncover(mine);
+    await uncover(g.host);
     await go(mine, 'genie://settings/general');
     check(await click(mine, '[data-settings-nav="access"]') && await has(mine, '[data-who-has-access="read"]', 30_000), '3-the-page-is-in-the-menu-and-opens');
     const all = await rows(mine);
@@ -278,7 +290,7 @@ try {
     await until(async () => (await visits(g)).length === 0, 20_000);
 
     // THE GUEST AFTERWARDS: off the list, and the link itself says why.
-    await uncover(theirs);
+    await uncover(g.viewer);
     if (await theirs.evaluate(() => document.querySelector('[data-connect-menu]') !== null)) await click(theirs, '[data-system-icon="Connect"]');
     await click(theirs, '[data-system-icon="Connect"]');
     check(await gone(theirs, MENU_ROW, 45_000), '7-the-machine-left-the-list');
@@ -292,7 +304,7 @@ try {
     if (told) { await shot(told, '11-the-cancelled-link'); told.close(); }
 
     // ── LOCKED ──
-    await uncover(mine);
+    await uncover(g.host);
     if (REAL) check((await real('POST', `${OWN}/lock`, null))[0] === 200, '8-CONTROL-locked-at-tynn'); else tynn.status = 'locked';
     check(await reopen(mine, 'read') && /Studio PC is locked/.test(await text(mine, '[data-access-held]') ?? ''), '8b-a-locked-machine-says-so', await text(mine, '[data-access-held]'));
     check(await off(mine, 'new-share-link') && /Unlock on tynn\.ai/.test(await text(mine, '[data-access-held]') ?? ''), '8c-no-link-is-made-and-it-says-where-to-unlock');
