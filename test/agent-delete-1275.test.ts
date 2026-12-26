@@ -25,7 +25,12 @@ const PROJECT = 'project-42';
 let dir: string;
 let ws: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-delete-1275-')); ws = join(dir, 'ws'); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+/** The list of unfinished mounts is still being written when a click has its answer: that ends before its folder does. */
+const writing = new Set<Promise<void>>();
+afterEach(async () => {
+    do { await new Promise((turn) => setImmediate(turn)); await Promise.allSettled(writing); } while (writing.size > 0);
+    await rm(dir, { recursive: true, force: true });
+});
 
 interface Token { id: string; public_id: string; active: boolean; by: string; created_at: string }
 interface Remote { id: string; name: string; external_id: string | null; status: string; config: unknown; tokens: Token[]; revision: number; archivedAt?: number; change?: string }
@@ -127,6 +132,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
     const listFile = join(dir, name, 'agent-archive', 'waiting.json');
     const byName = (named: string): AgentRecord | null => registry.agentsOf('ws').find((a) => a.name === named) ?? null;
     const open = () => {
+        const mounts = agentSyncFile(join(dir, name, 'agent-mounts', 'unfinished.json'));
         prep = agentTynnPrep({
             vaultFile: join(dir, name, 'agent-credentials', 'agents.json'),
             secrets: {
@@ -136,7 +142,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
             } as never,
             tynn: () => t.tynn as never, workspaces: () => registry.listWorkspaces(), whereabouts: (agent) => host.whereabouts(agent), readAgainFor: (id) => host.readAgainFor(id),
             settled: async () => { await host.refresh(); }, current: (id: string) => registry.find(id as AgentId), mountWaitMs: 5_000,
-            unfinished: agentSyncFile(join(dir, name, 'agent-mounts', 'unfinished.json')),
+            unfinished: { ...mounts, write: (text: string) => { const work = mounts.write(text).finally(() => writing.delete(work)); writing.add(work); return work; } },
         } as Parameters<typeof agentTynnPrep>[0]);
         registry.setTynnMissing((id) => prep.missing(id));
         for (const timer of timers) timer.off = true;
