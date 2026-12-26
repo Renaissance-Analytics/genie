@@ -55,6 +55,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'workspaces.buildEnvelope': [{ path: ROOT }, null], 'workspaces.discardStaged': [ROOT],
     'workspaces.githubRepos': [], 'workspaces.tynnProjects': [], 'workspaces.tynnOwnerOptions': [],
     'workspaces.createTynnProject': [{ name: 'contract' }], 'workspaces.importedAgents': ['work'],
+    'workspaces.restoreAgent': ['work', 'remote_1'], 'workspaces.settleLeaving': ['work', 'leaving_1', 'keep'],
     'workspaces.adoptAgent': ['work', 'atlas'], 'workspaces.previewAddFromTynn': ['project_1', ROOT],
     'workspaces.confirmAddFromTynn': [ROOT, 'project_1'], 'workspaces.hibernate': ['work'],
     'workspaces.wake': ['work'], 'workspaces.remove': ['work'], 'workspaces.listRepos': ['work'],
@@ -92,6 +93,8 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
     'compliance.scope': ['work'], 'compliance.record': ['work', 'OBL-SOC2'], 'compliance.answer': ['work', { 'Q-SOC2-ASKED': 'yes' }],
     'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'run-1'],
+    // Who has access (Tynn #1292): only this machine's own window is answered, and neither way here says that it is one.
+    'access.read': [], 'access.newLink': [{ workspaceId: 'work', capability: 'readonly', expiresInDays: 7 }], 'access.endLink': ['link_1'], 'access.takeAway': [{ id: 'share_1', by: 'share' }],
     'inbox.sendFile': ['agent_a', 'hello', 'sample.txt', 'b2s='],
     'files.children': ['work', ''], 'files.open': ['work', 'missing.txt'],
     'files.readMedia': ['work', 'missing.png'], 'files.upload': ['work', '', null],

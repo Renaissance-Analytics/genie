@@ -17,6 +17,8 @@ import type { AgentPermissions, AgentRecord } from '../core/identity.js';
 import { cancelIntent, type CancelIntent, type CancelOutcome } from '../core/session.js';
 import type { Diagnosis, FolderKind } from '../core/workspace-model.js';
 import { councilsOwnAnswers, isCouncilsMethod } from './council-page.js';
+import { accessOwnAnswers, isAccessMethod } from './who-has-access.js';
+import { LEAVING_CHOICES, type LeavingChoice } from '../core/agent-archive.js';
 import { acceptedWider, type WiderSettings } from '../core/shared-agent-settings.js';
 import { LOCAL_EVENTS, RESTRICTED_CALL_CONTEXT, TYPING_EVENT, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { TYPING_MAX_CHARS, type TypingEvent } from '../core/typing-mirror.js';
@@ -236,6 +238,9 @@ export interface HostApiDeps {
         /** "It came with agents" (Add workspace parity item 6); optional, refused where absent. */
         importedAgents?(workspaceId: string): Promise<unknown>;
         adoptAgent?(workspaceId: string, name: string, accepted?: WiderSettings): Promise<unknown>;
+        /** One archived in Tynn, back for everyone; and the person's press on one that is not archived yet (Tynn #1275). */
+        restoreAgent?(workspaceId: string, remoteId: string): Promise<unknown>;
+        settleLeaving?(workspaceId: string, id: string, choice: LeavingChoice): Promise<unknown>;
         previewAddFromTynn?(projectId: string, parent: string): Promise<unknown>;
         locateRepo?(workspaceId: string, slug: string, path: string): Promise<unknown>;
         /** "Locate folder" (host split P7): where the workspace's folder is now; only its record's path changes. */
@@ -426,6 +431,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         // The activity history (Tynn #1139): genie-host's own answers carry it (genie-host.ts); a host without one answers none.
         // The councils (Tynn #867) are genie-host's own answers too: one without them says so, and never answers for them.
         if (isCouncilsMethod(method)) return councilsOwnAnswers(() => null)[method]!(args, context);
+        // So is who has access to this machine (Tynn #1292).
+        if (isAccessMethod(method)) return accessOwnAnswers(() => null)[method]!(args, context);
         if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
         if (isComplianceMethod(method)) return answerCompliance(deps.compliance, method, args, context);
         switch (method) {
@@ -742,6 +749,14 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                     const accepted = acceptedWider(args[2]);
                     return accepted ? deps.workspaceOps.adoptAgent(args[0], args[1], accepted) : deps.workspaceOps.adoptAgent(args[0], args[1]);
                 }
+            case 'workspaces.restoreAgent':
+                if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || args[1] === '') return { ok: false, reason: 'name a workspace and an agent' };
+                return deps.workspaceOps.restoreAgent ? deps.workspaceOps.restoreAgent(args[0], args[1]) : { ok: false, reason: 'this host cannot restore agents' };
+            case 'workspaces.settleLeaving': {
+                const choice = LEAVING_CHOICES.find((c) => c === args[2]);
+                if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || args[1] === '' || !choice) return { ok: false, reason: 'name a workspace, an agent and a choice' };
+                return deps.workspaceOps.settleLeaving ? deps.workspaceOps.settleLeaving(args[0], args[1], choice) : { ok: false, reason: 'this host cannot archive agents' };
+            }
             case 'workspaces.tynnProjects':
                 if (!deps.workspaceOps.tynnProjects) throw new Error('this host cannot list Tynn projects');
                 return deps.workspaceOps.tynnProjects();

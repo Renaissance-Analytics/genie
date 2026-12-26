@@ -43,6 +43,7 @@ export interface LocalOwnerBridge {
     tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser' | 'browserSites' | 'agentMail'>;
 }
 import type { LiveSession } from '../core/roster.js';
+import type { WhoHasAccessApi } from '../core/who-has-access.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import type { GAppsApi } from '../core/gapps.js';
 import type { TakeOverProbe } from '../core/observed.js';
@@ -205,6 +206,8 @@ export interface CouncilsBridge {
 
 export interface GenieBridge {
     councils?: CouncilsBridge;
+    /** Who has access to this machine (Tynn #1292): this machine's own window only. */
+    access?: WhoHasAccessApi;
     /** The host's activity history (Tynn #1139). */
     activityLog?: ActivityLogBridge;
     /** What applies in a workspace, its answers and its open questions (Tynn #518): the host's, on every machine. */
@@ -353,8 +356,6 @@ export interface GenieBridge {
     accountRetry?(agentId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
     /** `Log in to Claude Design` (#1081): the interactive `claude` in the login window on this machine. Absent on an older host. */
     designLogin?(agentId: string): Promise<SignInResult>;
-    /** Design sign-in, as the active Claude account (Tynn #480, #1161), from the accounts popover or Settings: no agent needed. Absent on an older host. */
-    designSignIn?(): Promise<SignInResult>;
     /**
      * `ok: false` = not sent; the renderer KEEPS the text (and its files) as an undelivered draft (§4.4). `reason` says
      * why when the host knows (a file the provider cannot take); absent = the agent is not running.
@@ -439,7 +440,11 @@ export interface GenieBridge {
         /** A Tynn project created from the optional picker (Genie 1's "New project"), in the project list's shape. */
         createTynnProject?(input: { name: string; slug: string; owner: { kind: TynnOwner['kind']; id: string } | null }): Promise<{ ok: true; project: TynnProject } | { ok: false; reason: string }>;
         /** "It came with agents" (Add workspace parity item 6): the `.agents/*` this workspace has not registered. Optional: an older host has none. */
-        importedAgents?(workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: import('../core/agent-adoption.js').SharedOnly[] } | { ok: false; reason: string }>;
+        importedAgents?(workspaceId: string): Promise<{ ok: true; agents: ImportedAgent[]; inTynn?: import('../core/agent-adoption.js').SharedOnly[]; archived?: import('../core/agent-archive.js').ArchivedAgent[]; /** Tynn did not say. */ unanswered?: true } | { ok: false; reason: string }>;
+        /** One archived in Tynn, back for everyone, its files too where this computer has them (Tynn #1275). Optional: an older host has none. */
+        restoreAgent?(workspaceId: string, remoteId: string): Promise<import('../core/agent-archive.js').ArchiveAnswer>;
+        /** One deleted here that is not archived in Tynn yet: taken back, archived all the same, or left. */
+        settleLeaving?(workspaceId: string, id: string, choice: import('../core/agent-archive.js').LeavingChoice): Promise<import('../core/agent-archive.js').ArchiveAnswer>;
         /** Adopt one: registered from its AGENT.md, which is read and never rewritten. `accepted`: the shared settings taken with it (Tynn #1274); `note`: what was not. */
         adoptAgent?(workspaceId: string, name: string, accepted?: WiderSettings): Promise<{ ok: true; id: string; name: string; note?: string; settingsNote?: string } | { ok: false; reason: string }>;
         /** The CHOSEN project: the parent picked on the host, then the plan before anything is written. */
@@ -816,7 +821,7 @@ export const NO_TERMINALS: GenieBridge['terminals'] = {
  */
 export type SignInResult = { ok: true; terminalId?: string; route?: string; ticket?: string } | { ok: false; reason: string };
 
-export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'designLogin' | 'designSignIn' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
+export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'designLogin' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
     files: Omit<GenieBridge['files'], import('./local-files-client.js').FilesProtocolKey>;
     features: Omit<GenieBridge['features'], 'snapshot' | 'subscribe' | 'soundData' | 'act' | 'picked'>;
     tynnNetwork?: Omit<TynnNetworkBridge, keyof LocalOwnerBridge['tynnNetwork']>;
@@ -881,7 +886,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

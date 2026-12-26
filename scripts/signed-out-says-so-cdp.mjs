@@ -255,6 +255,8 @@ try {
     claudeHolds(studioClaude, null);
     r = await refusedAfter(a, a.inSettings, checkInSettings(a));
     check('A5b', r.ok && r.c !== null, 'signed out in Claude Code: the open page says Not signed in, with Sign in again', { ms: r.ms, card: r.c ?? await a.read(a.inSettings) });
+    const stale = await maybe('the notice gone', async () => !(await page.call(() => [...document.querySelectorAll('[data-alert-toast]')].some((t) => (t.textContent ?? '').includes('Studio is signed in.')))), 2_000);
+    check('A5c', stale === true, 'and no notice beside it still says that Studio is signed in');
     await page.shot('06-claude-settings-signed-out');
     claudeSignsInWith(0.08);
     const before = logins().length;
