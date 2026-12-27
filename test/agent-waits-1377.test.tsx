@@ -159,6 +159,12 @@ describe('it ends without an answer', () => {
         expect(w.told[0]![1]).toContain(words);
         expect(w.told[0]![1].includes('write to crank')).toBe(how !== 'gone');
     });
+    it.each(['held', 'signed-out', 'gone', 'asleep'] as const)('%s before it took the mail: told at once, not after ten minutes', (how) => {
+        const w = world();
+        w.send('driver', 'crank', { readAt: null }); w.is('crank', how); w.ends('driver');
+        expect(w.told).toHaveLength(1);
+        expect(w.told[0]![1]).not.toContain('has not taken your message');
+    });
     it('once for each mail: it goes on and rests again, and nothing more is said; meanwhile the wait goes on, and then the plan counts', () => {
         const w = waiting();
         w.is('crank', 'rests'); w.pass(REST_MS);
@@ -212,6 +218,14 @@ describe('one that waits for one that waits', () => {
         w.pass(HOUR);
         expect(w.told.map(([id]) => id), 'crank works again').toEqual(['crank']);
     });
+    it('the one between is not automated, so nobody tells it: it works all the same while the last one does', () => {
+        const w = world();
+        w.send('driver', 'crank'); w.send('crank', 'ada'); w.is('ada', 'works'); w.ends('driver'); w.pass(HOUR);
+        expect(w.told).toEqual([]);
+        expect(w.waits.words('driver')).toBe('Waiting for crank');
+        w.is('ada', 'rests'); w.pass(REST_MS);
+        expect(w.told).toEqual([['driver', expect.stringContaining('crank has stopped working')]]);
+    });
     const says = (agent: string, since: number): PlanStepRecord[] => [{ content: 'Merge the work', status: 'in_progress', waits: { agent, name: agent, since: iso(since) } }];
     it('two for each other: the one that waits longest is woken, once, and it is named', () => {
         const w = world();
@@ -220,6 +234,13 @@ describe('one that waits for one that waits', () => {
         w.plan('crank', says('driver', w.now()));
         w.ends('crank'); w.ends('driver'); w.pass(10 * MIN);
         expect(w.told).toEqual([['driver', expect.stringContaining('crank and you are waiting for each other.')]]);
+    });
+    it('three in a circle: the one that waits longest is woken, wherever it stands in the list', () => {
+        const w = world();
+        w.auto('crank', 'ada');
+        w.plan('driver', says('crank', NOW - MIN)); w.plan('crank', says('ada', NOW - 2 * MIN)); w.plan('ada', says('driver', NOW - 3 * MIN));
+        w.ends('driver'); w.ends('crank'); w.ends('ada'); w.pass(15 * MIN);
+        expect(w.told.map(([id]) => id)).toEqual(['ada']);
     });
     it('three in a circle: one is woken, and the circle is named', () => {
         const w = world();
