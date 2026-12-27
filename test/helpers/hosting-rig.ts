@@ -26,7 +26,7 @@ import { SessionHost } from '../../src/main/session-host.js';
 import type { ClientTransport } from '../../src/core/remote-protocol.js';
 import type { PtyOpened, PtyPort, PtySpawnOptions } from '../../src/main/terminal-host.js';
 import type { FeatureAction, FeatureData } from '../../src/renderer/features.js';
-import { rmHome } from './helpers/mail.js';
+import { rmHome } from './mail.js';
 
 /**
  * genie-host's hosting, for a test: a real composeHosting stack under a supervisor on a fake pty, whose elevations are asked

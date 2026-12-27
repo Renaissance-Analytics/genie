@@ -21,7 +21,7 @@ import { Store } from '../../src/main/store.js';
 import type { DockerRunner } from '../../src/main/service-driver.js';
 import type { PtyPort } from '../../src/main/terminal-host.js';
 import type { FeatureData } from '../../src/renderer/features.js';
-import { rmHome } from './helpers/mail.js';
+import { rmHome } from './mail.js';
 
 export const groupTwoContext: CallContext = Object.freeze({ connectionId: 'group-two-owner', origin: 'relay', profile: 'desktop',
     isOwner: true, workspaceId: null, readonly: false, label: 'fixture owner' });

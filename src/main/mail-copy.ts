@@ -26,7 +26,7 @@ export const MAIL_COPY_SOURCE = [
     'const { db: file, json, seen, pid } = workerData;',
     "const mark = (f) => { try { const s = fs.statSync(f); return s.size + ':' + s.mtimeMs; } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };",
     "const temp = json + '.' + pid + '.copy.tmp';",
-    'const run = () => {',
+    'const run = async () => {',
     '    if (mark(json) !== seen) return { foreign: true };',
     '    const dir = dirname(json);',
     // What a copy that was cut off left: this name's own, of any process.
@@ -54,20 +54,18 @@ export const MAIL_COPY_SOURCE = [
     '        fs.fsyncSync(fd);',
     '    } finally { fs.closeSync(fd); db.close(); }',
     '    const own = mark(temp);',
-    '    if (mark(json) !== seen) { fs.rmSync(temp, { force: true }); return { foreign: true }; }',
     '    for (let n = 0; ; n += 1) {',
+    '        if (mark(json) !== seen) { fs.rmSync(temp, { force: true }); return { foreign: true }; }',
     '        try { fs.renameSync(temp, json); break; } catch (e) {',
     // Windows: a scanner holds the file for a moment.
     "            if (n >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) { fs.rmSync(temp, { force: true }); throw e; }",
-    '            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);',
+    '            await new Promise((again) => { setTimeout(again, 100); });',
     '        }',
     '    }',
     "    if (process.platform !== 'win32') { const d = fs.openSync(dir, 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } }",
     '    return { rev, seen: own };',
     '};',
-    'let said;',
-    'try { said = run(); } catch (e) { try { fs.rmSync(temp, { force: true }); } catch {} said = { failed: String(e && e.message || e) }; }',
-    'parentPort.postMessage(said);',
+    'run().catch((e) => { try { fs.rmSync(temp, { force: true }); } catch {} return { failed: String(e && e.message || e) }; }).then((said) => { parentPort.postMessage(said); });',
 ].join('\n');
 
 export const MAIL_COPY_QUIET_MS = 3 * 60_000;

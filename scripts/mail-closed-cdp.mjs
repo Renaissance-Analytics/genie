@@ -18,6 +18,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/mail-closed');
@@ -110,6 +111,7 @@ try {
     await g.host.page.shot(join(OUT, '1-cannot-be-opened.png'));
     await g.host.page.size(1050, 720);
     check((await until(async () => (await g.host.page.evaluate(NOTICE, ID))?.whole, 5_000)) === true, '1b-whole-in-a-narrow-window');
+    await closeWhatsNew((e) => g.host.page.evaluate(e));
     await g.host.page.shot(join(OUT, '1b-narrow.png'));
     await g.host.page.size(1440, 900);
 
@@ -146,6 +148,7 @@ try {
     const box = join(d.host.runtime, 'inbox');
     await d.host.start();
     const broken = await until(() => d.host.page.evaluate(NOTICE, ID), 60_000);
+    await closeWhatsNew((e) => d.host.page.evaluate(e));
     check(Boolean(broken?.needs && broken.whole && broken.text.includes('the file with the mail is damaged') && broken.text.includes('The damaged file is kept beside it.') && broken.buttons.includes('Start with an empty mailbox')), '4a-it-says-it-and-offers-a-way-on', JSON.stringify(broken));
     check(!/JSON|json|Move it/.test(broken?.text ?? ''), '4b-in-plain-words');
     check(readFileSync(join(box, 'mail.json'), 'utf8') === HALF, '4c-the-file-is-as-it-was');

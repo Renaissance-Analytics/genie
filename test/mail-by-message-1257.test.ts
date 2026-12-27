@@ -640,6 +640,23 @@ describe('two programs at the mail at once', () => {
         expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['ours', 'theirs']);
     });
 
+    it('nor what it writes while the copy waits for whoever holds the file', async () => {
+        const theirs = JSON.stringify({ messages: [{ seq: 1, id: 'msg_theirs', from: a, to: c, text: 'theirs', attachments: [], sentAt: NOW, readAt: null }], cursors: {} });
+        const { Worker } = await import('node:worker_threads');
+        let once = true;
+        const store = await open({ copy: { ...never, startWorker: (source, workerData) => {
+            // The first try is refused, as Windows does while the file is open somewhere, and they write before the next one.
+            const held = once ? source.replace('fs.renameSync(temp, json);', `if (n === 0) { fs.writeFileSync(json, ${JSON.stringify(theirs)}); throw Object.assign(new Error('held'), { code: 'EBUSY' }); } fs.renameSync(temp, json);`) : source;
+            expect(held === source).toBe(!once);
+            once = false;
+            return new Worker(held, { eval: true, workerData });
+        } } });
+        await send(store, a, b, 'ours');
+        await store.copyNow();
+        expect(texts(store.all())).toEqual(['ours', 'theirs']);
+        expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['ours', 'theirs']);
+    });
+
     it('the one before writes nothing more: its send is refused, and the next one has all that was kept', async () => {
         const first = await open();
         await send(first, a, b, 'kept');
