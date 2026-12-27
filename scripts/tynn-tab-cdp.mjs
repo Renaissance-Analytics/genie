@@ -278,7 +278,7 @@ const featuresBody = () => ({
     project_id: PROJECT,
     features: [{ id: 'f1', title: 'Exports', slug: 'exports', description: 'Every table as a file', docs_url: null, domain_id: null, domain: null, task_count: 8, task_done: 5 }],
     domains: [], models: [], envelope_status: 'none', can_manage: true,
-    repositories: [tynn.repository, { ...OLD_REPOSITORY, id: 'repo-f2', url: 'https://github.com/example/sample-handbook', label: 'example/sample-handbook', github_url: 'https://github.com/example/sample-handbook', kind: 'knowledge', scm_provider: 'github', ci_provider: null, ci_config_path: null, codeowners_path: null }],
+    repositories: [tynn.repository, { ...OLD_REPOSITORY, id: 'repo-f2', url: 'https://github.com/example/timetable-and-berth-planning-service-for-the-whole-coast', label: 'example/timetable-and-berth-planning-service-for-the-whole-coast', github_url: 'https://github.com/example/timetable-and-berth-planning-service-for-the-whole-coast', kind: 'knowledge', scm_provider: 'github', ci_provider: null, ci_config_path: null, codeowners_path: null }],
 });
 const tynn = {
     mode: 'match', seq: 0, log: [], triaged: false,
@@ -1250,7 +1250,7 @@ try {
     const tableSeen = () => ev(() => {
         const page = document.querySelector('[data-tynn-page="features"]');
         const last = [...document.querySelectorAll('[data-repository] [data-features-edit]')].map((el) => el.getBoundingClientRect());
-        return { heads: [...page.querySelectorAll('thead th')].map((el) => el.textContent.trim()).filter(Boolean), rows: page.querySelectorAll('[data-repository]').length, sideways: page.scrollWidth - page.clientWidth, editInView: last.length > 0 && last.every((r) => r.width > 0 && r.right <= innerWidth) };
+        return { heads: [...page.querySelectorAll('thead th')].map((el) => el.textContent.trim()).filter(Boolean), rows: page.querySelectorAll('[data-repository]').length, sideways: page.scrollWidth - page.clientWidth, editInView: last.length > 0 && last.every((r) => r.width > 0 && r.left >= page.getBoundingClientRect().left && r.right <= page.getBoundingClientRect().right) };
     });
     const paint = async (to) => { await ev((name) => { document.documentElement.classList.toggle('dark', name === 'dark'); document.documentElement.setAttribute('data-theme', name); return true; }, to); await sleep(300); };
     const OFFERED = 'url,kind,versioning_pattern,default_branch', FOUR = /Provider|CODEOWNERS|CI config|gitlab|old-ci/;
