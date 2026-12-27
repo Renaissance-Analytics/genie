@@ -44,7 +44,8 @@ const driverFor: DriverFor = (record) => {
 };
 
 const cleanups: Array<() => Promise<void> | void> = [];
-afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); fakes.clear(); });
+// The real clock first: a test that ran out of time never reaches its own `finally`, and every wait after it would stand still.
+afterEach(async () => { vi.useRealTimers(); for (const c of cleanups.splice(0).reverse()) await c(); fakes.clear(); });
 
 async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: boolean; provider?: 'claude' | 'codex' } = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'host-wake-'));
