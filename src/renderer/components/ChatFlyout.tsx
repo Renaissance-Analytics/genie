@@ -22,6 +22,7 @@ import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
 import { isTypingTarget } from '../../core/keys.js';
 import { atThreadEnd, chatDockDrawnWidth, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
 import { useViewportWidth } from '../use-viewport-width.js';
+import { useAnswerKeys } from '../approval-hold.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
@@ -54,6 +55,7 @@ import type { NotSaved, SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
 import { StartHeld } from './StartHeld.js';
 import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js';
+import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
 
 /**
  * THE CHAT FLYOUT — the only place a human types to an agent.
@@ -80,7 +82,7 @@ import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js'
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -518,6 +520,7 @@ function ChatFlyoutBody({
     attachmentRef.current = loadAttachment;
     const canLoadAttachment = loadAttachment !== undefined;
     const threadAgentId = thread?.agentId ?? null;
+    const lettersAnswer = useAnswerKeys(approval ?? null);
     const threadAttachment = useMemo(
         () => (canLoadAttachment && threadAgentId !== null ? (attachmentId: string) => attachmentRef.current!(threadAgentId, attachmentId) : undefined),
         [canLoadAttachment, threadAgentId],
@@ -819,7 +822,7 @@ function ChatFlyoutBody({
                   */}
                 {elsewhere ? (
                     onOpenWorkspace && elsewhereId ? (
-                        <Button size="xs" labelClassName="contents" type="button" data-chat-scope="elsewhere" data-chat-scope-workspace={elsewhereId} onClick={() => onOpenWorkspace(elsewhereId)} className="shrink-0 rounded-sm bg-[var(--warning)]/15 px-1.5 py-px text-[11px] text-[var(--warning)] hover:bg-[var(--warning)]/25">Agent from {elsewhere}</Button>
+                        <Button size="xs" labelClassName="contents" type="button" data-chat-scope="elsewhere" data-chat-scope-workspace={elsewhereId} onClick={() => onOpenWorkspace(elsewhereId)} className="shrink-0 rounded-sm bg-[var(--warning)]/15 px-1.5 py-px text-[11px] text-[var(--warning)] hover:bg-[var(--warning)]/25 dark:bg-[var(--warning)]/15 dark:text-[var(--warning)] dark:hover:bg-[var(--warning)]/25">Agent from {elsewhere}</Button>
                     ) : (
                         <span data-chat-scope="elsewhere" className="shrink-0 rounded-sm bg-[var(--warning)]/15 px-1.5 py-px text-[11px] text-[var(--warning)]">Agent from {elsewhere}</span>
                     )
@@ -871,7 +874,7 @@ function ChatFlyoutBody({
                             data-action="provider-login"
                             title={`Open the ${providerName(onProviderLogin.provider)} login in a window of its own`}
                             run={() => onProviderLogin.run()}
-                            className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                            className={`ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                         >
                             <ProviderLogo provider={onProviderLogin.provider} size="xs" className="text-[var(--fg-1)]" />
                             Log in
@@ -883,7 +886,7 @@ function ChatFlyoutBody({
                             data-action="account-retry"
                             title="Once the account is put right with the provider: every agent it stopped comes back"
                             run={onAccountRetry}
-                            className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--danger)]/20"
+                            className={`ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--danger)]/20 ${DANGER_IN_DARK}`}
                         >
                             Try again
                         </HostButton>
@@ -894,7 +897,7 @@ function ChatFlyoutBody({
                             data-action="design-login"
                             title="Open Claude Code in a window of its own to run /design-login; this agent is told to retry once it has run"
                             run={() => onDesignLogin()}
-                            className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                            className={`ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                         >
                             Log in to Claude Design
                         </HostButton>
@@ -923,7 +926,7 @@ function ChatFlyoutBody({
                             data-action="switch-account"
                             title={`Make ${thread.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
                             run={() => onSwitchAccount(thread.activeOut!.switchTo!.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                         >
                             {`Switch to ${thread.activeOut.switchTo.label}`}
                         </HostButton>
@@ -1046,7 +1049,7 @@ function ChatFlyoutBody({
                         <StartFailureCard key={thread.agentId} agentId={thread.agentId} programAtWork={programAtWork} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} instead={startInstead} />
                     </div>
                 ) : thread?.context?.tone === 'bad' ? (
-                    <div data-chat-error="" className="flex items-center gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
+                    <div data-chat-error="" className="flex items-start gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
                         <FailureLine context={thread.context} />
                     </div>
                 ) : null}
@@ -1090,7 +1093,7 @@ function ChatFlyoutBody({
              */}
             {approval && approvalInToast ? (
                 <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
-                    <ApprovalMarker where="the toast at the bottom left" />
+                    <ApprovalMarker where="the toast at the bottom left" item={`approval:${thread?.agentId ?? ''}`} />
                 </div>
             ) : approval ? (
                 <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
@@ -1183,7 +1186,7 @@ function ChatFlyoutBody({
                         pasteImages
                         previewChars={30}
                         commands={toPromptCmds(commands)}
-                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval && approvalKeys ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
+                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval && approvalKeys && lettersAnswer ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
                         /*
                          * Its kept draft (genie#1261, core/chat-draft-keeper.ts): it starts from it — `defaultDraft`, read at
                          * mount, which never moves focus or a caret (genie#1235) — reports each change under its own chat, and
@@ -1407,8 +1410,8 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                         {mailOnly && m.read !== undefined ? (
                             <span data-chat-read={m.id} className="font-mono text-[11px] text-[var(--fg-4)]">{m.read === null ? 'not read yet' : `read ${clock(m.read)}`}</span>
                         ) : null}
-                        {m.queued ? (m.movingTo || m.queuedForReturn || m.queuedForStart || m.queuedForProvider
-                            ? <span data-chat-queued={m.id} className="flex items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"><span>{m.movingTo ? `Waiting · moving to ${m.movingTo}` : m.queuedForReturn ? `Waiting · sent when ${thread?.name ?? 'the agent'} is back` : m.queuedForStart ? `Starting ${thread?.name ?? 'the agent'} · sent when it is up` : 'Queued · waiting for the provider to resume'}</span>{onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null}</span>
+                        {m.queued ? (m.movingTo || m.queuedForReturn || m.queuedForStart || m.queuedForReading || m.queuedForProvider
+                            ? <span data-chat-queued={m.id} className="flex items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"><span>{m.movingTo ? `Waiting · moving to ${m.movingTo}` : m.queuedForReturn ? `Waiting · sent when ${thread?.name ?? 'the agent'} is back` : m.queuedForStart ? `Starting ${thread?.name ?? 'the agent'} · sent when it is up` : m.queuedForReading ? 'Sent · waits a moment for Genie to finish reading the account’s usage' : 'Queued · waiting for the provider to resume'}</span>{onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null}</span>
                             : <ChatQueuedNoteLive id={m.id} agentName={thread?.name ?? 'the agent'} silentSince={m.silentSince ?? null} actions={onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null} />) : null}
                         {/* A Withdraw / Edit that lost to the turn's end (Tynn #843): the host's words, on the message. */}
                         {queuedProblems?.[m.id] ? <span role="alert" className="text-[12px] text-[var(--warning)]">{queuedProblems[m.id]}</span> : null}

@@ -19,7 +19,7 @@ import { deckBand, noticeClass, type DeckItem } from './deck.js';
  *     no row is left behind). It never counts as waiting.
  * - ORDER: action first, then the Deck's own rank. Three drawn, the rest "+N more" (`limitStack`, the column's one rule).
  * - DO NOT DISTURB: nothing pops. An ACTION arrival is held behind "+N more" — still counted, one click away; an INFO
- *   arrival is never drawn at all.
+ *   arrival waits, not drawn and not counted, until Do Not Disturb goes off; only then does its time start (Tynn #1342).
  */
 
 /** How long an INFO notice is drawn before the window puts it away. */
@@ -30,13 +30,15 @@ export interface NoticeState {
     readonly seen: readonly string[];
     /** ACTION arrivals while Do Not Disturb was on: behind "+N more", not drawn as cards. */
     readonly held: readonly string[];
-    /** INFO notices whose time is up (or that arrived under Do Not Disturb): never drawn again. */
+    /** INFO arrivals while Do Not Disturb is on: not drawn and not counted until it goes off, so their time has not started. */
+    readonly waiting: readonly string[];
+    /** INFO notices whose time is up: never drawn again. */
     readonly expired: readonly string[];
     /** "+N more" opened: every live notice drawn, the held ones too. */
     readonly expanded: boolean;
 }
 
-export const EMPTY_NOTICES: NoticeState = { seen: [], held: [], expired: [], expanded: false };
+export const EMPTY_NOTICES: NoticeState = { seen: [], held: [], waiting: [], expired: [], expanded: false };
 
 export type NoticeEvent =
     | { kind: 'items'; items: readonly DeckItem[]; onBoard: ReadonlySet<string>; dnd: boolean }
@@ -65,11 +67,12 @@ export function noticeReducer(state: NoticeState, event: NoticeEvent): NoticeSta
             const present = new Set(ids);
             const arrivals = list.filter((i) => !state.seen.includes(i.id));
             const held = [...state.held.filter((id) => present.has(id)), ...(event.dnd ? arrivals.filter((i) => noticeClass(i) === 'action').map((i) => i.id) : [])];
-            const expired = [...state.expired.filter((id) => present.has(id)), ...(event.dnd ? arrivals.filter((i) => noticeClass(i) === 'info').map((i) => i.id) : [])];
-            const next: NoticeState = { seen: ids, held, expired, expanded: state.expanded };
+            const waiting = event.dnd ? [...state.waiting.filter((id) => present.has(id)), ...arrivals.filter((i) => noticeClass(i) === 'info').map((i) => i.id)] : [];
+            const expired = state.expired.filter((id) => present.has(id));
+            const next: NoticeState = { seen: ids, held, waiting, expired, expanded: state.expanded };
             const folded = { ...next, expanded: next.expanded && noticeView(next, event.items, event.onBoard).total > 0 };
             // The same state back when nothing changed, so a re-render with an equal list is not a new state (no loop).
-            return same(folded.seen, state.seen) && same(folded.held, state.held) && same(folded.expired, state.expired) && folded.expanded === state.expanded ? state : folded;
+            return same(folded.seen, state.seen) && same(folded.held, state.held) && same(folded.waiting, state.waiting) && same(folded.expired, state.expired) && folded.expanded === state.expanded ? state : folded;
         }
         case 'expand':
             return event.on === state.expanded ? state : { ...state, expanded: event.on };
@@ -93,7 +96,7 @@ export interface NoticeStackView {
 
 export function noticeView(state: NoticeState, items: readonly DeckItem[], onBoard: ReadonlySet<string>): NoticeStackView {
     // An INFO notice that action never expires: `expire` on an action id is ignored here.
-    const live = notices(items, onBoard).filter((i) => !(noticeClass(i) === 'info' && state.expired.includes(i.id)));
+    const live = notices(items, onBoard).filter((i) => !(noticeClass(i) === 'info' && (state.expired.includes(i.id) || state.waiting.includes(i.id))));
     const drawable = state.expanded ? live : live.filter((i) => !state.held.includes(i.id));
     const { shown, expanded } = limitStack(drawable, state.expanded);
     return {

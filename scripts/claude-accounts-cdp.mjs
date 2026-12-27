@@ -115,11 +115,15 @@ if (args[0] === 'auth' && args[1] === 'login') {
     return;
 }
 if (args[0] === 'auth' && args[1] === 'logout') {
-    const t = JSON.parse(fs.readFileSync(${JSON.stringify(tableFile)}, 'utf8'));
-    delete t[dir ?? ''];
-    fs.writeFileSync(${JSON.stringify(tableFile)}, JSON.stringify(t));
-    console.log('Successfully logged out from your Anthropic account.');
-    process.exit(0);
+    // It takes a moment, as the real one does: the row says meanwhile that it signs out.
+    setTimeout(() => {
+        const t = JSON.parse(fs.readFileSync(${JSON.stringify(tableFile)}, 'utf8'));
+        delete t[dir ?? ''];
+        fs.writeFileSync(${JSON.stringify(tableFile)}, JSON.stringify(t));
+        console.log('Successfully logged out from your Anthropic account.');
+        process.exit(0);
+    }, 3_000);
+    return;
 }
 // The interactive CLI (Claude Design's sign-in opens it with no arguments): it stays open, as the real one does.
 // It ends when its input does: on Windows it runs under the stand-in .exe, whose end closes it.
@@ -602,6 +606,15 @@ try {
         await cdp.evaluate((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'start' }); return true; }, '[data-settings-accounts-provider="claude"]');
         await cdp.shot('claude-accounts-1333-settings.png');
         check(readFileSync(DESIGN_FILE, 'utf8') === DESIGN_KEPT, '66. the state file the older Genie left is as it was: not read for anything shown, not written, not deleted');
+
+        // SIGN OUT AND REMOVE takes a while, and the row says so from the press (Tynn #1378).
+        const TEAM_ROW = `[data-settings-account="${TEAM}"]`;
+        check(await press(cdp, `${TEAM_ROW} [data-row-menu]`) && await waitFor(cdp, `document.querySelectorAll('[data-row-item="sign-out"]').length > 0`, 5_000)
+            && await cdp.evaluate(`(() => { document.querySelector('[data-row-item="sign-out"]').click(); return true; })()`), '67. Sign out and remove on Team API takes a click');
+        check(await waitFor(cdp, [has, `${TEAM_ROW} [data-account-leaving]`], 1_000) && await cdp.evaluate(textOf, `${TEAM_ROW} [data-account-leaving]`) === 'Signing out…', '68. from the press on, its row says Signing out…, and has no button', await cdp.evaluate(textOf, TEAM_ROW));
+        await cdp.evaluate(toMiddle, TEAM_ROW);
+        await cdp.shot('claude-accounts-1378-signing-out.png');
+        check(await waitFor(cdp, [gone, TEAM_ROW], 45_000) && !existsSync(dirOf(TEAM)) && !readBook().accounts.some((a) => a.id === TEAM), '69. then it is gone: signed out, its folder and its account', await cdp.evaluate(textOf, TEAM_ROW));
     }
 } catch (error) {
     check(false, 'the run did not finish', error instanceof Error ? error.message : String(error));

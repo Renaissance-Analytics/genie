@@ -9,7 +9,8 @@
  * Seeded, for each provider: Main (active, signed in) and Studio (a folder of its own, signed in); for Claude also Lab, signed in. The
  * same steps for Claude Code (A, pictures 01 to 09) and for Codex (B, 10 to 15), one state per picture:
  *   1 the panel: Studio is signed in and offers Switch
- *   2 its usage is read and the sign-in is refused: Not signed in and Sign in again, at once, in the panel that stayed open
+ *   2 its usage is read and the sign-in is refused. Claude: the card says that Genie tries again, and five minutes later, refused once more
+ *     (Tynn #1378), Not signed in and Sign in again, in the panel that stayed open. Codex: that at once
  *   3 Claude: near Main's limit the offer names Lab, never Studio
  *   4 Sign in again opens the provider's own sign-in; afterwards Studio is signed in, with the usage of now
  *   5 Settings, open: Studio is signed out (Claude Code says so itself; Codex refuses it once more): the same change, with no reopening
@@ -225,8 +226,14 @@ try {
     await page.shot('01-claude-panel-signed-in');
 
     claudeHolds(studioClaude, claudeAccount('studio@example.invalid', studioClaude, 0.33, { fail: 'authentication_failed' }));
-    let r = await refusedAfter(a, a.inPanel, () => click(`${a.inPanel} [data-action="check-usage"]`));
-    check('A2', r.ok && r.c !== null, 'its sign-in is refused: Not signed in and Sign in again, no Switch, in the panel that stayed open', { ms: r.ms, card: r.c ?? await a.read(a.inPanel) });
+    const asked1 = await click(`${a.inPanel} [data-action="check-usage"]`);
+    c = await a.when('trying again', a.inPanel, (x) => !x.reading && x.text.includes('Usage could not be read. Genie tries again in a few minutes.'), 30_000);
+    check('A2a', asked1 && c !== null && c.live === 'Signed in' && !c.can.includes('account-sign-in'), 'refused once: the card says that Genie tries again, and nobody is asked to sign in', c ?? await a.read(a.inPanel));
+    await page.shot('02a-claude-panel-tries-again');
+    const reads = () => claudeCalls().filter((x) => x.probe && x.dir === studioClaude).length, readsBefore = reads(), waited = Date.now();
+    c = await a.when('Not signed in', a.inPanel, isOut, 345_000);
+    let r = { ok: reads() === readsBefore + 1 && Date.now() - waited > 240_000, c, ms: Date.now() - waited };
+    check('A2', r.ok && r.c !== null, 'read once more by itself five minutes later and refused again: Not signed in and Sign in again, no Switch, in the panel that stayed open', { ms: r.ms, card: r.c ?? await a.read(a.inPanel) });
     check('A2b', json(statusFile)[studioClaude].loggedIn === true, 'while Claude Code itself still says it is signed in there: the refused read counts');
     await page.shot('02-claude-panel-refused');
 

@@ -155,7 +155,7 @@ describe('the wiring these steps stand for', () => {
     });
 
     it('main loads the flow editor window on the renderer’s index.html with the route as its hash', () => {
-        const fn = main.slice(main.indexOf('function openFlowEditorWindow('), main.indexOf('function closeWindowAt('));
+        const fn = main.slice(main.indexOf('function openFlowEditorWindow('), main.indexOf('function showToPerson('));
         expect(fn).toMatch(/loadWindowPage\(win\.webContents, 'index', \{ hash: route \}\)/);
     });
 });

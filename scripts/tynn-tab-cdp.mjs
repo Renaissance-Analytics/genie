@@ -60,7 +60,7 @@ const PROJECT = 'proj-sample-1';
 const REPO = 'repo-sample-1';
 const WORKSPACE = 'tynn';
 const RULES_URL = 'https://tynn.ai/p/sample-project/rules';
-const SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:issue-queue', 'genie:board', 'genie:inbox'];
+const SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:issue-queue', 'genie:board', 'genie:inbox', 'genie:features'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
 const require = createRequire(import.meta.url);
@@ -272,9 +272,17 @@ function boardBody(repositoryId) {
     };
 }
 
+/** Tynn #1366: a repository stored with values nothing reads. An edit that does not name them must leave them. */
+const OLD_REPOSITORY = { id: 'repo-f1', url: 'https://github.com/example/sample-app', default_branch: 'main', scm_provider: 'gitlab', repo_mode: 'read/write', ci_provider: 'old-ci', ci_config_path: 'ci/old.yml', codeowners_path: 'docs/OLD-OWNERS', kind: 'code', is_product: true, label: 'example/sample-app', github_url: 'https://github.com/example/sample-app', versioning_pattern: 'semantic', versioning_pattern_label: 'Semantic', release_cycle: 'per_release', git_linkage: 'full' };
+const featuresBody = () => ({
+    project_id: PROJECT,
+    features: [{ id: 'f1', title: 'Exports', slug: 'exports', description: 'Every table as a file', docs_url: null, domain_id: null, domain: null, task_count: 8, task_done: 5 }],
+    domains: [], models: [], envelope_status: 'none', can_manage: true,
+    repositories: [tynn.repository, { ...OLD_REPOSITORY, id: 'repo-f2', url: 'https://github.com/example/timetable-and-berth-planning-service-for-the-whole-coast', label: 'example/timetable-and-berth-planning-service-for-the-whole-coast', github_url: 'https://github.com/example/timetable-and-berth-planning-service-for-the-whole-coast', kind: 'knowledge', scm_provider: 'github', ci_provider: null, ci_config_path: null, codeowners_path: null }],
+});
 const tynn = {
     mode: 'match', seq: 0, log: [], triaged: false,
-    deleted: [],
+    deleted: [], repository: { ...OLD_REPOSITORY },
     s45: { state: 'ready', revision: 1, transitions: [], runs: [], evidence: [], sent: {}, tasks: [{ id: 't-101', task_number: 101, title: 'List every shortcut', status: 'done', order: 1 }] },
     spike7: { decided: null, sent: null },
     // PM GC-4: the project's rules as Tynn holds them; `staleOnce` makes the first repository save meet a ruleset that
@@ -475,6 +483,9 @@ function tynnAnswers(req, res) {
             const list = RELEASE_LIST();
             return reply(200, kind ? { ...list, meta: { count: list.data.filter((r) => r.release_kind === kind).length }, data: list.data.filter((r) => r.release_kind === kind) } : list);
         }
+        // Tynn #1366: the Features page, and a repository's edit as Tynn makes it: only what the body names changes.
+        if (req.method === 'GET' && path === `${base}/features`) return reply(200, featuresBody());
+        if (req.method === 'PATCH' && path === `${base}/repositories/repo-f1`) { tynn.repository = { ...tynn.repository, ...body }; return reply(200, tynn.repository); }
         // PM GC-4: the Rules page's doors.
         if (path.startsWith(`${base}/rules`)) {
             const r = tynn.rules;
@@ -1212,6 +1223,77 @@ try {
     const lane = await ev(`[...document.querySelectorAll('[data-tynn-column="proposed"] [data-tynn-open]')].map((e) => e.getAttribute('data-tynn-open')).join(',')`);
     check(lane === 's-48', 'C10-the-proposed-lane-has-48-and-not-47-after-the-delete', `proposed: ${lane}`);
     await shot('12c-deleted');
+
+    // ── R. A REPOSITORY'S FORM OFFERS ONLY WHAT DOES SOMETHING (Tynn #1366) ──
+    const mouse = async (selector) => {
+        const at = await waitFor(selector, [(sel) => {
+            const el = document.querySelector(sel);
+            if (!el || el.disabled) return null;
+            el.scrollIntoView({ block: 'center', inline: 'nearest' });
+            const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+            return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
+        }, selector], 15_000);
+        if (!at) return false;
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+        return true;
+    };
+    const formSeen = () => ev(() => {
+        const form = document.querySelector('[data-features-form="repository"]');
+        if (!form) return null;
+        const save = form.querySelector('[data-tynn-submit]').getBoundingClientRect();
+        return {
+            fields: [...new Set([...form.querySelectorAll('[data-features-field]')].map((el) => el.getAttribute('data-features-field')))],
+            words: (form.innerText ?? '').replace(/[ \n]+/g, ' '), sideways: form.scrollWidth - form.clientWidth,
+            saveInView: save.width > 0 && save.left >= 0 && save.right <= innerWidth && save.top >= 0 && save.bottom <= innerHeight,
+        };
+    });
+    const tableSeen = () => ev(() => {
+        const page = document.querySelector('[data-tynn-page="features"]');
+        const last = [...document.querySelectorAll('[data-repository] [data-features-edit]')].map((el) => el.getBoundingClientRect());
+        return { heads: [...page.querySelectorAll('thead th')].map((el) => el.textContent.trim()).filter(Boolean), rows: page.querySelectorAll('[data-repository]').length, sideways: page.scrollWidth - page.clientWidth, editInView: last.length > 0 && last.every((r) => r.width > 0 && r.left >= page.getBoundingClientRect().left && r.right <= page.getBoundingClientRect().right) };
+    });
+    const paint = async (to) => { await ev((name) => { document.documentElement.classList.toggle('dark', name === 'dark'); document.documentElement.setAttribute('data-theme', name); return true; }, to); await sleep(300); };
+    const OFFERED = 'url,kind,versioning_pattern,default_branch', FOUR = /Provider|CODEOWNERS|CI config|gitlab|old-ci/;
+    await section('features');
+    check(await mouse('[data-features-tab="repos"]'), 'R0-the-repositories-tab-opens');
+    await waitFor('the repositories', `Boolean(document.querySelector('[data-repository="repo-f1"]'))`, 15_000);
+    for (const [size, width, height] of [['wide', WIDTH, HEIGHT], ['small', 960, 768]]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await sleep(1_200);
+        const table = await tableSeen();
+        check(table.rows === 2 && table.heads.join(',') === 'Repository,Kind,Branch,Release cycle' && table.sideways <= 0 && table.editInView, `R1-${size}-the-table-has-no-provider-column`, table);
+        for (const to of ['light', 'dark']) { await paint(to); await shot(`20-${size}-repositories-${to}`); }
+        await mouse('[data-features-edit="repo-f1"]');
+        await waitFor('the form', `Boolean(document.querySelector('[data-features-form="repository"]'))`, 10_000);
+        await sleep(500);
+        const seen = await formSeen();
+        check(seen !== null && seen.fields.join(',') === OFFERED && !FOUR.test(seen.words) && seen.sideways <= 0 && seen.saveInView, `R2-${size}-the-form-offers-url-kind-release-cycle-and-branch`, seen);
+        for (const to of ['light', 'dark']) { await paint(to); await shot(`21-${size}-form-${to}`); }
+        if (size === 'wide') {
+            const mark = tynn.seq;
+            await mouse('[data-features-form="repository"] input[data-features-field="default_branch"], [data-features-form="repository"] [data-features-field="default_branch"] input');
+            await cdp.send('Input.insertText', { text: '-next' });
+            await mouse('[data-features-form="repository"] [data-tynn-submit]');
+            await waitFor('the form to close', `!document.querySelector('[data-features-form="repository"]')`, 10_000);
+            for (let i = 0; i < 40 && !tynn.log.some((e) => e.seq > mark && e.method === 'PATCH'); i++) await sleep(250);
+            const saved = tynn.log.find((e) => e.seq > mark && e.method === 'PATCH');
+            check(Boolean(saved) && Object.keys(saved.body).sort().join(',') === 'default_branch,kind,url,versioning_pattern', 'R3-saving-sends-only-what-the-form-shows', saved?.body ?? 'nothing was sent');
+            const kept = ['scm_provider', 'repo_mode', 'ci_provider', 'ci_config_path', 'codeowners_path'].filter((k) => tynn.repository[k] !== OLD_REPOSITORY[k]);
+            check(Boolean(saved) && kept.length === 0 && tynn.repository.default_branch.includes('-next'), 'R4-what-was-stored-stays-and-the-branch-is-saved', { changed: kept, branch: tynn.repository.default_branch });
+        } else {
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await sleep(400);
+        }
+    }
+    await mouse('[data-features-add="container"]');
+    await sleep(700);
+    const container = await formSeen();
+    check(container !== null && container.fields.join(',') === 'url,kind,default_branch', 'R5-the-container-form-too', container);
+    await shot('22-small-container-form');
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
 
     const v1 = tynn.log.filter((e) => e.path.startsWith('/api/v1/'));
     const undated = v1.filter((e) => e.version !== API_DATE);

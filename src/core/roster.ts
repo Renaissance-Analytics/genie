@@ -5,7 +5,7 @@ import type { CommsLink } from './comms.js';
 import type { Approval } from './approval.js';
 import type { AgentRow, Delivery } from './dashboard-view.js';
 import type { StartFailure } from './claude-start-failure.js';
-import type { AgentRecord } from './identity.js';
+import type { AgentRecord, PlanStepRecord } from './identity.js';
 import type { OverloadRetryState, TurnState } from './session.js';
 import type { ProviderExtensions } from './provider-commands.js';
 import type { ProviderStopState } from './provider-stops.js';
@@ -103,6 +103,8 @@ export interface LiveSession {
     inTurn?: boolean | undefined;
     /** Still coming up (`AgentSession.starting`): `Starting` in the header and the chat. Absent = not reported. */
     starting?: boolean | undefined;
+    /** What was sent to it waits a moment for Genie's reading of its account's usage to leave (Tynn #1378). */
+    waitsForReading?: true | undefined;
     /** Epoch ms. `null` when the session never recorded a start. */
     startedAt: number | null;
     /**
@@ -148,7 +150,7 @@ export interface LiveSession {
      * That plan's steps — the kept plan's at a run's start, before any plan row of this run is in the rows (identity.ts
      * `plan`). Absent or `null` (an older remote host does not send it) = the column reads its steps from the rows.
      */
-    planSteps?: readonly { content: string; status: string }[] | null | undefined;
+    planSteps?: readonly PlanStepRecord[] | null | undefined;
     /** What started this turn and the tool it is in now (core/turn-now.ts); absent or `null` = not reported. */
     asked?: string | null | undefined;
     tool?: string | null | undefined;

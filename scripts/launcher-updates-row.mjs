@@ -43,6 +43,8 @@
  *   (GENIE_LAUNCHER_HOST_READY_MS=20000). Then: the phase is rolled-back and says "so Genie went back to <OLD>"; a host runs at
  *   OLD again (a new pid); state.json host OLD and client OLD; every agent came back ONCE, from the same record; the Updates
  *   window shows "Back on the version that worked" (host-update-rollback-<os>.png).
+ *   And Genie's own window says it (Tynn #1363, saidByGenie; host-update-rollback-said-by-genie-<os>.png). OLD is built from
+ *   this tree, as it must be: it is the host gone back to that says it.
  *
  * launcher-self-update  A second launcher, built with GENIE_TRACK_BUILD=<NEW> and the same GENIE_MANIFEST_PUBLIC_KEYS (the
  *   CI row builds it into native/launcher/target-l6 and names it in LAUNCHER_ROW_NEW_LAUNCHER), packed as track launcher NEW
@@ -101,6 +103,7 @@ import {
     testMachineOrRefuse, ticksOf, until, wireAttach, wireCall, wireHello,
 } from './launcher-row-lib.mjs';
 import { callFunction } from './cdp-call.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { packTrack } from './pack-track.mjs';
@@ -956,6 +959,78 @@ async function hostUpdate(broken) {
         check(kept?.state === 'running' && Number.isInteger(kept.pid) && alive(kept.pid) && kept.pid !== extras.keptPid, '17a. the kept process runs again, a new process of the host gone back to', JSON.stringify(again.processes));
         check(siteIn(again)?.state === 'running', '17b. the site runs again', JSON.stringify(again.sites));
     }
+    if (broken) await saidByGenie(b, rec?.build ?? expectBuild);
+}
+
+/** The notice of the update that failed, on a page of Genie's own window, or `null`; never the launcher's window. */
+async function failedNotice(session) {
+    const frame = await callFunction((method, params) => session.cdp.send(method, params, 15_000), () => {
+        if (document.querySelector('[data-surface="settings"]') === null) { window.location.hash = '#genie://settings'; return null; }
+        const all = [...document.querySelectorAll('[data-notice-toast]')].filter((el) => el.textContent.includes('was not installed'));
+        const [el] = all;
+        return el ? { of: all.length, id: el.getAttribute('data-notice-toast'), kind: el.getAttribute('data-notice-class'), text: el.textContent, buttons: [...el.querySelectorAll('[data-approval-option]')].map((b) => b.textContent.trim()) } : null;
+    }, []);
+    return frame?.result?.result?.value ?? null;
+}
+/** A real press on what the selector finds there. */
+async function pressIn(session, selector) {
+    const send = (method, params) => session.cdp.send(method, params, 15_000);
+    const at = await until(async () => (await callFunction(send, (sel) => {
+        const el = document.querySelector(sel);
+        if (!el || el.disabled) return null;
+        const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+        return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
+    }, [selector]))?.result?.result?.value ?? null, 15_000);
+    if (at === null) return false;
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    return true;
+}
+/**
+ * GENIE ITSELF SAYS THAT ITS UPDATE WAS TAKEN BACK (Tynn #1363): in its main window, with both versions and the launcher's own
+ * reason; still there in the next window; Updates opens the launcher's; Dismiss puts it away for good, and the launcher's
+ * record stays as it was.
+ */
+async function saidByGenie(session, hostBuild) {
+    const plain = () => closeWhatsNew((expression) => session.cdp.evaluate(expression, 15_000));
+    const next = async (label, id) => { await endClient(session); session = keep(await openClient({ label, id, port: PORT, launcherExe: LAUNCHER, hostBuild })); await plain(); };
+    const kept = () => readOr(join(RUNTIME, 'host-update.json'));
+    step('18', "Genie's own window says that the update was taken back (≤ 30 s)");
+    await plain();
+    const said = await until(() => failedNotice(session), 30_000);
+    let reason = '';
+    try { reason = String(JSON.parse(kept()).failed).split(" The host's log: ")[0]; } catch { /* said below */ }
+    check(said?.of === 1 && said.kind === 'action' && said.text.includes(`update to ${NEW} was not installed`), `18a. it names the version that was not installed, ${NEW}`, JSON.stringify(said));
+    check(JSON.stringify(said?.buttons) === JSON.stringify(['Open the log', 'Updates', 'Dismiss']), '18b. with Open the log, Updates and Dismiss', JSON.stringify(said?.buttons));
+    await pageShot(session, `${ROW}-said-by-genie-${OS}.png`);
+    const inIt = (option) => `[data-notice-toast="${said?.id}"] ${option}`;
+    await pressIn(session, inIt('[data-action="deck-expand"]'));
+    await sleep(600);
+    const whole = await failedNotice(session);
+    check(reason !== '' && whole?.text.includes(reason) === true && whole.text.includes(`Genie still runs ${OLD}`), "18c. opened, it says the version that runs and the launcher's own reason", `${reason} :: ${whole?.text}`);
+    await pageShot(session, `${ROW}-said-by-genie-why-${OS}.png`);
+    // It is open since the update: closed first, so that what opens is what the press opened.
+    await wireCall(RUNTIME, 'launcher.uiProbe', [{ surface: 'updates', click: 'later' }], 15_000);
+    await sleep(1_500);
+    const shownAt = readOr(LAUNCHER_LOG).length;
+    const pressed = await pressIn(session, inIt('[data-approval-option="open-updates"]'));
+    const opened = await until(() => (/the Updates window is shown/.test(readOr(LAUNCHER_LOG).slice(shownAt)) ? true : null), 30_000);
+    await sleep(1_500);
+    check(pressed && opened === true, "18d. Updates opens the launcher's Updates window", readOr(LAUNCHER_LOG).slice(shownAt).slice(-300));
+    shot(`${ROW}-updates-from-genie-${OS}.png`);
+
+    await next('said-again', '18.1');
+    const again = await until(() => failedNotice(session), 30_000);
+    check(again?.of === 1 && again.text.includes(NEW), '18e. the window closed and opened again: still there, once', JSON.stringify(again));
+    const before = kept();
+    const dismissed = await pressIn(session, `[data-notice-toast="${again?.id}"] [data-approval-option="dismiss"]`);
+    const gone = await until(async () => ((await failedNotice(session)) === null ? true : null), 15_000);
+    check(dismissed && gone === true, '18f. Dismiss puts it away');
+    await next('said-no-more', '18.2');
+    await failedNotice(session);
+    await sleep(6_000);
+    const after = await failedNotice(session);
+    check(after === null, '18g. closed and opened once more: it stays away', JSON.stringify(after));
+    check(before !== '' && kept() === before, "18h. the launcher's own record is as it was, so its Updates row says the same as before", kept().slice(0, 300));
 }
 
 /** An installed client build's own program: <code root>/client/<build>/genie-client(.exe). */
