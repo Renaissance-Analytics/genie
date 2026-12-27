@@ -892,6 +892,8 @@ describe('genie-host', () => {
         expect(host).toContain('folderFree: (record) => folderFree(accounts.activeFor(record.provider)),');
         expect(host).toMatch(/await turn\(record\.provider\);\n\s+await folderFree\(/);
         expect(host).toMatch(/cliReadings\.close\(QUIT_READING_MS\)/);
+        // Told by the stop itself, so a review is kept as interrupted, not as ended by an update.
+        expect(host).toMatch(/flowsService\.builtins\(\)\?\.quit\(\);\n[^\n]*\n\s+await Promise\.all\(\[/);
         expect(host).toMatch(/\}, \(\) => \{ if \(!shuttingDown\) sessionsForInbox\?\.launchUnblocked\(\); \}\);\n\s+\/\*\* The folder a run of Claude Code/);
     });
     it('reads beside no agent and no Take Over, and tries once more only for Claude Code', () => {
