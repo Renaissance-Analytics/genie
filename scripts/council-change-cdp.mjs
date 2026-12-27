@@ -10,14 +10,16 @@
  *   3. A member asks to remove one who has not voted: the card says what that silence does. The council changes meanwhile: the
  *      card says it no longer fits, and can only be put away.
  *   4. Eight changes at once: Approve waits until all of them were on screen. Not approved, with a word for the agent.
- *   5. An agent asks for a new council with a heavy vote for itself; the person types other vote weights on the card and approves:
+ *   5. Five changes: all of them are on screen at once, and Approve can be pressed.
+ *   6. An ordinary command that waits for an answer, on the same card: folded and open, as before.
+ *   7. An agent asks for a new council with a heavy vote for itself; the person types other vote weights on the card and approves:
  *      the council has exactly those (Tynn #1288). The same on a change, on the council's own page.
  *
  * On a TEST MACHINE only (on Linux under scripts/with-test-keyring.sh). Tynn is reached as in scripts/take-over-tynn-cdp.mjs.
  *
  *   node scripts/council-change-cdp.mjs <out-dir>
  *
- * Out: the pictures at 1440 and 1024, proof.json. Exit 0 every check passed; 1 one failed; 2 cannot run.
+ * Out: the pictures at 1440 and 1024 (some in light too), proof.json. Exit 0 every check passed; 1 one failed; 2 cannot run.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -189,6 +191,15 @@ async function shots(name, selector) {
     await size(1440, 900);
 }
 
+/** The same in dark and in light. */
+async function bothThemes(name, selector) {
+    const theme = (to) => ev((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to);
+    await shots(name, selector);
+    await theme('light');
+    await shots(`${name}-light`, selector);
+    await theme('dark');
+}
+
 // ── THE AGENTS' OWN DOOR: Genie's MCP server, with the key each was started with ──
 const doors = {};
 async function startAgent(name) {
@@ -302,7 +313,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await shots('1-the-card', CARD);
     await goTo(`genie://councils/${kit.slug}`);
     check('1e. and on the council’s own page, where no card lies over it', await seen(HERE) && !await ev((sel) => document.querySelector(sel) !== null, CARD));
-    await shots('2-on-the-councils-page', HERE);
+    await bothThemes('2-on-the-councils-page', HERE);
 
     say('2. the person approves');
     check('2a. one press', await press(`${HERE} [data-approval-option="approve"]`));
@@ -344,7 +355,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     check('4a. its card comes', await onDashboard());
     const hidden = Number(await ev((sel) => document.querySelector(`${sel} [data-approval-unseen]`)?.getAttribute('data-approval-unseen') ?? 0, CARD)), off = () => ev((sel) => document.querySelector(`${sel} [data-approval-option="approve"]`)?.disabled ?? null, CARD);
     check('4b. it says how many are not shown, and Approve waits', hidden >= 1 && hidden <= 3 && await off() === true, { hidden, words: await textOf(`${CARD} [data-approval-unseen]`) });
-    await shots('7-more-than-five-folded', CARD);
+    await bothThemes('7-more-than-five-folded', CARD);
     check('4c. all of them at one press, and Approve can be pressed', await press(`${CARD} [data-approval-show-all]`) && await until(10_000, async () => await off() === false) && (await textOf(CARD))?.includes('tables ('));
     await shots('8-more-than-five-shown', CARD);
     if (await seen(`${CARD} [data-approval-note-open]`, 3_000)) await press(`${CARD} [data-approval-note-open]`);
@@ -352,7 +363,29 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await cdp.send('Input.insertText', { text: 'One at a time, please.' });
     check('4d. not changed, and the agent reads the person’s words', await press(`${CARD} [data-approval-option="decline"]`) && (await told('planner', 'council_not_changed'))?.includes('One at a time, please.') && (await members()).length === 4);
 
-    say('5. the person changes the vote weights, then approves');
+    say('5. five changes');
+    await council('planner', { action: 'request_change', council: kit.id, add: more.slice(0, 5), why: 'They draw the most.' });
+    check('5a. its card comes', await onDashboard());
+    const five = await textOf(CARD);
+    check('5b. all five are on it, and Approve can be pressed at once', NAMES.slice(4, 9).every((name) => five?.includes(`${name} (`)) && !five.includes('not shown') && await off() === false, five?.slice(0, 900));
+    await bothThemes('9-five-changes', CARD);
+    check('5c. put away', await press(`${CARD} [data-approval-option="decline"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, CARD)));
+
+    say('6. an ordinary command');
+    const long = ['set -e', ...Array.from({ length: 24 }, (_, i) => `node scripts/build-page.mjs --page ${i + 1} --out build/pages/${i + 1} --check`), 'echo done'].join(String.fromCharCode(10));
+    writeFileSync(join(temp, 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command: long }));
+    await ev((id) => window.genieTest.prompt(id, 'build the pages').then((r) => JSON.stringify(r)), AGENTS.builder);
+    await goTo('genie://dashboard');
+    const COMMAND = '[data-approval-toast]:not([data-approval-toast^="council_"])';
+    check('6a. its card comes, folded', await seen(`${COMMAND} [data-approval-show-all=""]`, 45_000));
+    const command = await textOf(COMMAND);
+    check('6b. it says how long it is, nothing about changes, and can be answered at once', command?.includes('Show all (26 lines)') && !command.includes('not shown') && await ev((sel) => [...document.querySelectorAll(`${sel} [data-approval-option]`)].every((b) => !b.disabled), COMMAND), command?.slice(0, 600));
+    await bothThemes('10-a-command-folded', COMMAND);
+    check('6c. all of it at one press', await press(`${COMMAND} [data-approval-show-all=""]`) && await seen(`${COMMAND} [data-approval-show-all="less"]`, 5_000) && (await textOf(`${COMMAND} pre:not(.hidden)`))?.includes('echo done'));
+    await bothThemes('11-a-command-open', COMMAND);
+    check('6d. answered with one press', await press(`${COMMAND} [data-approval-option][data-tone="ok"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, COMMAND)));
+
+    say('7. the person changes the vote weights, then approves');
     /** Into the field, as a person types: pressed there, what is in it marked, and the keys. */
     const weigh = async (card, name, text) => {
         const field = `${card} [data-request-weight="${AGENTS[name]}"] input`;
@@ -367,24 +400,24 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     const NEW = '[data-approval-toast^="council_ask:"]';
     await council('writer', { action: 'request', name: 'Error codes', decides: 'Which error codes the API returns', subjects: ['errors'], kind: 'error-code', members: ['writer', 'builder', 'checker'], preset: 'majority', start: 'owner_gate', weights: { writer: 3 }, why: 'We each added codes the others did not know.' });
     await goTo('genie://dashboard');
-    check('5a. each member has its vote weight in a field, also when it is 1', await seen(NEW) && JSON.stringify(await fields(NEW)) === JSON.stringify([['Vote weight of writer', '3'], ['Vote weight of builder', '1'], ['Vote weight of checker', '1']]) && (await textOf(NEW)).includes('writer alone could approve'), await fields(NEW));
-    await shots('9-a-new-council-with-its-weights', NEW);
-    check('5b. what is no whole number is said there, and nothing can be approved', await weigh(NEW, 'writer', '1.5') && await says(NEW, 'A whole number from 0', 5_000) && !await mayApprove(NEW));
-    await shots('10-not-a-vote-weight', NEW);
-    check('5c. another number is kept by itself, and Approve waits for it', await weigh(NEW, 'writer', '1') && !await mayApprove(NEW) && await until(15_000, async () => await state(NEW, 'writer') === 'saved') && await mayApprove(NEW));
-    check('5d. and a second one, in the same card', await weigh(NEW, 'builder', '2') && await until(15_000, async () => await state(NEW, 'builder') === 'saved'));
+    check('7a. each member has its vote weight in a field, also when it is 1', await seen(NEW) && JSON.stringify(await fields(NEW)) === JSON.stringify([['Vote weight of writer', '3'], ['Vote weight of builder', '1'], ['Vote weight of checker', '1']]) && (await textOf(NEW)).includes('writer alone could approve'), await fields(NEW));
+    await shots('12-a-new-council-with-its-weights', NEW);
+    check('7b. what is no whole number is said there, and nothing can be approved', await weigh(NEW, 'writer', '1.5') && await says(NEW, 'A whole number from 0', 5_000) && !await mayApprove(NEW));
+    await shots('13-not-a-vote-weight', NEW);
+    check('7c. another number is kept by itself, and Approve waits for it', await weigh(NEW, 'writer', '1') && !await mayApprove(NEW) && await until(15_000, async () => await state(NEW, 'writer') === 'saved') && await mayApprove(NEW));
+    check('7d. and a second one, in the same card', await weigh(NEW, 'builder', '2') && await until(15_000, async () => await state(NEW, 'builder') === 'saved'));
     const card2 = await textOf(NEW);
-    check('5e. the card says what the person changed, and the warning is gone', card2.includes('writer’s vote weight: 1, asked for 3; builder’s vote weight: 2, asked for 1') && !card2.includes('writer alone could approve'), card2.slice(0, 500));
-    await shots('11-other-weights-saved', NEW);
+    check('7e. the card says what the person changed, and the warning is gone', card2.includes('writer’s vote weight: 1, asked for 3; builder’s vote weight: 2, asked for 1') && !card2.includes('writer alone could approve'), card2.slice(0, 500));
+    await shots('14-other-weights-saved', NEW);
     const onScreen = (await fields(NEW)).map(([, v]) => Number(v));
-    check('5f. approved: the council starts with exactly those', await press(`${NEW} [data-approval-option="approve"]`) && JSON.stringify((await until(30_000, async () => (await overview()).councils.find((c) => c.name === 'Error codes' && c.members.length === 3)))?.members.map((m) => m.weight)) === JSON.stringify(onScreen), onScreen);
-    check('5g. the agent is told which ones changed', (await told('writer', 'council_made'))?.includes('weights_changed'));
+    check('7f. approved: the council starts with exactly those', await press(`${NEW} [data-approval-option="approve"]`) && JSON.stringify((await until(30_000, async () => (await overview()).councils.find((c) => c.name === 'Error codes' && c.members.length === 3)))?.members.map((m) => m.weight)) === JSON.stringify(onScreen), onScreen);
+    check('7g. the agent is told which ones changed', (await told('writer', 'council_made'))?.includes('weights_changed'));
     await council('builder', { action: 'request_change', council: kit.id, change: [{ member: 'builder', weight: 5 }], why: 'It owns most of these files.' });
     await goTo(`genie://councils/${kit.slug}`);
-    check('5h. on a change, on the council’s page, each member has one too', await seen(HERE) && (await fields(HERE)).length === 4, await fields(HERE));
-    check('5i. changed there', await weigh(HERE, 'builder', '2') && await until(15_000, async () => await state(HERE, 'builder') === 'saved') && await says(HERE, 'builder’s own vote weight: 1 → 2', 10_000));
-    await shots('12-a-change-with-another-weight', HERE);
-    check('5j. approved: that is its weight', await press(`${HERE} [data-approval-option="approve"]`) && await until(30_000, async () => (await members()).find((m) => m.id === AGENTS.builder)?.weight === 2) && (await told('builder', 'council_changed'))?.includes('weights_changed'));
+    check('7h. on a change, on the council’s page, each member has one too', await seen(HERE) && (await fields(HERE)).length === 4, await fields(HERE));
+    check('7i. changed there', await weigh(HERE, 'builder', '2') && await until(15_000, async () => await state(HERE, 'builder') === 'saved') && await says(HERE, 'builder’s own vote weight: 1 → 2', 10_000));
+    await shots('15-a-change-with-another-weight', HERE);
+    check('7j. approved: that is its weight', await press(`${HERE} [data-approval-option="approve"]`) && await until(30_000, async () => (await members()).find((m) => m.id === AGENTS.builder)?.weight === 2) && (await told('builder', 'council_changed'))?.includes('weights_changed'));
     cdp.close();
     await finish(proof.checks.every((c) => c.ok) ? 0 : 1);
 } catch (error) {

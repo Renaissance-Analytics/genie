@@ -1,8 +1,8 @@
 import { mkdirSync, renameSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isCouncilChange } from '../src/core/council-deck.js';
-import { CouncilError, PRESETS } from '../src/core/council/index.js';
+import { CouncilError, keyIdOf, PRESETS } from '../src/core/council/index.js';
 import type { DeckItem } from '../src/core/deck.js';
 import { askedTogether, CouncilChanges, type CouncilChangePorts } from '../src/main/council-changes.js';
 import { CouncilNotices } from '../src/main/council-notices.js';
@@ -24,7 +24,7 @@ const PLAIN = Object.fromEntries(Object.entries(PRESETS.find((p) => p.id === 'co
 async function rig(over: Parameters<typeof councilPageRig>[0] = {}) {
     const r = await councilPageRig(over);
     const sent: Parameters<CouncilChangePorts['send']>[0][] = [], logs: string[] = [];
-    const now = { send: null as Error | null, before: null as (() => Promise<void>) | null };
+    const now = { send: null as Error | null, before: null as (() => Promise<void>) | null, after: null as Error | null };
     const slugs = new Map([['ws-a', 'ui'], ['ws-b', 'api'], ['ws-c', 'docs'], ['ws-d', 'ops']]);
     const ports: Omit<CouncilChangePorts, 'store' | 'desk'> = {
         home: r.home, owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, slugs: () => slugs, env: (workspace) => r.world.env(workspace), stopped: () => r.world.stopped, log: (line) => { logs.push(line); }, now: () => r.world.now,
@@ -33,7 +33,7 @@ async function rig(over: Parameters<typeof councilPageRig>[0] = {}) {
     };
     const start = () => {
         const requests: CouncilRequests = new CouncilRequests({ ...ports, waiting: (agent) => changes.waiting(agent), make: async () => { throw new Error('not in this test'); } });
-        const changes = new CouncilChanges({ ...ports, store: () => r.councils.existing(), waiting: (agent) => requests.waiting(agent), desk: { change: async (...args) => { await now.before?.(); return r.councils.desk.change(...args); } } });
+        const changes = new CouncilChanges({ ...ports, store: () => r.councils.existing(), waiting: (agent) => requests.waiting(agent), desk: { change: async (...args) => { await now.before?.(); const done = await r.councils.desk.change(...args); if (now.after) throw now.after; return done; } } });
         r.councils.asks = (me, input) => requests.ask(me, input);
         r.councils.asksChange = (me, input) => changes.ask(me, input);
         const notices = new CouncilNotices({ store: () => r.councils.existing(), owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, env: (w) => r.world.env(w), send: async () => {}, remove: async () => {}, log: () => {}, requests: askedTogether(requests, changes) });
@@ -227,6 +227,61 @@ describe('the person’s answer', () => {
         await expect.poll(() => r.sent.map((m) => m.body.event)).toEqual(['council_changed', 'council_joined']);
     });
 
+    it('WRITTEN, AND THEN SOMETHING FAILED: it is done, the card is gone and the asker hears that it was', async () => {
+        const r = await rig();
+        await r.ask();
+        r.now.after = new Error('the disk is full');
+        await r.press(r.items()[0]!, 'approve');
+        expect(r.items()).toEqual([]);
+        expect(r.members()).toHaveLength(4);
+        await expect.poll(() => r.sent.map((m) => m.body.event)).toEqual(['council_changed', 'council_joined']);
+    });
+
+    describe('WRITTEN, AND THE ERROR CAME FROM THE WRITE ITSELF', () => {
+        /** The next change is kept, and then what listens for it throws. */
+        const failsOnce = (r: Rig, meanwhile = () => {}) => { const off = r.councils.onChange(() => { off(); meanwhile(); throw new Error('the disk is full'); }); };
+        const keyOf = (r: Rig, id: string) => `council/ballot/${keyIdOf(r.store().members(r.council.id).find((m) => m.member === id)!.admission.ballot_key!)}`;
+
+        it('the new member keeps its key and can vote; the removed one’s key is gone', async () => {
+            const r = await rig(), gone = keyOf(r, 'agent-c');
+            await r.ask({ add: [{ agent: 'name-d' }], remove: ['name-c'] });
+            const [item] = r.items();
+            failsOnce(r);
+            await r.press(item!, 'approve');
+            expect(r.members().map(([id]) => id)).toEqual(['agent-a', 'agent-b', 'agent-d']);
+            expect(r.kept.has(keyOf(r, 'agent-d'))).toBe(true);
+            expect(r.kept.has(gone)).toBe(false);
+            const ref = await r.propose();
+            await r.vote('d', ref);
+            expect(r.store().ballotsFor(r.council.id, ref, 'agent-d').ballots.map((b) => [b.member, b.verified])).toEqual([['agent-d', true]]);
+        });
+
+        it('and so for one the person admits', async () => {
+            const r = await rig();
+            failsOnce(r);
+            await expect(r.councils.desk.admit(r.council.id, { agent: 'agent-d', subjects: { ui: ['style'] } })).rejects.toThrow('the disk is full');
+            expect(r.kept.has(keyOf(r, 'agent-d'))).toBe(true);
+            await r.vote('d', await r.propose());
+        });
+
+        it('when it cannot be told whether it was written, every key stays', async () => {
+            const r = await rig(), keys = [...r.kept.keys()].filter((k) => k.startsWith('council/ballot/'));
+            const away: { mockRestore(): void }[] = [];
+            failsOnce(r, () => { away.push(vi.spyOn(r.store(), 'members').mockImplementation(() => { throw new Error('the file is held'); })); });
+            const change = { request: 'r1', by: 'agent-a', add: [{ agent: 'agent-d' }], remove: ['agent-c'], change: [] };
+            await expect(r.councils.desk.change(r.council.id, change, () => true)).rejects.toThrow('the disk is full');
+            for (const spy of away) spy.mockRestore();
+            expect(r.kept.has(keyOf(r, 'agent-d'))).toBe(true);
+            expect(keys.every((k) => r.kept.has(k))).toBe(true);
+        });
+
+        it('CONTROL: one that was not admitted leaves no key', async () => {
+            const r = await rig(), keys = r.kept.size;
+            await expect(r.councils.desk.admit(r.council.id, { agent: 'agent-a' })).rejects.toThrow('already a member');
+            expect(r.kept.size).toBe(keys);
+        });
+    });
+
     it('TWO PRESSES do it once', async () => {
         const r = await rig();
         await r.ask();
@@ -247,6 +302,9 @@ describe('the person’s answer', () => {
         await r.ask();
         r.now.send = new Error('the inbox is busy');
         await r.press(r.items()[0]!, 'approve');
+        // The look after it, with an inbox that is still busy: both mails have failed by then.
+        await r.genie().notices.tick();
+        expect(r.sent).toEqual([]);
         r.restart();
         r.now.send = null;
         await r.genie().notices.tick();

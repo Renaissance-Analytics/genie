@@ -94,14 +94,23 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
 
     // --- The owner's side --------------------------------------------------------------------------------------------
 
-    /** A new member's ballot key, kept in the keychain. */
-    async #newKey(): Promise<{ readonly name: SecretName; readonly public_key: string }> {
+    /** A new member's ballot key, kept in the keychain: its public half. */
+    async #newKey(): Promise<string> {
         const key = generateKey();
         const name = ballotKey(key.public_key);
         const kept = await this.#p.keychain.set(name, key.secret_key);
         const back = kept.ok ? await this.#p.keychain.get(name) : null;
         if (back?.kind !== 'value' || back.value !== key.secret_key) throw new CouncilError(kept.ok ? NO_KEEP : `${NO_KEEP}: ${kept.reason}`);
-        return { name, public_key: key.public_key };
+        return key.public_key;
+    }
+    /**
+     * Deletes those of these keys that no member votes with. Asked of the council itself, not of how the write ended: it can
+     * be kept although something after it failed. When that cannot be read they all stay: a key nobody uses harms nothing.
+     */
+    async #dropUnused(store: CouncilStore, council: string, publicKeys: readonly string[]): Promise<void> {
+        let used: Set<string | null>;
+        try { used = new Set(store.members(council).filter((m) => m.state !== 'removed').map((m) => m.admission.ballot_key)); } catch { return; }
+        for (const key of publicKeys) if (!used.has(key)) await this.#p.keychain.delete(ballotKey(key));
     }
     /** The public half of a member's key; null for one that has none. */
     #keyOf(store: CouncilStore, council: string, member: string): string | null {
@@ -110,12 +119,11 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
 
     /** Admits an agent, with a ballot key of its own. */
     async admit(council: string, member: Omit<NewMember, 'ballot_key'>, asked?: Parameters<CouncilStore['admit']>[2]): Promise<Member> {
-        const key = await this.#newKey();
+        const store = this.#store(), key = await this.#newKey();
         try {
-            return await this.#store().admit(council, { ...member, ballot_key: key.public_key }, asked);
-        } catch (error) {
-            await this.#p.keychain.delete(key.name);
-            throw error;
+            return await store.admit(council, { ...member, ballot_key: key }, asked);
+        } finally {
+            await this.#dropUnused(store, council, [key]);
         }
     }
 
@@ -127,21 +135,19 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
 
     /** What a member asked for and the person approved (Tynn #1394): all of it at once, or none. `still`: whether the council is as it was shown. */
     async change(council: string, change: MembersChange, still: () => boolean): Promise<void> {
-        const store = this.#store(), made: SecretName[] = [];
+        const store = this.#store(), made: string[] = [];
         const left = change.remove.map((member) => this.#keyOf(store, council, member)).filter((key) => key !== null);
         try {
             const add: MembersChange['add'][number][] = [];
             for (const member of change.add) {
                 const key = await this.#newKey();
-                made.push(key.name);
-                add.push({ ...member, ballot_key: key.public_key });
+                made.push(key);
+                add.push({ ...member, ballot_key: key });
             }
             await store.changeMembers(council, { ...change, add }, still);
-        } catch (error) {
-            for (const name of made) await this.#p.keychain.delete(name);
-            throw error;
+        } finally {
+            await this.#dropUnused(store, council, [...made, ...left]);
         }
-        for (const key of left) await this.#p.keychain.delete(ballotKey(key));
     }
 
     /** For the owner: what in a proposal and its last round's ballots reads like instructions to an agent. */
