@@ -26,7 +26,9 @@ const twice = (rows: readonly TimedEvent[]): string[] => rows.map((r) => r.id).f
 function wire() {
     const receiver = new AgentDetailReceiver<object, TimedEvent>();
     let held: HeldRows<TimedEvent> | null = null, seq = 0;
-    return (rows: readonly TimedEvent[]): readonly TimedEvent[] => {
+    /** `anew`: the page opens the agent again, so the host sends all of it, whatever the page holds. */
+    return (rows: readonly TimedEvent[], anew = false): readonly TimedEvent[] => {
+        if (anew) held = null;
         const patch = rowsPatch(held, rows);
         seq += 1;
         held = heldRows(seq, rows);
@@ -71,6 +73,30 @@ describe('the fold of a list whose earlier rows changed', () => {
         const later = [rows[0]!, turn('a:0', 1), ...rows.slice(2), note('a:3', 'last')];
         send(later.slice(0, 4));
         expect(prep.update(send(later)).rows).toEqual(prepareStream(later).rows);
+    });
+});
+
+describe('a page that opens the agent anew while it held a list', () => {
+    const rows = [note('a:run', 'begins'), turn('a:0', 6), note('a:1', 'work'), note('a:2', 'more')];
+
+    it('gets the whole list, reads it again, and has the same rows', () => {
+        const prep = new StreamPrep(), send = wire();
+        const before = [...prep.update(send(rows)).rows];
+        const again = prep.update(send(rows, true)).rows;
+        expect(again).toEqual(before);
+        expect(again.filter((r, i) => r === before[i]), 'it was read again').toEqual([]);
+        // And it goes on from there as any other.
+        const grown = [...rows, note('a:3', 'last')], kept = [...again];
+        const next = prep.update(send(grown)).rows;
+        expect(next).toEqual(prepareStream(grown).rows);
+        expect(kept.every((r, i) => next[i] === r)).toBe(true);
+    });
+
+    it('and takes what changed in it meanwhile, with the first row and the newest as they were', () => {
+        const prep = new StreamPrep(), send = wire();
+        prep.update(send(rows));
+        const now = [rows[0]!, turn('a:0', 1), ...rows.slice(2)];
+        expect(prep.update(send(now, true)).rows).toEqual(prepareStream(now).rows);
     });
 });
 
