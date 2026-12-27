@@ -123,6 +123,8 @@ export interface RulesOwnerView {
     readonly canManage: boolean;
     readonly overridesRevision: number;
     readonly repositories: readonly RulesRepository[];
+    readonly ownRepositories: readonly RulesRepository[];
+    readonly workspace: Ruleset | null;
     readonly agents: readonly RulesAgent[];
     /** In force first, as Tynn sends them (newest first); a revoked one has `revokedAt`. */
     readonly overrides: readonly RuleOverride[];
@@ -224,7 +226,7 @@ export function parseRules(json: unknown, proposals: unknown): RulesOwnerView | 
         access: 'owner',
         canManage: json.can_manage_rules === true,
         overridesRevision: num(json.overrides_revision) ?? 0,
-        repositories, agents, overrides, effective,
+        repositories, ownRepositories: [], workspace: null, agents, overrides, effective,
         catalogue: catalogue(json.catalogue),
         rulesUrl: https(json.rules_url),
         proposals: read ?? [],
@@ -362,6 +364,10 @@ export function proposalNow(v: RulesOwnerView, p: RuleProposal, key: string): { 
     const rules = repos[0]!.ruleset.rules;
     const now = Object.prototype.hasOwnProperty.call(rules, key) ? rules[key]! : null;
     return same(now, change.from) ? null : { now };
+}
+
+export function proposalIsForOwn(_v: RulesOwnerView, _p: RuleProposal): boolean {
+    return false;
 }
 
 export function proposalRejectBody(reason: string): Built {
