@@ -24,7 +24,7 @@ const PLAIN = Object.fromEntries(Object.entries(PRESETS.find((p) => p.id === 'co
 async function rig(over: Parameters<typeof councilPageRig>[0] = {}) {
     const r = await councilPageRig(over);
     const sent: Parameters<CouncilChangePorts['send']>[0][] = [], logs: string[] = [];
-    const now = { send: null as Error | null, before: null as (() => Promise<void>) | null };
+    const now = { send: null as Error | null, before: null as (() => Promise<void>) | null, after: null as Error | null };
     const slugs = new Map([['ws-a', 'ui'], ['ws-b', 'api'], ['ws-c', 'docs'], ['ws-d', 'ops']]);
     const ports: Omit<CouncilChangePorts, 'store' | 'desk'> = {
         home: r.home, owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, slugs: () => slugs, env: (workspace) => r.world.env(workspace), stopped: () => r.world.stopped, log: (line) => { logs.push(line); }, now: () => r.world.now,
@@ -33,7 +33,7 @@ async function rig(over: Parameters<typeof councilPageRig>[0] = {}) {
     };
     const start = () => {
         const requests: CouncilRequests = new CouncilRequests({ ...ports, waiting: (agent) => changes.waiting(agent), make: async () => { throw new Error('not in this test'); } });
-        const changes = new CouncilChanges({ ...ports, store: () => r.councils.existing(), waiting: (agent) => requests.waiting(agent), desk: { change: async (...args) => { await now.before?.(); return r.councils.desk.change(...args); } } });
+        const changes = new CouncilChanges({ ...ports, store: () => r.councils.existing(), waiting: (agent) => requests.waiting(agent), desk: { change: async (...args) => { await now.before?.(); const done = await r.councils.desk.change(...args); if (now.after) throw now.after; return done; } } });
         r.councils.asks = (me, input) => requests.ask(me, input);
         r.councils.asksChange = (me, input) => changes.ask(me, input);
         const notices = new CouncilNotices({ store: () => r.councils.existing(), owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, env: (w) => r.world.env(w), send: async () => {}, remove: async () => {}, log: () => {}, requests: askedTogether(requests, changes) });
@@ -227,6 +227,16 @@ describe('the person’s answer', () => {
         await expect.poll(() => r.sent.map((m) => m.body.event)).toEqual(['council_changed', 'council_joined']);
     });
 
+    it('WRITTEN, AND THEN SOMETHING FAILED: it is done, the card is gone and the asker hears that it was', async () => {
+        const r = await rig();
+        await r.ask();
+        r.now.after = new Error('the disk is full');
+        await r.press(r.items()[0]!, 'approve');
+        expect(r.items()).toEqual([]);
+        expect(r.members()).toHaveLength(4);
+        await expect.poll(() => r.sent.map((m) => m.body.event)).toEqual(['council_changed', 'council_joined']);
+    });
+
     it('TWO PRESSES do it once', async () => {
         const r = await rig();
         await r.ask();
@@ -247,6 +257,9 @@ describe('the person’s answer', () => {
         await r.ask();
         r.now.send = new Error('the inbox is busy');
         await r.press(r.items()[0]!, 'approve');
+        // The look after it, with an inbox that is still busy: both mails have failed by then.
+        await r.genie().notices.tick();
+        expect(r.sent).toEqual([]);
         r.restart();
         r.now.send = null;
         await r.genie().notices.tick();

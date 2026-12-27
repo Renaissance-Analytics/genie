@@ -76,6 +76,14 @@ describe('the card', () => {
         expect(host.textContent).toContain('atlas’s own vote weight: 1 → 3');
         expect(at('[data-approval-unseen]').textContent).toContain('6 changes');
     });
+
+    it('and it is never cut, however long it is', async () => {
+        const names = Array.from({ length: 40 }, (_, n) => `subject-${n + 10}`);
+        const own: CouncilChange = { ...change(0), change: [{ id: 'agent_atlas', name: 'atlas', was: { weight: null, subjects: { ui: ['style'] } }, subjects: { ui: names } }] };
+        await draw(card(item(0, { change: own })));
+        const said = [...host.querySelectorAll('[data-approval-lines] p')].find((p) => p.textContent!.startsWith('For itself:'))!;
+        for (const name of names) expect(said.textContent).toContain(name);
+    });
 });
 
 it('WHAT IS OPEN is on the card without a press, and what the person decides is not cut', async () => {
