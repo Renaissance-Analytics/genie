@@ -25,6 +25,22 @@ export class HelperLinks {
     /** Kept at once here, and written behind it: the file is a help after a restart, never something an agent waits for. */
     save(agentId: string, memos: readonly HelperMemo[]): Promise<void> {
         this.#kept.set(agentId, memos);
+        return this.#write();
+    }
+
+    /** The links go with their agents: now, and at each write of the list. `gone` = off this computer's list for good; one asleep is not. */
+    async follow(gone: (agentId: string) => boolean, onListWritten: (listener: () => Promise<void>) => void): Promise<void> {
+        const drop = async (): Promise<void> => {
+            const ids = [...this.#kept.keys()].filter(gone);
+            if (ids.length === 0) return;
+            for (const id of ids) this.#kept.delete(id);
+            await this.#write();
+        };
+        onListWritten(drop);
+        await drop();
+    }
+
+    #write(): Promise<void> {
         return writeJsonAtomic(this.#file, Object.fromEntries(this.#kept)).catch((error: unknown) => { this.#log(`the links to the agents’ helpers could not be kept: ${words(error)}`); });
     }
 

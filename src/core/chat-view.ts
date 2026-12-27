@@ -351,7 +351,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         // stream, not the work stream"): in its order with the replies; thoughts in a row are one; a wordless one is none.
         if (e.kind === 'think') {
             const text = e.text.trim();
-            if (text === '') continue;
+            if (text === '' || nothing.has(row.id)) continue;
             const last = out[out.length - 1];
             if (last?.who === 'thinking' && lastWasThink) last.text = `${last.text}\n\n${text}`;
             else out.push({ id: row.id, who: 'thinking', from: detail.agent.name, text, delivered: true, at: row.at });
