@@ -274,7 +274,7 @@ describe('a database that cannot be opened now', () => {
     it('the person is told with one button, which opens it or says why not', async () => {
         const item = mailClosedDeckItem({ why: 'the disk is full', since: 5 });
         expect([noticeClass(item), needsYouCount([item]), item.title]).toEqual(['action', 1, 'The agents’ mail cannot be opened']);
-        expect(item.detail).toContain('Reason: the disk is full.');
+        expect(item.why).toContain('Reason: the disk is full.');
         let answer: { ok: true } | { ok: false; reason: string } = { ok: true };
         const openMail = vi.fn(async () => answer);
         const ports = { deckItems: () => [item], openMail } as unknown as DeckAnswerPorts;
@@ -304,9 +304,9 @@ describe('the first move, from a mail.json that is damaged', () => {
         const store = await open(now);
         expect(store.closed()?.why).toBe('the file with the mail is damaged');
         expect(options(store)).toEqual(['Try again', 'Start with an empty mailbox']);
-        const detail = mailClosedDeckItem(store.closed()!).detail!;
-        expect(detail).toContain('The damaged file is kept beside it.');
-        expect(detail).not.toMatch(/JSON|Move it|mail\.json/);
+        const shown = mailClosedDeckItem(store.closed()!).why ?? '';
+        expect(shown).toContain('The damaged file is kept beside it.');
+        expect(shown).not.toMatch(/JSON|Move it|mail\.json/);
         // Nothing but that press sets it aside.
         expect((await store.openNow()).ok).toBe(false);
         expect([readdirSync(box()), readFileSync(json(), 'utf8')]).toEqual([['mail.json'], text]);

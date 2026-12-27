@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pairKey } from '../src/core/inbox-threads.js';
+import { mailClosedDeckItem } from '../src/core/mail-closed.js';
 import { InboxFlyout } from '../src/renderer/components/InboxFlyout.js';
+import { NoticeToastStack } from '../src/renderer/components/NoticeToasts.js';
 import type { InboxSection } from '../src/renderer/features.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { pressOn, typeKeys } from './helpers/typing.js';
@@ -24,6 +26,22 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; });
 const flush = async () => { for (let k = 0; k < 6; k += 1) await act(async () => { await new Promise((r) => { setTimeout(r, 0); }); }); };
 const mailbox = (closed?: string): InboxSection => ({ unread: [], recent: [], threads: [], peers: [{ address: 'kai@garden', agentId: 'agent_kai', name: 'kai', reachable: true }], ...(closed ? { closed } : {}) });
+
+describe('the notice that the mail cannot be opened', () => {
+    const shown = (damaged: boolean): string => {
+        const item = mailClosedDeckItem({ why: WHY, since: 5, ...(damaged ? { damaged: '1:1' } : {}) });
+        act(() => root.render(<NoticeToastStack view={{ shown: [item], more: 0, total: 1, expanded: false, timed: [] }} row={{ answering: null, onAnswer: () => undefined, onOpenItem: () => undefined, formRefusal: null, focusId: null, focusRef: createRef<HTMLDivElement>(), now: 10 }} onExpand={() => undefined} />));
+        return document.querySelector('[data-notice-toast="mail-closed"]')!.textContent ?? '';
+    };
+    it('says why and what it means beside its buttons, with nothing to open first', () => {
+        const held = shown(false);
+        for (const words of ['Try again', `Reason: ${WHY}.`, 'agents get no messages and cannot send any', 'Genie also tries again by itself.']) expect(held).toContain(words);
+        expect(held).not.toContain('Start with an empty mailbox');
+        const broken = shown(true);
+        for (const words of ['Start with an empty mailbox', `Reason: ${WHY}.`, 'The damaged file is kept beside it.']) expect(broken).toContain(words);
+        expect(document.querySelector('[data-action="deck-expand"]')).toBeNull();
+    });
+});
 
 describe('the Inbox while the mail cannot be opened', () => {
     it('says why; a message that is refused stays in its field, and goes once the mail is open', async () => {
