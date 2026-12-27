@@ -11,7 +11,7 @@ import type { MachineLockView } from '../src/core/machine-lock.js';
 import { onlyLook, onlyLookWords } from '../src/core/only-look.js';
 import { inMemoryPair, type PreAuth, type ServerConnection } from '../src/core/remote-protocol.js';
 import { MachineLock } from '../src/main/machine-lock.js';
-import { machineFeatureSnapshot } from '../src/main/feature-machine.js';
+import { applyMachineFeatureAction, machineFeatureSnapshot } from '../src/main/feature-machine.js';
 import { hostRemoteApi, RemoteAccessHost, RemoteAccessService, type RemoteAccessStatus } from '../src/main/remote-access-host.js';
 import { RemoteAccessReplica } from '../src/main/remote-access-replica.js';
 import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
@@ -196,12 +196,13 @@ describe('a locked computer hears of its unlock', () => {
     it('asked from the window through genie-host; one that Tynn does not answer is refused in words', async () => {
         const access = await RemoteAccessHost.open({ home, hostName: 'studio', api: hostRemoteApi({ hostName: 'studio', own: {} }), transport: { onConnection: () => () => {} }, now: () => 1 });
         let answered = true;
-        const service = new RemoteAccessService(access, { switch: {} as never, send: () => {}, askLock: async () => answered });
+        access.remote.setLockAsk(async () => answered);
+        const service = new RemoteAccessService(access, { switch: {} as never, send: () => {} });
         expect(await service.call('window', 'askLock', [])).toBe(true);
         answered = false;
         await expect(service.call('window', 'askLock', [])).rejects.toThrow('Tynn did not answer');
         await access.close();
-        expect(source('src/main/genie-host.ts')).toMatch(/askLock: \(\) => machineLock\.askNow\(\)/);
+        expect(source('src/main/genie-host.ts')).toMatch(/remoteAccessHost\.remote\.setLockAsk\(\(\) => machineLock\.askNow\(\)\)/);
     });
 });
 
@@ -254,8 +255,28 @@ describe('coming back to a locked Genie', () => {
         expect(older!.machineLock).toEqual(VIEW);
         expect([mayAskLock(false, older), mayAskLock(false, today)]).toEqual([false, true]);
         const access = await RemoteAccessHost.open({ home, hostName: 'studio', api: hostRemoteApi({ hostName: 'studio', own: {} }), transport: { onConnection: () => () => {} }, now: () => 1 });
+        access.remote.setLockAsk(async () => true);
         access.remote.setMachineLock(VIEW);
         expect(access.status()).toMatchObject({ machineLock: VIEW, asksLock: true });
+        await access.close();
+    });
+    it('genie-host’s own window is told that it can ask, and its question reaches Tynn', async () => {
+        // As genie-host.ts builds its features: from the host itself, with no replica between.
+        expect(source('src/main/genie-host.ts')).toMatch(/services: \{ remote: remoteAccessHost\.remote,/);
+        const access = await RemoteAccessHost.open({ home, hostName: 'studio', api: hostRemoteApi({ hostName: 'studio', own: {} }), transport: { onConnection: () => () => {} }, now: () => 1 });
+        const services = { remote: access.remote, pairing: access.pairing, pluginsDir: '', catalogDefinitions: () => [], settings: { snapshot: () => ({}) }, plugins: { list: () => [] }, integrations: () => ({}) } as never;
+        const section = () => machineFeatureSnapshot(services, {} as never, {}).remote;
+        const asks = () => applyMachineFeatureAction(services, { kind: 'remote.askLock' }, {} as never, {} as never, {});
+        let answered = true;
+        const ask = vi.fn(async () => answered);
+        access.remote.setLockAsk(ask);
+        expect(mayAskLock(false, section()), 'it is not locked').toBe(false);
+        access.remote.setMachineLock(VIEW);
+        expect(mayAskLock(false, section())).toBe(true);
+        await asks();
+        expect(ask).toHaveBeenCalledTimes(1);
+        answered = false;
+        await expect(asks()).rejects.toThrow('Tynn did not answer');
         await access.close();
     });
     it('a window onto another machine, one that is signed out and one that is not locked ask nothing', () => {

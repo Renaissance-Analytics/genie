@@ -669,6 +669,7 @@ export class RemoteHost {
     }
 
     machineLock(): MachineLockView | null { return this.#machineLock; }
+    setLockAsk(_ask: () => Promise<boolean>): void {}
 
     /**
      * THIS MACHINE IS LOCKED, OR NOT ANY MORE (Tynn #1351). Everybody who came in with a PIN is cut off: their windows, Take Over
