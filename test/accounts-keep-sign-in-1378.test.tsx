@@ -460,6 +460,9 @@ describe('Genie does not read beside an agent', () => {
     it('an account whose folder is in use is not read by itself; the person asking is answered', async () => {
         let used = true;
         const { w, p } = probes({ inUse: () => used });
+        // Nor does its card say for a moment that it is being read.
+        const own = p.request(studio);
+        expect([p.state(ID), await own]).toEqual([null, 'skipped']);
         expect([await p.request(studio), await p.request(studio, { atOnce: true }), w.reads]).toEqual(['skipped', 'skipped', 0]);
         expect([await p.request(studio, { manual: true }), w.reads]).toEqual(['read', 1]);
         used = false;
