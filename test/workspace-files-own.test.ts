@@ -254,6 +254,16 @@ describe('Genie is ended while it writes a file with the key in it', () => {
         expect(await isThere(folder)).toBe(true);
     }, 60_000);
 
+    it('under the names Genie’s own writes have, too, and not one a process number gives', async () => {
+        const names = (await watching(() => sync())).map((w) => w.path);
+        expect(names.length).toBe(3);
+        for (const name of names) await writeFile(name, `left ${TOKEN}`);
+        const others = await Promise.all(['.mcp.json.483920.7.tmp', '.mcp.json.0483920.7.tmp.bak', 'notes.json.0483920.7.tmp'].map((file) => put(file, 'theirs')));
+        await sync();
+        for (const name of names) expect(await isThere(name), name).toBe(false);
+        for (const path of others) expect(await readFile(path, 'utf8'), path).toBe('theirs');
+    }, 60_000);
+
     it.skipIf(process.platform === 'win32')('never through a link: neither one of that name nor a folder that is one', async () => {
         const target = await put('target.json', 'theirs'), name = join(ws, `.mcp.json.${randomUUID()}.tmp`);
         await symlink(target, name);
