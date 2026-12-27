@@ -284,6 +284,9 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                     void call('baton.watch');
                     // On view only (Tynn #732) the host refuses the baton: it is not asked for.
                     if (m.viewOnly !== true) void control('baton.take');
+                } else if (phone && options.companion === undefined) {
+                    // A phone does not drive by itself, and is told all the same, so what it shows of blocked changes is so now (Tynn #1355).
+                    void call('baton.watch').then(refreshBaton);
                 }
                 return;
             }

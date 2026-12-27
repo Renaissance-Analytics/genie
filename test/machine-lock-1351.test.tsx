@@ -302,7 +302,7 @@ describe('a locked machine', () => {
         await h.say(ok(own()));
         expect(await dial().hello({ kind: 'token', token })).toMatchObject({ kind: 'welcome' });
     });
-    it('changes blocked: a phone that is connected and was not told has its change refused, and reads why', async () => {
+    it('changes blocked: a connected phone has a change it still sends refused, and reads why', async () => {
         const { token } = await pair(), line = inMemoryPair();
         for (const cb of connections) cb(line.server);
         const phone = connectRemote(line.client, { kind: 'token', token }, 'phone', { profile: 'mobile' });
@@ -311,9 +311,9 @@ describe('a locked machine', () => {
         await phone.bridge.prompt('agent_a', 'before');
         expect(JSON.stringify(reached)).toContain('before');
         host.remote.lock(); await settled();
-        expect(phone.state()).toMatchObject({ connected: true, locked: false });
+        expect(phone.state()).toMatchObject({ connected: true, locked: true });
         reached = [];
-        expect(await phone.bridge.prompt('agent_a', 'after')).toMatchObject({ ok: false, reason: 'changes from other machines are blocked on this Genie' });
+        expect(await phone.bridge.prompt('agent_a', 'after')).toMatchObject({ ok: false, reason: 'Changes from other machines are blocked on this Genie' });
         expect(JSON.stringify(reached)).not.toContain('after');
         phone.close();
     });

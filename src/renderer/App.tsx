@@ -38,6 +38,7 @@ import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-q
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
+import { mayAskLock, useAskLockOnFocus } from './lock-ask.js';
 import { openSiteHere, siteGuestOf, useSharedSites } from './shared-sites-view.js';
 import { chatSubjectInScope, routeInScope, windowScopeOf } from '../core/workspace-window.js';
 import { TakeOverWindow } from './components/TakeOverWindow.js';
@@ -63,7 +64,7 @@ import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
-import { approvalKey, deckApproval, refusalWords } from '../core/approval-answering.js';
+import { deckApproval, refusalWords } from '../core/approval-answering.js';
 import { ALERT_KINDS, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
@@ -1579,6 +1580,8 @@ function DesktopApp({ bridge }: AppProps) {
     }, [mailSignalList.length]);
     const featureAct = (action: FeatureAction): Promise<ActOutcome> =>
         (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return { ok: true as const }; }, (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
+    // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
+    useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
     // Asked for from the menu, where there is no button to say it at.
     useHostRequests(resolvedBridge, features.settings.values, () => { void featureAct({ kind: 'whatsNew.show' }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new did not open', body: r.reason }); }); });
     // The add-workspace remote choice's GitHub asks (Add workspace parity 10): sign in where Settings does it, GitHub's own
@@ -2250,7 +2253,7 @@ function DesktopApp({ bridge }: AppProps) {
             const optionId = approvalChoice(chatApprovalHere, action);
             if (!optionId || !chatDetail) return;
             e.preventDefault();
-            if (hold && (chatApprovalHere?.request ? hold.off(approvalKey(chatApprovalHere)) : hold.justPressed())) return;
+            if (hold && chatApprovalHere && !hold.answers(chatApprovalHere)) return;
             hold?.pressed();
             void answerApproval(chatDetail.agent.id, optionId, '', chatApprovalHere);
         };
@@ -2500,7 +2503,7 @@ function DesktopApp({ bridge }: AppProps) {
                 </div>
             );
         }
-        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} />;
+        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} updates={resolvedBridge?.updates} />;
     }
     // THE FLOW EDITOR IN ITS OWN WINDOW (genie#1204, Genie 1's genie#505): fancy-flow's canvas and nothing else.
     if (parsed.surface === 'flow') {

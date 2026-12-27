@@ -13,18 +13,17 @@ import { SHELL_WRITES } from '../src/renderer/Shell.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
 
 /**
- * WHO MAY ONLY LOOK (Tynn #1265): a read-only link, a window set to View at the host, and a locked machine for everybody but
- * its owner. The host refuses each of their changes (proved here for every action a window can send), and the window knows
+ * WHO MAY ONLY LOOK (Tynn #1265): a read-only link, a window set to View at the host, and a machine where changes are blocked, for
+ * everybody, the owner's own devices too (Tynn #1355). The host refuses each of their changes (proved here for every action a window can send), and the window knows
  * the same from what the host told it, so it offers none.
  */
 const settle = () => new Promise<void>((r) => setTimeout(r, 0));
 const source = (path: string) => readFileSync(join(__dirname, '..', path), 'utf8');
 
 describe('who may only look', () => {
-    it('a read-only link, one on View, and a locked machine for one who is not its owner', () => {
+    it('a read-only link, one on View, and a machine where changes are blocked', () => {
         expect(onlyLook({ readonly: true })).toBe('link');
         expect(onlyLook({ viewOnly: true })).toBe('view');
-        expect(onlyLook({ locked: true, isOwner: false })).toBe('locked');
         expect(onlyLook({ locked: true })).toBe('locked');
     });
 
@@ -33,11 +32,10 @@ describe('who may only look', () => {
         expect(onlyLook({ viewOnly: true, locked: true })).toBe('view');
     });
 
-    it('CONTROL: this machine’s own window, Control, and the owner of a locked machine may act', () => {
+    it('CONTROL: this machine’s own window and Control may act', () => {
         expect(onlyLook(null)).toBeNull();
         expect(onlyLook(undefined)).toBeNull();
         expect(onlyLook({ connected: true, readonly: false, viewOnly: false, locked: false })).toBeNull();
-        expect(onlyLook({ locked: true, isOwner: true })).toBeNull();
     });
 
     it('nothing is said of a machine that is not connected', () => {
@@ -47,7 +45,7 @@ describe('who may only look', () => {
     it('each says why, and names the machine', () => {
         expect(onlyLookWords('link', 'studio')).toBe('This link only reads: you can look, not change anything.');
         expect(onlyLookWords('view', 'studio')).toBe('studio set you to View: you can look, not change anything.');
-        expect(onlyLookWords('locked', 'studio')).toBe('Changes are blocked on studio: you can look, not change anything.');
+        expect(onlyLookWords('locked', 'studio')).toBe('Changes are blocked on studio: you can look, not change anything, until somebody there allows them again.');
         expect(onlyLookWords('view', null)).toBe('The other machine set you to View: you can look, not change anything.');
     });
 });
@@ -106,6 +104,7 @@ describe('the host refuses each action of one that may only look', () => {
         ['on View, the whole workstation', guest(), 'view'], ['on View, one workspace', guest({ workspaceId: 'tynn' }), 'view'],
         ['a read-only link to the workstation', guest({ readonly: true }), null], ['a read-only link to one workspace', guest({ readonly: true, workspaceId: 'tynn' }), null],
         ['a locked machine', guest(), 'lock'],
+        ['a locked machine, on a device of its owner', guest({ isOwner: true }), 'lock'],
     ] as const)('%s: every kind, and nothing reaches Genie', async (_who, pre, how) => {
         const call = await dial(pre);
         if (how === 'view') host.setMode(pre.label, 'view');

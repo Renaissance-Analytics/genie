@@ -94,7 +94,7 @@ describe("judging Tynn's /api/meta", () => {
     });
 
     it('says an OLDER Tynn (no /api/meta at all, or only older dates) is older than this Genie', () => {
-        expect(judgeTynnMeta(404, { message: 'Not Found' }, now)).toMatch(/needs a matching Tynn.*older than this Genie/s);
+        expect(tynnMetaVerdict(404, { message: 'Not Found' }, now, null, true)?.reason).toMatch(/needs a matching Tynn.*older than this Genie/s);
         expect(judgeTynnMeta(200, meta({ current: '2026-06-01', versions: [{ date: '2026-06-01', sunset: null }] }), now)).toMatch(/older than this Genie/);
     });
 
@@ -119,8 +119,14 @@ describe("judging Tynn's /api/meta", () => {
     });
 
     it('never guesses from an answer that is not a meta body', () => {
-        expect(judgeTynnMeta(200, null, now)).toMatch(/needs a matching Tynn/);
-        expect(judgeTynnMeta(200, { versions: 'x' }, now)).toMatch(/needs a matching Tynn/);
+        // It says neither side is too old: the version is not known, and the status it got is said (Tynn #1313).
+        for (const body of [null, 'a page', { versions: 'x' }, { versions: [] }, { versions: [{ date: 'soon' }] }]) {
+            const v = tynnMetaVerdict(200, body, now, '2.0.0-beta.67', true);
+            expect(v?.kind).toBe('unchecked-200');
+            expect(v?.reason).toMatch(/Genie could not check Tynn’s version.*\b200\b/);
+            expect(v?.reason).not.toMatch(/older|newer|Update Genie/);
+        }
+        expect(tynnMetaVerdict(403, { versions: [{ date: '2020-01-01' }] }, now, null, true)?.kind).toBe('unchecked-403');
         expect(judgeTynnMeta(500, null, now)).toBeNull(); // a fault is not a verdict: Tynn is asked again later
     });
 });
@@ -152,7 +158,10 @@ describe('the mismatch says who must update, and quotes min_genie only when this
     });
 
     it('an older Tynn (or one before the dated API) is Tynn\'s to update, not Genie\'s', () => {
-        expect(tynnMetaVerdict(404, { message: 'Not Found' }, now)?.kind).toBe('update-tynn');
+        // A 404 alone is any address without that route: it is Tynn's when Tynn has just confirmed the person, and in Tynn's own form.
+        expect(tynnMetaVerdict(404, { message: 'Not Found' }, now, null, true)?.kind).toBe('update-tynn');
+        expect(tynnMetaVerdict(404, { message: 'Not Found' }, now)?.kind).toBe('unchecked-404');
+        expect(tynnMetaVerdict(404, null, now, null, true)?.kind).toBe('unchecked-404');
         const v = tynnMetaVerdict(200, { current: '2026-06-01', versions: [{ date: '2026-06-01', sunset: null }] }, now, '2.0.0-beta.67');
         expect(v?.kind).toBe('update-tynn');
         expect(v?.reason).not.toMatch(/Update Genie/);
@@ -235,7 +244,7 @@ function cutoverTynn(opts: { meta?: { status: number; body: unknown }; genieVers
             const path = url.slice(HOST.length);
             calls.push({ method: init.method, path, headers: init.headers, credentials: init.credentials });
             const answer = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
-            if (path === '/api/meta') return answer(state.meta.status, state.meta.body);
+            if (path === '/api/meta') return typeof state.meta.body === 'string' ? { ok: state.meta.status < 300, status: state.meta.status, text: async () => String(state.meta.body) } : answer(state.meta.status, state.meta.body);
             if (init.headers['Tynn-Version'] === undefined) return answer(426, { code: 'update_genie', message: 'This Genie is older than Tynn. Update Genie to keep using Tynn. Scripts: send a Tynn-Version header.', min_genie: '2.0.0-beta.66' });
             if (init.headers['Tynn-Version'] !== '2026-12-01') return answer(400, { code: 'version', supported: ['2026-12-01'] });
             const bearer = init.headers.Authorization === `Bearer ${PAIRING_TOKEN}` && sessionLive;
@@ -307,6 +316,25 @@ describe('TynnAccount speaks the dated contract', () => {
         expect(account.status().signedIn).toBe(true);
         expect(account.mismatch()).toMatch(/older than this Genie/);
         expect(account.mismatchKind()).toBe('update-tynn');
+    });
+
+    it.each([
+        ['a 403 with a page from a proxy', 403], ['a 200 with a page', 200], ['a 404 with a page, from an address without that route', 404],
+    ])('%s: the version could not be checked, with that status, and neither side is called too old', async (_name, status) => {
+        const t = cutoverTynn({ meta: { status, body: '<html><body>Access by the proxy</body></html>' } });
+        let at = Date.parse('2026-12-02T00:00:00Z');
+        const account = await TynnAccount.open({ ...t.ports, now: () => at });
+        await account.startSignIn();
+        await account.signIn(CODE);
+        expect(account.status().signedIn).toBe(true);
+        expect(account.mismatchKind()).toBe(`unchecked-${status}`);
+        expect(account.mismatch()).toMatch(new RegExp(`Genie could not check Tynn’s version.*${status}`));
+        expect(account.mismatch()).not.toMatch(/older|newer|Update Genie|needs a matching/);
+        // Asked again soon, not in minutes: "Check again" is on the screen.
+        t.state.meta = { status: 200, body: { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }] } };
+        at += 20_000;
+        expect(await account.projects()).toHaveLength(1);
+        expect(account.mismatch()).toBeNull();
     });
 
     it("a Genie older than Tynn's min_genie is told to update, even when the date matches", async () => {
