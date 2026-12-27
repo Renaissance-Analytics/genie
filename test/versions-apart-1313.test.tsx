@@ -66,7 +66,7 @@ describe('an agent with no key', () => {
     });
 
     it('CONTROL: a Tynn that does not answer is still said as that', async () => {
-        for (const says of [() => { throw new Error('fetch failed'); }, () => ({ ok: false, status: 503, json: async () => null })]) {
+        for (const says of [() => { throw new Error('fetch failed'); }, () => { throw Object.assign(new Error('another error, with a kind of its own'), { kind: 'update-tynn' }); }, () => ({ ok: false, status: 503, json: async () => null })]) {
             const t = keysWith(says);
             expect(await t.keys.takeOver(t.agent)).toEqual({ server: null, why: 'offline' });
             expect((await t.keys(t.agent, join(dir, 'ws'))).note).toMatch(NO_ANSWER);
