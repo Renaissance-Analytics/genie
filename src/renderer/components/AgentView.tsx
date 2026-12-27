@@ -92,6 +92,7 @@ import type { AgentSyncView } from '../../core/agent-sync-state.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../../core/tynn-key-state.js';
 import type { SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
+import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
 
 /**
  * THE AGENT VIEW — the most important screen.
@@ -864,7 +865,7 @@ function AgentViewBody({
                             data-action="provider-login"
                             title={`Open the ${providerLogin(agent.provider)?.name ?? agent.provider} login in a window of its own; your agents come back once you are signed in`}
                             onClick={() => onProviderLogin(agent.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                         >
                             <ProviderLogo provider={agent.provider} size="xs" className="text-[var(--fg-1)]" />
                             Log in
@@ -877,7 +878,7 @@ function AgentViewBody({
                             data-action="account-retry"
                             title={`Once the ${providerLogin(agent.provider)?.name ?? agent.provider} account is put right: every agent it stopped comes back`}
                             run={() => onAccountRetry(agent.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--danger)]/20"
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--danger)]/20 ${DANGER_IN_DARK}`}
                         >
                             Try again
                         </HostButton>
@@ -889,7 +890,7 @@ function AgentViewBody({
                             data-action="design-login"
                             title="Open Claude Code in a window of its own to run /design-login; the agents waiting on it are told to retry once it has run"
                             onClick={() => onDesignLogin(agent.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                         >
                             Log in to Claude Design
                         </Button>
@@ -919,7 +920,7 @@ function AgentViewBody({
                                     data-fresh="true"
                                     title={`Start it on ${session.account.stays.label} with a new chat (asked first)`}
                                     onClick={() => setAskFresh(true)}
-                                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                                    className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                                 >
                                     {`Restart on ${session.account.stays.label} now`}
                                 </Button>
@@ -1063,8 +1064,8 @@ function AgentViewBody({
                         </div>
                     ) : session?.failure ? (
                         <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">
-                            <div className="flex items-center gap-2 font-mono text-[12px] text-[var(--danger)]">
-                                <Icon name="circle-alert" size="xs" />
+                            <div className="flex items-start gap-2 font-mono text-[12px] text-[var(--danger)]">
+                                <Icon name="circle-alert" size="xs" className="mt-0.5 shrink-0" />
                                 <span>{session.failure.reason}</span>
                                 {session.providerStop?.code === session.failure.reason && session.providerStop.count > 1 ? <span data-stream-stop-count="">{session.providerStop.count} times</span> : null}
                             </div>
