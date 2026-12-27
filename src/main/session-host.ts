@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { QUIT_AT_START, type InstallableCli } from '../core/claude-start-failure.js';
 import type { ListProviderModels } from '../core/provider-models.js';
 import type { SessionStore } from '@particle-academy/prism-harness';
+import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount } from '../core/background-count.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
@@ -720,6 +721,8 @@ interface Running {
     heldForMove?: boolean;
     /** Work waits here while Genie's record of the earlier chat is read (Tynn #1244): the first prompt carries it. */
     readingRecord?: boolean;
+    /** Work waits here for a reading of its account's usage to leave (Tynn #1378): its message says so. */
+    waitsForReading?: boolean;
     /** How long this move has been waited for (Tynn #1248): `due` after MOVE_BOUND_MS, `last` after MOVE_EDIT_MS more. */
     moveWait?: { due: boolean; last: boolean; timer: ReturnType<typeof setTimeout> | undefined };
     /** The next look at whether it moves, one at a time. */
@@ -770,7 +773,7 @@ export class SessionHost {
     /** The chat a run of the agent was told by Claude Code itself that there is none of (Tynn #1244): its next start does not ask for it again. */
     readonly #refusedChat = new Map<AgentId, string>();
     readonly #launchBlocked: ((account: AccountRecord) => string | null) | undefined;
-    readonly #launchWaits: ((account: AccountRecord) => string | null) | undefined;
+    readonly #launchWaits: ((account: AccountRecord, ms?: number) => string | null) | undefined;
     readonly #folderFree: ((account: AccountRecord) => Promise<void>) | undefined;
     readonly #launchHeld: ((provider: string) => string | null) | undefined;
     readonly #onAccountUsed: ((account: AccountRecord) => void) | undefined;
@@ -982,8 +985,8 @@ export class SessionHost {
         chatReady?: (record: AgentRecord, account: AccountRecord, free: boolean) => void;
         /** Why nothing may launch in that account's folder now (a sign-in is running there, Tynn #1011), or `null`. */
         launchBlocked?: (account: AccountRecord) => string | null;
-        /** Why it waits for its account's folder a moment, or `null` (Tynn #1378): asked only by a start that nothing else is in the way of. */
-        launchWaits?: (account: AccountRecord) => string | null;
+        /** Why it waits for its account's folder a moment, or `null` (Tynn #1378): asked only by a start that nothing else is in the way of, and before a turn, which waits `ms` at most. */
+        launchWaits?: (account: AccountRecord, ms?: number) => string | null;
         /** The same, waited for: a start that goes on with what the agent was doing is not put off, it comes after. */
         folderFree?: (account: AccountRecord) => Promise<void>;
         /** Why that provider's agents wait for now (its CLI may be replaced, Tynn #1153), or `null`: progress, not a failure (Tynn #1159). */
@@ -1884,6 +1887,7 @@ export class SessionHost {
         for (const [id, entry] of [...this.#running]) {
             this.#scheduleMove(id);
             // What was said to it while a reading was in its folder goes now.
+            if (entry.waitsForReading === true) this.#folderGiven(id);
             if (entry.session.workWaiting) entry.session.releaseWork();
         }
     }
@@ -1920,7 +1924,9 @@ export class SessionHost {
     /** A turn may begin: nothing of Genie's reads in its account's folder (Tynn #1378). Asking tells a reading to leave; what waits goes by `launchUnblocked`. */
     #folderGiven(agentId: AgentId): boolean {
         const entry = this.#running.get(agentId);
-        return !entry?.account || entry.session.inTurn || (this.#launchWaits?.(entry.account) ?? null) === null;
+        if (!entry?.account || entry.session.inTurn) return true;
+        entry.waitsForReading = (this.#launchWaits?.(entry.account, MESSAGE_WAIT_MS) ?? null) !== null;
+        return !entry.waitsForReading;
     }
 
     /**
@@ -3714,6 +3720,7 @@ export class SessionHost {
             stoppedByYou: session.stoppedByYou,
             inTurn: session.inTurn,
             starting: session.starting,
+            ...(entry.waitsForReading === true && !session.inTurn ? { waitsForReading: true as const } : {}),
             startedAt,
             mcpServers: mcp,
             /*

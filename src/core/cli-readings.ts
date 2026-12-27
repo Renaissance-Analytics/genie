@@ -90,22 +90,23 @@ export class CliReadings {
 
     /**
      * WHY AN AGENT MAY NOT START IN THAT FOLDER YET, or `null`. Asking tells the reading in it to leave, and `freed` is called once it
-     * has. After 15 seconds the answer is `null` all the same: a reading that hangs keeps nobody from working.
+     * has. After `ms` (15 seconds for a start, 3 for a message) the answer is `null` all the same: a reading that hangs keeps nobody from working.
      */
-    wait(provider: string, folder: string | null, _ms = FOLDER_WAIT_MS): string | null {
+    wait(provider: string, folder: string | null, ms = FOLDER_WAIT_MS): string | null {
         const place = this.#folder(provider, folder);
         if (place.inIt === null) return null;
         place.inIt.abort();
-        if (place.wanted === null) {
-            place.asks += 1;
-            const wanted: NonNullable<Folder['wanted']> = { passed: false, timer: setTimeout(() => {
-                wanted.passed = true;
-                this.#log(`cli readings provider=${provider}: an account's reading did not leave in ${FOLDER_WAIT_MS / 1000} s; what waited starts beside it`);
+        if (place.wanted.size === 0) place.asks += 1;
+        let wanted = place.wanted.get(ms);
+        if (!wanted) {
+            const mine: Wanted = { passed: false, timer: setTimeout(() => {
+                mine.passed = true;
+                this.#log(`cli readings provider=${provider}: an account's reading did not leave in ${ms / 1000} s; what waited starts beside it`);
                 this.#tell(place);
-            }, FOLDER_WAIT_MS) };
-            place.wanted = wanted;
+            }, ms) };
+            place.wanted.set(ms, wanted = mine);
         }
-        return place.wanted.passed ? null : FOLDER_WORDS;
+        return wanted.passed ? null : FOLDER_WORDS;
     }
 
     /** The same, waited for: it resolves once something may start in that folder. */
@@ -124,16 +125,16 @@ export class CliReadings {
     #folder(provider: string, folder: string | null): Folder {
         const key = JSON.stringify([provider, folder]);
         let place = this.#folders.get(key);
-        if (!place) this.#folders.set(key, place = { inIt: null, asks: 0, kept: false, queue: [], waiting: [], wanted: null });
+        if (!place) this.#folders.set(key, place = { inIt: null, asks: 0, kept: false, queue: [], waiting: [], wanted: new Map() });
         return place;
     }
 
     #leave(place: Folder): void {
         place.inIt = null;
-        if (place.wanted === null) { this.#next(place); return; }
+        if (place.wanted.size === 0) { this.#next(place); return; }
         // What waited to start goes first: the next reading takes the folder a moment after that.
-        clearTimeout(place.wanted.timer);
-        place.wanted = null;
+        for (const { timer } of place.wanted.values()) clearTimeout(timer);
+        place.wanted.clear();
         place.kept = true;
         setTimeout(() => { place.kept = false; this.#next(place); }, FOLDER_KEPT_MS);
         this.#tell(place);
@@ -184,9 +185,12 @@ interface Folder {
     /** Readings waiting for their turn, and what else waits to start. */
     readonly queue: Array<() => void>;
     readonly waiting: Array<() => void>;
-    /** Somebody waits to start in it; `passed`: long enough. */
-    wanted: { passed: boolean; readonly timer: ReturnType<typeof setTimeout> } | null;
+    /** Who waits to start in it, by how long they wait at most. */
+    readonly wanted: Map<number, Wanted>;
 }
+
+/** `passed`: long enough. */
+interface Wanted { passed: boolean; readonly timer: ReturnType<typeof setTimeout> }
 
 /** How a reading that was told to leave fails when it had no answer yet. */
 const CUT_SHORT: ReadonlySet<string> = new Set([USAGE_FAILURE.ended, USAGE_FAILURE.unknown]);

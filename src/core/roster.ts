@@ -103,6 +103,8 @@ export interface LiveSession {
     inTurn?: boolean | undefined;
     /** Still coming up (`AgentSession.starting`): `Starting` in the header and the chat. Absent = not reported. */
     starting?: boolean | undefined;
+    /** What was sent to it waits a moment for Genie's reading of its account's usage to leave (Tynn #1378). */
+    waitsForReading?: true | undefined;
     /** Epoch ms. `null` when the session never recorded a start. */
     startedAt: number | null;
     /**

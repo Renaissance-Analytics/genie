@@ -2456,7 +2456,7 @@ async function main(): Promise<void> {
         // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
         launchBlocked: (account) => (account.configDir !== undefined && (claudeSignIns.busy(account.configDir) || codexSignIns.busy(account.configDir)) ? 'That account is signing in; it starts once the sign-in is over.' : null),
         // Nor beside a reading of its account's usage (Tynn #1378), which is asked to leave.
-        launchWaits: (account) => { const dir = readingFolder(account); return dir === undefined ? null : cliReadings.wait('claude', dir); },
+        launchWaits: (account, ms) => { const dir = readingFolder(account); return dir === undefined ? null : cliReadings.wait('claude', dir, ms); },
         folderFree,
         // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
         // Nor without Genie's own MCP (Tynn #1230).
