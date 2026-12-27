@@ -80,7 +80,9 @@ const words = (error: unknown): string => (error instanceof Error ? error.messag
 export class CouncilChanges implements AskedOfPerson {
     readonly #p: CouncilChangePorts;
     readonly #file: string;
-    #kept: Kept[];
+    #kept: Kept[] = [];
+    /** Whether the file was read: until then nothing is written over it. */
+    #loaded = false;
     readonly #held = new Map<string, string | null>();
     readonly #failed = new Map<string, { readonly n: number; readonly why: string }>();
     readonly #making = new Set<string>();
@@ -91,12 +93,21 @@ export class CouncilChanges implements AskedOfPerson {
     constructor(ports: CouncilChangePorts) {
         this.#p = ports;
         this.#file = join(runtimeDir(ports.home), 'council-changes.json');
-        this.#kept = this.#read();
+        this.#load();
     }
 
-    #read(): Kept[] {
-        let text: string;
-        try { text = readFileSync(this.#file, 'utf8'); } catch { return []; }
+    /** Reads the file unless that is done; false while it cannot be read. */
+    #load(): boolean {
+        if (this.#loaded) return true;
+        let text: string | null = null;
+        try { text = readFileSync(this.#file, 'utf8'); } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { this.#p.log(`the changes agents asked for in a council cannot be read right now: ${words(error)}`); return false; }
+        }
+        this.#loaded = true;
+        if (text !== null) this.#kept = this.#parsed(text);
+        return true;
+    }
+    #parsed(text: string): Kept[] {
         try {
             const kept: unknown = JSON.parse(text);
             return Array.isArray(kept) ? (kept as Kept[]).filter((k) => typeof k?.id === 'string' && typeof k.asker?.id === 'string' && [k.change?.add, k.change?.remove, k.change?.change].every(Array.isArray)) : [];
@@ -129,6 +140,7 @@ export class CouncilChanges implements AskedOfPerson {
         const change = councilChangeOf(input, now, (named) => this.#named(store, now, named));
         const rule = secretIn(change, await this.#p.env(me.workspaceId).catch(() => { throw new CouncilError('Your workspace’s env could not be read, so Genie cannot tell whether this holds a secret. Nothing was asked'); }));
         if (rule !== null) throw new CouncilError(`This holds what looks like ${rule}, and the person would read it. Nothing was asked`);
+        if (!this.#load()) throw new CouncilError('What was asked before cannot be read right now, so nothing more can be asked. Try again in a few minutes. Nothing was asked');
         const mine = this.waiting(me.agent) ?? this.#p.waiting?.(me.agent) ?? null;
         if (mine !== null) throw new CouncilError(`You asked for something about ${mine} already, and the person has not answered yet. You are told when they have. Nothing was asked`);
         if (this.#waits().length >= AT_MOST) throw new CouncilError('Too many changes of councils wait for the person already. Nothing was asked');
@@ -303,6 +315,7 @@ export class CouncilChanges implements AskedOfPerson {
 
     /** Looks at what waits again, ends what was done before Genie could say so, and tells who was not told yet. */
     async tick(): Promise<void> {
+        this.#load();
         if (this.#p.stopped() === null) {
             for (const k of this.#waits()) {
                 if (!this.#making.has(k.id) && this.#done(k)) { await this.#end(k, { how: 'done', note: '' }); continue; }

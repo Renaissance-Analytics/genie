@@ -24,6 +24,8 @@ export const councilChangeRequest = (id: string): string | null => (isCouncilCha
 export const CHANGES_ALWAYS_SHOWN = 5;
 /** Its label for what the asker wants for itself, whatever it is. */
 export const FOR_ITSELF = 'For itself';
+/** Its label for the votes that are open: what becomes of them is never folded away. */
+export const OPEN_VOTES = 'Open votes';
 /** The same item after an answer that did not go through: the person just pressed it, so it is not news (alert-diff.ts). */
 export const isCouncilAnswerAgain = (id: string): boolean => /^council_.+~\d+$/.test(id);
 /** The id it was first shown under: an answer that did not go through does not make it another item, nor does a council that changed under a request. */

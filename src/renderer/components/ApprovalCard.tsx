@@ -2,7 +2,7 @@ import { Button, Icon, Input } from '@particle-academy/react-fancy';
 import { useContext, useState, type ReactNode } from 'react';
 import { AUTONOMY_UNTRUSTED } from '../../core/agent-ops.js';
 import type { Approval, OptionTone } from '../../core/approval.js';
-import { CHANGES_ALWAYS_SHOWN, FOR_ITSELF } from '../../core/council-deck.js';
+import { CHANGES_ALWAYS_SHOWN, FOR_ITSELF, OPEN_VOTES } from '../../core/council-deck.js';
 import type { DeckLine } from '../../core/deck.js';
 import { approvalKey } from '../../core/approval-answering.js';
 import { approvalChoice } from '../../core/keys.js';
@@ -86,8 +86,8 @@ export interface ApprovalCardProps {
     keys?: boolean | undefined;
 }
 
-/** Genie's labels on a line that warns: such a line is never folded away. */
-const WARNS: ReadonlySet<string | undefined> = new Set(['Careful', 'Unusual', FOR_ITSELF]);
+/** Genie's labels on a line that warns, or says what else it touches: such a line is never folded away. */
+const WARNS: ReadonlySet<string | undefined> = new Set(['Careful', 'Unusual', FOR_ITSELF, OPEN_VOTES]);
 
 /** Where "Trust this workspace" stands on a card. */
 export type CardTrustPhase = 'idle' | 'pending' | 'trusted' | { readonly failed: string };
