@@ -165,6 +165,36 @@ describe('the page', () => {
     });
 });
 
+describe('saving a repository that uses the workspace\'s rules', () => {
+    const FOLLOWS = repo('01c', 'sample/site', 'code', 'workspace');
+    const said = (id: string) => {
+        click(`[data-rules-repo="${id}"] [data-rules-edit]`);
+        return text(`[data-rules-form="repository:${id}"] [data-rules-makes-own]`);
+    };
+
+    it('says before Save that it gets its own rules, and what that means', () => {
+        draw(answer([OWN, APP, FOLLOWS]));
+        expect($('[data-rules-makes-own]')).toBeNull();
+        expect(said('01c')).toBe('Saving gives this repository its own rules: later changes to the workspace\'s rules no longer reach it.');
+        const form = $('[data-rules-form="repository:01c"]')!;
+        const order = form.querySelector('[data-rules-makes-own]')!.compareDocumentPosition(form.querySelector('[data-rules-save]')!);
+        expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('says nothing for a repository that has its own rules, for an agent, or when Tynn does not say which it uses', () => {
+        draw(answer([OWN, APP, FOLLOWS]));
+        expect(said('01b')).toBe('');
+        click('[data-rules-agent="a1"] [data-rules-edit]');
+        expect($('[data-rules-form="agent:a1"]')).not.toBeNull();
+        expect($('[data-rules-makes-own]')).toBeNull();
+        act(() => root.unmount());
+        root = createRoot(host);
+        draw(older([APP, FOLLOWS]));
+        expect(said('01c')).toBe('');
+        expect($('[data-rules-form="repository:01c"]')).not.toBeNull();
+    });
+});
+
 describe('a proposal that waited for the workspace\'s own repository', () => {
     it('can only be rejected: approving it would be refused', () => {
         draw(answer([OWN, APP]), [proposal('q1', 'sample/space.agi'), proposal('q2', 'sample/app')]);
