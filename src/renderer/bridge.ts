@@ -575,7 +575,7 @@ export interface GenieBridge {
         /** A new Tynn key for an agent whose key on the host no longer works (Tynn #1289); `revokeUnused`: the button that says it revokes the unused one first. Optional: an older host has none. */
         renewTynnKey?(agentId: string, revokeUnused: boolean): Promise<import('../core/tynn-key-state.js').RenewTynnKeyAnswer>;
         /** Whose value of a setting it is, the host's or Tynn's (Tynn #1005); `seen`: Tynn's as the page showed it. Optional: an older host has none. */
-        settleTynnSync?(agentId: string, choice: import('../core/agent-sync-state.js').SyncChoice | 'anew', key: import('../core/agent-sync-state.js').SyncKey | null, seen: string): Promise<import('../core/agent-sync-state.js').SyncAnswer>;
+        settleTynnSync?(agentId: string, choice: import('../core/agent-sync-state.js').SyncChoice | import('../core/agent-sync-state.js').WaitChoice | 'anew', key: import('../core/agent-sync-state.js').SyncKey | null, seen: string): Promise<import('../core/agent-sync-state.js').SyncAnswer>;
         /** What the agent hears from IssueWatch (Tynn #806). */
         setIssueWatch(agentId: string, setting: IssueWatchSetting): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** What a Claude agent may do: all tools, ask before shell commands, or edits only. Refused for a Codex agent. */
