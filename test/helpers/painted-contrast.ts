@@ -30,6 +30,9 @@ export interface Layer { colour: string; share: number }
 
 /** A background class as a layer: `bg-[var(--x)]`, `bg-[var(--x)]/10`, or a `color-mix` with transparent (`status` is its agent's colour). */
 function layerOf(utility: string, status: string | null): Layer {
+    // Fancy's own, where no theme of Fancy's has set another.
+    const fancy = /^bg-\[color:var\(--fancy-[a-z-]+,var\(--color-([a-z]+-\d+)\)\)\]$/.exec(utility);
+    if (fancy) return { colour: `var(--${fancy[1]})`, share: 1 };
     const plain = /^bg-\[(var\(--[\w-]+\))\](?:\/(\d+))?$/.exec(utility);
     if (plain) return { colour: plain[1]!, share: Number(plain[2] ?? 100) / 100 };
     const mixed = /^bg-\[color-mix\(in_srgb,(var\(--[\w-]+\))_(\d+)%,transparent\)\]$/.exec(utility);
@@ -52,8 +55,11 @@ const FANCY = {
     dark: { bg: 'var(--zinc-800)', hover: 'var(--zinc-700)', text: 'var(--zinc-300)' },
 } as const;
 
-/** The last class of this kind that names a colour, under exactly this prefix (`dark:hover:` is not `dark:`). */
-const named = (classes: readonly string[], prefix: string, kind: 'bg-[' | 'text-[var(') => classes.filter((c) => c.startsWith(prefix + kind)).at(-1)?.slice(prefix.length);
+/** The last class of this kind that names a colour, under exactly this prefix (`dark:hover:` is not `dark:`): ours before Fancy's own. */
+const named = (classes: readonly string[], prefix: string, kind: 'bg-[' | 'text-[var('): string | undefined => {
+    const all = classes.filter((c) => c.startsWith(prefix + kind)).map((c) => c.slice(prefix.length));
+    return all.filter((c) => !c.startsWith('bg-[color:var(--fancy-')).at(-1) ?? all.at(-1);
+};
 
 /** Its background, as a layer over what it stands on. */
 export function backOf(el: Element, theme: Theme, { hover = false, status = null }: { hover?: boolean; status?: string | null } = {}): Layer {

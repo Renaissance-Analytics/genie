@@ -74,6 +74,11 @@ describe('what the reckoning sees', () => {
         expect(backOf(b, 'dark')).toEqual({ colour: 'var(--zinc-800)', share: 1 });
         expect(backOf(b, 'light')).toEqual({ colour: 'var(--warning)', share: 0.1 });
     });
+    it('Fancy’s own hover colour, which a Button has where it names none', () => {
+        const badge = found(board, '[data-waiting-badge="approval"]');
+        expect(backOf(badge, 'light', { hover: true })).toEqual({ colour: 'var(--zinc-50)', share: 1 });
+        expect(backOf(badge, 'light')).toEqual({ colour: 'var(--warning)', share: 0.1 });
+    });
     it('the mouse on it, and the row’s tint under it, are counted', () => {
         const b = one('<button class="text-[var(--accent)] bg-[var(--accent)]/10 dark:text-[var(--accent)] dark:bg-[var(--accent)]/10 dark:hover:bg-[var(--accent)]/20">a</button>');
         const rest = reads(b, 'dark', 'var(--bg-0)', []);
