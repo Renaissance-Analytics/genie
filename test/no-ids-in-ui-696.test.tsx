@@ -198,7 +198,7 @@ describe('the surfaces, from fixtures full of ids (control: each fixture really 
     });
 
     it('a Deck item’s technical detail, opened, is verbatim in its <pre> (an error to copy); its title is filtered', () => {
-        const opened = deckItem({ id: 'todo1', answer: { kind: 'form', fields: 1 } } as Partial<DeckItem>);
+        const opened = deckItem({ id: 'todo1', answer: { kind: 'form', fields: 1 }, detailAs: 'output' } as Partial<DeckItem>);
         const html = renderToStaticMarkup(<DeckOnDashboard items={[opened]} signals={QUIET} answering={null} onAnswer={() => {}} onOpenItem={() => {}} onNavigate={() => {}} initiallyExpanded={['todo1']} />);
         expect(html).toMatch(new RegExp(`<pre[^>]*data-deck-detail="todo1"[^>]*>run ${UUID} failed in ${MSG}</pre>`));
         expect(idsShown(html)).toEqual([]);
