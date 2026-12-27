@@ -1,8 +1,9 @@
 import { CouncilError, generateKey, keyIdOf, publicKeyOf, type Ballot, type Charter, type Impact, type Proposal, type Ruling, type Verdict, type Workflow } from '../core/council/index.js';
+import type { CouncilChangeInput } from '../core/council-change.js';
 import type { CouncilAskInput } from '../core/council-request.js';
 import { instructionShaped } from '../core/instruction-shape.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
-import type { Council, CouncilStore, Member, NewMember, NewProposal, PutTo, RoundView, Vote } from './council-store.js';
+import type { Council, CouncilStore, Member, MembersChange, NewMember, NewProposal, PutTo, RoundView, Vote } from './council-store.js';
 import type { Keychain, SecretName } from './keychain.js';
 
 /**
@@ -60,6 +61,8 @@ export interface CouncilsForAgents {
     ruling(me: Me, what: string | { readonly record: unknown }): Promise<CheckedRuling>;
     /** Asks the person for a new council. It makes nothing: a person approves it, or not. */
     request(me: Me, input: CouncilAskInput): Promise<{ readonly name: string }>;
+    /** Asks the person to change who is in a council of mine, and with what say (Tynn #1394). It changes nothing: a person approves it, or not. */
+    request_change(me: Me, input: CouncilChangeInput): Promise<{ readonly name: string }>;
 }
 
 const NO_KEEP = 'This computer’s keychain did not keep the member’s ballot key, so it was not admitted';
@@ -85,32 +88,60 @@ export async function heldBack(workspace: string | null, said: unknown, env: Des
     return rule === null ? null : `it holds what looks like ${rule.replace('in your workspace’s', 'in its workspace’s')}`;
 }
 
-export class CouncilDesk implements Omit<CouncilsForAgents, 'request'> {
+export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request_change'> {
     readonly #p: DeskPorts;
     constructor(ports: DeskPorts) { this.#p = ports; }
 
     // --- The owner's side --------------------------------------------------------------------------------------------
 
-    /** Admits an agent, with a ballot key of its own. */
-    async admit(council: string, member: Omit<NewMember, 'ballot_key'>): Promise<Member> {
+    /** A new member's ballot key, kept in the keychain. */
+    async #newKey(): Promise<{ readonly name: SecretName; readonly public_key: string }> {
         const key = generateKey();
         const name = ballotKey(key.public_key);
         const kept = await this.#p.keychain.set(name, key.secret_key);
         const back = kept.ok ? await this.#p.keychain.get(name) : null;
         if (back?.kind !== 'value' || back.value !== key.secret_key) throw new CouncilError(kept.ok ? NO_KEEP : `${NO_KEEP}: ${kept.reason}`);
+        return { name, public_key: key.public_key };
+    }
+    /** The public half of a member's key; null for one that has none. */
+    #keyOf(store: CouncilStore, council: string, member: string): string | null {
+        return store.members(council).find((m) => m.member === member && m.state !== 'removed')?.admission.ballot_key ?? null;
+    }
+
+    /** Admits an agent, with a ballot key of its own. */
+    async admit(council: string, member: Omit<NewMember, 'ballot_key'>): Promise<Member> {
+        const key = await this.#newKey();
         try {
             return await this.#store().admit(council, { ...member, ballot_key: key.public_key });
         } catch (error) {
-            await this.#p.keychain.delete(name);
+            await this.#p.keychain.delete(key.name);
             throw error;
         }
     }
 
     async remove(council: string, member: string): Promise<void> {
-        const store = this.#store();
-        const publicKey = store.members(council).find((m) => m.member === member && m.state !== 'removed')?.admission.ballot_key ?? null;
+        const store = this.#store(), publicKey = this.#keyOf(store, council, member);
         await store.removeMember(council, member);
         if (publicKey !== null) await this.#p.keychain.delete(ballotKey(publicKey));
+    }
+
+    /** What a member asked for and the person approved (Tynn #1394): all of it at once, or none. `still`: whether the council is as it was shown. */
+    async change(council: string, change: MembersChange, still: () => boolean): Promise<void> {
+        const store = this.#store(), made: SecretName[] = [];
+        const left = change.remove.map((member) => this.#keyOf(store, council, member)).filter((key) => key !== null);
+        try {
+            const add: NewMember[] = [];
+            for (const member of change.add) {
+                const key = await this.#newKey();
+                made.push(key.name);
+                add.push({ ...member, ballot_key: key.public_key });
+            }
+            await store.changeMembers(council, { ...change, add }, still);
+        } catch (error) {
+            for (const name of made) await this.#p.keychain.delete(name);
+            throw error;
+        }
+        for (const key of left) await this.#p.keychain.delete(ballotKey(key));
     }
 
     /** For the owner: what in a proposal and its last round's ballots reads like instructions to an agent. */

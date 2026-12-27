@@ -4,14 +4,16 @@ import {
     NEW_COUNCIL, PRESET_LOOK, STATE_LOOK, barParts, councilRoute, councilSettingsRoute, isOpen, missingIn, needsReason, notYet, openCount, ruleLines, rulesFor, subjectsOf, toAcknowledge,
     type Bar, type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type MemberFace, type NewCouncil, type ProposalRow, type ProposalView, type VoteRow,
 } from '../../core/council-page.js';
-import { notOnPage } from '../../core/council-deck.js';
+import { isCouncilChange, notOnPage } from '../../core/council-deck.js';
 import { SETTINGS } from '../../core/council-settings.js';
 import type { Impact } from '../../core/council/types.js';
 import type { DeckItem } from '../../core/deck.js';
+import { sentKey, type RefusedAnswer } from '../../core/sent-answers.js';
 import type { CouncilsBridge } from '../bridge.js';
 import { useOnPage } from '../on-page.js';
 import { Acts, LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { useCouncils, type CouncilsState } from '../use-councils.js';
+import { CouncilChangeCard } from './CouncilChangeCard.js';
 import { CouncilMembers, refusedInRow } from './CouncilMembers.js';
 import { CouncilSettingsPage } from './CouncilSettings.js';
 import { Choice, LABEL, Logo, Name, ON, PANEL, Said, TONE } from './council-parts.js';
@@ -32,7 +34,9 @@ export interface CouncilsPageProps {
     readonly onAsk?: ((agentId: string) => void) | undefined;
     /** What waits for the person about what is open here (council-deck.ts), and the answer to it: it is no card while it is. */
     readonly waiting?: readonly DeckItem[] | undefined;
-    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => void) | undefined;
+    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string, note?: string) => void) | undefined;
+    /** The last answer the host refused: said where it was pressed. */
+    readonly refusedAnswer?: RefusedAnswer | null | undefined;
     /** On a phone the page is the whole screen: its Back leaves it, and each control is a thumb's. */
     readonly onLeave?: (() => void) | undefined;
 }
@@ -45,7 +49,7 @@ export function CouncilsSurface({ bridge, ...page }: Omit<CouncilsPageProps, 'st
 const TOUCH = '[&_button]:min-h-11 [&_input]:text-[16px] [&_textarea]:text-[16px]';
 const when = (at: string): string => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, onAsk, waiting = [], onAnswerWaiting, onLeave }: CouncilsPageProps) {
+export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, onAsk, waiting = [], onAnswerWaiting, refusedAnswer, onLeave }: CouncilsPageProps) {
     const [making, setMaking] = useState(false);
     const [asking, setAsking] = useState(false);
     const settings = ref === SETTINGS;
@@ -55,7 +59,7 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
     const up = making ? () => { setMaking(false); state.forget(); } : ref !== null ? () => onNavigate(councilRoute(slug)) : slug !== null ? () => onNavigate(councilRoute()) : onLeave;
     const title = making ? 'New council' : council?.name ?? 'Councils';
     // Only with what it is about, as the host has it now: a page that could not read that has nothing to answer on.
-    const asks = state.failed || !onAnswerWaiting || looking ? null : <Waiting items={waiting} onAnswer={onAnswerWaiting} />;
+    const asks = state.failed || !onAnswerWaiting || looking ? null : <Waiting items={waiting} refused={refusedAnswer} onAnswer={onAnswerWaiting} />;
     const mayMake = view !== null && view.stopped === null && view.cannot === null;
     return (
         <div data-surface="councils" className={`flex h-full min-h-0 flex-1 flex-col ${onLeave ? TOUCH : ''}`}>
@@ -99,9 +103,9 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
 }
 
 /** What waits about what is drawn beside it: the page has it now, and no card does. */
-function Waiting({ items, onAnswer }: { items: readonly DeckItem[]; onAnswer: (item: DeckItem, optionId: string) => void }) {
+function Waiting({ items, refused, onAnswer }: { items: readonly DeckItem[]; refused: RefusedAnswer | null | undefined; onAnswer: NonNullable<CouncilsPageProps['onAnswerWaiting']> }) {
     useOnPage(items);
-    return <>{items.map((item) => <Waits key={item.id} item={item} onAnswer={onAnswer} />)}</>;
+    return <>{items.map((item) => (isCouncilChange(item.id) ? <CouncilChangeCard key={sentKey(item)} item={item} refused={refused} onAnswer={onAnswer} /> : <Waits key={item.id} item={item} onAnswer={onAnswer} />))}</>;
 }
 
 /** What waits here and has an answer the page itself has no button for. A press that did not go through comes back as another item. */

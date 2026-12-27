@@ -38,7 +38,7 @@ export interface DeckAnswerPorts {
     /** This caller is a guest, by the host's word. Absent: the owner. */
     readonly guest?: boolean;
     /** What a council asks its owner (Tynn #866). Absent or undefined = this caller may not decide one. */
-    readonly councilNotices?: Pick<CouncilNotices, 'answer'> | undefined;
+    readonly councilNotices?: (Pick<CouncilNotices, 'answer'> & Partial<Pick<CouncilNotices, 'changed'>>) | undefined;
     readonly inbox: Pick<InboxStore, 'unread' | 'receive'>;
     readonly deliverToAgent?: ((agentId: string, text: string) => boolean | Promise<boolean>) | undefined;
     readonly trustCertificate?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -100,8 +100,10 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
     // THE ANSWER ONLY (Tynn #861): the id, the option or the picks, the notes. A note over the cap is refused, never cut.
     const refusal = deckNoteRefusal(deckAnswerNotes(action));
     if (refusal) throw new Error(refusal);
-    const held = await ownItem(ports, (action.item as { id?: unknown } | null | undefined)?.id);
-    if (!held) throw new Error(DECK_ITEM_GONE);
+    const named = (action.item as { id?: unknown } | null | undefined)?.id;
+    const held = await ownItem(ports, named);
+    // Still asked, and not as the person read it: said so, rather than that it is gone (Tynn #1394).
+    if (!held) throw new Error((typeof named === 'string' ? ports.councilNotices?.changed?.(named) : null) ?? DECK_ITEM_GONE);
     const item = asRead(held, action, ports);
     const command = action.kind === 'deck.answer'
         ? resolveDeckAnswer(item, String(action.optionId), typeof action.note === 'string' ? action.note : '')

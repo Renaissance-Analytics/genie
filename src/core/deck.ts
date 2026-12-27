@@ -55,7 +55,7 @@ export type DeckAnswer =
     | { kind: 'elsewhere'; host: string };
 
 /** A line said under an item's title, with its label in bold ("May not"). */
-export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined }
+export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined; /** One of the changes it asks for (Tynn #1394): nobody approves before each was on screen. */ readonly change?: true | undefined }
 
 export interface DeckItem {
     id: string;
