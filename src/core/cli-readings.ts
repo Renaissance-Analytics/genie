@@ -1,5 +1,5 @@
 import type { ProviderHold } from './provider-hold.js';
-import { USAGE_FAILURE, usageFailureCode } from './usage-failure.js';
+import { USAGE_FAILURE, UsageReadError, usageFailureCode } from './usage-failure.js';
 
 /** How long an update waits for a reading to end by itself, before it ends it. */
 export const READING_WAIT_MS = 10_000;
@@ -114,8 +114,30 @@ export class CliReadings {
         while (this.wait(provider, folder) !== null) await new Promise<void>((go) => { this.#folder(provider, folder).waiting.push(go); });
     }
 
-    async working<T>(_provider: string, _folder: () => string | null | undefined, reading: CliReading, work: (reading: CliReading) => Promise<T>): Promise<T> { return work(reading); }
-    works(_provider: string, _folder: string | null): boolean { return false; }
+    /**
+     * A session of Genie's own in an account's folder (a compliance review), inside its `run`: it waits there as an agent does, and until
+     * its process has left it `works` there. `folder` is asked again after the wait: another account may be the active one by then.
+     */
+    async working<T>(provider: string, folder: () => string | null | undefined, reading: CliReading, work: (reading: CliReading) => Promise<T>): Promise<T> {
+        let at = folder();
+        for (let next = at; at !== undefined; at = next) {
+            await this.clear(provider, at);
+            if ((next = folder()) === at) break;
+        }
+        // An update came meanwhile: `run` begins it again after that.
+        if (reading.signal.aborted) throw new UsageReadError(USAGE_FAILURE.ended, 'It was ended before it began');
+        if (at === undefined) return work(reading);
+        const place = this.#folder(provider, at), leaving: Promise<unknown>[] = [];
+        place.works += 1;
+        try { return await work({ signal: reading.signal, gone: (p) => { leaving.push(p); reading.gone(p); } }); } finally {
+            let lost: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([Promise.allSettled(leaving), new Promise((r) => { lost = setTimeout(r, FOLDER_LOST_MS); lost.unref?.(); })]);
+            clearTimeout(lost);
+            place.works -= 1;
+        }
+    }
+
+    works(provider: string, folder: string | null): boolean { return this.#folder(provider, folder).works > 0; }
 
     /** Genie stops: no reading begins any more, and those running get `ms` to end by themselves. */
     async close(ms: number): Promise<void> {
@@ -128,7 +150,7 @@ export class CliReadings {
     #folder(provider: string, folder: string | null): Folder {
         const key = JSON.stringify([provider, folder]);
         let place = this.#folders.get(key);
-        if (!place) this.#folders.set(key, place = { inIt: null, asks: 0, kept: false, queue: [], waiting: [], wanted: new Map() });
+        if (!place) this.#folders.set(key, place = { inIt: null, works: 0, asks: 0, kept: false, queue: [], waiting: [], wanted: new Map() });
         return place;
     }
 
@@ -181,6 +203,8 @@ export class CliReadings {
 
 interface Folder {
     inIt: AbortController | null;
+    /** Sessions of Genie's own in it that are no readings. */
+    works: number;
     /** How often somebody had to wait to start in it. */
     asks: number;
     /** Free, and kept a moment for what waited. */

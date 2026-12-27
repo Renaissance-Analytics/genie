@@ -1879,7 +1879,7 @@ async function main(): Promise<void> {
      */
     const usageProbes = new UsageProbes({
         turn: (account, read, givesWay) => cliReadings.run(account.provider, read, readingFolder(account), givesWay),
-        inUse: (account) => { const dir = readingFolder(account); return dir !== undefined && (host.worksIn('claude', dir) || takeOverHost.runsIn(account)); },
+        inUse: (account) => { const dir = readingFolder(account); return dir !== undefined && (host.worksIn('claude', dir) || takeOverHost.runsIn(account) || cliReadings.works('claude', dir)); },
         // Claude Code's, unless it is known to be refused already. Codex lets go of a refused one itself, and says so when asked next.
         onceMore: (account) => account.provider === 'claude' && !refusedSignIns.has(account.id),
         log: (line) => { say(line); lifecycleLog(line); },
@@ -3606,7 +3606,9 @@ async function main(): Promise<void> {
                     const dir = isAcpProvider(provider) ? accounts.activeFor(provider).configDir : undefined;
                     return dir !== undefined && claudeSignIns.busy(dir) ? 'That account is signing in. Try again once the sign-in is over.' : null;
                 },
-                run: (provider, read) => cliReadings.run(provider, read),
+                // In its account's folder as an agent is (Tynn #1378), and that account is read after it.
+                run: (provider, read) => cliReadings.run(provider, (reading) => cliReadings.working(provider, () => (isAcpProvider(provider) ? readingFolder(accounts.activeFor(provider)) : undefined), reading, read))
+                    .finally(() => { if (provider === 'claude') readAtRest(accounts.activeFor(provider)); }),
                 driver: async (record, cwd, id) => reviewDriverFor(record, cwd, id, { account: accounts.activeFor(record.provider), ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) }),
             });
             void reviews.sweep();

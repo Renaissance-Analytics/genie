@@ -111,8 +111,8 @@ export function readClaudeUsage(options: ClaudeUsageReadOptions): Promise<Headro
                 onTurnEnd: (outcome) => {
                     const why = outcome.isError ? ` (the turn failed${outcome.failure ? `: ${JSON.stringify(outcome.failure).slice(0, 200)}` : ''})` : said.length > 0 ? ` (it said: ${said.join(' | ')})` : '';
                     // The provider's own reason is the code when the turn failed with one; a failure naming none, or a clean turn
-                    // with no report, is Genie's own.
-                    const code = outcome.isError ? (outcome.failure?.reason || USAGE_FAILURE.unknown) : USAGE_FAILURE.noReading;
+                    // with no report, is Genie's own: it was ended, when Genie asked it to leave.
+                    const code = outcome.isError ? (outcome.failure?.reason || (leaving ? USAGE_FAILURE.ended : USAGE_FAILURE.unknown)) : USAGE_FAILURE.noReading;
                     setTimeout(() => finish({ code, error: `Claude Code reported no usage for this account${why}` }), 0);
                 },
                 onExit: () => { setTimeout(() => finish({ code: USAGE_FAILURE.ended, error: 'Claude Code ended before it reported this account\'s usage' }), 0); },
