@@ -136,7 +136,7 @@ ${OWNER_ONLY_READ_BACK}
  * The read-back alone, on one file: nothing is set. It answers in words on its output, so a file that is not owner-only is a no and never a failed script (which
  * would read as an ACL failure). A link, a directory or a file not there is a no.
  */
-const OWNER_ONLY = 'OWNER_ONLY';
+const OWNER_ONLY = 'OWNER_ONLY', NOT_OWNER_ONLY = 'NOT_OWNER_ONLY';
 function windowsOwnerOnlyCheck(file: string): string {
     return `
     try {
@@ -149,7 +149,7 @@ function windowsOwnerOnlyCheck(file: string): string {
     $actual=[IO.File]::GetAccessControl($path)
 ${OWNER_ONLY_READ_BACK}
     '${OWNER_ONLY}'
-    } catch { 'NOT_OWNER_ONLY' }
+    } catch { '${NOT_OWNER_ONLY}' }
 `;
 }
 
@@ -430,7 +430,7 @@ export async function restrictPrivateFile(file: string): Promise<void> {
     await withHelperOrALaunch(() => restrict([target]));
 }
 
-/** An empty new file that has the owner-only ACL from the moment it exists, with the same read-back. */
+/** An empty new file that has the owner-only ACL from the moment it exists, and the same read-back, answered in words: a file that was not made fails the script. */
 function windowsNewFile(file: string): string {
     return `
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -442,10 +442,26 @@ function windowsNewFile(file: string): string {
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,[Security.AccessControl.FileSystemRights]::FullControl,[Security.AccessControl.AccessControlType]::Allow))
     $stream=[IO.FileStream]::new($path,[IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::Modify,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$acl)
     $stream.Dispose()
+    try {
     $actual=[IO.File]::GetAccessControl($path)
 ${OWNER_ONLY_READ_BACK}
+    '${OWNER_ONLY}'
+    } catch { '${NOT_OWNER_ONLY}' }
 `;
 }
+
+/**
+ * WHAT COMES OF MAKING ONE (Tynn #1397). A folder can give a new file other permissions than it was asked for (a network drive): only then the file, still empty, is restricted as one that is
+ * there already, with the same read-back, and that is said. One that was not made, or that cannot be restricted, is a refusal.
+ */
+export async function newPrivateFile(ports: { readonly create: () => Promise<string>; readonly restrict: () => Promise<void>; readonly said: () => void }): Promise<void> {
+    const made = (await ports.create()).trim();
+    if (made === OWNER_ONLY) return;
+    if (made !== NOT_OWNER_ONLY) throw new Error(REFUSED);
+    await ports.restrict();
+    ports.said();
+}
+let saidAfter = false;
 
 /**
  * A NEW, EMPTY FILE THAT BELONGS TO THE PERSON WHO RUNS GENIE FROM ITS CREATION. The name must be the caller's alone (one with a random part): whatever is
@@ -455,11 +471,16 @@ export async function createPrivateFile(file: string): Promise<void> {
     const path = resolve(file);
     if (process.platform !== 'win32') { await (await open(path, 'wx', 0o600)).close(); return; }
     let again = false;
-    await withHelperOrALaunch(async () => {
-        // The helper was lost on the way: it may have made the file before.
-        if (again) await rm(path, { force: true });
-        again = true;
-        await startWindowsAcl(windowsNewFile(path)).completed;
+    await newPrivateFile({
+        create: () => withHelperOrALaunch(async () => {
+            // The helper was lost on the way: it may have made the file before.
+            if (again) await rm(path, { force: true });
+            again = true;
+            return (await startWindowsAcl(windowsNewFile(path)).completed).stdout.toString();
+        }),
+        restrict: () => withHelperOrALaunch(() => restrict([{ path, directory: false }])),
+        // Once in a process: some of these files are written often.
+        said: () => { if (!saidAfter) sayDiagnostic('PRIVATE_FILE_RESTRICTED_AFTER a folder gives new files other permissions than they are asked to have: each is made private while it is empty'); saidAfter = true; },
     });
 }
 

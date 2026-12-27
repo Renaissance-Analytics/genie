@@ -1,6 +1,6 @@
 import { renameOver } from '../core/atomic-rename.js';
 import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { damagedRow, type DamagedRow } from '../core/agent-whereabouts.js';
 import { AGENT_RECORD_FIELDS, asAgentId, withoutAgentAccount, type AgentRecord } from '../core/identity.js';
@@ -92,6 +92,8 @@ export async function readJson<T>(file: string, fallback: T): Promise<T> {
  */
 const inFlight = new Map<string, Promise<void>>();
 let tmpCounter = 0;
+/** The name a private file has on its way: its number is a random one, about as long as a pid, for a much longer name would not fit in a long path on Windows. */
+const privateTemp = (file: string): string => `${file}.${randomInt(100_000, 1_000_000)}.${++tmpCounter}.tmp`;
 
 /**
  * The one way a fire-and-forget flush is written. A synchronous store method (`add`)
@@ -133,7 +135,7 @@ export async function makePrivate(file: string, mode: number = PRIVATE_FILE.mode
  */
 export async function writeTextPrivate(file: string, text: string, { onAnyDrive = false, create = createPrivateFile }: { readonly onAnyDrive?: boolean; readonly create?: (path: string) => Promise<void> } = {}): Promise<void> {
     await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${randomUUID()}.tmp`;
+    const tmp = privateTemp(file);
     try {
         try { await create(tmp); } catch (error) {
             // Off Windows this is a folder nothing can be made in: no other way would help.
@@ -168,8 +170,7 @@ async function writeJsonAtomicNow(file: string, value: unknown, mode?: number): 
     await mkdir(dirname(file), { recursive: true });
     // A private one is a new, empty file of the person's only, and the text goes into that (as writeTextPrivate). A refusal fails the write before there is a text on disk, and the old file stays.
     const own = mode === PRIVATE_FILE.mode;
-    // Its number is a random one, about as long as a pid: a much longer name would not fit in a long path on Windows.
-    const tmp = `${file}.${own ? randomInt(100_000, 1_000_000) : process.pid}.${++tmpCounter}.tmp`;
+    const tmp = own ? privateTemp(file) : `${file}.${process.pid}.${++tmpCounter}.tmp`;
     try {
         if (own) await createPrivateFile(tmp);
         const handle = await open(tmp, own ? 'r+' : 'w', mode);
