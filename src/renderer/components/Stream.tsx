@@ -221,7 +221,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
                 {onChat || (persona && onEditPersona) ? (
                     <div className="mt-1 flex items-center gap-2">
                         {onChat ? (
-                            <Button size="xs" labelClassName="contents" type="button" data-action="chat" onClick={onChat} className="flex items-center gap-1.5 rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)]">
+                            <Button size="xs" color="blue" labelClassName="contents" type="button" data-action="chat" onClick={onChat} className="flex items-center gap-1.5 rounded-lg px-3 py-1 text-[12px] font-medium">
                                 Message {agentName ?? 'the agent'}
                                 <span className="font-mono text-[10px] opacity-80">⌘J</span>
                             </Button>
