@@ -18,14 +18,14 @@ describe('the REMOTE badge', () => {
         expect(render(undefined)).not.toContain('data-remote-badge');
     });
 
-    it('names the host and says who is driving — you, someone else by label, or nobody — and whether the host is locked', () => {
+    it('names the host and says who is driving — you, someone else by label, or nobody — and whether changes are blocked there', () => {
         const mine = render({ host: 'studio', driver: 'laptop', driving: true, locked: false });
         expect(mine).toContain('data-remote-badge');
         expect(mine).toMatch(/● REMOTE — studio/);
         expect(mine).toMatch(/you are driving/);
         expect(render({ host: 'studio', driver: 'phone', driving: false, locked: false })).toMatch(/phone is driving/);
         expect(render({ host: 'studio', driver: null, driving: false, locked: false })).toMatch(/nobody is driving/);
-        expect(render({ host: 'studio', driver: null, driving: false, locked: true })).toMatch(/locked/);
+        expect(render({ host: 'studio', driver: null, driving: false, locked: true })).toMatch(/changes blocked/);
     });
 });
 

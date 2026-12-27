@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { QUIT_AT_START, type InstallableCli } from '../core/claude-start-failure.js';
 import type { ListProviderModels } from '../core/provider-models.js';
 import type { SessionStore } from '@particle-academy/prism-harness';
+import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount } from '../core/background-count.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
@@ -116,6 +117,9 @@ export interface StartHow {
     /** A new chat that opens with what Genie recorded of the earlier one (Tynn #1244): that one is `gone`, or the person `asked` for it. */
     readonly fromRecord?: 'gone' | 'asked';
 }
+
+/** How long a reading waits for a switch's moves, and then for the agents that start on the account, before it looks whether it may (Tynn #1378). */
+const MOVES_WAIT_MS = 10_000, STARTS_WAIT_MS = 60_000;
 
 /** The longest a new chat's first work waits for Genie's record of the earlier one: past it, it goes without. */
 const RECORD_READ_MS = 15_000;
@@ -717,6 +721,8 @@ interface Running {
     heldForMove?: boolean;
     /** Work waits here while Genie's record of the earlier chat is read (Tynn #1244): the first prompt carries it. */
     readingRecord?: boolean;
+    /** Work waits here for a reading of its account's usage to leave (Tynn #1378): its message says so. */
+    waitsForReading?: boolean;
     /** How long this move has been waited for (Tynn #1248): `due` after MOVE_BOUND_MS, `last` after MOVE_EDIT_MS more. */
     moveWait?: { due: boolean; last: boolean; timer: ReturnType<typeof setTimeout> | undefined };
     /** The next look at whether it moves, one at a time. */
@@ -767,6 +773,8 @@ export class SessionHost {
     /** The chat a run of the agent was told by Claude Code itself that there is none of (Tynn #1244): its next start does not ask for it again. */
     readonly #refusedChat = new Map<AgentId, string>();
     readonly #launchBlocked: ((account: AccountRecord) => string | null) | undefined;
+    readonly #launchWaits: ((account: AccountRecord, ms?: number) => string | null) | undefined;
+    readonly #folderFree: ((account: AccountRecord) => Promise<void>) | undefined;
     readonly #launchHeld: ((provider: string) => string | null) | undefined;
     readonly #onAccountUsed: ((account: AccountRecord) => void) | undefined;
     readonly #onMovesChanged: (() => void) | undefined;
@@ -775,7 +783,7 @@ export class SessionHost {
     /** Starts a sign-in in their account's folder refused (Tynn #1011), as they were asked: started when the sign-in is over (`launchUnblocked`). */
     readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string; readonly held: boolean }>();
     /** The Claude folder of each run that is stopping, or that a stop could not end: its process is in that folder until it has ended. */
-    readonly #stoppingIn = new Map<AgentId, string>();
+    readonly #stoppingIn = new Map<AgentId, { readonly provider: string; readonly dir: string | null }>();
     /** Agents being moved to the active account now (Tynn #1011): one move at a time per agent. */
     readonly #moving = new Set<AgentId>();
     /** What the windows read of an agent between its two processes (Tynn #1248): restarting, on which account; never "stopped". */
@@ -977,6 +985,10 @@ export class SessionHost {
         chatReady?: (record: AgentRecord, account: AccountRecord, free: boolean) => void;
         /** Why nothing may launch in that account's folder now (a sign-in is running there, Tynn #1011), or `null`. */
         launchBlocked?: (account: AccountRecord) => string | null;
+        /** Why it waits for its account's folder a moment, or `null` (Tynn #1378): asked only by a start that nothing else is in the way of, and before a turn, which waits `ms` at most. */
+        launchWaits?: (account: AccountRecord, ms?: number) => string | null;
+        /** The same, waited for: a start that goes on with what the agent was doing is not put off, it comes after. */
+        folderFree?: (account: AccountRecord) => Promise<void>;
         /** Why that provider's agents wait for now (its CLI may be replaced, Tynn #1153), or `null`: progress, not a failure (Tynn #1159). */
         launchHeld?: (provider: string) => string | null;
         /** An agent launched on this account (Tynn #1084): its first use, so its usage can be read (the probe's own rules apply). */
@@ -1053,6 +1065,8 @@ export class SessionHost {
         this.#chatReady = options.chatReady;
         this.#chatHomes = options.chatHomes ?? (() => []);
         this.#launchBlocked = options.launchBlocked;
+        this.#launchWaits = options.launchWaits;
+        this.#folderFree = options.folderFree;
         this.#launchHeld = options.launchHeld;
         this.#onAccountUsed = options.onAccountUsed;
         this.#onMovesChanged = options.onMovesChanged;
@@ -1336,6 +1350,10 @@ export class SessionHost {
         this.#wake();
     }
 
+    /** The starts that wait for a moment before they come here (agent-start.ts, Tynn #1277): a stop ends those too. */
+    #waitingStarts: { stop(id: AgentId): boolean; stopAll(): void } | null = null;
+    setWaitingStarts(starts: { stop(id: AgentId): boolean; stopAll(): void }): void { this.#waitingStarts = starts; }
+
     /** Live sessions. The ONLY correct source for "how many agents are running". */
     get count(): number {
         return this.#running.size;
@@ -1435,7 +1453,8 @@ export class SessionHost {
         // Never a launch in a folder a sign-in is running in (prism-acp: one process per folder at a time; Tynn #1011).
         const signingIn = account ? this.#launchBlocked?.(account) ?? null : null;
         // Nor on a CLI that may be being replaced (Tynn #1153): that one is a hold, marked as one (Tynn #1159).
-        const blocked = signingIn ?? this.#launchHeld?.(record.provider) ?? null;
+        // Nor beside a reading of that account's usage (Tynn #1378): a moment, shown the same way. A move waited for it already.
+        const blocked = signingIn ?? this.#launchHeld?.(record.provider) ?? (account && how.account === undefined ? this.#launchWaits?.(account) : null) ?? null;
         if (blocked !== null) {
             const held = signingIn === null;
             // "It starts once the sign-in is over": kept as it was asked, and started then (`launchUnblocked`).
@@ -1589,7 +1608,7 @@ export class SessionHost {
         if (record.plan && record.plan.length > 0) entry.readings.seedPlan(record.plan);
 
         let reportedTurns = record.lastTurn ?? 0;
-        let heldBefore = false;
+        let heldBefore = false, turnBefore = false;
         let numberedTurn = record.lastTurn ?? 0;
         const session: AgentSession = new AgentSession({
             agentId: record.id,
@@ -1650,7 +1669,7 @@ export class SessionHost {
             // Nor does a run that moved and has not answered yet (Tynn #1248): it may still quit, and what it was given would go with it.
             // THE ONE PLACE THAT DECIDES IT: a run launched in a trusted workspace takes no work once it no longer is. It goes to the next run.
             // And READ NOW (Tynn #364): work for a run launched trusted waits for a fresh read unless the person's own yes stands.
-            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id),
+            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id) && this.#folderGiven(record.id),
             onLimitBreach: (reason) => this.#limitBreach(record.id, this.#runLogin(entry), reason),
             /*
              * A change the UI renders — a parked approval, an answered one, a turn ending.
@@ -1659,6 +1678,8 @@ export class SessionHost {
              * happened to arrive, and a blocked agent produces no further rows by definition.
              */
             onStateChange: () => {
+                // One it opened by itself: a reading beside it is asked to leave (Tynn #1378).
+                if (session.inTurn !== turnBefore) { turnBefore = session.inTurn; if (turnBefore && entry.account) this.#launchWaits?.(entry.account); }
                 if (record.threadId !== null && session.startFailure?.cause === 'no-conversation') this.#refusedChat.set(record.id, record.threadId);
                 // HELD, OR NOT ANY MORE (Tynn #1089): said once per change, after the gate has the reading that held it.
                 if (session.held !== heldBefore) {
@@ -1867,7 +1888,12 @@ export class SessionHost {
             if (record) this.start(record, asked.cwd, asked.how);
             this.#emit(id);
         }
-        for (const id of this.#running.keys()) this.#scheduleMove(id);
+        for (const [id, entry] of [...this.#running]) {
+            this.#scheduleMove(id);
+            // What was said to it while a reading was in its folder goes now.
+            if (entry.waitsForReading === true) this.#folderGiven(id);
+            if (entry.session.workWaiting) entry.session.releaseWork();
+        }
     }
 
     /**
@@ -1878,8 +1904,33 @@ export class SessionHost {
     runningIn(configDir: string): number {
         let count = 0;
         for (const entry of this.#running.values()) if (entry.launchedConfigDir === configDir) count += 1;
-        for (const dir of this.#stoppingIn.values()) if (dir === configDir) count += 1;
+        for (const { dir } of this.#stoppingIn.values()) if (dir === configDir) count += 1;
         return count;
+    }
+
+    /** Whether one of the provider's agents WORKS in that folder: in a turn, starting or stopping there. `null` is the provider's default one (Tynn #1378). */
+    worksIn(provider: string, dir: string | null): boolean {
+        return this.#runsIn(provider, dir).some((e) => e.session.inTurn || e.session.starting) || [...this.#stoppingIn.values()].some((e) => e.provider === provider && e.dir === dir);
+    }
+
+    /** Resolves once a switch's moves are over and no agent is starting in that folder, or it took long: what is asked for then looks again. */
+    async atRestIn(provider: string, dir: string | null): Promise<void> {
+        const sleep = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms).unref?.(); });
+        await Promise.race([this.moved(), sleep(MOVES_WAIT_MS)]);
+        const end = Date.now() + STARTS_WAIT_MS;
+        while (Date.now() < end && this.#runsIn(provider, dir).some((e) => e.session.starting)) await sleep(250);
+    }
+
+    #runsIn(provider: string, dir: string | null): Running[] {
+        return [...this.#running.values()].filter((e) => e.provider === provider && e.launchedConfigDir === dir);
+    }
+
+    /** A turn may begin: nothing of Genie's reads in its account's folder (Tynn #1378). Asking tells a reading to leave; what waits goes by `launchUnblocked`. */
+    #folderGiven(agentId: AgentId): boolean {
+        const entry = this.#running.get(agentId);
+        if (!entry?.account || entry.session.inTurn) return true;
+        entry.waitsForReading = (this.#launchWaits?.(entry.account, MESSAGE_WAIT_MS) ?? null) !== null;
+        return !entry.waitsForReading;
     }
 
     /**
@@ -2331,7 +2382,7 @@ export class SessionHost {
         const first = respawnDecision({ ...base, store: 'absent' });
         if (first.kind === 'stay' || first.kind === 'wait') return;
         // The new account's folder is signing in: the move waits for its end (the next change asks again).
-        if (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null) return;
+        if (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null || this.#launchWaits?.(active) != null) return;
         // Its folder leads to the machine's chats, this agent's among them, before anything is asked of it (Tynn #1244).
         if (record !== null) this.#chatReady?.({ ...record, threadId }, active, this.#nothingIn(active));
         // Its folder is made ready before the store is asked through it (Tynn #1190: Codex's conversations are behind its links). One
@@ -2387,6 +2438,7 @@ export class SessionHost {
             session.carryToNextRun();
             this.stop(agentId, { graceful: false });
             const verdict = await this.ended(agentId);
+            if (this.#folderFree) await this.#folderFree(active);
             const started = this.start(runRecord, cwd, { account: active, quiet: true, movedFrom: from, why: 'account-move', ...(gone ? { fromRecord: 'gone' as const } : fresh ? { fromRecord: 'asked' as const } : {}) });
             // Its old process could not be ended: the start refuses to put a second one beside it, and says so on the agent.
             if (verdict && !verdict.verified && verdict.survivors.length > 0 && !started.ok) { await this.#keepCut(agentId); return; }
@@ -2444,6 +2496,7 @@ export class SessionHost {
                 if (this.#running.get(id)) { this.stop(id, { graceful: false }); await this.ended(id); }
                 // Before it is handed what waits: that must not wait for the same move again.
                 if (to) this.#toldStayed.set(id, to.id);
+                if (this.#folderFree) await this.#folderFree(from);
                 const now = this.#currentRecord?.(id) ?? record;
                 const gone = this.#chatGone(now, from) || (now.threadId === null && (now.lastTurn ?? 0) > 0);
                 const again = this.start(gone ? { ...now, threadId: null } : now, cwd, { account: from, quiet: true, why: 'account-move-back', ...(gone ? { fromRecord: 'gone' as const } : {}) });
@@ -3181,6 +3234,12 @@ export class SessionHost {
         return outcome;
     }
 
+    /** No reading is left in the active account's folder (Tynn #1378), or it was waited for long enough. */
+    async #readingLeft(provider: string): Promise<void> {
+        const active = this.#activeAccount?.(provider);
+        if (active) await this.#folderFree?.(active);
+    }
+
     /**
      * AN INTERRUPT THE PROVIDER NEVER CONFIRMED (Tynn #702): prism-acp ended that run. The agent is started again on the same
      * conversation, and what waited (kept `carried`) is sent, in order. After prism's own events for the run it ended, which
@@ -3194,6 +3253,7 @@ export class SessionHost {
                 this.stop(id, { graceful: false });
                 const verdict = await this.ended(id);
                 if (verdict && !verdict.verified && verdict.survivors.length > 0) return;
+                await this.#readingLeft(record.provider);
                 const started = this.start(this.#currentRecord?.(id) ?? record, cwd, { why: 'provider-reload' });
                 if (!started.ok) return;
                 // The new session has had no turn of its own: the plan keepalive weighs it (Tynn #754).
@@ -3218,6 +3278,7 @@ export class SessionHost {
                 this.stop(id, { graceful: false });
                 const verdict = await this.ended(id);
                 if (verdict && !verdict.verified && verdict.survivors.length > 0) return;
+                await this.#readingLeft(record.provider);
                 const started = this.start(this.#currentRecord?.(id) ?? record, cwd, { why: 'overload-reload' });
                 if (!started.ok) return;
                 this.#onTurnEnd?.(id, 'restarted');
@@ -3240,14 +3301,14 @@ export class SessionHost {
      */
     stop(agentId: AgentId, options: { graceful?: boolean } = {}): boolean {
         const entry = this.#running.get(agentId);
-        if (!entry) return false;
+        if (!entry) return this.#waitingStarts?.stop(agentId) ?? false;
 
         // A grace only for a provider that can end on its own, and never at quit or upgrade (`graceful: false`).
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
         const ending = entry.session.stop('SIGTERM', { graceMs });
         this.#running.delete(agentId);
         // Its process is in its account's folder until the stop is over (`runningIn`).
-        if (typeof entry.launchedConfigDir === 'string') this.#stoppingIn.set(agentId, entry.launchedConfigDir);
+        if (entry.launchedConfigDir !== undefined) this.#stoppingIn.set(agentId, { provider: entry.provider, dir: entry.launchedConfigDir });
         // Its last rows (a cancelled approval, the reply the exit closes) are still on their way to the thread.
         this.#stopped.add(entry.session);
         const done = (verdict: StopVerdict): void => {
@@ -3663,6 +3724,7 @@ export class SessionHost {
             stoppedByYou: session.stoppedByYou,
             inTurn: session.inTurn,
             starting: session.starting,
+            ...(entry.waitsForReading === true && !session.inTurn ? { waitsForReading: true as const } : {}),
             startedAt,
             mcpServers: mcp,
             /*
@@ -3717,6 +3779,7 @@ export class SessionHost {
      * Stop everything, at once (quit, upgrade): no grace, so the kill and the reap have run when this returns.
      */
     stopAll(onLeft?: (left: number) => void): Promise<void> {
+        this.#waitingStarts?.stopAll();
         const ids = [...this.#running.keys()];
         for (const id of ids) this.stop(id, { graceful: false });
         /*

@@ -6,6 +6,7 @@ import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { privateKind } from '../src/core/agent-sync.js';
 import { agentSyncFile } from '../src/main/agent-sync-file.js';
 import { agentTynnPrep } from '../src/main/agent-tynn-prep.js';
+import { startWait } from '../src/main/start-wait.js';
 
 /** The list on disk, and what the host tells the queue about an agent (Tynn #1005). */
 let dir: string;
@@ -40,7 +41,7 @@ describe('the list’s file', () => {
 
 describe('what the host says of an agent', () => {
     const PROJECT = 'project-42';
-    const rig = async (project: unknown = { tynn: { projectId: PROJECT }, agents: { atlas: { purpose: 'Keeps the maps.' } } }) => {
+    const rig = async (project: unknown = { tynn: { projectId: PROJECT }, agents: { atlas: { purpose: 'Keeps the maps.' } } }, waitMs?: number) => {
         const agent = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude', instructions: '.agents/atlas/AGENT.md' });
         await writeFile(join(dir, 'project.json'), JSON.stringify(project));
         const agents: Array<Record<string, unknown>> = [];
@@ -62,7 +63,7 @@ describe('what the host says of an agent', () => {
         const prep = agentTynnPrep({
             vaultFile: join(dir, 'vault', 'agents.json'),
             secrets: { probe: async () => ({ ok: true }), get: async (n: string) => (held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }), set: async (n: string, v: string) => { held.set(n, v); return { ok: true }; } } as never,
-            tynn: () => tynn as never, workspaces: () => [{ id: 'ws', path: dir, asleep: asleep.on }], whereabouts: () => false,
+            tynn: () => tynn as never, workspaces: () => [{ id: 'ws', path: dir, asleep: asleep.on }], whereabouts: () => false, ...(waitMs === undefined ? {} : { starts: startWait({ ms: waitMs }) }),
             onAdopted: async () => { await during.adopt?.(); },
             onTakeOverAsked: () => { asked.push(prep.bindings(agent)); },
         });
@@ -90,12 +91,12 @@ describe('what the host says of an agent', () => {
     });
 
     it('mounted by a Take Over: no answer while it mounts, and one look once it has, also when the person no longer waited', async () => {
-        const { agent, prep, during, asked } = await rig();
+        const { agent, prep, during, asked } = await rig(undefined, 20);
         const heard: unknown[] = [];
         let go = () => {};
         const held = new Promise<void>((r) => { go = r; });
         const mounting = new Promise<void>((r) => { during.adopt = async () => { heard.push(await prep.bindings(agent)); r(); await held; }; });
-        await prep.takeOver(agent, 20);
+        await prep.takeOver(agent);
         await mounting;
         expect([heard, asked.length], 'the TUI is up, and Tynn’s settings are not here yet').toEqual([[null], 0]);
         go();

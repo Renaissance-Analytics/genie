@@ -78,7 +78,7 @@ describe('readClaudeUsage: one tiny turn in the account\'s own folder', () => {
         const hang = join(folder('hang'), 'hang.cjs');
         writeFileSync(hang, 'setInterval(() => {}, 1000);');
         const started = Date.now();
-        await expect(readClaudeUsage({ configDir: folder('acct'), cwd: folder('cwd'), binary: process.execPath, binaryArgs: [hang], timeoutMs: 1_500 }))
+        await expect(readClaudeUsage({ configDir: folder('acct'), cwd: folder('cwd'), binary: process.execPath, binaryArgs: [hang], timeoutMs: 1_500, endMs: 1_000 }))
             .rejects.toThrow(/did not answer/i);
         expect(Date.now() - started).toBeLessThan(10_000);
     }, 20_000);

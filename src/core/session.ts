@@ -9,7 +9,7 @@ import { approvalFrom, type Approval } from './approval.js';
 import { approvalNoteText } from './approval-note.js';
 import { REPLAY_META, REPLAY_SUMMARY_META, toStreamEvent, type AttachmentRef, type NoticeMail, type StreamEvent } from './stream-event.js';
 import { extensionsFrom, type ProviderExtensions } from './provider-commands.js';
-import { threadKeyFor, type AgentId } from './identity.js';
+import { planStepsKept, threadKeyFor, type AgentId, type PlanStepRecord } from './identity.js';
 import type { PromptBlock } from './prompt-content.js';
 import { carriedLabel, type CarryOver } from './carry-over.js';
 import { callEndedNotice, callEndedText, callProcesses, stalledNotice, type Liveness, type RunningCall, type StalledReason, type StalledTurn } from './hung-call.js';
@@ -2382,8 +2382,8 @@ export class AgentSession {
      * be filled — the Claude Code Genie runs reports no plan of its own). Written as the SAME `plan` row a provider's plan
      * update makes, so the column, the Stream and the thread show it exactly as they would the provider's.
      */
-    reportPlan(entries: readonly { content: string; status: string }[]): void {
-        void this.#emitRow({ kind: 'plan', entries: entries.map((e) => ({ content: e.content, status: e.status })) });
+    reportPlan(entries: readonly PlanStepRecord[]): void {
+        void this.#emitRow({ kind: 'plan', entries: planStepsKept(entries) });
         this.#changed();
     }
 

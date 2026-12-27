@@ -8,6 +8,7 @@
  *                         next ones say nobody), or 'at-limits' (only once the limits were asked)
  *   standin-offline.json  there = every question about the account is an error, as Codex 0.180.0 answers with no network
  *   standin-silent.json   there = it is asked and answers nothing
+ *   standin-saves.json    there = once its input closes it still saves something, for half a second, and ends by itself
  *   standin-asked.log     what it was asked, one a line
  */
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -52,4 +53,4 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         send({ id, result: { type: 'chatgpt', loginId, authUrl: how.url ?? 'https://auth.openai.com/oauth/authorize?client_id=standin' } });
         if (how.end && !how.together) { send({ method: 'account/login/completed', params: { loginId: 'another', success: false, error: 'not this one' } }); setTimeout(() => end(loginId, how.end), 50); }
     } else if (id !== undefined) send({ id, error: { code: -32601, message: `unknown ${method}` } });
-}).on('close', () => process.exit(0));
+}).on('close', () => { if (json('saves.json')) setTimeout(() => { asked('saved'); process.exit(0); }, 500); else process.exit(0); });
