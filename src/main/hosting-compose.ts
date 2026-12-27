@@ -22,7 +22,7 @@ import type { GenRoute } from '../core/gen-router.js';
 import { frontDoorCaddyfile, hostsFilePath, type FrontDoorTls } from '../core/front-door-caddy.js';
 import { trustInstallStep } from '../core/gen-ca.js';
 import { reachDeckItems } from '../core/site-reach.js';
-import { GenCa, osTrustStore, type CaSource, type CertIssuer, type TrustStorePort } from './gen-ca.js';
+import { GenCa, osTrustStore, prepareKeys, type CaSource, type CertIssuer, type TrustStorePort } from './gen-ca.js';
 import { runV1ServicesAdoption } from './v1-services.js';
 import type { AppEnvSource } from './app-inbox-service.js';
 import { Elevator, realHostsIo, runElevatedBatch, stepOutcome, type ElevationOutcome, type PrivilegedStep } from './elevate.js';
@@ -264,9 +264,9 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
  * Genie's `.gen` CA, opened ONCE for both doors: the external Caddy serves its leaf, and the in-app browser's tunnel
  * (S7) serves the same leaf and trusts the same root. A CA that cannot be set up is a reason, never a throw.
  */
-function openGenCa(input: { caDir: string; v1CaDirs: readonly string[]; issuer: CertIssuer | undefined; now: () => number }): { ca: GenCa; error: null } | { ca: null; error: string } {
+function openGenCa(input: { caDir: string; keyFolder: string | null; v1CaDirs: readonly string[]; issuer: CertIssuer | undefined; now: () => number }): { ca: GenCa; error: null } | { ca: null; error: string } {
     try {
-        return { ca: GenCa.open({ dir: input.caDir, v1Dirs: input.v1CaDirs, now: input.now, ...(input.issuer ? { issuer: input.issuer } : {}), log: (line) => console.log(line) }), error: null };
+        return { ca: GenCa.open({ dir: input.caDir, keyFolder: input.keyFolder, v1Dirs: input.v1CaDirs, now: input.now, ...(input.issuer ? { issuer: input.issuer } : {}), log: (line) => console.log(line) }), error: null };
     } catch (error) {
         console.error(`[gen-ca] ${message(error)}`);
         return { ca: null, error: message(error) };
@@ -582,6 +582,9 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     // Genie Mail G5: the inbox book's auth directory and each workspace's default inbox credentials, bound once the book opens.
     let mail: MailService | null = null;
     const mailAuthDir = join(runtimeDir(input.userData), 'mailpit-auth');
+    // Before anything that could ask for a certificate.
+    const caDir = join(runtimeDir(input.userData), 'gen-ca');
+    const keyFolder = await prepareKeys(caDir, (line) => console.error(line));
     const engines = await ServiceRegistry.open(input.userData, driver, {
         dockerReady: () => dockerFor('work'),
         allocatePort, randomPassword: () => randomBytes(18).toString('base64url'), portFree: input.portFree ?? loopbackPortFree,
@@ -764,7 +767,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     // S7: the in-app browser opens https://<name>.gen through this door's CONNECT tunnel, terminated with Genie's leaf.
     // The CA is opened on first need — the external front door's start, or the browser's first .gen page — and once it could be.
     let genCaOpened: ReturnType<typeof openGenCa> | null = null;
-    const genCa = () => (genCaOpened?.ca ? genCaOpened : genCaOpened = openGenCa({ caDir: join(runtimeDir(input.userData), 'gen-ca'), v1CaDirs: input.v1CaDirs ?? [], issuer: input.certIssuer, now }));
+    const genCa = () => (genCaOpened?.ca ? genCaOpened : genCaOpened = openGenCa({ caDir, keyFolder, v1CaDirs: input.v1CaDirs ?? [], issuer: input.certIssuer, now }));
     let leafContexts: GenLeafContexts | null = null;
     const frontDoor = new GenRouterServer(routes, {
         tls: (host) => {

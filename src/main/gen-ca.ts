@@ -1,7 +1,11 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { createHash, createPrivateKey, createPublicKey, X509Certificate, type KeyObject } from 'node:crypto';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { renameOverSync } from '../core/atomic-rename.js';
 import { couldNotBe } from './persons-file.js';
+import { restrictPrivateDirectories } from './private-credentials.js';
+import { makePrivate } from './store.js';
 import {
     BACKDATE_MS,
     CA_VALIDITY_MS,
@@ -21,7 +25,7 @@ import { issueCa, issueLeaf, type IssuedPem } from './x509.js';
 
 /**
  * GENIE'S `.gen` CERTIFICATE AUTHORITY ON DISK — `~/.genie/runtime/gen-ca/`: `ca.crt`, `ca.key` (0600), `leaf.crt`,
- * `leaf.key` (0600), `adopted.json` when the CA came from Genie 1, `trust-prompt.json` when the person said Not now.
+ * `leaf.key` (0600), `new/` where a key is written first, `adopted.json` when the CA came from Genie 1, `trust-prompt.json` when the person said Not now.
  * The choices are core/gen-ca.ts's; this file reads the facts they need, copies, issues and writes.
  *
  * Genie 1's files are READ, never written: adoption copies the certificate and key byte for byte, so Genie 1 (still
@@ -60,10 +64,50 @@ const readOwn = (dir: string, name: string): string | null => {
     }
 };
 
-/** Write, then restrict: `mode` only applies when the file is created, so an existing file is chmod-ed too. */
-function writePrivate(path: string, data: string | Buffer): void {
-    writeFileSync(path, data, { mode: 0o600 });
-    chmodSync(path, 0o600);
+const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * BEFORE THE AUTHORITY IS OPENED (Tynn #1397), and the only thing about its keys that is waited for: the keys that are there are made the person's only, with their certificates as they are,
+ * and so is the folder the new ones start in (`new`, answered here). What cannot be done is said, and local sites go on without it: `null` is no such folder.
+ * Not the authority's own folder: whoever installs `ca.crt` for the person must be able to read it.
+ */
+export async function prepareKeys(dir: string, log: (line: string) => void): Promise<string | null> {
+    await Promise.all(['ca.key', 'leaf.key'].map((name) => makePrivate(join(dir, name))));
+    const folder = join(dir, 'new');
+    try {
+        await mkdir(dir, { recursive: true });
+        await mkdir(folder, { recursive: true, mode: 0o700 });
+        await restrictPrivateDirectories([folder]);
+        return folder;
+    } catch (error) {
+        log(`[gen-ca] the folder for new keys could not be made private, so they are written without it: ${words(error)}`);
+        return null;
+    }
+}
+
+/**
+ * A key: written in the folder prepareKeys made, so it is the person's only from its start, and moved to its place whole. Synchronous, as whoever asks for a certificate waits for it; its own
+ * permissions, beside the ones it has from that folder, follow. Without the folder it is written in place: `mode` only applies when the file is created, so an existing file is chmod-ed too.
+ */
+function writePrivate(path: string, data: string | Buffer, options: GenCaOptions): void {
+    const { keyFolder: folder } = options;
+    let moved = false;
+    if (folder) {
+        const fresh = join(folder, basename(path));
+        try {
+            rmSync(fresh, { force: true });
+            writeFileSync(fresh, data, { mode: 0o600, flag: 'wx' });
+            renameOverSync(fresh, path);
+            moved = true;
+        } catch (error) {
+            options.log?.(`[gen-ca] ${basename(path)} is written in place: ${words(error)}`);
+        }
+    }
+    if (!moved) {
+        writeFileSync(path, data, { mode: 0o600 });
+        chmodSync(path, 0o600);
+    }
+    if (folder !== undefined) void makePrivate(path);
 }
 
 const spki = (key: KeyObject): Buffer => createPublicKey(key).export({ type: 'spki', format: 'der' });
@@ -106,6 +150,8 @@ export interface GenCaOptions {
     readonly v1Dirs: readonly string[];
     readonly now: () => number;
     readonly issuer?: CertIssuer;
+    /** Where a new key starts (prepareKeys); null: there is none. */
+    readonly keyFolder?: string | null;
     readonly log?: (line: string) => void;
 }
 
@@ -159,8 +205,8 @@ export class GenCa {
             // Bytes, not text: the copy is Genie 1's file exactly, whatever its line endings.
             const cert = readFileSync(join(from, V1_CA_FILES.cert));
             const key = readFileSync(join(from, V1_CA_FILES.key));
+            writePrivate(keyPath, key, options);
             writeFileSync(certPath, cert);
-            writePrivate(keyPath, key);
             const ca = new GenCa(options, 'adopted-v1', { certPem: cert.toString('utf8'), keyPem: key.toString('utf8') });
             writeFileSync(join(options.dir, 'adopted.json'), `${JSON.stringify({ from, thumbprint: ca.thumbprint, at: new Date(now).toISOString() }, null, 2)}\n`, 'utf8');
             log(`[gen-ca] adopted Genie 1's CA from ${from} (${ca.thumbprint})`);
@@ -169,8 +215,8 @@ export class GenCa {
         const making = Date.now();
         const material = (options.issuer ?? x509Issuer).ca(now);
         const madeIn = Date.now() - making;
+        writePrivate(keyPath, material.keyPem, options);
         writeFileSync(certPath, material.certPem, 'utf8');
-        writePrivate(keyPath, material.keyPem);
         const ca = new GenCa(options, 'created', material);
         log(`[gen-ca] created a new CA in ${madeIn} ms (${ca.thumbprint}): ${choice.why}`);
         return ca;
@@ -184,8 +230,9 @@ export class GenCa {
         const need = leafNeed({ leaf: this.#leafFacts(), hosts: want, now });
         if (need !== null) {
             const issued = this.#issuer.leaf(this.#material, want, now);
+            // The key first: one that could not be written leaves the pair that was there.
+            writePrivate(this.#leafKey, issued.keyPem, this.#options);
             writeFileSync(this.#leafCert, issued.certPem, 'utf8');
-            writePrivate(this.#leafKey, issued.keyPem);
             this.#leaf = { hosts: want, notAfter: Date.parse(new X509Certificate(issued.certPem).validTo), fromCa: true };
         }
         return { certPath: this.#leafCert, keyPath: this.#leafKey, issued: need };
