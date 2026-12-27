@@ -1,5 +1,6 @@
 import { DeliveryTracker } from './delivery.js';
 import type { Delivery } from './dashboard-view.js';
+import { planStepsKept, type PlanStepRecord } from './identity.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 import { TurnNowTracker, type TurnNow } from './turn-now.js';
@@ -35,7 +36,7 @@ export class LiveReadings {
      * It stands until a plan row of this run replaces it — and survives a `rebuild`, which reads only this run's rows.
      */
     seedPlan(steps: readonly { content: string; status: string }[]): void {
-        this.#seed = steps.length > 0 ? { kind: 'plan', entries: steps.map((s) => ({ content: s.content, status: s.status })) } : null;
+        this.#seed = steps.length > 0 ? { kind: 'plan', entries: planStepsKept(steps) } : null;
         if (this.#plan === null) this.#plan = this.#seed;
     }
 
@@ -82,7 +83,7 @@ export class LiveReadings {
     }
 
     /** The current plan's steps, each `{ content, status }` (what the column draws and the `plan` tool keeps); `null` = none. */
-    get planSteps(): readonly { content: string; status: string }[] | null {
+    get planSteps(): readonly PlanStepRecord[] | null {
         if (this.#plan === null) return null;
         const steps = planStepsOf(this.#plan);
         return steps.length === 0 ? null : steps;
@@ -134,12 +135,8 @@ export function planFrom(rows: readonly TimedEvent[]): { step: number; of: numbe
 }
 
 /** A plan event's READABLE steps, `{ content, status }` only — a provider's extra fields (Codex's `priority`) are not kept. */
-export function planStepsOf(event: Extract<StreamEvent, { kind: 'plan' }>): { content: string; status: string }[] {
-    return event.entries.flatMap((e) => {
-        if (typeof e !== 'object' || e === null) return [];
-        const r = e as Record<string, unknown>;
-        return typeof r['content'] === 'string' && typeof r['status'] === 'string' ? [{ content: r['content'], status: r['status'] }] : [];
-    });
+export function planStepsOf(event: Extract<StreamEvent, { kind: 'plan' }>): PlanStepRecord[] {
+    return planStepsKept(event.entries);
 }
 
 function planOf(event: Extract<StreamEvent, { kind: 'plan' }>): { step: number; of: number; doing: string } | null {

@@ -394,6 +394,8 @@ export interface AgentViewProps {
     heldRetry?: HeldRetry | undefined;
     /** What the host will do with it while it does not run, from its row (Tynn #1164): the header says it, as the Dashboard does. */
     coming?: ComingAgent | null | undefined;
+    /** What it waits for, from its row (Tynn #1377): said in the Active Plan column. */
+    waiting?: string | null | undefined;
     /** Its provider's CLI says it is signed out (Tynn #698): Log in is offered beside Start. */
     providerSignedOut?: boolean | undefined;
     /** What is the matter with its Tynn key here (`AgentDetail.tynnKey`). */
@@ -461,7 +463,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
     chatSubject, approvalKeys = true, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
-    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
+    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, waiting = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
     // Tynn #1084: the fresh restart of an agent that cannot move is asked first.
@@ -571,7 +573,7 @@ function AgentViewBody({
     // After a restart the plan is the KEPT one (the session's `planSteps`) until this run reports its own — the rows may
     // hold no plan row at all (the owner, 2026-10-21: "The plan loaded in genie should survive a restart").
     const keptSteps = session?.planSteps ?? null;
-    const steps = useMemo(() => (keptSteps && keptSteps.length > 0 ? keptSteps.map((s) => ({ content: s.content, status: s.status, current: s.status === 'in_progress' })) : rowSteps), [keptSteps, rowSteps]);
+    const steps = useMemo(() => (keptSteps && keptSteps.length > 0 ? keptSteps.map((s) => ({ content: s.content, status: s.status, current: s.status === 'in_progress', waits: s.waits })) : rowSteps), [keptSteps, rowSteps]);
     const budget = budgetFor(session, cost, turns);
     // The provider's headroom (the board's rail row): the latest rate-limit reading in the ledger; none, no row.
     const headroom = useMemo(() => headroomOf(rows), [rows]);
@@ -1775,7 +1777,7 @@ function AgentViewBody({
                     260 of them, leaving the agent's own settings about 60. Below 520 px of the view's width it yields. */}
                 {planShown ? (
                     <div data-plan-fold="" className="hidden min-h-0 @min-[520px]:flex">
-                        <PlanColumn name={agent.name} plan={plan} steps={steps} storage={planStorage} onCollapse={onPlanCollapse} onDiscuss={onDiscussStep} room={columns.planRoom} />
+                        <PlanColumn name={agent.name} plan={plan} steps={steps} waiting={waiting} storage={planStorage} onCollapse={onPlanCollapse} onDiscuss={onDiscussStep} room={columns.planRoom} />
                     </div>
                 ) : null}
             </div>
