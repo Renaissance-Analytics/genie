@@ -164,8 +164,15 @@ try {
     await until('the popover', () => page.evaluate(`Boolean(document.querySelector(${q(POP)}))`), 10_000);
     const mainLive = await maybe('Main signed in (live)', () => page.evaluate(`Boolean(document.querySelector(${q(`${POP} [data-account="${MAIN}"] [data-action="account-switch"]`)}))`), 30_000);
     check('U2a', mainLive, 'Main offers Switch (Claude Code says the default home is signed in to it)');
+    // Main is being read when it is pressed (the panel asked): the press shows at once, and waits for that reading a few seconds at most.
+    const pressed = Date.now();
     check('U2a2', await press(`${POP} [data-account="${MAIN}"] [data-action="account-switch"]`), 'Switch on Main takes a click');
+    const shows = await maybe('the press shown', () => page.evaluate(`(() => { const s = document.querySelector(${q(`${POP} [data-account="${MAIN}"]`)}); if (s?.getAttribute('data-active') === 'true') return 'active'; return s?.querySelector('[data-action="account-switch"]')?.getAttribute('aria-busy') === 'true' ? 'working' : null; })()`), 1_000);
+    check('U2a3', Boolean(shows), 'from the press on, Main shows that it is being switched to', shows);
+    if (shows === 'working') await shot('00-switching-to-main');
     await maybe('Main active', () => page.evaluate(`Boolean(document.querySelector(${q(`${POP} [data-accounts-pane="active"] [data-account="${MAIN}"]`)}))`), 10_000);
+    const took = Date.now() - pressed;
+    check('U2a4', took < 7_000, 'Main is the active one within a few seconds, though it is being read', `${took} ms`);
     const reading = await maybe('Main active, being read', () => page.evaluate(`(() => { const s = document.querySelector(${q(`${POP} [data-accounts-pane="active"] [data-account="${MAIN}"]`)}); return s && s.querySelector('[data-account-usage-reading]') ? s.textContent : null; })()`), 6_000);
     check('U2b', Boolean(reading), 'right after the switch, Main (now active) says "Reading usage…"', reading);
     const stillOn = await maybe('the still-on banner', () => text(`${POP} [data-accounts-still-on]`), 10_000);

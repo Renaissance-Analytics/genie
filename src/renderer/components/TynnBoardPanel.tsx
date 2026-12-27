@@ -620,8 +620,8 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                         {proposeOp && proposeOp.phase === 'done' && !composing ? <OpLine op={proposeOp} /> : null}
                         {view.repositoryId !== null && !view.readOnly ? (
                             view.next !== null ? (
-                                <Button size="sm" type="button" icon="play" data-tynn-pull-next={view.next.id} title={`Run ${view.next.number ?? ''} ${view.next.title}`.trim()} onClick={pullNext}
-                                    labelClassName="truncate" className="max-w-[22rem] bg-[var(--accent)] text-[var(--accent-fg,white)] hover:opacity-90">
+                                <Button size="sm" color="violet" type="button" icon="play" data-tynn-pull-next={view.next.id} title={`Run ${view.next.number ?? ''} ${view.next.title}`.trim()} onClick={pullNext}
+                                    labelClassName="truncate" className="max-w-[22rem]">
                                     Pull next: {view.next.number} {view.next.title}
                                 </Button>
                             ) : <span data-tynn-pull-none="" className="text-[var(--fg-3)]">Nothing to pull</span>

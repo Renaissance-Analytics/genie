@@ -41,7 +41,7 @@ async function runUpdaterProcess(): Promise<void> {
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
         now: Date.now,
         quit: () => { app.quit(); },
-        recordFailure: (reason) => { writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-updater.log') }); },
+        recordFailure: (reason, to) => { writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-updater.log'), to, from: app.getVersion() }); },
         // This executable as the window started it (a dev run's app path, its switches), without the updater mode.
         relaunch: () => { spawnGenieWindow(relaunchSpec({ file: process.execPath, args: process.argv.slice(1) }, process.env), process.env); },
         log,

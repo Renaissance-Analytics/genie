@@ -51,7 +51,8 @@ export function useNoticeToasts(items: readonly DeckItem[], onBoard: ReadonlySet
     // The first render already knows what arrived under DND, so nothing flashes on boot.
     const [state, dispatch] = useReducer(noticeReducer, null, () => noticeReducer(EMPTY_NOTICES, { kind: 'items', items, onBoard, dnd }));
     useEffect(() => { dispatch({ kind: 'items', items, onBoard, dnd }); }, [items, onBoard, dnd]);
-    const view = noticeView(state, items, onBoard);
+    // Of these items already: one that comes under Do Not Disturb waits from the start, so its time is not begun (Tynn #1342).
+    const view = noticeView(noticeReducer(state, { kind: 'items', items, onBoard, dnd }), items, onBoard);
     const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
     const latest = useRef({ items, timedOut });
     latest.current = { items, timedOut };

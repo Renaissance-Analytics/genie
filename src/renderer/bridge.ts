@@ -1,3 +1,4 @@
+import type { FilesWaiting, UnsavedFile } from '../core/unsaved-files.js';
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ComplianceBridge } from '../core/compliance-view.js';
 import type { SecurityAbout } from '../core/security-notices.js';
@@ -315,6 +316,8 @@ export interface GenieBridge {
 
     /** The host asking the window to go somewhere (the tray's Settings…). Absent on a remote bridge: a remote window is not this host's tray. */
     onNavigate?(onRoute: (route: string) => void): () => void;
+    /** This separate window was asked for again (Tynn #1312): it goes to that page if nothing typed is lost. Absent on a remote bridge. */
+    onShowPage?(onRoute: (route: string) => void): () => void;
     /**
      * An agent acted in a workspace (genie#1265): the window marks the workspace and pulses its row — it never navigates
      * (core/view-requests.ts). Absent on a remote bridge for now: the host's own window shows it.
@@ -574,7 +577,7 @@ export interface GenieBridge {
         /** A new Tynn key for an agent whose key on the host no longer works (Tynn #1289); `revokeUnused`: the button that says it revokes the unused one first. Optional: an older host has none. */
         renewTynnKey?(agentId: string, revokeUnused: boolean): Promise<import('../core/tynn-key-state.js').RenewTynnKeyAnswer>;
         /** Whose value of a setting it is, the host's or Tynn's (Tynn #1005); `seen`: Tynn's as the page showed it. Optional: an older host has none. */
-        settleTynnSync?(agentId: string, choice: import('../core/agent-sync-state.js').SyncChoice | 'anew', key: import('../core/agent-sync-state.js').SyncKey | null, seen: string): Promise<import('../core/agent-sync-state.js').SyncAnswer>;
+        settleTynnSync?(agentId: string, choice: import('../core/agent-sync-state.js').SyncChoice | import('../core/agent-sync-state.js').WaitChoice | 'anew', key: import('../core/agent-sync-state.js').SyncKey | null, seen: string): Promise<import('../core/agent-sync-state.js').SyncAnswer>;
         /** What the agent hears from IssueWatch (Tynn #806). */
         setIssueWatch(agentId: string, setting: IssueWatchSetting): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** What a Claude agent may do: all tools, ask before shell commands, or edits only. Refused for a Codex agent. */
@@ -674,6 +677,21 @@ export interface GenieBridge {
             bringBack(workspaceId: string): Promise<void>;
             list(): Promise<readonly string[]>;
             onChange(listener: (popped: readonly string[]) => void): () => void;
+            /** What was typed and not saved, when a panel goes and another comes (Tynn #1312, core/unsaved-files.ts). */
+            unsaved: {
+                /** Both answer before they return: a window that closes has no time to wait. */
+                leave(workspaceId: string, files: readonly UnsavedFile[]): void;
+                take(workspaceId: string): readonly UnsavedFile[];
+                /** Something was left for the panel in this window. */
+                onLeft(listener: (workspaceId: string) => void): () => void;
+                /** The documents in this window that would be lost with it, which keep it open. */
+                hold(workspaceId: string, paths: readonly string[]): void;
+                /** This window was asked to close and stayed open for them. */
+                onAsked(listener: (workspaceId: string) => void): () => void;
+                stay(workspaceId: string): void;
+                waiting(): Promise<readonly FilesWaiting[]>;
+                onWaiting(listener: (waiting: readonly FilesWaiting[]) => void): () => void;
+            };
         };
     };
 

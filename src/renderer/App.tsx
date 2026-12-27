@@ -38,6 +38,7 @@ import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-q
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
+import { mayAskLock, useAskLockOnFocus } from './lock-ask.js';
 import { openSiteHere, siteGuestOf, useSharedSites } from './shared-sites-view.js';
 import { chatSubjectInScope, routeInScope, windowScopeOf } from '../core/workspace-window.js';
 import { TakeOverWindow } from './components/TakeOverWindow.js';
@@ -57,12 +58,13 @@ import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, SERVAB
 import { setDashboardFilter } from './dashboard-filter.js';
 import { useHostHome, withPickerStart } from './host-home.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
+import { WorkInHand } from './work-in-hand.js';
 import { fixStart, phoneStartFixes } from './start-fix.js';
 import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
-import { approvalKey, deckApproval, refusalWords } from '../core/approval-answering.js';
+import { deckApproval, refusalWords } from '../core/approval-answering.js';
 import { ALERT_KINDS, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
@@ -80,6 +82,8 @@ import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
 import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { AgentWindows, connectRemote, type RemoteClient, type RemoteState, type BrowseAbout } from './remote-bridge.js';
 import { redialer } from './remote-redial.js';
+import { lockedOutAfter, type LockedOut } from '../core/machine-lock.js';
+import { LockedOutPanel } from './components/LockedOutPanel.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
 import { HOST_MIN_BUILD } from '../core/host-version.js';
 import { ApprovalHold, ApprovalHoldContext } from './approval-hold.js';
@@ -140,7 +144,7 @@ import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
 import { complianceLink, waitingHere } from '../core/compliance-view.js';
 import type { Surface } from '../core/rail-view.js';
-import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
+import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobileLocked, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
@@ -156,6 +160,7 @@ import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
 import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
+import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
 import { useAgentFiles } from './use-agent-files.js';
@@ -425,9 +430,12 @@ function ownWindowBridge(): GenieBridge | undefined {
  * DRIVING ANOTHER MACHINE (§6.8). One client at a time; its bridge replaces the local one while
  * connected; the token a PIN pairing mints is remembered per host in this device's own storage.
  */
-function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
+function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; lockedOut: LockedOut | null; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
     const [client, setClient] = useState<RemoteClient | null>(null);
     const [state, setState] = useState<RemoteState | null>(null);
+    // The paired machine is locked (Tynn #1351): shown over every try, until it lets this window in or says something else.
+    const [lockedOut, setLockedOut] = useState<LockedOut | null>(null);
+    useEffect(() => { setLockedOut((before) => lockedOutAfter(before, state)); }, [state]);
     // The channel of the workstation this window visits, whose agent mail is the channel's (Tynn #1268); null = none, or a device paired by PIN.
     const [visiting, setVisiting] = useState<string | null>(null);
     // THE HOST DIALS OTHER MACHINES AND HOLDS THEIR TOKENS (P3.4 cut e): this window has a channel, and the addresses that are paired.
@@ -587,7 +595,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                 }
                 last.current = { url: url.url, label };
                 const opened = await link.open(url.url);
-                if (!opened.ok) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason })); return false; }
+                if (!opened.ok) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason, lockedOut: null })); return false; }
                 const transport = channelTransport(net, opened.channel);
                 const ticket = companionTicket.current;
                 const next = connectRemote(transport, auth, label || 'another screen', { ...(ticket ? { companion: ticket } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), elevationPrompt: true });
@@ -603,6 +611,8 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                 }
                 // The host's own words beat the protocol's generic close.
                 else setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: transport.closedBecause() ?? r.reason }));
+                // Locked there (Tynn #1351): this window tries again by itself, also when it was never up. A Take Over window has its ticket once.
+                if (!r.ok && next.state().lockedOut && bound !== null && ticket === null) redial.dropped();
                 return r.ok;
             });
     };
@@ -775,6 +785,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         // The link dropped (Genie 1's remote.reconnect): the same host again, with the token this device holds.
         // A Tynn workstation's Retry starts its reconnect over (Tynn #651): a skew found then keeps dialling until it is updated.
         reconnect: () => { void reconnectHost(); },
+        lockedOut,
         upgrade,
         upgradeHost: startUpgrade,
         hostUpdate: hostUpdateView,
@@ -869,6 +880,9 @@ function useMobileRemote(entry: Extract<MobileEntry, { kind: 'mobile' }>) {
     const [state, setState] = useState<RemoteState | null>(null);
     const [refusal, setRefusal] = useState<string | null>(null);
     const [everConnected, setEverConnected] = useState(false);
+    /** That machine is locked (Tynn #1351): shown until it lets this phone in, over every try. */
+    const [lockedOut, setLockedOut] = useState<LockedOut | null>(null);
+    useEffect(() => { setLockedOut((before) => lockedOutAfter(before, state)); }, [state]);
     /** This phone just paired with a PIN (not a token redial): it is shown how to keep Genie (Tynn #752). */
     const [pairedWithPin, setPairedWithPin] = useState(false);
     const current = useRef<RemoteClient | null>(null);
@@ -947,11 +961,12 @@ function useMobileRemote(entry: Extract<MobileEntry, { kind: 'mobile' }>) {
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const connected = state?.connected === true;
-    const phase = mobilePhase({ connected, everConnected, hasToken: tokenNow() !== null, refusal: refusal ?? state?.lastRefusal ?? null });
+    const phase = mobilePhase({ connected, everConnected, hasToken: tokenNow() !== null, refusal: refusal ?? state?.lastRefusal ?? null, lockedOut: lockedOut !== null });
     return {
         client,
         state,
         phase,
+        lockedOut,
         pairedWithPin,
         refusal: refusal ?? state?.lastRefusal ?? null,
         connecting: client !== null && !connected && refusal === null,
@@ -1038,6 +1053,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     if (remote.phase === 'pair') {
         return <MobilePair host={window.location.host} refusal={remote.refusal} connecting={remote.connecting} waiting={remote.state?.pairing ?? null} onConnect={({ pin, label }) => remote.pair(pin, label)} />;
     }
+    if (remote.phase === 'locked' && remote.lockedOut) return <MobileLocked lockedOut={remote.lockedOut} />;
     // A phone that holds its token — reopened from the home screen, or back from sleep — dials; it is never asked for a PIN.
     if (!bridge) return <MobileConnecting host={window.location.hostname} />;
     const reconnecting = remote.phase === 'reconnecting';
@@ -1148,7 +1164,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     }
     if (view.kind === 'compliance') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
-        const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : look === 'locked' ? 'This machine is locked.' : null;
+        const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : look === 'locked' ? 'Changes to this machine are blocked.' : null;
         return (
             <OnlyLookProvider reason={lookWords}><MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
                 <ComplianceBody bridge={bridge.compliance} workspaceId={view.workspaceId} readOnly={only} touch onOpenFile={(path) => go({ kind: 'files', workspaceId: view.workspaceId, path, file: true })}
@@ -1568,6 +1584,8 @@ function DesktopApp({ bridge }: AppProps) {
     }, [mailSignalList.length]);
     const featureAct = (action: FeatureAction): Promise<ActOutcome> =>
         (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return { ok: true as const }; }, (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
+    // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
+    useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
     // Asked for from the menu, where there is no button to say it at.
     useHostRequests(resolvedBridge, features.settings.values, () => { void featureAct({ kind: 'whatsNew.show' }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new did not open', body: r.reason }); }); });
     // The add-workspace remote choice's GitHub asks (Add workspace parity 10): sign in where Settings does it, GitHub's own
@@ -1630,6 +1648,12 @@ function DesktopApp({ bridge }: AppProps) {
     const [addBusy, setAddBusy] = useState(false);
     const navigateRef = useRef(navigate);
     navigateRef.current = navigate;
+    useEffect(() => {
+        if (!resolvedBridge?.onShowPage) return;
+        const work = new WorkInHand(document);
+        const off = resolvedBridge.onShowPage((asked) => { if (!work.held()) navigateRef.current(asked); });
+        return () => { work.stop(); off(); };
+    }, [resolvedBridge]);
     /*
      * "IT CAME WITH AGENTS" (Add workspace parity item 6; Genie 1's WorkspaceBroughtAgents): after ANY add, the `.agents/*`
      * the workspace brought and has not registered, offered for adoption over the workspace it opened. Nothing to offer =
@@ -2153,6 +2177,7 @@ function DesktopApp({ bridge }: AppProps) {
     // The panels in their own windows (§4.3): the host's list, pushed; a remote bridge has none.
     const filesWindows = resolvedBridge?.files.windows;
     const filesPopped = useFilesPopped(filesWindows);
+    const filesWaiting = useFilesWaiting(filesWindows);
     // An agent writing a file you have dirty is ASKED to pause, over its inbox (§4.3); lifted the same way.
     const tellAgent = (agent: string, text: string) => {
         void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'inbox.send', to: agent, text }).then(setFeatures).catch((error: unknown) => {
@@ -2235,7 +2260,7 @@ function DesktopApp({ bridge }: AppProps) {
             const optionId = approvalChoice(chatApprovalHere, action);
             if (!optionId || !chatDetail) return;
             e.preventDefault();
-            if (hold && (chatApprovalHere?.request ? hold.off(approvalKey(chatApprovalHere)) : hold.justPressed())) return;
+            if (hold && chatApprovalHere && !hold.answers(chatApprovalHere)) return;
             hold?.pressed();
             void answerApproval(chatDetail.agent.id, optionId, '', chatApprovalHere);
         };
@@ -2485,7 +2510,7 @@ function DesktopApp({ bridge }: AppProps) {
                 </div>
             );
         }
-        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} />;
+        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} updates={resolvedBridge?.updates} />;
     }
     // THE FLOW EDITOR IN ITS OWN WINDOW (genie#1204, Genie 1's genie#505): fancy-flow's canvas and nothing else.
     if (parsed.surface === 'flow') {
@@ -2583,6 +2608,8 @@ function DesktopApp({ bridge }: AppProps) {
                 ) : null}
                 {relayWorkstationOf(remote.bound) !== null ? (
                     <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} onMachines={() => setConnectDialog('workstations')} />
+                ) : remote.lockedOut ? (
+                    <LockedOutPanel lockedOut={remote.lockedOut} device="computer" />
                 ) : (
                     <>
                         <h1 className="text-sm font-semibold">Connecting to {tailnetHost}…</h1>
@@ -2878,6 +2905,7 @@ function DesktopApp({ bridge }: AppProps) {
             filesWorkspaceId={filesWorkspaceId}
             onToggleFilesPin={toggleFilesPin}
             filesPopped={filesPopped}
+            filesWaiting={filesWaiting}
             dockNotice={dockNotice?.kind === 'held' ? { ...dockNotice, reason: heldForSeveral(dockNotice.reason, waitingWith(dockNotice, snapshot.agents)) } : dockNotice}
             onDismissDockNotice={() => setDockNotice(null)}
             onFilesDirtyChange={setFilesDirty}

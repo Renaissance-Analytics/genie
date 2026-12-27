@@ -190,13 +190,15 @@ describe('invoke', () => {
     it('agents.settleTynnSync takes a known setting, whose value, and what was shown, and nothing else (Tynn #1005)', async () => {
         const f = fakes();
         const api = buildHostApi(f.deps);
-        for (const bad of [[], ['mine'], ['mine', 'model'], ['theirs', 'model', 'opus'], ['mine', 'threadId', 'opus'], ['tynn', 'model', 7], ['tynn', ['model'], 'opus']]) {
+        for (const bad of [[], ['mine'], ['mine', 'model'], ['theirs', 'model', 'opus'], ['mine', 'threadId', 'opus'], ['tynn', 'model', 7], ['tynn', ['model'], 'opus'], ['allow'], ['allow', null, ''], ['keep', null, 7]]) {
             expect(await api.invoke('agents.settleTynnSync', ['agent_a', ...bad])).toMatchObject({ ok: false });
         }
         expect(f.calls).toEqual([]);
         await api.invoke('agents.settleTynnSync', ['agent_a', 'tynn', 'model', 'opus']);
         await api.invoke('agents.settleTynnSync', ['agent_a', 'anew']);
-        expect(f.calls).toEqual(['agent-sync:["agent_a","tynn","model","opus"]', 'agent-sync:["agent_a","anew",null,""]']);
+        // The word on somebody else's change, by the line it was said on (Tynn #1277).
+        await api.invoke('agents.settleTynnSync', ['agent_a', 'keep', null, 'token-1']);
+        expect(f.calls).toEqual(['agent-sync:["agent_a","tynn","model","opus"]', 'agent-sync:["agent_a","anew",null,""]', 'agent-sync:["agent_a","keep",null,"token-1"]']);
     });
 
     it('agents.renewTynnKey revokes an unused key only for an explicit true (Tynn #1289)', async () => {

@@ -1,3 +1,4 @@
+import type { FilesWaiting, UnsavedFile } from '../core/unsaved-files.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import { contextBridge, ipcRenderer } from 'electron';
 import { LOCAL_FRAME_CHANNELS, type LocalFramePort } from '../core/local-frame.js';
@@ -29,6 +30,12 @@ const bridge: PreloadBridge = {
         const listener = (_event: unknown, route: string): void => onRoute(route);
         ipcRenderer.on('genie:navigate', listener);
         return () => ipcRenderer.removeListener('genie:navigate', listener);
+    },
+    // This window was asked for again, on a page it may have left (Tynn #1312).
+    onShowPage: (onRoute) => {
+        const listener = (_event: unknown, route: string): void => onRoute(route);
+        ipcRenderer.on('genie:show-page', listener);
+        return () => ipcRenderer.removeListener('genie:show-page', listener);
     },
     // An agent acted in a workspace (genie#1265): the window marks it and never moves (core/view-requests.ts).
     onWorkspacePulse: (onPulse) => {
@@ -133,6 +140,28 @@ const bridge: PreloadBridge = {
                 const handler = (_e: unknown, popped: readonly string[]) => listener(popped);
                 ipcRenderer.on('genie:files-windows-changed', handler);
                 return () => { ipcRenderer.removeListener('genie:files-windows-changed', handler); };
+            },
+            unsaved: {
+                leave: (workspaceId, files) => { ipcRenderer.sendSync('genie:files-unsaved-leave', workspaceId, files); },
+                take: (workspaceId) => ipcRenderer.sendSync('genie:files-unsaved-take', workspaceId) as readonly UnsavedFile[],
+                onLeft: (listener) => {
+                    const handler = (_e: unknown, workspaceId: string) => listener(workspaceId);
+                    ipcRenderer.on('genie:files-unsaved-left', handler);
+                    return () => { ipcRenderer.removeListener('genie:files-unsaved-left', handler); };
+                },
+                hold: (workspaceId, paths) => { ipcRenderer.sendSync('genie:files-unsaved-hold', workspaceId, paths); },
+                onAsked: (listener) => {
+                    const handler = (_e: unknown, workspaceId: string) => listener(workspaceId);
+                    ipcRenderer.on('genie:files-unsaved-asked', handler);
+                    return () => { ipcRenderer.removeListener('genie:files-unsaved-asked', handler); };
+                },
+                stay: (workspaceId) => { ipcRenderer.send('genie:files-unsaved-stay', workspaceId); },
+                waiting: () => ipcRenderer.invoke('genie:files-unsaved-waiting') as Promise<readonly FilesWaiting[]>,
+                onWaiting: (listener) => {
+                    const handler = (_e: unknown, waiting: readonly FilesWaiting[]) => listener(waiting);
+                    ipcRenderer.on('genie:files-unsaved-waiting-changed', handler);
+                    return () => { ipcRenderer.removeListener('genie:files-unsaved-waiting-changed', handler); };
+                },
             },
         },
     },

@@ -61,12 +61,14 @@ export interface DeckAnswerPorts {
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
+    /** The person's word on what somebody else let an agent do (Tynn #1277); a refusal is thrown in words. Absent or undefined = this caller may not say it. */
+    readonly agentWider?: ((agentId: string, choice: 'allow' | 'keep', token: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | undefined;
     /** Save now a chat that is not being saved (Tynn #1251); a refusal is thrown in words. */
     readonly saveChat?: (agentId: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** A turn Genie ended as stalled (Tynn #855): Stop or Restart the agent, or Dismiss; `false` when there is no such item. */
     readonly stalledTurns?: { act(agentId: string, action: 'stop' | 'restart' | 'dismiss'): Promise<boolean> };
     /** `deckItems`: the window's own record of them, the items an answer to one is resolved against (Tynn #861). */
-    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null> };
+    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null> };
 }
 
 const NEEDS_WINDOW = (what: string): string => `${what} needs Genie’s window on this machine: open Genie there`;
@@ -247,6 +249,12 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.attach) throw new Error('this Genie keeps no record of what it could not restore; nothing was done');
             await ports.attach.answer(command.id, command.optionId);
             break;
+        case 'agent-wider': {
+            if (!ports.agentWider) throw new Error('only someone with full control of this Genie can answer this');
+            const said = await ports.agentWider(command.agentId, command.choice, command.token);
+            if (!said.ok) throw new Error(said.reason);
+            break;
+        }
         case 'save-chat': {
             if (!ports.saveChat) throw new Error('this Genie cannot save that chat from here; nothing was done');
             const saved = await ports.saveChat(command.agentId);
@@ -282,6 +290,12 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.mainErrors?.openLog) throw new Error(NEEDS_WINDOW('opening the log'));
             const failed = await (command.id ? ports.mainErrors.openLog(command.id) : ports.mainErrors.openLog());
             if (failed !== null) throw new Error(`Genie could not open the log: ${failed}`);
+            break;
+        }
+        case 'open-launcher-updates': {
+            if (!ports.mainErrors?.openUpdates) throw new Error(NEEDS_WINDOW('opening the Updates window'));
+            const failed = await ports.mainErrors.openUpdates(command.id);
+            if (failed !== null) throw new Error(failed);
             break;
         }
         case 'report-main-error': {
