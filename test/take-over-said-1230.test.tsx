@@ -64,7 +64,7 @@ describe('the press', () => {
         expect(one(BUTTON).getAttribute('aria-busy')).toBe('true');
         expect(one(BUTTON).querySelector('.animate-spin')).not.toBeNull();
         expect(notice()?.dataset['takeOverNotice']).toBe('opening');
-        expect(notice()?.textContent).toMatch(/Opening atlas/);
+        expect(notice()?.textContent).toMatch(/Opening atlas.*This can take a few seconds/);
         await press(BUTTON);
         expect(asked.map((a) => a.agentId)).toEqual([AGENT]);
         expect(one(BUTTON).getAttribute('aria-busy')).toBe('true');

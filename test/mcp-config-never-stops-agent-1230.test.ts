@@ -5,6 +5,7 @@ import type { McpServer } from '@particle-academy/prism-acp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import { hostAgentKeys } from '../src/main/host-agent-keys.js';
+import { startWait } from '../src/main/start-wait.js';
 import { mcpPolicyOptions } from '../src/main/session-host.js';
 import { TYNN_TOML_BEGIN, TYNN_TOML_END } from '../src/main/tynn-agent-token.js';
 import { writeWorkspaceConfig } from '../src/main/workspace-config-sync.js';
@@ -41,8 +42,8 @@ const linkFolder = async (file: string, text: string): Promise<string> => {
     return target;
 };
 
-/** `takeOverWaitMs` only where Tynn never answers: a key that is made takes about 160 ms on Windows, where the private files take their time. */
-function keys({ signedIn = true, takeOverWaitMs }: { readonly signedIn?: boolean; readonly takeOverWaitMs?: number } = {}) {
+/** `waitMs` only where Tynn never answers: a key that is made takes about 160 ms on Windows, where the private files take their time. */
+function keys({ signedIn = true, waitMs }: { readonly signedIn?: boolean; readonly waitMs?: number } = {}) {
     const state = { minted: 0, requests: 0 }, tynn = { signedIn, slow: null as Promise<void> | null };
     const rows: Array<{ id: string; name: string; external_id: string; status: string; tokens: Array<{ public_id: string; active: boolean }> }> = [];
     const held = new Map<string, string>();
@@ -61,7 +62,7 @@ function keys({ signedIn = true, takeOverWaitMs }: { readonly signedIn?: boolean
             const publicId = String(state.minted).padStart(26, '0'); row.tokens.push({ public_id: publicId, active: true });
             return answer({ token: `rpk_${publicId}.${'a'.repeat(64)}`, mcp_url: managed.url, agent: { id: row.id } });
         } };
-    const read = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }], ...(takeOverWaitMs === undefined ? {} : { takeOverWaitMs }),
+    const read = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }], ...(waitMs === undefined ? {} : { starts: startWait({ ms: waitMs }) }),
         keychain: { probe: async () => ({ ok: true as const }),
             get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; },
             set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; }, delete: async (name: string) => { held.delete(name); return { ok: true as const }; } } });
@@ -159,21 +160,22 @@ describe('Take Over asks for the agent’s own key, and changes nothing its sess
     });
 
     it('Tynn is slow: the key it already has is used when the wait ends', async () => {
-        const t = keys({ takeOverWaitMs: 150 }); await linked();
+        const t = keys({ waitMs: 1_500 }); await linked();
         const agent = agentOf('claude'), session = await t.start(agent);
         t.tynn.slow = new Promise(() => {});
         expect(await t.keys.takeOver(agent)).toEqual({ server: session.servers[0], why: null });
     });
 
-    it('Tynn is slow and it has none yet: that is said, and the end of the wait cuts nothing off: its session gets the one key', async () => {
-        const t = keys({ takeOverWaitMs: 150 }); await linked();
+    it('Tynn is slow and it has none yet: that is said, and the end of the wait cuts nothing off: the one key is made, and its session gets it', async () => {
+        const t = keys({ waitMs: 150 }); await linked();
         const agent = agentOf('claude');
         let answer: () => void = () => {};
         t.tynn.slow = new Promise((done) => { answer = done; });
         const takeOver = t.keys.takeOver(agent), session = t.start(agent);
         expect(await takeOver).toEqual({ server: null, why: 'offline' });
+        expect((await session).servers, 'they wait together (Tynn #1356)').toEqual([]);
         answer();
-        expect(bearer((await session).servers)[0]).toMatch(/^Bearer rpk_/);
+        await expect.poll(async () => bearer((await t.start(agent)).servers)[0], { timeout: 10_000 }).toMatch(/^Bearer rpk_/);
         expect(t.state.minted).toBe(1);
     });
 
