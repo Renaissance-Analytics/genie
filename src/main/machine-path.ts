@@ -23,6 +23,8 @@ export interface MachinePathPorts {
     readonly home: string;
     /** The fixed `current` entries (core/toolchain-defaults.ts `defaultPathEntries`). */
     readonly entries: readonly string[];
+    /** Those of them a later Genie added: one that is not on it yet is said, never put there without a press (Tynn #1396). */
+    readonly later?: readonly string[];
     readonly fs: MachinePathFs;
     readonly run: CommandRunner;
 }
@@ -75,7 +77,7 @@ function shellTexts(ports: MachinePathPorts): { texts: Map<string, string | null
 }
 
 /** Whether the entries are on the machine's PATH now, and where. */
-export async function machinePathStatus(ports: MachinePathPorts): Promise<{ applied: boolean; where: string[] }> {
+export async function machinePathStatus(ports: MachinePathPorts): Promise<{ applied: boolean; where: string[]; missing?: string[] }> {
     if (ports.platform === 'win32') {
         const raw = await readWindowsPath(ports);
         return raw !== null && windowsPathHas(raw, ports.entries) ? { applied: true, where: [WHERE_WINDOWS] } : { applied: false, where: [] };

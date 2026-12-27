@@ -120,6 +120,7 @@ describe('the client and the browser packages', () => {
         'resources/app.asar': 'asar',
         'resources/app.asar.unpacked/node_modules/node-pty/lib/index.js': 'pty',
         'resources/bin/genie-launch.exe': 'old launcher',
+        'resources/bin/composer.exe': 'composer',
         'resources/runtime/caddy.exe': 'caddy',
         'resources/runtime/caddy': 'caddy',
         'resources/icon.png': 'icon',
@@ -143,7 +144,7 @@ describe('the client and the browser packages', () => {
         expect(files).toContain('resources/app.asar');
         expect(files).toContain('resources/icon.png');
         for (const f of licencePaths('client')) expect(files).toContain(f);
-        expect(files.filter((f) => /genie-launch|caddy/.test(f))).toEqual([]);
+        expect(files.filter((f) => /genie-launch|caddy|composer/.test(f))).toEqual([]);
     });
 
     it('the browser is its own track with NO second copy of the app: browser.json, and its manifest names the client it runs on', async () => {
@@ -171,6 +172,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
             'icudtl.dat': 'icu', 'v8_context_snapshot.bin': 'v8', 'libffmpeg.so': 'ffmpeg', 'ffmpeg.dll': 'ffmpeg', 'resources.pak': 'pak',
             'LICENSE.electron.txt': 'the licence of Electron', 'LICENSES.chromium.html': 'the credits of Chromium',
             'resources/app.asar': 'asar',
+            ...(platform === 'win32' ? { 'resources/bin/composer.exe': 'composer' } : {}),
             'resources/app.asar.unpacked/node_modules/@napi-rs/keyring-own/keyring.node': 'native keyring',
         });
         // The asar's contents, extracted (scripts/build-track-packages.mjs does it with @electron/asar).
@@ -204,6 +206,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
             'app/node_modules/@napi-rs/keyring-own/index.js',
             'app/package.json',
             `resources/runtime/${platform === 'win32' ? 'caddy.exe' : 'caddy'}`,
+            ...(platform === 'win32' ? ['resources/bin/composer.exe'] : []),
         ].sort();
         expect(files).toEqual(expected);
         expect(await readFile(join(out, programName('host', platform)), 'utf8')).toBe('electron binary');
@@ -233,7 +236,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
 describe('what each package must hold, and must not', () => {
     const winHostRequired = [
         'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources/runtime/LICENSE.caddy.txt',
-        'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/dist/main/host-identity.json', 'app/package.json', 'resources/runtime/caddy.exe',
+        'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/dist/main/host-identity.json', 'app/package.json', 'resources/runtime/caddy.exe', 'resources/bin/composer.exe',
         'app/node_modules/@particle-academy/fancy-pty/bin/win32-x64/fancy-pty-helper.exe',
         'app/node_modules/@napi-rs/keyring-win32-x64-msvc/keyring.win32-x64-msvc.node',
         'app/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe',
