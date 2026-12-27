@@ -20,6 +20,8 @@ export const REST_MS = 2 * 60_000;
 export const UNREAD_MS = 10 * 60_000;
 /** Something Genie cannot see (a test run, an agent on another computer), with no time given. */
 export const OUTSIDE_MS = 30 * 60_000;
+/** Never looked at again sooner than this. */
+const LOOK_MS = 1_000;
 /** A silence of this length ends an exchange: whoever writes next opens a new one. */
 const EXCHANGE_MS = 12 * 60 * 60_000;
 /** Mail older than this is waited for no more. */
@@ -159,8 +161,8 @@ type Judged = { readonly is: 'works' | 'asks' } | { readonly is: 'soon'; readonl
 
 export class AgentWaits {
     readonly #ports: AgentWaitsPorts;
-    /** Since when each one that somebody waits for is at rest. */
-    readonly #rest = new Map<string, number>();
+    /** Since when each one that somebody waits for is at rest, as each of those sees it: in a circle they do not see the same. */
+    readonly #rest = new Map<string, { readonly on: string; readonly since: number }>();
     readonly #kept = new Set<string>();
     /** The mails whose turn is over, of those waited for only that long. */
     readonly #over = new Set<string>();
@@ -206,14 +208,15 @@ export class AgentWaits {
 
     #judge(wait: Wait, path: readonly string[], waiters: readonly string[]): Judged {
         const b = wait.on!, at = this.#ports.helper(b), now = this.#ports.now();
-        if (at !== 'rests') this.#rest.delete(b);
+        const seen = `${path[0]!} ${b}`;
+        if (at !== 'rests') this.#rest.delete(seen);
         if (at === 'works' || at === 'asks') return { is: at };
         if (FOR_GOOD.includes(at)) return { is: 'over', why: at as OverWhy };
         // Its mail is on its way to it, and starts it.
         if (!wait.read) return wait.since + UNREAD_MS > now ? { is: 'soon', at: wait.since + UNREAD_MS } : { is: 'over', why: 'unread' };
         if (at !== 'rests') return { is: 'over', why: at as OverWhy };
         // It waits itself: it works as long as that goes on, and when that ends it hears of it first. Its rest begins after that.
-        const goesOn = (): Judged => { this.#rest.delete(b); return { is: 'works' }; };
+        const goesOn = (): Judged => { this.#rest.delete(seen); return { is: 'works' }; };
         let circle: readonly string[] | null = null;
         for (const w of this.#ports.waits(b)) {
             if (w.on === null) { if ((w.until ?? w.since + OUTSIDE_MS) > now) return goesOn(); continue; }
@@ -224,8 +227,8 @@ export class AgentWaits {
             if (further.is === 'works' || further.is === 'asks') return goesOn();
             if (!w.told && waiters.includes(b)) { if (further.is !== 'over' || further.why !== 'circle') return goesOn(); circle = further.circle ?? null; }
         }
-        const since = this.#rest.get(b) ?? now;
-        this.#rest.set(b, since);
+        const since = this.#rest.get(seen)?.since ?? now;
+        this.#rest.set(seen, { on: b, since });
         const over = since + REST_MS <= now;
         if (circle !== null && circle.includes(path[0]!)) {
             // Nobody in it works. The one that waits longest hears of it, and goes on for all of them.
@@ -241,7 +244,7 @@ export class AgentWaits {
     check(): void {
         this.#timer?.();
         this.#timer = null;
-        for (const id of [...this.#rest.keys()]) if (this.#ports.helper(id) !== 'rests') this.#rest.delete(id);
+        for (const [seen, { on }] of [...this.#rest]) if (this.#ports.helper(on) !== 'rests') this.#rest.delete(seen);
         const waiters = this.#ports.waiters(), words = new Map<string, string>();
         let next = Infinity;
         for (const id of [...this.#kept]) if (!waiters.includes(id)) this.#kept.delete(id);
@@ -261,7 +264,7 @@ export class AgentWaits {
 
     #at(when: number): void {
         this.#timer?.();
-        this.#timer = this.#ports.schedule(Math.max(0, when - this.#ports.now()), () => { this.#timer = null; this.check(); });
+        this.#timer = this.#ports.schedule(Math.max(LOOK_MS, when - this.#ports.now()), () => { this.#timer = null; this.check(); });
     }
 
     stop(): void { this.#timer?.(); this.#timer = null; }
