@@ -11,8 +11,11 @@ import { parseAst } from 'vite';
 export interface Painted {
     file: string;
     line: number;
-    /** `background`: a colour of its own over Fancy's. `text`: Fancy's colour, with another text colour than Fancy's on it. */
-    what: 'background' | 'text';
+    /**
+     * `background`: a colour of its own over Fancy's. `text`: Fancy's colour, with another text colour than Fancy's on it.
+     * `edge`: a tint that is there in the dark theme, while its coloured border or text is not.
+     */
+    what: 'background' | 'text' | 'edge';
     classes: string[];
 }
 
@@ -22,6 +25,10 @@ const kids = (n: N): N[] => Object.entries(n).flatMap(([k, v]) => (k === 'type' 
 const BUTTONS = new Set(['Button', 'HostButton', 'WordButton']);
 /** The greys a surface is made of: a Button in one of these is meant to be plain, and is in both themes. */
 const PLAIN = /^bg-(?:transparent|\[var\(--(?:bg-\d|surface(?:-raised)?)\)\](?:\/\d+)?)$/;
+/** See-through, or the colour a swatch offers. */
+const TINT = /color-mix|\/\d+$|^bg-\[var\(--ws\)\]$/;
+/** A border or a text in a colour that means something, not in one of the greys. */
+const COLOURED_EDGE = /^(?:border|text)-\[var\(--(?!border-|fg-)[\w-]+\)\]/;
 const TEXT_COLOUR = /^(?:dark:)?text-(?:white|black|\[var\(--|[a-z]+-\d{2,3}\b)/;
 
 export function paintedButtons(files: ReadonlyMap<string, string>): Painted[] {
@@ -62,10 +69,14 @@ export function paintedButtons(files: ReadonlyMap<string, string>): Painted[] {
                 const ghost = variant.length > 0 && variant.every((v) => v === 'ghost');
                 const classes = [...new Set(said('className').join(' ').split(/\s+/).filter(Boolean))];
                 const line = text.slice(0, n.start).split('\n').length;
-                // A tint that says its own dark colour too is there in both themes; a solid colour is Fancy's to give.
-                const dark = classes.some((c) => c.startsWith('dark:bg-'));
-                const own = classes.filter((c) => c.startsWith('bg-') && !PLAIN.test(c) && !(dark && /color-mix|\/\d+$/.test(c)));
+                // A tint, or a swatch, that says the same colour for the dark theme is there in both; a solid colour is Fancy's to give.
+                const hue = (c: string) => c.replace(/\/\d+$/, '');
+                const inDark = new Set(classes.filter((c) => c.startsWith('dark:')).map((c) => hue(c.slice('dark:'.length))));
+                const paint = classes.filter((c) => c.startsWith('bg-') && !PLAIN.test(c));
+                const own = paint.filter((c) => !(TINT.test(c) && inDark.has(hue(c))));
                 if (!ghost && own.length > 0) found.push({ file, line, what: 'background', classes: own });
+                const edges = classes.filter((c) => COLOURED_EDGE.test(c) && !inDark.has(hue(c)));
+                if (!ghost && paint.length > 0 && own.length === 0 && edges.length > 0) found.push({ file, line, what: 'edge', classes: edges });
                 const over = classes.filter((c) => TEXT_COLOUR.test(c));
                 if (!ghost && isN(attr('color')) && over.length > 0) found.push({ file, line, what: 'text', classes: over });
             }
