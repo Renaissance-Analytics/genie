@@ -70,7 +70,7 @@ describe('two agents wait, and one has the notice', () => {
 });
 
 it('a chat folded away does not have its request on the screen: the keys answer it once the chat is opened', () => {
-    window.innerWidth = 720;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 720 });
     chatOn(FIRST, [FIRST], { ...EMPTY_FEATURES, settings: { ...EMPTY_FEATURES.settings, values: { do_not_disturb: true } } } as unknown as typeof EMPTY_FEATURES);
     const one: Approval = { question: FIRST.title, request: 'req_a1', options };
     later(1_500);
