@@ -68,8 +68,8 @@ export interface ConfigFs {
     write(path: string, text: string): Promise<void>;
     /** The person's only from now on; one they made read-only stays read-only. */
     tighten(path: string): Promise<void>;
-    /** For a text with a key in it: written as a new file of the person's, which then takes the name. */
-    replace(path: string, text: string): Promise<void>;
+    /** For a text with a key in it: written as a new file of the person's, which then takes the name. Whether it is the person's only: a drive that keeps no permissions stops no write. */
+    replace(path: string, text: string): Promise<boolean>;
     /** What `replace` left beside it when Genie was ended in the middle, by exactly its name. Only while nobody writes the file. */
     clearLeft(path: string): Promise<void>;
 }
@@ -105,10 +105,13 @@ export function nodeConfigFs(workspacePath: string): ConfigFs {
                     await tighten(path);
                     if (!await isOwnerOnlyFile(path)) throw new ConfigFileError('unavailable', 'could not be made yours only, so Genie left it as it is');
                     await inPlace(path, text);
-                    return;
+                    return true;
                 }
             }
-            await writeTextPrivate(path, text, { onAnyDrive: true });
+            let own = true;
+            await writeTextPrivate(path, text, { onAnyDrive: true, notPrivate: () => { own = false; } });
+            // Windows was asked as the file was made. Elsewhere a drive takes the mode and does not keep it.
+            return own && (process.platform === 'win32' || await isOwnerOnlyFile(path));
         }),
         clearLeft: async (path) => {
             const folder = dirname(path);

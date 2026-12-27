@@ -139,9 +139,9 @@ export async function makePrivate(file: string, mode: number = PRIVATE_FILE.mode
 
 /**
  * A secret in a file of its own text (host.token, mcp-endpoint.json, a workspace's MCP files): the new file beside it is the person's only before the text goes in, and whole before it has the name.
- * `onAnyDrive`: a drive that keeps no permissions stops the write no more than it stops makePrivate; it is said.
+ * `onAnyDrive`: a drive that keeps no permissions stops the write no more than it stops makePrivate; it is said, and `notPrivate` is told.
  */
-export async function writeTextPrivate(file: string, text: string, { onAnyDrive = false, create = createPrivateFile }: { readonly onAnyDrive?: boolean; readonly create?: (path: string) => Promise<void> } = {}): Promise<void> {
+export async function writeTextPrivate(file: string, text: string, { onAnyDrive = false, notPrivate, create = createPrivateFile }: { readonly onAnyDrive?: boolean; readonly notPrivate?: () => void; readonly create?: (path: string) => Promise<void> } = {}): Promise<void> {
     await mkdir(dirname(file), { recursive: true });
     const tmp = privateTemp(file);
     try {
@@ -151,6 +151,7 @@ export async function writeTextPrivate(file: string, text: string, { onAnyDrive 
             console.error(`[genie] could not make ${file} private: ${error instanceof Error ? error.message : String(error)}`);
             await rm(tmp, { force: true });
             await writeFile(tmp, '', { flag: 'wx' });
+            notPrivate?.();
         }
         await writeFile(tmp, text, { encoding: 'utf8', flag: 'r+' });
         await renameOver(tmp, file);

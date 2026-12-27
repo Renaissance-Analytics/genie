@@ -18,6 +18,9 @@ export interface WorkspaceConfigRequest {
     readonly endpoint: { readonly url: string; readonly token: string };
 }
 
+/** The MCP file each target writes, by the target's id. */
+const MCP_FILE_OF: ReadonlyMap<string, string> = new Map([['claude', '.mcp.json'], ['cursor', '.cursor/mcp.json'], ['codex', '.codex/config.toml']]);
+
 /** One at a time per workspace, in order. A failure does not stop what follows. */
 export function configWriter(): <T>(path: string, run: () => Promise<T>) => Promise<T> {
     const work = new Map<string, Promise<unknown>>();
@@ -31,11 +34,14 @@ export function configWriter(): <T>(path: string, run: () => Promise<T>) => Prom
 
 /**
  * EACH FILE STANDS ALONE (Tynn #1230): one Genie cannot read or save is left as it is and named, and the others, the Stop hook
- * and .gitignore are written all the same. The three MCP files are never read or written through a link, and only the person can open them.
+ * and .gitignore are written all the same. The three MCP files are never read or written through a link, and only the person can open them:
+ * one on a drive that keeps no permissions is written too, for agents to have their tools, and its result says so.
  */
 export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: WorkspaceConfigRequest): Promise<SyncResult[]> {
     const own = nodeConfigFs(workspacePath);
     const mcpFiles = new Set(AGENT_MCP_FILES.map((file) => join(workspacePath, file).replace(/\\/g, '/')));
+    /** The MCP files written, or left as they were, that are not the person's only. */
+    const notPrivate = new Set<string>();
     // Only a missing file is empty: one that cannot be opened is not written over.
     const read = async (p: string): Promise<string | null> => {
         if (mcpFiles.has(p)) return own.read(p);
@@ -49,8 +55,10 @@ export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: W
         write: async (p: string, text: string) => {
             if (mcpFiles.has(p)) {
                 const there = await own.read(p);
-                if (there === text) { if (!await isOwnerOnlyFile(p)) await own.tighten(p); return; }
-                await own.replace(p, text);
+                if (there !== text) { if (!await own.replace(p, text)) notPrivate.add(p); return; }
+                if (await isOwnerOnlyFile(p)) return;
+                await own.tighten(p);
+                if (!await isOwnerOnlyFile(p)) notPrivate.add(p);
                 return;
             }
             // As it is already: a CLI that watches it hears nothing.
@@ -66,7 +74,10 @@ export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: W
     try { await writeAgentGitignore({ workspacePath }); }
     catch (error) { ignored.push({ id: 'gitignore', label: '.gitignore', ok: false, error: (error as Error).message }); }
     const written = await configSync(configSyncTargets({ workspacePath, fs, flags }), { GENIE_MCP_URL: endpoint.url, GENIE_MCP_TOKEN: endpoint.token });
-    return [...ignored, ...written];
+    return [...ignored, ...written.map((r) => {
+        const file = MCP_FILE_OF.get(r.id);
+        return file !== undefined && [...notPrivate].some((p) => p.endsWith(`/${file}`)) ? { ...r, notPrivate: file } : r;
+    })];
 }
 
 /**
