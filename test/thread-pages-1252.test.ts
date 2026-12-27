@@ -91,6 +91,8 @@ describe('a page of messages from before the ledger', { timeout: 60_000 }, () =>
             ...(n % 7 === 0 ? [{ kind: 'divider', variant: 'compaction', before: 9000, after: 1200 }, debug(n), { kind: 'divider', variant: 'compaction', before: 9000, after: 1200 }, tool(n), { kind: 'divider', variant: 'compaction', before: 9000, after: 1200 }] : []),
             ...(n % 5 === 0 ? [{ kind: 'stopped', n, by: 'you' }] : []),
             ...(n % 6 === 0 ? [{ kind: 'notice', level: 'info', message: 'Moved', carried: { text: `what was said ${n}` } }] : []),
+            // A helper's end (Tynn #1426).
+            ...(n % 7 === 0 ? [{ kind: 'notice', level: 'info', message: `Helper finished ${n}`, helper: { id: 'h1', call: null, on: 'x', outcome: 'finished', since: 1, at: 2, report: '' } }] : []),
             ...(n % 4 === 0 ? [{ ...said('you', `queued ${n}`), pending: { id: `q${n}`, content: [{ type: 'text', text: 'x' }] } }, tool(n), { kind: 'prompt_delivery', id: `q${n}`, status: 'sent' }] : []),
             ...tools(n % 11),
         ];

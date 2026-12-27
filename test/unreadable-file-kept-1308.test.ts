@@ -487,6 +487,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'genie-instructions.ts': [1, OWN],
     'genie-running-file.ts': [2, OWN],
     'github-account.ts': [2, OWN],
+    'helper-links.ts': [1, OWN],
     'host-directory-window.ts': [1, OWN],
     'host-identity.ts': [1, OWN],
     // The project of the workspace a damaged entry names: unread leaves it in doubt, and nothing is written (Tynn #1315).
