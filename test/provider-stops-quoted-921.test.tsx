@@ -163,6 +163,10 @@ describe('the stop line shows it as quoted provider text', () => {
         return html.slice(html.indexOf('data-stream-error'));
     };
 
+    it('the agent view: its icon stands at the first line, not halfway down a long reason (Tynn #1365)', () => {
+        expect(viewHtml(stopOf(SAID))).toMatch(/^data-stream-error=""[^>]*><div class="flex items-start /);
+    });
+
     for (const [where, render] of [['the chat', chatHtml], ['the agent view', viewHtml]] as const) {
         it(`${where}: the provider’s message in a quote marked as the provider’s, apart from Genie’s sentence, with its details`, () => {
             const line = render(stopOf(SAID));

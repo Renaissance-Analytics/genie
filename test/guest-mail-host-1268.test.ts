@@ -272,10 +272,10 @@ describe('who sends none, and sees no agent', () => {
         expect((await v.write('open@garden')).ok).toBe(true);
     });
 
-    it('any guest while this machine is locked', async () => {
+    it('any guest while changes are blocked here', async () => {
         const v = await visitor(WHOLE);
         host.remote.lock();
-        await refusedBoth(v, 'studio is locked: it takes no agent mail');
+        await refusedBoth(v, 'changes are blocked on studio, so it takes no agent mail');
     });
 
     it('a guest nobody has let in yet', async () => {

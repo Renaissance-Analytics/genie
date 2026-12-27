@@ -1,9 +1,13 @@
 import type { AgentId, AgentRecord } from '../core/identity.js';
-import { PlanKeepalive, type KeepGoingState, type TurnEndCause } from '../core/plan-keepalive.js';
+import { AgentWaits, UNREAD_MS, mailPairs, planKey, waitsOf, type HelperAt, type MailPairs, type Reading, type Wait } from '../core/agent-waits.js';
+import { isPeer } from '../core/cross-station.js';
+import { asAgentId } from '../core/identity.js';
+import { PlanKeepalive, skipReason, type KeepGoingState, type TurnEndCause } from '../core/plan-keepalive.js';
 import type { LiveSession } from '../core/roster.js';
 import { TurnStallWatchdog, stallMsFrom } from '../core/turn-stall.js';
 import { runningCallWords, stallNoticeText, stalledAutoRestartFrom, toolTimeoutMsFrom, type StalledTurnBook } from '../core/hung-call.js';
 import type { HostRegistry } from './host-registry.js';
+import type { InboxStore } from './inbox-store.js';
 import type { SessionHost } from './session-host.js';
 import type { SettingsStore } from './settings-store.js';
 
@@ -43,7 +47,32 @@ export function keepGoingStateOf(
     };
 }
 
+/** How an agent that somebody waits for stands, by the host's own answers (core/agent-waits.ts, Tynn #1377). */
+export function helperAt(p: {
+    readonly host: KeepaliveHostView & { inTurn(agentId: AgentId): boolean };
+    readonly known: (agentId: AgentId) => 'here' | 'asleep' | 'gone';
+    readonly asked: (agentId: AgentId) => boolean;
+    /** Something is on its way to it: mail it has not taken, or a nudge. */
+    readonly toCome: (agentId: AgentId) => boolean;
+}, id: AgentId): HelperAt {
+    const known = p.known(id);
+    if (known !== 'here') return known;
+    if (p.asked(id)) return 'asks';
+    const live = p.host.probe(id);
+    // Not running: its mail starts it, and a restart is over in a moment. One that stays away rests.
+    if (!live || !live.running) return live?.account?.restarting === true || p.toCome(id) ? 'works' : 'rests';
+    if (live.pendingApproval !== null) return 'asks';
+    if (p.host.inTurn(id) || live.starting === true || (live.background ?? 0) !== 0 || live.overloadRetry) return 'works';
+    const end = p.host.lastTurnEnd(id);
+    if (end === 'held' || end === 'signed-out') return end;
+    if (p.toCome(id)) return 'works';
+    if (end === 'failed') return 'failed';
+    return end === 'stopped' && p.host.stoppedByYou(id) ? 'stopped' : 'rests';
+}
+
 export interface HostPlanKeepalive {
+    /** What the agent waits for, in words, while it does (Tynn #1377). */
+    waiting(agentId: AgentId): string | null;
     /** A turn ended: `replied`, or a stop Genie did itself. */
     turnEnded(agentId: AgentId, cause: TurnEndCause): void;
     /** The person wrote to an agent. */
@@ -53,7 +82,11 @@ export interface HostPlanKeepalive {
 
 export function wireHostPlanKeepalive(p: {
     readonly host: SessionHost;
-    readonly registry: Pick<HostRegistry, 'find' | 'listAgents'>;
+    readonly registry: Pick<HostRegistry, 'find' | 'listAgents'> & Partial<Pick<HostRegistry, 'anyAgent' | 'workspaceStates'>>;
+    /** The agents' mail: who waits for whom (Tynn #1377). Absent = only what a plan says. */
+    readonly inbox?: Pick<InboxStore, 'stored' | 'markWaitTold' | 'onMessagesChanged' | 'unread'>;
+    /** What an agent waits for changed: its page is told. */
+    readonly waitingChanged?: (agentId: AgentId) => void;
     /** The agent has its own open ForceTheQuestion. */
     readonly asked: (agentId: AgentId) => boolean;
     readonly settings: Pick<SettingsStore, 'snapshot'>;
@@ -63,18 +96,74 @@ export function wireHostPlanKeepalive(p: {
     /** Restart an agent on its conversation (the one Restart, genie#1238): `stalled_auto_restart`. Absent = never on its own. */
     readonly restart?: (agentId: AgentId) => Promise<unknown>;
 }): HostPlanKeepalive {
-    const nameOf = (id: string): string => p.registry.find(id)?.name ?? id;
-    const read = (id: string): KeepGoingState | null => keepGoingStateOf(p.host, (a) => p.registry.find(a) ?? undefined, p.asked, id as AgentId);
+    const nameOf = (id: string): string => p.registry.find(id)?.name ?? p.registry.anyAgent?.(id)?.name ?? id;
+    const plain = (id: string): KeepGoingState | null => keepGoingStateOf(p.host, (a) => p.registry.find(a) ?? undefined, p.asked, id as AgentId);
+    const schedule = (ms: number, fn: () => void): (() => void) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); };
+
+    // WHO WAITS FOR WHOM (Tynn #1377). The mail is read again only when it changed.
+    let pairs: { of: readonly unknown[]; length: number; at: number; pairs: MailPairs } | null = null;
+    const pairsNow = (): MailPairs => {
+        const mail = p.inbox?.stored ?? [], now = Date.now();
+        if (pairs === null || pairs.of !== mail || pairs.length !== mail.length || now - pairs.at > 3_600_000) pairs = { of: mail, length: mail.length, at: now, pairs: mailPairs(mail, (a) => asAgentId(a) !== null || isPeer(a), now) };
+        return pairs.pairs;
+    };
+    /** A plan's wait has no mail to mark: told is remembered until Genie closes. */
+    const told = new Set<string>();
+    const awayName = (id: string): string => {
+        const at = p.inbox?.stored.findLast((m) => m.to === id && m.outbound !== undefined)?.outbound?.stationName;
+        return p.registry.find(id)?.name ?? (at ? `the agent on ${at}` : 'an agent on another computer');
+    };
+    const waitsNow = (id: string): Wait[] => waitsOf(id, pairsNow(), p.host.probe(id as AgentId)?.planSteps ?? [], Date.now(), awayName, (key) => told.has(key));
+    const known = (id: AgentId): 'here' | 'asleep' | 'gone' => {
+        if (p.registry.find(id)) return 'here';
+        const record = p.registry.anyAgent?.(id);
+        return record && p.registry.workspaceStates?.().some((w) => w.id === record.workspaceId && w.asleep === true) ? 'asleep' : 'gone';
+    };
+    const toCome = (id: AgentId): boolean => {
+        const oldest = p.inbox?.unread(id)[0];
+        return keepalive.pending(id) || (oldest !== undefined && Date.parse(oldest.sentAt) + UNREAD_MS > Date.now());
+    };
+    const waits = new AgentWaits({
+        now: Date.now,
+        schedule,
+        waiters: () => p.registry.listAgents().filter((a) => { if (a.mode !== 'automated') return false; const s = plain(a.id); return s !== null && s.promptable && skipReason(s, 'replied') === null; }).map((a) => a.id),
+        waits: waitsNow,
+        helper: (id) => helperAt({ host: p.host, known, asked: p.asked, toCome }, id as AgentId),
+        busy: (id) => { const live = p.host.probe(id as AgentId); return p.host.inTurn(id as AgentId) || live?.starting === true || live?.account?.restarting === true || (live?.background ?? 0) !== 0; },
+        name: nameOf,
+        tell: (id, text) => {
+            let given = false;
+            try { given = p.host.prompt(id as AgentId, text, 'genie'); } catch { /* It could not take it now. */ }
+            if (given) { keepalive.wrote(id); p.log(`${nameOf(id)} is told that its wait is over: ${text}`); }
+            return given;
+        },
+        markTold: (id, wait) => {
+            if (wait.mail === null) told.add(planKey(id, wait.on!, wait.since));
+            else void p.inbox?.markWaitTold(wait.mail).catch((error: unknown) => p.log(`a wait that was told could not be written down: ${error instanceof Error ? error.message : String(error)}`));
+        },
+        resume: (id) => { keepalive.turnEnded(id); },
+        changed: (id) => { p.waitingChanged?.(id as AgentId); },
+    });
+    const read = (id: string): KeepGoingState | null => {
+        const s = plain(id);
+        if (s === null || s.mode !== 'automated' || s.plan === null) return s;
+        const w: Reading = waits.read(id);
+        return w.state !== 'none' ? { ...s, waiting: true } : w.outside === null ? s : { ...s, outside: w.outside };
+    };
+    // Many events, one look.
+    let look: (() => void) | null = null;
+    const lookSoon = (): void => { look ??= schedule(1_000, () => { look = null; try { waits.check(); } catch (error) { p.log(`the waits could not be looked at: ${error instanceof Error ? error.message : String(error)}`); } }); };
+    const offMail = p.inbox?.onMessagesChanged(lookSoon);
     const keepalive = new PlanKeepalive({
         graceMs: 5_000,
         // A restarted session needs a moment to be ready to take a prompt.
         restartGraceMs: 20_000,
-        schedule: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
+        schedule,
         read,
         prompt: (id, text) => { p.host.prompt(id as AgentId, text, 'genie'); },
         stalled: (id, text) => { p.host.notice(id as AgentId, text); p.log(`plan nudges for ${nameOf(id)} stopped: ${text}`); },
         // A manual agent is not nudged by design, on every turn it takes: not worth a line each.
-        skipped: (id, reason) => { if (reason !== 'manual') p.log(`plan nudge skipped for ${nameOf(id)}: ${reason}`); },
+        skipped: (id, reason) => { if (reason === 'waiting') waits.keep(id); if (reason !== 'manual') p.log(`plan nudge skipped for ${nameOf(id)}: ${reason}`); },
     });
 
     // The stall watchdog: its own flag/prompt must not count as the agent's output.
@@ -120,6 +209,7 @@ export function wireHostPlanKeepalive(p: {
         },
     });
     const offActivity = p.host.subscribe((id) => {
+        lookSoon();
         if (!own) watchdog.activity(id);
         // Its Deck item goes once a turn has started again (the stalled mark clears with it).
         if (p.stalledTurns?.has(id) && p.host.probe(id)?.stalled == null) p.stalledTurns.clear(id);
@@ -128,8 +218,9 @@ export function wireHostPlanKeepalive(p: {
     timer.unref();
 
     return {
+        waiting: (id) => waits.words(id),
         turnEnded: (id, cause) => keepalive.turnEnded(id, cause),
         personTurn: (id) => { keepalive.personTurnStarted(id); watchdog.activity(id); },
-        stop: () => { keepalive.stop(); offActivity(); clearInterval(timer); },
+        stop: () => { keepalive.stop(); waits.stop(); look?.(); offMail?.(); offActivity(); clearInterval(timer); },
     };
 }
