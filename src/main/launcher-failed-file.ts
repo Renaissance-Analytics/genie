@@ -1,5 +1,6 @@
-import { readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
+import { renameOverSync } from '../core/atomic-rename.js';
 import { compareTrackBuilds } from '../core/protocol-version.js';
 import type { UpdateFailedRecord, UpdateFailedSource } from '../core/update-failed.js';
 
@@ -65,6 +66,7 @@ export function launcherFailedFile(home: string, build: string, log: (line: stri
             return null;
         }
     };
+    /** Not known, because that file cannot be read: the notice is said again rather than never. */
     const seen = (key: string): boolean => {
         try { return (JSON.parse(readFileSync(putAway, 'utf8')) as { key?: unknown } | null)?.key === key; } catch { return false; }
     };
@@ -74,7 +76,7 @@ export function launcherFailedFile(home: string, build: string, log: (line: stri
             const found = failure();
             if (found === null) return;
             writeFileSync(`${putAway}.tmp`, JSON.stringify({ key: found.key }));
-            renameSync(`${putAway}.tmp`, putAway);
+            renameOverSync(`${putAway}.tmp`, putAway);
         },
         onChange: (listener) => {
             listeners.add(listener);
