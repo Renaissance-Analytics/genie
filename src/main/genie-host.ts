@@ -3796,9 +3796,10 @@ async function main(): Promise<void> {
     cloneWatchTimer.unref();
     // THE MAIL WAKE (P3.2): mail reaches its agent with no window — told, or started for it under the person's refusals.
     // ISSUEWATCH's queue is the wake's second source (P5c): `push` starts a stopped agent through this same wake, `next-turn` waits.
-    planKeepalive = wireHostPlanKeepalive({ host, registry: hostRegistry, asked: (id) => own.attention.pending().some((q) => q.agentId === id), settings, log: (line) => { say(line); lifecycleLog(line); },
+    planKeepalive = wireHostPlanKeepalive({ host, registry: hostRegistry, inbox: own.inbox, waitingChanged: (id) => phoneRegistry.touchAgent(id), asked: (id) => own.attention.pending().some((q) => q.agentId === id), settings, log: (line) => { say(line); lifecycleLog(line); },
         stalledTurns, restart: (id) => (phoneApi ? phoneApi.invoke('agents.restart', [id, 'graceful', 'keepalive']) : Promise.reject(new Error('Genie’s agents are still starting'))) });
     clocks.push(planKeepalive);
+    phoneRegistry.setWaiting((id) => planKeepalive?.waiting(id) ?? null);
     wireHostMailWake({ inbox: own.inbox, host, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
     // After the wake is wired, so that an agent of an earlier run is told what went with it (Tynn #512).
     void complianceMail.tellLost();

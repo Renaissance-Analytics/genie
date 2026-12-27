@@ -1326,6 +1326,7 @@ function ShellBody({
                                 startHeld={agentDetail.refusalHeld === true}
                                 heldRetry={mcpRetryOf(features.integrations?.mcp.problem, readOnly ? undefined : onFeature)}
                                 coming={comingOf(snapshot, agentDetail.agent.id)}
+                                waiting={snapshot.agents.find((a) => a.id === agentDetail.agent.id)?.waiting}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
                                 tynnKey={agentDetail.tynnKey}
                                 tynnSync={agentDetail.tynnSync}
