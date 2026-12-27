@@ -7,7 +7,8 @@
  *      after the wait the window opens without the agent's Tynn and says so in one line. Pressed once more while that window is
  *      open, no second window opens.
  *   2. Tynn answers: the window opens with the agent's own key, nothing is said, the key is in no command line and not in the
- *      workspace, and closing the window leaves none of its files.
+ *      workspace, and closing the window leaves none of its files. Then Tynn is slow again: it opens within five seconds, with
+ *      that same key (Tynn #1356).
  *   3. No private folder can be written: it does not open, says which folder and why, and stays until read. Once the folder can
  *      be written again, the strip's own Try again opens it.
  *
@@ -344,7 +345,8 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     check('1d. the second click still shows it working', second.notice === 'opening' && second.busy, second);
     await cdp.shot('2-after-a-second-click');
     const without = await until(45_000, async () => (await takeOverTargets())[0] ?? null);
-    check('1e. the window opens after the wait, and not before', without !== null && Date.now() - began > 15_000, { seconds: Math.round((Date.now() - began) / 1000) });
+    const waited = Date.now() - began;
+    check('1e. the window opens within five seconds, and not before the wait', without !== null && waited > 3_000 && waited < 5_000, { ms: waited });
     const ran = await until(15_000, () => started()[0] ?? null);
     check('1f. Claude Code runs once, with the name tynn denied and only Genie’s own server given', started().length === 1 && ran.denied.includes('tynn') && Object.keys(ran.servers ?? {}).join() === 'genie', { runs: started().length, denied: ran?.denied, given: Object.keys(ran?.servers ?? {}) });
     const tui = await Cdp.connect(without.webSocketDebuggerUrl);
@@ -392,12 +394,31 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     const logged = ['lifecycle.log', 'genie-host.log'].flatMap((name) => [join(runtime, name), join(genieHome, 'logs', name)]).filter(existsSync);
     check('2g. the key is in no log', logged.length > 0 && logged.every((file) => !readFileSync(file, 'utf8').includes(key)), logged.length);
 
+    say('2b. Tynn is slow again');
+    tynn.slow = true;
+    const again = Date.now();
+    await cdp.click('[data-action="take-over"]');
+    const quick = await until(45_000, async () => (await takeOverTargets())[0] ?? null), after = Date.now() - again;
+    check('2h. the window opens within five seconds', quick !== null && after < 5_000, { ms: after });
+    const kept = await until(15_000, () => started()[2] ?? null);
+    check('2i. with the key the agent has', Boolean(minted) && JSON.stringify(kept?.servers?.tynn?.headers ?? {}).includes(minted) && tynn.minted.filter((m) => m.agent === BEACON).length === 1, { keyed: JSON.stringify(kept?.servers?.tynn?.headers ?? {}).includes(key) });
+    if (!quick) throw new Error('no Take Over window while Tynn is slow');
+    const tui3 = await Cdp.connect(quick.webSocketDebuggerUrl);
+    await sleep(2000);
+    check('2j. nothing is said about Tynn', await tui3.evaluate('document.querySelector("[data-surface=takeover]") !== null && document.querySelector("[data-take-over-no-tynn]") === null'));
+    await tui3.shot('4b-tynn-is-slow-and-it-has-its-key');
+    tui3.close();
+    await fetch(`http://127.0.0.1:${PORT}/json/close/${quick.id}`);
+    await until(15_000, () => leftovers().length === 0);
+    tynn.slow = false;
+    for (const go of tynn.waiting.splice(0)) { try { go(); } catch { /* the asker has gone */ } }
+
     say('3. no private folder can be written');
     for (const place of PLACES) writable(place, false);
     await cdp.click('[data-action="take-over"]');
     const refused = await until(20_000, async () => { const n = await now(); return n.notice === 'refused' ? n : null; });
     check('3a. it does not open, and says which folder and why', refused !== null && PLACES.every((place) => refused.words.includes(place)) && /EACCES|EPERM|permission denied|not permitted/i.test(refused.words), refused);
-    check('3b. nothing was started and no window is open', started().length === 2 && (await takeOverTargets()).length === 0);
+    check('3b. nothing was started and no window is open', started().length === 3 && (await takeOverTargets()).length === 0);
     await cdp.shot('5-it-does-not-open');
     await sleep(65_000);
     await cdp.evaluate(() => { window.location.hash = '#genie://settings/mcp'; return true; });
@@ -407,7 +428,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await cdp.shot('6-still-there-on-another-page');
     for (const place of PLACES) writable(place, true);
     await cdp.click('[data-action="take-over-again"]');
-    check('3d. once the folder can be written, Try again opens it', await until(30_000, () => started().length === 3) && await until(15_000, async () => (await takeOverTargets()).length === 1));
+    check('3d. once the folder can be written, Try again opens it', await until(30_000, () => started().length === 4) && await until(15_000, async () => (await takeOverTargets()).length === 1));
     check('3e. and the strip is gone', await until(5_000, async () => (await now()).notice === null));
 } catch (error) {
     check('the run got to its end', false, String(error?.stack ?? error).slice(0, 600));

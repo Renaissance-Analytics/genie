@@ -44,7 +44,7 @@ afterEach(async () => { await act(async () => root.unmount()); box.remove(); awa
 function keysWith(says: (path: string, method: string) => unknown) {
     const held = new Map<string, string>(), asked: string[] = [];
     const account = { status: () => ({ signedIn: true }), userId: () => 'user-7', savedUserId: () => 'user-7', request: async (path: string, init: { method: string }) => { asked.push(path); return says(path, init.method); } };
-    const keys = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: join(dir, 'ws') }], takeOverWaitMs: 5_000,
+    const keys = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: join(dir, 'ws') }],
         keychain: { probe: async () => ({ ok: true as const }), get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; },
             set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; }, delete: async (name: string) => { held.delete(name); return { ok: true as const }; } } });
     return { keys, asked, agent: agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name: 'atlas' }) };
