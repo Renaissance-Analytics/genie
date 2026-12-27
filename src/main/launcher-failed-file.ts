@@ -1,5 +1,6 @@
-import { readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
+import { renameOverSync } from '../core/atomic-rename.js';
 import { compareTrackBuilds, parseTrackBuild } from '../core/protocol-version.js';
 import type { UpdateFailedRecord, UpdateFailedSource } from '../core/update-failed.js';
 
@@ -103,9 +104,13 @@ function kept(home: string, name: string, slot: 'key' | 'client', log: (line: st
             return null;
         }
     };
-    /** What was put away, of each file: `key` for the host's update, `client` for the window's. */
+    /** What was put away, of each file: `key` for the host's update, `client` for the window's. Unread, a notice is said again rather than never. */
+    const readAway = (): unknown => {
+        try { return JSON.parse(readFileSync(putAway, 'utf8')); } catch { return null; }
+    };
     const away = (): Record<string, unknown> => {
-        try { const v: unknown = JSON.parse(readFileSync(putAway, 'utf8')); return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}; } catch { return {}; }
+        const v = readAway();
+        return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
     };
     return {
         read: () => { const found = failure(); return found === null || away()[slot] === found.key ? null : found.record; },
@@ -113,7 +118,7 @@ function kept(home: string, name: string, slot: 'key' | 'client', log: (line: st
             const found = failure();
             if (found === null) return;
             writeFileSync(`${putAway}.tmp`, JSON.stringify({ ...away(), [slot]: found.key }));
-            renameSync(`${putAway}.tmp`, putAway);
+            renameOverSync(`${putAway}.tmp`, putAway);
         },
         onChange: (listener) => {
             listeners.add(listener);
