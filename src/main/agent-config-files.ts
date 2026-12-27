@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { saidInWords } from './persons-file.js';
 import { isOwnerOnlyFile, temporaryCredentialName } from './private-credentials.js';
-import { makePrivate, writeTextPrivate } from './store.js';
+import { leftByPrivateWrite, makePrivate, writeTextPrivate } from './store.js';
 
 /**
  * READING A FILE A PERSON OWNS TOO (Tynn #1230): the MCP files of a workspace hold their servers beside Genie's. A file Genie
@@ -115,7 +115,7 @@ export function nodeConfigFs(workspacePath: string): ConfigFs {
             try {
                 if (resolve(folder) !== resolve(workspacePath)) await inspect(folder, true);
                 for (const name of await readdir(folder)) {
-                    if (!temporaryCredentialName(name, basename(path))) continue;
+                    if (!leftByPrivateWrite(name, basename(path)) && !temporaryCredentialName(name, basename(path))) continue;
                     const left = join(folder, name);
                     if ((await lstat(left)).isFile()) await unlink(left);
                 }

@@ -92,8 +92,16 @@ export async function readJson<T>(file: string, fallback: T): Promise<T> {
  */
 const inFlight = new Map<string, Promise<void>>();
 let tmpCounter = 0;
-/** The name a private file has on its way: its number is a random one, about as long as a pid, for a much longer name would not fit in a long path on Windows. */
-const privateTemp = (file: string): string => `${file}.${randomInt(100_000, 1_000_000)}.${++tmpCounter}.tmp`;
+/**
+ * The name a private file has on its way: its number is a random one, about as long as a pid, for a much longer name would not fit in a long path on Windows. It begins with a 0, as no pid does:
+ * that is how one a Genie left is known (leftByPrivateWrite).
+ */
+const privateTemp = (file: string): string => `${file}.0${randomInt(100_000, 1_000_000)}.${++tmpCounter}.tmp`;
+/** Is `name` one a private write of the file `fileName`, in the same folder, had on its way? */
+export function leftByPrivateWrite(name: string, fileName: string): boolean {
+    const [given, own] = process.platform === 'win32' ? [name.toLowerCase(), fileName.toLowerCase()] : [name, fileName];
+    return given.startsWith(`${own}.`) && /^0[1-9][0-9]{5}[.][0-9]+[.]tmp$/.test(given.slice(own.length + 1));
+}
 
 /**
  * The one way a fire-and-forget flush is written. A synchronous store method (`add`)
