@@ -9,7 +9,7 @@ import { ProtocolTunnels } from '../src/main/protocol-tunnels.js';
 import type { UpdaterPort } from '../src/main/updater.js';
 import { runUpdaterHelper } from '../src/main/updater-helper.js';
 import type { UpdaterEvent } from '../src/main/updates-host.js';
-import { DeckOnDashboard } from './helpers/deck-on-dashboard.js';
+import { DeckOnDashboard, drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
 /**
  * A NOTICE'S DETAIL IS READ BY A PERSON (Tynn #1363): sentences were drawn in a fixed-width font and cut inside their words
@@ -55,6 +55,28 @@ describe('how a notice’s detail is drawn', () => {
             expect(classes).not.toContain('break-all');
             expect(classes).toContain('[overflow-wrap:anywhere]');
         }
+    });
+});
+
+describe('the folded title', () => {
+    /** The classes of the title's button, and of the words in it. */
+    const title = (html: string): { button: string[]; label: string[] } => {
+        const found = /<button([^>]*data-deck-preview="[^"]*"[^>]*)><span([^>]*)>/.exec(html);
+        expect(found).not.toBeNull();
+        const classes = (attributes: string) => (/class="([^"]*)"/.exec(attributes)?.[1] ?? '').split(' ');
+        return { button: classes(found![1]!), label: classes(found![2]!) };
+    };
+
+    it('in the pop-up: two lines at most, never cut at the edge', () => {
+        const { button, label } = title(drawNoticeToasts([update()], NOW));
+        expect(button).not.toContain('truncate');
+        expect(label).toContain('line-clamp-2');
+    });
+
+    it('CONTROL: on the Deck it stays one line', () => {
+        const { button, label } = title(renderToStaticMarkup(<DeckOnDashboard items={[update()]} signals={QUIET} answering={null} onAnswer={() => {}} onOpenItem={() => {}} onNavigate={() => {}} now={NOW} />));
+        expect(button).toContain('truncate');
+        expect(label).not.toContain('line-clamp-2');
     });
 });
 
