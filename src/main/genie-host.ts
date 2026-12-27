@@ -954,7 +954,7 @@ async function main(): Promise<void> {
         try { if (accounts.trustInCodexDir(account.configDir, cwd) === 'left') say(`accounts: ${account.label}: its config.toml was left as it is, so the workspace's trust was not added to it`); } catch (error) { say(`accounts: ${account.label}: the workspace's trust could not be added: ${error instanceof Error ? error.message : String(error)}`); }
     };
     /** Nothing runs in that account's folder but, perhaps, agents (their session host knows): no Take Over, no sign-in. */
-    const chatFolderFree = (account: AccountRecord): boolean => account.configDir !== undefined && takeOverHost.openIn(account.configDir) === 0 && !claudeSignIns.busy(account.configDir) && !codexSignIns.busy(account.configDir) && (logins?.openIn(account.configDir) ?? 0) === 0;
+    const chatFolderFree = (account: AccountRecord): boolean => account.configDir !== undefined && takeOverHost.openIn(account.configDir) === 0 && !claudeSignIns.busy(account.configDir) && !codexSignIns.busy(account.configDir);
     // TAKE OVER'S ONE OWNER (Tynn #553, P5d.5c): who has a TUI open. This host opens no window; whoever clicked opens its own.
     const takeOverHost = new TakeOverHost({
         accountFor: record => accounts.activeFor(record.provider),
