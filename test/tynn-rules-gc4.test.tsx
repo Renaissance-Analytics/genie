@@ -230,6 +230,7 @@ describe('the core reads Tynn\'s rules', () => {
     it('an override stored under a name that is no longer offered keeps its label, so it can be told apart and cleared', () => {
         const c = view().catalogue;
         expect(ruleLabel(c, 'approvals.work.slice.restart')).toBe('Approvals: Slices, restart');
+        expect(ruleLabel({ ...c, overridable: ['wip.limit'] }, 'permissions.start')).toBe('Allowed: Start work');
         // An action Tynn's list no longer has at all.
         expect(ruleLabel(c, 'approvals.work.slice.claim')).toBe('Approvals: Slices, claim');
         expect(ruleLabel(c, 'approvals.work.other.claim')).toBe('approvals.work.other.claim');
