@@ -256,6 +256,70 @@ describe('keeping it new', () => {
     });
 });
 
+describe('its files went missing, on a machine with their own PHP', () => {
+    const pharOf = (r: ReturnType<typeof rig>) => (r.dirs.versions.includes('/') ? posix : win32).join(r.dirs.versions, '2.11.4', 'composer.phar');
+    const lost: Array<[string, (r: ReturnType<typeof rig>) => string]> = [['composer.phar', pharOf], ['current.txt', (r) => r.dirs.current]];
+    it.each(lost)('%s gone: it was wanted here once, so it is brought back by itself', async (_name, file) => {
+        const r = rig({ byGenie: false });
+        await r.composer.install(true);
+        r.files.delete(file(r));
+        expect(await r.composer.pass()).toMatchObject({ changed: true, version: '2.11.4' });
+        expect(r.composer.version()).toBe('2.11.4');
+    });
+    it.each(lost)('%s gone and no network: Genie\'s program steps aside for the person\'s own copy, and comes back with the network', async (_name, file) => {
+        const r = rig({ byGenie: false, path: '/usr/bin' });
+        r.put('/usr/bin/composer', 'theirs');
+        await r.composer.install(true);
+        r.files.delete(file(r));
+        r.net.down = true;
+        expect(await r.composer.pass()).toMatchObject({ changed: true, version: null });
+        expect(r.files.has(r.dirs.script)).toBe(false);
+        // Looked at again while there is still no network: nothing more to do, and it is still wanted.
+        expect(await r.composer.pass()).toMatchObject({ changed: false, version: null });
+        r.net.down = false;
+        expect(await r.composer.pass()).toMatchObject({ changed: true, version: '2.11.4' });
+        expect(r.read(r.dirs.script)).toBe(composerScript('linux'));
+        expect(r.ports.fs.list(r.dirs.bin)).toEqual(['composer']);
+        expect(r.read('/usr/bin/composer')).toBe('theirs');
+    });
+    it('Windows: it is composer.exe that steps aside', async () => {
+        const r = rig({ platform: 'win32', byGenie: false, path: 'C:\\theirs' });
+        r.put('C:\\theirs\\composer.bat', 'theirs');
+        await r.composer.install(true);
+        r.files.delete(pharOf(r));
+        r.net.down = true;
+        await r.composer.pass();
+        expect(r.files.has(win32.join(r.dirs.bin, 'composer.exe'))).toBe(false);
+        r.net.down = false;
+        await r.composer.pass();
+        expect(r.ports.fs.list(r.dirs.bin).sort()).toEqual(['composer.exe', 'composer.php']);
+    });
+    it('with no other copy it stays, and says where to install', async () => {
+        const r = rig({ byGenie: false });
+        await r.composer.install(true);
+        r.files.delete(pharOf(r));
+        r.net.down = true;
+        expect(await r.composer.pass()).toMatchObject({ changed: false, version: null });
+        expect(r.files.has(r.dirs.script)).toBe(true);
+    });
+    it('CONTROL: offline with everything there, nothing steps aside', async () => {
+        const r = rig({ byGenie: false, path: '/usr/bin' });
+        r.put('/usr/bin/composer', 'theirs');
+        await r.composer.install(true);
+        r.net.down = true;
+        expect(await r.composer.pass()).toEqual({ changed: false, version: '2.11.4' });
+        expect(r.files.has(r.dirs.script)).toBe(true);
+    });
+    it('a press that failed is no sign that it was there: nothing comes by itself', async () => {
+        const r = rig({ byGenie: false });
+        r.net.down = true;
+        await r.composer.install(true);
+        r.net.down = false;
+        expect(await r.composer.pass()).toMatchObject({ changed: false, version: null });
+        expect(r.writes).toEqual([]);
+    });
+});
+
 describe('the other copies and the old alias', () => {
     it('another Composer on the PATH is named and left alone', async () => {
         const r = rig({ path: '/g/genie2-toolchain/composer/bin:/usr/bin:relative:' });
