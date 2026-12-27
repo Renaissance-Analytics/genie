@@ -12,6 +12,8 @@ import { isAlertUrl } from '../../core/security-notices.js';
 import { ApprovalsBehindContext } from '../approval-behind.js';
 import { useApprovalHold } from '../approval-hold.js';
 import { useOnlyLook } from '../only-look.js';
+import { useWeightFields, type CardWeights, type WeightFields } from '../request-weights.js';
+import { RequestWeights } from './RequestWeights.js';
 
 /**
  * A PARKED APPROVAL — the one thing on screen that an agent is genuinely blocked on.
@@ -45,6 +47,8 @@ export interface ApprovalCardProps {
     answering: string | null;
     /** What is said under the question, a line each, its label in bold (Tynn #1184). */
     lines?: readonly DeckLine[] | undefined;
+    /** The vote weights the person may change before approving, each in a field (Tynn #1288). */
+    weights?: CardWeights | undefined;
     /** The host's refusal of the last answer to THIS approval, in words; said on the card, since a refusal only in the console is nothing happening. */
     refusal?: string | null | undefined;
     /** What the note holds when the card is drawn: an answer that came back brings its own (Tynn #1255). */
@@ -120,10 +124,11 @@ export function ApprovalCard(props: ApprovalCardProps) {
     };
     // One that may only look reads what is asked (Tynn #1265): no answer, no note, no trust step (an alert's page opens on this machine). A note begun is still there after.
     const looking = useOnlyLook() !== null;
+    const fields = useWeightFields(props.weights);
     const { off, pressed } = useApprovalHold(props.heldAs ?? approvalKey(props.approval));
     const answered = (optionId: string, words: string): void => { pressed(); props.onAnswer(optionId, words); };
     const shown = looking ? { ...props, approval: { ...props.approval, options: props.approval.options.filter((o) => isAlertUrl(o.link)) }, noNote: true, onTrustWorkspace: undefined, refusal: null } : props;
-    return <ApprovalCardView {...shown} onAnswer={answered} off={off} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={(on) => { if (on) setSeen(lines); setWhole(on); }} seenAll={whole || seen === lines} />;
+    return <ApprovalCardView {...shown} onAnswer={answered} off={off} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={(on) => { if (on) setSeen(lines); setWhole(on); }} seenAll={whole || seen === lines} fields={fields} mayWeigh={!looking && fields !== null && fields.may} />;
 }
 
 /** All of an approval's text (core/approval-text.ts). The toast draws this too. */
@@ -131,8 +136,10 @@ export function ApprovalText({ text, parts }: { text: string; parts?: readonly A
     return <>{(parts ?? visibleApprovalText(text)).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
 }
 
-export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, growsUp = false, keys = !flat && !compact, off = false, noteOpen = false, onOpenNote, whole = false, onWhole, seenAll = whole }: ApprovalCardProps & { /** All of it was on screen once. */ seenAll?: boolean; off?: boolean; note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
+export function ApprovalCardView({ approval, lines: given, fields = null, mayWeigh = false, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, growsUp = false, keys = !flat && !compact, off = false, noteOpen = false, onOpenNote, whole = false, onWhole, seenAll = whole }: ApprovalCardProps & { fields?: WeightFields | null; mayWeigh?: boolean; /** All of it was on screen once. */ seenAll?: boolean; off?: boolean; note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
     const command = approval.command && approval.command !== approval.question ? approval.command : null;
+    // Said in the fields, so not in a line as well.
+    const lines = fields ? given?.filter((l) => !l.weights) : given;
     const changes = (lines ?? []).filter((l) => l.change), always = new Set(changes.slice(0, CHANGES_ALWAYS_SHOWN));
     const blocks: ApprovalBlock[] = compact ? [
         { text: approval.question, columns: 44 },
@@ -142,8 +149,13 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
     // Folded only where the rest can be opened.
     const folded = compact && onWhole ? foldApproval(blocks) : null;
     const cut = folded && !whole ? folded : null;
-    /** The changes that are folded away, and whether nobody has seen them yet: what goes ahead waits until somebody has. */
-    const hidden = cut ? (lines ?? []).filter((l, i) => l.change && !drawnWhole(cut, blocks, i + 1)).length : 0, unseen = hidden > 0 && !seenAll;
+    const people = fields?.rows.length ?? 0, folds = compact && onWhole !== undefined && people > CHANGES_ALWAYS_SHOWN;
+    /** The changes and the vote weights that are folded away, and whether nobody has seen them yet: what goes ahead waits until somebody has. */
+    const heads = folds && !whole ? people - CHANGES_ALWAYS_SHOWN : 0;
+    const hidden = cut ? (lines ?? []).filter((l, i) => l.change && !drawnWhole(cut, blocks, i + 1)).length : 0, unseen = hidden + heads > 0 && !seenAll;
+    const away = [...(hidden > 0 ? [`${hidden} ${hidden === 1 ? 'change' : 'changes'}`] : []), ...(heads > 0 ? [`${heads} vote ${heads === 1 ? 'weight' : 'weights'}`] : [])].join(' and ');
+    /** Why what goes ahead cannot be pressed yet. */
+    const holds = unseen ? (hidden > 0 ? 'Look at all the changes first' : 'Look at all the vote weights first') : fields?.waits ?? null;
     /** What is drawn of the block at `at`: all of it, part of it, or null when it is folded away. */
     const partOf = (at: number): readonly ApprovalTextPart[] | null | undefined => (cut ? cut.shown[at] ?? null : undefined);
     const drawnLines = (lines ?? []).map((line, i) => ({ line, i, parts: partOf(i + 1) })).filter((l) => l.parts !== null);
@@ -201,10 +213,11 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                 ) : approval.command ? (
                     <pre data-approval-command="" className="hidden">{approval.command}</pre>
                 ) : null}
-                {folded ? (
+                {fields ? <RequestWeights fields={fields} may={mayWeigh} shown={people - heads} /> : null}
+                {folded || folds ? (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
-                        <Button type="button" size="xs" icon={whole ? 'chevron-up' : 'chevron-down'} data-approval-show-all={whole ? 'less' : ''} onClick={() => onWhole?.(!whole)}>{whole ? 'Show less' : hidden > 0 ? `Show all ${changes.length} changes` : `Show all (${folded.size})`}</Button>
-                        {hidden > 0 ? <span data-approval-unseen={unseen ? hidden : undefined} className={unseen ? 'font-medium text-[var(--warning)]' : 'text-[var(--fg-3)]'}>{`${hidden} ${hidden === 1 ? 'change is' : 'changes are'} not shown${unseen ? ' yet' : ''}`}</span> : null}
+                        <Button type="button" size="xs" icon={whole ? 'chevron-up' : 'chevron-down'} data-approval-show-all={whole ? 'less' : ''} onClick={() => onWhole?.(!whole)}>{whole ? 'Show less' : hidden > 0 ? `Show all ${changes.length} changes` : folded ? `Show all (${folded.size})` : `Show all ${people} vote weights`}</Button>
+                        {away ? <span data-approval-unseen={unseen ? hidden + heads : undefined} className={unseen ? 'font-medium text-[var(--warning)]' : 'text-[var(--fg-3)]'}>{`${away} ${hidden + heads === 1 ? 'is' : 'are'} not shown${unseen ? ' yet' : ''}`}</span> : null}
                         {cut && cut.named.length > 0 ? (
                             <span data-approval-further="" className="text-[var(--fg-2)]">Further down: {cut.named.map(({ text, count }) => <span key={text} data-approval-named="" className="mr-1 rounded bg-[var(--warning)]/15 px-0.5 font-mono font-semibold text-[var(--warning)]">{count > 1 ? `${text} ×${count}` : text}</span>)}</span>
                         ) : null}
@@ -253,8 +266,8 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                         // Once an answer is in flight the buttons stop accepting a second press.
                         // The provider is blocked on a single promise; a second answer resolves
                         // nothing and the second press would look ignored.
-                        disabled={answering !== null || off || (unseen && option.tone === 'ok')}
-                        title={unseen && option.tone === 'ok' ? 'Look at all the changes first' : undefined}
+                        disabled={answering !== null || off || (holds !== null && option.tone === 'ok')}
+                        title={option.tone === 'ok' ? holds ?? undefined : undefined}
                         loading={answering === option.id}
                         onClick={() => onAnswer(option.id, note)}
                         // What turns stands in the label's place, not beside it: the button stays as wide, and none beside it moves (Tynn #1332).

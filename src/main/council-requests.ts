@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { COUNCIL_APPROVE } from '../core/council-deck.js';
+import { COUNCIL_APPROVE, councilAskRequest, isCouncilAsk } from '../core/council-deck.js';
 import type { CouncilMail } from '../core/council-mail.js';
-import { COUNCIL_CLOSE, askedRules, councilAskItem, councilAskOf, isCouncilAsk, type AskFace, type CouncilAsk, type CouncilAskInput } from '../core/council-request.js';
+import { COUNCIL_CLOSE, askWith, askedRules, councilAskItem, councilAskOf, type AskFace, type CouncilAsk, type CouncilAskInput } from '../core/council-request.js';
+import { choose, weightsTold, type Chosen } from '../core/council-weights.js';
 import { CouncilError, generateKey, signRecord } from '../core/council/index.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { DeckItem } from '../core/deck.js';
@@ -42,9 +43,11 @@ export interface CouncilRequestPorts {
     now?(): number;
 }
 
-interface Ended { readonly council: { readonly id: string; readonly name: string } | null; readonly note: string; readonly failed: readonly string[]; /** Genie stopped while it was making it. */ readonly unfinished?: true }
+interface Ended { readonly weights?: ReturnType<typeof weightsTold>; readonly council: { readonly id: string; readonly name: string } | null; readonly note: string; readonly failed: readonly string[]; /** Genie stopped while it was making it. */ readonly unfinished?: true }
 interface Kept {
     readonly id: string; readonly at: number; readonly asker: { readonly id: string; readonly name: string }; readonly ask: CouncilAsk;
+    /** The vote weights the person chose on the card (Tynn #1288); `ask` stays what was asked. */
+    chosen?: Chosen;
     /** `making`: it was approved. Still so after a restart, nobody knows how far it came. */
     state: 'waiting' | 'making' | 'ended';
     /** How it ended, until the agent has been told. */
@@ -53,6 +56,7 @@ interface Kept {
 
 /** Waiting for the person at once, from all agents; each agent has one. */
 const AT_MOST = 20;
+const CHANGED = 'This has changed since you read it. Read it again, then answer.';
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class CouncilRequests {
@@ -139,7 +143,7 @@ export class CouncilRequests {
         const owner = this.#p.owner(), { ask } = k;
         const asker = { id: k.asker.id, name: this.#p.agent(k.asker.id)?.name ?? k.asker.name };
         return councilAskItem({
-            id: k.id, ask, asker, face: (id) => (id === asker.id ? { ...this.#face(ask, id), name: asker.name } : this.#face(ask, id)), person: owner.kind === 'person' ? owner.id : null,
+            id: k.id, ask, ...(k.chosen ? { chosen: k.chosen } : {}), asker, face: (id) => (id === asker.id ? { ...this.#face(ask, id), name: asker.name } : this.#face(ask, id)), person: owner.kind === 'person' ? owner.id : null,
             // Not looked at since this start: it may hold a secret now.
             held: this.#held.has(k.id) ? this.#held.get(k.id)! : 'Genie is still looking whether it holds a secret', flagged: flagsIn([ask.name, ask.domain, ask.subjects, ask.kind, ask.why ?? '']).length > 0,
             stage: this.#making.has(k.id) ? 'making' : k.state === 'making' ? 'unfinished' : 'waiting', cannot: this.#cannot(k), at: k.at, failed: this.#failed.get(k.id),
@@ -149,6 +153,21 @@ export class CouncilRequests {
     items(): DeckItem[] { return this.#kept.filter((k) => k.state !== 'ended').map((k) => this.#item(k)); }
     /** Whether this item is one of these. */
     owns(itemId: string): boolean { return isCouncilAsk(itemId); }
+    /** Said for a card that says something else now, while its request still waits. */
+    changed(itemId: string): string | null {
+        const request = councilAskRequest(itemId);
+        return request !== null && this.items().some((i) => councilAskRequest(i.id) === request && i.id !== itemId) ? CHANGED : null;
+    }
+
+    /** ANOTHER VOTE WEIGHT, chosen by the person on the card (Tynn #1288; its caller is the councils page's own act). It makes nothing: it is another card to approve. */
+    async weigh(itemId: string, member: string, was: number, weight: number): Promise<void> {
+        const k = this.#kept.find((x) => x.state === 'waiting' && x.id === councilAskRequest(itemId)), weights = k && this.#item(k).weights;
+        if (!k || !weights) throw new Error(DECK_ITEM_GONE);
+        const before = k.chosen;
+        k.chosen = choose(weights, before ?? {}, member, was, weight);
+        try { await this.#save(); } catch (error) { if (before) k.chosen = before; else delete k.chosen; throw error; }
+        this.#changed();
+    }
 
     async #look(k: Kept): Promise<void> { this.#held.set(k.id, await heldBack(this.#p.agent(k.asker.id)?.workspaceId ?? null, k.ask, (id) => this.#p.env(id))); }
 
@@ -156,7 +175,7 @@ export class CouncilRequests {
     async answer(itemId: string, optionId: string, note: string): Promise<void> {
         const now = () => this.#kept.find((k) => k.state !== 'ended' && this.#item(k).id === itemId);
         const k = now();
-        if (!k) throw new Error(DECK_ITEM_GONE);
+        if (!k) throw new Error(this.changed(itemId) ?? DECK_ITEM_GONE);
         const offered = (): boolean => { const { answer } = this.#item(k); return answer.kind === 'inline' && answer.options.some((o) => o.id === optionId); };
         if (!offered()) throw new Error(this.#cannot(k) ?? `${optionId} is not an answer to this`);
         // Only the agent that asked reads the note.
@@ -164,7 +183,7 @@ export class CouncilRequests {
         const refusal = await noteRefusal(note, asker ? [asker] : [], (workspace) => this.#p.env(workspace), true);
         if (refusal !== null) throw new Error(refusal);
         // It may have been answered while that was read.
-        if (now() !== k || !offered()) throw new Error(now() ? this.#cannot(k) ?? 'This has changed since you read it. Read it again, then answer.' : DECK_ITEM_GONE);
+        if (now() !== k || !offered()) throw new Error(now() ? this.#cannot(k) ?? CHANGED : this.changed(itemId) ?? DECK_ITEM_GONE);
         if (optionId === COUNCIL_CLOSE) return this.#end(k, { council: null, note, failed: [], unfinished: true });
         if (optionId !== COUNCIL_APPROVE) return this.#end(k, { council: null, note, failed: [] });
         await this.#look(k);
@@ -173,15 +192,15 @@ export class CouncilRequests {
         const held = this.#held.get(k.id) ?? null, cannot = this.#cannot(k);
         if (held !== null || cannot !== null || now() !== k || owner.kind !== 'person') {
             this.#changed();
-            throw new Error(held !== null ? `Part of it cannot be shown any more: ${held}` : cannot ?? 'This has changed since you read it. Read it again, then answer.');
+            throw new Error(held !== null ? `Part of it cannot be shown any more: ${held}` : cannot ?? CHANGED);
         }
-        const rules = askedRules(k.ask, owner.id);
+        const rules = askedRules(k.ask, owner.id), weights = this.#item(k).weights ?? [], ask = askWith(k.ask, k.chosen ?? {});
         this.#making.add(k.id);
         k.state = 'making';
         let made: Awaited<ReturnType<CouncilRequestPorts['make']>>;
         try {
             await this.#save();
-            made = await this.#p.make({ name: k.ask.name, domain: k.ask.domain, subjects: k.ask.subjects, members: k.ask.members, steward: k.ask.steward, ...rules });
+            made = await this.#p.make({ name: k.ask.name, domain: k.ask.domain, subjects: k.ask.subjects, members: ask.members.map((m) => ({ ...m, asked: { by: k.asker.id, weight: weights.find((w) => w.id === m.id)!.asked } })), steward: k.ask.steward, ...rules });
         } catch (error) {
             this.#making.delete(k.id);
             k.state = 'waiting';
@@ -191,7 +210,7 @@ export class CouncilRequests {
             throw error;
         }
         this.#making.delete(k.id);
-        await this.#end(k, { council: { id: made.council.id, name: made.council.name }, note, failed: made.failed });
+        await this.#end(k, { council: { id: made.council.id, name: made.council.name }, note, failed: made.failed, weights: weightsTold(weights) });
         // It is there, so the card is gone; what is missing is done on its page.
         if (made.failed.length) throw new Error(`${made.council.name} was made, but ${made.failed.join('; ')}. Put it right on its page.`);
     }
@@ -225,11 +244,11 @@ export class CouncilRequests {
         }
     }
 
-    #mail(k: Kept, { council, note, failed, unfinished }: Ended): CouncilMail {
+    #mail(k: Kept, { council, note, failed, unfinished, weights = {} }: Ended): CouncilMail {
         const { name } = k.ask, says = note.trim() ? { owner_says: note } : {};
         if (unfinished) return { subject: `Genie stopped while it was making the council ${name}`, level: 'info', body: { event: 'council_unfinished', name, ...says, what_now: 'A person had approved your request, and Genie stopped while it was making the council. Nobody knows how far it came: all, part or none of it may be there. Look with `council` `list` first, which shows it if you are a member. Ask again only if it is not there; if you are not one of its members, ask the person whether it is.' } };
         return council
-            ? { subject: `The council ${name} is there`, level: 'success', body: { event: 'council_made', council, ...says, ...(failed.length ? { not_done: failed } : {}), what_now: 'A person approved your request, and it was made as you asked. Its members see it with `council` `list`, and `get` shows its rules.' } }
+            ? { subject: `The council ${name} is there`, level: 'success', body: { event: 'council_made', council, ...says, ...(failed.length ? { not_done: failed } : {}), ...weights, what_now: `A person approved your request, and it was made ${weights.weights_changed ? 'with other vote weights than you asked for (weights_changed)' : 'as you asked'}. Its members see it with \`council\` \`list\`, and \`get\` shows its rules.` } }
             : { subject: `The council ${name} was not made`, level: 'failure', body: { event: 'council_not_made', name, ...says, what_now: 'A person decided against it. Do not ask for the same one again unless they say so.' } };
     }
 

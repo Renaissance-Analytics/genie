@@ -109,10 +109,10 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
     }
 
     /** Admits an agent, with a ballot key of its own. */
-    async admit(council: string, member: Omit<NewMember, 'ballot_key'>): Promise<Member> {
+    async admit(council: string, member: Omit<NewMember, 'ballot_key'>, asked?: Parameters<CouncilStore['admit']>[2]): Promise<Member> {
         const key = await this.#newKey();
         try {
-            return await this.#store().admit(council, { ...member, ballot_key: key.public_key });
+            return await this.#store().admit(council, { ...member, ballot_key: key.public_key }, asked);
         } catch (error) {
             await this.#p.keychain.delete(key.name);
             throw error;
@@ -130,7 +130,7 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
         const store = this.#store(), made: SecretName[] = [];
         const left = change.remove.map((member) => this.#keyOf(store, council, member)).filter((key) => key !== null);
         try {
-            const add: NewMember[] = [];
+            const add: MembersChange['add'][number][] = [];
             for (const member of change.add) {
                 const key = await this.#newKey();
                 made.push(key.name);

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CHANGE_CLOSE, CHANGE_DECLINE, councilChangeItem, councilChangeOf, outgrown, type ChangeFace, type CouncilChange, type CouncilChangeInput, type CouncilNow } from '../core/council-change.js';
+import { CHANGE_CLOSE, CHANGE_DECLINE, changeWith, councilChangeItem, councilChangeOf, outgrown, type ChangeFace, type CouncilChange, type CouncilChangeInput, type CouncilNow, type Subjects } from '../core/council-change.js';
 import { COUNCIL_APPROVE, councilChangeRequest, isCouncilChange } from '../core/council-deck.js';
 import type { CouncilMail } from '../core/council-mail.js';
+import { choose, weightsTold, type Chosen } from '../core/council-weights.js';
 import { CouncilError } from '../core/council/index.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { DeckItem } from '../core/deck.js';
@@ -52,6 +53,8 @@ export interface AskedOfPerson {
     tick(): Promise<void>;
     onChange(listener: () => void): () => void;
     changed?(itemId: string): string | null;
+    /** Another vote weight for one member, on a card that waits (Tynn #1288). A refusal is thrown in words. */
+    weigh?(itemId: string, member: string, was: number, weight: number): Promise<void>;
 }
 /** Several of them as one. One that fails holds up no other. */
 export function askedTogether(...all: readonly AskedOfPerson[]): AskedOfPerson {
@@ -62,14 +65,17 @@ export function askedTogether(...all: readonly AskedOfPerson[]): AskedOfPerson {
         tick: async () => { const failed = (await Promise.allSettled(all.map(async (a) => a.tick()))).find((r) => r.status === 'rejected'); if (failed) throw failed.reason; },
         onChange: (listener) => { const off = all.map((a) => a.onChange(listener)); return () => { for (const o of off) o(); }; },
         changed: (id) => all.find((a) => a.owns(id))?.changed?.(id) ?? null,
+        weigh: async (id, member, was, weight) => { const one = all.find((a) => a.owns(id)); if (!one?.weigh) throw new Error(DECK_ITEM_GONE); return one.weigh(id, member, was, weight); },
     };
 }
 
 type How = 'done' | 'declined' | 'outgrown';
 interface Kept {
     readonly id: string; readonly at: number; readonly asker: { readonly id: string; readonly name: string }; readonly change: CouncilChange;
+    /** The vote weights the person chose on the card (Tynn #1288); `change` stays what was asked. */
+    chosen?: Chosen;
     /** How it ended, until everyone it concerns has been told. */
-    ended?: { readonly how: How; readonly note: string; readonly because?: string };
+    ended?: { readonly how: How; readonly note: string; readonly because?: string; readonly weights?: ReturnType<typeof weightsTold> };
 }
 
 /** Waiting for the person at once, from all agents; each agent has one. */
@@ -183,7 +189,7 @@ export class CouncilChanges implements AskedOfPerson {
         const asker = { id: k.asker.id, name: this.#p.agent(k.asker.id)?.name ?? k.asker.name }, leaving = change.remove.map((r) => r.id);
         const theirs = (r: string): boolean => leaving.includes(r);
         return councilChangeItem({
-            id: k.id, change, asker, now, face: (a) => (a === asker.id ? { ...this.#face(store, a), name: asker.name } : this.#face(store, a)),
+            id: k.id, change, ...(k.chosen ? { chosen: k.chosen } : {}), asker, now, face: (a) => (a === asker.id ? { ...this.#face(store, a), name: asker.name } : this.#face(store, a)),
             open: now ? store!.proposals(id).filter((p) => p.state === 'round_open').map((p) => ({ ref: p.ref, ...store!.without(id, p.ref, leaving) })) : [],
             stuck: now ? store!.proposals(id).filter((p) => p.state === 'awaiting_revision' && theirs(p.initiator)).map((p) => ({ ref: p.ref, by: p.initiator })) : [],
             // Not looked at since this start: it may hold a secret now.
@@ -204,6 +210,16 @@ export class CouncilChanges implements AskedOfPerson {
     changed(itemId: string): string | null {
         const request = councilChangeRequest(itemId);
         return request !== null && this.items().some((i) => councilChangeRequest(i.id) === request && i.id !== itemId) ? CHANGED_SINCE : null;
+    }
+
+    /** ANOTHER VOTE WEIGHT, chosen by the person on the card (Tynn #1288; its caller is the councils page's own act). It changes no council: it is another card to approve. */
+    async weigh(itemId: string, member: string, was: number, weight: number): Promise<void> {
+        const request = councilChangeRequest(itemId), k = this.#waits().find((x) => x.id === request), weights = this.items().find((i) => councilChangeRequest(i.id) === request)?.weights;
+        if (!k || !weights) throw new Error(DECK_ITEM_GONE);
+        const before = k.chosen;
+        k.chosen = choose(weights, before ?? {}, member, was, weight);
+        try { await this.#save(); } catch (error) { if (before) k.chosen = before; else delete k.chosen; throw error; }
+        this.#changed();
     }
 
     async #look(k: Kept): Promise<void> { this.#held.set(k.id, await heldBack(this.#p.agent(k.asker.id)?.workspaceId ?? null, k.change, (id) => this.#p.env(id))); }
@@ -231,25 +247,30 @@ export class CouncilChanges implements AskedOfPerson {
         if (held !== null) { this.#changed(); throw new Error(`Part of it cannot be shown any more: ${held}`); }
         if (!shown()) throw gone();
         if (!offered()) throw refused();
+        // As it was shown, and what of it was asked for: both go into the log.
+        const { change } = k, weights = shown()!.weights ?? [], store = this.#p.store()!, all = changeWith(change, k.chosen ?? {}, this.#now(store, change.council)!, (id) => this.#face(store, id).name);
+        const put = (weight: number | null | undefined, subjects: Subjects | undefined) => ({ ...(weight == null ? {} : { weight }), ...(subjects === undefined ? {} : { subjects }) });
+        const askedOf = (id: string) => { const x = [...change.add, ...change.change].find((a) => a.id === id); return { asked: put(x?.weight, x?.subjects) }; };
+        // One the person set back to how it is has nothing to do, and is in the log all the same.
+        const back = change.change.filter((x) => !all.change.some((y) => y.id === x.id));
         this.#making.add(k.id);
         this.#changed();
-        const { change } = k;
         try {
             await this.#p.desk.change(change.council, {
                 request: k.id, by: k.asker.id, remove: change.remove.map((r) => r.id),
-                add: change.add.map(({ id, weight, subjects }) => ({ agent: id, subjects, ...(weight === null ? {} : { weight }) })),
-                change: change.change.map(({ id, weight, subjects }) => ({ member: id, ...(weight === undefined ? {} : { weight }), ...(subjects === undefined ? {} : { subjects }) })),
+                add: all.add.map(({ id, weight, subjects }) => ({ agent: id, ...put(weight, subjects), ...askedOf(id) })),
+                change: [...all.change.map(({ id, weight, subjects }) => ({ member: id, ...put(weight, subjects), ...askedOf(id) })), ...back.map(({ id }) => ({ member: id, ...askedOf(id) }))],
             }, () => shown() !== undefined);
         } catch (error) {
             this.#making.delete(k.id);
             // Written, though something after it failed: it is done.
-            if (this.#done(k)) return this.#end(k, { how: 'done', note });
+            if (this.#done(k)) return this.#end(k, { how: 'done', note, weights: weightsTold(weights) });
             this.#failed.set(k.id, { n: (this.#failed.get(k.id)?.n ?? 0) + 1, why: words(error) });
             this.#changed();
             throw error;
         }
         this.#making.delete(k.id);
-        await this.#end(k, { how: 'done', note });
+        await this.#end(k, { how: 'done', note, weights: weightsTold(weights) });
     }
 
     #done(k: Kept): boolean {
@@ -288,9 +309,9 @@ export class CouncilChanges implements AskedOfPerson {
     }
 
     #mails(k: Kept): readonly { readonly to: string; readonly mail: CouncilMail }[] {
-        const { change: c, asker } = k, { how, note, because } = k.ended!, council = { id: c.council, name: c.name }, says = note.trim() ? { owner_says: note } : {};
+        const { change: c, asker } = k, { how, note, because, weights = {} } = k.ended!, council = { id: c.council, name: c.name }, says = note.trim() ? { owner_says: note } : {};
         const mine: CouncilMail = how === 'done'
-            ? { subject: `The members of ${c.name} are changed`, level: 'success', body: { event: 'council_changed', council, ...says, added: c.add.map((a) => a.name), removed: c.remove.map((r) => r.name), changed: c.change.map((x) => x.name), what_now: 'A person approved your request, and all of it was done. `council` `get` shows the members as they are. A vote that is open keeps who was asked.' } }
+            ? { subject: `The members of ${c.name} are changed`, level: 'success', body: { event: 'council_changed', council, ...says, added: c.add.map((a) => a.name), removed: c.remove.map((r) => r.name), changed: c.change.map((x) => x.name), ...weights, what_now: `A person approved your request, and all of it was done${weights.weights_changed ? ', with other vote weights than you asked for (weights_changed)' : ''}. \`council\` \`get\` shows the members as they are. A vote that is open keeps who was asked.` } }
             : how === 'declined'
                 ? { subject: `The members of ${c.name} stay as they are`, level: 'failure', body: { event: 'council_not_changed', council, ...says, what_now: 'A person decided against your request, and nothing was changed. Do not ask for the same again unless they say so.' } }
                 : { subject: `Your request about ${c.name} no longer fits`, level: 'info', body: { event: 'council_change_outgrown', council, because: because ?? '', ...says, what_now: 'The council changed before a person answered, so nothing of your request was done, and nobody decided against it. Look with `council` `get`, and ask again if it is still needed.' } };

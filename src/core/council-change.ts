@@ -1,6 +1,7 @@
 import { canonicalize, CouncilError, digest, type TallyReason, type Workflow } from './council/index.js';
 import { COUNCIL_APPROVE, COUNCIL_CHANGE_PREFIX, FOR_ITSELF, oneLine } from './council-deck.js';
 import { councilRoute } from './council-page.js';
+import { weightsSaid, type Chosen } from './council-weights.js';
 import type { ApprovalOption } from './approval.js';
 import type { DeckItem, DeckLine } from './deck.js';
 
@@ -107,6 +108,19 @@ export function councilChangeOf(input: CouncilChangeInput, now: CouncilNow, find
     return { council: now.id, name: now.name, why: input.why?.trim() ?? null, add, remove, change };
 }
 
+/** It with the vote weights the person chose (Tynn #1288): what is approved, and done. A member it did not name is in it then,
+ * as long as its weight is the one the person's was chosen over: another one since, and the person's falls away. */
+export function changeWith(c: CouncilChange, chosen: Chosen, now: CouncilNow, name: (id: string) => string): CouncilChange {
+    const is = (weight: number | null): number => weight ?? now.defaultWeight, named = (id: string): boolean => [...c.add, ...c.remove, ...c.change].some((x) => x.id === id);
+    return {
+        ...c, add: c.add.map((a) => ({ ...a, weight: chosen[a.id]?.to ?? a.weight })),
+        change: [
+            ...c.change.map(({ weight, ...x }) => { const to = chosen[x.id]?.to ?? weight; return { ...x, ...(to === undefined || to === is(x.was.weight) ? {} : { weight: to }) }; }).filter((x) => 'weight' in x || x.subjects !== undefined),
+            ...now.members.filter((m) => !named(m.id) && chosen[m.id]?.over === is(m.weight)).map((m) => ({ id: m.id, name: name(m.id), was: { weight: m.weight, subjects: tidy(m.subjects) }, weight: chosen[m.id]!.to })),
+        ],
+    };
+}
+
 /** Its members once all of it is done. */
 export function membersAfter(c: CouncilChange, members: readonly Standing[]): readonly Standing[] {
     return [
@@ -183,7 +197,10 @@ export const CHANGE_CLOSE = 'close';
 
 export interface ChangeItemInput {
     readonly id: string;
+    /** As the agent asked it. */
     readonly change: CouncilChange;
+    /** The vote weights the person chose on the card instead. */
+    readonly chosen?: Chosen;
     readonly asker: { readonly id: string; readonly name: string };
     readonly face: (id: string) => ChangeFace;
     /** Null: the council is not here. */
@@ -227,13 +244,18 @@ function forItself({ change: c, asker, now }: Pick<ChangeItemInput, 'change' | '
 
 /** The card. */
 export function councilChangeItem(input: ChangeItemInput): DeckItem {
-    const { change: c, asker, face, now } = input, name = asker.name;
+    const { change: asked, asker, face, now } = input, name = asker.name, called = (id: string): string => face(id).name;
     const say = (label: string, text: string): DeckLine => ({ label, text });
-    const gone = outgrown(c, asker, now, (id) => face(id).name), fits = gone === null && now !== null;
+    const gone = outgrown(asked, asker, now, called), fits = gone === null && now !== null;
+    const c = fits ? changeWith(asked, input.chosen ?? {}, now, called) : asked, total = c.add.length + c.remove.length + c.change.length;
+    const weigh = (of: CouncilChange) => new Map(fits ? membersAfter(of, now.members).map((m) => [m.id, m.weight ?? now.defaultWeight]) : []);
+    const was = weigh(asked), weights = [...weigh(c)].map(([id, weight]) => ({ id, ...face(id), weight, asked: was.get(id)! }));
+    const cannot = input.cannot ?? (fits && total === 0 ? 'With these vote weights nothing would change.' : null);
     const names = (ids: readonly string[]): string => ids.map((id) => face(id).name).join(', ');
     const lost = input.open.filter((o) => o.gone.length > 0 && o.then !== null);
     const lines: DeckLine[] = [
         ...(fits ? [
+            ...weightsSaid(weights),
             ...forItself({ change: c, asker, now }),
             ...sayIn(c, now, face).map((text) => say('Unusual', text)),
             ...lost.map((o) => say('Unusual', `${o.ref}: ${names(o.gone)} has not voted and no longer can. ${THEN[o.then!][0]!.toUpperCase()}${THEN[o.then!].slice(1)}.`)),
@@ -242,7 +264,7 @@ export function councilChangeItem(input: ChangeItemInput): DeckItem {
         ] : []),
         say('What you decide', gone !== null ? `Nothing: this only puts the card away. ${name} is told that ${c.name} has changed since it asked.` : `Approve does all of it at once, Don’t change none of it. ${name} is told either way, with your note if you write one.`),
         ...(fits ? [
-            say('Its members after', membersAfter(c, now.members).map((m) => `${face(m.id).name} (${face(m.id).workspace ?? 'gone'}, vote weight ${m.weight ?? now.defaultWeight})`).join(', ') || 'None'),
+            { ...say('Its members after', weights.map((m) => `${m.name} (${m.workspace ?? 'gone'}, vote weight ${m.weight})`).join(', ') || 'None'), weights: true as const },
             ...(input.open.length ? [say('Open votes', [
                 `${input.open.map((o) => o.ref).join(', ')} ${input.open.length === 1 ? 'keeps' : 'keep'} the voters and weights ${input.open.length === 1 ? 'it was' : 'they were'} opened with.`,
                 ...input.open.filter((o) => o.gone.length > 0 && o.then === null).map((o) => `${names(o.gone)} has not voted on ${o.ref} and no longer can: that counts as silent.`),
@@ -254,14 +276,13 @@ export function councilChangeItem(input: ChangeItemInput): DeckItem {
         ]),
     ];
     const approve: ApprovalOption = { id: COUNCIL_APPROVE, label: 'Approve', tone: 'ok' }, decline: ApprovalOption = { id: CHANGE_DECLINE, label: 'Don’t change', tone: 'bad' }, close: ApprovalOption = { id: CHANGE_CLOSE, label: 'Put it away', tone: 'neutral' };
-    const why = [gone ?? input.cannot, gone === null && input.held !== null ? 'It cannot be approved while part of it is not shown.' : null, gone === null ? input.failed?.why ?? null : null].filter((s) => s !== null).join(' ');
+    const why = [gone ?? cannot, gone === null && input.held !== null ? 'It cannot be approved while part of it is not shown.' : null, gone === null ? input.failed?.why ?? null : null].filter((s) => s !== null).join(' ');
     const shown = digest(canonicalize({ change: c, members: now?.members ?? null, lines: lines.map(({ label, text }) => ({ label: label ?? null, text })) })).slice('sha256:'.length, 'sha256:'.length + 32);
-    const total = c.add.length + c.remove.length + c.change.length;
     return {
         id: `${COUNCIL_CHANGE_PREFIX}${input.id}:${shown}${input.failed ? `~${input.failed.n}` : ''}`,
         source: 'agent-question', agentId: asker.id, agentName: name, workspaceId: null,
         title: `${name} asks to change the members of ${c.name} (${count(total, 'change')})`, lines, blocking: true, priority: 'high', at: input.at,
-        answer: { kind: 'inline', options: input.making ? [] : gone !== null ? [close] : input.cannot === null && input.held === null ? [approve, decline] : [decline] }, forwardedFrom: null,
+        answer: { kind: 'inline', options: input.making ? [] : gone !== null ? [close] : cannot === null && input.held === null ? [approve, decline] : [decline] }, forwardedFrom: null, ...(fits && !input.making && weights.length ? { weights } : {}),
         ...(now ? { link: councilRoute(now.slug) } : {}), ...(why ? { why } : {}),
     };
 }
