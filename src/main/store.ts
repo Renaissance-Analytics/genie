@@ -1,6 +1,6 @@
 import { renameOver } from '../core/atomic-rename.js';
 import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { damagedRow, type DamagedRow } from '../core/agent-whereabouts.js';
 import { AGENT_RECORD_FIELDS, asAgentId, withoutAgentAccount, type AgentRecord } from '../core/identity.js';
@@ -168,7 +168,8 @@ async function writeJsonAtomicNow(file: string, value: unknown, mode?: number): 
     await mkdir(dirname(file), { recursive: true });
     // A private one is a new, empty file of the person's only, and the text goes into that (as writeTextPrivate). A refusal fails the write before there is a text on disk, and the old file stays.
     const own = mode === PRIVATE_FILE.mode;
-    const tmp = own ? `${file}.${randomUUID()}.tmp` : `${file}.${process.pid}.${++tmpCounter}.tmp`;
+    // Its number is a random one, about as long as a pid: a much longer name would not fit in a long path on Windows.
+    const tmp = `${file}.${own ? randomInt(100_000, 1_000_000) : process.pid}.${++tmpCounter}.tmp`;
     try {
         if (own) await createPrivateFile(tmp);
         const handle = await open(tmp, own ? 'r+' : 'w', mode);

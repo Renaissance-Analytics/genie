@@ -1,9 +1,9 @@
-import { renameOver } from '../core/atomic-rename.js';
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { unreadableFile, type MigrationSource, type OldRead } from './keychain-migration.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
+import { writeTextPrivate } from './store.js';
 
 /**
  * THIS MACHINE AS A TYNN WORKSTATION (Tynn #836) — Genie 1's Tynn network, as it was
@@ -185,10 +185,7 @@ export async function workstationSealedSources(options: { file: string; cipher: 
 }
 
 async function saveIdentities(file: string, all: IdentityFile): Promise<void> {
-    await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    await writeFile(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
-    await renameOver(tmp, file);
+    await writeTextPrivate(file, JSON.stringify(all, null, 2), { onAnyDrive: true });
 }
 
 /** Electron's safeStorage, as a port. */
