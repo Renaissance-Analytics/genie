@@ -559,6 +559,24 @@ export interface SignInFolder {
  * THE CLI'S SIGN-IN AND SIGN-OUT, NOT BESIDE A READING (Tynn #1378): one that is still there may save the old sign-in over the new one, or
  * back after the sign-out. A sign-in waits as an agent does, then begins (Cancel ends the wait at once); a sign-out that gets no turn is refused.
  */
-export function inItsFolder(cli: Pick<ClaudeSignInPorts, 'login' | 'logout'>, _folder: SignInFolder): Pick<ClaudeSignInPorts, 'login' | 'logout'> {
-    return cli;
+export function inItsFolder(cli: Pick<ClaudeSignInPorts, 'login' | 'logout'>, folder: SignInFolder): Pick<ClaudeSignInPorts, 'login' | 'logout'> {
+    return {
+        login: async (configDir, options) => {
+            const { signal } = options;
+            let off = (): void => {};
+            const cancelled = new Promise<never>((_go, stop) => {
+                const now = (): void => { stop(Object.assign(new Error('cancelled'), { code: 'cancelled' })); };
+                if (signal?.aborted) now();
+                signal?.addEventListener('abort', now);
+                off = () => { signal?.removeEventListener('abort', now); };
+            });
+            try { await Promise.race([folder.clear(configDir), cancelled]); } finally { off(); }
+            folder.changes();
+            try { return await cli.login(configDir, options); } finally { folder.changes(); }
+        },
+        logout: (configDir, options) => folder.turn(configDir, async () => {
+            folder.changes();
+            try { await cli.logout(configDir, options); } finally { folder.changes(); }
+        }),
+    };
 }

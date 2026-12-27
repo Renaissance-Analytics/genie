@@ -12,7 +12,7 @@ import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
 import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment } from './feature-native-toolchain.js';
 import { applyStartupUpdates, START_PROVIDERS } from './startup-updates-host.js';
-import { CliReadings } from '../core/cli-readings.js';
+import { CliReadings, FOLDER_WAIT_MS, MESSAGE_WAIT_MS, READING_END_MS } from '../core/cli-readings.js';
 import { ProviderHold, spacedAfterHold } from '../core/provider-hold.js';
 import { RestoreStates } from '../core/restore-states.js';
 import { startProgress } from '../core/start-progress.js';
@@ -71,9 +71,9 @@ import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
 import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
-import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal } from './claude-accounts-live.js';
+import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal, WhoSignedIn } from './claude-accounts-live.js';
 import { RefusedSignIns } from '../core/refused-sign-ins.js';
-import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
+import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, inItsFolder, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
@@ -1857,10 +1857,16 @@ async function main(): Promise<void> {
         again: (id) => { usageProbes.signedInAgain(id); },
         changed: () => { accountsChangedNow?.(); checkActiveOutNow?.(); },
     });
+    /** Claude Code asked who is signed in in a folder, in its turn there (Tynn #1378). */
+    const whoSignedIn = new WhoSignedIn({
+        ask: (dir) => realDescribeClaude(dir),
+        turn: (dir, ask, waitMs) => cliReadings.run('claude', ask, dir, false, waitMs),
+        log: (line) => { say(line); lifecycleLog(line); },
+    });
     const claudeLive = new ClaudeAccountsLive({
         signedOut: refusedSignIns,
         accounts: () => accounts.list(),
-        describe: async (dir) => withPlanDisplay(await cliReadings.run('claude', () => realDescribeClaude(dir), dir), dir, { home: userHome() }),
+        describe: async (dir) => withPlanDisplay(await whoSignedIn.inTurn(dir), dir, { home: userHome() }),
         defaultDir: () => claudeLaunchConfigDir({}),
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         // Who is signed in decides which account the active-out rule may switch to (Tynn #1160): it looks again.
@@ -1881,7 +1887,7 @@ async function main(): Promise<void> {
     /** How an account is paid, and who by (Tynn #1205): asked of its provider again when `fresh`, else at most a minute old. */
     const paymentOf = async (id: string, fresh: boolean) => {
         const lives = accounts.get(id)?.provider === 'codex' ? codexLive : claudeLive;
-        const live = fresh ? await lives.nowOf(id) : (await lives.upToDate(60_000))[id];
+        const live = fresh ? await lives.nowOf(id) : (await lives.upToDate(60_000, Date.now(), MESSAGE_WAIT_MS))[id];
         const account = accounts.get(id);
         return { payment: accountPayment({ live, plan: account?.identity.plan, method: account?.method }), billedTo: live?.org ?? live?.email ?? account?.identity.email ?? null };
     };
@@ -1895,8 +1901,8 @@ async function main(): Promise<void> {
      * a default-home account is read only while Claude Code says that home is signed in to IT.
      */
     const usageProbes = new UsageProbes({
-        turn: (account, read, givesWay) => cliReadings.run(account.provider, read, readingFolder(account), givesWay),
-        inUse: (account) => { const dir = readingFolder(account); return dir !== undefined && (host.worksIn('claude', dir) || takeOverHost.runsIn(account) || cliReadings.works('claude', dir)); },
+        turn: (account, read, givesWay) => cliReadings.run(account.provider, read, readingFolder(account), givesWay, givesWay ? Infinity : READING_END_MS),
+        inUse: (account) => { const dir = readingFolder(account); return dir !== undefined && (host.worksIn('claude', dir) || takeOverHost.runsIn(account) || cliReadings.works('claude', dir) || (dir !== null && claudeSignIns.busy(dir))); },
         // Claude Code's, unless it is known to be refused already. Codex lets go of a refused one itself, and says so when asked next.
         onceMore: (account) => account.provider === 'claude' && !refusedSignIns.has(account.id),
         log: (line) => { say(line); lifecycleLog(line); },
@@ -1905,7 +1911,7 @@ async function main(): Promise<void> {
         // sign-in, and is read for a default-home account only while it is that account's.
         canRead: (account) => usageReadRefusal(account, account.provider === 'codex'
             ? { accounts: () => accounts.list(), describe: (dir) => describeCodexAccount(dir ?? legacyProviderHomes().codex, realCodexCliOptions()), defaultDir: () => legacyProviderHomes().codex }
-            : { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) }),
+            : { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.ask(dir), defaultDir: () => claudeLaunchConfigDir({}) }),
         // A Claude read is a small turn: on an account paid per use, or not known not to be, only the person asks for it (Tynn #1205).
         costs: async (account) => usageReadCosts(account.provider, (await paymentOf(account.id, true)).payment),
         lastReadingAt: (id) => headroomFeedNow?.readingAt(accounts.get(id)?.provider ?? 'claude', id) ?? null,
@@ -1977,17 +1983,22 @@ async function main(): Promise<void> {
         ...signInPorts('claude'),
         addClaude: (input) => accounts.addClaude(input),
         removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
-        ...realClaudeLogin(() => realClaudeCliOptions()),
-        describe: (configDir) => cliReadings.run('claude', () => realDescribeClaude(configDir), configDir),
-        // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not.
-        signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir), dir), defaultDir: () => claudeLaunchConfigDir({}) })),
+        ...inItsFolder(realClaudeLogin(() => realClaudeCliOptions()), {
+            clear: (configDir) => cliReadings.clear('claude', configDir),
+            turn: (configDir, work) => cliReadings.run('claude', work, configDir, false, FOLDER_WAIT_MS),
+            changes: () => { whoSignedIn.forget(); },
+        }),
+        describe: (configDir) => whoSignedIn.inTurn(configDir, FOLDER_WAIT_MS),
+        // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not. When a reading in
+        // that folder does not leave in 3 seconds, what it was told as it began counts (Tynn #1378).
+        signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.soon(dir, MESSAGE_WAIT_MS), defaultDir: () => claudeLaunchConfigDir({}) })),
         // Its history is the shared one again before the CLI runs in it (a removal that stopped half-way).
         prepare: (configDir) => { const refusal = signInFolderRefusal(accounts.prepareClaudeDir(configDir)); if (refusal !== null) throw new Error(refusal); },
     });
     // A CODEX ACCOUNT WITH A FOLDER OF ITS OWN (Tynn #1190): the same steps, Codex's own sign-in in that folder. The main
     // account is asked in the main home, so switching back to it needs no sign-in.
     // (`describeCodex` is a function declaration: the first read of the accounts above asks through it.)
-    function describeCodex(configDir: string) { return cliReadings.run('codex', (reading) => describeCodexAccount(configDir, realCodexCliOptions(), reading.signal)); }
+    function describeCodex(configDir: string, waitMs = Infinity) { return cliReadings.run('codex', (reading) => describeCodexAccount(configDir, realCodexCliOptions(), reading.signal), undefined, false, waitMs); }
     const codexSignIns = new ClaudeSignIns({
         ...signInPorts('codex'),
         cli: CODEX_SIGN_IN,
@@ -1995,8 +2006,8 @@ async function main(): Promise<void> {
         removeDir: (configDir) => removeCodexAccountDir(configDir, join(home, 'accounts', 'codex')),
         login: (configDir, options) => signInCodexAccount(configDir, options, realCodexCliOptions()),
         logout: (configDir) => signOutCodexAccount(configDir, realCodexCliOptions()),
-        describe: describeCodex,
-        signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex), defaultDir: () => legacyProviderHomes().codex })),
+        describe: (configDir) => describeCodex(configDir, FOLDER_WAIT_MS),
+        signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex, MESSAGE_WAIT_MS), defaultDir: () => legacyProviderHomes().codex })),
         // Stricter than Claude's: with only one of its two links, archiving would take the main account's conversations away.
         prepare: (configDir) => { const prepared = accounts.prepareCodexDir(configDir); if (!prepared.ok) throw new Error(prepared.reason); },
     });

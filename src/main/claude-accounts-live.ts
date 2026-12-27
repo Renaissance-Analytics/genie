@@ -3,6 +3,7 @@ import { accountPayment, type PaymentFacts } from '../core/account-payment.js';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
 import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../core/plan-name.js';
+import { StillThere } from '../core/cli-readings.js';
 import { signedOutLive } from '../core/refused-sign-ins.js';
 import type { KnownAccount } from '../core/switch-offer.js';
 import { USAGE_FAILURE, type UsageFailure } from '../core/usage-failure.js';
@@ -112,12 +113,33 @@ export interface WhoPorts<T> {
  */
 export class WhoSignedIn<T> {
     readonly #p: WhoPorts<T>;
+    readonly #said = new Map<string | null, { readonly status: T; readonly at: number }>();
+    /** Counts the sign-ins and sign-outs: an answer from before one says nothing after it. */
+    #changes = 0;
 
     constructor(ports: WhoPorts<T>) { this.#p = ports; }
-    ask(dir: string | null): Promise<T> { return this.#p.ask(dir); }
+
+    /** Asked by what has its turn there already. */
+    async ask(dir: string | null): Promise<T> {
+        const changes = this.#changes, status = await this.#p.ask(dir);
+        if (changes === this.#changes) this.#said.set(dir, { status, at: Date.now() });
+        return status;
+    }
+
     inTurn(dir: string | null, waitMs = Infinity): Promise<T> { return this.#p.turn(dir, () => this.ask(dir), waitMs); }
-    soon(dir: string | null, waitMs: number): Promise<T> { return this.inTurn(dir, waitMs); }
-    forget(): void {}
+
+    /** For the person's own press. Fails when the folder is not free and nothing was said there lately. */
+    async soon(dir: string | null, waitMs: number): Promise<T> {
+        try { return await this.inTurn(dir, waitMs); } catch (error) {
+            const said = error instanceof StillThere ? this.#said.get(dir) : undefined;
+            if (said === undefined || Date.now() - said.at > SAID_LATELY_MS) throw error;
+            this.#p.log(`accounts: a folder was not free in ${waitMs / 1000} s; who is signed in there is what was said ${Math.round((Date.now() - said.at) / 1000)} s ago`);
+            return said.status;
+        }
+    }
+
+    /** Somebody signs in or out: what was said before is over. */
+    forget(): void { this.#changes += 1; this.#said.clear(); }
 }
 
 /** What an offer of a switch needs of each account: only one the last read says is signed in is offered (Tynn #1160; Codex, issue #860), and paid by a subscription (Tynn #1205). */
@@ -162,9 +184,17 @@ abstract class AccountsLive {
         if (this.#running === null && now - this.#at >= maxAgeMs) void this.refresh();
     }
 
-    /** The view, read again first unless that was done in the last `maxAgeMs` (0: always). What it costs is said before a switch (Tynn #1205). */
-    async upToDate(maxAgeMs: number, now = Date.now(), _waitMs = Infinity): Promise<Readonly<Record<string, ClaudeAccountLive>>> {
-        if (this.#running !== null || now - this.#at >= maxAgeMs) await this.refresh();
+    /**
+     * The view, read again first unless that was done in the last `maxAgeMs` (0: always). What it costs is said before a switch (Tynn
+     * #1205), which waits `waitMs` at most and then goes by the last look (Tynn #1378).
+     */
+    async upToDate(maxAgeMs: number, now = Date.now(), waitMs = Infinity): Promise<Readonly<Record<string, ClaudeAccountLive>>> {
+        if (this.#running !== null || now - this.#at >= maxAgeMs) {
+            const read = this.refresh();
+            let late: ReturnType<typeof setTimeout> | undefined;
+            if (waitMs === Infinity) await read;
+            else try { await Promise.race([read, new Promise<void>((go) => { late = setTimeout(go, waitMs); })]); } finally { clearTimeout(late); }
+        }
         return this.view();
     }
 

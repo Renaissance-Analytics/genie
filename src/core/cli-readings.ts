@@ -53,18 +53,21 @@ export class CliReadings {
     /** `freed`: a folder an agent waited for is free, or it waited long enough. */
     constructor(hold: ProviderHold, log: (line: string) => void, freed: () => void = () => {}) { this.#hold = hold; this.#log = log; this.#freed = freed; }
 
-    /** `folder`: the account's own, `null` = the provider's default one; absent = it touches no account's. */
-    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>, folder?: string | null, givesWay = false, _waitMs = Infinity): Promise<T> {
-        const place = folder === undefined ? null : this.#folder(provider, folder), asks = place?.asks;
+    /**
+     * `folder`: the account's own, `null` = the provider's default one; absent = it touches no account's. `waitMs`: how long it waits for
+     * its turn, at most; then it fails as `StillThere`. What the person presses has a limit, what Genie asks by itself has none.
+     */
+    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>, folder?: string | null, givesWay = false, waitMs = Infinity): Promise<T> {
+        const place = folder === undefined ? null : this.#folder(provider, folder), asks = place?.asks, until = Date.now() + waitMs;
         for (;;) {
             // Looked at again after each wait: it may be held anew before this went on.
-            while (this.#hold.words(provider) !== null) await this.#hold.wait(provider);
+            while (this.#hold.words(provider) !== null) { if (!(await inTime(this.#hold.wait(provider), until))) throw new StillThere(); }
             // Genie stops: nobody waits for this one any more, and it is no failure of the account's.
             if (this.#closed) return new Promise<never>(() => {});
             const stop = new AbortController();
             if (place) {
                 // Whoever is in it is asked to leave: it still gives its answer when it can.
-                while (place.inIt !== null || place.kept) { place.inIt?.abort(); await new Promise<void>((go) => { place.queue.push(go); }); }
+                while (place.inIt !== null || place.kept) { place.inIt?.abort(); if (!(await this.#turn(place, until))) throw new StillThere(); }
                 if (givesWay && place.asks !== asks) { this.#next(place); throw new GaveWay(); }
                 place.inIt = stop;
                 if (this.#closed || this.#hold.words(provider) !== null) { this.#leave(place); continue; }
@@ -170,6 +173,17 @@ export class CliReadings {
         this.#tell(place);
     }
 
+    /** Whether the folder came free before `until`; one that waits no longer leaves the line. */
+    async #turn(place: Folder, until: number): Promise<boolean> {
+        let go!: () => void;
+        const came = new Promise<void>((free) => { go = free; });
+        place.queue.push(go);
+        if (await inTime(came, until)) return true;
+        const at = place.queue.indexOf(go);
+        if (at !== -1) place.queue.splice(at, 1);
+        return at === -1;
+    }
+
     #next(place: Folder): void { place.queue.shift()?.(); }
 
     #tell(place: Folder): void {
@@ -226,6 +240,14 @@ interface Wanted { passed: boolean; readonly timer: ReturnType<typeof setTimeout
 
 /** How a reading that was told to leave fails when it had no answer yet. */
 const CUT_SHORT: ReadonlySet<string> = new Set([USAGE_FAILURE.ended, USAGE_FAILURE.unknown]);
+
+/** Whether it settled before `until`. */
+async function inTime(work: Promise<unknown>, until: number): Promise<boolean> {
+    if (until === Infinity) { await work; return true; }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((done) => { timer = setTimeout(() => done(false), Math.max(0, until - Date.now())); });
+    try { return await Promise.race([work.then(() => true as const), late]); } finally { clearTimeout(timer); }
+}
 
 /** Whether all of them left within `ms`. */
 async function emptied(running: ReadonlySet<{ readonly left: Promise<void> }>, ms: number): Promise<boolean> {
