@@ -27,7 +27,7 @@ import { CHOSEN_IN_DARK } from './button-tints.js';
  */
 export type GithubAsk = 'sign-in' | 'install' | 'refresh' | { readonly approve: number };
 
-const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs disabled:opacity-50 ${on ? `border-[var(--violet-400)] bg-[var(--violet-500)]/15 text-[var(--fg-1)] ${CHOSEN_IN_DARK}` : 'border-[var(--border-1)] text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`;
+const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs disabled:opacity-50 ${on ? `border-[var(--violet-400)] bg-[var(--violet-500)]/15 text-[var(--fg-1)] dark:border-[var(--violet-400)] ${CHOSEN_IN_DARK}` : 'border-[var(--border-1)] text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`;
 const muted = 'text-xs text-[var(--fg-3)]';
 const link = 'text-xs text-[var(--violet-400)] underline-offset-2 hover:underline';
 const button = 'rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]';

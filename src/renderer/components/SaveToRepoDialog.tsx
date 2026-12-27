@@ -15,7 +15,7 @@ import { CHOSEN_IN_DARK } from './button-tints.js';
  */
 
 const muted = 'text-xs text-[var(--fg-3)]';
-const chip = (on: boolean) => `rounded-md border px-2 py-0.5 text-xs ${on ? `border-[var(--violet-500)] bg-[var(--violet-500)]/15 text-[var(--fg-1)] ${CHOSEN_IN_DARK}` : 'border-[var(--border-1)] text-[var(--fg-2)] hover:bg-[var(--bg-2)]'}`;
+const chip = (on: boolean) => `rounded-md border px-2 py-0.5 text-xs ${on ? `border-[var(--violet-500)] bg-[var(--violet-500)]/15 text-[var(--fg-1)] dark:border-[var(--violet-500)] ${CHOSEN_IN_DARK}` : 'border-[var(--border-1)] text-[var(--fg-2)] hover:bg-[var(--bg-2)]'}`;
 const STATUS_TONE = { added: 'text-[var(--success)]', changed: 'text-[var(--warning)]', unchanged: 'text-[var(--fg-3)]' } as const;
 
 export interface SaveToRepoViewProps {

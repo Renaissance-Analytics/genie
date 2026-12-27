@@ -4,5 +4,5 @@
  */
 export const WARNING_IN_DARK = 'dark:border-[var(--warning)] dark:bg-[var(--warning)]/10 dark:text-[var(--fg-1)] dark:hover:bg-[var(--warning)]/20';
 export const DANGER_IN_DARK = 'dark:border-[var(--danger)] dark:bg-[var(--danger)]/10 dark:text-[var(--fg-1)] dark:hover:bg-[var(--danger)]/20';
-/** What is chosen among a few: seen as chosen while the mouse is still on it too. */
-export const CHOSEN_IN_DARK = 'dark:border-[var(--violet-400)] dark:bg-[var(--violet-500)]/25 dark:text-[var(--fg-1)] dark:hover:bg-[var(--violet-500)]/35';
+/** What is chosen among a few: seen as chosen while the mouse is still on it too. Its border is the choice's own, in both themes. */
+export const CHOSEN_IN_DARK = 'dark:bg-[var(--violet-500)]/25 dark:text-[var(--fg-1)] dark:hover:bg-[var(--violet-500)]/35';
