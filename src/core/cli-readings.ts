@@ -7,6 +7,8 @@ export const READING_WAIT_MS = 10_000;
 export const READING_END_MS = 65_000;
 /** How long an agent waits for a reading in its account's folder to leave; then it starts beside it (Tynn #1378). */
 export const FOLDER_WAIT_MS = 15_000;
+/** How long a message to an agent that rests there waits for it: the person sees it wait. */
+export const MESSAGE_WAIT_MS = 3_000;
 /** A reading whose process never says that it left keeps its folder no longer than this. */
 const FOLDER_LOST_MS = 90_000;
 /** How long a folder an agent waited for is kept for its start before the next reading: an agent that moves there takes a moment. */
@@ -90,7 +92,7 @@ export class CliReadings {
      * WHY AN AGENT MAY NOT START IN THAT FOLDER YET, or `null`. Asking tells the reading in it to leave, and `freed` is called once it
      * has. After 15 seconds the answer is `null` all the same: a reading that hangs keeps nobody from working.
      */
-    wait(provider: string, folder: string | null): string | null {
+    wait(provider: string, folder: string | null, _ms = FOLDER_WAIT_MS): string | null {
         const place = this.#folder(provider, folder);
         if (place.inIt === null) return null;
         place.inIt.abort();

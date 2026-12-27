@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
-import { CliReadings, FOLDER_KEPT_MS, FOLDER_WAIT_MS, FOLDER_WORDS, type CliReading } from '../src/core/cli-readings.js';
+import { CliReadings, FOLDER_KEPT_MS, FOLDER_WAIT_MS, FOLDER_WORDS, MESSAGE_WAIT_MS, type CliReading } from '../src/core/cli-readings.js';
+import { chatMessages } from '../src/core/chat-view.js';
 import type { Headroom } from '../src/core/headroom.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
@@ -19,6 +20,7 @@ import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { TakeOverHost } from '../src/main/take-over-host.js';
 import { TakeOverService } from '../src/main/take-over-service.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
+import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
 import { UsageReadAgain } from '../src/renderer/components/UsageFailureNote.js';
 
 /**
@@ -205,6 +207,35 @@ describe('an agent that wants to start in that folder', () => {
         expect([r.readings.wait('claude', dir), r.freed.mock.calls.length, FOLDER_WAIT_MS]).toEqual([null, 1, 15_000]);
         await r.readings.clear('claude', dir);
         expect(r.logs).toEqual(['cli readings provider=claude: an account\'s reading did not leave in 15 s; what waited starts beside it']);
+    });
+    it('a message waits 3 seconds and a start 15, each from when it asked, whichever asked first', async () => {
+        vi.useFakeTimers();
+        expect([MESSAGE_WAIT_MS, FOLDER_WAIT_MS]).toEqual([3_000, 15_000]);
+        const r = rig(), h = held();
+        void r.readings.run('claude', h.read('one'), '/a');
+        await tick();
+        const start = () => r.readings.wait('claude', '/a'), message = () => r.readings.wait('claude', '/a', MESSAGE_WAIT_MS);
+        start();
+        await tick(5_000);
+        expect(message()).toBe(FOLDER_WORDS);
+        await tick(2_999);
+        expect([message(), start(), r.freed.mock.calls.length]).toEqual([FOLDER_WORDS, FOLDER_WORDS, 0]);
+        await tick(1);
+        expect([message(), start(), r.freed.mock.calls.length]).toEqual([null, FOLDER_WORDS, 1]);
+        await tick(6_999);
+        expect(start()).toBe(FOLDER_WORDS);
+        await tick(1);
+        expect([message(), start(), r.freed.mock.calls.length]).toEqual([null, null, 2]);
+        expect(r.logs.map((l) => /in (\d+) s;/.exec(l)?.[1])).toEqual(['3', '15']);
+        // The next reading is waited for anew, and once it left its limits call nobody any more.
+        h.open['one']!.answer('30%'); h.open['one']!.left();
+        await tick(FOLDER_KEPT_MS);
+        void r.readings.run('claude', h.read('two'), '/a');
+        await tick();
+        expect([message(), start()]).toEqual([FOLDER_WORDS, FOLDER_WORDS]);
+        h.open['two']!.answer('30%'); h.open['two']!.left();
+        await tick(20_000);
+        expect([r.freed.mock.calls.length, r.logs.length]).toEqual([4, 2]);
     });
 
     const account: AccountRecord = { id: `account_${'1'.repeat(32)}`, provider: 'claude', label: 'Main', labelEdited: false, home: '/h/.claude', legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-01T00:00:00Z', configDir: '/a' };
@@ -553,7 +584,7 @@ describe('a reading gives way to an agent that wants to start', () => {
 
 describe('an account whose agents all rest is read', () => {
     /** A host with one agent, atlas, whose driver the test drives; `readings` is asked as genie-host asks it. */
-    async function resting(how: { ready?: Promise<void> } = {}) {
+    async function resting(how: { ready?: Promise<void>; other?: AgentRecord } = {}) {
         const dir = folder(), own = (x: string): AccountRecord => ({ ...studio, id: `account_${x.repeat(32)}`, configDir: `/accounts/${x}` });
         const from = own('1'), to = own('2'), THREAD = '8c2b9a52-3c8e-4f7a-9d61-1378aaaa0003';
         let active = from, processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
@@ -572,8 +603,8 @@ describe('an account whose agents all rest is read', () => {
         const readings: CliReadings = new CliReadings(new ProviderHold(() => {}), () => {}, () => { host.launchUnblocked(); });
         const atlas: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'docs', provider: 'claude', name: 'atlas' }), threadId: THREAD };
         const host: SessionHost = new SessionHost({
-            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, currentRecord: () => atlas, threadInAccount: () => 'present',
-            launchWaits: (account) => readings.wait('claude', account.configDir!), folderFree: (account) => readings.clear('claude', account.configDir!),
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, currentRecord: (id) => (id === how.other?.id ? how.other : atlas), threadInAccount: () => 'present',
+            launchWaits: (account, ms) => readings.wait('claude', account.configDir!, ms), folderFree: (account) => readings.clear('claude', account.configDir!),
         });
         expect(host.start(atlas, dir)).toEqual({ ok: true });
         const h = held();
@@ -583,7 +614,9 @@ describe('an account whose agents all rest is read', () => {
             read: (_a, x) => { reads += 1; return h.read(`read ${reads}`)(x!).then(() => room); },
         });
         const end = async () => { host.stopAll(); await host.drained(0); await host.settled(); };
-        return { host, atlas, runs, from, to, h, p, reads: () => reads, end, switchTo: () => { active = to; host.accountChanged('claude'); host.accountSwitched('claude', { account: to, headroom: null }); } };
+        const said = () => chatMessages({ agent: { id: atlas.id, name: atlas.name, provider: atlas.provider, fidelity: 'declared' }, session: host.probe(atlas.id), rows: host.rowsFor(atlas.id) });
+        const chat = () => renderToStaticMarkup(<ChatFlyout thread={{ agentId: atlas.id, name: atlas.name, fidelity: 'declared', unread: null, messages: said(), context: null }} onSend={() => {}} onClose={() => {}} />);
+        return { dir, said, chat, host, atlas, runs, from, to, h, p, reads: () => reads, end, switchTo: () => { active = to; host.accountChanged('claude'); host.accountSwitched('claude', { account: to, headroom: null }); } };
     }
     const DONE = { stopReason: 'end_turn', isError: false, raw: 'end_turn' } as const;
 
@@ -633,6 +666,43 @@ describe('an account whose agents all rest is read', () => {
         // A second message in the same turn waits for nothing.
         w.host.prompt(w.atlas.id, 'And this', 'you');
         expect(w.runs[0]!.prompts).toHaveLength(2);
+        await w.end();
+    }, 20_000);
+
+    it('a message shows as sent and waiting from the first moment, and goes after 3 seconds when the reading does not leave; a start waits on', async () => {
+        const other = agentRecord({ id: mintAgentId(), workspaceId: 'docs', provider: 'claude', name: 'borealis' });
+        const w = await resting({ other });
+        void w.p.request(w.from);
+        await vi.waitFor(() => expect(w.h.began).toEqual(['read 1']));
+        const WAITS = 'Sent · waits a moment for Genie to finish reading the account’s usage';
+        const began = Date.now();
+        w.host.prompt(w.atlas.id, 'Go on', 'you');
+        // At once, with nothing awaited in between.
+        expect(w.said().find((m) => m.text === 'Go on')).toMatchObject({ queued: true, queuedForReading: true });
+        expect(w.chat()).toContain(WAITS);
+        expect(w.chat()).not.toContain('waiting for the provider to resume');
+        expect(w.host.start(other, w.dir)).toMatchObject({ ok: false, held: true });
+        await vi.waitFor(() => expect(w.runs[0]!.prompts).toHaveLength(1), 8_000);
+        const waited = Date.now() - began;
+        expect(waited).toBeGreaterThanOrEqual(MESSAGE_WAIT_MS - 50);
+        expect(waited).toBeLessThan(MESSAGE_WAIT_MS + 2_000);
+        // The reading is still there, and the other agent still waits for it.
+        expect([w.runs.length, w.host.probe(other.id)?.running ?? false]).toEqual([1, false]);
+        const sent = w.said().find((m) => m.text === 'Go on')!;
+        expect([sent.delivered, sent.queuedForReading, w.chat().includes(WAITS)]).toEqual([true, undefined, false]);
+        w.h.open['read 1']!.answer('30%'); w.h.open['read 1']!.left();
+        await vi.waitFor(() => expect(w.runs).toHaveLength(2));
+        await w.end();
+    }, 20_000);
+
+    it('CONTROL: a message that waits for something else does not say that Genie reads', async () => {
+        let up!: () => void;
+        const w = await resting({ ready: new Promise<void>((ok) => { up = ok; }) });
+        w.host.prompt(w.atlas.id, 'Go on', 'you');
+        const m = w.said().find((x) => x.text === 'Go on')!;
+        expect([m.queued, m.queuedForStart, m.queuedForReading]).toEqual([true, true, undefined]);
+        up();
+        await vi.waitFor(() => expect(w.runs[0]!.prompts).toHaveLength(1));
         await w.end();
     }, 20_000);
 
@@ -736,7 +806,7 @@ describe('genie-host', () => {
         for (const line of runs) expect(line).toMatch(/readingFolder\(|realDescribeClaude\(dir\), dir\)|realDescribeClaude\(configDir\), configDir\)/);
     });
     it('lets a start, a move, a Take Over and the agents of a restart wait for the folder, and a stop for the readings', () => {
-        expect(host).toMatch(/launchWaits: \(account\) => \{[^\n]*cliReadings\.wait\('claude', dir\)/);
+        expect(host).toMatch(/launchWaits: \(account, ms\) => \{[^\n]*cliReadings\.wait\('claude', dir, ms\)/);
         expect(host).toMatch(/\n {8}folderFree,\n/);
         expect(host).toContain('folderFree: (record) => folderFree(accounts.activeFor(record.provider)),');
         expect(host).toMatch(/await turn\(record\.provider\);\n\s+await folderFree\(/);
