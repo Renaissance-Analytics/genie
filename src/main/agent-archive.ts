@@ -1,5 +1,7 @@
+import type { TynnMismatchKind } from '../core/tynn-api-version.js';
+import { answeredApart, isApart, tynnApart } from '../core/tynn-apart.js';
 import type { ArchiveAnswer, ArchiveOutlook, LeavingAgent, LeavingChoice, LeavingState } from '../core/agent-archive.js';
-import { RESTORE_NO_ANSWER, RESTORE_REFUSED, RESTORE_SIGN_IN } from '../core/agent-archive.js';
+import { leavingWords, restoreApart, RESTORE_NO_ANSWER, RESTORE_REFUSED, RESTORE_SIGN_IN } from '../core/agent-archive.js';
 import type { SyncFile } from './agent-sync-queue.js';
 import { remoteAgentsOf } from './tynn-agent-identities.js';
 import type { TynnSessionPort } from './tynn-agent-token.js';
@@ -49,7 +51,8 @@ export interface AgentArchivePorts {
 type Remote = NonNullable<ReturnType<typeof remoteAgentsOf>>[number] & { readonly revision?: unknown };
 type Key = Remote['tokens'][number] & { readonly created_at?: unknown };
 type Reply = { readonly status: number; readonly body: unknown };
-class Later extends Error {}
+class Later extends Error { constructor(/** Not asked: Genie and Tynn are too far apart in version. */ readonly apart: TynnMismatchKind | null = null) { super(); } }
+const waitsFor = (why: Later): 'no-answer' | TynnMismatchKind => why.apart ?? 'no-answer';
 /** After no answer; the last one repeats while something waits for one. */
 const RETRY_MS: readonly number[] = [30_000, 120_000, 600_000, 1_800_000];
 /** A Tynn that cannot restore yet may be a newer one by then. */
@@ -66,7 +69,7 @@ function parsed(text: string): Leaving[] {
     const list: unknown = JSON.parse(text);
     if (!isRecord(list) || list.version !== 1 || !Array.isArray(list.agents)) throw new Error('not this list');
     for (const e of list.agents) {
-        if (!isRecord(e) || ![e.id, e.workspaceId, e.name, e.provider, e.userId, e.projectId, e.remoteId].every((v) => typeof v === 'string') || typeof e.askedAt !== 'number' || !STATES.has(e.state) || (e.seen !== null && !Array.isArray(e.seen))) throw new Error('not this list');
+        if (!isRecord(e) || ![e.id, e.workspaceId, e.name, e.provider, e.userId, e.projectId, e.remoteId].every((v) => typeof v === 'string') || typeof e.askedAt !== 'number' || !(STATES.has(e.state) || isApart(e.state)) || (e.seen !== null && !Array.isArray(e.seen))) throw new Error('not this list');
     }
     return list.agents as unknown as Leaving[];
 }
@@ -107,9 +110,11 @@ export function agentArchive(ports: AgentArchivePorts) {
         if (!tynn || signedIn() !== user) throw new Later();
         try {
             const answer = await tynn.request(path, { method, ...(body === undefined ? {} : { body }) });
+            const apart = answer.ok ? null : await answeredApart(answer);
+            if (apart) throw new Later(apart);
             if (signedIn() !== user || (!answer.ok && (answer.status >= 500 || [401, 408, 419, 426, 429].includes(answer.status)))) throw new Later();
             return { status: answer.status, body: await answer.json().catch((error: unknown) => { if (answer.ok) throw error; return null; }) };
-        } catch { throw new Later(); }
+        } catch (error) { throw error instanceof Later ? error : new Later(tynnApart(error)); }
     };
     const pathOf = (projectId: string): string => `/api/v1/projects/${encodeURIComponent(projectId)}/agents`;
     /** null: this person may not. Tynn says that as it says that a sign-in has ended, so the account is asked first. */
@@ -143,7 +148,7 @@ export function agentArchive(ports: AgentArchivePorts) {
             return { place: mine, outlook: canRestore(remote) ? 'archives' : 'cannot-restore', seen: active(remote) };
         } catch (error) {
             if (!(error instanceof Later)) throw error;
-            return { place: mine, outlook: signedIn() === null ? 'signed-out' : 'no-answer', seen: null };
+            return { place: mine, outlook: signedIn() === null ? 'signed-out' : waitsFor(error), seen: null };
         }
     };
 
@@ -182,13 +187,13 @@ export function agentArchive(ports: AgentArchivePorts) {
     const wait = (ms: number): void => { timer?.(); timer = ports.schedule(ms, () => { timer = null; void settle(); }); };
     const pass = async (): Promise<void> => {
         await open();
-        let away = false;
+        let away: Later | null = null;
         for (const { id } of [...entries]) {
-            if (away) { if (entries.find((e) => e.id === id)?.state === 'sending') await set(id, { state: 'no-answer' }); continue; }
+            if (away) { if (entries.find((e) => e.id === id)?.state === 'sending') await set(id, { state: waitsFor(away) }); continue; }
             try { await settleOne(id); }
             catch (error) {
                 if (!(error instanceof Later)) throw error;
-                if (signedIn() === entries.find((e) => e.id === id)?.userId) { away = true; await set(id, { state: 'no-answer' }); } else await set(id, { state: 'signed-out' });
+                if (signedIn() === entries.find((e) => e.id === id)?.userId) { away = error; await set(id, { state: waitsFor(error) }); } else await set(id, { state: 'signed-out' });
             }
         }
         if (away) return wait(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]!);
@@ -259,9 +264,9 @@ export function agentArchive(ports: AgentArchivePorts) {
                 return { ok: true };
             } catch (error) {
                 if (!(error instanceof Later)) throw error;
-                await set(id, { state: 'no-answer' });
+                await set(id, { state: waitsFor(error) });
                 wait(RETRY_MS[0]!);
-                return { ok: false, reason: 'Tynn did not answer. Genie asks again by itself.' };
+                return { ok: false, reason: error.apart ? leavingWords(error.apart) : 'Tynn did not answer. Genie asks again by itself.' };
             }
         }),
         /** THE RESTORE BUTTON: back in Tynn for everyone, and its files back in the workspace when this computer has them. */
@@ -286,7 +291,7 @@ export function agentArchive(ports: AgentArchivePorts) {
                 await ports.restored(workspaceId, remote.name);
                 return { ok: true, ...(note === null ? {} : { note }) };
             } catch (error) {
-                if (error instanceof Later) return { ok: false, reason: signedIn() === null ? RESTORE_SIGN_IN : RESTORE_NO_ANSWER };
+                if (error instanceof Later) return { ok: false, reason: signedIn() === null ? RESTORE_SIGN_IN : error.apart ? restoreApart(error.apart) : RESTORE_NO_ANSWER };
                 throw error;
             }
         }),

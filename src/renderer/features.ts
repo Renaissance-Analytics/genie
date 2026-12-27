@@ -1,4 +1,5 @@
 import type { TynnRole } from '../core/tynn-role.js';
+import type { MachineLockView } from '../core/machine-lock.js';
 import type { GenieMailSection } from '../core/genie-mail-inbox.js';
 import type { SystemUpdateOffer } from '../core/pacman.js';
 import type { TailscaleStatus } from '../main/tailscale-cli.js';
@@ -210,6 +211,10 @@ export interface RemoteSection {
     readonly locked: boolean;
     /** A cloud machine: Genie never locks it, and offers no Lock (Tynn #1323); absent = it can be locked. */
     readonly neverLocks?: boolean | undefined;
+    /** This machine is locked at Tynn (Tynn #1351): no device can pair or connect; absent = it is not. */
+    readonly machineLock?: MachineLockView | undefined;
+    /** genie-host can ask Tynn about it at once (Tynn #1355); absent from an older one, which this window then never asks. */
+    readonly asksLock?: boolean | undefined;
     readonly pin: { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751): the desktop says so and offers a new one. */
     readonly pinEnded?: PinEnded | null | undefined;
@@ -688,6 +693,8 @@ export type FeatureAction =
     /** Take or refuse mail from the agents of the person behind that connection (Tynn #1268): from this machine's own window only. */
     | { kind: 'remote.setAgentMail'; id: string; on: boolean }
     | { kind: 'remote.unlock' }
+    /** Ask Tynn now whether this machine is still locked (Tynn #1355): the person came back to Genie, maybe from unlocking it. */
+    | { kind: 'remote.askLock' }
     /** Stop and start the listener (Genie 1's restart). */
     | { kind: 'remote.restart' }
     /** Windows: add the tailnet-scoped inbound rule for the port, one UAC prompt (Genie 1's allowFirewall). */

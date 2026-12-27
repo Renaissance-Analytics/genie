@@ -46,7 +46,7 @@ import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { olderAsk, type OlderAsk, type OlderReply } from '../core/older-chat.js';
 import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
-import { SYNC_KEYS, type SyncAnswer, type SyncChoice, type SyncKey } from '../core/agent-sync-state.js';
+import { SYNC_KEYS, type SyncAnswer, type SyncChoice, type SyncKey, type WaitChoice } from '../core/agent-sync-state.js';
 import { invokeLocalArtboard, type LocalArtboardPort } from './local-artboard-api.js';
 import { isMarketplaceMethod, type MarketplaceApi } from '../core/marketplace.js';
 import { isGappMethod, type GAppsApi } from '../core/gapps.js';
@@ -341,7 +341,7 @@ export interface HostApiDeps {
         /** A new Tynn key for an agent whose key here no longer works (Tynn #1289): the person's click; `revokeUnused`: on the button that says it revokes the unused one first. Absent = this host makes none. */
         renewTynnKey?(agentId: string, revokeUnused: boolean): Promise<RenewTynnKeyAnswer>;
         /** Whose value of a setting it is, this machine's or Tynn's (Tynn #1005); `seen`: Tynn's as the page showed it. Absent = this host sends none. */
-        settleTynnSync?(agentId: string, choice: SyncChoice | 'anew', key: SyncKey | null, seen: string): Promise<SyncAnswer>;
+        settleTynnSync?(agentId: string, choice: SyncChoice | WaitChoice | 'anew', key: SyncKey | null, seen: string): Promise<SyncAnswer>;
         /** The provider's models for the agent's picker; `refresh` asks the provider again. */
         models(agentId: string, refresh: boolean): Promise<unknown>;
         diagnose(agentId: string): Promise<{ ok: true; diagnosis: Diagnosis } | { ok: false; reason: string }>;
@@ -650,6 +650,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 if (typeof id !== 'string') return { ok: false, reason: 'unknown agent' };
                 if (!deps.agentOps.settleTynnSync) return { ok: false, reason: 'this host sends no agent settings to Tynn' };
                 if (choice === 'anew') return deps.agentOps.settleTynnSync(id, 'anew', null, '');
+                // The line is named by what it said: a word on an older one agrees to nothing newer (Tynn #1277).
+                if (choice === 'allow' || choice === 'keep') return typeof seen === 'string' && seen !== '' ? deps.agentOps.settleTynnSync(id, choice, null, seen) : { ok: false, reason: 'say which change' };
                 if ((choice !== 'mine' && choice !== 'tynn') || typeof seen !== 'string' || !(SYNC_KEYS as readonly unknown[]).includes(key)) return { ok: false, reason: 'say which setting, whose value, and what was shown' };
                 return deps.agentOps.settleTynnSync(id, choice, key as SyncKey, seen);
             }
