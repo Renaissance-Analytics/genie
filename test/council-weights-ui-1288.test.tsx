@@ -71,6 +71,50 @@ describe('the fields', () => {
     });
 });
 
+describe('WHAT HOLDS APPROVE UP, OR WAS REFUSED, IS NOT FOLDED AWAY', () => {
+    const fold = () => act(async () => { host.querySelector<HTMLButtonElement>('[data-approval-show-all]')!.click(); });
+    const names = () => all('[data-request-weight]').map((r) => r.getAttribute('data-request-weight')!.slice('agent_'.length));
+    const FIRST = WHO.slice(0, 5);
+
+    it('a wrong number stays, with why; the others are folded, and only they are counted', async () => {
+        await draw(within(yes(), card(item(weights(7)))));
+        await fold();
+        await type('gum', '1.5');
+        await fold();
+        expect(names()).toEqual([...FIRST, 'gum']);
+        expect(row('gum')).toContain('A whole number from 0');
+        expect(approve().disabled).toBe(true);
+        expect(host.textContent).toContain('1 vote weight is not shown');
+        // Mended there, it is not taken away under the fingers.
+        await type('gum', '1');
+        expect(names()).toEqual([...FIRST, 'gum']);
+        expect(approve().disabled).toBe(false);
+    });
+
+    it('one on its way stays, and when it is saved', async () => {
+        const weigh = yes();
+        await draw(within(weigh, card(item(weights(7)))));
+        await fold();
+        await type('fir', '3');
+        await fold();
+        expect(names()).toEqual([...FIRST, 'fir']);
+        await later();
+        expect(row('fir')).toContain('Saving');
+        await draw(within(weigh, card(item(weights(7, { fir: 3 }), 'two'))));
+        expect(row('fir')).toContain('Saved');
+    });
+
+    it('a refused one stays, with why', async () => {
+        await draw(within(async () => ({ ok: false, reason: 'It is 7 now.' }), card(item(weights(7)))));
+        await fold();
+        await type('gum', '3');
+        await later();
+        await fold();
+        expect(names()).toEqual([...FIRST, 'gum']);
+        expect(row('gum')).toContain('Not saved: It is 7 now.');
+    });
+});
+
 describe('another number', () => {
     it('GOES TO GENIE BY ITSELF, AND APPROVE WAITS until the card says it', async () => {
         const weigh = yes();

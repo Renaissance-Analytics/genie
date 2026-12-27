@@ -213,6 +213,32 @@ describe('approved', () => {
         expect(done).toHaveLength(3);
     });
 
+    it('GENIE STOPPED RIGHT AFTER IT WAS WRITTEN: the agent is told all the same which weights are others than it asked for', async () => {
+        const r = await rig();
+        const asked = await r.askChange({ add: [{ agent: 'name-d', weight: 4 }] });
+        await r.weigh('a', 1, 6);
+        await r.weigh('b', 1, 3);
+        await r.weigh('d', 4, 2);
+        // As the write leaves it, with nothing said yet; and one of them is another again by the time Genie is back.
+        await r.councils.desk.change(r.council.id, {
+            request: asked.id.split(':')[1]!, by: 'agent-a', remove: [], add: [{ agent: 'agent-d', weight: 2, subjects: { ui: ['style'] } }],
+            change: [{ member: 'agent-a', weight: 6 }, { member: 'agent-b', weight: 3 }],
+        }, () => true);
+        await r.store().updateMember(r.council.id, 'agent-a', { weight: 9 }, 6);
+        await r.restart();
+        await expect.poll(() => r.sent.find((m) => m.body.event === 'council_changed')?.body).toMatchObject({ what_now: expect.stringContaining('other vote weights') });
+        expect(r.sent.find((m) => m.body.event === 'council_changed')!.body.weights_changed).toEqual([{ member: 'name-b', asked: 1, approved: 3 }, { member: 'name-d', asked: 4, approved: 2 }]);
+    });
+
+    it('CONTROL: stopped there with no weight changed, nothing is said of it', async () => {
+        const r = await rig();
+        const asked = await r.askChange({ add: [{ agent: 'name-d', weight: 4 }] });
+        await r.councils.desk.change(r.council.id, { request: asked.id.split(':')[1]!, by: 'agent-a', remove: [], add: [{ agent: 'agent-d', weight: 4 }], change: [] }, () => true);
+        await r.restart();
+        await expect.poll(() => r.sent.some((m) => m.body.event === 'council_changed')).toBe(true);
+        expect(r.sent.find((m) => m.body.event === 'council_changed')!.body).not.toHaveProperty('weights_changed');
+    });
+
     it('all of it set back to how it is: nothing to approve, and that is said', async () => {
         const r = await rig();
         await r.askChange({ change: [{ member: 'name-b', weight: 5 }] });
