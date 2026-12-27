@@ -9,7 +9,7 @@ type Lang = 'node' | 'go';
 /** The real host features and version managers over inert effects, with the toolchain in its lanes as genie-host builds it. */
 export async function lanedToolchainFixture() {
     const f = await nodeGoVersionsFixture(), lanes = new WorkLanes((says) => { f.service.laneSays(says); });
-    const calls: string[] = [], gates = new Map<string, ReturnType<typeof deferred>>();
+    const calls: string[] = [], gates = new Map<string, ReturnType<typeof deferred<void>>>();
     for (const lang of ['node', 'go'] as const) {
         const own = { ...f.managers[lang] };
         Object.assign(f.managers[lang], { install: async (version: string, consent: boolean) => {
