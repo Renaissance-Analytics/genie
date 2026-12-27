@@ -21,7 +21,8 @@ interface Kept {
     page: ReactNode;
 }
 const PlaceContext = createContext<Put>(() => () => {});
-const ShownContext = createContext(true);
+/** `false` around what is drawn where nobody sees it: a kept tab that is not open, a folded chat. */
+export const ShownContext = createContext(true);
 const shownNowhere = (): (() => void) => () => {};
 
 /** Whether the page asking is in sight; one that is not kept always is. */
