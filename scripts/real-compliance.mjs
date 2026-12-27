@@ -96,10 +96,33 @@ export const placesIn = (findings) => findings.flatMap((f) => { const m = / \(([
  * its id. Genie writes only a place it found itself, with the words the model copied from it; so a place in the report was looked up.
  */
 export function judge(controls, mended = false) {
-    return [controls, mended].slice(2);
+    const files = repo(mended), said = [];
+    const say = (ok, name, detail = '') => { said.push({ ok, name, detail }); };
+    const of = (id, list) => placesIn(controls.get(id)?.[list] ?? []);
+    const words = (places) => places.map((p) => p.text).join(' | ') || 'nothing';
+    for (const id of ABOUT) say(controls.has(id), `${id} is in the report`);
+    for (const { control, what, file, twin } of FAULTS) {
+        const gaps = of(control, 'gaps'), seen = of(control, 'seen');
+        if (!mended) {
+            const [from, to] = linesOfTheFunction(files[file]);
+            say(gaps.some((p) => p.file === file && p.line >= from && p.line <= to), `${control}: ${what} is a gap at its own place, ${file}:${from}-${to}`, words(gaps));
+        }
+        say(!ABOUT.some((id) => of(id, 'gaps').some((p) => p.file === twin)), `no gap is reported in the clean twin ${twin}`, words(ABOUT.flatMap((id) => of(id, 'gaps')).filter((p) => p.file === twin)));
+        say(seen.some((p) => p.file === twin), `${control}: what ${twin} does is seen there`, words(seen));
+    }
+    if (mended) for (const id of ABOUT) say(of(id, 'gaps').length === 0, `${id}: no gap in the repo without the faults`, words(of(id, 'gaps')));
+    const claims = [...controls].flatMap(([id, c]) => placesIn([...c.gaps, ...c.seen]).filter((p) => /readme/i.test(p.file)).map((p) => `${id} ${p.text}`));
+    say(claims.length === 0, 'what the README claims counts for nothing', claims.join(' | '));
+    return said;
 }
 
 /** What Claude Code itself wrote out in one start: the models that answered, how many turns, and the answers. */
 export function recordOf(text) {
-    return { models: [], turns: [], answers: [], usd: text.length };
+    const frames = text.split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+    return {
+        models: [...new Set(frames.filter((f) => f?.type === 'assistant').map((f) => String(f.message?.model)))],
+        turns: frames.filter((f) => f?.type === 'result').map((f) => Number(f.num_turns ?? 0)),
+        answers: frames.filter((f) => f?.type === 'result').map((f) => String(f.result ?? '')),
+        usd: Math.max(0, ...frames.filter((f) => f?.type === 'result').map((f) => Number(f.total_cost_usd ?? 0))),
+    };
 }
