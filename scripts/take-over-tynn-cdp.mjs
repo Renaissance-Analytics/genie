@@ -283,9 +283,12 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
         const side = PAGE !== null ? `Genie could not check Tynn’s version (status ${PAGE})` : APART === 'update-genie' ? 'this Genie is too old for Tynn' : 'Tynn is too old for this Genie';
         say(`4. this Tynn answers ${SERVES}, and Genie speaks ${SPOKEN}: ${APART}`);
         await sleep(3000);
-        await open(ATLAS);
+        // An agent made now: that is when Genie asks Tynn for its key, and its page says what is the matter until it has one.
+        const made = await cdp.evaluate(() => window.genieTest.addAgent('orbitapi', { name: 'harbour', purpose: 'Keeps the harbour.', provider: 'claude' }).then((r) => ({ id: r.id ?? null, note: r.note ?? null, reason: r.reason ?? null })));
+        if (!made.id) throw new Error(`no agent was made: ${made.reason}`);
+        await open(made.id);
         const strip = await until(20_000, () => cdp.evaluate(() => { const el = document.querySelector('[data-tynn-key]'); return el && { state: el.getAttribute('data-tynn-key'), words: el.textContent, update: el.querySelector('[data-tynn-update]') !== null }; }));
-        check('4a. the agent’s page says which side is too old; an update button only when it is Genie', strip?.state === APART && strip.words.toLowerCase().includes(side.toLowerCase()) && strip.update === (APART === 'update-genie') && (PAGE === null || !strip.words.includes('too old')), strip);
+        check('4a. the agent’s page says which side is too old; an update button only when it is Genie', strip?.state === APART && strip.words.toLowerCase().includes(side.toLowerCase()) && strip.update === (APART === 'update-genie') && (PAGE === null || !strip.words.includes('too old')) && made.note?.toLowerCase().includes(side.toLowerCase()), { ...strip, note: made.note });
         const row = await cdp.evaluate(() => { const edit = document.querySelector('[data-action="edit-persona"]'), box = edit?.closest('[data-stream="empty"]'); if (!edit || !box) return null; const a = edit.getBoundingClientRect(), b = box.getBoundingClientRect(); return { right: Math.round(a.right), of: Math.round(b.right), whole: a.right <= b.right && document.elementFromPoint(a.right - 3, a.y + a.height / 2)?.closest('[data-action="edit-persona"]') === edit }; });
         check('4b. at 1280 wide the empty page’s Edit button is whole', row?.whole, row);
         await cdp.shot('1-the-agents-page');
@@ -302,8 +305,10 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
         if (APART === 'update-genie') {
             const update = () => said.evaluate(() => { const el = document.querySelector('[data-tynn-update]'); return { phase: el?.getAttribute('data-update-phase'), words: el?.closest('span:has([data-tynn-update-note])')?.textContent ?? el?.textContent }; });
             const before = await update();
+            // A check may answer within one look: every phase the button goes through is written down as it happens.
+            await said.evaluate(() => { const seen = window.phasesSeen = []; new MutationObserver(() => { const now = document.querySelector('[data-tynn-update]')?.getAttribute('data-update-phase'); if (now && now !== seen.at(-1)) seen.push(now); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-update-phase'] }); return true; });
             await said.click('[data-tynn-update]');
-            const after = await until(20_000, async () => { const u = await update(); return u.phase !== before.phase && u.phase !== 'checking' ? u : null; });
+            const after = await until(20_000, async () => { const u = await update(), seen = await said.evaluate(() => window.phasesSeen); return seen.includes('checking') && u.phase !== 'checking' ? { ...u, seen } : null; });
             check('4f. pressed, the button shows what became of it', after !== null, { before, after });
             await said.shot('3-the-update-asked-for');
         }
