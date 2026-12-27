@@ -298,9 +298,9 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                         <Button size="xs" labelClassName="contents" type="button" data-action="word-wrap" aria-pressed={wordWrap} className={`${button} ${wordWrap ? 'bg-[var(--bg-3)]' : ''}`} title={wordWrap ? 'Word wrap: on' : 'Word wrap: off'} onClick={() => onPrefs({ wordWrap: !wordWrap })}><Icon name="wrap-text" size="xs" /></Button>
                     </>
                 ) : null}
-                {single ? null : <span className="text-[11px] text-[var(--fg-4)]">one per workspace</span>}
+                {single ? null : <span className="truncate text-[11px] text-[var(--fg-4)]">one per workspace</span>}
                 {popped ? (
-                    <Button size="xs" type="button" data-action="bring-back-files" className={button} title="Dock the panel back into the main window" onClick={onClose}>Dock it back</Button>
+                    <Button size="xs" type="button" data-action="bring-back-files" className={`${button} shrink-0 whitespace-nowrap`} title="Dock the panel back into the main window" onClick={onClose}>Dock it back</Button>
                 ) : (
                     // ONE VIEW MENU, NOT THREE WORDS (Tynn #945; the owner, 2026-11-20, on "Pop out" and "Close" in the header):
                     // Pin, Pop out and Close are its items. The trigger carries the pin lamp, so the dock's state still shows.
@@ -430,7 +430,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             )}
                             <p className="mt-1 text-[var(--fg-3)]">{conflictBody(edit.told ?? null)}</p>
                             <div className="mt-2 flex gap-2">
-                                <Button size="xs" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md border border-[var(--primary)] bg-[var(--primary)] px-2 py-0.5 text-xs text-white hover:opacity-90">Compare</Button>
+                                <Button size="xs" color="blue" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md px-2 py-0.5 text-xs">Compare</Button>
                                 <Button size="xs" type="button" data-action="keep-mine" onClick={edit.onKeepMine} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Keep mine</Button>
                                 <Button size="xs" type="button" data-action="take-theirs" onClick={edit.onTakeTheirs} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{takeLabel(state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</Button>
                             </div>

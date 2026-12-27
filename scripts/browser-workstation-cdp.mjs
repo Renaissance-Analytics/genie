@@ -6,13 +6,13 @@
  * One state a picture. `### browser-workstation <check>=PASS|FAIL`, then `### browser-workstation=PASS|FAIL`.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { quietDesktop } from './launcher-row-lib.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { ADDRESS, standInTailscale } from './stand-in-tailscale.mjs';
 import { HOST_WORKSTATION, Page, twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2]), BROWSER = 9582, WIN = process.platform === 'win32';
@@ -42,39 +42,14 @@ async function site(id, title) {
 const ports = { trackerThere: await site('there', 'Tracker, the other machine'), payroll: await site('payroll', 'Payroll'), trackerHere: await site('here', 'Tracker, this computer'), notes: await site('notes', 'Notes'), dev: await site('dev', 'Dev server') };
 const manifest = (name, sites) => JSON.stringify({ name, sites: Object.fromEntries(sites.map(([s, port], i) => [`${s}${'a'.repeat(16)}`.slice(0, 15) + i, { repo: '', runMode: 'host', kind: 'http', enabled: true, name: s, genName: `${s}.gen`, hostPort: port }])) }, null, 2);
 
-/**
- * THE OTHER MACHINE LISTENS FOR AN ADDRESS: Genie takes such connections on its tailnet address or the loopback, as the
- * `tailscale` program says. A stand-in says the loopback, so nothing here needs a tailnet. Test machines only.
- */
-const ADDRESS = 'ws://127.0.0.1:7421/genie';
-const TAILNET = JSON.stringify({ BackendState: 'Running', Self: { TailscaleIPs: ['127.0.0.1'] }, Peer: {} });
-let standIn = null;
-function standInTailscale() {
-    if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: test machines only');
-    if (!WIN) {
-        standIn = mkdtempSync(join(tmpdir(), 'tailscale-stand-in-'));
-        const file = join(standIn, 'tailscale');
-        writeFileSync(file, `#!/bin/sh\n[ "$1" = status ] || exit 1\necho '${TAILNET}'\n`); chmodSync(file, 0o755);
-        process.env.PATH = `${standIn}${delimiter}${process.env.PATH ?? ''}`;
-        return;
-    }
-    if (existsSync('C:/Program Files/Tailscale')) throw new Error('refused: this machine has a Tailscale of its own');
-    // Genie looks for the program in Program Files alone, where the person this runs as may not write: both Genies are given this one there (two-genies-relay.mjs).
-    const exe = join(OUT, 'tailscale.exe'), source = join(OUT, 'tailscale.cs');
-    writeFileSync(source, `class T { static int Main(string[] a) { if (a.Length == 0 || a[0] != "status") return 1; System.Console.WriteLine(${JSON.stringify(TAILNET)}); return 0; } }`);
-    const made = spawnSync('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', ['/nologo', `/out:${exe}`, source], { encoding: 'utf8' });
-    if (made.status !== 0) throw new Error(`the stand-in was not made: ${made.stdout} ${made.stderr}`);
-    process.env.STAND_IN_TAILSCALE = exe;
-}
-
-let live = null;
+let live = null, tailnet = null;
 const over = async () => {
     const g = live; live = null;
     if (g) {
         if (failures.length > 0) for (const s of [g.host, g.viewer]) { console.log(`--- ${s.name}'s host log`); for (const l of s.log().split('\n').slice(-45)) console.log(l.slice(0, 260)); }
         check(await g.end().catch((e) => { say(e.message); return false; }), 'z-everything-started-is-ended');
     }
-    if (standIn) rmSync(standIn, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+    tailnet?.remove();
     console.log(`### browser-workstation=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
     process.exit(failures.length ? 1 : 0);
 };
@@ -191,7 +166,7 @@ const running = (p, hosts) => until(async () => {
 const closeRemote = async (g) => { for (const t of (await g.viewer.targets()).filter((x) => /remote=(relay|ws):/.test(decodeURIComponent(String(x.url))))) { try { const p = await Page.connect(t.webSocketDebuggerUrl); await p.evaluate('window.close(); true').catch(() => {}); p.close(); } catch { /* gone */ } } };
 
 try {
-    standInTailscale();
+    tailnet = standInTailscale(OUT);
     say(`the desktop's own notices: ${quietDesktop().said}`);
     const g = live = await twoGenies({
         out: OUT, say, grant: { cap: 'control', scope: ['host:all'] },

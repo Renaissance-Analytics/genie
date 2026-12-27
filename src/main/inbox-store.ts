@@ -87,6 +87,8 @@ export interface InboxMessage {
      * its own words (`refused`). The queue is this field, so it survives a restart.
      */
     readonly outbound?: OutboundState;
+    /** Its sender waited for an answer, and was told that none comes (core/agent-waits.ts, Tynn #1377): once for each mail. */
+    readonly waitTold?: true;
 }
 
 /** `stationName`: the station's name when it was sent, how the person reads the recipient (absent on older mail). */
@@ -624,6 +626,13 @@ export class InboxStore {
         });
         if (changed.length > 0) await this.#flush(changed);
         return changed;
+    }
+
+    /** All mail as it is stored, for who waits for whom (Tynn #1377): what a workspace asleep hides counts too. Read-only. */
+    get stored(): readonly InboxMessage[] { return this.#mail.messages; }
+
+    async markWaitTold(id: string): Promise<void> {
+        await this.#patch((m) => m.id === id && m.waitTold !== true, (m) => ({ ...m, waitTold: true }));
     }
 
     async receive(input: ReceiveInput): Promise<ReceivePage> {

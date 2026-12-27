@@ -1336,6 +1336,10 @@ export class SessionHost {
         this.#wake();
     }
 
+    /** The starts that wait for a moment before they come here (agent-start.ts, Tynn #1277): a stop ends those too. */
+    #waitingStarts: { stop(id: AgentId): boolean; stopAll(): void } | null = null;
+    setWaitingStarts(starts: { stop(id: AgentId): boolean; stopAll(): void }): void { this.#waitingStarts = starts; }
+
     /** Live sessions. The ONLY correct source for "how many agents are running". */
     get count(): number {
         return this.#running.size;
@@ -3240,7 +3244,7 @@ export class SessionHost {
      */
     stop(agentId: AgentId, options: { graceful?: boolean } = {}): boolean {
         const entry = this.#running.get(agentId);
-        if (!entry) return false;
+        if (!entry) return this.#waitingStarts?.stop(agentId) ?? false;
 
         // A grace only for a provider that can end on its own, and never at quit or upgrade (`graceful: false`).
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
@@ -3717,6 +3721,7 @@ export class SessionHost {
      * Stop everything, at once (quit, upgrade): no grace, so the kill and the reap have run when this returns.
      */
     stopAll(onLeft?: (left: number) => void): Promise<void> {
+        this.#waitingStarts?.stopAll();
         const ids = [...this.#running.keys()];
         for (const id of ids) this.stop(id, { graceful: false });
         /*

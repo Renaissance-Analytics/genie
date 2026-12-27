@@ -1,6 +1,7 @@
 import { accountsActionOf } from '../core/account-settings.js';
 import type { FeatureCallers, FeatureBrowser } from './feature-callers.js';
 import { startWhyOf } from '../core/start-why.js';
+import type { AgentStart } from './agent-start.js';
 import type { HostAgentKeys } from './host-agent-keys.js';
 import type { WorkstationService } from './workstation-service.js';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -20,7 +21,7 @@ import {
     type EngineMethod,
     type WireAttachment,
 } from '../core/engine-protocol.js';
-import type { AgentId, AgentRecord } from '../core/identity.js';
+import { planStepsKept, type AgentId, type AgentRecord } from '../core/identity.js';
 import { cancelIntent } from '../core/session.js';
 import type { ClientTransport } from '../core/remote-protocol.js';
 import type { TimedEvent } from '../core/stream-view.js';
@@ -133,6 +134,8 @@ export interface EngineServerOptions {
     /** The host's app door and its keys (P5a.2). Absent = `engine.appInbox` is refused. Local windows only. */
     readonly appInbox?: AppInboxHost;
     /** Takes the window's environment into this host's (`engine.windowEnv`, and with each start); `adoptWindowEnv` on `process.env` by default. */
+    /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). Absent = the session host's own start. */
+    readonly startSession?: AgentStart;
     /** An agent's service variables (DB_URL and the rest), from genie-host's own engines (Tynn #1044). Absent = none. */
     readonly serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
     readonly adoptWindowEnv?: (env: Readonly<Record<string, string>>) => void;
@@ -263,7 +266,7 @@ export class SessionEngineServer {
             onCarryOverSent: (agentId) => this.callback({ name: 'carryOverSent', agentId }),
             onRedockSent: (agentId, at) => this.callback({ name: 'redockSent', agentId, at }),
             markGenieWords: (agentId) => this.callback({ name: 'genieWords', agentId }),
-            onPlan: (agentId, steps) => this.callback({ name: 'plan', agentId, steps: steps.map((s) => ({ content: s.content, status: s.status })) }),
+            onPlan: (agentId, steps) => this.callback({ name: 'plan', agentId, steps: planStepsKept(steps) }),
             onTurnNumbered: (agentId, n) => this.callback({ name: 'turnNumbered', agentId, n }),
             onAction: (agentId, kind) => this.callback({ name: 'action', agentId, kind }),
             onHeadroom: (provider, headroom, stamp) => this.callback({ name: 'headroom', provider, headroom, ...(stamp ? { stamp } : {}) }),
@@ -549,7 +552,7 @@ export class SessionEngineServer {
                 const windowEnv = args[3];
                 if (windowEnv && typeof windowEnv === 'object') (this.#options.adoptWindowEnv ?? ((e) => adoptWindowEnv(process.env, e)))(windowEnv as Record<string, string>);
                 const how = args[2] as { why?: unknown } | undefined;
-                return host.start(record, str(1), how && how.why !== undefined ? { why: startWhyOf(how.why) } : {});
+                return (this.#options.startSession ?? ((r, cwd, h) => host.start(r, cwd, h)))(record, str(1), how && how.why !== undefined ? { why: startWhyOf(how.why) } : {});
             }
             case 'engine.stop':
                 return host.stop(id(), (args[1] as { graceful?: boolean } | undefined) ?? {});

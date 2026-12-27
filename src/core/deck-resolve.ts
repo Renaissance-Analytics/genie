@@ -7,6 +7,7 @@ import { SITE_REACH_DECK_PREFIX, SITE_REACH_LATER_OPTION, SITE_REACH_OPEN_OPTION
 import { ATTACH_DECK_PREFIX } from './attach-report.js';
 import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { ACCOUNT_STAYS_DECK_PREFIX } from './account-stays.js';
+import { AGENT_WIDER_DECK_PREFIX, widerIn } from './agent-arrivals.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
 import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
@@ -69,6 +70,8 @@ export type DeckCommand =
     | { kind: 'answer-compliance'; id: string; optionId: string }
     /** Something a host could not restore on a rebuilt machine (core/attach-report.ts, Tynn #419): its action, or Dismiss. */
     | { kind: 'attach'; id: string; optionId: string }
+    /** Somebody else let an agent do more (core/agent-arrivals.ts, Tynn #1277): it may here, or keeps what it has here. */
+    | { kind: 'agent-wider'; agentId: string; token: string; choice: 'allow' | 'keep' }
     /** A chat that is not being saved (core/not-saved.ts, Tynn #1251): save it now. */
     | { kind: 'save-chat'; agentId: string }
     /** The agents' mail cannot be opened (core/mail-closed.ts, Tynn #1257): try it now, or start with an empty mailbox. */
@@ -229,6 +232,10 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id.startsWith(LIMIT_NOTICE_DECK_PREFIX)) return { kind: 'dismiss-limit-alert', id: item.id };
             if (item.id.startsWith(ACCOUNT_STAYS_DECK_PREFIX)) return { kind: 'dismiss-account-stays', id: item.id };
             if (item.id.startsWith(COMPLIANCE_DECK_PREFIX)) return { kind: 'answer-compliance', id: item.id, optionId };
+            if (item.id.startsWith(AGENT_WIDER_DECK_PREFIX)) {
+                const wider = widerIn(item.id);
+                if (wider && (optionId === 'allow' || optionId === 'keep')) return { kind: 'agent-wider', ...wider, choice: optionId };
+            }
             if (item.id.startsWith(ATTACH_DECK_PREFIX)) return { kind: 'attach', id: item.id, optionId };
             if (item.id.startsWith(STALLED_DECK_PREFIX)) {
                 const agentId = item.id.slice(STALLED_DECK_PREFIX.length);
