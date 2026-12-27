@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
-import { CliReadings, FOLDER_WAIT_MS, FOLDER_WORDS, type CliReading } from '../src/core/cli-readings.js';
+import { CliReadings, FOLDER_KEPT_MS, FOLDER_WAIT_MS, FOLDER_WORDS, type CliReading } from '../src/core/cli-readings.js';
 import type { Headroom } from '../src/core/headroom.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
@@ -185,9 +185,9 @@ describe('an agent that wants to start in that folder', () => {
         await tick();
         expect([free, began]).toEqual([[], null]);
         h.open['one']!.left();
+        await tick(FOLDER_KEPT_MS - 1);
+        expect([free, began, h.began]).toEqual([[null], ['one', 'codex'], ['one', 'codex']]);
         await tick(1);
-        expect(free).toEqual([null]);
-        expect(began).toEqual(['one', 'codex']);
         expect(h.began).toEqual(['one', 'codex', 'next']);
     });
 
@@ -204,15 +204,6 @@ describe('an agent that wants to start in that folder', () => {
         expect([r.readings.wait('claude', dir), r.freed.mock.calls.length, FOLDER_WAIT_MS]).toEqual([null, 1, 15_000]);
         await r.readings.clear('claude', dir);
         expect(r.logs).toEqual(['cli readings provider=claude: an account\'s reading did not leave in 15 s; what waited starts beside it']);
-    });
-
-    it('waits also for a reading that was decided on and has not begun, and not after it was called off', async () => {
-        vi.useFakeTimers();
-        const r = rig();
-        const over = r.readings.expect('claude', '/a');
-        expect(r.readings.wait('claude', '/a')).toBe(FOLDER_WORDS);
-        over(); over();
-        expect([r.readings.wait('claude', '/a'), r.freed.mock.calls.length]).toEqual([null, 1]);
     });
 
     const account: AccountRecord = { id: `account_${'1'.repeat(32)}`, provider: 'claude', label: 'Main', labelEdited: false, home: '/h/.claude', legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-01T00:00:00Z', configDir: '/a' };
@@ -377,19 +368,6 @@ describe('Genie does not read beside an agent', () => {
         expect([await p.request(studio), w.reads, p.state(ID)]).toEqual(['skipped', 0, null]);
     });
 
-    it('a reading says that it is coming from the moment it is decided on until it is over, whatever becomes of it', async () => {
-        let costs = false;
-        const coming: string[] = [];
-        const { p } = probes({ costs: async () => costs, coming: () => { coming.push('on'); return () => { coming.push('off'); }; } });
-        const asked = p.request(studio);
-        expect(coming).toEqual(['on']);
-        await asked;
-        expect(coming.filter((c) => c === 'on')).toHaveLength(coming.filter((c) => c === 'off').length);
-        costs = true; coming.length = 0;
-        await p.request(studio, { atOnce: true });
-        expect(coming).toEqual(['on', 'off']);
-    });
-
     it('a paid reading that was cut short asks how it is paid in the same folder, and does not wait for itself', async () => {
         vi.useFakeTimers();
         const r = rig(), h = held();
@@ -403,7 +381,7 @@ describe('Genie does not read beside an agent', () => {
         r.readings.wait('claude', '/a');
         h.open['one']!.fail(new UsageReadError(USAGE_FAILURE.ended, 'ended'));
         h.open['one']!.left();
-        await tick(1);
+        await tick(FOLDER_KEPT_MS);
         expect([await asked, h.began, p.state(ID)]).toMatchObject(['failed', ['one'], { code: USAGE_FAILURE.ended }]);
     });
 });
@@ -417,7 +395,6 @@ describe('a reading gives way to an agent that wants to start', () => {
         r.freed.mockImplementation(start);
         const { p } = probes({
             turn: (_a, read, givesWay) => r.readings.run('claude', read, '/a', givesWay),
-            coming: () => r.readings.expect('claude', '/a'),
             inUse: () => w.started !== null,
             canRead: how.canRead ?? (() => null),
             ...(how.paid ? { costs: how.paid } : {}),
@@ -643,6 +620,5 @@ describe('genie-host', () => {
     it('reads beside no agent and no Take Over, and tries once more only for Claude Code', () => {
         expect(host).toMatch(/inUse: \(account\) => \{[^\n]*host\.runsIn\('claude', dir\) \|\| takeOverHost\.runsIn\(account\)/);
         expect(host).toContain("onceMore: (account) => account.provider === 'claude' && !refusedSignIns.has(account.id),");
-        expect(host).toContain('coming: (account) =>');
     });
 });

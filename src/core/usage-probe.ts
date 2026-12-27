@@ -1,5 +1,5 @@
 import type { AccountRecord } from './accounts.js';
-import type { CliReading } from './cli-readings.js';
+import { GaveWay, type CliReading } from './cli-readings.js';
 import type { Headroom } from './headroom.js';
 import { signedOutBy, type SignedOutBy } from './refused-sign-ins.js';
 import { USAGE_FAILURE, usageFailureCode, type UsageFailure } from './usage-failure.js';
@@ -26,7 +26,8 @@ export interface UsageProbePorts {
     readonly read: (account: AccountRecord, reading?: CliReading) => Promise<Headroom>;
     /**
      * Its turn on the provider's CLI (Tynn #1163, core/cli-readings.ts): not while that CLI is being replaced, and done again,
-     * whole, when an update had to end it, so whose home it is is asked again too. Absent: at once.
+     * whole, when an update had to end it, so whose home it is is asked again too. `givesWay`: Genie asks, not the person, so an
+     * agent that wants to start there takes its place (Tynn #1378), and it ends as `GaveWay`. Absent: at once.
      */
     readonly turn?: <T>(account: AccountRecord, read: (reading: CliReading) => Promise<T>, givesWay: boolean) => Promise<T>;
     /**
@@ -46,8 +47,6 @@ export interface UsageProbePorts {
     readonly signedOut?: (account: AccountRecord, by: SignedOutBy, since: number) => void;
     /** Whether an agent or a Take Over runs in the account's folder: its own turns say the usage, and nothing reads beside them (Tynn #1378). */
     readonly inUse?: (account: AccountRecord) => boolean;
-    /** A read of it is decided on; what this gives is called when it is over. What starts in its folder waits meanwhile. */
-    readonly coming?: (account: AccountRecord) => () => void;
     /** Whether a sign-in the provider refused is read once more before that is said. Absent: it is said at once. */
     readonly onceMore?: (account: AccountRecord) => boolean;
     readonly log?: (line: string) => void;
@@ -96,7 +95,8 @@ export class UsageProbes {
         const under = this.#running.get(account.id);
         // One under way when somebody signed in began with the sign-in that is gone: it is read again after that one (Tynn #1325).
         if (under && options.atOnce === true) return under.then(() => this.request(account, options));
-        if (under) return under;
+        // The person is answered, also when the one under way was Genie's own and gave way to an agent.
+        if (under) return options.manual === true ? under.then((how) => (how === 'skipped' ? this.request(account, options) : how)) : under;
         if (options.manual === true) return this.#start(account, true);
         if (this.#p.inUse?.(account) === true) return Promise.resolve('skipped');
         if (options.atOnce !== true) {
@@ -109,8 +109,7 @@ export class UsageProbes {
         if (!costs) return this.#start(account);
         const found = this.#deciding.get(account.id);
         if (found) return found;
-        const over = this.#p.coming?.(account);
-        const deciding = this.#unasked(account, costs).finally(() => { this.#deciding.delete(account.id); over?.(); });
+        const deciding = this.#unasked(account, costs).finally(() => { this.#deciding.delete(account.id); });
         this.#deciding.set(account.id, deciding);
         return deciding;
     }
@@ -126,9 +125,13 @@ export class UsageProbes {
     }
 
     #start(account: AccountRecord, manual = false): Promise<UsageProbeOutcome> {
+        const before = this.#askedAt.get(account.id);
         this.#askedAt.set(account.id, this.#p.now());
-        const over = this.#p.coming?.(account);
-        const run = this.#read(account, manual).finally(() => { this.#running.delete(account.id); over?.(); this.#p.changed(); });
+        const run = this.#read(account, manual).then((how) => {
+            // Not read after all: the next occasion asks again.
+            if (how === 'skipped') { if (before === undefined) this.#askedAt.delete(account.id); else this.#askedAt.set(account.id, before); }
+            return how;
+        }).finally(() => { this.#running.delete(account.id); this.#p.changed(); });
         this.#running.set(account.id, run);
         this.#p.changed();
         return run;
@@ -171,6 +174,7 @@ export class UsageProbes {
             this.#p.offer(account, room);
             return 'read';
         } catch (error) {
+            if (error instanceof GaveWay) { this.#stopWaiting(account.id); return 'skipped'; }
             await failed(usageFailureCode(error), error instanceof Error ? error.message : String(error));
             return 'failed';
         }

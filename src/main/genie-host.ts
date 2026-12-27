@@ -1878,9 +1878,8 @@ async function main(): Promise<void> {
      * a default-home account is read only while Claude Code says that home is signed in to IT.
      */
     const usageProbes = new UsageProbes({
-        turn: (account, read) => cliReadings.run(account.provider, read, readingFolder(account)),
+        turn: (account, read, givesWay) => cliReadings.run(account.provider, read, readingFolder(account), givesWay),
         inUse: (account) => { const dir = readingFolder(account); return dir !== undefined && (host.runsIn('claude', dir) || takeOverHost.runsIn(account)); },
-        coming: (account) => { const dir = readingFolder(account); return dir === undefined ? () => {} : cliReadings.expect('claude', dir); },
         // Claude Code's, unless it is known to be refused already. Codex lets go of a refused one itself, and says so when asked next.
         onceMore: (account) => account.provider === 'claude' && !refusedSignIns.has(account.id),
         log: (line) => { say(line); lifecycleLog(line); },
