@@ -105,8 +105,8 @@ export interface UpdaterHelperPorts {
     now(): number;
     /** The helper ends (app.quit). */
     quit(): void;
-    /** An install that did not happen: why, for the next window (update-failed.json). */
-    recordFailure(reason: string): void;
+    /** An install that did not happen: why and which version, for the next window (update-failed.json). */
+    recordFailure(reason: string, to: string | null): void;
     /** Start Genie again (the version still installed): a person who clicked Install is never left with no Genie. */
     relaunch(): void;
     log(line: string): void;
@@ -197,7 +197,7 @@ export function runUpdaterHelper(ports: UpdaterHelperPorts): { readonly done: Pr
 
     /** After the drain, an install that does not happen: why recorded for the next window, Genie started again, then leave. */
     const giveUp = (reason: string): void => {
-        try { ports.recordFailure(reason); } catch (error) { ports.log(`updater: why could not be recorded: ${error instanceof Error ? error.message : String(error)}`); }
+        try { ports.recordFailure(reason, checked); } catch (error) { ports.log(`updater: why could not be recorded: ${error instanceof Error ? error.message : String(error)}`); }
         try { ports.relaunch(); } catch (error) { ports.log(`updater: Genie could not be started again: ${error instanceof Error ? error.message : String(error)}`); }
         end('the update was not installed; Genie was started again');
     };

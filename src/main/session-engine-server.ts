@@ -444,9 +444,11 @@ export class SessionEngineServer {
         if (this.#options.appInbox && conn.local) this.#event(conn, 'appInbox.dump', this.#options.appInbox.dump());
         if (this.#options.updates && conn.local) {
             this.#event(conn, 'updates.dump', this.#options.updates.dump());
-            // Why the last install did not happen: the first local window is told, once (P5b).
-            const failed = this.#options.updates.takeFailed();
+            // Why the last install did not happen (P5b): every local window as it connects, until its Dismiss (Tynn #1361). A window
+            // from before knows no such event as the second, and leaves it.
+            const failed = this.#options.updates.failed();
             if (failed !== null) this.#event(conn, 'updates.failed', failed);
+            else if (!conn.launcher) this.#event(conn, 'updates.noneFailed', null);
         }
         if (this.#options.processes) this.#event(conn, 'processes.event', this.#options.processes.dump());
         if (this.#options.terminals) this.#event(conn, 'terminals.dump', this.#options.terminals.dump());

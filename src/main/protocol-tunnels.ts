@@ -1,5 +1,7 @@
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { ServerConnection, ServerTransport } from '../core/remote-protocol.js';
+import type { DeckItem } from '../core/deck.js';
+import { MAIN_ERROR_DECK_PREFIX, MAX_MAIN_ERRORS } from '../core/main-errors.js';
 import type { RendererNotice } from '../core/renderer-notice.js';
 import type { FeatureBrowser } from './feature-callers.js';
 
@@ -31,7 +33,7 @@ export interface ProtocolTunnelsOptions {
     readonly onUnbound?: (connectionId: string, binding: TunnelBinding) => void;
     /** The window's browser pane changed (said by its owner). */
     readonly onBrowser?: (connectionId: string, browser: FeatureBrowser | null) => void;
-    /** The window's "the page came back" notice changed (said by its owner): that window's snapshot is pushed again. */
+    /** The window's "the page came back" notice, or its own errors, changed (said by its owner): that window's snapshot is pushed again. */
     readonly onNotice?: (connectionId: string, notice: RendererNotice | null) => void;
 }
 
@@ -46,6 +48,7 @@ interface Tunnel {
     connectionId: string | null;
     browser: FeatureBrowser | null;
     notice: RendererNotice | null;
+    errors: readonly DeckItem[];
     closed: boolean;
 }
 
@@ -63,6 +66,28 @@ const noticeOf = (value: unknown): RendererNotice | null => {
     if (v.rendererMb !== null && (typeof v.rendererMb !== 'number' || !Number.isFinite(v.rendererMb))) return null;
     if (typeof v.reloads !== 'number' || !Number.isInteger(v.reloads) || v.reloads < 0) return null;
     return { at: v.at, reason: v.reason, rendererMb: v.rendererMb as number | null, reloads: v.reloads };
+};
+
+const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+
+/**
+ * A WINDOW'S OWN ERRORS, AS IT SAID THEM (Tynn #1361): only what its error book makes (its id, Genie's own, no agent, buttons), no more
+ * of them than the book holds and one for those it replaced, and no text longer than a notice has.
+ */
+const errorsOf = (value: unknown): DeckItem[] => {
+    const said = (value as { errors?: unknown } | null | undefined)?.errors;
+    if (!Array.isArray(said)) return [];
+    return said.flatMap((one: unknown): DeckItem[] => {
+        const v = (typeof one === 'object' && one !== null ? one : {}) as Partial<DeckItem>;
+        if (typeof v.id !== 'string' || !v.id.startsWith(MAIN_ERROR_DECK_PREFIX) || v.id.length > 100 || typeof v.title !== 'string' || typeof v.at !== 'number' || !Number.isFinite(v.at)) return [];
+        const options = v.answer?.kind === 'inline' && Array.isArray(v.answer.options) ? v.answer.options.slice(0, 5) : [];
+        if (options.length === 0 || !options.every((o) => typeof o?.id === 'string' && typeof o.label === 'string')) return [];
+        return [{
+            id: v.id, source: 'genie', notice: v.notice === 'info' ? 'info' : 'action', agentId: null, agentName: null, workspaceId: null, title: cut(v.title, 2_000), blocking: false, priority: 'high', at: v.at,
+            answer: { kind: 'inline', options: options.map((o) => ({ id: cut(o.id, 40), label: cut(o.label, 60), tone: 'neutral' as const })) }, forwardedFrom: null,
+            ...(typeof v.detail === 'string' ? { detail: cut(v.detail, 4_000) } : {}),
+        }];
+    }).slice(0, MAX_MAIN_ERRORS + 1);
 };
 
 export class ProtocolTunnels implements ServerTransport {
@@ -100,6 +125,8 @@ export class ProtocolTunnels implements ServerTransport {
         }
         if (op === 'notice') {
             current.notice = noticeOf(payload);
+            // Only this machine's main window has errors of its own; one that shows another machine has none to add.
+            current.errors = current.binding.window === 'main' ? errorsOf(payload) : [];
             if (current.connectionId !== null) this.#options.onNotice?.(current.connectionId, current.notice);
             return;
         }
@@ -117,13 +144,13 @@ export class ProtocolTunnels implements ServerTransport {
     }
 
     /**
-     * What only this window adds to its own snapshot (gate renderer-crash B3/B4): its "the page came back" notice, which
-     * is the window's state, never the host's. RemoteHost overlays it on that one local connection's snapshot; a client
+     * What only this window adds to its own snapshot (gate renderer-crash B3/B4): its "the page came back" notice, and what its
+     * process recorded of its own as Deck items (Tynn #1361): the window's state, never the host's. RemoteHost overlays it on that one local connection's snapshot; a client
      * and this machine's other windows never see it. null = not a tunnelled window's connection.
      */
-    windowSnapshotOf(connectionId: string): { rendererNotice: RendererNotice | null } | null {
+    windowSnapshotOf(connectionId: string): { rendererNotice: RendererNotice | null; deckItems?: readonly DeckItem[] } | null {
         const t = this.#bound.get(connectionId);
-        return t && !t.closed ? { rendererNotice: t.notice } : null;
+        return t && !t.closed ? { rendererNotice: t.notice, ...(t.errors.length > 0 ? { deckItems: t.errors } : {}) } : null;
     }
 
     /** Which window process owns a RemoteHost connection (by the id its welcome said); null = not a tunnelled one. */
@@ -141,7 +168,7 @@ export class ProtocolTunnels implements ServerTransport {
         const own = said.kind === 'own';
         const window: TunnelWindow = said.window === 'remote' ? 'remote' : 'main';
         const label = typeof said.label === 'string' && said.label.length > 0 && said.label.length <= 120 ? said.label : 'this Genie window';
-        const t: Tunnel = { binding: { owner, tunnel: id, window }, messages: new Set(), closes: new Set(), send, connectionId: null, browser: null, notice: null, closed: false };
+        const t: Tunnel = { binding: { owner, tunnel: id, window }, messages: new Set(), closes: new Set(), send, connectionId: null, browser: null, notice: null, errors: [], closed: false };
         let mine = this.#tunnels.get(owner);
         if (!mine) { mine = new Map(); this.#tunnels.set(owner, mine); }
         mine.set(id, t);
