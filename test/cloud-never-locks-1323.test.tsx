@@ -20,7 +20,7 @@ import { EMPTY_FEATURES, type RemoteSection } from '../src/renderer/features.js'
  * a way to change anything there. Only Tynn's word makes a machine a cloud machine: not known lifts nothing and refuses nothing,
  * and a person's own computer locks as before. The names are made up.
  */
-const NEVER = 'studio runs in the cloud and is only reached from somewhere else, so it is never locked. To keep somebody out, take their access away.';
+const NEVER = 'studio runs in the cloud and is only reached from somewhere else, so changes to it are never blocked. To keep somebody out, take their access away.';
 
 function client(t: ClientTransport) {
     const inbox: WireMessage[] = [], waiters: Array<(m: WireMessage) => void> = [];
@@ -92,16 +92,16 @@ describe('what Tynn says this machine is', () => {
     });
 });
 
-describe('the lock on a cloud machine', () => {
+describe('blocked changes on a cloud machine', () => {
     const cloud = (is: boolean | null) => { const said: string[] = []; cloudNeverLocks(host, is, (m) => said.push(m)); return said; };
 
     it('one set before Tynn said so is lifted, the log says it once, and whoever is connected can change things again', async () => {
         const owner = await connect();
         host.lock();
-        expect(await owner.call('prompt', 'agent_a', 'x')).toMatchObject({ ok: false, reason: 'this Genie is locked' });
+        expect(await owner.call('prompt', 'agent_a', 'x')).toMatchObject({ ok: false, reason: 'changes from other machines are blocked on this Genie' });
         let told = 0;
         const off = host.onChange(() => { told += 1; });
-        expect(cloud(true)).toEqual(['remote: the lock on studio is lifted: Tynn says it is a cloud machine, and a cloud machine is never locked']);
+        expect(cloud(true)).toEqual(['remote: changes are allowed on studio again: Tynn says it is a cloud machine, where they are never blocked']);
         expect(host.status()).toMatchObject({ locked: false, neverLocks: true });
         expect(told).toBeGreaterThan(0);
         expect(cloud(true)).toEqual([]);
@@ -154,7 +154,7 @@ describe('the lock on a cloud machine', () => {
     it('genie-host asks after every answer of Tynn, and the log is its own', () => {
         const src = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
         expect(src).toMatch(/onCloud: \(\) => applyCloud\(\),/);
-        expect(src).toMatch(/applyCloud = \(\) => cloudNeverLocks\(remoteAccessHost, relayHostService\.cloud\(\), say\);\s+applyCloud\(\);/);
+        expect(src).toMatch(/applyCloud = \(\) => \{ cloudNeverLocks\(remoteAccessHost, relayHostService\.cloud\(\), say\); machineLock\.look\(\); \};\s+applyCloud\(\);/);
         expect(src).toMatch(/return \{ role: outcome\.role, unbound: outcome\.unbound === true, removed: outcome\.removed, cloud: outcome\.cloud \};/);
     });
     it('a window reads it from its genie-host; an older one says nothing of it', async () => {
@@ -177,7 +177,7 @@ describe('the lock on a cloud machine', () => {
     });
 });
 
-describe('the two places that offer Lock', () => {
+describe('the two places that offer Block changes', () => {
     const remote = (over: Partial<RemoteSection> = {}): RemoteSection => ({ host: 'studio', url: null, unavailable: null, locked: false, pin: null, devices: [], enabled: true, firewall: false,
         connections: [{ id: 'c1', label: 'Sample phone', isOwner: true, workspaceId: null, driving: true }], ...over });
     const page = (r: RemoteSection) => renderToStaticMarkup(<SettingsSurface data={{ ...EMPTY_FEATURES, settings: { values: {} }, remote: r }} onAction={() => {}} onNavigate={() => {}} section="remote" workspaces={[]} />);
@@ -185,18 +185,18 @@ describe('the two places that offer Lock', () => {
 
     it('a cloud machine: neither does, and the rest of both stays', () => {
         const cloud = remote({ neverLocks: true });
-        expect(page(cloud)).not.toMatch(/>Lock<|Lock refuses|data-remote-lock/);
+        expect(page(cloud)).not.toMatch(/>Block changes<|Refuses changes|data-remote-lock/);
         expect(page(cloud)).toMatch(/data-connection="c1"/);
         expect(banner(cloud)).not.toContain('connected-here-lock');
         expect(banner(cloud)).toMatch(/data-connected-mode="Sample phone"/);
         expect(banner(cloud)).toContain('connected-here-manage');
     });
-    it('a person\'s own computer, and one it is not known of: both do, and Unlock when it is locked', () => {
+    it('a person\'s own computer, and one it is not known of: both do, and Allow changes when they are blocked', () => {
         for (const r of [remote(), remote({ neverLocks: false })]) {
-            expect(page(r)).toMatch(/data-remote-lock[\s\S]*>Lock</);
+            expect(page(r)).toMatch(/data-remote-lock[\s\S]*>Block changes</);
             expect(banner(r)).toContain('connected-here-lock');
         }
-        expect(page(remote({ locked: true }))).toMatch(/>Unlock</);
+        expect(page(remote({ locked: true }))).toMatch(/>Allow changes</);
         expect(banner(remote({ locked: true }))).toContain('connected-here-unlock');
     });
     it('the settings menu folded to its icons is as wide as its column, so it does not scroll sideways', () => {

@@ -39,7 +39,7 @@ export function guestMailRefusal(link: GuestLink, hostName: string): string | nu
     if (link.readonly) return `this link gives read-only access to ${hostName}, so it carries no agent mail`;
     if (link.viewOnly) return `${hostName} set this connection to view only, so it carries no agent mail`;
     if (link.mailOff) return `agent mail is turned off for you on ${hostName}`;
-    if (link.locked) return `${hostName} is locked: it takes no agent mail`;
+    if (link.locked) return `changes are blocked on ${hostName}, so it takes no agent mail`;
     return null;
 }
 

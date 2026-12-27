@@ -8,7 +8,7 @@ import { Dashboard } from '../src/renderer/components/Dashboard.js';
 /**
  * THE COLLABORATOR REVEAL (§4.1) — in the table, never a popover. Hovering an agent's comms cell (or `C` on the row
  * cursor): its peers stay in place, the rest dims to .32, the flight paths (test/comms-arcs-dashboard.test.tsx) join the row to each peer — a 2px violet left border marks the row and each
- * peer, and each peer's comms cell reads `↔ 14 · 8s` (messages · age). Peers come from the row's measured links
+ * peer. No cell changes what it holds, so no column changes its width (Tynn #1376). Peers come from the row's measured links
  * (AgentInbox); a row with no links reveals nothing. The global graph is never drawn.
  */
 function row(over: Partial<AgentRow>): AgentRow {
@@ -38,13 +38,11 @@ describe('the board', () => {
     const render = (revealId: string | null) =>
         renderToStaticMarkup(<Dashboard rows={rows} workspaces={[{ id: 'tynn', path: '/w/tynn' }, { id: 'fancy', path: '/w/fancy' }]} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} revealId={revealId} />);
 
-    it('marks the focus and its peers, dims the rest, shows each peer link, and draws no gutter lanes (the flight paths replaced them, Tynn #750)', () => {
+    it('marks the focus and its peers, dims the rest, and draws no gutter lanes (the flight paths replaced them, Tynn #750)', () => {
         const html = render('kai');
         expect(html).toMatch(/data-agent="kai"[^>]*data-reveal="focus"/);
         expect(html).toMatch(/data-agent="wren"[^>]*data-reveal="peer"/);
         expect(html).toMatch(/data-agent="atlas"[^>]*data-reveal="dim"[^>]*style="[^"]*opacity:0.32/);
-        expect(html).toMatch(/data-peer-link="wren"[^>]*>↔ 14 · 8s</);
-        expect(html).toMatch(/data-peer-link="moth"[^>]*>↔ 3 · 2m</);
         expect(html).not.toContain('data-lane=');
         expect(html).not.toMatch(/role="(dialog|tooltip)"/);
     });
@@ -53,7 +51,14 @@ describe('the board', () => {
         const html = render(null);
         expect(html).not.toContain('data-reveal=');
         expect(html).not.toContain('data-lane=');
-        expect(html).not.toContain('data-peer-link=');
+    });
+
+    it('no comms cell changes while it is shown: each keeps its icon and its number, so the table stays still (Tynn #1376)', () => {
+        const cells = (html: string) => html.split('<div data-column="comms"').slice(1).map((rest) => rest.split('<div data-column=')[0]);
+        const still = cells(render(null)), shown = cells(render('kai'));
+        expect(still).toHaveLength(rows.length);
+        expect(still.filter((cell) => cell!.includes('>2</span>'))).toHaveLength(1);
+        expect(shown).toEqual(still);
     });
 
     it('C toggles the reveal on the row cursor; never while typing', () => {

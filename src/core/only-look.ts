@@ -1,7 +1,7 @@
 /**
  * WHO MAY ONLY LOOK (Tynn #1265): a window onto another machine whose every change that machine refuses. It draws what it
  * reads, and no control that writes. Three ways to it: a link made read-only, the person at that machine set this one to
- * View (it goes and comes while connected), and a machine that is locked, for everybody but its owner.
+ * View (it goes and comes while connected), and a machine where changes are blocked, for everybody but its owner.
  *
  * The other side of `hasFullControl` (full-control.ts), not its opposite: a link to one workspace with Control is neither.
  */
@@ -29,5 +29,5 @@ export function onlyLookWords(why: OnlyLook, host: string | null): string {
     const name = host ?? 'The other machine';
     if (why === 'link') return 'This link only reads: you can look, not change anything.';
     if (why === 'view') return `${name} set you to View: you can look, not change anything.`;
-    return `${name} is locked: you can look, not change anything.`;
+    return `Changes are blocked on ${name}: you can look, not change anything.`;
 }

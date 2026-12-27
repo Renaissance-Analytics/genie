@@ -68,6 +68,7 @@ export function machineFeatureSnapshot(services: MachineFeatureServices, state: 
             unavailable: services.remote.unavailable(),
             locked: services.remote.locked(),
             ...(services.remote.neverLocks?.() ? { neverLocks: true } : {}),
+            ...(services.remote.machineLock?.() ? { machineLock: services.remote.machineLock()! } : {}),
             pin: services.remote.activePin(),
             pinEnded: services.remote.pinEnded?.() ?? null,
             devices: services.remote.devices(),

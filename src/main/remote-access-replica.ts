@@ -1,4 +1,5 @@
 import type { DriveMode } from '../core/connected-here.js';
+import type { MachineLockView } from '../core/machine-lock.js';
 import type { PairRequest } from '../core/pair-confirm.js';
 import type { PinEnded } from '../core/remote.js';
 import type { RemoteAccessEvent, RemoteAccessStatus } from './remote-access-host.js';
@@ -20,6 +21,8 @@ export interface RemoteAccessView {
     locked(): boolean;
     /** A cloud machine, which is never locked (Tynn #1323). */
     neverLocks?(): boolean;
+    /** This machine is locked at Tynn (Tynn #1351). */
+    machineLock?(): MachineLockView | null;
     activePin(): { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751). */
     pinEnded?(): PinEnded | null;
@@ -73,6 +76,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     unavailable(): string | null { return this.#status.unavailable; }
     locked(): boolean { return this.#status.locked; }
     neverLocks(): boolean { return this.#status.neverLocks === true; }
+    machineLock(): MachineLockView | null { return this.#status.machineLock ?? null; }
     activePin(): { code: string; expiresAt: number } | null { return this.#status.pin; }
     pinEnded(): PinEnded | null { return this.#status.pinEnded ?? null; }
     devices(): Device[] { return [...this.#status.devices]; }
