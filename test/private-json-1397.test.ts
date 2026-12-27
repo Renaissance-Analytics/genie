@@ -1,11 +1,14 @@
-import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keepDoctorEndpoint } from '../src/main/doctor-mcp.js';
+import { GithubAccount, githubSealedSources } from '../src/main/github-account.js';
 import { isOwnerOnlyFile } from '../src/main/private-credentials.js';
 import { PRIVATE_FILE, writeJsonAtomic } from '../src/main/store.js';
+import { workstationKeyStore, workstationSealedSources } from '../src/main/workstation-identity.js';
+import { fakeKeychain } from './helpers/tynn-storage.js';
 
 /**
  * GENIE'S OWN PRIVATE FILES BELONG TO THE PERSON WHO RUNS IT FROM THEIR START (Tynn #1397): the file a text goes into is the
@@ -92,6 +95,16 @@ describe('a private JSON file', () => {
         expect(await readdir(dir)).toEqual(['services.json']);
     }, 60_000);
 
+    // Windows' own programs read a path of up to 259 characters, and the name a file is written under is longer than its own.
+    it('is written in a folder with a long path too', async () => {
+        const folder = join(dir, 'f'.repeat(225 - dir.length)), file = join(folder, 'services.json');
+        expect(file.length).toBe(239);
+        await mkdir(folder);
+        await writeJsonAtomic(file, { text: TEXT }, PRIVATE_FILE);
+        expect(await isOwnerOnlyFile(file)).toBe(true);
+        expect(await readdir(folder)).toEqual(['services.json']);
+    }, 60_000);
+
     it('written by many at once holds the last, and is the person’s only', async () => {
         const file = join(dir, 'services.json');
         await Promise.all(Array.from({ length: 8 }, (_, n) => writeJsonAtomic(file, { n }, PRIVATE_FILE)));
@@ -136,4 +149,48 @@ describe('the file doctor mode leaves for Claude Code', () => {
         expect(doctor).toContain('keepDoctorEndpoint(doctorDir, endpoint, connect,');
         expect(doctor).not.toContain('doctor-mcp.json\')');
     });
+});
+
+describe('who is signed in to GitHub, and which workstation this is', () => {
+    const cipher = { decrypt: (bytes: Buffer): string => bytes.toString() };
+    const sealed = Buffer.from('sealed').toString('base64');
+    /** Each write of the two files, as Genie does it, with TEXT in what is written; what it starts from is there before. */
+    const ways: Array<[string, string, object, (file: string) => Promise<unknown>]> = [
+        ['github.json, its record', 'github.json', { version: 1, state: 'signed-in', login: 'ada', name: null, source: 'genie-1' }, async (file) => {
+            const account = await GithubAccount.open({ file, secrets: fakeKeychain({ 'github/access': 'a-token' }), fetch: (async (url: string) => ({ ok: true, status: 200, text: async () => JSON.stringify(url.endsWith('/user') ? { login: TEXT, name: null } : { installations: [] }) })) as never });
+            await account.refresh();
+        }],
+        ['github.json, an older Genie’s field taken out', 'github.json', { version: 1, state: 'signed-in', login: TEXT, name: null, source: 'genie-1', tokenEnc: sealed }, async (file) => {
+            const [source] = await githubSealedSources({ file, cipher });
+            await source!.old.remove();
+        }],
+        ['workstation.json, its record', 'workstation.json', {}, async (file) => { await workstationKeyStore(file, fakeKeychain()).write('https://tynn.example.com', { workstationId: TEXT, privateKeyPem: 'a-key' }); }],
+        ['workstation.json, an older Genie’s field taken out', 'workstation.json', { 'https://tynn.example.com': { workstationId: TEXT, keyEnc: sealed } }, async (file) => {
+            const [source] = await workstationSealedSources({ file, cipher });
+            await source!.old.remove();
+        }],
+    ];
+
+    it.each(ways)('%s: the person’s only when it is written, and after', async (_what, name, before, write) => {
+        const file = join(dir, name);
+        await writeFile(file, JSON.stringify(before));
+        await writeFile(`${file}.tmp`, 'older');
+        expect(await watching(() => write(file))).toEqual([true]);
+        const text = await readFile(file, 'utf8');
+        expect(text).toContain(TEXT);
+        expect(text).not.toContain('Enc');
+        expect(await isOwnerOnlyFile(file)).toBe(true);
+        expect((await readdir(dir)).sort()).toEqual([name, `${name}.tmp`]);
+        expect(await readFile(`${file}.tmp`, 'utf8'), 'what lay beside it is left').toBe('older');
+    }, 60_000);
+
+    // CI: WINDOWS ONLY. Elsewhere a folder nothing private can be made in takes no other file either.
+    it.runIf(process.platform === 'win32').each(ways)('%s: on a drive that keeps no permissions too', async (_what, name, before, write) => {
+        const file = join(dir, name);
+        await writeFile(file, JSON.stringify(before));
+        seen.noPermissions = true;
+        await write(file);
+        expect(await readFile(file, 'utf8')).toContain(TEXT);
+        expect(await readdir(dir)).toEqual([name]);
+    }, 60_000);
 });
