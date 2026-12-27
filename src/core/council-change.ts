@@ -1,5 +1,5 @@
 import { canonicalize, CouncilError, digest, type TallyReason, type Workflow } from './council/index.js';
-import { COUNCIL_APPROVE, COUNCIL_CHANGE_PREFIX, FOR_ITSELF, OPEN_VOTES, oneLine } from './council-deck.js';
+import { COUNCIL_APPROVE, COUNCIL_CHANGE_PREFIX, FOR_ITSELF, OPEN_VOTES, WHAT_YOU_DECIDE, oneLine } from './council-deck.js';
 import { councilRoute } from './council-page.js';
 import type { ApprovalOption } from './approval.js';
 import type { DeckItem, DeckLine } from './deck.js';
@@ -244,7 +244,7 @@ export function councilChangeItem(input: ChangeItemInput): DeckItem {
                 ...input.open.filter((o) => o.gone.length > 0 && o.then === null).map((o) => `${names(o.gone)} has not voted on ${o.ref} and no longer can: that counts as silent.`),
             ].join(' '))] : []),
         ] : []),
-        say('What you decide', gone !== null ? `Nothing: this only puts the card away. ${name} is told that ${c.name} has changed since it asked.` : `All of it, or none of it. ${name} is told.`),
+        say(WHAT_YOU_DECIDE, gone !== null ? `Nothing: this only puts the card away. ${name} is told that ${c.name} has changed since it asked.` : `All of it, or none of it. ${name} is told.`),
         ...(fits ? [
             say('Its members after', membersAfter(c, now.members).map((m) => `${face(m.id).name} (${face(m.id).workspace ?? 'gone'}, vote weight ${m.weight ?? now.defaultWeight})`).join(', ') || 'None'),
         ] : []),
