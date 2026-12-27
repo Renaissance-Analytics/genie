@@ -192,7 +192,7 @@ export function HeldUp({ held }: { held: AtWork }) {
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, refusedAtFoot, listed, quietly = false, disabled, children, className, ref, ...button }: HostButtonProps) {
+export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, refusedAtFoot, listed, quietly, disabled, children, className, ref, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
     const asked = useHostWork(action, of, during, refusedOf, listed), { me, refused } = asked;
     const underWay = said || asked.theirs;
