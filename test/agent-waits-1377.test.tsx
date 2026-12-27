@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentWaits, OUTSIDE_MS, REST_MS, UNREAD_MS, mailPairs, waitsOf, type HelperAt, type WaitMail } from '../src/core/agent-waits.js';
-import { agentRecord, mintAgentId, planStepsKept, type AgentId, type AgentRecord, type PlanStepRecord } from '../src/core/identity.js';
+import { agentRecord, mintAgentId, planStepOf, planStepsKept, type AgentId, type AgentRecord, type PlanStepRecord } from '../src/core/identity.js';
 import { PlanKeepalive, keepGoingPrompt, type KeepGoingState } from '../src/core/plan-keepalive.js';
 import { findAgentFor } from '../src/main/genie-tool-deps.js';
 import { helperAt } from '../src/main/host-plan-keepalive.js';
@@ -372,11 +372,17 @@ describe('the plan tool', () => {
         await plan(one({ what: 'the test run', until: iso(NOW + 2 * HOUR) }));
         expect(kept[0]!.waits).toEqual({ what: 'the test run', until: iso(NOW + 2 * HOUR), since: iso(NOW) });
     });
+    it('a time kept with an agent earlier is dropped: it would do nothing', () => {
+        const kept = (waits: object) => planStepOf({ content: 'Merge', status: 'in_progress', waits: { since: iso(NOW), ...waits } })?.waits;
+        expect(kept({ agent: crank.id, name: 'crank', until: iso(NOW + HOUR) })).toEqual({ agent: crank.id, name: 'crank', since: iso(NOW) });
+        expect(kept({ what: 'the test run', until: iso(NOW + HOUR) }), 'CONTROL').toEqual({ what: 'the test run', until: iso(NOW + HOUR), since: iso(NOW) });
+    });
     it('a step that is done waits for nothing', async () => {
         await plan(one({ agent: 'crank' }, 'completed'));
         expect(kept).toEqual([{ content: 'Merge', status: 'completed' }]);
     });
-    it.each([[{ agent: 'nobody' }, 'nobody at nobody'], [{ agent: 'shut' }, 'not reachable'], [{ agent: 'driver' }, 'that is you'], [{}, 'needs either'], [{ agent: 'crank', what: 'x' }, 'needs either'], [{ what: 'x', until: 'later' }, 'is not a time'], [{ what: 'x', until: iso(NOW - 1) }, 'over already']])('refuses %o in words, and keeps nothing', async (waits, words) => {
+    it.each([[{ agent: 'nobody' }, 'nobody at nobody'], [{ agent: 'shut' }, 'not reachable'], [{ agent: 'driver' }, 'that is you'], [{}, 'needs either'], [{ agent: 'crank', what: 'x' }, 'needs either'], [{ what: 'x', until: 'later' }, 'is not a time'], [{ what: 'x', until: iso(NOW - 1) }, 'over already'],
+        [{ agent: 'crank', until: '2h' }, '`until` goes with `what`; for an agent Genie wakes you when it answers or stops']])('refuses %o in words, and keeps nothing', async (waits, words) => {
         expect(JSON.stringify(await plan(one(waits)))).toContain(words);
         expect(kept).toEqual([]);
     });
