@@ -34,7 +34,7 @@ export function WorkspaceColorPicker({ current, onSet }: WorkspaceColorPickerPro
                         title={color}
                         onClick={() => onSet(color)}
                         style={wsStyle(color)}
-                        className={`size-5 rounded-full bg-[var(--ws)] ${on ? 'ring-2 ring-[var(--fg-1)] ring-offset-2 ring-offset-[var(--bg-0)]' : 'hover:ring-2 hover:ring-[var(--border-2)]'}`}
+                        className={`size-5 rounded-full bg-[var(--ws)] hover:bg-[var(--ws)] dark:bg-[var(--ws)] dark:hover:bg-[var(--ws)] ${on ? 'ring-2 ring-[var(--fg-1)] ring-offset-2 ring-offset-[var(--bg-0)]' : 'hover:ring-2 hover:ring-[var(--border-2)]'}`}
                     />
                 );
             })}

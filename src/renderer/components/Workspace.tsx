@@ -1,3 +1,4 @@
+import { waitingWords } from '../../core/unsaved-files.js';
 import type { ActivityFeed } from '../../core/activity-feed.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import type { McpRow } from '../../core/agent-mcp.js';
@@ -240,6 +241,8 @@ export interface WorkspaceProps {
     onPinFiles?: (() => void) | undefined;
     /** The panel is in its own window (§4.3): not inline either — a bar brings it back. */
     filesPopped?: boolean | undefined;
+    /** What its files window has unsaved and waits for the person about (Tynn #1312). */
+    filesWaiting?: readonly string[] | undefined;
     onPopOutFiles?: (() => void) | undefined;
     onBringBackFiles?: (() => void) | undefined;
     onPauseAgent?: ((agent: string, path: string) => void) | undefined;
@@ -290,7 +293,7 @@ function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, filesWaiting, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
@@ -940,7 +943,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                 <div data-files-popped={workspace.id} className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-3 py-2 text-xs text-[var(--fg-3)]">
                     {/* THE POPPED-OUT BAR (the board): `external-link` · "<name> files are open in their own window." · the window's route in mono · `Bring back` (primary). */}
                     <Icon name="external-link" size="xs" />
-                    <span>{workspace.name} files are open in their own window.</span>
+                    {filesWaiting ? <span data-files-waiting="" role="status" className="text-[var(--warning)]">{waitingWords(filesWaiting)}</span> : <span>{workspace.name} files are open in their own window.</span>}
                     <span data-files-window-route="" className="font-mono text-[11px] text-[var(--fg-4)]">{`genie://files/${workspace.id}`}</span>
                     {/* A second pop-out of a window already open FOCUSES it (`FilesWindows.popOut` re-opens the route): that is the board's `Focus window`. */}
                     {onPopOutFiles ? <Button size="xs" type="button" data-action="focus-files-window" onClick={() => onPopOutFiles()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Focus window</Button> : null}

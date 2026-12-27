@@ -156,7 +156,7 @@ export function AddFromGitView({ url, query, repos, busy, onUrl, onQuery, onPrev
             <p className="text-xs text-[var(--fg-3)]">Genie clones it to a staging folder and reads it; then you choose what goes into the new workspace and where it lives. Nothing of yours is written until you confirm.</p>
             <OnlyLookLine />
             <div className="flex gap-2">
-                <LookOff><Button size="xs" type="submit" data-action="clone-and-read" disabled={busy} className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white disabled:opacity-60">{busy ? 'Cloning…' : 'Clone and read it'}</Button></LookOff>
+                <LookOff><Button size="xs" color="blue" type="submit" data-action="clone-and-read" disabled={busy} className="rounded-lg px-3 py-1.5 text-sm disabled:opacity-60">{busy ? 'Cloning…' : 'Clone and read it'}</Button></LookOff>
                 <Button size="xs" type="button" className={button} onClick={onCancel}>Cancel</Button>
             </div>
         </form>
@@ -186,7 +186,7 @@ export function AddWorkspacePreview({ preview, busy = false, onRetry, onConfirm,
                 <p className="font-semibold">{onRetry ? 'Genie could not add that workspace' : 'Genie will not add that folder'}</p>
                 <p className="text-[var(--fg-2)]">{preview.reason}</p>
                 <div className="flex gap-2">
-                    {onRetry ? <LookOff><Button size="xs" type="button" data-action="retry-add" loading={busy} disabled={busy} className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white disabled:opacity-60" onClick={() => (busy ? undefined : onRetry())}>Try again</Button></LookOff> : null}
+                    {onRetry ? <LookOff><Button size="xs" color="blue" type="button" data-action="retry-add" loading={busy} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm disabled:opacity-60" onClick={() => (busy ? undefined : onRetry())}>Try again</Button></LookOff> : null}
                     <Button size="xs" type="button" className={button} onClick={onCancel}>{onRetry ? 'Cancel' : 'Pick another folder'}</Button>
                 </div>
             </section>
@@ -212,7 +212,7 @@ export function AddWorkspacePreview({ preview, busy = false, onRetry, onConfirm,
             </ol>
             <OnlyLookLine />
             <div className="flex gap-2">
-                <LookOff><Button size="xs" type="button" data-action="confirm-add" loading={busy} disabled={busy} className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white disabled:opacity-60" onClick={() => (busy ? undefined : preview.source === 'tynn' && onConfirmTynn ? onConfirmTynn(preview.parent, preview.project.id) : preview.source === 'git' && preview.url && preview.parent !== undefined && onConfirmGit ? onConfirmGit(preview.url, preview.parent) : onConfirm(preview.path))}>{preview.source === 'tynn' ? (preview.content?.kind === 'envelope' ? (busy ? 'Cloning…' : 'Clone and add') : busy ? 'Creating…' : 'Create and add') : preview.source === 'git' ? (busy ? 'Cloning…' : 'Clone and add') : busy ? 'Adding…' : 'Add this workspace'}</Button></LookOff>
+                <LookOff><Button size="xs" color="blue" type="button" data-action="confirm-add" loading={busy} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm disabled:opacity-60" onClick={() => (busy ? undefined : preview.source === 'tynn' && onConfirmTynn ? onConfirmTynn(preview.parent, preview.project.id) : preview.source === 'git' && preview.url && preview.parent !== undefined && onConfirmGit ? onConfirmGit(preview.url, preview.parent) : onConfirm(preview.path))}>{preview.source === 'tynn' ? (preview.content?.kind === 'envelope' ? (busy ? 'Cloning…' : 'Clone and add') : busy ? 'Creating…' : 'Create and add') : preview.source === 'git' ? (busy ? 'Cloning…' : 'Clone and add') : busy ? 'Adding…' : 'Add this workspace'}</Button></LookOff>
                 <Button size="xs" type="button" className={button} onClick={onCancel}>Cancel</Button>
             </div>
         </section>

@@ -292,8 +292,8 @@ describe('who opens no site at all', () => {
     it('any guest while this machine is locked, control of the whole workstation too; not the owner', async () => {
         const [one, whole, owner] = [await viewer(ONE), await viewer({ ...WHOLE, sub: 'user_3', name: 'finch' }), await viewer(OWNER)];
         host.remote.lock();
-        await refused(one, 'tracker.gen', 'studio is locked');
-        await refused(whole, 'tracker.gen', 'studio is locked');
+        await refused(one, 'tracker.gen', 'changes are blocked on studio, so it opens no site');
+        await refused(whole, 'tracker.gen', 'changes are blocked on studio, so it opens no site');
         expect((await owner.ask('tracker.gen')).status, 'CONTROL: the owner').toBe(200);
         host.remote.unlock();
         expect((await whole.ask('tracker.gen')).status, 'unlocked').toBe(200);

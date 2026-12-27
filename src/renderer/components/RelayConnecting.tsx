@@ -29,11 +29,11 @@ export function RelayConnecting({ name, state, onRetry, onMachines }: { name: st
             {view.problem !== null ? (
                 <div data-problem="connect" className="flex w-full flex-col items-center gap-3 rounded-xl bg-[var(--bg-2)] px-4 py-3 text-center">
                     <p className="text-sm text-[var(--fg-1)]">{view.problem}</p>
-                    <Button size="xs" labelClassName="contents"
+                    <Button size="xs" color="blue" labelClassName="contents"
                         type="button"
                         data-action={away ? 'your-machines' : 'retry-connect'}
                         onClick={away ? onMachines : onRetry}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
+                        className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
                     >
                         <Icon name={away ? 'monitor' : 'refresh-cw'} size="sm" />{away ? 'Your machines' : 'Retry'}
                     </Button>
