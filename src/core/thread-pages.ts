@@ -29,7 +29,9 @@ const ENDS_A_PAGE = new Set(['turn', 'run', 'stopped']);
 /** Kinds the chat reads together with their neighbour: a row left out between two of them is said (`left out` below). */
 const JOINS = new Set(['think', 'divider']);
 
-const shownInChat = (event: StreamEvent): boolean => SHOWN.has(event.kind) || (event.kind === 'notice' && (event.carried !== undefined || event.helper !== undefined));
+/** What a stored notice the chat shows has in its line: only a reason to parse it, {@link shownInChat} decides (Tynn #1427). */
+const NOTICE_SIGNS = ['"carried"', '"helper"', '"chat":true'];
+const shownInChat = (event: StreamEvent): boolean => SHOWN.has(event.kind) || (event.kind === 'notice' && (event.carried !== undefined || event.helper !== undefined || event.chat === true));
 
 /** `{"position":<n>,"message":{"kind":"<kind>"`: how the store writes an entry. */
 const HEAD = /^\{"position":(\d+(?:\.\d+)?),"message":\{"kind":"([a-z_]+)"/;
@@ -48,7 +50,7 @@ type Entry = { readonly position: number; readonly debug: boolean; readonly row:
 /** What a stored line is, parsed only when the chat may show it. `null` = not an entry (a line a fault left): skipped. */
 function entryOf(line: Buffer, run: string | undefined): Entry | null {
     const head = HEAD.exec(line.toString('latin1', 0, HEAD_BYTES));
-    if (head !== null && !SHOWN.has(head[2]!) && !(head[2] === 'notice' && (line.includes('"carried"') || line.includes('"helper"')))) {
+    if (head !== null && !SHOWN.has(head[2]!) && !(head[2] === 'notice' && NOTICE_SIGNS.some((sign) => line.includes(sign)))) {
         return { position: Number(head[1]), debug: head[2] === 'notice' && line.includes('"level":"debug"'), row: null };
     }
     let entry: Record<string, unknown>;
