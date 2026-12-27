@@ -105,18 +105,18 @@ export class StreamPrep {
     /** The prepared stream for `ledger`, reading only what changed since the last call. */
     update(ledger: readonly TimedEvent[]): PreparedStream {
         const n = ledger.length;
-        // Did it only grow since? The mark says it. A list that came another way has none: then one whose newest row changed has the row before it as it was.
-        const mark = grewTogether(ledger), grew = mark !== undefined && this.#mark !== undefined
-            ? mark === this.#mark
-            : ledger[this.#length - 1] === this.#last || this.#length < 2 || ledger[this.#length - 2] === this.#beforeLast;
+        // Did it only grow since? The mark says it, where both lists have one.
+        const mark = grewTogether(ledger), marked = mark !== undefined && this.#mark !== undefined;
+        const sameBase = this.#length > 0 && n >= this.#length && ledger[0] === this.#first && (!marked || mark === this.#mark);
         this.#mark = mark;
-        const sameBase = this.#length > 0 && n >= this.#length && ledger[0] === this.#first && grew;
         const broken = sameBase ? this.#brokenAt(ledger) : null;
         if (broken !== null && !this.#said) {
             this.#said = true;
             this.#onBroken(`StreamPrep was given a list whose row ${broken} of ${n} changed. It reads the raw ledger, which only grows or replaces its newest row; it read the whole list again.`);
         }
-        if (!sameBase || broken !== null) {
+        // Without one: where only the newest row was replaced, the row before it is as it was.
+        const earlier = !marked && this.#length > 1 && ledger[this.#length - 1] !== this.#last && ledger[this.#length - 2] !== this.#beforeLast;
+        if (!sameBase || broken !== null || earlier) {
             this.#reset();
             this.#process(ledger, 0);
         } else if (ledger[this.#length - 1] !== this.#last) {
