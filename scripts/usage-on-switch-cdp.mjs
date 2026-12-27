@@ -313,7 +313,11 @@ try {
     await sleep(1_500);
     const offered = () => document.querySelectorAll('[data-action="design-login"]').length + (/Claude Design login needed|Log in to Claude Design/.test(document.body.textContent ?? '') ? 1 : 0);
     check('U11b', await call(offered) === 0, 'nothing on the page says that a login is needed, or offers one');
+    // Both at their end: the chat's last words, and the failed call alone on the agent's page.
+    await click(`${CHAT} [data-chat-jump]`); await sleep(400);
     await shot('12-design-refused');
+    await click('[data-chips] [data-facet="errors"]'); await sleep(600);
+    await shot('13-design-refused-row');
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
