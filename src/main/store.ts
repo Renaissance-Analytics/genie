@@ -106,8 +106,8 @@ export function reportFlush(flush: Promise<void>, what: string): void {
 }
 
 /**
- * A file that holds a secret in the clear (host-split plan §13: services.json…): the owner's alone.
- * POSIX modes; on Windows the profile's ACL is the guard, and a mode does nothing.
+ * A file that holds a secret in the clear (host-split plan §13: services.json…): the owner's alone, by its mode on POSIX and by
+ * an ACL of its own on Windows, from its start (private-credentials.ts createPrivateFile).
  */
 export const PRIVATE_FILE = { mode: 0o600 } as const;
 
@@ -166,25 +166,24 @@ export function writeJsonAtomic(file: string, value: unknown, options?: { readon
  */
 async function writeJsonAtomicNow(file: string, value: unknown, mode?: number): Promise<void> {
     await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${++tmpCounter}.tmp`;
-    // The temp file gets the mode: the rename names it, so the secret is never on disk more open than this.
-    const handle = await open(tmp, 'w', mode);
+    // A private one is a new, empty file of the person's only, and the text goes into that (as writeTextPrivate). A refusal fails the write before there is a text on disk, and the old file stays.
+    const own = mode === PRIVATE_FILE.mode;
+    const tmp = own ? `${file}.${randomUUID()}.tmp` : `${file}.${process.pid}.${++tmpCounter}.tmp`;
     try {
-        await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
-        await handle.sync();
-    } finally {
-        await handle.close();
-    }
-    // On Windows the mode above means nothing. The same ACL as a credential's, on the temp file, so the name never points at an open file. A refusal fails the write, and the old file stays.
-    if (mode === PRIVATE_FILE.mode) {
+        if (own) await createPrivateFile(tmp);
+        const handle = await open(tmp, own ? 'r+' : 'w', mode);
         try {
-            await restrictPrivateFile(tmp);
-        } catch (error) {
-            await rm(tmp, { force: true }).catch(() => undefined);
-            throw error;
+            await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
+            await handle.sync();
+        } finally {
+            await handle.close();
         }
+        await renameOver(tmp, file);
+    } catch (error) {
+        // Its name is never used again, so nobody would clear it.
+        if (own) await rm(tmp, { force: true }).catch(() => undefined);
+        throw error;
     }
-    await renameOver(tmp, file);
     // After the rename, never inside its retries: a failed flush is not a failed rename.
     await syncDirectory(dirname(file));
 }
