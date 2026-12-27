@@ -23,4 +23,7 @@ export function UsageFailureNote({ code, reason, provider, className = '' }: { c
     );
 }
 
-export function UsageReadAgain() { return null; }
+/** The provider refused it once, which may pass: it is read again by itself (Tynn #1378). */
+export function UsageReadAgain() {
+    return <span role="status" data-account-usage-again="" className="text-[11px] text-[var(--fg-3)]">Usage could not be read. Genie tries again in a few minutes.</span>;
+}

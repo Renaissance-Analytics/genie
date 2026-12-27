@@ -1,13 +1,18 @@
 import type { ProviderHold } from './provider-hold.js';
+import { USAGE_FAILURE, usageFailureCode } from './usage-failure.js';
 
 /** How long an update waits for a reading to end by itself, before it ends it. */
 export const READING_WAIT_MS = 10_000;
-/** How long after that it waits for those still there; then it goes on. */
-export const READING_END_MS = 10_000;
+/** How long after that it waits for those still there (a reading gets a minute to end by itself, claude-usage-read.ts); then it goes on. */
+export const READING_END_MS = 65_000;
+/** How long an agent waits for a reading in its account's folder to leave; then it starts beside it (Tynn #1378). */
 export const FOLDER_WAIT_MS = 15_000;
+/** A reading whose process never says that it left keeps its folder no longer than this. */
+const FOLDER_LOST_MS = 90_000;
+/** What an agent that waits for its account's folder shows. */
 export const FOLDER_WORDS = 'Genie is reading this account’s usage; this agent starts by itself in a moment.';
 
-/** What a reading is given: `signal` = end now, an update waits; `gone(p)` = its process has left only when `p` settles. */
+/** What a reading is given: `signal` = leave as soon as you can, somebody waits; `gone(p)` = its process has left only when `p` settles. */
 export interface CliReading {
     readonly signal: AbortSignal;
     gone(left: Promise<unknown>): void;
@@ -20,25 +25,36 @@ export interface CliReading {
  *  - while the provider is held (its CLI may be being replaced, provider-hold.ts) no reading begins;
  *  - an update holds the provider, waits for the readings running, and ends one that takes too long;
  *  - it lets them go after, however it ended. A reading it ended is no failure: `run` reads again and answers with that.
+ * ONE AT A TIME IN AN ACCOUNT'S FOLDER (Tynn #1378): Claude Code renews an account's sign-in in its folder, and what is renewed by one
+ * is over for another. So a reading given its `folder` waits for the one in it to leave, and an agent asks here before it starts.
  * Pure: what a reading does is its caller's.
  */
 export class CliReadings {
     readonly #hold: ProviderHold;
     readonly #log: (line: string) => void;
     readonly #running = new Map<string, Set<{ readonly stop: AbortController; readonly left: Promise<void> }>>();
+    readonly #folders = new Map<string, Folder>();
+    readonly #freed: () => void;
+    #closed = false;
 
-    constructor(hold: ProviderHold, log: (line: string) => void, _freed?: () => void) { this.#hold = hold; this.#log = log; }
+    /** `freed`: a folder an agent waited for is free, or it waited long enough. */
+    constructor(hold: ProviderHold, log: (line: string) => void, freed: () => void = () => {}) { this.#hold = hold; this.#log = log; this.#freed = freed; }
 
-    wait(_provider: string, _folder: string | null): string | null { return null; }
-    async clear(_provider: string, _folder: string | null): Promise<void> { /* nothing is waited for */ }
-    expect(_provider: string, _folder: string | null): () => void { return () => {}; }
-    async close(_ms: number): Promise<void> { /* nothing is waited for */ }
-
-    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>, _folder?: string | null): Promise<T> {
+    /** `folder`: the account's own, `null` = the provider's default one; absent = it touches no account's. */
+    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>, folder?: string | null): Promise<T> {
+        const place = folder === undefined ? null : this.#folder(provider, folder);
         for (;;) {
             // Looked at again after each wait: it may be held anew before this went on.
             while (this.#hold.words(provider) !== null) await this.#hold.wait(provider);
+            // Genie stops: nobody waits for this one any more, and it is no failure of the account's.
+            if (this.#closed) return new Promise<never>(() => {});
             const stop = new AbortController();
+            if (place) {
+                // Whoever is in it is asked to leave: it still gives its answer when it can.
+                while (place.inIt !== null) { place.inIt.abort(); await new Promise<void>((go) => { place.queue.push(go); }); }
+                place.inIt = stop;
+                if (this.#closed || this.#hold.words(provider) !== null) { this.#leave(place); continue; }
+            }
             const leaving: Promise<unknown>[] = [];
             let left!: () => void;
             const entry = { stop, left: new Promise<void>((done) => { left = done; }) };
@@ -47,11 +63,88 @@ export class CliReadings {
             try {
                 return await read({ signal: stop.signal, gone: (p) => { leaving.push(p); } });
             } catch (error) {
-                if (!stop.signal.aborted) throw error;
+                // Its own answer counts, a refusal or a time-out too; only one that was cut short is read again.
+                if (!stop.signal.aborted || this.#closed || !CUT_SHORT.has(usageFailureCode(error))) throw error;
             } finally {
-                void Promise.allSettled(leaving).then(() => { running.delete(entry); left(); });
+                const gone = Promise.allSettled(leaving);
+                void gone.then(() => { running.delete(entry); left(); });
+                if (place) {
+                    let lost: ReturnType<typeof setTimeout> | undefined;
+                    const free = (): void => { clearTimeout(lost); if (place.inIt === stop) this.#leave(place); };
+                    if (leaving.length > 0) { lost = setTimeout(free, FOLDER_LOST_MS); lost.unref?.(); }
+                    void gone.then(free);
+                }
             }
         }
+    }
+
+    /**
+     * WHY AN AGENT MAY NOT START IN THAT FOLDER YET, or `null`. Asking tells the reading in it to leave, and `freed` is called once it
+     * has. After 15 seconds the answer is `null` all the same: a reading that hangs keeps nobody from working.
+     */
+    wait(provider: string, folder: string | null): string | null {
+        const place = this.#folder(provider, folder);
+        if (place.inIt === null && place.coming === 0) return null;
+        place.inIt?.abort();
+        if (place.wanted === null) {
+            const wanted = { passed: false, timer: setTimeout(() => {
+                wanted.passed = true;
+                this.#log(`cli readings provider=${provider}: an account's reading did not leave in ${FOLDER_WAIT_MS / 1000} s; what waited starts beside it`);
+                this.#tell(place);
+            }, FOLDER_WAIT_MS) };
+            place.wanted = wanted;
+        }
+        return place.wanted.passed ? null : FOLDER_WORDS;
+    }
+
+    /** The same, waited for: it resolves once something may start in that folder. */
+    async clear(provider: string, folder: string | null): Promise<void> {
+        while (this.wait(provider, folder) !== null) await new Promise<void>((go) => { this.#folder(provider, folder).waiting.push(go); });
+    }
+
+    /** A reading of that folder is decided on and will begin: an agent waits for it as if it ran. Call what this gives when it is over. */
+    expect(provider: string, folder: string | null): () => void {
+        const place = this.#folder(provider, folder);
+        place.coming += 1;
+        let over = false;
+        return () => { if (over) return; over = true; place.coming -= 1; if (place.inIt === null) this.#settle(place); };
+    }
+
+    /** Genie stops: no reading begins any more, and those running get `ms` to end by themselves. */
+    async close(ms: number): Promise<void> {
+        this.#closed = true;
+        const running = new Set([...this.#running.values()].flatMap((all) => [...all]));
+        for (const r of running) r.stop.abort();
+        if (running.size > 0 && !(await emptied(running, ms))) this.#log('cli readings: one did not end before Genie stopped');
+    }
+
+    #folder(provider: string, folder: string | null): Folder {
+        const key = JSON.stringify([provider, folder]);
+        let place = this.#folders.get(key);
+        if (!place) this.#folders.set(key, place = { inIt: null, coming: 0, queue: [], waiting: [], wanted: null });
+        return place;
+    }
+
+    #leave(place: Folder): void {
+        place.inIt = null;
+        const waited = place.wanted !== null && place.coming === 0;
+        this.#settle(place);
+        const next = place.queue.shift();
+        // What waited to start goes first: the next reading takes the folder only after that has begun.
+        if (next) { if (waited) setTimeout(next, 0); else next(); }
+    }
+
+    /** Nobody is in it and nobody is coming: what waited for it may start, before the next reading. */
+    #settle(place: Folder): void {
+        if (place.coming > 0 || place.wanted === null) return;
+        clearTimeout(place.wanted.timer);
+        place.wanted = null;
+        this.#tell(place);
+    }
+
+    #tell(place: Folder): void {
+        for (const go of place.waiting.splice(0)) go();
+        this.#freed();
     }
 
     /**
@@ -82,6 +175,20 @@ export class CliReadings {
         this.#log(running.size === 0 ? `${tag}: ended` : `${tag}: ${running.size} did not end; the update goes on`);
     }
 }
+
+interface Folder {
+    inIt: AbortController | null;
+    /** Readings decided on that have not begun. */
+    coming: number;
+    /** Readings waiting for their turn, and what else waits to start. */
+    readonly queue: Array<() => void>;
+    readonly waiting: Array<() => void>;
+    /** Somebody waits to start in it; `passed`: long enough. */
+    wanted: { passed: boolean; readonly timer: ReturnType<typeof setTimeout> } | null;
+}
+
+/** How a reading that was told to leave fails when it had no answer yet. */
+const CUT_SHORT: ReadonlySet<string> = new Set([USAGE_FAILURE.ended, USAGE_FAILURE.unknown]);
 
 /** Whether all of them left within `ms`. */
 async function emptied(running: ReadonlySet<{ readonly left: Promise<void> }>, ms: number): Promise<boolean> {

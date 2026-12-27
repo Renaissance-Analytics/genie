@@ -20,7 +20,7 @@ import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActR
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { Acts } from '../only-look.js';
-import { UsageFailureNote } from './UsageFailureNote.js';
+import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
 
 /**
  * THE PROVIDER'S ACCOUNT CHIP (Tynn #483, Accounts S10). The chip names the account signed in on the host, which every agent
@@ -359,6 +359,7 @@ function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() 
                 // Never read: still "unknown" (#1070), and being read now.
                 ? <div data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})} className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]">{ask ? null : <Icon name="loader" size="xs" className="animate-spin" />}<span>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span></div>
                 : account.read === false && !paid ? <UsageUnknown /> : null}
+            {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
             {!reading && account.usage?.state === 'failed'
                 ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} />
                 : null}

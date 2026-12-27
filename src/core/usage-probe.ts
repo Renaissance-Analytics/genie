@@ -8,10 +8,12 @@ import { USAGE_FAILURE, usageFailureCode, type UsageFailure } from './usage-fail
 export const PROBE_STALE_MS = 15 * 60_000;
 /** While the Accounts panel stays open, it asks again this often (under the same rules). */
 export const PANEL_RECHECK_MS = 5 * 60_000;
+/** A refused sign-in is read once more this long after, before it is said that it ended (Tynn #1378). */
 export const REFUSED_AGAIN_MS = 5 * 60_000;
 
 /**
- * An account's probe as the panel shows it: being read now, or why the last read failed. `null`: nothing to say. A failure's
+ * An account's probe as the panel shows it: being read now, `again` = the provider refused it and it is read once more soon, or why
+ * the last read failed. `null`: nothing to say. A failure's
  * `code` is what the panel says in words (core/usage-failure.ts, Tynn #789); `reason` is the raw detail, behind "details".
  */
 export type UsageProbeState = { readonly state: 'reading' } | { readonly state: 'again'; readonly at: number } | { readonly state: 'failed'; readonly code: string; readonly reason: string; readonly at: number };
@@ -42,8 +44,11 @@ export interface UsageProbePorts {
     readonly begins?: () => number;
     /** The read said something of the sign-in itself: nobody is signed in there, or the provider refused what is saved. */
     readonly signedOut?: (account: AccountRecord, by: SignedOutBy, since: number) => void;
+    /** Whether an agent or a Take Over runs in the account's folder: its own turns say the usage, and nothing reads beside them (Tynn #1378). */
     readonly inUse?: (account: AccountRecord) => boolean;
+    /** A read of it is decided on; what this gives is called when it is over. What starts in its folder waits meanwhile. */
     readonly coming?: (account: AccountRecord) => () => void;
+    /** Whether a sign-in the provider refused is read once more before that is said. Absent: it is said at once. */
     readonly onceMore?: (account: AccountRecord) => boolean;
     readonly log?: (line: string) => void;
     readonly later?: (run: () => void, ms: number) => () => void;
@@ -68,7 +73,10 @@ export type UsageProbeOutcome = 'read' | 'skipped' | 'failed';
  *  - an account with a reading of its own in the last 15 min is not asked (a real run keeps it fresh);
  *  - no account is asked twice in 15 min, whichever triggers asked and whether the last read worked;
  *  - one read at a time per account: triggers that arrive together share it.
- * "Check usage now" (`manual`) asks at once, whatever the 15-min rules say; it still shares a read under way.
+ *  - an account whose folder an agent or a Take Over runs in is not read by Genie: the agent's own turns say its usage.
+ * "Check usage now" (`manual`) asks at once, whatever these rules say; it still shares a read under way.
+ * A REFUSED SIGN-IN IS READ ONCE MORE, some minutes later, before it is said to be over (Tynn #1378): one that is only refused for a moment
+ * is not the person's to mend. Not where a read costs, and not where the provider's CLI says that nobody is signed in.
  * WHERE A READ IS PAID FOR BY USE (Tynn #1205) none of the triggers reads it: only `manual`, which is the person's own click. One click
  * is one read: if an update of the CLI ends it once it was sent, it is not sent again, and the panel says it was ended.
  */
@@ -79,6 +87,8 @@ export class UsageProbes {
     /** Asked by Genie, and being found out whether that would cost: triggers that arrive together share the answer. */
     readonly #deciding = new Map<string, Promise<UsageProbeOutcome>>();
     readonly #failed = new Map<string, { code: string; reason: string; at: number }>();
+    /** Refused once: read again at the end of the wait. */
+    readonly #again = new Map<string, { readonly at: number; due: boolean; readonly cancel: () => void }>();
 
     constructor(ports: UsageProbePorts) { this.#p = ports; }
 
@@ -87,7 +97,8 @@ export class UsageProbes {
         // One under way when somebody signed in began with the sign-in that is gone: it is read again after that one (Tynn #1325).
         if (under && options.atOnce === true) return under.then(() => this.request(account, options));
         if (under) return under;
-        if (options.manual === true) return this.#start(account);
+        if (options.manual === true) return this.#start(account, true);
+        if (this.#p.inUse?.(account) === true) return Promise.resolve('skipped');
         if (options.atOnce !== true) {
             const now = this.#p.now(), last = this.#p.lastReadingAt(account.id);
             if (last !== null && now - last < PROBE_STALE_MS) return Promise.resolve('skipped');
@@ -96,7 +107,10 @@ export class UsageProbes {
         }
         const { costs } = this.#p;
         if (!costs) return this.#start(account);
-        const deciding = this.#deciding.get(account.id) ?? this.#unasked(account, costs).finally(() => { this.#deciding.delete(account.id); });
+        const found = this.#deciding.get(account.id);
+        if (found) return found;
+        const over = this.#p.coming?.(account);
+        const deciding = this.#unasked(account, costs).finally(() => { this.#deciding.delete(account.id); over?.(); });
         this.#deciding.set(account.id, deciding);
         return deciding;
     }
@@ -111,43 +125,72 @@ export class UsageProbes {
         return this.#askedAt.get(account.id) === before ? this.#start(account) : 'skipped';
     }
 
-    #start(account: AccountRecord): Promise<UsageProbeOutcome> {
+    #start(account: AccountRecord, manual = false): Promise<UsageProbeOutcome> {
         this.#askedAt.set(account.id, this.#p.now());
-        const run = this.#read(account).finally(() => { this.#running.delete(account.id); this.#p.changed(); });
+        const over = this.#p.coming?.(account);
+        const run = this.#read(account, manual).finally(() => { this.#running.delete(account.id); over?.(); this.#p.changed(); });
         this.#running.set(account.id, run);
         this.#p.changed();
         return run;
     }
 
-    async #read(account: AccountRecord): Promise<UsageProbeOutcome> {
+    async #read(account: AccountRecord, manual: boolean): Promise<UsageProbeOutcome> {
         let sent = false;
         const since = this.#p.begins?.() ?? 0;
-        const failed = (code: string, reason: string): void => {
+        const failed = async (code: string, reason: string): Promise<void> => {
+            if (signedOutBy(code) === 'refused' && await this.#onceMore(account)) return;
+            this.#stopWaiting(account.id);
             this.#failed.set(account.id, { code, reason, at: this.#p.now() });
             // Said together: the card never has the one without the other (Tynn #1325).
             const by = signedOutBy(code);
             if (by !== null) this.#p.signedOut?.(account, by, since);
         };
         try {
-            const once = async (reading?: CliReading): Promise<{ refused: UsageFailure } | { room: Headroom }> => {
-                if (sent && await this.#isPaid(account)) return { refused: { code: USAGE_FAILURE.ended, detail: 'An update of the CLI ended this reading. A second one costs, or may cost, so it was not made again.' } };
+            const once = async (reading?: CliReading): Promise<{ refused: UsageFailure } | { room: Headroom } | 'sent' | 'in use'> => {
+                // Whether a second one costs is asked outside this turn: that asks the CLI too, in the same folder.
+                if (sent) return 'sent';
+                if (!manual && this.#p.inUse?.(account) === true) return 'in use';
                 const refused = await this.#p.canRead(account);
                 if (refused !== null) return { refused };
                 reading?.signal.throwIfAborted();
                 sent = true;
                 return { room: await this.#p.read(account, reading) };
             };
-            const got = await (this.#p.turn ? this.#p.turn(account, once) : once());
-            if ('refused' in got) { const { refused } = got; failed(refused.code, refused.detail); return 'failed'; }
+            const turn = () => (this.#p.turn ? this.#p.turn(account, once) : once());
+            let got = await turn();
+            while (got === 'sent') {
+                if (await this.#isPaid(account)) { await failed(USAGE_FAILURE.ended, 'This reading was ended for an update of the CLI, or for an agent starting on this account. A second one costs, or may cost, so it was not made again.'); return 'failed'; }
+                sent = false;
+                got = await turn();
+            }
+            if (got === 'in use') { this.#stopWaiting(account.id); return 'skipped'; }
+            if ('refused' in got) { const { refused } = got; await failed(refused.code, refused.detail); return 'failed'; }
             const { room } = got;
+            this.#stopWaiting(account.id);
             this.#failed.delete(account.id);
             this.#p.offer(account, room);
             return 'read';
         } catch (error) {
-            failed(usageFailureCode(error), error instanceof Error ? error.message : String(error));
+            await failed(usageFailureCode(error), error instanceof Error ? error.message : String(error));
             return 'failed';
         }
     }
+
+    /** The sign-in was refused: whether it is read once more before that is said. */
+    async #onceMore(account: AccountRecord): Promise<boolean> {
+        const { id } = account, now = this.#p.now(), waiting = this.#again.get(id);
+        // Asked by the person meanwhile, and refused again: the later try still decides.
+        if (waiting) { if (!waiting.due) return true; this.#p.log?.(`account usage: ${id}: refused again`); return false; }
+        if (this.#p.onceMore?.(account) !== true || await this.#isPaid(account)) return false;
+        const again = (): void => { const mine = this.#again.get(id); if (mine) mine.due = true; void this.request(account, { atOnce: true }).then((how) => { if (how === 'skipped') { this.#stopWaiting(id); this.#p.changed(); } }); };
+        const later = this.#p.later ?? ((run: () => void, ms: number) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => { clearTimeout(timer); }; });
+        this.#again.set(id, { at: now + REFUSED_AGAIN_MS, due: false, cancel: later(again, REFUSED_AGAIN_MS) });
+        this.#failed.delete(id);
+        this.#p.log?.(`account usage: ${id}: refused; it is read once more in ${REFUSED_AGAIN_MS / 60_000} minutes`);
+        return true;
+    }
+
+    #stopWaiting(accountId: string): void { this.#again.get(accountId)?.cancel(); this.#again.delete(accountId); }
 
     /** Whether a read of it costs; when that cannot be told, it does. */
     async #isPaid(account: AccountRecord): Promise<boolean> {
@@ -156,6 +199,8 @@ export class UsageProbes {
 
     state(accountId: string): UsageProbeState | null {
         if (this.#running.has(accountId)) return { state: 'reading' };
+        const again = this.#again.get(accountId);
+        if (again) return { state: 'again', at: again.at };
         const failed = this.#failed.get(accountId);
         return failed ? { state: 'failed', code: failed.code, reason: failed.reason, at: failed.at } : null;
     }
@@ -163,17 +208,18 @@ export class UsageProbes {
     /** Every account with something to show, for the panel. */
     states(): Readonly<Record<string, UsageProbeState>> {
         const out: Record<string, UsageProbeState> = {};
-        for (const id of new Set([...this.#running.keys(), ...this.#failed.keys()])) { const s = this.state(id); if (s) out[id] = s; }
+        for (const id of new Set([...this.#running.keys(), ...this.#again.keys(), ...this.#failed.keys()])) { const s = this.state(id); if (s) out[id] = s; }
         return out;
     }
 
     /** Somebody is signed in to it again: a read that ended because nobody was is over, and it may be read again (Tynn #1325). */
     signedInAgain(accountId: string): void {
+        if (this.#again.has(accountId)) { this.#stopWaiting(accountId); this.#askedAt.delete(accountId); }
         const failed = this.#failed.get(accountId);
         if (!failed || signedOutBy(failed.code) === null) return;
         this.#failed.delete(accountId); this.#askedAt.delete(accountId);
     }
 
     /** A forgotten account leaves (Tynn #484). */
-    forget(accountId: string): void { this.#askedAt.delete(accountId); this.#failed.delete(accountId); }
+    forget(accountId: string): void { this.#stopWaiting(accountId); this.#askedAt.delete(accountId); this.#failed.delete(accountId); }
 }

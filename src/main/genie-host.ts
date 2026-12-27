@@ -82,7 +82,7 @@ import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import { UsageProbes } from '../core/usage-probe.js';
-import { readClaudeUsage } from './claude-usage-read.js';
+import { readClaudeUsageLogged } from './claude-usage-read.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { ReadingAttribution } from '../core/reading-attribution.js';
 import { LIMIT_ALERTS_SETTING, LimitAlertService, LimitNoticeBook, parseLimitAlerts } from '../core/limit-alerts.js';
@@ -421,6 +421,8 @@ const hostMark = typeof __GENIE_TEST_HOST_MARK__ === 'string' ? __GENIE_TEST_HOS
 /** This host's own version, from the folder it runs from: what Tynn's min_genie is held to. */
 const hostGenieVersion = runningGenieVersion(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json'), build);
 const hostAppVersion = build.includes('+') ? build.slice(0, build.lastIndexOf('+')) : build;
+/** How long a stop waits for a reading of an account to end by itself: as long as for the agents, beside them (Tynn #1378). */
+const QUIT_READING_MS = 10_000;
 const IDLE_MS = hostIdleMs(process.env.GENIE_HOST_IDLE_MS);
 /** What this host can have — a window, the Genie browser, an elevation — from ONE helper: all three in the app, none on plain Node (genie-cloud). */
 const capabilities = hostCapabilities();
@@ -665,7 +667,10 @@ async function main(): Promise<void> {
     const onMcpServing = new Set<() => void>();
     // GENIE'S OWN RUNS OF THOSE CLIs (Tynn #1163): usage, who is signed in, identity, models, health. Each waits while its CLI may
     // be being replaced, and an update waits for, then ends, those running: one left running failed the update as in use.
-    const cliReadings = new CliReadings(providerHold, (line) => { say(line); lifecycleLog(line); });
+    const cliReadings = new CliReadings(providerHold, (line) => { say(line); lifecycleLog(line); }, () => { if (!shuttingDown) sessionsForInbox?.launchUnblocked(); });
+    /** The folder a run of Claude Code for that account is in (Tynn #1378): one reading at a time, and none beside its agents. Codex's are not kept apart. */
+    const readingFolder = (account: Pick<AccountRecord, 'provider' | 'configDir'>): string | null | undefined => (account.provider === 'claude' ? claudeLaunchConfigDir(account) : undefined);
+    const folderFree = async (account: Pick<AccountRecord, 'provider' | 'configDir'>): Promise<void> => { const dir = readingFolder(account); if (dir !== undefined) await cliReadings.clear('claude', dir); };
     // One installed since this host began is found, and started, on the PATH Windows has saved.
     const savedPath = new SavedPath({ platform: process.platform as 'win32' | 'darwin' | 'linux', env: processEnv, run: execFileRunner, now: Date.now });
     const measureProvider = (provider: AcpProvider) => savedPath.check(() => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider)), (health) => health.fault === 'missing');
@@ -1023,6 +1028,7 @@ async function main(): Promise<void> {
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).
         heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)) ?? mcpHold.words(GENIE_MCP),
+        folderFree: (record) => folderFree(accounts.activeFor(record.provider)),
         onChange: (view) => engineRef?.takeOverEvent(view),
     });
     /** This host's own spawn-host children (no window reaches them): their frames, and their "ready". */
@@ -1795,7 +1801,7 @@ async function main(): Promise<void> {
     };
     const readHostTynnPage = async (workspaceId: string, page: unknown, query: unknown) => readTynnPage(await hostTynnBoard(), workspaceId, page, query);
     // ONE cache of each provider's models (core/provider-models.ts): a window's ask and a phone's read the same answer.
-    const providerModels = new ProviderModelCache(provider => cliReadings.run(provider, () => realListModels(provider, accounts.activeFor(provider))));
+    const providerModels = new ProviderModelCache(provider => cliReadings.run(provider, () => realListModels(provider, accounts.activeFor(provider)), readingFolder(accounts.activeFor(provider))));
     // Tynn #698: each provider CLI MEASURED (the file the agent runs, its version, its own status call), when the host starts:
     // what "installed" and "signed in" read. A CLI that cannot run is said in the log by name.
     // Tynn #477: who each account is, as its provider reports it (never a credential file): at host start, after a login, and
@@ -1837,7 +1843,7 @@ async function main(): Promise<void> {
     const claudeLive = new ClaudeAccountsLive({
         signedOut: refusedSignIns,
         accounts: () => accounts.list(),
-        describe: async (dir) => withPlanDisplay(await cliReadings.run('claude', () => realDescribeClaude(dir)), dir, { home: userHome() }),
+        describe: async (dir) => withPlanDisplay(await cliReadings.run('claude', () => realDescribeClaude(dir), dir), dir, { home: userHome() }),
         defaultDir: () => claudeLaunchConfigDir({}),
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         // Who is signed in decides which account the active-out rule may switch to (Tynn #1160): it looks again.
@@ -1857,7 +1863,8 @@ async function main(): Promise<void> {
     const readLive = (provider: string): void => { void (provider === 'codex' ? codexLive : claudeLive).refresh(); };
     /** How an account is paid, and who by (Tynn #1205): asked of its provider again when `fresh`, else at most a minute old. */
     const paymentOf = async (id: string, fresh: boolean) => {
-        const live = (await (accounts.get(id)?.provider === 'codex' ? codexLive : claudeLive).upToDate(fresh ? 0 : 60_000))[id];
+        const lives = accounts.get(id)?.provider === 'codex' ? codexLive : claudeLive;
+        const live = fresh ? await lives.nowOf(id) : (await lives.upToDate(60_000))[id];
         const account = accounts.get(id);
         return { payment: accountPayment({ live, plan: account?.identity.plan, method: account?.method }), billedTo: live?.org ?? live?.email ?? account?.identity.email ?? null };
     };
@@ -1871,8 +1878,13 @@ async function main(): Promise<void> {
      * a default-home account is read only while Claude Code says that home is signed in to IT.
      */
     const usageProbes = new UsageProbes({
-        turn: (account, read) => cliReadings.run(account.provider, read),
-        read: (account, reading) => account.provider === 'codex' ? readCodexUsage(account.configDir ?? legacyProviderHomes().codex, realCodexCliOptions(), reading?.signal) : readClaudeUsage({ configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }),
+        turn: (account, read) => cliReadings.run(account.provider, read, readingFolder(account)),
+        inUse: (account) => { const dir = readingFolder(account); return dir !== undefined && (host.runsIn('claude', dir) || takeOverHost.runsIn(account)); },
+        coming: (account) => { const dir = readingFolder(account); return dir === undefined ? () => {} : cliReadings.expect('claude', dir); },
+        // Claude Code's, unless it is known to be refused already. Codex lets go of a refused one itself, and says so when asked next.
+        onceMore: (account) => account.provider === 'claude' && !refusedSignIns.has(account.id),
+        log: (line) => { say(line); lifecycleLog(line); },
+        read: (account, reading) => account.provider === 'codex' ? readCodexUsage(account.configDir ?? legacyProviderHomes().codex, realCodexCliOptions(), reading?.signal) : readClaudeUsageLogged(account.id, { configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }, (line) => { say(line); lifecycleLog(line); }),
         // Asked of Claude Code afresh (`claude auth status`, credentials withheld), as a Switch asks: the default home holds ONE
         // sign-in, and is read for a default-home account only while it is that account's.
         canRead: (account) => usageReadRefusal(account, account.provider === 'codex'
@@ -1949,9 +1961,9 @@ async function main(): Promise<void> {
         addClaude: (input) => accounts.addClaude(input),
         removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
         ...realClaudeLogin(() => realClaudeCliOptions()),
-        describe: (configDir) => cliReadings.run('claude', () => realDescribeClaude(configDir)),
+        describe: (configDir) => cliReadings.run('claude', () => realDescribeClaude(configDir), configDir),
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not.
-        signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)), defaultDir: () => claudeLaunchConfigDir({}) })),
+        signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir), dir), defaultDir: () => claudeLaunchConfigDir({}) })),
         // Its history is the shared one again before the CLI runs in it (a removal that stopped half-way).
         prepare: (configDir) => { const refusal = signInFolderRefusal(accounts.prepareClaudeDir(configDir)); if (refusal !== null) throw new Error(refusal); },
     });
@@ -2077,14 +2089,14 @@ async function main(): Promise<void> {
         changed: () => { accountsChangedNow?.(); },
         read: (provider) => { identityWatch.read(provider); },
     }), (email) => claudePlanDisplay(claudeLaunchConfigDir({}), email, { home: userHome() }));
-    const readIdentity = (provider: AcpProvider): Promise<void> => cliReadings.run(provider, () => accountIdentity.refreshProvider(provider));
+    const readIdentity = (provider: AcpProvider): Promise<void> => cliReadings.run(provider, () => accountIdentity.refreshProvider(provider), readingFolder({ provider }));
     for (const provider of ACP_PROVIDERS) void readIdentity(provider);
     // The idle backstop (#854): a provider whose identity was not read for five minutes is read again; checked every minute.
     setInterval(() => { identityWatch.tick(); }, 60_000).unref();
     const providerHealth = new ProviderHealthBook(async (provider, own) => {
         if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
         const measure = () => measureProvider(provider);
-        const health = own ? await measure() : await cliReadings.run(provider, measure);
+        const health = own ? await measure() : await cliReadings.run(provider, measure, readingFolder(accounts.activeFor(provider)));
         hostForNotes?.cliMeasured(provider);
         void readIdentity(provider);
         return health;
@@ -2443,6 +2455,9 @@ async function main(): Promise<void> {
         ...sessionAccountsOf(accounts),
         // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
         launchBlocked: (account) => (account.configDir !== undefined && (claudeSignIns.busy(account.configDir) || codexSignIns.busy(account.configDir)) ? 'That account is signing in; it starts once the sign-in is over.' : null),
+        // Nor beside a reading of its account's usage (Tynn #1378), which is asked to leave.
+        launchWaits: (account) => { const dir = readingFolder(account); return dir === undefined ? null : cliReadings.wait('claude', dir); },
+        folderFree,
         // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
         // Nor without Genie's own MCP (Tynn #1230).
         launchHeld: (provider) => providerHold.words(provider) ?? mcpHold.words(GENIE_MCP),
@@ -4028,6 +4043,7 @@ async function main(): Promise<void> {
                 if (!record) return;
                 await mcpTurn(GENIE_MCP);
                 await turn(record.provider);
+                await folderFree(accounts.activeFor(record.provider));
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
                 const started = host.start(record, phoneCwd(record));
@@ -4064,7 +4080,8 @@ async function main(): Promise<void> {
             // Every session stopped and its stop verified, every write drained — bounded, so a stuck stop never keeps a
             // host nobody wants.
             const agentsLeft = setInterval(() => stopping.step('agents', host.count), 500);
-            await Promise.race([host.stopAll().then(() => host.drained(2_000)), bound]).catch(() => undefined);
+            // A reading of an account beside them: it may be renewing that sign-in, so it ends by itself when it can (Tynn #1378).
+            await Promise.all([Promise.race([host.stopAll().then(() => host.drained(2_000)), bound]).catch(() => undefined), cliReadings.close(QUIT_READING_MS)]);
             clearInterval(agentsLeft);
             stopping.step('terminals', terminalHost.list().length);
             // ITS TERMINALS (§7.1: nothing Genie spawned outlives it; Tynn #953): this host holds them, so it ends them, never

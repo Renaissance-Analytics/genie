@@ -112,7 +112,9 @@ export interface SignedOutBook {
 /** What a read of every account of one provider says, kept and read again (the class below); `read` never rejects for one account. */
 abstract class AccountsLive {
     /** `since`: when it began, for the book of signed-out ones. */
-    protected abstract read(since: number): Promise<Record<string, ClaudeAccountLive>>;
+    protected abstract read(since: number, only?: string): Promise<Record<string, ClaudeAccountLive>>;
+    /** Whether that account can be asked about without the others: it has a folder of its own. */
+    protected alone(_id: string): boolean { return false; }
     protected abstract ids(): readonly string[];
     readonly #out: SignedOutBook | undefined;
     readonly #changed: () => void;
@@ -142,7 +144,19 @@ abstract class AccountsLive {
         return this.view();
     }
 
-    async nowOf(id: string): Promise<ClaudeAccountLive | undefined> { return (await this.upToDate(0))[id]; }
+    /** One account's state, asked now: its own folder alone where it has one, so a switch does not wait for every account's. */
+    async nowOf(id: string): Promise<ClaudeAccountLive | undefined> {
+        if (this.#running !== null || !this.alone(id)) return (await this.upToDate(0))[id];
+        const since = this.#out?.mark() ?? 0;
+        const live = (await this.read(since, id))[id];
+        if (live) {
+            const same = JSON.stringify(live) === JSON.stringify(this.#view[id]);
+            this.#view = { ...this.#view, [id]: live };
+            this.#out?.told(id, live.signedIn, since);
+            if (!same) this.#changed();
+        }
+        return this.view()[id];
+    }
 
     /**
      * Read every account's state again. A refresh asked while one is under way READS AGAIN AFTER IT (Tynn #1081): the one under
@@ -180,7 +194,9 @@ export class ClaudeAccountsLive extends AccountsLive {
     constructor(ports: ClaudeAccountsLivePorts) { super(ports.changed, ports.signedOut); this.#p = ports; }
     protected ids(): readonly string[] { return this.#p.accounts().filter((a) => a.provider === 'claude').map((a) => a.id); }
 
-    protected async read(since: number): Promise<Record<string, ClaudeAccountLive>> {
+    protected override alone(id: string): boolean { return this.#p.accounts().some((a) => a.id === id && a.provider === 'claude' && a.configDir !== undefined); }
+
+    protected async read(since: number, only?: string): Promise<Record<string, ClaudeAccountLive>> {
         const claude = this.#p.accounts().filter((a) => a.provider === 'claude');
         const next: Record<string, ClaudeAccountLive> = {};
         const tell = async (account: AccountRecord, status: ClaudeAccountStatus & ClaudePlanFacts, configDir: string | null) => {
@@ -198,10 +214,12 @@ export class ClaudeAccountsLive extends AccountsLive {
             const plan = same && told === MAX_UNSURE && (earlier === 'Ultra' || earlier === 'Max') ? earlier : told;
             if (status.email && !(same && plan === had)) await this.#p.recordIdentity(account.id, { name: same ? account.identity.name : null, email: status.email, plan }).catch(() => undefined);
         };
-        await Promise.all(claude.filter((a) => a.configDir !== undefined).map(async (account) => {
-            try { await tell(account, await this.#p.describe(account.configDir!), account.configDir!); } catch { /* says nothing */ }
-        }));
-        const home = claude.filter((a) => a.configDir === undefined);
+        // One after another (Tynn #1378): each is a start of Claude Code in an account's folder.
+        for (const account of claude) {
+            if (account.configDir === undefined || (only !== undefined && account.id !== only)) continue;
+            try { await tell(account, await this.#p.describe(account.configDir), account.configDir); } catch { /* says nothing */ }
+        }
+        const home = only === undefined ? claude.filter((a) => a.configDir === undefined) : [];
         if (home.length > 0) {
             const dir = this.#p.defaultDir();
             try {
