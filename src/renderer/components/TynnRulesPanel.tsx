@@ -170,8 +170,8 @@ function RuleInput({ def, value, onChange }: { def: RuleKeyDef; value: string | 
     );
 }
 
-function RulesetForm({ formKey, keys, rules, revision, busy, onSave, onClose }: {
-    formKey: string; keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>>; revision: number; busy: boolean;
+function RulesetForm({ formKey, keys, rules, revision, makesOwn, busy, onSave, onClose }: {
+    formKey: string; keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>>; revision: number; makesOwn: boolean; busy: boolean;
     onSave: (body: Record<string, unknown>) => void; onClose: () => void;
 }) {
     const [initial] = useState<Record<string, string | string[]>>(() => Object.fromEntries(keys.map((k) => [k.key, asInput(k, rules[k.key])])));
@@ -198,6 +198,7 @@ function RulesetForm({ formKey, keys, rules, revision, busy, onSave, onClose }: 
                 ))}
             </div>
             <input data-rules-reason="" aria-label="Why (optional)" placeholder="Why (optional)" className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} />
+            {makesOwn ? <p data-rules-makes-own="" className="text-[12px] text-[var(--fg-2)]">Saving gives this repository its own rules: later changes to the workspace's rules no longer reach it.</p> : null}
             {error ? <p data-rules-form-error="" className="text-[11px] text-[var(--warning)]">{error}</p> : null}
             <div className="flex justify-end gap-1.5">
                 <WordButton icon="x" label="Cancel" word="Cancel" onClick={onClose} data={{ 'data-rules-cancel': '' }} />
@@ -221,9 +222,9 @@ function RuleValues({ keys, rules }: { keys: readonly RuleKeyDef[]; rules: Reado
     );
 }
 
-function RulesetCard({ kind, id, name, sub, keys, view, set, op, onAction }: {
+function RulesetCard({ kind, id, name, sub, keys, view, set, makesOwn = false, op, onAction }: {
     kind: 'repository' | 'agent'; id: string; name: string; sub: React.ReactNode; keys: readonly RuleKeyDef[]; view: RulesOwnerView;
-    set: RulesRepository['ruleset']; op: RulesOp | null; onAction: (input: TynnPageActionInput) => void;
+    set: RulesRepository['ruleset']; makesOwn?: boolean; op: RulesOp | null; onAction: (input: TynnPageActionInput) => void;
 }) {
     const [editing, setEditing] = useState(false);
     const formKey = `${kind}:${id}`;
@@ -238,7 +239,7 @@ function RulesetCard({ kind, id, name, sub, keys, view, set, op, onAction }: {
                 {view.canManage && !editing ? <span className="ml-auto"><WordButton icon="pencil" label={`Edit ${name}'s rules`} word="Edit" onClick={() => setEditing(true)} data={{ 'data-rules-edit': '' }} /></span> : null}
             </div>
             {editing ? (
-                <RulesetForm formKey={formKey} keys={keys} rules={set.rules} revision={set.revision} busy={busy}
+                <RulesetForm formKey={formKey} keys={keys} rules={set.rules} revision={set.revision} makesOwn={makesOwn} busy={busy}
                     onSave={(body) => onAction({ action: kind === 'repository' ? 'rules.repo.edit' : 'rules.agent.edit', id, body })} onClose={() => setEditing(false)} />
             ) : (
                 <RuleValues keys={keys} rules={set.rules} />
@@ -423,7 +424,7 @@ export function TynnRulesPanel({ state, op, onAction }: TynnRulesPanelProps) {
             <Section icon="git-branch" title="Repositories" count={view.repositories.length} data={{ 'data-rules-repos': '' }}>
                 {view.repositories.length === 0 && view.workspace ? <p className="text-[12px] text-[var(--fg-3)]">No product repository yet. The workspace's rules count.</p> : null}
                 {view.repositories.map((r) => (
-                    <RulesetCard key={`${r.id}:${r.ruleset.revision}`} kind="repository" id={r.id} name={r.name} keys={repoKeys} view={view} set={r.ruleset} op={op} onAction={onAction}
+                    <RulesetCard key={`${r.id}:${r.ruleset.revision}`} kind="repository" id={r.id} name={r.name} keys={repoKeys} view={view} set={r.ruleset} makesOwn={r.usesWorkspace} op={op} onAction={onAction}
                         sub={<span data-rules-progress="" className="rounded-full bg-[var(--bg-2)] px-1.5 py-0.5 text-[11px] text-[var(--fg-2)]">{countLine(r)}</span>} />
                 ))}
             </Section>

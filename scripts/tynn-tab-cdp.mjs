@@ -420,7 +420,10 @@ function rulesBody() {
             wip: { count: 0, limit: 9, counts: ['running', 'blocked', 'awaiting_review'] } },
         { id: 'rp-1', name: 'sample-app', url: 'https://git.example.test/sample-app', kind: 'github',
             ruleset: { id: 'rs-1', revision: r.repo.revision, rules: r.repo.rules, uses: 'own', preset_id: 'balanced', updated_at: isoIn(-1), history: [] },
-            wip: { count: 2, limit: r.repo.rules['wip.limit'] ?? null, counts: ['running', 'blocked', 'awaiting_review'] } }],
+            wip: { count: 2, limit: r.repo.rules['wip.limit'] ?? null, counts: ['running', 'blocked', 'awaiting_review'] } },
+        { id: 'rp-2', name: 'sample-site', url: 'https://git.example.test/sample-site', kind: 'code',
+            ruleset: { id: 'rs-2', revision: 2, rules: { 'wip.limit': 9, 'claim.mode': 'optional' }, uses: 'workspace', preset_id: null, updated_at: isoIn(-1), history: [] },
+            wip: { count: 0, limit: 9, counts: ['running', 'blocked', 'awaiting_review'] } }],
         agents: [{ id: 'ag-1', name: 'builder', status: 'active', ruleset: { id: 'as-1', revision: r.agent.revision, rules: r.agent.rules, preset_id: null, updated_at: isoIn(-2), history: [] } }],
         overrides: r.overrides.map((o) => ({ ...o, created_at: isoIn(-1) })),
         effective: [{ agent_id: 'ag-1', repository_id: 'rp-1', rules: {
@@ -945,12 +948,20 @@ try {
         && f1.proposals[1].changes[0] === 'Claiming: optional → off' && f1.proposals[1].now.length === 0 && f1.proposals[1].widens && f1.proposals[1].widensLines.join('|') === 'claim.mode: optional → off (looser claiming)'
         && f1.openTynn?.href === RULES_URL && f1.openTynn?.target === '_blank' && !f1.preset,
         'F1-rules-shows-repositories-agents-overrides-effective-and-pending-proposals-with-open-in-tynn', JSON.stringify(f1));
-    check(f1.cards === 'rp-1' && f1.choices === 'rp-1' && /WIP limit\s*9/.test(f1.workspace) && !f1.workspaceEdit,
+    check(f1.cards === 'rp-1,rp-2' && f1.choices === 'rp-1,rp-2' && /WIP limit\s*9/.test(f1.workspace) && !f1.workspaceEdit,
         'F1b-the-workspaces-rules-are-shown-and-its-own-repository-has-no-card-and-no-choice', JSON.stringify(f1));
     await ev(`document.querySelector('[data-tynn-page="rules"]')?.scrollTo?.(0, 0)`); await sleep(200);
     await shot('14-rules');
     await ev(`document.querySelector('[data-rules-workspace]')?.scrollIntoView({ block: 'start' })`); await sleep(200);
     await shot('14-1416-rules-workspace');
+    // A repository that uses the workspace's rules: its form says, before Save, that it gets its own.
+    await spikePress('[data-rules-repo="rp-2"] [data-rules-edit]');
+    await waitFor('the form of a repository that uses the workspace rules', `Boolean(document.querySelector('[data-rules-form="repository:rp-2"]'))`, 10_000);
+    const makesOwn = await ev(`(document.querySelector('[data-rules-form="repository:rp-2"] [data-rules-makes-own]')?.innerText ?? '').trim()`);
+    check(/its own rules/.test(makesOwn ?? ''), 'F1c-the-form-says-that-a-save-gives-the-repository-its-own-rules', JSON.stringify(makesOwn));
+    await ev(`document.querySelector('[data-rules-form="repository:rp-2"]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
+    await shot('14-1416-rules-makes-own');
+    await spikePress('[data-rules-form="repository:rp-2"] [data-rules-cancel]');
 
     await spikePress('[data-rules-repo="rp-1"] [data-rules-edit]');
     await waitFor('the repository form', `Boolean(document.querySelector('[data-rules-form="repository:rp-1"]'))`, 10_000);

@@ -90,7 +90,7 @@ export interface RulesCatalogue {
 }
 export interface RulesetRevision { readonly revision: number; readonly rules: Readonly<Record<string, RuleValue>>; readonly reason: string | null; readonly via: string | null; readonly by: string | null; readonly at: string | null; readonly proposedBy: string | null }
 export interface Ruleset { readonly id: string; readonly revision: number; readonly rules: Readonly<Record<string, RuleValue>>; readonly presetId: string | null; readonly updatedAt: string | null; readonly history: readonly RulesetRevision[] }
-export interface RulesRepository { readonly id: string; readonly name: string; readonly kind: string | null; readonly ruleset: Ruleset; readonly wip: { readonly count: number; readonly limit: number | null; readonly counts: readonly string[] } }
+export interface RulesRepository { readonly id: string; readonly name: string; readonly kind: string | null; /** Tynn says it uses the workspace's rules; a save gives it its own. */ readonly usesWorkspace: boolean; readonly ruleset: Ruleset; readonly wip: { readonly count: number; readonly limit: number | null; readonly counts: readonly string[] } }
 export interface RulesAgent { readonly id: string; readonly name: string; readonly status: string | null; readonly ruleset: Ruleset }
 export interface RuleOverride {
     readonly id: string;
@@ -218,7 +218,7 @@ export function parseRules(json: unknown, proposals: unknown): RulesOwnerView | 
         const id = str(r.id); const set = ruleset(r.ruleset);
         if (id === null || set === null) return [];
         const wip = isRow(r.wip) ? r.wip : {};
-        return [{ id, name: str(r.name) ?? id, kind: str(r.kind), ruleset: set, wip: { count: num(wip.count) ?? 0, limit: num(wip.limit), counts: strings(wip.counts) } }];
+        return [{ id, name: str(r.name) ?? id, kind: str(r.kind), usesWorkspace: isRow(r.ruleset) && r.ruleset.uses === 'workspace', ruleset: set, wip: { count: num(wip.count) ?? 0, limit: num(wip.limit), counts: strings(wip.counts) } }];
     });
     const agents = rows(json.agents).flatMap((a): RulesAgent[] => {
         const id = str(a.id); const set = ruleset(a.ruleset);
