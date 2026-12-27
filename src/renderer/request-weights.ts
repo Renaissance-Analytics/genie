@@ -21,6 +21,8 @@ export interface WeightField {
     readonly text: string;
     readonly state: 'still' | 'wrong' | 'typing' | 'saving' | 'saved';
     readonly refused: string | null;
+    /** Somebody is at it, or was: it stays in sight, whatever is folded away. */
+    readonly touched: boolean;
 }
 export interface WeightFields {
     readonly rows: readonly WeightField[];
@@ -56,7 +58,8 @@ export function useWeightFields(card: CardWeights | undefined): WeightFields | n
     const rows = (card?.members ?? []).map((member): WeightField => {
         const own = typed[member.id], live = own !== undefined && own.over === member.weight, text = live ? own.text : `${member.weight}`, number = whole(text, 0);
         const saving = sent[member.id]?.over === member.weight;
-        return { member, text, refused: refused[member.id] ?? null, state: saving ? 'saving' : number === null ? 'wrong' : number !== member.weight ? 'typing' : saved[member.id] === member.weight ? 'saved' : 'still' };
+        const state = saving ? 'saving' : number === null ? 'wrong' : number !== member.weight ? 'typing' : saved[member.id] === member.weight ? 'saved' : 'still', no = refused[member.id] ?? null;
+        return { member, text, refused: no, state, touched: live || state !== 'still' || no !== null };
     });
     const now = useRef({ rows, card, weigh });
     now.current = { rows, card, weigh };

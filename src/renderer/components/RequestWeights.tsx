@@ -1,13 +1,13 @@
 import { Icon, Input } from '@particle-academy/react-fancy';
-import type { WeightFields } from '../request-weights.js';
+import type { WeightField, WeightFields } from '../request-weights.js';
 
-/** The members of a council that is asked for, each with its vote weight in a field (Tynn #1288; request-weights.ts). `shown`: how many are drawn, the others behind the card's Show all. */
-export function RequestWeights({ fields, may, shown }: { fields: WeightFields; may: boolean; shown: number }) {
+/** The members of a council that is asked for, each with its vote weight in a field (Tynn #1288; request-weights.ts). `rows`: those that are drawn, the others behind the card's Show all. */
+export function RequestWeights({ fields, may, rows }: { fields: WeightFields; may: boolean; rows: readonly WeightField[] }) {
     return (
         <div data-request-weights="" className="mt-2 text-xs text-[var(--fg-2)]">
             <div className="flex items-center gap-2 pb-0.5 font-semibold text-[var(--fg-1)]"><span className="min-w-0 flex-1">Its members</span><span className="w-20 shrink-0">Vote weight</span></div>
             <ul>
-                {fields.rows.slice(0, shown).map(({ member: m, text, state, refused }) => (
+                {rows.map(({ member: m, text, state, refused }) => (
                     <li key={m.id} data-request-weight={m.id} data-weight-state={state} className="flex flex-wrap items-center gap-x-2 py-0.5">
                         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                             <span className="text-[var(--fg-1)]">{m.name}</span> <span className="text-[var(--fg-3)]">{m.workspace ?? 'gone'}</span>

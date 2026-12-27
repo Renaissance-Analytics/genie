@@ -151,7 +151,7 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
     const cut = folded && !whole ? folded : null;
     const people = fields?.rows.length ?? 0, folds = compact && onWhole !== undefined && people > CHANGES_ALWAYS_SHOWN;
     /** The changes and the vote weights that are folded away, and whether nobody has seen them yet: what goes ahead waits until somebody has. */
-    const heads = folds && !whole ? people - CHANGES_ALWAYS_SHOWN : 0;
+    const rows = (fields?.rows ?? []).filter((r, i) => !folds || whole || i < CHANGES_ALWAYS_SHOWN || r.touched), heads = people - rows.length;
     const hidden = cut ? (lines ?? []).filter((l, i) => l.change && !drawnWhole(cut, blocks, i + 1)).length : 0, unseen = hidden + heads > 0 && !seenAll;
     const away = [...(hidden > 0 ? [`${hidden} ${hidden === 1 ? 'change' : 'changes'}`] : []), ...(heads > 0 ? [`${heads} vote ${heads === 1 ? 'weight' : 'weights'}`] : [])].join(' and ');
     /** Why what goes ahead cannot be pressed yet. */
@@ -213,7 +213,7 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
                 ) : approval.command ? (
                     <pre data-approval-command="" className="hidden">{approval.command}</pre>
                 ) : null}
-                {fields ? <RequestWeights fields={fields} may={mayWeigh} shown={people - heads} /> : null}
+                {fields ? <RequestWeights fields={fields} may={mayWeigh} rows={rows} /> : null}
                 {folded || folds ? (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
                         <Button type="button" size="xs" icon={whole ? 'chevron-up' : 'chevron-down'} data-approval-show-all={whole ? 'less' : ''} onClick={() => onWhole?.(!whole)}>{whole ? 'Show less' : hidden > 0 ? `Show all ${changes.length} changes` : folded ? `Show all (${folded.size})` : `Show all ${people} vote weights`}</Button>

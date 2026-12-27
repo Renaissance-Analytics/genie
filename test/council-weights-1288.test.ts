@@ -221,8 +221,8 @@ describe('approved', () => {
         await r.weigh('d', 4, 2);
         // As the write leaves it, with nothing said yet; and one of them is another again by the time Genie is back.
         await r.councils.desk.change(r.council.id, {
-            request: asked.id.split(':')[1]!, by: 'agent-a', remove: [], add: [{ agent: 'agent-d', weight: 2, subjects: { ui: ['style'] } }],
-            change: [{ member: 'agent-a', weight: 6 }, { member: 'agent-b', weight: 3 }],
+            request: asked.id.split(':')[1]!, by: 'agent-a', remove: [], add: [{ agent: 'agent-d', weight: 2, subjects: { ui: ['style'] }, asked: { weight: 4 } }],
+            change: [{ member: 'agent-a', weight: 6, asked: {} }, { member: 'agent-b', weight: 3, asked: {} }],
         }, () => true);
         await r.store().updateMember(r.council.id, 'agent-a', { weight: 9 }, 6);
         await r.restart();
@@ -233,7 +233,7 @@ describe('approved', () => {
     it('CONTROL: stopped there with no weight changed, nothing is said of it', async () => {
         const r = await rig();
         const asked = await r.askChange({ add: [{ agent: 'name-d', weight: 4 }] });
-        await r.councils.desk.change(r.council.id, { request: asked.id.split(':')[1]!, by: 'agent-a', remove: [], add: [{ agent: 'agent-d', weight: 4 }], change: [] }, () => true);
+        await r.councils.desk.change(r.council.id, { request: asked.id.split(':')[1]!, by: 'agent-a', remove: [], add: [{ agent: 'agent-d', weight: 4, asked: { weight: 4 } }], change: [] }, () => true);
         await r.restart();
         await expect.poll(() => r.sent.some((m) => m.body.event === 'council_changed')).toBe(true);
         expect(r.sent.find((m) => m.body.event === 'council_changed')!.body).not.toHaveProperty('weights_changed');

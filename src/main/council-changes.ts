@@ -266,6 +266,15 @@ export class CouncilChanges implements AskedOfPerson {
         try { return this.#p.store()?.changedBy(k.change.council, k.id) ?? false; } catch { return false; }
     }
 
+    /** What the person chose on the card, of what the council has now: for a change that was written before Genie could say so. */
+    #weightsKept(k: Kept): ReturnType<typeof weightsTold> {
+        const store = this.#p.store(), now = store ? this.#now(store, k.change.council) : null;
+        return weightsTold((now?.members ?? []).flatMap((m) => {
+            const own = k.chosen?.[m.id], weight = m.weight ?? now!.defaultWeight;
+            return own?.to === weight ? [{ id: m.id, ...this.#face(store, m.id), asked: own.over, weight }] : [];
+        }));
+    }
+
     async #end(k: Kept, ended: NonNullable<Kept['ended']>): Promise<void> {
         k.ended = ended;
         this.#failed.delete(k.id);
@@ -315,7 +324,7 @@ export class CouncilChanges implements AskedOfPerson {
         this.#kept.load();
         if (this.#p.stopped() === null) {
             for (const k of this.#waits()) {
-                if (!this.#making.has(k.id) && this.#done(k)) { await this.#end(k, { how: 'done', note: '' }); continue; }
+                if (!this.#making.has(k.id) && this.#done(k)) { await this.#end(k, { how: 'done', note: '', weights: this.#weightsKept(k) }); continue; }
                 await this.#look(k);
             }
         }

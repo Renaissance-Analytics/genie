@@ -268,7 +268,7 @@ describe('the person’s answer', () => {
             const r = await rig(), keys = [...r.kept.keys()].filter((k) => k.startsWith('council/ballot/'));
             const away: { mockRestore(): void }[] = [];
             failsOnce(r, () => { away.push(vi.spyOn(r.store(), 'members').mockImplementation(() => { throw new Error('the file is held'); })); });
-            const change = { request: 'r1', by: 'agent-a', add: [{ agent: 'agent-d' }], remove: ['agent-c'], change: [] };
+            const change = { request: 'r1', by: 'agent-a', add: [{ agent: 'agent-d', asked: {} }], remove: ['agent-c'], change: [] };
             await expect(r.councils.desk.change(r.council.id, change, () => true)).rejects.toThrow('the disk is full');
             for (const spy of away) spy.mockRestore();
             expect(r.kept.has(keyOf(r, 'agent-d'))).toBe(true);
