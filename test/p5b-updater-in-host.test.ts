@@ -278,7 +278,8 @@ describe('the install order', () => {
         // A person who clicked Install is never left with no Genie: why is recorded for the next window, then Genie starts again.
         expect(r.order.slice(-3)).toEqual(['helper records failure', 'helper relaunches Genie', 'helper quit']);
         expect(r.failures).toHaveLength(1);
-        expect(r.failures[0]).toMatch(new RegExp(`not installed[\\s\\S]*${WINDOW}`, 'i'));
+        // Only why: the notice's title says that it was not installed (Tynn #1363).
+        expect(r.failures[0]).toMatch(new RegExp(`^Genie was still running[\\s\\S]*${WINDOW}`));
     });
 
     it('CONTROL: an install that goes through records no failure and starts nothing again (the installer relaunches)', async () => {
@@ -541,7 +542,7 @@ describe('electron-updater: the helper mode imports it; main and genie-host neve
 
 describe('a failed install, told to every window until it is cleared', () => {
     const kept = (home: string): UpdateFailedSource => updateFailedFile(home, '2.0.0', () => {});
-    const record = (home: string): UpdateFailedRecord => ({ at: 42, reason: 'the update was not installed: Genie was still running from its install after 30 s — pid 4242 (Genie).', log: join(home, 'logs', 'genie-updater.log') });
+    const record = (home: string): UpdateFailedRecord => ({ at: 42, reason: 'Genie was still running from its install after 30 s — pid 4242 (Genie).', log: join(home, 'logs', 'genie-updater.log') });
 
     it('the record round-trips under <home>/runtime/update-failed.json, and clears', () => {
         const home = mkdtempSync(join(tmpdir(), 'p5b-failed-'));
