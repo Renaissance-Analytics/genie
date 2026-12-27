@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,7 +65,13 @@ function computer() {
             const from = Date.now(), { servers, note } = await keys(agent, workspace);
             return { tools: servers.map((s) => s.name), note, took: Date.now() - from };
         };
-        return { keys, starts, start };
+        /** The click on Take Over. */
+        const open = async (agent: AgentRecord) => {
+            const from = Date.now(), { server, why } = await keys.takeOver(agent);
+            return { tool: server?.name ?? null, why, took: Date.now() - from };
+        };
+        const usedUp = async () => { while (starts.left() > 0) await starts.within(new Promise<never>(() => {})); };
+        return { keys, starts, start, open, usedUp };
     };
     const agent = (name: string): AgentRecord => agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'codex', name });
     return { state, remote, genie, agent, answers: () => { state.silent = false; for (const no of unanswered.splice(0)) no(); } };
@@ -184,6 +190,83 @@ describe('the key it started on is refused later', () => {
         expect(again.tools).toEqual([]);
         expect(again.note).toContain('This agent’s Tynn key on this computer no longer works');
     }, TIME);
+});
+
+describe('Take Over shares that wait (Tynn #1356)', () => {
+    const withKey = async () => { const c = computer(), atlas = c.agent('atlas'); await c.genie().start(atlas); return { c, atlas }; };
+    const revoke = (c: ReturnType<typeof computer>) => { c.remote[0]!.tokens[0]!.active = false; };
+    it('Tynn never answers: it opens after the wait, with the key the agent has', async () => {
+        const { c, atlas } = await withKey();
+        c.state.silent = true;
+        const opened = await c.genie().open(atlas);
+        expect(opened).toMatchObject({ tool: 'tynn', why: null });
+        expect(opened.took).toBeLessThan(SOON);
+        expect(c.state.minted).toBe(1);
+    }, TIME);
+    it('starts have used the wait: it adds none', async () => {
+        const { c, atlas } = await withKey();
+        c.state.silent = true;
+        const g = c.genie();
+        await g.usedUp();
+        const opened = await g.open(atlas);
+        expect(opened).toMatchObject({ tool: 'tynn', why: null });
+        expect(opened.took).toBeLessThan(WAIT);
+    }, TIME);
+    it('the account is still being opened: it opens with that key as well', async () => {
+        const { c, atlas } = await withKey();
+        c.state.signedIn = false;
+        const opened = await c.genie(() => new Promise(() => {})).open(atlas);
+        expect(opened).toMatchObject({ tool: 'tynn', why: null });
+        expect(opened.took).toBeLessThan(SOON);
+    }, TIME);
+    it('that key is checked once Tynn answers; nobody is restarted for it', async () => {
+        const { c, atlas } = await withKey();
+        c.state.silent = true;
+        const g = c.genie();
+        await g.open(atlas);
+        c.answers(); await settled();
+        expect(g.keys.waiting(), 'Tynn is asked again by itself').toBe(true);
+        expect(await g.keys.recovery()).toEqual([]);
+        expect(g.keys.waiting()).toBe(false);
+        expect(g.keys.keyState(atlas.id)).toBeNull();
+    }, TIME);
+    it('Tynn refuses it then: the agent’s page says so, and nobody is restarted', async () => {
+        const { c, atlas } = await withKey();
+        c.state.silent = true;
+        const g = c.genie();
+        await g.open(atlas);
+        c.answers(); await settled(); revoke(c);
+        expect(await g.keys.recovery()).toEqual([]);
+        expect(g.keys.keyState(atlas.id)).toBe('revoked');
+        expect(g.keys.waiting()).toBe(false);
+    }, TIME);
+    it.each(['never answers', 'is not signed in to'] as const)('a key Tynn has refused is not used: Tynn %s', async (how) => {
+        const { c, atlas } = await withKey(), g = c.genie();
+        revoke(c);
+        expect((await g.start(atlas)).tools).toEqual([]);
+        if (how === 'never answers') c.state.silent = true; else c.state.signedIn = false;
+        expect(await g.open(atlas)).toMatchObject({ tool: null, why: 'inactive' });
+        c.answers(); await settled();
+        expect(g.keys.keyState(atlas.id), 'its page still says it').toBe('revoked');
+    }, TIME);
+    it('it has none yet: it opens without Tynn and says why, and nobody is restarted when Tynn answers', async () => {
+        const c = computer(), atlas = c.agent('atlas'), g = c.genie();
+        c.state.silent = true;
+        const opened = await g.open(atlas);
+        expect(opened).toMatchObject({ tool: null, why: 'offline' });
+        expect(opened.took).toBeLessThan(SOON);
+        c.answers(); await settled();
+        expect(await g.keys.recovery()).toEqual([]);
+    }, TIME);
+    it('signed out, with the wait used up: it says that, not that Tynn is away', async () => {
+        const c = computer(), g = c.genie();
+        c.state.signedIn = false;
+        await g.usedUp();
+        expect(await g.open(c.agent('atlas'))).toMatchObject({ tool: null, why: 'refused' });
+    }, TIME);
+    it('genie-host begins to ask again when one opened on a key nobody has checked', () => {
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/onTakeOverAsked: \(\) => \{ tynnRecovery\?\.kick\(\);/);
+    });
 });
 
 describe('an agent that has none yet', () => {
