@@ -1,4 +1,5 @@
 import type { TynnRole } from '../core/tynn-role.js';
+import type { MachineLockView } from '../core/machine-lock.js';
 import type { GenieMailSection } from '../core/genie-mail-inbox.js';
 import type { SystemUpdateOffer } from '../core/pacman.js';
 import type { TailscaleStatus } from '../main/tailscale-cli.js';
@@ -210,6 +211,8 @@ export interface RemoteSection {
     readonly locked: boolean;
     /** A cloud machine: Genie never locks it, and offers no Lock (Tynn #1323); absent = it can be locked. */
     readonly neverLocks?: boolean | undefined;
+    /** This machine is locked at Tynn (Tynn #1351): no device can pair or connect; absent = it is not. */
+    readonly machineLock?: MachineLockView | undefined;
     readonly pin: { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751): the desktop says so and offers a new one. */
     readonly pinEnded?: PinEnded | null | undefined;

@@ -49,7 +49,7 @@ describe('the baton — exactly one driver', () => {
         const b = new Baton();
         b.take('conn_a', 'studio');
         b.lock();
-        expect(b.may('conn_a', 'write')).toEqual({ ok: false, reason: 'this Genie is locked' });
+        expect(b.may('conn_a', 'write')).toEqual({ ok: false, reason: 'changes from other machines are blocked on this Genie' });
         expect(b.may('conn_a', 'read')).toEqual({ ok: true });
         b.unlock();
         expect(b.may('conn_a', 'write')).toEqual({ ok: true });

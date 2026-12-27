@@ -39,7 +39,7 @@ const WORKSTATION: WindowScope = { kind: 'workstation' };
 const ONE: WindowScope = { kind: 'workspace', workspaceId: WS, readonly: false };
 type How = 'control' | 'link' | 'view' | 'locked';
 const REASON: Readonly<Record<Exclude<How, 'control'>, string>> = {
-    link: 'This link only reads: you can look, not change anything.', view: 'studio set you to View: you can look, not change anything.', locked: 'studio is locked: you can look, not change anything.',
+    link: 'This link only reads: you can look, not change anything.', view: 'studio set you to View: you can look, not change anything.', locked: 'Changes are blocked on studio: you can look, not change anything.',
 };
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -199,7 +199,7 @@ describe('switched while the window is open', () => {
     });
 
     it('the badge says what this window may do', async () => {
-        for (const [how, words] of [['view', 'view only'], ['link', 'read only'], ['locked', 'locked']] as const) {
+        for (const [how, words] of [['view', 'view only'], ['link', 'read only'], ['locked', 'changes blocked']] as const) {
             await render(shell('genie://dashboard', how));
             expect(document.body.querySelector('[data-remote-badge]')?.textContent).toContain(words);
         }

@@ -144,7 +144,7 @@ describe('P4 local capability policy, with a test-only capability assignment', (
         host.lock();
         expect(await local.call('workspaces.setSetting', 'work', 'theme', null)).toMatchObject({ kind: 'result', ok: true });
         expect(baton.holder()).toEqual(driver);
-        expect(await remote.call('workspaces.setSetting', 'work', 'theme', null)).toMatchObject({ kind: 'result', ok: false, reason: 'this Genie is locked' });
+        expect(await remote.call('workspaces.setSetting', 'work', 'theme', null)).toMatchObject({ kind: 'result', ok: false, reason: 'changes from other machines are blocked on this Genie' });
     });
 
     it('CONTROL: remote writes still need their own baton and reads do not', async () => {

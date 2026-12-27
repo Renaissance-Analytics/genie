@@ -167,8 +167,8 @@ describe('the bridge over the wire', () => {
         expect(remote.state().locked).toBe(true);
         remote.bridge.prompt('agent_a', 'x');
         await tick();
-        expect(remote.state().lastRefusal).toBe('this Genie is locked');
-        expect(await remote.bridge.resolvePrompt('agent_a', 'draft1', 'discard')).toMatchObject({ ok: false, reason: 'this Genie is locked' });
+        expect(remote.state().lastRefusal).toBe('changes from other machines are blocked on this Genie');
+        expect(await remote.bridge.resolvePrompt('agent_a', 'draft1', 'discard')).toMatchObject({ ok: false, reason: 'changes from other machines are blocked on this Genie' });
         expect(await remote.unlock()).toEqual({ ok: true });
     });
 });

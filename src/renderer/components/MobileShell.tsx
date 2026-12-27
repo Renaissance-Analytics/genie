@@ -35,6 +35,8 @@ import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
+import type { LockedOut } from '../../core/machine-lock.js';
+import { LockedOutPanel } from './LockedOutPanel.js';
 import { KeptAway, LookOff, OnlyLookLine } from '../only-look.js';
 import { insteadOnPhone } from '../start-fix.js';
 import { FailureLine } from './FailureLine.js';
@@ -83,7 +85,7 @@ export interface MobileAgentsSection {
 export interface MobileShellProps {
     host: string;
     locked: boolean;
-    /** The host's last refusal of something this screen did (a write without the baton, a locked host). */
+    /** The host's last refusal of something this screen did (a write without the baton, changes blocked there). */
     refusal: string | null;
     /** `null` until the first snapshot arrived. */
     items: readonly DeckItem[] | null;
@@ -177,7 +179,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 
             {reconnecting ? <Reconnecting /> : null}
             {locked ? (
-                <p data-locked className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--warning)]">{host} is locked: every change from here is refused until it is unlocked there. Reading still works.</p>
+                <p data-locked className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--warning)]">Changes are blocked on {host}: every change from here is refused until they are allowed there. You can still look.</p>
             ) : null}
             {locked ? null : <OnlyLookLine className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />}
             {refusal ? (
@@ -890,6 +892,17 @@ export function MobileConnecting({ host }: { host: string }) {
                     <p className="flex items-center gap-2 text-sm"><Icon name="loader" size="sm" className="animate-spin" />Connecting to <span className="font-mono">{host}</span>…</p>
                     <p className="text-center text-xs text-[var(--fg-3)]">It must be on and on your tailnet. This keeps trying on its own.</p>
                 </div>
+            </div>
+        </div>
+    );
+}
+
+/** The machine is locked and lets no paired phone in (Tynn #1351): why, where that is undone, and that the phone comes back by itself. */
+export function MobileLocked({ lockedOut }: { lockedOut: LockedOut }) {
+    return (
+        <div data-mobile="locked" role="status" className={SCREEN}>
+            <div data-mobile-scroll className={`${SCROLL} flex flex-col px-6 ${SAFE_TOP} ${SAFE_BOTTOM}`}>
+                <div className="my-auto flex flex-col items-center gap-4 py-6"><LockedOutPanel lockedOut={lockedOut} device="phone" touch /></div>
             </div>
         </div>
     );

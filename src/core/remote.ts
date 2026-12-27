@@ -62,7 +62,7 @@ export class Baton {
 
     may(connectionId: string, capability: Capability, context: { fullControl?: boolean } = {}): { ok: true } | { ok: false; reason: string } {
         if (capability === 'read') return { ok: true };
-        if (this.#locked) return { ok: false, reason: 'this Genie is locked' };
+        if (this.#locked) return { ok: false, reason: CHANGES_BLOCKED };
         if (capability === 'upgrade') {
             return context.fullControl === true ? { ok: true } : { ok: false, reason: 'only someone with full control of this Genie may upgrade it' };
         }
@@ -74,6 +74,9 @@ export class Baton {
 }
 
 export const PIN_TTL_MS = 120_000;
+
+/** What somebody hears whose change is refused while changes are blocked here. "Locked" is the machine lock alone (Tynn #1351). */
+export const CHANGES_BLOCKED = 'changes from other machines are blocked on this Genie';
 
 /**
  * WHY THE PIN ON SCREEN WENT AWAY WITHOUT PAIRING (Tynn #751): it ran out, or five wrong tries cancelled it. The desktop
@@ -142,6 +145,9 @@ export class PairingPins {
         this.#active = null;
         return { ok: true };
     }
+
+    /** The PIN given out pairs nothing any more. */
+    cancel(): void { this.#active = null; }
 }
 
 export interface SettingDefinition {
