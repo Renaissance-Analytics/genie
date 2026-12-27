@@ -295,7 +295,8 @@ describe('what genie-host takes from a window', () => {
     const good = (): DeckItem => { const b = new MainErrorBook(); b.record('uncaught-exception', new Error('x')); return b.deckItems()[0]!; };
 
     it('an error of Genie’s own, as it was said', () => {
-        expect(taken([good()])).toEqual([good()]);
+        const one = good();
+        expect(taken([one])).toEqual([one]);
     });
 
     it('nothing under another name, for an agent, or of another shape', () => {

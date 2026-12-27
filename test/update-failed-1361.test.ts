@@ -9,6 +9,7 @@ import { dismissMainError, MainErrorBook } from '../src/core/main-errors.js';
 import { updateIsIn, type UpdateFailedRecord, type UpdateFailedSource } from '../src/core/update-failed.js';
 import { SessionEngineClient } from '../src/main/session-engine-client.js';
 import { SessionEngineServer } from '../src/main/session-engine-server.js';
+import { SessionHost } from '../src/main/session-host.js';
 import { updateFailedFile } from '../src/main/update-failed-file.js';
 import { updateLogToOpen } from '../src/main/update-log.js';
 import { UpdatesService, writeUpdateFailed } from '../src/main/updates-host.js';
@@ -32,13 +33,15 @@ function genieHost(record: UpdateFailedSource) {
         startHelper: () => {}, defaultLaunch: { file: 'genie', args: [] }, windowConnected: () => true, exit: () => {}, failed: record, log: (line) => { logs.push(line); },
     });
     const server = new SessionEngineServer({ token: TOKEN, build: 't', updates: service });
+    // As genie-host does once it is up: before that every call to the engine is refused.
+    server.attach(new SessionHost({ userData: home, driverFor: () => null, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, ...server.hostOptions() }));
     return {
-        window: async (version = '2.0.0-beta.69') => {
+        window: async (version = '2.0.0-beta.69', book = new MainErrorBook()) => {
             const [h, raw] = memoryPair();
             server.accept(h, { local: true });
             const client = new SessionEngineClient({});
             expect(await client.connect(raw, TOKEN)).toMatchObject({ ok: true });
-            const book = new MainErrorBook(), replica = client.updates();
+            const replica = client.updates();
             replica.onFailedInstall((notice) => { book.updateFailed(notice !== null && updateIsIn(notice, version) ? null : notice); });
             await new Promise((r) => setTimeout(r, 0));
             return { book, titles: () => book.deckItems().map((i) => i.title.split('\n')[0]), dismiss: () => dismissMainError(book, book.deckItems()[0]!.id, (r) => replica.clearFailed(r.at)), close: () => raw.close() };
@@ -78,7 +81,7 @@ describe('a failed update stays until Dismiss', () => {
         expect(w.titles()).toEqual(['Genie’s update to 2.0.0-beta.71 was not installed.']);
         const book = new MainErrorBook();
         book.updateFailed(failed());
-        book.updateFailed(failed({ at: 43, to: '2.0.0-beta.71' }));
+        book.updateFailed(failed({ at: 43, reason: 'The disk is full.', to: '2.0.0-beta.71' }));
         expect(book.deckItems()).toHaveLength(1);
         expect(book.deckItems()[0]!.title).toContain('beta.71');
     });
@@ -130,10 +133,15 @@ describe('it goes away by itself once the update is in', () => {
     });
 
     it('a window that had it lets go of it when the host has none any more', async () => {
-        const book = new MainErrorBook();
-        book.updateFailed(failed());
-        book.updateFailed(null);
-        expect(book.deckItems()).toEqual([]);
+        writeUpdateFailed(home, failed());
+        const host = genieHost(source());
+        const first = await host.window();
+        expect(first.titles()).toHaveLength(1);
+        first.close();
+        // Put away in another window meanwhile; then the first one connects again, with what it had.
+        expect(await (await host.window()).dismiss()).toBe(true);
+        expect(first.titles()).toHaveLength(1);
+        expect((await host.window('2.0.0-beta.69', first.book)).titles()).toEqual([]);
     });
 });
 

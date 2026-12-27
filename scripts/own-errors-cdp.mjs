@@ -98,8 +98,9 @@ try {
     /** The main window closed as its close button does it: the window's process ends, genie-host goes on. */
     const close = async () => {
         await main.evaluate(() => { const { BrowserWindow } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.close(); }, 50); return true; });
-        await until('the window process to end', async () => app.exitCode !== null || app.signalCode !== null, 60_000);
+        // Let go first: a process that is being debugged waits for its debugger before it ends.
         for (const s of sessions.splice(0)) try { s.socket.close(); } catch {}
+        await until('the window process to end', async () => app.exitCode !== null || app.signalCode !== null, 60_000);
         for (const port of [PORT, INSPECT]) await until(`port ${port} to be free`, () => targets(port).then(() => false, () => true), 30_000);
     };
 
