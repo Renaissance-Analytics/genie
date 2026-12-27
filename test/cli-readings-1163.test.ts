@@ -223,8 +223,9 @@ describe('genie-host', () => {
     const code = host.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '');
 
     it('runs every reading of a provider’s CLI through cliReadings: usage, who is signed in, identity, models, health', () => {
-        expect(code).toMatch(/turn: \(account, read, givesWay\) => cliReadings\.run\(account\.provider, read, readingFolder\(account\), givesWay\)/);
-        // Each of these runs the CLI. The one bare describe is inside the usage reading's own turn.
+        expect(code).toMatch(/turn: \(account, read, givesWay\) => cliReadings\.run\(account\.provider, read, readingFolder\(account\), givesWay, givesWay \? Infinity : READING_END_MS\)/);
+        // Each of these runs the CLI. The one bare describe is what asks who is signed in: in its turn, or inside the usage reading's own.
+        expect(code).toContain("turn: (dir, ask, waitMs) => cliReadings.run('claude', ask, dir, false, waitMs),");
         const bare = (what: RegExp) => code.split('\n').filter((l) => what.test(l) && !l.includes('cliReadings.run(') && !/^import |^\s*import /.test(l));
         expect(bare(/realDescribeClaude\(/)).toHaveLength(1);
         expect(bare(/realListModels\(/)).toEqual([]);

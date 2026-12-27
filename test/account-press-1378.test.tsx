@@ -14,7 +14,7 @@ import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js
  * remove longer: from the press the button works, takes no second press, and every other Switch to the same account works with it.
  */
 const NOW = Date.UTC(2026, 11, 27, 12), A = `account_${'1'.repeat(32)}`, B = `account_${'2'.repeat(32)}`;
-const live: ClaudeAccountLive = { signedIn: true, method: 'subscription', billing: 'subscription', org: null, loginExpiresAt: null, state: 'ready' } as never;
+const live: ClaudeAccountLive = { signedIn: true, method: 'subscription', billing: 'subscription', email: null, org: null, plan: 'max', loginExpiresAt: null, directoryMatched: true, check: { state: 'ready', differences: [] } };
 const KNOWN = [['Main', A], ['Studio', B]].map(([label, id]) => ({ id: id!, provider: 'claude', label: label!, identity: { email: `${label!.toLowerCase()}@example.invalid`, plan: 'max' }, configDir: `/g/${label}`, method: 'subscription' as const }));
 const view = (known: boolean) => accountsView(KNOWN, [], { claude: A }, known ? { [A]: live, [B]: live } : { [A]: live })[0]!;
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -51,7 +51,7 @@ it.each([['signed in, by the last look', true, 'set-active'], ['not known yet', 
 
 it('Switch beside the chip when the active account ran out', async () => {
     const { onAct, sent, answer } = slow();
-    act(() => root.render(<AccountsChip view={{ ...view(true), activeOut: { words: 'Main is out.', switchTo: { id: B, label: 'Studio' } } } as never} now={NOW} onAccountsAct={onAct} />));
+    act(() => root.render(<AccountsChip view={{ ...view(true), activeOut: { words: 'Main is out.', switchTo: { id: B, label: 'Studio' } } } as never} offer={null} now={NOW} onAccountsAct={onAct} />));
     const b = () => host.querySelector('[data-action="switch-account"]');
     await click(b()); await click(b());
     expect([state(b()), sent()]).toEqual([['true', true], [{ kind: 'switch', id: B }]]);
