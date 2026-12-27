@@ -61,7 +61,7 @@ describe('the same work asked twice', () => {
             const holder = asker.run('holder', () => lanes.run(work(['php'], () => before.wait)));
             const ask = (name: string) => asker.run(name, () => lanes.run(work(['php'], () => { ran += 1; return 'done'; }, { same: 'x' })).then((v) => v, (error: Error) => error.name));
             const both = [ask('one'), ask('two')]; await steps();
-            for (const name of ['one', 'two'].slice(0, who)) { const said = says.get(name)!; if (!('waits' in said!)) throw new Error('it does not wait'); said.waits.takeBack(); }
+            for (const name of ['one', 'two'].slice(0, who)) { const said = says.get(name)!; if (!('waits' in said!)) throw new Error('it does not wait'); said.waits.takeBack!(); }
             before.let_go(); await holder;
             expect([await Promise.all(both), ran]).toEqual([who === 1 ? ['TakenBack', 'done'] : ['TakenBack', 'TakenBack'], runs]);
         }
