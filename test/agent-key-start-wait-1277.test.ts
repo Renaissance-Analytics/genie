@@ -58,9 +58,9 @@ function computer() {
     };
     const chain = fakeKeychain(), vaultFile = join(dir, 'agent-credentials', 'agents.json');
     /** Genie, started anew: nothing of its last run is remembered but what is on disk. */
-    const genie = (ready?: () => Promise<unknown>) => {
-        const starts = startWait({ ms: WAIT });
-        const keys = hostAgentKeys({ vaultFile, keychain: chain, tynn: () => port, workspaces: () => [{ id: 'ws', path: workspace }], starts, ...(ready ? { ready } : {}) });
+    const genie = (ready?: () => Promise<unknown>, wait = WAIT, onAdopted?: () => Promise<void>) => {
+        const starts = startWait({ ms: wait });
+        const keys = hostAgentKeys({ vaultFile, keychain: chain, tynn: () => port, workspaces: () => [{ id: 'ws', path: workspace }], starts, ...(ready ? { ready } : {}), ...(onAdopted ? { onAdopted } : {}) });
         const start = async (agent: AgentRecord) => {
             const from = Date.now(), { servers, note } = await keys(agent, workspace);
             return { tools: servers.map((s) => s.name), note, took: Date.now() - from };
@@ -263,6 +263,40 @@ describe('Take Over shares that wait (Tynn #1356)', () => {
         c.state.signedIn = false;
         await g.usedUp();
         expect(await g.open(c.agent('atlas'))).toMatchObject({ tool: null, why: 'refused' });
+    }, TIME);
+    it('Tynn was silent and answers again: one that has no key yet opens with its Tynn, though starts have used the wait', async () => {
+        const c = computer(), g = c.genie();
+        c.state.silent = true;
+        await g.open(c.agent('atlas'));
+        c.answers(); await settled();
+        expect(g.starts.left(), 'nothing of the wait is left').toBeLessThanOrEqual(0);
+        expect(await g.open(c.agent('bolt'))).toMatchObject({ tool: 'tynn', why: null });
+    }, TIME);
+    it('Tynn stays silent: each of those opens after a moment, not after a wait of its own', async () => {
+        const c = computer(), g = c.genie();
+        c.state.silent = true;
+        await g.usedUp();
+        for (const name of ['atlas', 'bolt']) {
+            const opened = await g.open(c.agent(name));
+            expect(opened).toMatchObject({ tool: null, why: 'offline' });
+            expect(opened.took).toBeLessThan(WAIT);
+        }
+    }, TIME);
+    it('signed out, and the account is still being opened when the window can wait no longer: it says that, not that Tynn is away', async () => {
+        const c = computer();
+        c.state.signedIn = false;
+        expect(await c.genie(() => new Promise(() => {}), 4 * WAIT).open(c.agent('atlas'))).toMatchObject({ tool: null, why: 'refused' });
+    }, TIME);
+    it('it is just being mounted: its key is not used before it has the settings Tynn holds for it', async () => {
+        const c = computer(), atlas = c.agent('atlas');
+        c.remote.push({ id: 'remote-1', name: 'atlas', external_id: 'on-another-computer', status: 'active', tokens: [] });
+        let put = (): void => {}, putting = false;
+        const g = c.genie(undefined, WAIT, () => new Promise((done) => { putting = true; put = done; }));
+        expect(await g.open(atlas)).toMatchObject({ tool: null, why: 'offline' });
+        expect(putting, 'the key is made and the settings are being put in place').toBe(true);
+        expect(c.state.minted).toBe(1);
+        put(); await settled();
+        expect(await g.open(atlas)).toMatchObject({ tool: 'tynn', why: null });
     }, TIME);
     it('genie-host begins to ask again when one opened on a key nobody has checked', () => {
         expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/onTakeOverAsked: \(\) => \{ tynnRecovery\?\.kick\(\);/);
