@@ -9,6 +9,7 @@ import { dismissMainError, MainErrorBook } from '../src/core/main-errors.js';
 import { updateIsIn, type UpdateFailedRecord, type UpdateFailedSource } from '../src/core/update-failed.js';
 import { SessionEngineClient } from '../src/main/session-engine-client.js';
 import { SessionEngineServer } from '../src/main/session-engine-server.js';
+import { SessionHost } from '../src/main/session-host.js';
 import { updateFailedFile } from '../src/main/update-failed-file.js';
 import { updateLogToOpen } from '../src/main/update-log.js';
 import { UpdatesService, writeUpdateFailed } from '../src/main/updates-host.js';
@@ -32,6 +33,8 @@ function genieHost(record: UpdateFailedSource) {
         startHelper: () => {}, defaultLaunch: { file: 'genie', args: [] }, windowConnected: () => true, exit: () => {}, failed: record, log: (line) => { logs.push(line); },
     });
     const server = new SessionEngineServer({ token: TOKEN, build: 't', updates: service });
+    // As genie-host does once it is up: before that every call to the engine is refused.
+    server.attach(new SessionHost({ userData: home, driverFor: () => null, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, ...server.hostOptions() }));
     return {
         window: async (version = '2.0.0-beta.69') => {
             const [h, raw] = memoryPair();
