@@ -2797,12 +2797,12 @@ async function main(): Promise<void> {
         slugs: () => hostRegistry.workspaceSlugs(), env: (workspaceId) => councils.env(workspaceId), stopped: () => councilNotices.stoppedBy(), send: councilMail, log: say,
     };
     const councilRequests: CouncilRequests = new CouncilRequests({
-        ...councilAsks, waiting: (agent) => councilChanges.waiting(agent), make: (plan) => makeCouncil(councils.store(), councils.desk, plan, (id) => hostRegistry.anyAgent(id)?.name ?? id),
+        ...councilAsks, waiting: (agent) => memberChanges.waiting(agent), make: (plan) => makeCouncil(councils.store(), councils.desk, plan, (id) => hostRegistry.anyAgent(id)?.name ?? id),
     });
     councils.asks = (me, input) => councilRequests.ask(me, input);
     // Other members in a council that is there (Tynn #1394), on the same Deck and by the same owner.
-    const councilChanges = new CouncilChanges({ ...councilAsks, store: () => councils.existing(), desk: councils.desk, waiting: (agent) => councilRequests.waiting(agent) });
-    councils.asksChange = (me, input) => councilChanges.ask(me, input);
+    const memberChanges = new CouncilChanges({ ...councilAsks, store: () => councils.existing(), desk: councils.desk, waiting: (agent) => councilRequests.waiting(agent) });
+    councils.asksChange = (me, input) => memberChanges.ask(me, input);
     /*
      * THE COUNCILS' MAIL AND THE PERSON'S DECISIONS (Tynn #866). Its `answer` is handed to the features' deck alone, as
      * tynnApprovals' is. The mail is Genie's own and wakes its agent as another agent's mail does.
@@ -2814,7 +2814,7 @@ async function main(): Promise<void> {
         agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
         unread: (id) => hostRegistry.registered(id) === null,
         env: (workspaceId) => councils.env(workspaceId),
-        send: councilMail, requests: askedTogether(councilRequests, councilChanges),
+        send: councilMail, requests: askedTogether(councilRequests, memberChanges),
         remove: (council, member) => councils.desk.remove(council, member),
         log: say,
     });
