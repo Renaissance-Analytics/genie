@@ -21,6 +21,8 @@ export interface ClaudeUsageReadOptions {
     readonly signal?: AbortSignal;
     /** Told what settles once the process and all it started have left: the answer comes before that. */
     readonly gone?: (left: Promise<unknown>) => void;
+    readonly endMs?: number;
+    readonly left?: (how: { readonly byItself: boolean; readonly ms: number }) => void;
 }
 
 /**
@@ -100,3 +102,5 @@ export function readClaudeUsage(options: ClaudeUsageReadOptions): Promise<Headro
         }
     });
 }
+
+export function readClaudeUsageLogged(_accountId: string, options: ClaudeUsageReadOptions, _log: (line: string) => void): Promise<Headroom> { return readClaudeUsage(options); }

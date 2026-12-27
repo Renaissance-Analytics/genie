@@ -36,6 +36,7 @@ export interface TakeOverServicePorts {
     untrustedNow(record: AgentRecord): boolean;
     /** Why its provider's CLI may not start now (it is being replaced, Tynn #1153), or `null`. */
     heldNow?(record: AgentRecord): string | null;
+    folderFree?(record: AgentRecord): Promise<void>;
     /** Why the terminal just opened was not started, or `null` once it was (`TerminalHost.startRefusal`). */
     startRefusal?(terminalId: string): Promise<string | null>;
     onChange(view: TakeOverView): void;

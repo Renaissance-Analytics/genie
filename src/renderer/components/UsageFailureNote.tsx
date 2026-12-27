@@ -22,3 +22,5 @@ export function UsageFailureNote({ code, reason, provider, className = '' }: { c
         </div>
     );
 }
+
+export function UsageReadAgain() { return null; }

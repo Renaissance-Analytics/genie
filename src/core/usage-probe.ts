@@ -8,12 +8,13 @@ import { USAGE_FAILURE, usageFailureCode, type UsageFailure } from './usage-fail
 export const PROBE_STALE_MS = 15 * 60_000;
 /** While the Accounts panel stays open, it asks again this often (under the same rules). */
 export const PANEL_RECHECK_MS = 5 * 60_000;
+export const REFUSED_AGAIN_MS = 5 * 60_000;
 
 /**
  * An account's probe as the panel shows it: being read now, or why the last read failed. `null`: nothing to say. A failure's
  * `code` is what the panel says in words (core/usage-failure.ts, Tynn #789); `reason` is the raw detail, behind "details".
  */
-export type UsageProbeState = { readonly state: 'reading' } | { readonly state: 'failed'; readonly code: string; readonly reason: string; readonly at: number };
+export type UsageProbeState = { readonly state: 'reading' } | { readonly state: 'again'; readonly at: number } | { readonly state: 'failed'; readonly code: string; readonly reason: string; readonly at: number };
 
 export interface UsageProbePorts {
     /**
@@ -41,6 +42,11 @@ export interface UsageProbePorts {
     readonly begins?: () => number;
     /** The read said something of the sign-in itself: nobody is signed in there, or the provider refused what is saved. */
     readonly signedOut?: (account: AccountRecord, by: SignedOutBy, since: number) => void;
+    readonly inUse?: (account: AccountRecord) => boolean;
+    readonly coming?: (account: AccountRecord) => () => void;
+    readonly onceMore?: (account: AccountRecord) => boolean;
+    readonly log?: (line: string) => void;
+    readonly later?: (run: () => void, ms: number) => () => void;
     /** Something the panel shows changed. */
     readonly changed: () => void;
     readonly now: () => number;

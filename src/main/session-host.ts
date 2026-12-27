@@ -977,6 +977,8 @@ export class SessionHost {
         chatReady?: (record: AgentRecord, account: AccountRecord, free: boolean) => void;
         /** Why nothing may launch in that account's folder now (a sign-in is running there, Tynn #1011), or `null`. */
         launchBlocked?: (account: AccountRecord) => string | null;
+        launchWaits?: (account: AccountRecord) => string | null;
+        folderFree?: (account: AccountRecord) => Promise<void>;
         /** Why that provider's agents wait for now (its CLI may be replaced, Tynn #1153), or `null`: progress, not a failure (Tynn #1159). */
         launchHeld?: (provider: string) => string | null;
         /** An agent launched on this account (Tynn #1084): its first use, so its usage can be read (the probe's own rules apply). */
@@ -1881,6 +1883,8 @@ export class SessionHost {
         for (const dir of this.#stoppingIn.values()) if (dir === configDir) count += 1;
         return count;
     }
+
+    runsIn(_provider: string, _dir: string | null): boolean { return false; }
 
     /**
      * THE ACTIVE ACCOUNT OF A PROVIDER CHANGED (Tynn #1011). The owner: "agents keep running when we switch. provider accounts

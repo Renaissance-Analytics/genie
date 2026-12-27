@@ -142,6 +142,8 @@ abstract class AccountsLive {
         return this.view();
     }
 
+    async nowOf(id: string): Promise<ClaudeAccountLive | undefined> { return (await this.upToDate(0))[id]; }
+
     /**
      * Read every account's state again. A refresh asked while one is under way READS AGAIN AFTER IT (Tynn #1081): the one under
      * way may have described a folder before what asked (a sign-in that just finished) changed it, and handing that run back

@@ -216,6 +216,8 @@ export class TakeOverHost {
         return [...this.#live.values()].filter((entry) => entry.configDir === configDir).length;
     }
 
+    runsIn(_account: { readonly provider: string; readonly configDir?: string }): boolean { return false; }
+
     /** Every open TUI, as {@link probe} reads each. */
     live(): Record<string, TakeOverProbe> {
         return Object.fromEntries([...this.#live.keys()].map((id) => [id, this.probe(id)!]));

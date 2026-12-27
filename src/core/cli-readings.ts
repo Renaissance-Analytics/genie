@@ -4,6 +4,8 @@ import type { ProviderHold } from './provider-hold.js';
 export const READING_WAIT_MS = 10_000;
 /** How long after that it waits for those still there; then it goes on. */
 export const READING_END_MS = 10_000;
+export const FOLDER_WAIT_MS = 15_000;
+export const FOLDER_WORDS = 'Genie is reading this account’s usage; this agent starts by itself in a moment.';
 
 /** What a reading is given: `signal` = end now, an update waits; `gone(p)` = its process has left only when `p` settles. */
 export interface CliReading {
@@ -25,9 +27,14 @@ export class CliReadings {
     readonly #log: (line: string) => void;
     readonly #running = new Map<string, Set<{ readonly stop: AbortController; readonly left: Promise<void> }>>();
 
-    constructor(hold: ProviderHold, log: (line: string) => void) { this.#hold = hold; this.#log = log; }
+    constructor(hold: ProviderHold, log: (line: string) => void, _freed?: () => void) { this.#hold = hold; this.#log = log; }
 
-    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>): Promise<T> {
+    wait(_provider: string, _folder: string | null): string | null { return null; }
+    async clear(_provider: string, _folder: string | null): Promise<void> { /* nothing is waited for */ }
+    expect(_provider: string, _folder: string | null): () => void { return () => {}; }
+    async close(_ms: number): Promise<void> { /* nothing is waited for */ }
+
+    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>, _folder?: string | null): Promise<T> {
         for (;;) {
             // Looked at again after each wait: it may be held anew before this went on.
             while (this.#hold.words(provider) !== null) await this.#hold.wait(provider);

@@ -1,0 +1,482 @@
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccountRecord } from '../src/core/accounts.js';
+import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
+import { CliReadings, FOLDER_WAIT_MS, FOLDER_WORDS, type CliReading } from '../src/core/cli-readings.js';
+import type { Headroom } from '../src/core/headroom.js';
+import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
+import type { ProcessTree } from '../src/core/process-tree.js';
+import { ProviderHold } from '../src/core/provider-hold.js';
+import { USAGE_FAILURE, UsageReadError } from '../src/core/usage-failure.js';
+import { REFUSED_AGAIN_MS, UsageProbes, type UsageProbePorts } from '../src/core/usage-probe.js';
+import { ClaudeAccountsLive } from '../src/main/claude-accounts-live.js';
+import { readClaudeUsage, readClaudeUsageLogged, type ClaudeUsageReadOptions } from '../src/main/claude-usage-read.js';
+import { SessionHost, type DriverFor } from '../src/main/session-host.js';
+import { TakeOverHost } from '../src/main/take-over-host.js';
+import { TakeOverService } from '../src/main/take-over-service.js';
+import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
+import { UsageReadAgain } from '../src/renderer/components/UsageFailureNote.js';
+
+/**
+ * AN ACCOUNT THAT IS NOT IN USE KEEPS ITS SIGN-IN (Tynn #1378). Genie runs Claude Code in an account's folder to read its usage. Claude Code
+ * renews the sign-in of that folder by itself, and one renewed and not saved, or renewed by two at once, is lost: the account is signed out.
+ * So Genie never cuts a reading off, runs one at a time in a folder and none beside an agent there, and reads a refused account once more
+ * before it says that its sign-in is over. Genie itself reads and changes no sign-in, here either: the stand-in's is a number.
+ */
+const dirs: string[] = [];
+afterAll(() => { for (const d of dirs) { try { rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* the runner cleans up */ } } });
+afterEach(() => { vi.useRealTimers(); });
+const folder = (): string => { const d = mkdtempSync(join(tmpdir(), 'genie-1378-')); dirs.push(d); return d; };
+
+/** The stand-in Claude Code (scripts/slow-renew-stub-claude.mjs) and one account's folder, signed in. */
+function standIn(how: { beforeMs?: number; afterMs?: number; deaf?: boolean }) {
+    const stub = folder(), account = folder(), script = join(stub, 'claude.mjs');
+    copyFileSync(join(__dirname, '..', 'scripts', 'slow-renew-stub-claude.mjs'), script);
+    writeFileSync(join(stub, 'how.json'), JSON.stringify(how));
+    writeFileSync(join(stub, 'service.json'), JSON.stringify({ takes: 1 }));
+    writeFileSync(join(account, 'sign-in.json'), JSON.stringify({ number: 1 }));
+    const read = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Record<string, number>;
+    const log = (): string[] => (existsSync(join(stub, 'log.jsonl')) ? readFileSync(join(stub, 'log.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { what: string }).what) : []);
+    return {
+        log,
+        /** Whether the provider still takes what is saved in the folder. */
+        kept: () => read(join(account, 'sign-in.json'))['number'] === read(join(stub, 'service.json'))['takes'],
+        renewals: () => read(join(stub, 'service.json'))['takes']! - 1,
+        signedOut: () => { writeFileSync(join(stub, 'service.json'), JSON.stringify({ takes: 99 })); },
+        until: (what: string) => vi.waitFor(() => { expect(log()).toContain(what); }, 20_000),
+        options: (over: Partial<ClaudeUsageReadOptions> = {}): ClaudeUsageReadOptions => ({ configDir: account, cwd: folder(), binary: process.execPath, binaryArgs: [script], timeoutMs: 30_000, ...over }),
+    };
+}
+const leaves = () => { const all: Promise<unknown>[] = []; return { gone: (p: Promise<unknown>) => { all.push(p); }, all: () => Promise.all(all) }; };
+
+describe('a reading never cuts Claude Code off while it renews or saves its sign-in', () => {
+    it('it has its answer: the answer does not wait, and Claude Code ends by itself', async () => {
+        const s = standIn({ afterMs: 2_000 }), l = leaves();
+        const room = await readClaudeUsage(s.options({ gone: l.gone }));
+        expect(room.windows.map((w) => Math.round(w.usedPct))).toEqual([30]);
+        expect(s.log()).not.toContain('saved');
+        await l.all();
+        expect([s.kept(), s.log().at(-1)]).toEqual([true, 'ended']);
+    }, 40_000);
+
+    it('it took too long: the time-out is said at once, and Claude Code still ends by itself', async () => {
+        const s = standIn({ beforeMs: 8_000 }), l = leaves();
+        await expect(readClaudeUsage(s.options({ gone: l.gone, timeoutMs: 5_000 }))).rejects.toMatchObject({ code: USAGE_FAILURE.timeout });
+        expect(s.log()).toEqual(['began', 'renewing']);
+        await l.all();
+        expect([s.kept(), s.log().at(-1)]).toEqual([true, 'ended']);
+    }, 60_000);
+
+    it('somebody waits for it (an update, an agent, a stop of Genie): it is let finish, and its answer counts', async () => {
+        const s = standIn({ beforeMs: 2_000 }), l = leaves(), stop = new AbortController();
+        const reading = readClaudeUsage(s.options({ gone: l.gone, signal: stop.signal }));
+        await s.until('renewing');
+        stop.abort();
+        expect((await reading).windows).toHaveLength(1);
+        await l.all();
+        expect([s.kept(), s.log().at(-1)]).toEqual([true, 'ended']);
+    }, 40_000);
+
+    it('CONTROL: one that does not end by itself is ended, after the time it was given', async () => {
+        const s = standIn({ deaf: true }), l = leaves(), stop = new AbortController();
+        const left: Array<{ byItself: boolean; ms: number }> = [];
+        const reading = expect(readClaudeUsage(s.options({ gone: l.gone, signal: stop.signal, endMs: 1_500, left: (how) => { left.push(how); } }))).rejects.toMatchObject({ code: USAGE_FAILURE.ended });
+        await s.until('began');
+        stop.abort();
+        await reading;
+        await l.all();
+        expect(left).toMatchObject([{ byItself: false }]);
+        expect(left[0]!.ms).toBeGreaterThanOrEqual(1_400);
+    }, 40_000);
+});
+
+const rig = () => {
+    const logs: string[] = [], freed = vi.fn(), hold = new ProviderHold(() => {});
+    return { logs, freed, hold, readings: new CliReadings(hold, (line) => { logs.push(line); }, freed) };
+};
+/** Readings whose answer and whose process the test ends; `began` is the order they began in. */
+function held() {
+    const began: string[] = [], open: Record<string, { answer: (v: string) => void; fail: (e: unknown) => void; left: () => void; signal: AbortSignal }> = {};
+    const read = (name: string) => (r: CliReading) => new Promise<string>((answer, fail) => {
+        let left!: () => void;
+        r.gone(new Promise<void>((done) => { left = done; }));
+        began.push(name);
+        open[name] = { answer, fail, left, signal: r.signal };
+    });
+    return { began, open, read };
+}
+const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+describe('one reading at a time in an account’s folder', () => {
+    it('the second begins once the first one’s process has left, and the first is asked to leave', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        const one = r.readings.run('claude', h.read('one'), '/a'), two = r.readings.run('claude', h.read('two'), '/a');
+        const other = r.readings.run('claude', h.read('other'), '/b'), main = r.readings.run('claude', h.read('main'), null), none = r.readings.run('claude', h.read('none'));
+        await tick();
+        expect(h.began.sort()).toEqual(['main', 'none', 'one', 'other']);
+        expect([h.open['one']!.signal.aborted, h.open['other']!.signal.aborted, h.open['main']!.signal.aborted]).toEqual([true, false, false]);
+        h.open['one']!.answer('1');
+        await tick();
+        expect(await one).toBe('1');
+        expect(h.began).not.toContain('two');
+        h.open['one']!.left();
+        await tick();
+        expect(h.began).toContain('two');
+        for (const n of ['two', 'other', 'main', 'none']) { h.open[n]!.answer(n); h.open[n]!.left(); }
+        expect(await Promise.all([two, other, main, none])).toEqual(['two', 'other', 'main', 'none']);
+    });
+
+    it('what it says counts although it was asked to leave: a refusal is not asked for twice', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        const one = expect(r.readings.run('claude', h.read('one'), '/a')).rejects.toMatchObject({ code: 'authentication_failed' });
+        await tick();
+        r.readings.wait('claude', '/a');
+        h.open['one']!.fail(new UsageReadError('authentication_failed', 'refused'));
+        h.open['one']!.left();
+        await one;
+        await tick();
+        expect(h.began).toEqual(['one']);
+    });
+
+    it('two readings of one account asked for at once: Claude Code renews twice, one after the other, and nothing is lost', async () => {
+        const s = standIn({ beforeMs: 500 }), r = rig();
+        const read = () => r.readings.run('claude', (x) => readClaudeUsage(s.options({ signal: x.signal, gone: (p) => { x.gone(p); } })), '/a');
+        const got = await Promise.allSettled([read(), read()]);
+        await r.readings.clear('claude', '/a');
+        expect([got.map((g) => g.status), s.log().filter((l) => l === 'refused'), s.renewals(), s.kept()]).toEqual([['fulfilled', 'fulfilled'], [], 2, true]);
+    }, 60_000);
+
+    it('a process that never says it left keeps the folder for a minute and a half, not for good', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        void r.readings.run('claude', h.read('one'), '/a');
+        void r.readings.run('claude', h.read('two'), '/a');
+        await tick();
+        h.open['one']!.answer('1');
+        await tick(89_000);
+        expect(h.began).toEqual(['one']);
+        await tick(1_000);
+        expect(h.began).toEqual(['one', 'two']);
+    });
+});
+
+describe('an agent that wants to start in that folder', () => {
+    it('waits, the reading is asked to leave at once, and it goes before the next reading', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        expect(r.readings.wait('claude', '/a')).toBeNull();
+        void r.readings.run('claude', h.read('one'), '/a');
+        void r.readings.run('codex', h.read('codex'), '/a');
+        await tick();
+        expect(h.open['one']!.signal.aborted).toBe(false);
+        expect([r.readings.wait('claude', '/a'), r.readings.wait('claude', '/b')]).toEqual([FOLDER_WORDS, null]);
+        expect([h.open['one']!.signal.aborted, h.open['codex']!.signal.aborted]).toEqual([true, false]);
+        void r.readings.run('claude', h.read('next'), '/a');
+        let began: string[] | null = null;
+        void r.readings.clear('claude', '/a').then(() => { began = [...h.began]; });
+        const free: Array<string | null> = [];
+        r.freed.mockImplementation(() => { free.push(r.readings.wait('claude', '/a')); });
+        h.open['one']!.answer('1');
+        await tick();
+        expect([free, began]).toEqual([[], null]);
+        h.open['one']!.left();
+        await tick(1);
+        expect(free).toEqual([null]);
+        expect(began).toEqual(['one', 'codex']);
+        expect(h.began).toEqual(['one', 'codex', 'next']);
+    });
+
+    it('waits no longer than 15 seconds, and the log says that it starts beside the reading', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        void r.readings.run('claude', h.read('one'), '/accounts/somebody@example.invalid');
+        await tick();
+        const dir = '/accounts/somebody@example.invalid';
+        r.readings.wait('claude', dir);
+        await tick(FOLDER_WAIT_MS - 1);
+        expect([r.readings.wait('claude', dir), r.freed.mock.calls.length]).toEqual([FOLDER_WORDS, 0]);
+        await tick(1);
+        expect([r.readings.wait('claude', dir), r.freed.mock.calls.length, FOLDER_WAIT_MS]).toEqual([null, 1, 15_000]);
+        await r.readings.clear('claude', dir);
+        expect(r.logs).toEqual(['cli readings provider=claude: an account\'s reading did not leave in 15 s; what waited starts beside it']);
+    });
+
+    it('waits also for a reading that was decided on and has not begun, and not after it was called off', async () => {
+        vi.useFakeTimers();
+        const r = rig();
+        const over = r.readings.expect('claude', '/a');
+        expect(r.readings.wait('claude', '/a')).toBe(FOLDER_WORDS);
+        over(); over();
+        expect([r.readings.wait('claude', '/a'), r.freed.mock.calls.length]).toEqual([null, 1]);
+    });
+
+    const account: AccountRecord = { id: `account_${'1'.repeat(32)}`, provider: 'claude', label: 'Main', labelEdited: false, home: '/h/.claude', legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-01T00:00:00Z', configDir: '/a' };
+    const noProcesses: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
+    const driverFor: DriverFor = () => () => ({ start: () => {}, prompt: () => {}, kill: () => {}, get cliSessionId() { return null; } });
+
+    it('its start is shown as progress and goes on by itself, and the host says which folders its agents run in', async () => {
+        const dir = folder(), waits: { words: string | null } = { words: FOLDER_WORDS };
+        const host = new SessionHost({ userData: dir, driverFor, processTree: noProcesses, activeAccount: () => account, launchWaits: () => waits.words });
+        const atlas: AgentRecord = agentRecord({ id: mintAgentId(), workspaceId: 'docs', provider: 'claude', name: 'atlas' });
+        expect(host.start(atlas, dir)).toEqual({ ok: false, reason: FOLDER_WORDS, held: true });
+        expect([host.startHeld(atlas.id), host.runsIn('claude', '/a')]).toEqual([true, false]);
+        waits.words = null;
+        host.launchUnblocked();
+        expect(host.probe(atlas.id)?.running).toBe(true);
+        expect([host.runsIn('claude', '/a'), host.runsIn('claude', null), host.runsIn('codex', '/a')]).toEqual([true, false, false]);
+        host.stopAll();
+        await host.settled();
+    });
+
+    it('a Take Over waits too, instead of being refused, and is known to run there', async () => {
+        const opened: string[] = [];
+        const host = new TakeOverHost({ terminals: { open: (o: { command: string }) => { opened.push(o.command); return { id: 'term_1', pid: 1, shell: '', scrollback: '' }; }, close: () => true, onData: () => () => {}, onExit: () => () => {} } as never, openWindow: () => {}, mcp: () => null });
+        const atlas = agentRecord({ id: mintAgentId(), workspaceId: 'docs', provider: 'claude', name: 'atlas' });
+        let free!: () => void;
+        const service = new TakeOverService({
+            host, find: () => atlas, workspacePath: () => '/w', launchFor: async () => ({ ok: true, command: 'claude', ended: () => {} }) as never, untrustedNow: () => false, onChange: () => {},
+            folderFree: () => new Promise<void>((done) => { free = done; }),
+        });
+        const started = service.start(atlas.id);
+        await vi.waitFor(() => expect(free).toBeTypeOf('function'));
+        expect(opened).toEqual([]);
+        free();
+        expect(await started).toMatchObject({ ok: true, started: true });
+        expect([host.runsIn({ provider: 'claude' }), host.runsIn({ provider: 'claude', configDir: '/a' }), host.runsIn({ provider: 'codex' })]).toEqual([true, false, false]);
+    });
+});
+
+describe('Genie stops', () => {
+    it('no reading begins any more, those running are asked to leave, and the stop waits for them no longer than it says', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        const one = r.readings.run('claude', h.read('one'), '/a');
+        void r.readings.run('claude', h.read('two'), '/a');
+        await tick();
+        const closed = vi.fn();
+        void r.readings.close(10_000).then(closed);
+        void r.readings.run('claude', h.read('late'), '/b');
+        await tick();
+        expect(h.open['one']!.signal.aborted).toBe(true);
+        h.open['one']!.answer('1');
+        expect(await one).toBe('1');
+        await tick(9_000);
+        expect(closed).not.toHaveBeenCalled();
+        h.open['one']!.left();
+        await tick();
+        expect(closed).toHaveBeenCalledTimes(1);
+        await tick(1_000);
+        expect([h.began, r.logs]).toEqual([['one'], []]);
+
+        const b = rig(), stuck = held(), late = vi.fn();
+        void b.readings.run('claude', stuck.read('stuck'), '/a');
+        await tick();
+        void b.readings.close(10_000).then(late);
+        await tick(9_999);
+        expect(late).not.toHaveBeenCalled();
+        await tick(1);
+        expect([late.mock.calls.length, b.logs]).toEqual([1, ['cli readings: one did not end before Genie stopped']]);
+    });
+});
+
+const T0 = Date.UTC(2026, 11, 27, 9), ID = `account_${'b'.repeat(32)}`;
+const studio: AccountRecord = { id: ID, provider: 'claude', label: 'Studio', labelEdited: true, home: '/h/.claude', legacy: false, createdAt: '2026-12-01T00:00:00Z', identity: { name: null, email: 'studio@example.invalid', plan: 'Max' }, configDir: '/accounts/studio', method: 'subscription' };
+const room: Headroom = { plan: 'Max', window: '7d', leftPct: 70, resetsAtMs: T0 + 9e7, over: false, windows: [] };
+const REFUSED = new UsageReadError('authentication_failed', 'API Error: 401 studio@example.invalid');
+
+function probes(over: Partial<UsageProbePorts> = {}) {
+    const w = { reads: 0, out: [] as string[], logs: [] as string[], timers: [] as Array<{ run: () => void; ms: number; off: boolean }>, answer: async (): Promise<Headroom> => room };
+    const p = new UsageProbes({
+        read: async () => { w.reads += 1; return w.answer(); }, canRead: () => null, lastReadingAt: () => null, offer: () => {}, changed: () => {}, now: () => T0,
+        onceMore: () => true, signedOut: (_a, by) => { w.out.push(by); }, log: (line) => { w.logs.push(line); },
+        later: (run, ms) => { const t = { run, ms, off: false }; w.timers.push(t); return () => { t.off = true; }; },
+        ...over,
+    });
+    const refuse = () => { w.answer = async () => { throw REFUSED; }; };
+    const again = async () => { const t = w.timers.at(-1)!; expect(t.off).toBe(false); t.run(); await vi.waitFor(() => expect(p.state(ID)?.state).not.toBe('reading')); await new Promise((r) => setTimeout(r, 0)); };
+    return { w, p, refuse, again };
+}
+
+describe('a refused sign-in is read once more before it is said to be over', () => {
+    it('refused once: nothing is said to be over; the later read works, and all is as before', async () => {
+        const { w, p, refuse, again } = probes();
+        refuse();
+        await p.request(studio, { manual: true });
+        expect([p.state(ID)?.state, p.states()[ID]?.state, w.out, w.timers.map((t) => t.ms)]).toEqual(['again', 'again', [], [REFUSED_AGAIN_MS]]);
+        expect(REFUSED_AGAIN_MS).toBe(5 * 60_000);
+        w.answer = async () => room;
+        await again();
+        expect([p.state(ID), w.out, w.reads, w.timers.length]).toEqual([null, [], 2, 1]);
+    });
+
+    it('refused again then: its sign-in is over, and is said to be', async () => {
+        const { w, p, refuse, again } = probes();
+        refuse();
+        await p.request(studio);
+        await again();
+        expect([p.state(ID), w.out, w.reads, w.timers.length]).toMatchObject([{ state: 'failed', code: 'authentication_failed' }, ['refused'], 2, 1]);
+        expect(w.logs).toEqual([`account usage: ${ID}: refused; it is read once more in 5 minutes`, `account usage: ${ID}: refused again`]);
+    });
+
+    it('the person asks meanwhile: it is read at once, and a refusal then still waits for the later read', async () => {
+        const { w, p, refuse, again } = probes();
+        refuse();
+        await p.request(studio);
+        await p.request(studio, { manual: true });
+        expect([w.reads, p.state(ID)?.state, w.timers.length, w.out]).toEqual([2, 'again', 1, []]);
+        w.answer = async () => room;
+        await p.request(studio, { manual: true });
+        expect([p.state(ID), w.timers[0]!.off]).toEqual([null, true]);
+        refuse();
+        await p.request(studio, { manual: true });
+        await again();
+        expect(w.out).toEqual(['refused']);
+    });
+
+    it.each<[string, Partial<UsageProbePorts>, string, string[]]>([
+        ['nobody is signed in there', { canRead: () => ({ code: USAGE_FAILURE.signedOut, detail: 'said' }) }, USAGE_FAILURE.signedOut, ['said']],
+        ['it is paid per use', { costs: async () => true }, 'authentication_failed', ['refused']],
+        ['it cannot be told how it is paid', { costs: async () => { throw new Error('no answer'); } }, 'authentication_failed', ['refused']],
+        ['it is known to be refused', { onceMore: () => false }, 'authentication_failed', ['refused']],
+    ])('no second try where %s', async (_name, over, code, out) => {
+        const { w, p, refuse } = probes(over);
+        refuse();
+        await p.request(studio, { manual: true });
+        expect([p.state(ID), w.out, w.timers]).toMatchObject([{ state: 'failed', code }, out, []]);
+    });
+
+    it('somebody signs in, or the account is removed: the later read is called off', async () => {
+        for (const end of ['signedInAgain', 'forget'] as const) {
+            const { w, p, refuse } = probes();
+            refuse();
+            await p.request(studio);
+            p[end](ID);
+            expect([p.state(ID), w.timers[0]!.off]).toEqual([null, true]);
+        }
+    });
+});
+
+describe('Genie does not read beside an agent', () => {
+    it('an account whose folder is in use is not read by itself; the person asking is answered', async () => {
+        let used = true;
+        const { w, p } = probes({ inUse: () => used });
+        expect([await p.request(studio), await p.request(studio, { atOnce: true }), w.reads]).toEqual(['skipped', 'skipped', 0]);
+        expect([await p.request(studio, { manual: true }), w.reads]).toEqual(['read', 1]);
+        used = false;
+        expect(await p.request(studio, { atOnce: true })).toBe('read');
+    });
+
+    it('one that started while the reading waited for its turn: it is not read', async () => {
+        let used = false;
+        const { w, p } = probes({ inUse: () => used, turn: async (_a, read) => { used = true; return read({ signal: new AbortController().signal, gone: () => {} }); } });
+        expect([await p.request(studio), w.reads, p.state(ID)]).toEqual(['skipped', 0, null]);
+    });
+
+    it('a reading says that it is coming from the moment it is decided on until it is over, whatever becomes of it', async () => {
+        let costs = false;
+        const coming: string[] = [];
+        const { p } = probes({ costs: async () => costs, coming: () => { coming.push('on'); return () => { coming.push('off'); }; } });
+        const asked = p.request(studio);
+        expect(coming).toEqual(['on']);
+        await asked;
+        expect(coming.filter((c) => c === 'on')).toHaveLength(coming.filter((c) => c === 'off').length);
+        costs = true; coming.length = 0;
+        await p.request(studio, { atOnce: true });
+        expect(coming).toEqual(['on', 'off']);
+    });
+
+    it('a paid reading that was cut short asks how it is paid in the same folder, and does not wait for itself', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        const { p } = probes({
+            turn: (_a, read) => r.readings.run('claude', read, '/a'),
+            costs: () => r.readings.run('claude', async () => true, '/a'),
+            read: (_a, x) => h.read('one')(x!).then(() => room),
+        });
+        const asked = p.request(studio, { manual: true });
+        await tick();
+        r.readings.wait('claude', '/a');
+        h.open['one']!.fail(new UsageReadError(USAGE_FAILURE.ended, 'ended'));
+        h.open['one']!.left();
+        await tick(1);
+        expect([await asked, h.began, p.state(ID)]).toMatchObject(['failed', ['one'], { code: USAGE_FAILURE.ended }]);
+    });
+});
+
+describe('who is signed in is asked in one folder after another', () => {
+    const more = ['c', 'd'].map((x): AccountRecord => ({ ...studio, id: `account_${x.repeat(32)}`, configDir: `/accounts/${x}`, identity: { name: null, email: `${x}@example.invalid`, plan: 'Max' } }));
+    const live = () => {
+        const w = { now: 0, most: 0, asked: [] as Array<string | null> };
+        const l = new ClaudeAccountsLive({
+            accounts: () => [studio, ...more], defaultDir: () => null, recordIdentity: async () => {}, changed: () => {},
+            describe: async (dir) => { w.asked.push(dir); w.now += 1; w.most = Math.max(w.most, w.now); await new Promise((r) => setTimeout(r, 5)); w.now -= 1; return { signedIn: true, requestedConfigDir: dir, method: 'subscription', billing: 'subscription', loginExpiresAt: null, configDirectoryMatches: true } as never; },
+        });
+        return { w, l };
+    };
+    it('never in two at once', async () => {
+        const { w, l } = live();
+        await l.refresh();
+        expect([w.most, w.asked]).toEqual([1, ['/accounts/studio', '/accounts/c', '/accounts/d']]);
+        expect(Object.keys(l.view())).toHaveLength(3);
+    });
+    it('about one account, only in its folder', async () => {
+        const { w, l } = live();
+        expect([(await l.nowOf(more[1]!.id))?.signedIn, w.asked]).toEqual([true, ['/accounts/d']]);
+        expect(l.view()[more[1]!.id]?.signedIn).toBe(true);
+    });
+});
+
+describe('the log and the card', () => {
+    it('a refused reading is in the log with Claude\'s own reason and how it ended, and nothing of whose it is', async () => {
+        const s = standIn({}), l = leaves(), logs: string[] = [];
+        s.signedOut();
+        await expect(readClaudeUsageLogged(ID, s.options({ gone: l.gone }), (line) => { logs.push(line); })).rejects.toMatchObject({ code: 'authentication_failed' });
+        await l.all();
+        await vi.waitFor(() => expect(logs).toHaveLength(1));
+        expect(logs[0]).toMatch(/^account usage: account_b{32}: not read \(authentication_failed\); Claude Code ended by itself after \d+\.\d s$/);
+    }, 40_000);
+
+    it('CONTROL: one that was read, and left by itself, is not in it', async () => {
+        const s = standIn({}), l = leaves(), logs: string[] = [];
+        await readClaudeUsageLogged(ID, s.options({ gone: l.gone }), (line) => { logs.push(line); });
+        await l.all();
+        await new Promise((r) => setTimeout(r, 50));
+        expect(logs).toEqual([]);
+    }, 40_000);
+
+    it('the card says that Genie tries again, not that the sign-in is over', () => {
+        expect(renderToStaticMarkup(<UsageReadAgain />)).toContain('Usage could not be read. Genie tries again in a few minutes.');
+        const snapshot = { offers: [], providers: accountsView([studio], [], { claude: ID }, {}, { usage: { [ID]: { state: 'again', at: T0 } } }) } as AccountsSnapshot;
+        const drawn = renderToStaticMarkup(<AccountsSettings snapshot={snapshot} offerWindows="both" onSetOfferWindows={() => {}} onAct={async () => ({ ok: true })} now={T0} />);
+        expect(drawn.match(/data-account-usage-again/g)).toHaveLength(1);
+        expect(drawn).not.toMatch(/refused this account|Sign in again/);
+        expect(readFileSync('src/renderer/components/AccountsChip.tsx', 'utf8')).toContain("{account.usage?.state === 'again' ? <UsageReadAgain /> : null}");
+    });
+});
+
+describe('genie-host', () => {
+    const host = readFileSync('src/main/genie-host.ts', 'utf8').replace(/\r\n/g, '\n');
+    it('gives every run of Claude Code in an account’s folder that folder', () => {
+        const runs = host.split('\n').filter((l) => l.includes('cliReadings.run(') && !/^\s*(\/\/|\*)/.test(l));
+        expect(runs.length).toBeGreaterThanOrEqual(7);
+        for (const line of runs) expect(line).toMatch(/readingFolder\(|realDescribeClaude\(dir\), dir\)|realDescribeClaude\(configDir\), configDir\)/);
+    });
+    it('lets a start, a move, a Take Over and the agents of a restart wait for the folder, and a stop for the readings', () => {
+        expect(host).toMatch(/launchWaits: \(account\) => \{[^\n]*cliReadings\.wait\('claude', dir\)/);
+        expect(host).toMatch(/\n {8}folderFree,\n/);
+        expect(host).toContain('folderFree: (record) => folderFree(accounts.activeFor(record.provider)),');
+        expect(host).toMatch(/await turn\(record\.provider\);\n\s+await folderFree\(/);
+        expect(host).toMatch(/cliReadings\.close\(QUIT_READING_MS\)/);
+        expect(host).toMatch(/\}, \(\) => \{ if \(!shuttingDown\) sessionsForInbox\?\.launchUnblocked\(\); \}\);\n\s+\/\*\* The folder a run of Claude Code/);
+    });
+    it('reads beside no agent and no Take Over, and tries once more only for Claude Code', () => {
+        expect(host).toMatch(/inUse: \(account\) => \{[^\n]*host\.runsIn\('claude', dir\) \|\| takeOverHost\.runsIn\(account\)/);
+        expect(host).toContain("onceMore: (account) => account.provider === 'claude' && !refusedSignIns.has(account.id),");
+        expect(host).toContain('coming: (account) =>');
+    });
+});
