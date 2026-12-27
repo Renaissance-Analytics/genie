@@ -128,6 +128,10 @@ describe('through the feature actions', () => {
     const scanned = (): FeatureState => ({ toolStatuses: [row()], knowledgeQuery: '', toolchainCheckedAt: 1 });
     beforeEach(async () => { asked = []; now = view({ aliases: [ALIAS] }); dir = await mkdtemp(join(tmpdir(), 'composer-1396-')); services = await composeServices({ userData: dir, pty, v1Settings: () => null, caddyBin: null, frontDoorPort: 0, roster: () => [] }); });
     afterEach(async () => { await services.shutdown(); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+    it('Check for updates looks at the startup files again', async () => {
+        const seen = await handleFeatureAction(services, { kind: 'toolchain.checkUpdates' }, { ...scanned(), toolchainComposer: view() }, ports());
+        expect(seen.toolchain!.composer!.aliases).toEqual([ALIAS]);
+    });
     it('a scan carries it; the line goes only with the yes, and the page is told where the copy is', async () => {
         expect((await handleFeatureAction(services, { kind: 'toolchain.check', force: true }, scanned(), ports())).toolchain!.composer!.aliases).toEqual([ALIAS]);
         const no = await handleFeatureAction(services, { kind: 'toolchain.composerAlias', file: ALIAS.file, text: ALIAS.text, consent: false }, scanned(), ports());
