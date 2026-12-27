@@ -113,7 +113,9 @@ try {
     const toasts = () => page.evaluate(() => [...document.querySelectorAll('[data-approval-toast]')].map((el) => el.getAttribute('data-approval-toast')));
     const chat = () => page.evaluate(() => {
         const el = document.querySelector('[data-chat="pinned"]');
-        return { on: el.getAttribute('data-chat-subject'), offered: el.innerHTML.includes('or answer with A / D'), marker: el.querySelector('[data-approval-marker]')?.textContent.trim() ?? null, shows: el.querySelector('[data-action="approval-show"]') !== null };
+        // Every chat keeps its own box in the page, hidden while another is shown: what counts is the one on the screen.
+        const says = [...el.querySelectorAll('[data-chat-composer] [role="textbox"]')].filter((box) => box.getBoundingClientRect().width > 0).map((box) => box.getAttribute('aria-placeholder'));
+        return { on: el.getAttribute('data-chat-subject'), says, offered: says.length === 1 && says[0].includes('or answer with A / D'), marker: el.querySelector('[data-approval-marker]')?.textContent.trim() ?? null, shows: el.querySelector('[data-action="approval-show"]') !== null };
     });
     const waits = (id) => page.evaluate(async (a) => (await window.genieTest.agentDetail(a))?.session?.pendingApproval?.request ?? null, id);
     const keyA = async () => { await page.evaluate(() => { document.activeElement?.blur(); return true; }); for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }); };
@@ -177,7 +179,7 @@ try {
 
     await on(second); await sleep(1_800);
     const other = await chat(), asked = [await waits(first.id), await waits(second.id)];
-    check('letters-behind', !other.offered && other.shows && other.marker.includes('+1 more'), 'in the other one’s they are not: it says where the request is', other);
+    check('letters-behind', other.says.length === 1 && !other.offered && other.shows && other.marker.includes('+1 more'), 'in the other one’s they are not: it says where the request is', other);
     await shot('letters-2-behind');
     await keyA(); await sleep(1_500);
     const still = [await waits(first.id), await waits(second.id)];
@@ -208,7 +210,7 @@ try {
     await shot('letters-3-shown');
     await press('[data-toast-fewer]'); await sleep(800);
     const folded = await chat();
-    check('letters-folded-again', !folded.offered && folded.shows, 'folded away again they are not', folded);
+    check('letters-folded-again', folded.says.length === 1 && !folded.offered && folded.shows, 'folded away again they are not', folded);
     await press(folded.shows ? '[data-action="approval-show"]' : '[data-toast-more]'); await sleep(1_800);
     await keyA();
     const answered = await until('the answer', async () => (await waits(second.id)) !== asked[1], 20_000).catch(() => false);
