@@ -298,7 +298,7 @@ export class MainErrorBook {
             // Actions that do something (Tynn #693): the copy made now, the log opened; then Dismiss.
             answer: { kind: 'inline', options: e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? [OPEN_LOG, REPORT, ...DISMISS] : e.kind === 'host-copy' && !e.settled ? [RETRY, OPEN_LOG, ...DISMISS] : e.kind === 'update-failed' && e.update ? [OPEN_UPDATE_LOG, ...(e.update.launcher ? [OPEN_UPDATES] : []), ...DISMISS] : POINTS_AT_LIFECYCLE_LOG.includes(e.kind) ? [OPEN_LOG, ...DISMISS] : DISMISS },
             forwardedFrom: null,
-            ...((e.kind === 'host-copy' && !e.settled) || e.kind === 'update-failed' ? { detail: e.message } : {}),
+            ...(e.kind === 'host-copy' && !e.settled ? { detail: e.message, detailAs: 'output' as const } : e.kind === 'update-failed' ? { detail: e.message } : {}),
             ...(e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? { detail: `Genie kept running, but an operation may not have finished.${e.count > 1 ? ` This happened ${e.count} times.` : ''} Open the log for technical details. If this affected your work, choose Report to describe what happened.` } : {}),
         }));
         if (this.#replaced > 0) {

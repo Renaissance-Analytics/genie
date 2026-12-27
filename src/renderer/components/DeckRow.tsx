@@ -300,8 +300,11 @@ function DeckItemBody({ item }: { item: DeckItem }) {
                     {body.steps.map((step, i) => <li key={i} data-deck-step={i + 1}>{linked(step)}</li>)}
                 </ol>
             ) : null}
-            {/* The technical detail (an error, its paths): once, here, as it was written. */}
-            {item.detail ? <pre data-deck-detail={item.id} className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2 font-mono text-[12px] text-[var(--fg-3)]">{item.detail}</pre> : null}
+            {/* The detail: once, here. Sentences as sentences, technical output (an error, lines for a file) as it was written; a
+                word is cut only when it is longer than a line (Tynn #1363). */}
+            {!item.detail ? null : item.detailAs === 'output'
+                ? <pre data-deck-detail={item.id} className="overflow-x-auto whitespace-pre-wrap rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2 font-mono text-[12px] text-[var(--fg-3)] [overflow-wrap:anywhere]">{item.detail}</pre>
+                : <p data-deck-detail={item.id} className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.detail}</p>}
         </div>
     );
 }
