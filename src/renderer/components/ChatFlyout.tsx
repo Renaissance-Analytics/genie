@@ -22,6 +22,7 @@ import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
 import { isTypingTarget } from '../../core/keys.js';
 import { atThreadEnd, chatDockDrawnWidth, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
 import { useViewportWidth } from '../use-viewport-width.js';
+import { useAnswerKeys } from '../approval-hold.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
@@ -516,6 +517,7 @@ function ChatFlyoutBody({
     attachmentRef.current = loadAttachment;
     const canLoadAttachment = loadAttachment !== undefined;
     const threadAgentId = thread?.agentId ?? null;
+    const lettersAnswer = useAnswerKeys(approval ?? null);
     const threadAttachment = useMemo(
         () => (canLoadAttachment && threadAgentId !== null ? (attachmentId: string) => attachmentRef.current!(threadAgentId, attachmentId) : undefined),
         [canLoadAttachment, threadAgentId],
@@ -1085,7 +1087,7 @@ function ChatFlyoutBody({
              */}
             {approval && approvalInToast ? (
                 <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
-                    <ApprovalMarker where="the toast at the bottom left" />
+                    <ApprovalMarker where="the toast at the bottom left" item={`approval:${thread?.agentId ?? ''}`} />
                 </div>
             ) : approval ? (
                 <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
@@ -1178,7 +1180,7 @@ function ChatFlyoutBody({
                         pasteImages
                         previewChars={30}
                         commands={toPromptCmds(commands)}
-                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval && approvalKeys ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
+                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval && approvalKeys && lettersAnswer ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
                         /*
                          * Its kept draft (genie#1261, core/chat-draft-keeper.ts): it starts from it — `defaultDraft`, read at
                          * mount, which never moves focus or a caret (genie#1235) — reports each change under its own chat, and

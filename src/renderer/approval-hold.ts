@@ -1,4 +1,6 @@
+import { approvalKey, type ApprovalShown } from '../core/approval-answering.js';
 import { createContext, useContext, useLayoutEffect, useSyncExternalStore } from 'react';
+import { useShown } from './kept-tabs.js';
 
 /** How long a request's buttons are off once it is on the screen, and every other card's after an answer is pressed. */
 export const REST_MS = 500;
@@ -22,6 +24,8 @@ function afterPaint(then: () => void): () => void {
 export class ApprovalHold {
     private readonly requests = new Map<string, 'live' | { readonly end: ReturnType<typeof setTimeout>; stop: () => void }>();
     private readonly told = new Set<() => void>();
+    /** How many cards of each request are on the screen. */
+    private readonly cards = new Map<string, number>();
     private after: ReturnType<typeof setTimeout> | null = null;
 
     /** Whether the answers of this request are off now. One that was never drawn is one nobody has read. */
@@ -29,15 +33,35 @@ export class ApprovalHold {
     /** An answer was pressed a moment ago, whichever request it was for. */
     readonly justPressed = (): boolean => this.after !== null;
 
-    /** A card of this request has come up. */
-    readonly drawn = (request: string): void => {
+    /**
+     * Whether a card of it is on the screen (Tynn #1342): A and D answer what the person can read, never one that waits behind
+     * "+N more" or in a folded chat. One from a host that gives requests no id is taken to be there.
+     */
+    readonly onScreen = (approval: ApprovalShown): boolean => !approval.request || this.cards.has(approvalKey(approval));
+    /** Whether a key may answer it now. */
+    readonly answers = (approval: ApprovalShown): boolean => this.onScreen(approval) && (approval.request ? !this.off(approvalKey(approval)) : !this.justPressed());
+
+    /** A card of this request has come up. What it answers is called when that card is gone again. */
+    readonly drawn = (request: string): (() => void) => {
+        this.count(request, 1);
+        this.rest(request);
+        return () => this.count(request, -1);
+    };
+
+    private count(request: string, by: 1 | -1): void {
+        const was = this.cards.get(request) ?? 0;
+        if (was + by > 0) this.cards.set(request, was + by); else this.cards.delete(request);
+        if (was === 0 || was + by === 0) this.tell();
+    }
+
+    private rest(request: string): void {
         const was = this.requests.get(request);
         if (was === 'live') return;
         const rest = was ?? { end: setTimeout(() => this.live(request), REST_AT_MOST_MS), stop: () => {} };
         this.requests.set(request, rest);
         rest.stop();
         rest.stop = afterPaint(() => { const over = setTimeout(() => this.live(request), REST_MS); rest.stop = () => clearTimeout(over); });
-    };
+    }
 
     private live(request: string): void {
         const rest = this.requests.get(request);
@@ -68,6 +92,14 @@ const live = (): boolean => false;
 export function useApprovalHold(request: string): { off: boolean; pressed: () => void } {
     const hold = useContext(ApprovalHoldContext);
     const off = useSyncExternalStore(hold?.subscribe ?? never, () => hold !== null && hold.off(request), live);
-    useLayoutEffect(() => { hold?.drawn(request); }, [hold, request]);
+    const shown = useShown();
+    useLayoutEffect(() => (shown ? hold?.drawn(request) : undefined), [hold, request, shown]);
     return { off, pressed: () => { hold?.pressed(); } };
+}
+
+/** For what says that A and D answer `approval`: whether a card of it is on the screen. */
+export function useAnswerKeys(approval: ApprovalShown | null): boolean {
+    const hold = useContext(ApprovalHoldContext);
+    const now = (): boolean => approval !== null && (hold === null || hold.onScreen(approval));
+    return useSyncExternalStore(hold?.subscribe ?? never, now, now);
 }

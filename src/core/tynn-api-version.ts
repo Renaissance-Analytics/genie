@@ -62,8 +62,13 @@ export function compareGenieVersions(a: string, b: string): number | null {
     return 0;
 }
 
-/** Who must update when this Genie and this Tynn do not match: Genie (Tynn is newer) or Tynn (it is older). */
-export type TynnMismatchKind = 'update-genie' | 'update-tynn';
+/** Neither: Tynn's version could not be read, and the status that came instead (Tynn #1313). */
+export type TynnUnchecked = `unchecked-${number}`;
+export const isUnchecked = (code: unknown): code is TynnUnchecked => typeof code === 'string' && /^unchecked-[1-5]\d\d$/.test(code);
+export const uncheckedWords = (code: TynnUnchecked): string => `Genie could not check Tynn’s version (status ${code.slice('unchecked-'.length)})`;
+
+/** Who must update when this Genie and this Tynn do not match: Genie (Tynn is newer) or Tynn (it is older). Or it is not known. */
+export type TynnMismatchKind = 'update-genie' | 'update-tynn' | TynnUnchecked;
 export interface TynnMismatch { readonly kind: TynnMismatchKind; readonly reason: string }
 
 /**
@@ -81,19 +86,23 @@ export class TynnVersionMismatch extends Error {
  * Tynn's `/api/meta` judged: null when Tynn serves the date Genie speaks (and, when Genie knows its own version, Genie
  * is at least Tynn's `min_genie`); otherwise who must update and the sentence the person reads. A fault (5xx,
  * unreachable) is no verdict: null, and Tynn is asked again later. A 404 is a Tynn from before the dated API, which is
- * older than this Genie. `min_genie` is quoted only when this Genie is below it: a Genie that meets it reading "needs
+ * older than this Genie, only when `tynnItself` (it has just confirmed who is signed in) and in the form Tynn answers one.
+ * Any other answer may be a proxy's or a sign-in page's: it is said that the version could not be checked, never whose turn
+ * it is to update (Tynn #1313). `min_genie` is quoted only when this Genie is below it: a Genie that meets it reading "needs
  * Genie X or newer" is told something false (the coordinator's review of 6-mismatch.png, 2026-12-13).
  */
-export function tynnMetaVerdict(status: number, body: unknown, now: number, genieVersion?: string | null): TynnMismatch | null {
+export function tynnMetaVerdict(status: number, body: unknown, now: number, genieVersion?: string | null, tynnItself = false): TynnMismatch | null {
     if (status >= 500) return null;
-    if (status === 404) return { kind: 'update-tynn', reason: `${MATCHING} This Tynn is older than this Genie: it does not serve Tynn's dated API (${TYNN_API_VERSION}).` };
-    if (status < 200 || status >= 300 || !isRecord(body) || !Array.isArray(body.versions)) {
-        return { kind: 'update-tynn', reason: `${MATCHING} Tynn did not say which API dates it serves (it answered ${status}).` };
-    }
-    const served = body.versions
+    if (status === 404 && tynnItself && isRecord(body) && str(body.message) !== null) return { kind: 'update-tynn', reason: `${MATCHING} This Tynn is older than this Genie: it does not serve Tynn's dated API (${TYNN_API_VERSION}).` };
+    const versions = status >= 200 && status < 300 && isRecord(body) && Array.isArray(body.versions) ? body.versions : [];
+    const served = versions
         .filter(isRecord)
         .map((v) => ({ date: str(v.date), sunset: str(v.sunset) }))
         .filter((v): v is { date: string; sunset: string | null } => v.date !== null && DATE.test(v.date));
+    if (!isRecord(body) || served.length === 0) {
+        const kind: TynnUnchecked = `unchecked-${status}`;
+        return { kind, reason: `${uncheckedWords(kind)}. The answer did not name the API dates Tynn serves, so it may have come from a proxy or a sign-in page on the way to Tynn.` };
+    }
     const live = served.filter((v) => v.sunset === null || !DATE.test(v.sunset) || Date.parse(`${v.sunset}T00:00:00Z`) > now).map((v) => v.date);
     const minGenie = str(body.min_genie);
     const current = str(body.current);

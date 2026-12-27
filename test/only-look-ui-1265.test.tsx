@@ -39,7 +39,7 @@ const WORKSTATION: WindowScope = { kind: 'workstation' };
 const ONE: WindowScope = { kind: 'workspace', workspaceId: WS, readonly: false };
 type How = 'control' | 'link' | 'view' | 'locked';
 const REASON: Readonly<Record<Exclude<How, 'control'>, string>> = {
-    link: 'This link only reads: you can look, not change anything.', view: 'studio set you to View: you can look, not change anything.', locked: 'Changes are blocked on studio: you can look, not change anything.',
+    link: 'This link only reads: you can look, not change anything.', view: 'studio set you to View: you can look, not change anything.', locked: 'Changes are blocked on studio: you can look, not change anything, until somebody there allows them again.',
 };
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };

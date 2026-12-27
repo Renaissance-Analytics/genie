@@ -23,6 +23,8 @@ export interface RemoteAccessView {
     neverLocks?(): boolean;
     /** This machine is locked at Tynn (Tynn #1351). */
     machineLock?(): MachineLockView | null;
+    /** genie-host knows `askLock` (Tynn #1355). */
+    asksLock?(): boolean;
     activePin(): { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751). */
     pinEnded?(): PinEnded | null;
@@ -31,6 +33,8 @@ export interface RemoteAccessView {
     issuePin(options?: { replaces?: string }): unknown;
     revokeDevice(id: string): boolean | Promise<boolean>;
     lock(): unknown;
+    /** Ask Tynn now whether this machine is still locked (Tynn #1355): rejects, in words, when it does not answer. */
+    askLock?(): Promise<unknown>;
     unlock(): unknown;
     /** Watch only, or full control, for one connected person (Tynn #732). */
     setMode(label: string, mode: DriveMode): unknown;
@@ -77,6 +81,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     locked(): boolean { return this.#status.locked; }
     neverLocks(): boolean { return this.#status.neverLocks === true; }
     machineLock(): MachineLockView | null { return this.#status.machineLock ?? null; }
+    asksLock(): boolean { return this.#status.asksLock === true; }
     activePin(): { code: string; expiresAt: number } | null { return this.#status.pin; }
     pinEnded(): PinEnded | null { return this.#status.pinEnded ?? null; }
     devices(): Device[] { return [...this.#status.devices]; }
@@ -85,6 +90,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     issuePin(options: { replaces?: string } = {}): Promise<unknown> { return this.#call('issuePin', [options]); }
     async revokeDevice(id: string): Promise<boolean> { return (await this.#call('revokeDevice', [id])) === true; }
     lock(): Promise<unknown> { return this.#call('lock', []); }
+    askLock(): Promise<unknown> { return this.#call('askLock', []); }
     unlock(): Promise<unknown> { return this.#call('unlock', []); }
     setMode(label: string, mode: DriveMode): Promise<unknown> { return this.#call('setMode', [label, mode]); }
     setAgentMail(connectionId: string, on: boolean): Promise<unknown> { return this.#call('setAgentMail', [connectionId, on]); }

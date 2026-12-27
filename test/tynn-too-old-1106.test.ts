@@ -314,10 +314,11 @@ describe('the relay: its own Tynn calls', () => {
 describe('only Tynn-dependent features stop', () => {
     /*
      * The latch pauses nothing local: no agent, terminal, process, flow or site reads it. Only the Tynn modules (the
-     * account, the relay's Tynn calls, the Tynn network) and the surfaces that SHOW Tynn import it. A file outside this
+     * account, the relay's Tynn calls, the Tynn network, and what names which side is too old: Tynn #1313) and the surfaces that SHOW Tynn import it. A file outside this
      * list that starts reading it is a new decision, and this test says so.
      */
     const READERS = [
+        'src/core/tynn-apart.ts',
         'src/core/tynn-too-old.ts',
         'src/main/host-relay-fetch.ts',
         'src/main/tynn-account.ts',
@@ -326,8 +327,10 @@ describe('only Tynn-dependent features stop', () => {
         'src/main/who-has-access.ts',
         'src/renderer/Shell.tsx',
         'src/renderer/components/FeatureSurfaces.tsx',
+        'src/renderer/components/TynnKeyStrip.tsx',
         'src/renderer/components/TynnTab.tsx',
         'src/renderer/components/TynnTooOldNotice.tsx',
+        'src/renderer/components/UpdateGenieButton.tsx',
         'src/renderer/components/WhoHasAccess.tsx',
         'src/renderer/features.ts',
     ];
