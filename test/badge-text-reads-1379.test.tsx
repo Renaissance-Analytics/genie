@@ -83,6 +83,16 @@ describe('what the reckoning sees', () => {
 });
 
 describe('the chat’s context line', () => {
+    for (const theme of THEMES) {
+        it.each([
+            ['moving', { movesTo: 'Account 2' }], ['restarting', { restarting: true as const }], ['staying', { stays: 'its folder could not be used' }],
+        ])(`the account of one %s reads well, ${theme}`, (_name, how) => {
+            const account = found(chat({ ...thread, account: { label: 'Account 1', ...how } }), '[data-chat-account]');
+            // CONTROL: it is the warning, not the grey of an account that just is.
+            expect(account.className).not.toContain('text-[var(--fg-3)]');
+            expect(reads(account, theme, 'var(--bg-1)', [])).toBeGreaterThanOrEqual(ENOUGH);
+        });
+    }
     const why = 'The provider refused this request, and it said why at some length, so this goes on for several lines.';
     it('the account stands on the first line of a long text, not halfway down it', () => {
         const account = found(chat({ ...thread, context: { text: why, tone: 'bad' }, account: { label: 'Account 1' } }), '[data-chat-account]');
