@@ -94,6 +94,8 @@ describe('an update of the window alone that was taken back', () => {
             const host = genieHost();
             expect((await host(client)).titles(), client).toEqual([]);
             expect((await host(OLD)).titles(), client).toEqual([]);
+            // This host ends here: a window of that build that stays on it would put the next one away as well.
+            for (const end of ends.splice(0)) end();
         }
         // CONTROL: a window that does not know its build says it.
         keep(back({ at: 3 }));
