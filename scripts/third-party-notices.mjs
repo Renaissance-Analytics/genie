@@ -409,7 +409,7 @@ export function writeLauncherNotices(root, out = LAUNCHER_NOTICES) {
     const parts = [...crates, ...rust.filter((p) => !linked.has(`${p.name}@${p.version}`))];
     write(join(root, out), noticesText({
         parts, rules,
-        whose: 'What others made in the Genie launcher, on Windows and on Linux.',
+        whose: `What others made in the Genie launcher, on Windows and on Linux${out === BIN_NOTICES ? ", and in\ncomposer.exe, which holds the Rust standard library's alone" : ''}.`,
         source: 'The source of each is at\nhttps://crates.io/crates/<name>/<version>.',
         also: LAUNCHER_ALSO,
     }));
@@ -430,7 +430,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
         if (what === 'app') {
             // The single app on Windows holds the launcher as genie-launch.exe, when this machine could build it.
             const launch = existsSync(join(root, 'build', 'win-launcher', 'genie-launch.exe'));
-            const beside = 'build/win-launcher/THIRD-PARTY-NOTICES';
+            const beside = BIN_NOTICES;
             refuse([...writeAppNotices(root), ...(launch ? writeLauncherNotices(root, beside) : [])]);
             if (launch) refuse(leftOut({ notices: readFileSync(join(root, beside), 'utf8'), launcher: readFileSync(join(root, 'build', 'win-launcher', 'genie-launch.exe')) }).map((p) => `${p}: in genie-launch.exe, and not in ${beside}`));
         } else if (what === 'launcher') refuse(writeLauncherNotices(root));
