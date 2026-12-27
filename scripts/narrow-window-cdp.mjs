@@ -237,6 +237,11 @@ try {
             return { page: pane.clientWidth, tooWide: pane.scrollWidth - pane.clientWidth, past: past.filter((el) => !past.some((o) => o !== el && el.contains(o))).slice(0, 12).map((el) => `${el.closest('[data-ws-card]')?.getAttribute('data-ws-card') ?? ''}: ${el.getAttribute('data-action') ?? el.getAttribute('name') ?? el.textContent.trim().slice(0, 40)}`) };
         });
         check(`${width}-a-workspace-s-settings-fit`, room.page > 0 && room.tooWide <= 0, 'nothing in them is wider than the page', room);
+        const apart = await page.evaluate(() => [...document.querySelectorAll('[data-repos] li')].filter((row) => {
+            const [open, remove] = ['open-repo', 'remove-repo'].map((action) => row.querySelector(`[data-action="${action}"]`)?.getBoundingClientRect().top);
+            return remove !== undefined && Math.abs(open - remove) > 2;
+        }).map((row) => row.getAttribute('data-repo')));
+        check(`${width}-a-repo-s-buttons-stay-together`, apart.length === 0, 'Open and Remove of a repo are on one line', apart);
         await page.evaluate(() => { document.querySelector('[data-repos]').scrollIntoView({ block: 'center' }); return true; });
         await shot(`${width}-a-workspace-s-settings`);
     }
