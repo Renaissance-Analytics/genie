@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
-import { CliReadings, FOLDER_KEPT_MS, FOLDER_WAIT_MS, FOLDER_WORDS, MESSAGE_WAIT_MS, type CliReading } from '../src/core/cli-readings.js';
+import { CliReadings, FOLDER_KEPT_MS, FOLDER_WAIT_MS, FOLDER_WORDS, MESSAGE_WAIT_MS, READING_END_MS, StillThere, type CliReading } from '../src/core/cli-readings.js';
 import { chatMessages } from '../src/core/chat-view.js';
 import type { Headroom } from '../src/core/headroom.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
@@ -14,7 +14,8 @@ import type { DriverEvents } from '../src/core/session.js';
 import { ProviderHold } from '../src/core/provider-hold.js';
 import { USAGE_FAILURE, UsageReadError } from '../src/core/usage-failure.js';
 import { REFUSED_AGAIN_MS, UsageProbes, type UsageProbePorts } from '../src/core/usage-probe.js';
-import { ClaudeAccountsLive } from '../src/main/claude-accounts-live.js';
+import { ClaudeAccountsLive, SAID_LATELY_MS, WhoSignedIn } from '../src/main/claude-accounts-live.js';
+import { inItsFolder } from '../src/main/claude-sign-ins.js';
 import { readClaudeUsage, readClaudeUsageLogged, type ClaudeUsageReadOptions } from '../src/main/claude-usage-read.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { TakeOverHost } from '../src/main/take-over-host.js';
@@ -165,6 +166,182 @@ describe('one reading at a time in an account’s folder', () => {
         expect(h.began).toEqual(['one']);
         await tick(1_000);
         expect(h.began).toEqual(['one', 'two']);
+    });
+});
+
+describe('the person presses something about an account that is being read', () => {
+    it('it gets its turn in 3 seconds or fails, nothing runs beside the reading, and the next in line goes on', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held(), failed = vi.fn();
+        const one = r.readings.run('claude', h.read('one'), '/a');
+        r.readings.run('claude', h.read('who'), '/a', false, MESSAGE_WAIT_MS).catch(failed);
+        const next = r.readings.run('claude', h.read('next'), '/a');
+        await tick(2_900);
+        expect([h.open['one']!.signal.aborted, failed.mock.calls.length, MESSAGE_WAIT_MS]).toEqual([true, 0, 3_000]);
+        await tick(100);
+        expect([failed.mock.calls[0]?.[0] instanceof StillThere, h.began]).toEqual([true, ['one']]);
+        h.open['one']!.answer('1'); h.open['one']!.left();
+        await tick();
+        expect([await one, h.began]).toEqual(['1', ['one', 'next']]);
+        h.open['next']!.answer('2'); h.open['next']!.left();
+        expect(await next).toBe('2');
+    });
+    it('CONTROL: a reading that leaves sooner is waited for, and one with no limit waits on', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        const one = r.readings.run('claude', h.read('one'), '/a'), who = r.readings.run('claude', h.read('who'), '/a', false, MESSAGE_WAIT_MS);
+        const next = r.readings.run('claude', h.read('next'), '/a');
+        await tick(1_000);
+        h.open['one']!.answer('1'); h.open['one']!.left();
+        await tick();
+        expect(h.began).toEqual(['one', 'who']);
+        await tick(50_000);
+        expect(h.began).toEqual(['one', 'who']);
+        h.open['who']!.answer('signed in'); h.open['who']!.left();
+        await tick();
+        h.open['next']!.answer('2'); h.open['next']!.left();
+        expect(await Promise.all([one, who, next])).toEqual(['1', 'signed in', '2']);
+    });
+    it('an update of the CLI does not keep it waiting either', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held(), failed = vi.fn();
+        r.hold.hold('claude', 'Genie is updating Claude Code.');
+        r.readings.run('claude', h.read('who'), '/a', false, MESSAGE_WAIT_MS).catch(failed);
+        const own = r.readings.run('claude', h.read('own'), '/b');
+        await tick(3_000);
+        expect([failed.mock.calls[0]?.[0] instanceof StillThere, h.began]).toEqual([true, []]);
+        r.hold.release('claude');
+        await tick();
+        expect(h.began).toEqual(['own']);
+        h.open['own']!.answer('o'); h.open['own']!.left();
+        expect(await own).toBe('o');
+    });
+    it('"Check usage now" says so when what is there does not leave in time', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        void r.readings.run('claude', h.read('stuck'), '/a');
+        const { w, p } = probes({ turn: (_a, read, givesWay) => r.readings.run('claude', read, '/a', givesWay, givesWay ? Infinity : READING_END_MS) });
+        const asked = p.request(studio, { manual: true });
+        await tick();
+        expect(p.state(ID)).toEqual({ state: 'reading' });
+        await tick(READING_END_MS);
+        expect([await asked, p.state(ID), w.reads]).toEqual(['failed', expect.objectContaining({ state: 'failed', code: USAGE_FAILURE.timeout }), 0]);
+    });
+
+    const who = () => {
+        const r = rig(), h = held(), w = { asked: [] as Array<string | null>, says: 'Studio', logs: [] as string[] };
+        const known = new WhoSignedIn<string>({ ask: async (dir) => { w.asked.push(dir); return w.says; }, turn: (dir, ask, waitMs) => r.readings.run('claude', ask, dir, false, waitMs), log: (line) => { w.logs.push(line); } });
+        /** A reading of Genie's: it asks who is signed in as it begins, and stays. */
+        const reading = () => r.readings.run('claude', async (reading) => { await known.ask('/a'); return h.read('usage')(reading); }, '/a');
+        return { r, h, w, known, reading };
+    };
+    it('a Switch while the account is read: Claude Code is not asked beside the reading; what the reading was told as it began counts', async () => {
+        vi.useFakeTimers();
+        const { h, w, known, reading } = who(), got = vi.fn();
+        const read = reading();
+        await tick();
+        void known.soon('/a', MESSAGE_WAIT_MS).then(got);
+        await tick(2_900);
+        expect(got).not.toHaveBeenCalled();
+        await tick(100);
+        expect([got.mock.calls, w.asked, w.logs]).toEqual([[['Studio']], ['/a'], ['accounts: a folder was not free in 3 s; who is signed in there is what was said 3 s ago']]);
+        h.open['usage']!.answer('30%'); h.open['usage']!.left();
+        await read;
+        w.says = 'Other';
+        expect(await known.soon('/a', MESSAGE_WAIT_MS)).toBe('Other');
+        expect(w.asked).toEqual(['/a', '/a']);
+    });
+    it('nothing said there lately, or before a sign-in or a sign-out: it fails, and nothing is guessed', async () => {
+        vi.useFakeTimers();
+        const { r, h, w, known, reading } = who(), failed = vi.fn(), got = vi.fn();
+        void r.readings.run('claude', h.read('other'), '/a');
+        known.soon('/a', MESSAGE_WAIT_MS).then(got, failed);
+        await tick(3_000);
+        expect([failed.mock.calls.length, got.mock.calls.length, w.asked]).toEqual([1, 0, []]);
+        h.open['other']!.answer(''); h.open['other']!.left();
+        await tick();
+        void reading();
+        await tick();
+        known.forget();
+        known.soon('/a', MESSAGE_WAIT_MS).then(got, failed);
+        await tick(3_000);
+        expect([failed.mock.calls.length, got.mock.calls.length]).toEqual([2, 0]);
+        h.open['usage']!.answer(''); h.open['usage']!.left();
+        await tick();
+        // An answer of before that comes after it is no answer of now.
+        const slow = new WhoSignedIn<string>({ ask: async () => { await new Promise((go) => setTimeout(go, 500)); return 'Studio'; }, turn: async () => { throw new StillThere(); }, log: () => {} });
+        const asking = slow.ask('/a');
+        slow.forget();
+        await tick(500);
+        await asking;
+        await expect(slow.soon('/a', 0)).rejects.toBeInstanceOf(StillThere);
+        const asked = slow.ask('/a');
+        await tick(500);
+        await asked;
+        expect(await slow.soon('/a', 0)).toBe('Studio');
+        await tick(SAID_LATELY_MS + 1);
+        await expect(slow.soon('/a', 0)).rejects.toBeInstanceOf(StillThere);
+    });
+
+    it('a sign-in begins once the reading has left, or 15 seconds have passed; Cancel ends the wait at once', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held(), login = vi.fn(async () => ({ signedIn: true })), changes = vi.fn();
+        const cli = inItsFolder({ login, logout: async () => {} }, { clear: (dir) => r.readings.clear('claude', dir), turn: (dir, work) => r.readings.run('claude', work, dir, false, FOLDER_WAIT_MS), changes });
+        const at = (signal?: AbortSignal) => cli.login('/a', { ...(signal ? { signal } : {}) } as never);
+        void r.readings.run('claude', h.read('one'), '/a');
+        await tick();
+        const first = at();
+        await tick(5_000);
+        expect([login.mock.calls.length, h.open['one']!.signal.aborted]).toEqual([0, true]);
+        h.open['one']!.answer('1'); h.open['one']!.left();
+        await tick();
+        expect([(await first).signedIn, login.mock.calls.length, changes.mock.calls.length]).toEqual([true, 1, 2]);
+        await tick(FOLDER_KEPT_MS);
+        void r.readings.run('claude', h.read('stuck'), '/a');
+        await tick();
+        const stop = new AbortController(), off = vi.fn(), late = vi.fn();
+        void at(stop.signal).catch(off);
+        void at().then(late);
+        await tick(1_000);
+        stop.abort();
+        await tick();
+        expect([off.mock.calls[0]?.[0], login.mock.calls.length]).toEqual([expect.objectContaining({ code: 'cancelled' }), 1]);
+        await tick(FOLDER_WAIT_MS);
+        expect([late.mock.calls.length, login.mock.calls.length]).toEqual([1, 2]);
+    });
+    it('"Sign out and remove" has the folder to itself, and is refused in words when it does not come free in 15 seconds', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held(), logout = vi.fn(async () => {}), changes = vi.fn(), failed = vi.fn();
+        const cli = inItsFolder({ login: async () => ({ signedIn: true }), logout }, { clear: (dir) => r.readings.clear('claude', dir), turn: (dir, work) => r.readings.run('claude', work, dir, false, FOLDER_WAIT_MS), changes });
+        void r.readings.run('claude', h.read('one'), '/a');
+        await tick();
+        cli.logout('/a').catch(failed);
+        await tick(FOLDER_WAIT_MS);
+        expect([logout.mock.calls.length, (failed.mock.calls[0]?.[0] as Error | undefined)?.message]).toEqual([0, 'Genie is still reading this account. Try again in a moment.']);
+        h.open['one']!.answer('1'); h.open['one']!.left();
+        await tick();
+        await cli.logout('/a');
+        expect([logout.mock.calls.length, changes.mock.calls.length]).toEqual([1, 2]);
+    });
+    it('what a switch costs: it waits 3 seconds at most for a look at every account, and then goes by the last one', async () => {
+        vi.useFakeTimers();
+        let stuck = false;
+        const l = new ClaudeAccountsLive({
+            accounts: () => [studio], defaultDir: () => null, recordIdentity: async () => {}, changed: () => {},
+            describe: async (dir) => { if (stuck) await new Promise(() => {}); return { signedIn: true, requestedConfigDir: dir, method: 'subscription', billing: 'subscription', loginExpiresAt: null, configDirectoryMatches: true } as never; },
+        });
+        await l.refresh();
+        stuck = true;
+        void l.refresh();
+        const got = vi.fn(), all = vi.fn();
+        void l.upToDate(60_000, Date.now(), MESSAGE_WAIT_MS).then(got);
+        void l.upToDate(60_000).then(all);
+        await tick(2_900);
+        expect(got).not.toHaveBeenCalled();
+        await tick(100);
+        expect(got.mock.calls[0]?.[0]?.[ID]?.signedIn).toBe(true);
+        await tick(60_000);
+        expect(all).not.toHaveBeenCalled();
     });
 });
 
@@ -905,7 +1082,19 @@ describe('genie-host', () => {
         expect(none).toHaveLength(2);
         const runs = all.filter((l) => !none.includes(l));
         expect(runs.length).toBeGreaterThanOrEqual(7);
-        for (const line of runs) expect(line).toMatch(/readingFolder\(|realDescribeClaude\(dir\), dir\)|realDescribeClaude\(configDir\), configDir\)/);
+        for (const line of runs) expect(line).toMatch(/readingFolder\(|turn: \(dir, ask, waitMs\) => cliReadings\.run\('claude', ask, dir, false, waitMs\)|turn: \(configDir, work\) => cliReadings\.run\('claude', work, configDir, false, FOLDER_WAIT_MS\)/);
+        // Nobody asks who is signed in past the turn: only the one place that remembers the answer.
+        expect(host.match(/realDescribeClaude\b/g)).toHaveLength(2);
+        expect(host).toContain('ask: (dir) => realDescribeClaude(dir),');
+    });
+    it('nothing the person presses waits without a limit: Switch, Remove, Sign in, Check usage now', () => {
+        expect(host).toContain('fresh ? await lives.nowOf(id) : (await lives.upToDate(60_000, Date.now(), MESSAGE_WAIT_MS))[id]');
+        expect(host).toMatch(/signedInNow: \(account\) => [^\n]*describe: \(dir\) => whoSignedIn\.soon\(dir, MESSAGE_WAIT_MS\)/);
+        expect(host).toContain('describe: (configDir) => whoSignedIn.inTurn(configDir, FOLDER_WAIT_MS),');
+        expect(host).toMatch(/\.\.\.inItsFolder\(realClaudeLogin\(\(\) => realClaudeCliOptions\(\)\), \{\n\s+clear: \(configDir\) => cliReadings\.clear\('claude', configDir\),/);
+        expect(host).toContain('cliReadings.run(account.provider, read, readingFolder(account), givesWay, givesWay ? Infinity : READING_END_MS)');
+        // And Genie reads nothing where somebody is signing in.
+        expect(host).toMatch(/inUse: \(account\) => \{[^\n]*claudeSignIns\.busy\(dir\)/);
     });
     it('a review is in its account’s folder as an agent is, and the account is read after it', () => {
         expect(host).toMatch(/run: \(provider, read\) => cliReadings\.run\(provider, \(reading\) => cliReadings\.working\(provider, \(\) => \(isAcpProvider\(provider\) \? readingFolder\(accounts\.activeFor\(provider\)\) : undefined\), reading, read\)\)\n\s+\.finally\(\(\) => \{ if \(provider === 'claude'\) readAtRest\(accounts\.activeFor\(provider\)\); \}\)/);

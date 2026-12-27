@@ -19,6 +19,11 @@ export const FOLDER_WORDS = 'Genie is reading this account’s usage; this agent
 /** A reading of Genie's own that an agent took the place of: nothing was read, and nothing failed. */
 export class GaveWay extends Error {}
 
+/** No turn came in the time it had: what is in the folder stays, and nothing was run beside it. */
+export class StillThere extends UsageReadError {
+    constructor() { super(USAGE_FAILURE.timeout, 'Genie is still reading this account. Try again in a moment.'); }
+}
+
 /** What a reading is given: `signal` = leave as soon as you can, somebody waits; `gone(p)` = its process has left only when `p` settles. */
 export interface CliReading {
     readonly signal: AbortSignal;
@@ -49,7 +54,7 @@ export class CliReadings {
     constructor(hold: ProviderHold, log: (line: string) => void, freed: () => void = () => {}) { this.#hold = hold; this.#log = log; this.#freed = freed; }
 
     /** `folder`: the account's own, `null` = the provider's default one; absent = it touches no account's. */
-    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>, folder?: string | null, givesWay = false): Promise<T> {
+    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>, folder?: string | null, givesWay = false, _waitMs = Infinity): Promise<T> {
         const place = folder === undefined ? null : this.#folder(provider, folder), asks = place?.asks;
         for (;;) {
             // Looked at again after each wait: it may be held anew before this went on.

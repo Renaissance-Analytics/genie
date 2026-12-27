@@ -96,6 +96,30 @@ export function claudeSignedInByView(account: Pick<AccountRecord, 'id' | 'provid
     return accounts.some((a) => a.provider === account.provider && a.configDir === undefined && view[a.id]?.signedIn === true) ? false : null;
 }
 
+/** How old the last answer of a folder may be when that folder is not free to ask again: a reading asks as it begins, and is over sooner than this. */
+export const SAID_LATELY_MS = 120_000;
+
+export interface WhoPorts<T> {
+    readonly ask: (dir: string | null) => Promise<T>;
+    /** A turn in that folder; it fails as `StillThere` when none came in `waitMs`. */
+    readonly turn: (dir: string | null, ask: () => Promise<T>, waitMs: number) => Promise<T>;
+    readonly log: (line: string) => void;
+}
+
+/**
+ * WHO IS SIGNED IN IN A FOLDER, ASKED IN TURN (Tynn #1378), and what was said last. The person's Switch waits a moment for a reading there
+ * to leave; when it stays, nothing is run beside it: the reading asked the same question as it began, and that answer counts.
+ */
+export class WhoSignedIn<T> {
+    readonly #p: WhoPorts<T>;
+
+    constructor(ports: WhoPorts<T>) { this.#p = ports; }
+    ask(dir: string | null): Promise<T> { return this.#p.ask(dir); }
+    inTurn(dir: string | null, waitMs = Infinity): Promise<T> { return this.#p.turn(dir, () => this.ask(dir), waitMs); }
+    soon(dir: string | null, waitMs: number): Promise<T> { return this.inTurn(dir, waitMs); }
+    forget(): void {}
+}
+
 /** What an offer of a switch needs of each account: only one the last read says is signed in is offered (Tynn #1160; Codex, issue #860), and paid by a subscription (Tynn #1205). */
 export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<Partial<Record<string, Readonly<Record<string, NonNullable<PaymentFacts['live']> & { readonly signedIn: boolean }>>>>>): KnownAccount[] {
     return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, signedIn: claudeSignedInByView(a, all, views[a.provider] ?? {}), payment: accountPayment({ live: views[a.provider]?.[a.id], plan: a.identity.plan, method: a.method }), ...(a.identity.email === null && a.configDir === undefined && views[a.provider]?.[a.id] === undefined ? { nobody: true as const } : {}) }));
@@ -139,7 +163,7 @@ abstract class AccountsLive {
     }
 
     /** The view, read again first unless that was done in the last `maxAgeMs` (0: always). What it costs is said before a switch (Tynn #1205). */
-    async upToDate(maxAgeMs: number, now = Date.now()): Promise<Readonly<Record<string, ClaudeAccountLive>>> {
+    async upToDate(maxAgeMs: number, now = Date.now(), _waitMs = Infinity): Promise<Readonly<Record<string, ClaudeAccountLive>>> {
         if (this.#running !== null || now - this.#at >= maxAgeMs) await this.refresh();
         return this.view();
     }
