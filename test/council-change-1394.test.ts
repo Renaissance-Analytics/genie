@@ -220,7 +220,7 @@ describe('the person’s answer', () => {
         const [item] = r.items();
         const request = item!.id.split(':')[1]!;
         // As the write leaves it, with nothing said yet.
-        await r.councils.desk.change(r.council.id, { request, by: 'agent-a', add: [{ agent: 'agent-d', subjects: { ui: ['style'] } }], remove: [], change: [] }, () => true);
+        await r.councils.desk.change(r.council.id, { request, by: 'agent-a', add: [{ agent: 'agent-d', subjects: { ui: ['style'] }, asked: {} }], remove: [], change: [] }, () => true);
         r.restart();
         await r.genie().notices.tick();
         expect(r.items()).toEqual([]);
