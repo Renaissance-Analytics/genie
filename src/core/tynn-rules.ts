@@ -245,8 +245,8 @@ export function editableKeys(c: RulesCatalogue, scope: 'repository' | 'agent'): 
     return out;
 }
 
-/** Every key an override may select, as tynn.ai lists them: the overridable fixed keys, the permissions, the approval grid. */
-export function overridableKeys(c: RulesCatalogue): { key: string; label: string }[] {
+/** Every key the catalogue can put together, with its label: the overridable fixed keys, the permissions, the approval grid. */
+function namedKeys(c: RulesCatalogue): { key: string; label: string }[] {
     const out = c.keys.filter((k) => k.overridable).map((k) => ({ key: k.key, label: k.label }));
     for (const p of c.permissions) out.push({ key: p.key, label: `Allowed: ${p.label}` });
     if (c.approvalSurfaces.length > 0 || c.approvalActions.length > 0) out.push({ key: 'approvals.default', label: 'Approvals: default' });
@@ -257,13 +257,27 @@ export function overridableKeys(c: RulesCatalogue): { key: string; label: string
     return out;
 }
 
-/** A short label for any rule key, from the catalogue (the key itself when it has none). */
+/**
+ * Every key an override may select, as tynn.ai lists them. Not every action of the approval grid is asked on every surface:
+ * only those Tynn names in `overridable` are offered, the others decide nothing and are refused (Tynn #1400).
+ */
+export function overridableKeys(c: RulesCatalogue): { key: string; label: string }[] {
+    return namedKeys(c).filter((k) => keyIsOverridable(c, k.key));
+}
+
+/**
+ * A short label for any rule key, from the catalogue (the key itself when it has none). Also for one that is not offered
+ * any more: an override stored under it is still listed, and can be cleared.
+ */
 export function ruleLabel(c: RulesCatalogue, key: string): string {
     const fixed = c.keys.find((k) => k.key === key);
     if (fixed) return fixed.label;
     const suffix = / \(([a-z]+)\)$/.exec(key);
     if (suffix) { const base = key.slice(0, suffix.index); const label = ruleLabel(c, base); if (label !== base) return `${label} (${suffix[1]})`; }
-    return overridableKeys(c).find((k) => k.key === key)?.label ?? key;
+    const named = namedKeys(c).find((k) => k.key === key);
+    if (named) return named.label;
+    const surface = c.approvalSurfaces.find((s) => key.startsWith(`approvals.${s.surface}.`));
+    return surface ? `Approvals: ${surface.label}, ${key.slice(`approvals.${surface.surface}.`.length)}` : key;
 }
 
 /** A rule value as short text, as tynn.ai shows it. */
@@ -342,7 +356,7 @@ export function keyIsOverridable(c: RulesCatalogue, key: string): boolean {
 /** Select an override (rules.override.select): an overridable key, the agent, the repository and a reason, at overrides_revision. */
 export function overrideSelectBody(c: RulesCatalogue, o: { agentId: string; repositoryId: string; key: string; reason: string }, revision: number): Built {
     if (o.agentId === '' || o.repositoryId === '') return { ok: false, reason: 'Choose the agent and the repository.' };
-    if (!keyIsOverridable(c, o.key) || !overridableKeys(c).some((k) => k.key === o.key)) return { ok: false, reason: `${o.key || 'That rule'} cannot be overridden.` };
+    if (!overridableKeys(c).some((k) => k.key === o.key)) return { ok: false, reason: `${o.key || 'That rule'} cannot be overridden.` };
     const reason = o.reason.trim();
     if (reason === '') return { ok: false, reason: 'Say why: an override needs a reason.' };
     return { ok: true, body: { agent_id: o.agentId, repository_id: o.repositoryId, key: o.key, reason, expected_revision: revision } };
