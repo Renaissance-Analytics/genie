@@ -12,7 +12,7 @@ import { PRIVATE_FILE, writeJsonAtomic } from '../src/main/store.js';
  * person's only while it is still empty, and has its name only once it is whole.
  */
 const TEXT = 'text-0123456789abcdef';
-const seen = vi.hoisted(() => ({ watched: false, writes: [] as Array<{ path: string; own: boolean }>, noPermissions: false }));
+const seen = vi.hoisted(() => ({ watched: false, writes: [] as Array<{ path: string; own: boolean }>, noPermissions: false, full: false }));
 vi.mock('node:fs/promises', async (original) => {
     const real = await original<typeof import('node:fs/promises')>();
     const look = async (path: unknown, text: unknown): Promise<void> => {
@@ -26,7 +26,7 @@ vi.mock('node:fs/promises', async (original) => {
         open: async (...args: Parameters<typeof real.open>) => {
             const handle = await real.open(...args);
             const write = handle.writeFile.bind(handle);
-            return Object.assign(handle, { writeFile: async (...given: Parameters<typeof write>) => { await look(args[0], given[0]); await write(...given); } });
+            return Object.assign(handle, { writeFile: async (...given: Parameters<typeof write>) => { await look(args[0], given[0]); if (seen.full) throw new Error('no space left'); await write(...given); } });
         },
     };
 });
@@ -42,7 +42,7 @@ const watching = async (run: () => Promise<unknown>): Promise<boolean[]> => {
 };
 
 let dir: string;
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-private-json-')); seen.noPermissions = false; });
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-private-json-')); seen.noPermissions = false; seen.full = false; });
 afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
 
 describe('a private JSON file', () => {
@@ -83,6 +83,15 @@ describe('a private JSON file', () => {
         expect(JSON.parse(await readFile(file, 'utf8')), 'CONTROL: the next write goes through').toEqual({ text: TEXT });
     }, 60_000);
 
+    it('leaves nothing beside it when the write itself fails, and the old one stays', async () => {
+        const file = join(dir, 'services.json');
+        await writeFile(file, '{"old":true}');
+        seen.full = true;
+        await expect(writeJsonAtomic(file, { text: TEXT }, PRIVATE_FILE)).rejects.toThrow('no space left');
+        expect(await readFile(file, 'utf8')).toBe('{"old":true}');
+        expect(await readdir(dir)).toEqual(['services.json']);
+    }, 60_000);
+
     it('written by many at once holds the last, and is the person’s only', async () => {
         const file = join(dir, 'services.json');
         await Promise.all(Array.from({ length: 8 }, (_, n) => writeJsonAtomic(file, { n }, PRIVATE_FILE)));
@@ -111,6 +120,15 @@ describe('the file doctor mode leaves for Claude Code', () => {
         expect(said).toHaveLength(1);
         expect(said[0]).toContain('doctor-mcp.json');
         expect(said[0]).not.toContain(TEXT);
+    });
+
+    // CI: WINDOWS ONLY. Elsewhere a folder nothing private can be made in takes no other file either.
+    it.runIf(process.platform === 'win32')('is there on a drive that keeps no permissions too', async () => {
+        const said: string[] = [];
+        seen.noPermissions = true;
+        await keepDoctorEndpoint(dir, endpoint, 'connect like this', (line) => { said.push(line); });
+        expect(said).toEqual([]);
+        expect(JSON.parse(await readFile(join(dir, 'doctor-mcp.json'), 'utf8'))).toEqual({ ...endpoint, connect: 'connect like this' });
     });
 
     it('is written that way by doctor itself', () => {
