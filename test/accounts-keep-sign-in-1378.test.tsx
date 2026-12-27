@@ -538,6 +538,21 @@ describe('a reading gives way to an agent that wants to start', () => {
         expect([await asked, j.p.state(ID), j.w.reads, j.r.logs]).toEqual(['skipped', null, 1, []]);
     });
 
+    it('Genie\'s own, cut short: the card is let go at once, not only when its process has left', async () => {
+        vi.useFakeTimers();
+        const j = joined();
+        const asked = j.p.request(studio);
+        await tick();
+        j.agent();
+        j.h.open['read 1']!.fail(new UsageReadError(USAGE_FAILURE.ended, 'ended'));
+        await tick(100);
+        expect([j.w.started, j.p.state(ID)]).toEqual([null, null]);
+        expect(await Promise.race([asked, Promise.resolve('still waiting')])).toBe('skipped');
+        j.h.open['read 1']!.left();
+        await tick(100);
+        expect([j.w.started, j.w.reads]).toEqual([100, 1]);
+    });
+
     it('Genie\'s own, decided on while an agent asks: it does not begin, and is asked for again at the next occasion', async () => {
         vi.useFakeTimers();
         let paid!: (costs: boolean) => void;
@@ -739,6 +754,13 @@ describe('an account whose agents all rest is read', () => {
         // A second message in the same turn waits for nothing.
         w.host.prompt(w.atlas.id, 'And this', 'you');
         expect(w.runs[0]!.prompts).toHaveLength(2);
+        // Not for a reading the person asked for during it either: the agent works in that folder already.
+        const theirs = w.p.request(w.from, { manual: true });
+        await vi.waitFor(() => expect(w.h.began).toEqual(['read 1', 'read 2']), 5_000);
+        w.host.prompt(w.atlas.id, 'And that', 'you');
+        expect([w.h.open['read 2']!.signal.aborted, w.runs[0]!.prompts.length]).toEqual([false, 3]);
+        w.h.open['read 2']!.answer('30%'); w.h.open['read 2']!.left();
+        expect(await theirs).toBe('read');
         await w.end();
     }, 20_000);
 
