@@ -41,6 +41,8 @@ export interface TakeOverServicePorts {
     /** Why the terminal just opened was not started, or `null` once it was (`TerminalHost.startRefusal`). */
     startRefusal?(terminalId: string): Promise<string | null>;
     onChange(view: TakeOverView): void;
+    /** A new one is being opened: a session's start that still waits does not follow it (Tynn #1277). */
+    opening?(record: AgentRecord): void;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly now?: () => number;
 }
@@ -71,6 +73,7 @@ export class TakeOverService {
         if (!asked.ok) return asked;
         // Already open: found, and nothing is made for it.
         if (this.#ports.host.probe(asked.record.id) !== null) return this.#ports.host.start(asked.record, asked.path, '', { window: false });
+        this.#ports.opening?.(asked.record);
         const caller = `takeover_${randomUUID()}`;
         const launch = await this.#ports.launchFor(asked.record, caller);
         if (!launch.ok) return launch;

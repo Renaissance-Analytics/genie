@@ -45,6 +45,7 @@ import { useSiteActions, type SitePending, type SiteRefusal } from '../site-acti
 import { useWorking, type Working } from '../working.js';
 import type { RemoteState } from '../remote-bridge.js';
 import type { KnownHost } from '../remote-session.js';
+import { LockAskLine } from './LockAskLine.js';
 import { agoText } from '../../core/remote-window.js';
 import type { HostUpgradeStep } from '../../core/host-upgrade.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
@@ -959,9 +960,9 @@ export function DeleteDataConfirm({ instance, workspaces, onAction, onCancel }: 
             {verdict.allowed ? (
                 <>
                     <span>Removes {instance.engine} {instance.version} and deletes {verdict.deletes}. This cannot be undone.</span>
-                    <Button size="xs"
+                    <Button size="xs" color="red"
                         type="button"
-                        className="ml-auto rounded-lg bg-[var(--danger)] px-2.5 py-1 text-[13px] text-white"
+                        className="ml-auto rounded-lg px-2.5 py-1 text-[13px]"
                         onClick={() => onAction({ kind: 'services.remove', serviceId: instance.id, deleteData: true, ...(holder ? { workspaceId: holder } : {}) })}
                     >
                         Delete the data
@@ -3142,7 +3143,7 @@ function HostUpgradeRow({ host, upgrade, onUpgradeHost }: { host: string; upgrad
  * own window, the row moves on without a relaunch. While Genie's Install is under way it is the same button, busy and
  * disabled: nothing moves, and a second click opens no second installer (Tynn #748).
  */
-function TailscaleRow({ tailscale, outcome, host, browse, onAction, button }: { tailscale: NonNullable<RemoteSection['tailscale']>; outcome: string | null; host: string; browse: boolean; onAction: SurfaceProps['onAction']; button: string }) {
+function TailscaleRow({ tailscale, outcome, browse, onAction, button }: { tailscale: NonNullable<RemoteSection['tailscale']>; outcome: string | null; browse: boolean; onAction: SurfaceProps['onAction']; button: string }) {
     const askRead = useRef(onAction);
     askRead.current = onAction;
     useEffect(() => {
@@ -3152,12 +3153,13 @@ function TailscaleRow({ tailscale, outcome, host, browse, onAction, button }: { 
         return () => window.removeEventListener('focus', read);
     }, []);
     const installing = tailscale.installing === true;
+    const tailnetName = tailscale.self?.dnsName || tailscale.self?.hostname;
     return (
         <div data-tailscale={tailscale.state} className="flex flex-wrap items-center gap-3 text-sm">
             <span className="font-medium">Tailscale</span>
             {tailscale.state === 'running' ? (
                 <>
-                    <span>Connected as <span className="font-mono">{tailscale.self?.dnsName ?? tailscale.self?.hostname ?? host}</span></span>
+                    {tailnetName ? <span>Connected as <span className="font-mono">{tailnetName}</span></span> : <span>Connected</span>}
                     {browse ? <span className="text-xs text-[var(--fg-3)]">{tailscale.peers.length} {tailscale.peers.length === 1 ? 'device' : 'devices'} on your tailnet</span> : null}
                 </>
             ) : (
@@ -3273,6 +3275,7 @@ function MachineLockedNotice({ lock, removed, tooOld, onNavigate }: { lock: Mach
             <div className="min-w-0 flex-1">
                 <p className="text-[13px] font-semibold">This computer is locked</p>
                 <p className="text-xs text-[var(--fg-3)]">No device can connect to it or pair with it. {next}</p>
+                {state === 'locked' ? <LockAskLine tynn={lock.tynn} /> : null}
             </div>
             {state === 'locked' ? <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" href={lock.url} target="_blank" rel="noreferrer" data-action="machine-unlock">Unlock on {lock.tynn}</Button>
                 : state === 'signed-out' ? button('Sign in to Tynn', 'genie://settings/tynn', 'machine-lock-sign-in')
@@ -3321,7 +3324,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                     {remote.firewall ? <FirewallRow rule={remote.firewallRule ?? null} enabled={remote.enabled} outcome={remote.firewallOutcome ?? null} onAction={onAction} button={button} /> : null}
                     {/* TAILSCALE (Tynn #821; Genie 1's tailscale.status / install / up): remote access runs over the tailnet, so
                         where Tailscale stands, and the one action that moves it on. */}
-                    {remote.tailscale ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} host={remote.host} browse={browse} onAction={onAction} button={button} /> : null}
+                    {remote.tailscale ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} browse={browse} onAction={onAction} button={button} /> : null}
                     {/* THE TYNN NETWORK (Tynn #836): this machine registered with Tynn as a workstation — what a share, the
                         relay and the Tynn workstations list stand on — or why it is not. */}
                     {remote.tynnWorkstation ? (
@@ -3376,7 +3379,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                                                     <span data-device-expiry-alert="" role="img" aria-label={expiry} className="px-1 text-[14px] font-bold leading-none text-[var(--warning)]">!</span>
                                                 </Tooltip>
                                             ) : null}
-                                            <span className="font-mono text-xs text-[var(--fg-4)]">paired {d.pairedAt} · seen {d.lastSeenAt}</span>
+                                            <span className="text-xs text-[var(--fg-4)]" title={`Paired ${new Date(d.pairedAt).toLocaleString()}, last seen ${new Date(d.lastSeenAt).toLocaleString()}`}>Paired {agoText(Date.parse(d.pairedAt), now)} · seen {agoText(Date.parse(d.lastSeenAt), now)}</span>
                                             {soon ? <Button size="xs" type="button" data-action="repair-device" className={`ml-auto ${button}`} onClick={() => onAction({ kind: 'remote.issuePin', replaces: d.id })}>Re-pair</Button> : null}
                                             <Button size="xs" type="button" className={`${soon ? '' : 'ml-auto '}${button}`} onClick={() => onAction({ kind: 'remote.revokeDevice', deviceId: d.id })}>Revoke</Button>
                                         </li>

@@ -375,6 +375,7 @@ const ANSWERED_ALONE: readonly unknown[] = ['inbox.thread', 'inbox.search', 'inb
 
 const isSetMode = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setMode';
 const isSetAgentMail = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setAgentMail';
+const isAskLock = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.askLock';
 const isAnswerPair = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.answerPair';
 
 export class RemoteHost {
@@ -413,6 +414,7 @@ export class RemoteHost {
     #pin: { code: string; expiresAt: number } | null = null;
     /** Locked at Tynn (Tynn #1351): no paired device is let in, and nobody pairs. Not `#locked`, which refuses changes and lets people look. */
     #machineLock: MachineLockView | null = null;
+    #lockAsk: (() => Promise<boolean>) | null = null;
     /** Why the last PIN went without pairing, for Settings (Tynn #751). */
     #pinEnded: PinEnded | null = null;
     /** Ends the PIN on screen at its expiry (Tynn #751): a lapse is told, never found out from the device. */
@@ -668,6 +670,13 @@ export class RemoteHost {
     }
 
     machineLock(): MachineLockView | null { return this.#machineLock; }
+    /** Who asks Tynn now whether this machine is still locked (Tynn #1355); `false` = Tynn did not answer. */
+    setLockAsk(ask: () => Promise<boolean>): void { this.#lockAsk = ask; }
+    /** There is a lock to ask about, and somebody who asks. */
+    asksLock(): boolean { return this.#machineLock !== null && this.#lockAsk !== null; }
+    async askLock(): Promise<void> {
+        if (!this.#lockAsk || !(await this.#lockAsk())) throw new Error('Tynn did not answer');
+    }
 
     /**
      * THIS MACHINE IS LOCKED, OR NOT ANY MORE (Tynn #1351). Everybody who came in with a PIN is cut off: their windows, Take Over
@@ -1485,6 +1494,9 @@ export class RemoteHost {
 
         // Whose agents may write here (Tynn #1268), the same: nobody turns their own back on.
         if (method === 'features.act' && isSetAgentMail(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`whose agents may write to ${this.#hostName} is set on its own screen, never from another device`);
+
+        // Whether this machine is still locked at Tynn (Tynn #1355), the same: it is asked for the person at its screen.
+        if (method === 'features.act' && isAskLock(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`whether ${this.#hostName} is still locked is asked on its own screen, never from another device`);
 
         // A phone has no terminals (genie#1346): refused here, before anything on the host is asked.
         if (connection.profile === 'mobile' && PHONE_REFUSES(method)) return refuse(`a phone has no terminals; open one on ${this.#hostName}`);

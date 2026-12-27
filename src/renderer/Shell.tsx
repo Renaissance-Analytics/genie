@@ -1,3 +1,4 @@
+import type { FilesWaiting } from '../core/unsaved-files.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './components/AgentReadState.js';
 import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
@@ -7,6 +8,7 @@ import { useHostSays } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
+import { ApprovalsBehindContext, type ApprovalsBehind } from './approval-behind.js';
 import { OnPageContext, useDrawnOnPage } from './on-page.js';
 import type { TynnTabHost } from '../core/tynn-pages.js';
 import type { TynnUpdateControls } from '../core/tynn-update-notice.js';
@@ -78,7 +80,7 @@ import { councilWaitingHere } from '../core/council-deck.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
 import { ComplianceTab, type ComplianceBodyProps } from './components/CompliancePage.js';
 import { Reading } from './components/compliance-parts.js';
-import { KeptPlace, KeptTabs } from './kept-tabs.js';
+import { KeptPlace, KeptTabs, ShownContext } from './kept-tabs.js';
 import { waitingHere } from '../core/compliance-view.js';
 import type { SiteGuest } from './components/hosting-rows.js';
 import type { SharedSitesView } from './shared-sites-view.js';
@@ -323,6 +325,8 @@ export interface ShellProps {
     onToggleFilesPin?: ((workspaceId: string) => void) | undefined;
     /** Workspaces whose file panel is in its own window (§4.3): the dock holds a bar, not the panel. */
     filesPopped?: readonly string[] | undefined;
+    /** The files windows that wait for the person, and about what (Tynn #1312). */
+    filesWaiting?: readonly FilesWaiting[] | undefined;
     onPopOutFiles?: ((workspaceId: string) => void) | undefined;
     onBringBackFiles?: ((workspaceId: string) => void) | undefined;
     /** An agent is writing a file you have dirty (§4.3): the ask, and its lifting. */
@@ -574,6 +578,7 @@ function ShellBody({
     onOpenSiteInYourBrowser,
     activity,
     filesPopped = [],
+    filesWaiting = [],
     readCommits,
     loadToolOutput,
     loadAttachment,
@@ -725,6 +730,9 @@ function ShellBody({
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
     const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
+    // Those with no card drawn: where the chat and the page say it is answered, they say it is behind "+N more" (Tynn #1342).
+    const drawnIds = new Set(toasts.view.shown.map((i) => i.id));
+    const behind: ApprovalsBehind | null = scoped || toasts.view.more === 0 ? null : { ids: new Set(toasts.view.ids.filter((id) => !drawnIds.has(id))), more: toasts.view.more, show: () => toasts.expand(true) };
     // ONE REQUEST, ONE NOTICE (Tynn #1316): the small one is not said while the page, the request's card or the open chat has it.
     const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
@@ -967,6 +975,7 @@ function ShellBody({
     return (
         <WorkspaceColorsContext.Provider value={colorMap}>
         <TynnTooOldContext.Provider value={tynnTooOld}>
+        <ApprovalsBehindContext.Provider value={behind}>
         <div className="flex h-full flex-col bg-[var(--bg-0)] text-[var(--fg-1)]">
             <TitleBar
                 route={scoped ? route : address ?? route}
@@ -1326,6 +1335,7 @@ function ShellBody({
                                 startHeld={agentDetail.refusalHeld === true}
                                 heldRetry={mcpRetryOf(features.integrations?.mcp.problem, readOnly ? undefined : onFeature)}
                                 coming={comingOf(snapshot, agentDetail.agent.id)}
+                                waiting={snapshot.agents.find((a) => a.id === agentDetail.agent.id)?.waiting}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
                                 tynnKey={agentDetail.tynnKey}
                                 tynnSync={agentDetail.tynnSync}
@@ -1452,6 +1462,7 @@ function ShellBody({
                             // The chat holds the side for good: a workspace's file panel shows inline (or pops out), never pinned.
                             filesPinned={false}
                             filesPopped={filesPopped.includes(parsed.workspaceId)}
+                            filesWaiting={filesWaiting.find((w) => w.workspaceId === parsed.workspaceId)?.paths}
                             onPopOutFiles={onPopOutFiles ? () => onPopOutFiles(parsed.workspaceId) : undefined}
                             onBringBackFiles={() => onBringBackFiles?.(parsed.workspaceId)}
                             onPauseAgent={readOnly ? undefined : onPauseAgent}
@@ -1585,6 +1596,7 @@ function ShellBody({
                         />
                     )}
                     <ErrorBoundary surface="Chat" resetKeys={[chatThread?.agentId ?? null]}>
+                    <ShownContext.Provider value={chatPlace !== 'folded'}>
                     <ChatFlyout
                         // Mid-turn: a message typed now waits out the undo window first (Tynn #745).
                         busy={chatSession?.running === true && chatSession.turnState === 'working'}
@@ -1647,10 +1659,12 @@ function ShellBody({
                         sending={sendAll ?? null}
                         onSwitchAccount={scoped || readOnly ? undefined : onSwitchToAccount}
                     />
+                    </ShownContext.Provider>
                     </ErrorBoundary>
                 </div>
             </div>
         </div>
+        </ApprovalsBehindContext.Provider>
         </TynnTooOldContext.Provider>
         </WorkspaceColorsContext.Provider>
     );

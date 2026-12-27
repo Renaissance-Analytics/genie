@@ -224,7 +224,32 @@ export interface AgentRecord {
 export interface PlanStepRecord {
     readonly content: string;
     readonly status: string;
+    /** What the step waits for, in the agent's own word (Tynn #1377). Absent = nothing. */
+    readonly waits?: StepWait | undefined;
 }
+
+/** An agent here (`agent` its id, `name` as it was then), or something Genie cannot see (`what`) and until when. */
+export interface StepWait {
+    readonly agent?: string | undefined;
+    readonly name?: string | undefined;
+    readonly what?: string | undefined;
+    /** ISO, with `what` only. Absent = not said. */
+    readonly until?: string | undefined;
+    /** When the agent first said so (ISO). */
+    readonly since: string;
+}
+
+const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+/** A plan's step as Genie keeps it: its words, its status and what it waits for, and nothing else a provider put there. `null` = no step. */
+export function planStepOf(v: unknown): PlanStepRecord | null {
+    const r = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+    if (typeof r['content'] !== 'string' || typeof r['status'] !== 'string') return null;
+    const step = { content: r['content'], status: r['status'] }, w = (typeof r['waits'] === 'object' && r['waits'] !== null ? r['waits'] : {}) as Record<string, unknown>;
+    const agent = text(w['agent']), what = text(w['what']), since = text(w['since']), name = text(w['name']), until = text(w['until']);
+    if (since === undefined || (agent === undefined && what === undefined)) return step;
+    return { ...step, waits: { ...(agent ? { agent } : {}), ...(name ? { name } : {}), ...(what ? { what } : {}), ...(until && !agent ? { until } : {}), since } };
+}
+export const planStepsKept = (steps: readonly unknown[]): PlanStepRecord[] => steps.flatMap((s) => planStepOf(s) ?? []);
 
 /**
  * Whether a stored thread id is one Genie is willing to hand to a provider.

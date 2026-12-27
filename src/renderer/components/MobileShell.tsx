@@ -130,7 +130,8 @@ const BUTTON = 'rounded-lg border border-[var(--border-1)] px-3 py-2 text-sm fon
 const TOUCH = 'min-h-11 min-w-11';
 /** A question form on the phone: its options, notes and Answer at least 44 px tall; the notes at 16 px, so iOS does not zoom. */
 const QUESTION_TOUCH = '[&_button]:min-h-11 [&_textarea]:min-h-11 [&_textarea]:text-[16px]';
-const PRIMARY = 'rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-white active:opacity-80 disabled:opacity-60';
+/** With the kit's own `color="blue"`: a background given here loses to the kit's grey in the dark theme. */
+const PRIMARY = 'rounded-lg px-4 py-2.5 text-sm font-medium active:opacity-80 disabled:opacity-60';
 
 /**
  * EVERY PHONE SCREEN SCROLLS INSIDE ITSELF (the owner, 2026-11-01: "it won't scroll at all so I am stuck"). The page is
@@ -179,7 +180,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 
             {reconnecting ? <Reconnecting /> : null}
             {locked ? (
-                <p data-locked className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--warning)]">Changes are blocked on {host}: every change from here is refused until they are allowed there. You can still look.</p>
+                <p data-locked className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--warning)]">Changes are blocked on {host}: every change from here is refused until somebody there allows them again. You can still look.</p>
             ) : null}
             {locked ? null : <OnlyLookLine className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />}
             {refusal ? (
@@ -542,7 +543,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     // takes full control of it: said by its name, never a button here that could only refuse.
     const instead = start && hostName ? insteadOnPhone(start, hostName, readOnly ? 'look' : fullControl ? 'all' : 'workspace') : undefined;
     // One way to start it: the card's own, and none on a phone that only reads.
-    const startHere = !running && !readOnly && !(panel === 'chat' && start && (onFixStart || instead));
+    const startHere = !running && !readOnly && !comingSaid?.now && !(panel === 'chat' && start && (onFixStart || instead));
     // Held by its provider's limit (Tynn #794): the same words as every surface, and Resume now.
     const held = limitWords(detail.session?.limit);
     /** Any other failure, as the desktop's chat says it (Tynn #1220): the header has only the word. A limit has its own line. */
@@ -698,7 +699,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ))}
                 </section>
             ) : null}
-            {panel !== 'agents' && (running || unsent || startHere) ? (
+            {panel !== 'agents' && (running || unsent || startHere || readOnly) ? (
                 <footer className="shrink-0 border-t border-[var(--border-1)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                     <OnlyLookLine className="mb-2" />
                     {running || unsent ? (
@@ -730,11 +731,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                                     <input type="file" multiple data-attach="file" className="hidden" onChange={pick} />
                                 </label>
                                 <span className="flex-1" />
-                                <Button size="xs" type="submit" data-action="send-prompt" disabled={sending} className={`${PRIMARY} min-h-11`}>{sending ? 'Sending…' : 'Send'}</Button>
+                                <Button size="xs" color="blue" type="submit" data-action="send-prompt" disabled={sending} className={`${PRIMARY} min-h-11`}>{sending ? 'Sending…' : 'Send'}</Button>
                             </div>
                         </form></LookOff>
                     ) : null}
-                    {!startHere ? null : <HostButton action="agent.start" of={detail.agent.id} during={detail.session?.startedAt} size="xs" type="button" data-action="start-agent" run={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</HostButton>}
+                    {!startHere ? null : <HostButton action="agent.start" of={detail.agent.id} during={detail.session?.startedAt} size="xs" color="blue" type="button" data-action="start-agent" run={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</HostButton>}
                 </footer>
             ) : null}
         </div>
@@ -864,7 +865,7 @@ export function MobileFileView({ path, preview, onBack }: { path: string; previe
                     <div data-preview="pdf" className="flex flex-col items-center gap-3 p-6 text-center text-[13px] text-[var(--fg-3)]">
                         <Icon name="file-text" size="lg" />
                         {/* A blob: object URL (createObjectURL, the PWA's https origin): react-fancy 5.72.0+ accepts it in Button's link form. */}
-                        <Button size="xs" href={preview.url} target="_blank" rel="noreferrer" data-action="open-pdf" className={PRIMARY}>Open {name}</Button>
+                        <Button size="xs" color="blue" href={preview.url} target="_blank" rel="noreferrer" data-action="open-pdf" className={PRIMARY}>Open {name}</Button>
                         <span>It opens in this phone’s own PDF viewer.</span>
                     </div>
                 ) : preview.kind === 'other' ? (
@@ -944,7 +945,7 @@ export function MobilePair({ host, refusal, connecting, onConnect, waiting = nul
                             <p data-mobile-waiting="" role="status" className="text-center text-xs text-[var(--fg-2)]">{`Press Allow on ${host} to finish pairing · ${timeLeftWords(waiting.expiresAt - now)}`}</p>
                         ) : null}
                         {refusal ? <p data-refusal className="text-xs text-[var(--danger)]">{refusal}</p> : null}
-                        <Button size="xs" type="submit" disabled={connecting || waiting !== null} className="rounded-lg bg-[var(--primary)] px-3 py-2 text-sm font-medium text-white disabled:opacity-60">{waiting ? 'Waiting for Allow…' : connecting ? 'Connecting…' : 'Connect'}</Button>
+                        <Button size="xs" color="blue" type="submit" disabled={connecting || waiting !== null} className="rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-60">{waiting ? 'Waiting for Allow…' : connecting ? 'Connecting…' : 'Connect'}</Button>
                     </form>
                 </div>
             </div>
