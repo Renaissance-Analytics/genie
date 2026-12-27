@@ -2555,7 +2555,7 @@ async function main(): Promise<void> {
     const sessionStarts = agentStart({
         start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
         find: (id) => hostRegistry.find(id), beforeStart: async (id) => { await agentSettingsNow?.beforeStart(id); }, stopping: () => shuttingDown,
-        refusal: (record) => startRefusal({ registry: hostRegistry }, record),
+        refusal: (record) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, record),
         changed: (id) => phoneRegistryNow?.touchAgent(id),
     });
     waitingStarts = sessionStarts;
