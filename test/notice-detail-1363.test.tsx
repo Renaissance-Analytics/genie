@@ -74,7 +74,11 @@ describe('the folded title', () => {
     });
 
     it('CONTROL: on the Deck it stays one line', () => {
-        const { button, label } = title(renderToStaticMarkup(<DeckOnDashboard items={[update()]} signals={QUIET} answering={null} onAnswer={() => {}} onOpenItem={() => {}} onNavigate={() => {}} now={NOW} />));
+        // An agent's to-do is the Deck's alone; Genie's own notices are pop-ups.
+        const todo: DeckItem = { ...update(), id: 'li_1', source: 'user-list', agentId: 'a1', agentName: 'Ada', workspaceId: 'w1', answer: { kind: 'inline', options: [{ id: 'done', label: 'Done', tone: 'ok' }] } };
+        const html = renderToStaticMarkup(<DeckOnDashboard items={[todo]} signals={QUIET} answering={null} onAnswer={() => {}} onOpenItem={() => {}} onNavigate={() => {}} now={NOW} />);
+        expect(html).not.toContain('data-notice-toast=');
+        const { button, label } = title(html);
         expect(button).toContain('truncate');
         expect(label).not.toContain('line-clamp-2');
     });
