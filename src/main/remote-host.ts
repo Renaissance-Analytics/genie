@@ -414,6 +414,7 @@ export class RemoteHost {
     #pin: { code: string; expiresAt: number } | null = null;
     /** Locked at Tynn (Tynn #1351): no paired device is let in, and nobody pairs. Not `#locked`, which refuses changes and lets people look. */
     #machineLock: MachineLockView | null = null;
+    #lockAsk: (() => Promise<boolean>) | null = null;
     /** Why the last PIN went without pairing, for Settings (Tynn #751). */
     #pinEnded: PinEnded | null = null;
     /** Ends the PIN on screen at its expiry (Tynn #751): a lapse is told, never found out from the device. */
@@ -669,7 +670,13 @@ export class RemoteHost {
     }
 
     machineLock(): MachineLockView | null { return this.#machineLock; }
-    setLockAsk(_ask: () => Promise<boolean>): void {}
+    /** Who asks Tynn now whether this machine is still locked (Tynn #1355); `false` = Tynn did not answer. */
+    setLockAsk(ask: () => Promise<boolean>): void { this.#lockAsk = ask; }
+    /** There is a lock to ask about, and somebody who asks. */
+    asksLock(): boolean { return this.#machineLock !== null && this.#lockAsk !== null; }
+    async askLock(): Promise<void> {
+        if (!this.#lockAsk || !(await this.#lockAsk())) throw new Error('Tynn did not answer');
+    }
 
     /**
      * THIS MACHINE IS LOCKED, OR NOT ANY MORE (Tynn #1351). Everybody who came in with a PIN is cut off: their windows, Take Over

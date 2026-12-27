@@ -1765,6 +1765,7 @@ async function main(): Promise<void> {
     applyCloud = () => { cloudNeverLocks(remoteAccessHost, relayHostService.cloud(), say); machineLock.look(); };
     applyCloud();
     // Before the tailnet listener starts: a machine locked when Genie closed lets no paired device in, whatever Tynn answers now.
+    remoteAccessHost.remote.setLockAsk(() => machineLock.askNow());
     machineLock.onChange((lock) => remoteAccessHost.remote.setMachineLock(lock));
     machineLock.start();
     void tynnOpening.then((account) => {
@@ -1785,7 +1786,6 @@ async function main(): Promise<void> {
     remoteAccessService = new RemoteAccessService(remoteAccessHost, {
         switch: { ...remoteSwitch, stop: () => remoteListen.stop() },
         send: (owner, event) => engineRef?.remoteAccessEvent(owner, event),
-        askLock: () => machineLock.askNow(),
     });
     settings.onChange((key, _value, workspaceId) => { if (key === 'remote_access' && workspaceId === undefined) void remoteSwitch.apply().catch((error: unknown) => say(`remote: ${error instanceof Error ? error.message : String(error)}`)); });
     // Opening has its own deadline; never mistake a pairing still opening for a signed-out owner.

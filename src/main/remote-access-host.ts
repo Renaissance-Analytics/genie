@@ -232,7 +232,7 @@ export class RemoteAccessHost {
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()!, asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {
@@ -291,8 +291,6 @@ export interface RemoteAccessServicePorts {
     readonly switch: { apply(): Promise<void>; restart(): Promise<void>; stop(): Promise<void> };
     /** To one window (`owner`), or every local window (`null`). */
     readonly send: (owner: string | null, event: RemoteAccessEvent) => void;
-    /** Ask Tynn now whether this machine is still locked (Tynn #1355); false = it did not answer. */
-    readonly askLock?: () => Promise<boolean>;
 }
 
 /**
@@ -331,9 +329,7 @@ export class RemoteAccessService {
             case 'revokeDevice': return a.revokeDevice(String(args[0]));
             case 'lock': a.lock(); return true;
             case 'unlock': a.unlock(); return true;
-            case 'askLock':
-                if (!(await (this.#ports.askLock?.() ?? true))) throw new Error('Tynn did not answer');
-                return true;
+            case 'askLock': await a.remote.askLock(); return true;
             case 'setMode': {
                 const [label, mode] = args;
                 if (typeof label !== 'string' || (mode !== 'view' && mode !== 'control')) throw new Error('setMode names a person and view or control');
