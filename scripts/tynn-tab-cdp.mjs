@@ -1262,7 +1262,7 @@ try {
         await sleep(1_200);
         const table = await tableSeen();
         check(table.rows === 2 && table.heads.join(',') === 'Repository,Kind,Branch,Release cycle' && table.sideways <= 0 && table.editInView, `R1-${size}-the-table-has-no-provider-column`, table);
-        await shot(`20-${size}-repositories`);
+        for (const to of ['light', 'dark']) { await paint(to); await shot(`20-${size}-repositories-${to}`); }
         await mouse('[data-features-edit="repo-f1"]');
         await waitFor('the form', `Boolean(document.querySelector('[data-features-form="repository"]'))`, 10_000);
         await sleep(500);
