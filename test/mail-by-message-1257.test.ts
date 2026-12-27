@@ -628,7 +628,8 @@ describe('a mail.json an older Genie left that cannot be read', () => {
 
     it('one that may not be read now is left too, and asked for again after a while', async () => {
         await left(JSON.stringify({ messages: [], cursors: {} }), 3_600_000);
-        const store = await open({ copy: { quietMs: 200, longestMs: 400 } });
+        // Its own look would come after the kill and say the line waited for below, in place of the one that is tested.
+        const store = await open();
         await store.copyNow();
         kill();
         rmSync(json());
