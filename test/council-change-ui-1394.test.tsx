@@ -78,6 +78,14 @@ describe('the card', () => {
     });
 });
 
+it('WHAT IS OPEN is on the card without a press, and what the person decides is not cut', async () => {
+    const why = 'They write these files every day, and they never hear of a vote before it is over, so what they know is not in it. '.repeat(4);
+    await draw(card(item(4, { change: { ...change(4), why }, open: [{ ref: 'UI-1', gone: [], then: null }] })));
+    expect(at(ALL).textContent).toContain('Show all');
+    expect(host.textContent).toContain('UI-1 keeps the voters and weights it was opened with.');
+    expect(host.textContent).toContain('What you decide: All of it, or none of it. atlas is told.');
+});
+
 describe('on the council’s page', () => {
     const VIEW: CouncilsView = {
         stopped: null, cannot: null, agents: [], projects: ['ui'],
