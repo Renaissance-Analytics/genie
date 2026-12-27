@@ -72,6 +72,8 @@ export type AliasOutcome = { readonly kind: 'removed'; readonly copy: string } |
 /** What another Genie may still be writing is younger than this. */
 const LEFT_BEHIND_MS = 3_600_000;
 const STAGING = '.staging-';
+/** After the program's name while its file is missing: no shell starts it by that. */
+const ASIDE = '.waiting';
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
@@ -135,10 +137,11 @@ export class GenieComposer {
             const have = this.version();
             if (this.#ports.platform === 'darwin' || (this.#ports.platform === 'win32' && this.#ports.starter() === null)) return { changed: false, version: have };
             this.#tidy();
-            if (have === null && !this.#ports.phpByGenie()) return { changed: false, version: null };
+            // Genie's program in its folder says that it was wanted here, whoever's PHP it is.
+            if (have === null && !this.#ports.phpByGenie() && !this.#wasThere()) return { changed: false, version: null };
             const php = await this.#php();
             const newest = php === null ? null : await this.newest();
-            if (newest === null) return { changed: false, version: have, ...(have === null && php !== null ? { reason: this.#why = 'getcomposer.org could not be reached' } : {}) };
+            if (newest === null) return { changed: this.#stepAside(), version: have, ...(have === null && php !== null ? { reason: this.#why = 'getcomposer.org could not be reached' } : {}) };
             const intact = this.#intact();
             if (have === newest && intact) {
                 this.#placeProgram();
@@ -152,7 +155,7 @@ export class GenieComposer {
             this.#ports.log?.(`composer: ${newest} was not installed: ${failed}`);
             const current = this.#current();
             if (current !== null && current.newest !== newest) this.#place(this.#dirs.current, composerCurrentText({ ...current, newest }));
-            return { changed: false, version: have, reason: failed };
+            return { changed: this.#stepAside(), version: have, reason: failed };
         }, (reason) => ({ changed: false, version: this.version(), reason }));
     }
 
@@ -268,11 +271,32 @@ export class GenieComposer {
         return `Composer ${version} did not start with the PHP on this machine`;
     }
 
+    /** What a shell starts by the name `composer`. */
+    #program(): string { return this.#ports.platform === 'win32' ? this.#join(this.#dirs.bin, 'composer.exe') : this.#dirs.script; }
+
+    #wasThere(): boolean { return [this.#program(), this.#program() + ASIDE].some((path) => this.#ports.fs.isFile(path)); }
+
+    /**
+     * Its file is gone or changed and cannot be brought now: on the PATH before the person's own copy, Genie's program would only hide
+     * that one. It takes another name until its file is back. True when it did.
+     */
+    #stepAside(): boolean {
+        const { fs } = this.#ports;
+        const program = this.#program();
+        if (!fs.isFile(program) || this.#intact()) return false;
+        if (otherComposers(this.#ports.path(), this.#ports.platform, this.#dirs.bin, (path) => fs.isFile(path)).length === 0) return false;
+        if (fs.exists(program + ASIDE)) fs.removeTree(program + ASIDE);
+        fs.rename(program, program + ASIDE);
+        this.#ports.log?.('composer: its file is not there and could not be brought; the other copy answers until it is');
+        return true;
+    }
+
     /** What `composer` is by name: written once, and again when a newer Genie has another. */
     #placeProgram(): void {
         this.#place(this.#dirs.script, composerScript(this.#ports.platform), true);
         const starter = this.#ports.platform === 'win32' ? this.#ports.starter() : null;
-        if (starter !== null) this.#place(this.#join(this.#dirs.bin, 'composer.exe'), starter);
+        if (starter !== null) this.#place(this.#program(), starter);
+        if (this.#ports.fs.exists(this.#program() + ASIDE)) this.#forget(this.#program() + ASIDE);
     }
 
     #place(path: string, content: string | Uint8Array, runnable = false): void {
