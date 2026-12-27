@@ -97,7 +97,7 @@ try {
     await shot('01-a-real-answer');
 
     step('2', 'a second question that needs the first');
-    await until(() => cdp.evaluate(`window.genieTest.agentDetail(${JSON.stringify(added.id)}).then((d) => d?.session?.running === true && !d.session.inTurn)`), 60_000);
+    await until(() => inPage((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true && !d.session.inTurn), added.id), 60_000);
     await say('Add 1000 to the number you just gave. Answer with the number only, and use no tools.');
     check(await answers(sum + 1000) === true, `2a. it is answered from the same conversation: ${sum + 1000}`, JSON.stringify(await said()).slice(0, 300));
     await shot('02-the-same-conversation');
@@ -110,7 +110,13 @@ try {
     step('4', 'where the token is not');
     const host = hostPid(h), running = genies(h.home);
     check(holding(h.root, question).length > 0 && holding(h.root, token).length === 0, '4a. no file of this run holds the token; the same search finds the question', `${holding(h.root, question).length} file(s) hold the question`);
-    check(running.some((p) => Number(p.pid) === host) && running.length > 1 && running.every((p) => p.env.includes('GENIE2_CLAUDE_BINARY=') && !p.env.includes(token)), '4b. no process of Genie’s has it, the host included; the same reading finds a variable they do have', `${running.length} processes, host ${host}`);
+    // Each by its kind, never by its values: what it was started as, whose child it is, and yes or no.
+    const parent = (pid) => /^PPid:\s+(\d+)$/m.exec(readOr(`/proc/${pid}/status`))?.[1];
+    const under = (pid) => { for (let p = pid, n = 0; p && p !== '1' && n < 20; p = parent(p), n += 1) if (readOr(`/proc/${p}/cmdline`).includes(join(h.root, 'cli'))) return true; return false; };
+    const kinds = running.map((p) => ({ is: Number(p.pid) === host ? 'genie-host' : /--type=([a-z-]+)/.exec(p.line)?.[1] ?? (/([\w.-]+\.c?m?js)\b/.exec(p.line)?.[1] || 'main'), knows: p.env.includes('GENIE2_CLAUDE_BINARY='), token: p.env.includes(token), underClaude: under(p.pid) }));
+    for (const k of kinds) console.log(`    ${k.is}: the variable ${k.knows ? 'yes' : 'no'}, the token ${k.token ? 'YES' : 'no'}${k.underClaude ? ', started by Claude Code' : ''}`);
+    check(kinds.length > 1 && kinds.some((k) => k.is === 'genie-host' && k.knows), '4b. CONTROL: genie-host’s environment is read, and has a variable it was started with', `${running.length} processes`);
+    check(kinds.every((k) => !k.token), '4b2. no process of Genie’s has the token, the host included', kinds.filter((k) => k.token).map((k) => k.is).join(', '));
     const chatText = await inPage(() => document.body.innerText);
     check(!chatText.includes(token) && holding(OUT, token).length === 0, '4c. it is not on the page, nor in what this run leaves behind');
     code = failures.length ? 1 : 0;
