@@ -8,7 +8,7 @@ import {
     COMPONENT_TRACKS, bridgeConfig, clientBuilderConfig, launcherInstallerConfig, launcherNotices, layoutBrowser, layoutHost, layoutLauncher, layoutWindowApp, licencePaths, programName, trackTreeProblems,
 } from '../scripts/track-packages.mjs';
 import { packTrack } from '../scripts/pack-track.mjs';
-import { APP_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES } from '../scripts/third-party-notices.mjs';
+import { APP_NOTICES, BIN_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES } from '../scripts/third-party-notices.mjs';
 import { packagePlan } from '../scripts/win-sign-plan.mjs';
 import { runtimeFiles } from '../src/main/host-runtime.js';
 
@@ -27,7 +27,7 @@ const yaml = (file: string) => require('js-yaml').load(readFileSync(file, 'utf8'
 let dir: string;
 /** Where the packages take Genie's licence and the notices from (Tynn #1202): the repository's root. */
 let root: string;
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-l3-')); root = join(dir, 'root'); await put(root, { LICENSE: 'the licence', NOTICE: 'the notices', [APP_NOTICES]: 'the parts of the app', [LAUNCHER_NOTICES]: 'the parts of the launcher' }); });
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-l3-')); root = join(dir, 'root'); await put(root, { LICENSE: 'the licence', NOTICE: 'the notices', [BIN_NOTICES]: 'the parts of composer.exe', [APP_NOTICES]: 'the parts of the app', [LAUNCHER_NOTICES]: 'the parts of the launcher' }); });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 async function put(root: string, files: Record<string, string>): Promise<void> {
@@ -206,7 +206,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
             'app/node_modules/@napi-rs/keyring-own/index.js',
             'app/package.json',
             `resources/runtime/${platform === 'win32' ? 'caddy.exe' : 'caddy'}`,
-            ...(platform === 'win32' ? ['resources/bin/composer.exe'] : []),
+            ...(platform === 'win32' ? ['resources/bin/composer.exe', 'resources/bin/THIRD-PARTY-NOTICES'] : []),
         ].sort();
         expect(files).toEqual(expected);
         expect(await readFile(join(out, programName('host', platform)), 'utf8')).toBe('electron binary');
@@ -214,6 +214,8 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
         expect(await readFile(join(out, 'LICENSES.chromium.html'), 'utf8')).toBe('the credits of Chromium');
         expect(await readFile(join(out, 'resources/runtime/LICENSE.caddy.txt'), 'utf8')).toBe('Apache');
         expect(await readFile(join(out, 'THIRD-PARTY-NOTICES'), 'utf8')).toBe('the parts of the app');
+        // composer.exe holds Rust's own parts, and the list of them goes with it (Tynn #1202, #1396).
+        if (platform === 'win32') expect(await readFile(join(out, 'resources/bin/THIRD-PARTY-NOTICES'), 'utf8')).toBe('the parts of composer.exe');
         // A native file is the unpacked one: the asar holds only a stub of it.
         expect(await readFile(join(out, 'app/node_modules/@napi-rs/keyring-own/keyring.node'), 'utf8')).toBe('native keyring');
         // The bundle is the build's dist, host.js and all (the client's asar has none).
@@ -236,7 +238,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
 describe('what each package must hold, and must not', () => {
     const winHostRequired = [
         'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources/runtime/LICENSE.caddy.txt',
-        'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/dist/main/host-identity.json', 'app/package.json', 'resources/runtime/caddy.exe', 'resources/bin/composer.exe',
+        'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/dist/main/host-identity.json', 'app/package.json', 'resources/runtime/caddy.exe', 'resources/bin/composer.exe', 'resources/bin/THIRD-PARTY-NOTICES',
         'app/node_modules/@particle-academy/fancy-pty/bin/win32-x64/fancy-pty-helper.exe',
         'app/node_modules/@napi-rs/keyring-win32-x64-msvc/keyring.win32-x64-msvc.node',
         'app/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe',

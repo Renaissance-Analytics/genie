@@ -36,6 +36,8 @@ import { CADDY_MODULES, IN_CADDY, IN_RUST, caddyParts, leftOut, namedIn, readCad
 export const THIRD_PARTY_FILE = 'THIRD-PARTY-NOTICES';
 export const APP_NOTICES = 'build/third-party/THIRD-PARTY-NOTICES';
 export const LAUNCHER_NOTICES = 'build/third-party/launcher/THIRD-PARTY-NOTICES';
+/** The list of the Rust programs in the app's resources/bin: genie-launch.exe and composer.exe. */
+export const BIN_NOTICES = 'build/win-launcher/THIRD-PARTY-NOTICES';
 /** The app's list as the window reads it (src/renderer/components/LicenceRow.tsx). */
 const WINDOW_NOTICES = 'dist/renderer/assets/third-party-notices.json';
 const RULES = 'scripts/third-party-licences.json';
