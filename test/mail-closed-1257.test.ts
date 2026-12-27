@@ -115,17 +115,22 @@ describe('an agent or an app that asks', () => {
     it('is told that the mail cannot be opened, whatever it asks of its inbox', async () => {
         const inbox = await closed((s) => s.send({ from: atlas.id, to: bolt.id, text: 'read me' }));
         const attention = await AttentionStore.open(home, inbox);
+        const away = vi.fn(async () => ({ ok: true as const, messageId: 'msg_away', delivered: true, queued: false }));
         const tool = genieTools({
             inbox, attention, roster: () => roster, workspaceSlugs: () => slugs, userActive: () => true, glow: () => true, thumbsUp: () => undefined,
-            resolveCaller: () => ({ agentId: bolt.id, agentName: 'bolt', workspaceId: 'ws', workspacePath: home }),
+            resolveCaller: () => ({ agentId: bolt.id, agentName: 'bolt', workspaceId: 'ws', workspacePath: home }), crossStation: { peers: async () => [], send: away },
         }).find((t) => t.definition.name === 'agentinbox')!;
         const ask = (args: Record<string, string>) => tool.handler({ terminalId: 't', ...args }, { server: 'genie', tool: 'agentinbox', headers: {} });
-        for (const args of [{ action: 'receive' }, { action: 'receipts' }, { action: 'list' }, { action: 'send', to: 'atlas@garden', text: 'x' }, { action: 'saveAttachment', attachmentId: 'att_1', path: 'a.txt' }]) {
+        for (const args of [{ action: 'receive' }, { action: 'receipts' }, { action: 'list' }, { action: 'send', to: 'atlas@garden', text: 'x' }, { action: 'send', to: 'atlas@garden@laptop', text: 'x' }, { action: 'saveAttachment', attachmentId: 'att_1', path: 'a.txt' }]) {
             const said = await ask(args);
             expect([args.action, said.isError, CANNOT.test(said.text)]).toEqual([args.action, true, true]);
         }
+        // Nothing left for another workstation either: its answer would come to a mailbox that is not open.
+        expect(away).not.toHaveBeenCalled();
         await opens(inbox);
         expect((await ask({ action: 'receive' })).text).toContain('read me');
+        await ask({ action: 'send', to: 'atlas@garden@laptop', text: 'x' });
+        expect(away).toHaveBeenCalledOnce();
     });
 
     it('an app is told to come back, never that its message is not known, and nothing of its allowance is spent', async () => {

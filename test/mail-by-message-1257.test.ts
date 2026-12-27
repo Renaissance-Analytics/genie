@@ -335,6 +335,19 @@ describe('the first move, from a mail.json that is damaged', () => {
         expect(texts(store.all())).toEqual(['whole again']);
     });
 
+    it('it is refused when that very file can be read again', async () => {
+        const whole = JSON.stringify({ messages: [], cursors: {} }), at = new Date(Date.now() - 3_600_000);
+        await wreck(`${whole.slice(0, -1)} `, 3_600_000);
+        utimesSync(json(), at, at);
+        const store = await open(now);
+        expect(options(store)).toEqual(['Try again', 'Start with an empty mailbox']);
+        // The same size and time: which file it is does not tell the two apart.
+        writeFileSync(json(), whole);
+        utimesSync(json(), at, at);
+        expect(await store.startEmpty()).toEqual({ ok: false, reason: 'The file with the mail can be read again, so nothing was set aside. Genie opens it by itself.' });
+        expect(readdirSync(box())).toEqual(['mail.json']);
+    });
+
     it('it is not offered for a file somebody may still be writing, or one that may not be read', async () => {
         await wreck('{ "messages": [', 0);
         const store = await open(now);
@@ -443,6 +456,15 @@ describe('the copy older versions read', () => {
     it('the worker is source that runs as text, with no import of ours', () => {
         expect(MAIL_COPY_SOURCE).toContain('renameSync');
         expect(() => new Function('require', MAIL_COPY_SOURCE)).not.toThrow();
+    });
+
+    it('a file of another\'s is seen before anything is read or written: no database is opened for it', async () => {
+        await mkdir(box(), { recursive: true });
+        writeFileSync(json(), 'theirs');
+        const { Worker } = await import('node:worker_threads');
+        const worker = new Worker(MAIL_COPY_SOURCE, { eval: true, workerData: { db: join(box(), 'not-there.db'), json: json(), seen: '1:1', pid: 1 } });
+        expect(await new Promise((heard) => { worker.on('message', heard); })).toEqual({ foreign: true });
+        expect([readdirSync(box()), readFileSync(json(), 'utf8')]).toEqual([['mail.json'], 'theirs']);
     });
 });
 
@@ -615,6 +637,8 @@ describe('a mail.json an older Genie left that cannot be read', () => {
         expect(said.join()).toContain('looked at again');
         expect(readdirSync(box()).filter((n) => n.includes('damaged'))).toEqual([]);
         expect(statSync(json()).isDirectory()).toBe(true);
+        // Looked at once more and still not to be read: only what is asked for after that finds it gone.
+        await vi.waitFor(() => { expect(said.join()).toContain('was not taken over yet'); }, 10_000);
         rmdirSync(json());
         await vi.waitFor(() => { expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['here']); }, 10_000);
         await again.close();
