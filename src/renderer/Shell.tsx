@@ -1,3 +1,4 @@
+import type { FilesWaiting } from '../core/unsaved-files.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './components/AgentReadState.js';
 import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
@@ -323,6 +324,8 @@ export interface ShellProps {
     onToggleFilesPin?: ((workspaceId: string) => void) | undefined;
     /** Workspaces whose file panel is in its own window (§4.3): the dock holds a bar, not the panel. */
     filesPopped?: readonly string[] | undefined;
+    /** The files windows that wait for the person, and about what (Tynn #1312). */
+    filesWaiting?: readonly FilesWaiting[] | undefined;
     onPopOutFiles?: ((workspaceId: string) => void) | undefined;
     onBringBackFiles?: ((workspaceId: string) => void) | undefined;
     /** An agent is writing a file you have dirty (§4.3): the ask, and its lifting. */
@@ -574,6 +577,7 @@ function ShellBody({
     onOpenSiteInYourBrowser,
     activity,
     filesPopped = [],
+    filesWaiting = [],
     readCommits,
     loadToolOutput,
     loadAttachment,
@@ -1452,6 +1456,7 @@ function ShellBody({
                             // The chat holds the side for good: a workspace's file panel shows inline (or pops out), never pinned.
                             filesPinned={false}
                             filesPopped={filesPopped.includes(parsed.workspaceId)}
+                            filesWaiting={filesWaiting.find((w) => w.workspaceId === parsed.workspaceId)?.paths}
                             onPopOutFiles={onPopOutFiles ? () => onPopOutFiles(parsed.workspaceId) : undefined}
                             onBringBackFiles={() => onBringBackFiles?.(parsed.workspaceId)}
                             onPauseAgent={readOnly ? undefined : onPauseAgent}
