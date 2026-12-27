@@ -3020,6 +3020,7 @@ async function main(): Promise<void> {
     const phpCache = process.platform === 'win32' ? new PhpCacheKeeper({ ...phpCacheInputs(home), log: (line) => { say(line); lifecycleLog(line); } }) : undefined;
     if (phpCache) keepPhpCache(phpCache);
     const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
+        composerChanged: () => { void hostFeatures?.refreshComposer(); },
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {
@@ -3084,6 +3085,8 @@ async function main(): Promise<void> {
         void (async () => {
             await featureNative.php?.applyDue?.(() => {});
             await hostFeatures?.refreshToolchain(langsOf(await featureNative.older?.tidy() ?? []));
+            // Composer after the PHP it runs on: the first one, or a newer one (Tynn #1396).
+            if ((await featureNative.composer?.pass?.())?.changed) await hostFeatures?.refreshComposer();
         })().catch((error: unknown) => { say(`toolchain pass: ${error instanceof Error ? error.message : String(error)}`); });
     };
     // GENIE_PHP_PATCH_FIRST_MS: a test row photographs the panel BEFORE the pass (php-live-shots); default a minute.

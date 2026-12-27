@@ -1,6 +1,6 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { applyShellBlock, hasShellBlock, removeShellBlock, shellFilesToEdit, windowsPathHas, windowsPathWith, windowsPathWithout } from '../core/machine-path.js';
+import { applyShellBlock, hasShellBlock, removeShellBlock, shellBlockLacks, shellFilesToEdit, windowsPathHas, windowsPathWith, windowsPathWithout } from '../core/machine-path.js';
 import { couldNotBe, LeftAlone, readPersonsFileSync } from './persons-file.js';
 import type { CommandRunner } from './toolchain-prober.js';
 
@@ -78,12 +78,23 @@ function shellTexts(ports: MachinePathPorts): { texts: Map<string, string | null
 
 /** Whether the entries are on the machine's PATH now, and where. */
 export async function machinePathStatus(ports: MachinePathPorts): Promise<{ applied: boolean; where: string[]; missing?: string[] }> {
+    const later = ports.later ?? [];
+    const on = (where: string[], missing: string[]) => ({ applied: true, where, ...(missing.length > 0 ? { missing } : {}) });
     if (ports.platform === 'win32') {
         const raw = await readWindowsPath(ports);
-        return raw !== null && windowsPathHas(raw, ports.entries) ? { applied: true, where: [WHERE_WINDOWS] } : { applied: false, where: [] };
+        if (raw === null || !windowsPathHas(raw, ports.entries.filter((e) => !later.includes(e)))) return { applied: false, where: [] };
+        return on([WHERE_WINDOWS], later.filter((e) => !windowsPathHas(raw, [e])));
     }
-    const where = shellFiles(ports).filter((f) => { try { return hasShellBlock(ports.fs.readText(f)); } catch { return false; } });
-    return { applied: where.length > 0, where };
+    const lacks = new Set<string>();
+    const where = shellFiles(ports).filter((f) => {
+        try {
+            const text = ports.fs.readText(f);
+            if (text === null || !hasShellBlock(text)) return false;
+            for (const e of shellBlockLacks(text, later)) lacks.add(e);
+            return true;
+        } catch { return false; }
+    });
+    return where.length > 0 ? on(where, later.filter((e) => lacks.has(e))) : { applied: false, where };
 }
 
 /** APPLY — only on the person's click. Idempotent; each write read back. */

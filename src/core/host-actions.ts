@@ -61,6 +61,8 @@ export const HOST_ACTIONS = {
     'mcp.retry': progress,
     'repo.locate': check,
     'toolchain.check': check,
+    'toolchain.composer-alias': answer,
+    'toolchain.composer-install': answer,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,

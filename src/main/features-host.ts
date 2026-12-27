@@ -469,6 +469,15 @@ export class HostFeatures {
         await this.#reprobe(langs.flatMap(rowsOfLang));
     }
 
+    /** Genie's Composer came or was updated by itself (Tynn #1396): read again, for every caller. */
+    async refreshComposer(): Promise<void> {
+        const view = await this.ports.machine?.effects.toolchain?.composer?.view();
+        if (!view || this.#closed) return;
+        this.#shared = { ...this.#shared, toolchainComposer: view };
+        this.#changed();
+        await this.#reprobe(['composer']);
+    }
+
     /** A tool came on this machine outside the Toolchain (an agent's start found its CLI): its row is read again. */
     toolFound(tool: string): void { void this.#reprobe([tool]); }
 
@@ -536,7 +545,7 @@ function needsPresentation(action: FeatureAction): boolean {
         || ((action.kind === 'deck.answer' || action.kind === 'deck.answerForm') && typeof action.item?.id === 'string' && action.item.id.startsWith(MAIN_ERROR_DECK_PREFIX));
 }
 
-const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept'] as const;
+const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer'] as const;
 export type SharedToolchain = Partial<Pick<FeatureState, (typeof SHARED_TOOLCHAIN)[number]>>;
 
 /** A caller's state with the host's newest lists in place of its own, for each the host has one of (Tynn #1066, #1237). */

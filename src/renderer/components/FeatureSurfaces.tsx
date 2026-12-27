@@ -1865,6 +1865,8 @@ function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card
                 <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
             ) : card.key === 'playwright' && tc.playwright ? (
                 <PlaywrightBrowsers playwright={tc.playwright} busy={busy} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === 'playwright')} />
+            ) : card.key === 'composer' && tc.composer ? (
+                <ComposerPanel composer={tc.composer} busy={busy} onAction={onAction} />
             ) : (
                 <section data-tool-panel={card.key} className="flex flex-col gap-1 px-5 py-3.5 text-sm">
                     <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">On this machine</h4>
@@ -2093,6 +2095,54 @@ function PlaywrightBrowsers({ playwright, busy, onAction, refusals = [] }: { pla
     );
 }
 
+/** Composer (Tynn #1396): Genie's own, the other copies by their folder, and the old aliases that go past it, each taken out on its own yes. */
+function ComposerPanel({ composer, busy, onAction }: { composer: NonNullable<ToolchainData['composer']>; busy: boolean; onAction: SurfaceProps['onAction'] }) {
+    const heading = 'mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]';
+    const path = 'break-all font-mono text-xs text-[var(--fg-2)]';
+    return (
+        <div data-tool-panel="composer" className="flex flex-col divide-y divide-[var(--border-1)] text-sm">
+            <section className="flex flex-col items-start gap-1 px-5 py-3.5">
+                <h4 className={heading}>On this machine</h4>
+                {composer.version !== null ? (
+                    <p className="text-[var(--fg-2)]">Installed by Genie, which keeps it new by itself.</p>
+                ) : (
+                    <>
+                        <p className="text-[var(--fg-2)]">{composer.others.length > 0 ? 'This one is not Genie’s, so Genie does not update it.' : 'There is no Composer here yet.'}</p>
+                        {composer.refused ? <p data-composer-refused="" className="text-xs text-[var(--warning)]">{`Genie could not install its own: ${composer.refused}.`}</p> : null}
+                        <HostButton type="button" size="sm" color="blue" action="toolchain.composer-install" className="mt-1" data-composer-install="" disabled={busy} run={() => onAction({ kind: 'toolchain.install', tool: 'composer', consent: true })}>
+                            {composer.others.length > 0 ? 'Use Genie’s instead' : 'Install'}
+                        </HostButton>
+                    </>
+                )}
+            </section>
+            {composer.others.length > 0 ? (
+                <section className="flex flex-col gap-1 px-5 py-3.5">
+                    <h4 className={heading}>{composer.others.length === 1 ? 'Another copy' : 'Other copies'}</h4>
+                    {composer.others.map((other) => <p key={other} data-composer-other={other} className={path}>{other}</p>)}
+                    <p className="text-xs text-[var(--fg-3)]">{composer.version !== null ? 'Genie runs its own first; ' : ''}{composer.others.length === 1 ? 'this one is left as it is.' : 'these are left as they are.'}</p>
+                </section>
+            ) : null}
+            {composer.aliases.length > 0 ? (
+                <section data-composer-aliases={composer.aliases.length} className="flex flex-col gap-3 px-5 py-3.5">
+                    <h4 className={heading}>{composer.aliases.length === 1 ? 'An old alias goes past it' : 'Old aliases go past it'}</h4>
+                    {composer.aliases.map((a) => (
+                        <div key={`${a.file}:${a.line}`} data-composer-alias={`${a.file}:${a.line}`} className="flex flex-col items-start gap-1">
+                            <p className={path}>{a.file}, line {a.line}</p>
+                            <code className="max-w-full break-all rounded bg-[var(--bg-2)] px-1.5 py-0.5 font-mono text-xs">{a.text}</code>
+                            {a.removable ? (
+                                <>
+                                    <p className="text-xs text-[var(--fg-3)]">The file as it is now is kept as <span className="break-all font-mono">{a.copy}</span></p>
+                                    <HostButton type="button" size="sm" action="toolchain.composer-alias" of={`${a.file}:${a.line}`} data-composer-alias-remove={`${a.file}:${a.line}`} disabled={busy} run={() => onAction({ kind: 'toolchain.composerAlias', file: a.file, text: a.text, consent: true })}>Remove this line</HostButton>
+                                </>
+                            ) : <p className="text-xs text-[var(--fg-3)]">This line does more than that, so it is yours to change.</p>}
+                        </div>
+                    ))}
+                </section>
+            ) : null}
+        </div>
+    );
+}
+
 /**
  * YOUR TERMINALS (plan TC3b; the owner's decision 3): Genie's defaults on the machine's own PATH, once, with consent.
  * Before anything changes it says EXACTLY what would — the entries, and where — and after, where it is, with Undo.
@@ -2105,7 +2155,14 @@ function MachinePathCard({ mp, busy, onAction, refusal }: { mp: NonNullable<NonN
             <Icon name="square-terminal" size="sm" className="shrink-0 text-[var(--fg-3)]" />
             <span className="min-w-0 flex-1">
                 {mp.applied ? 'Terminals outside Genie use these versions too.' : "Only Genie's own terminals and agents use these versions."}
+                {mp.applied && mp.missing ? ' Not Composer yet.' : null}
             </span>
+            {/* Tynn #1396: turned on before Genie had a Composer of its own. Never added without this press. */}
+            {mp.applied && mp.missing ? (
+                <Button size="sm" type="button" color="blue" data-machine-path-add="" disabled={busy} title={`Adds ${mp.missing.join(', ')} to the front of ${mp.where.join(', ')}; nothing else changes`} onClick={() => onAction({ kind: 'toolchain.machinePath', apply: true, consent: true })}>
+                    Add Composer
+                </Button>
+            ) : null}
             {mp.applied ? (
                 <Button size="sm" type="button" data-machine-path-undo="" disabled={busy} title={`Takes Genie's versions back out of ${mp.where.join(', ')}; nothing else changes`} onClick={() => onAction({ kind: 'toolchain.machinePath', apply: false })}>
                     Stop using them outside Genie

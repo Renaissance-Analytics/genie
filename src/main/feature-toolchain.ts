@@ -43,6 +43,7 @@ export function toolchainSection(state: FeatureState): ToolchainSection | null {
         ...(state.toolchainPlaywright ? { playwright: state.toolchainPlaywright } : {}),
         ...(state.toolchainDefaults ? { defaults: state.toolchainDefaults } : {}),
         ...(state.toolchainMachinePath ? { machinePath: state.toolchainMachinePath } : {}),
+        ...(state.toolchainComposer ? { composer: state.toolchainComposer } : {}),
     };
 }
 
@@ -72,6 +73,7 @@ export function toolchainStateFrom(section: ToolchainSection | null): Partial<Fe
         toolchainPlaywright: section?.playwright ?? null,
         toolchainDefaults: section?.defaults ?? null,
         toolchainMachinePath: section?.machinePath ?? null,
+        toolchainComposer: section?.composer ?? null,
     };
 }
 
@@ -109,6 +111,7 @@ export async function rescanToolchain(next: FeatureState, tc: ToolchainPort, pin
     if (tc.defaults) next.toolchainDefaults = tc.defaults.list();
     if (tc.older) next.toolchainKept = tc.older.kept();
     if (tc.machinePath) next.toolchainMachinePath = await tc.machinePath.status();
+    if (tc.composer) next.toolchainComposer = await tc.composer.view();
     const tools = await tc.probe();
     next.toolStatuses = tools;
     next.toolchainCheckedAt = tc.now();
@@ -597,6 +600,19 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 ? `Genie's defaults are on your PATH (${outcome.where.join(', ')}): terminals outside Genie use them once they are opened again.`
                 : `Genie's defaults are off your PATH again (${outcome.where.join(', ') || 'nothing to remove'}); it is as it was.`;
             next.toolchainMachinePath = await tc.machinePath.status();
+            break;
+        }
+        case 'toolchain.composerAlias': {
+            const tc = ports.toolchain;
+            clearRefusal(next, 'composer');
+            if (!tc?.composer) {
+                refuse(next, 'composer', 'nothing here can change a startup file; nothing was changed');
+                break;
+            }
+            const outcome = await tc.composer.removeAlias(action.file, action.text, action.consent === true);
+            if (outcome.kind === 'refused') refuse(next, 'composer', outcome.reason);
+            else next.toolchainResult = `The line is out of ${action.file}. The file as it was is ${outcome.copy}. Terminals opened from now on use Genie's Composer.`;
+            next.toolchainComposer = await tc.composer.view();
             break;
         }
         case 'toolchain.setDefault': {

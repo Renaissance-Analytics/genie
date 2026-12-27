@@ -32,7 +32,7 @@ import type { JavaInstallOutcome, JavaRemoveOutcome, JavaVersionsView } from './
 import type { PlaywrightBrowsersView, PlaywrightInstallOutcome } from './playwright-browsers.js';
 import type { DefaultOutcome } from './toolchain-defaults.js';
 import type { MachinePathOutcome } from './machine-path.js';
-import type { AliasOutcome } from './composer-tool.js';
+import type { AliasOutcome, ComposerPass } from './composer-tool.js';
 import type { ComposerView } from '../core/php-composer.js';
 import type { DefaultLang } from '../core/toolchain-defaults.js';
 import type { KeptPatch, PatchOutcome } from '../core/patch-line.js';
@@ -262,6 +262,8 @@ export interface FeaturePorts {
         composer?: {
             view(): Promise<ComposerView>;
             removeAlias(file: string, text: string, consent: boolean): Promise<AliasOutcome>;
+            /** Look whether one is due, and bring it: at each update check. Never rejects. */
+            pass?(): Promise<ComposerPass>;
         };
         /** The machine's own PATH (main/machine-path.ts): the `current` entries, once, with consent; Undo restores it exactly. */
         machinePath?: {

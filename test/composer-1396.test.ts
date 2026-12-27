@@ -53,6 +53,8 @@ function rig(over: Partial<{ php: string | null; byGenie: boolean; platform: 'wi
             if (!b) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
             files.set(to, b); files.delete(from);
         },
+        replace: (from, to) => fs.rename(from, to),
+        copyFile: (from, to) => { files.set(to, files.get(from)!); },
         removeTree: (f) => { if (held.has(f)) throw Object.assign(new Error('held'), { code: 'EBUSY' }); files.delete(f); for (const x of under(f)) files.delete(x); },
     };
     const net: Net = { versions: VERSIONS, down: false,
@@ -237,7 +239,7 @@ describe('keeping it new', () => {
         const r = rig();
         const other = new GenieComposer({ ...r.ports, id: () => 'other' });
         const both = await Promise.all([r.composer.install(true), other.install(true)]);
-        for (const o of both) expect(o.kind).toMatch(/installed$/);
+        for (const o of both) expect(['installed', 'already-installed']).toContain(o.kind);
         expect(r.ports.fs.list(r.dirs.versions)).toEqual(['2.11.4']);
         expect([...r.files.keys()].filter((f) => f.includes('.staging-') || f.includes('.new-'))).toEqual([]);
     });
@@ -270,6 +272,9 @@ describe('the other copies and the old alias', () => {
     it('finds the alias that goes past Genie\'s, and not one that only adds an option', () => {
         const text = ['# alias composer="composer.bat"', 'alias composer="composer.bat"', '  alias composer=\'php /c/x/composer.phar\' # mine', 'alias composer=\'composer --ansi\'', 'alias composer-old=composer.bat', 'alias ll="ls"', 'alias gs=x composer=composer.bat'].join('\r\n');
         expect(composerAliases(text).map((a) => a.line)).toEqual([2, 3, 7]);
+        // Taking the only line out of a condition would break the whole file: that one is the person's.
+        const inside = 'if [ -n "$X" ]; then\n  alias composer=composer.bat\nfi\nif true; then alias composer=composer.bat; fi\nalias composer=composer.bat\n';
+        expect(composerAliases(inside).map((a) => [a.line, a.removable])).toEqual([[2, false], [4, false], [5, true]]);
     });
     it('takes away that one line and no other byte; a line that has changed is left', () => {
         const text = 'a=1\r\nalias composer="composer.bat"\r\nb=2';
