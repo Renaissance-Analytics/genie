@@ -9,6 +9,7 @@ import { answerDeck, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { launcherFailedFile } from '../src/main/launcher-failed-file.js';
 import { SessionEngineClient } from '../src/main/session-engine-client.js';
 import { SessionEngineServer } from '../src/main/session-engine-server.js';
+import { SessionHost } from '../src/main/session-host.js';
 import { updateFailedFile } from '../src/main/update-failed-file.js';
 import { UpdatesService, writeUpdateFailed } from '../src/main/updates-host.js';
 
@@ -47,6 +48,8 @@ function genieHost(build = OLD) {
         failed: latestFailed([updateFailedFile(home, '2.0.0', (line) => { logs.push(line); }), source(build)]),
     });
     const server = new SessionEngineServer({ token: TOKEN, build: 't', updates: service });
+    // As genie-host does once it is up: before that every call to the engine is refused.
+    server.attach(new SessionHost({ userData: home, driverFor: () => null, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, ...server.hostOptions() }));
     return async () => {
         const [h, raw] = memoryPair();
         server.accept(h, { local: true });
