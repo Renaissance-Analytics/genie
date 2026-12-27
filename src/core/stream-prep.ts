@@ -1,5 +1,6 @@
 import { activityRows, joinToolFrame, repeatsCompaction, resolveThinkTokens, resolveToolDurations, resolveTurnCosts, type TimedEvent } from './stream-view.js';
 import type { StreamEvent } from './stream-event.js';
+import { grewTogether } from './agent-push-wire.js';
 
 /**
  * THE WORK STREAM'S PREPARATION (the owner, 2026-10-22: never rebuild the whole thread per update).
@@ -12,7 +13,8 @@ import type { StreamEvent } from './stream-event.js';
  * reads only the rows a push adds, and undoes the newest row when the wire replaces it. Proven equal at every step of
  * generated pushes (test/stream-prep.test.ts).
  *
- * IT READS THE RAW LEDGER, AND NOTHING ELSE. The wire only appends rows or replaces the newest; a folded or filtered list
+ * IT READS THE RAW LEDGER, AND NOTHING ELSE. The wire appends rows or replaces the newest; where it changed an earlier one (an
+ * agent that starts again, a history read: Tynn #1404) it says so, and the whole list is read again. A folded or filtered list
  * changes in its middle, which this cannot see: a call's end then never reached its row (Tynn #1296). Fold once, here, and
  * filter what comes out. A caller that breaks this is caught where it shows, at the calls still open (`#brokenAt`).
  */
@@ -85,10 +87,12 @@ export class StreamPrep {
     #summarised = new Map<string, number>();
     /** The newest ACTIVITY row read (activityRows' last, before its tool updates fold): a compaction repeating it is not a row (genie#1249). */
     #lastActivity: StreamEvent | undefined;
-    /** What the fold has read: how many ledger rows, the first and the newest (the wire only appends or replaces the newest). */
+    /** What the fold has read: how many ledger rows, the first, the newest and the one before it, and the mark the list came with (agent-push-wire.ts). */
     #length = 0;
     #first: TimedEvent | undefined;
     #last: TimedEvent | undefined;
+    #beforeLast: TimedEvent | undefined;
+    #mark: object | undefined;
     #undo: Undo | null = null;
 
     /** The newest calls not ended yet: where each one's first frame stands in the ledger, and the row read there. */
@@ -101,7 +105,12 @@ export class StreamPrep {
     /** The prepared stream for `ledger`, reading only what changed since the last call. */
     update(ledger: readonly TimedEvent[]): PreparedStream {
         const n = ledger.length;
-        const sameBase = this.#length > 0 && n >= this.#length && ledger[0] === this.#first;
+        // Did it only grow since? The mark says it. A list that came another way has none: then one whose newest row changed has the row before it as it was.
+        const mark = grewTogether(ledger), grew = mark !== undefined && this.#mark !== undefined
+            ? mark === this.#mark
+            : ledger[this.#length - 1] === this.#last || this.#length < 2 || ledger[this.#length - 2] === this.#beforeLast;
+        this.#mark = mark;
+        const sameBase = this.#length > 0 && n >= this.#length && ledger[0] === this.#first && grew;
         const broken = sameBase ? this.#brokenAt(ledger) : null;
         if (broken !== null && !this.#said) {
             this.#said = true;
@@ -150,6 +159,7 @@ export class StreamPrep {
         this.#length = 0;
         this.#first = undefined;
         this.#last = undefined;
+        this.#beforeLast = undefined;
         this.#undo = null;
     }
 
@@ -158,6 +168,7 @@ export class StreamPrep {
             const row = ledger[j]!;
             this.#undo = this.#fold(row, j);
             if (j === 0) this.#first = row;
+            this.#beforeLast = j === 0 ? undefined : ledger[j - 1];
             this.#last = row;
         }
         this.#length = ledger.length;
