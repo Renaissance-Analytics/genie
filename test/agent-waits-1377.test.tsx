@@ -32,7 +32,7 @@ function world() {
     const waitsNow = (id: string) => waitsOf(id, mailPairs(mail, () => true, now), steps.get(id) ?? [], now, (x) => x);
     const state = (id: string): KeepGoingState => ({ mode: 'automated', lastTurnEnd: 'replied', plan: { step: 0, of: 1, doing: 'Merge the work' }, promptable: eligible(id), waitingOnPerson: false });
     const waits: AgentWaits = new AgentWaits({
-        now: () => now, schedule, waiters: () => [...automated].filter(eligible), waits: waitsNow, helper: (id) => (at.get(id) ?? 'rests'), name: (id) => id,
+        now: () => now, schedule, waiters: () => [...automated].filter(eligible), waits: waitsNow, helper: (id) => (at.get(id) ?? 'rests'), busy: (id) => at.get(id) === 'works', name: (id) => id,
         tell: (id, text) => { told.push([id, text]); at.set(id, 'works'); keepalive.wrote(id); return true; },
         markTold: (_id, wait) => { mail = mail.map((m) => (m.id === wait.mail ? { ...m, waitTold: true } : m)); },
         resume: (id) => { keepalive.turnEnded(id); }, changed: (id) => { words.push(`${id}: ${waits.words(id) ?? '-'}`); },
@@ -43,6 +43,8 @@ function world() {
         prompt: (id, text) => { nudged.push([id, text]); }, stalled: () => {}, skipped: (id, why) => { if (why === 'waiting') waits.keep(id); },
     });
     const w = {
+        /** All mail is taken. */
+        takes: () => { mail = mail.map((m) => ({ ...m, readAt: iso(now) })); },
         waits, keepalive, told, nudged, words, waitsNow,
         now: () => now, mail: () => mail,
         auto: (...ids: string[]) => { for (const id of ids) automated.add(id); },
@@ -84,17 +86,46 @@ describe('it gave work to an agent that works', () => {
     it('the one that reports back does not wait for its driver', () => {
         const w = world();
         w.auto('crank');
-        w.send('driver', 'crank'); w.send('crank', 'driver'); w.is('driver', 'works');
-        expect(w.waitsNow('crank')).toEqual([]);
+        w.send('driver', 'crank'); w.send('crank', 'driver');
+        w.ends('crank'); w.pass(5_000);
+        expect(w.nudged.map(([id]) => id), 'the driver is at rest: nudged as ever').toEqual(['crank']);
+        expect(w.told).toEqual([]);
         expect(w.waitsNow('driver')).toEqual([]);
         w.send('driver', 'crank');
         expect(w.waitsNow('driver').map((x) => x.on), 'the next piece of work in the same exchange').toEqual(['crank']);
         expect(w.waitsNow('crank')).toEqual([]);
     });
+    it('the helper opened the exchange and the driver sends work: left alone while the helper is in the turn that mail started, and no longer', () => {
+        const w = world();
+        w.send('crank', 'driver'); w.send('driver', 'crank', { readAt: null }); w.ends('driver'); w.pass(5_000);
+        expect(w.nudged, 'the mail is on its way').toEqual([]);
+        w.takes(); w.is('crank', 'works'); w.ends('driver'); w.pass(HOUR);
+        expect(w.nudged).toEqual([]);
+        expect(w.waits.words('driver')).toBe('Waiting for crank');
+        w.is('crank', 'rests'); w.pass(5_000);
+        expect(w.nudged, 'that turn is over').toHaveLength(1);
+        expect(w.told).toEqual([]);
+        w.is('crank', 'works'); w.ends('driver'); w.pass(3 * MIN);
+        expect(w.nudged, 'a later turn of it is not the one that mail started').toHaveLength(2);
+    });
+    it('never do both wait for each other, whoever opened it and whoever wrote last', () => {
+        for (const [opener, other] of [['driver', 'crank'], ['crank', 'driver']] as const) {
+            const w = world();
+            w.auto('crank');
+            for (const from of [opener, other, opener, other, other, opener]) {
+                const to = from === opener ? other : opener;
+                w.send(from, to);
+                expect(w.waitsNow(to), `${from} wrote last`).toEqual([]);
+                expect(w.waitsNow(from)).toHaveLength(1);
+                w.ends('driver'); w.ends('crank');
+                expect(['driver', 'crank'].filter((id) => w.waits.words(id) !== null).length).toBeLessThanOrEqual(1);
+            }
+        }
+    });
     it('after half a day of silence, whoever writes next is the one that gives work', () => {
         const w = world();
         w.send('driver', 'crank'); w.pass(13 * HOUR); w.send('crank', 'driver');
-        expect(w.waitsNow('crank').map((x) => x.on)).toEqual(['driver']);
+        expect(w.waitsNow('crank')).toMatchObject([{ on: 'driver', onlyWhileItWorks: false }]);
     });
     it('mail of more than a day ago, and mail another computer refused, are waited for no more', () => {
         const w = world();
