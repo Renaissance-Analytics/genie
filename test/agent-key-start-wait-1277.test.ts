@@ -303,6 +303,14 @@ describe('Take Over shares that wait (Tynn #1356)', () => {
     });
 });
 
+it('a wait that has ended is used up, also when its timer rings a moment before the clock says so', async () => {
+    const starts = startWait({ ms: WAIT, schedule: (_ms, ring) => { queueMicrotask(ring); return () => {}; } });
+    expect(await starts.within(Promise.resolve('here')), 'CONTROL: an answer ends no wait').toBe('here');
+    expect(starts.left()).toBeGreaterThan(0);
+    expect(await starts.within(new Promise<never>(() => {}))).toBeNull();
+    expect(starts.left()).toBeLessThanOrEqual(0);
+});
+
 describe('an agent that has none yet', () => {
     it('Tynn never answers: it starts without its Tynn tools, says so, and gets them once Tynn answers', async () => {
         const c = computer(), atlas = c.agent('atlas'), g = c.genie();
