@@ -54,7 +54,7 @@ function reachItem(over: Partial<DeckItem> = {}): DeckItem {
         // ACTION NEEDED (Tynn #1068): it waits on the person, so it is a persistent toast, counted in Needs you.
         id: `${SITE_REACH_DECK_PREFIX}shop.gen`, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: null,
         title: 'Open shop.gen in your browser', blocking: false, priority: 'normal', at: 7,
-        answer: { kind: 'inline', options: OPTIONS_WITH_BLOCK as never }, forwardedFrom: null, why: WHY_BOTH, detail: SHOP_BLOCK, ...over,
+        answer: { kind: 'inline', options: OPTIONS_WITH_BLOCK as never }, forwardedFrom: null, why: WHY_BOTH, detail: SHOP_BLOCK, detailAs: 'output', ...over,
     };
 }
 
@@ -64,7 +64,7 @@ describe('Genie asks ONCE, as “Open <name> in your browser”', () => {
     it.each([
         ['certificate untrusted AND a hosts write due', trust(false), adding(['shop.gen']), reachItem()],
         ['certificate trusted, a hosts write due', trust(true), adding(['shop.gen']), reachItem({ why: WHY_HOSTS })],
-        ['certificate untrusted, the hosts file already right', trust(false), null, reachItem({ why: WHY_TRUST, at: 5, detail: undefined, answer: { kind: 'inline', options: OPTIONS_WITH_BLOCK.slice(0, 2) as never } })],
+        ['certificate untrusted, the hosts file already right', trust(false), null, reachItem({ why: WHY_TRUST, at: 5, detail: undefined, detailAs: undefined, answer: { kind: 'inline', options: OPTIONS_WITH_BLOCK.slice(0, 2) as never } })],
     ])('%s → exactly one row', (_, t, hosts, expected) => {
         const items = reachDeckItems({ trust: t, hosts });
         expect(items).toHaveLength(1);

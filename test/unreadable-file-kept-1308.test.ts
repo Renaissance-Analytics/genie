@@ -495,6 +495,8 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'hosting-compose.ts': [3, OWN],
     'hosting-inputs.ts': [1, LOOKED],
     'launcher-control.ts': [1, OWN],
+    // Which failed update was put away (Tynn #1363): unread, its notice is said again.
+    'launcher-failed-file.ts': [1, OWN],
     'legacy-host-start.ts': [1, OWN],
     'linux-keyring.ts': [1, OWN],
     'machine-key.ts': [1, OWN],

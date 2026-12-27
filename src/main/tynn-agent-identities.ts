@@ -1,3 +1,5 @@
+import type { TynnMismatchKind } from '../core/tynn-api-version.js';
+import { answeredApart, isApart, tynnApart } from '../core/tynn-apart.js';
 import { readFile } from 'node:fs/promises';
 import type { Doubt, LookedFor } from '../core/agent-whereabouts.js';
 import { isAcpProvider } from '../core/engine.js';
@@ -46,13 +48,15 @@ export function tynnConfigOf(agent: AgentRecord): Record<string, unknown> {
     };
 }
 const ACCESS_SCOPES: ReadonlySet<string> = new Set(['none', 'self', 'specific', 'all']);
-type FailureCode = 'offline' | 'inactive' | 'conflict' | 'pending' | 'storage' | 'refused';
+type FailureCode = 'offline' | TynnMismatchKind | 'inactive' | 'conflict' | 'pending' | 'storage' | 'refused';
 class ProvisionFailure extends Error {
     /** `key`: what is the matter with this agent's key here. `answered`: Tynn itself said no, so what was asked was not done. */
     constructor(readonly code: FailureCode, message: string, readonly key?: TynnKeyState, readonly answered = false, readonly conflict?: TynnConflict, readonly status?: number) { super(message); }
 }
 /** What this file is kept in could not be read or saved (Tynn #1338): not the keychain, and nothing a new key would cure. */
 const notKept = (what: string): ProvisionFailure => new ProvisionFailure('storage', `Genie could not ${what} its record of its agents’ Tynn keys. Restart Genie, then try again.`, 'not-kept');
+/** Nothing was heard of Tynn: it did not answer, or could not be asked. The key an agent has is then used as it is. */
+const notThere = (code: FailureCode): boolean => code === 'offline' || isApart(code);
 /** This agent has no record here: only a mount registers it and makes its first key (Tynn #1016). */
 class NotMounted extends ProvisionFailure { constructor() { super('refused', 'This agent has no Tynn key on this computer yet.'); } }
 const conflict = (of: TynnConflict | TynnConflictWhy): ProvisionFailure => { const c = typeof of === 'string' ? { why: of } : of; return new ProvisionFailure('conflict', tynnConflictWords(c), undefined, false, c); };
@@ -273,13 +277,17 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             try {
                 const response = await tynn!.request(path, { method, ...(body === undefined ? {} : { body }), ...(input.signal && !committed ? { signal: input.signal } : {}) });
                 currentAccount();
+                const apart = response.ok ? null : await answeredApart(response);
+                // Nothing was done: a key asked for this way was not made.
+                if (apart) throw new ProvisionFailure(apart, tynnKeyWords(apart), undefined, true);
                 if (!response.ok) throw new ProvisionFailure(response.status >= 500 ? 'offline' : 'refused', `Tynn refused the agent request (${response.status}).`, undefined, response.status >= 400 && response.status < 500 && response.status !== 408, undefined, response.status);
                 const value = object(await response.json()); currentAccount();
                 if (!value) throw new ProvisionFailure('refused', 'Tynn returned invalid agent data.');
                 return value;
             } catch (error) {
                 if (error instanceof ProvisionFailure) throw error;
-                throw new ProvisionFailure('offline', 'Tynn could not be reached. No other agent credential was used.');
+                const apart = tynnApart(error);
+                throw apart ? new ProvisionFailure(apart, tynnKeyWords(apart), undefined, true) : new ProvisionFailure('offline', 'Tynn could not be reached. No other agent credential was used.');
             }
         };
         const path = `/api/v1/projects/${encodeURIComponent(projectId)}/agents`;
@@ -348,6 +356,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             const refused = () => new ProvisionFailure('refused', 'Tynn did not revoke the unused key, so no new one was made. It may be another person’s: only they or the project’s owner can revoke it.', state);
             if (typeof t.id !== 'string' || !t.id) throw refused();
             const answer = await api(`${path}/${encodeURIComponent(remote!.id)}/tokens/${encodeURIComponent(t.id)}`, 'DELETE').catch((error: unknown): never => {
+                if (error instanceof ProvisionFailure && isApart(error.code)) throw error;
                 if (error instanceof ProvisionFailure && error.answered) throw refused();
                 if (error instanceof ProvisionFailure && error.code === 'offline') throw new ProvisionFailure('offline', 'Tynn gave no answer about the unused key, so no new one was made. Try again.', state);
                 throw error;
@@ -472,7 +481,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             const work = (projects.get(project) ?? Promise.resolve()).then(one, one);
             const line = work.catch(() => {});
             projects.set(project, line);
-            await work.catch((error: unknown) => { if (error instanceof ProvisionFailure && error.code === 'offline') away = true; });
+            await work.catch((error: unknown) => { if (error instanceof ProvisionFailure && notThere(error.code)) away = true; });
             if (projects.get(project) === line) projects.delete(project);
         }
         return away;
@@ -503,7 +512,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             if (!tynn.status().signedIn || tynn.userId?.() !== userId) throw new ProvisionFailure('refused', 'The Tynn account changed.');
             let response: Awaited<ReturnType<TynnSessionPort['request']>>, value: Record<string, unknown> | null;
             try { response = await tynn.request(path, { method }); value = response.ok ? object(await response.json()) : null; }
-            catch { throw new ProvisionFailure('offline', 'Tynn could not be reached.'); }
+            catch (error) { throw new ProvisionFailure(tynnApart(error) ?? 'offline', 'Tynn could not be reached.'); }
             if (!value) throw new ProvisionFailure(response.status >= 500 || response.status === 408 || response.status === 429 ? 'offline' : 'refused', `Tynn answered ${response.status}.`);
             return value;
         };
@@ -608,7 +617,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             // Tynn unreachable (network, 5xx) is the only failure the stored key answers; a refusal Tynn GAVE stands.
             const run = renew ? () => decide(input, userId, key, true, revokeUnused) : signedIn
                 ? () => decide(input, userId, key, false, false, input.onlyHeld !== true).catch((error: unknown) => {
-                    if (!(error instanceof ProvisionFailure) || error.code !== 'offline' || input.signal?.aborted) throw error;
+                    if (!(error instanceof ProvisionFailure) || !notThere(error.code) || input.signal?.aborted) throw error;
                     return stored(input, userId, key).catch(() => { throw error; });
                 })
                 : () => stored(input, userId, key);

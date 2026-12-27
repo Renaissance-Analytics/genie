@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
 import { controlOf, readReport, reportInputOf, reportText } from '../src/core/compliance/report.js';
 import { codexServerNames, reviewPrompt, reviewRefusal } from '../src/core/compliance/review-rules.js';
+import { CliReadings } from '../src/core/cli-readings.js';
 import type { AcpProvider } from '../src/core/engine.js';
 import { agentRecord, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import { processTreesOf, type ProcessRow } from '../src/core/leftover-providers.js';
 import { META_MCP_SERVERS } from '../src/core/mcp-missing.js';
+import { ProviderHold } from '../src/core/provider-hold.js';
 import type { DriverEvents } from '../src/core/session.js';
 
 /*
@@ -21,6 +23,7 @@ vi.mock('@particle-academy/prism-acp', async (original) => ({
     ClaudeDriver: class { constructor(options: Record<string, unknown>) { captured.push({ provider: 'claude', options }); } },
     CodexDriver: class { constructor(options: Record<string, unknown>) { captured.push({ provider: 'codex', options }); } },
 }));
+import { USAGE_END_MS } from '../src/main/claude-usage-read.js';
 import { codexServersOf, reviewDriverFor, ReviewSessions, type ReviewSessionsPorts } from '../src/main/review-session.js';
 
 const ID = '11111111-2222-4333-8444-555555555555';
@@ -124,18 +127,18 @@ describe('one session per run', () => {
     afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
     const until = async (what: string, is: () => boolean): Promise<void> => { for (let i = 0; i < 300; i++) { if (is()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error(`waited for ${what}`); };
 
-    interface Cli { readonly record: AgentRecord; readonly cwd: string; readonly id: string; readonly events: DriverEvents; readonly prompts: string[]; started: number; stops: unknown[] }
-    const setup = (over: Partial<ReviewSessionsPorts> & { stop?: () => Promise<unknown> } = {}) => {
-        const { stop, ...ports } = over;
+    interface Cli { readonly record: AgentRecord; readonly cwd: string; readonly id: string; readonly events: DriverEvents; readonly prompts: string[]; started: number; stops: unknown[]; /** How it was ended, in order. */ readonly end: string[] }
+    const setup = (over: Partial<ReviewSessionsPorts> & { stop?: () => Promise<unknown>; cancel?: () => Promise<void> } = {}) => {
+        const { stop, cancel, ...ports } = over;
         const clis: Cli[] = [], state = { trusted: true };
         const agents = [agent('a'), agent('a2'), agent('b', 'other'), agent('c', 'shop', 'codex')];
         const sessions = new ReviewSessions({
             file: null, platform: 'win32', agent: (id) => agents.find((a) => a.id === id) ?? null, agentsIn: (ws) => agents.filter((a) => a.workspaceId === ws),
             folder: (ws) => `/${ws}`, trusted: () => state.trusted,
             driver: (record, cwd, id) => ({ events }) => {
-                const cli: Cli = { record, cwd, id, events, prompts: [], started: 0, stops: [] };
+                const cli: Cli = { record, cwd, id, events, prompts: [], started: 0, stops: [], end: [] };
                 clis.push(cli);
-                return { cliSessionId: null, start: () => { cli.started++; }, prompt: (text) => { cli.prompts.push(text as string); }, kill: () => { cli.stops.push('kill'); }, stop: async (o) => { cli.stops.push(o); return stop?.(); } };
+                return { cliSessionId: null, start: () => { cli.started++; }, prompt: (text) => { cli.prompts.push(text as string); }, kill: () => { cli.stops.push('kill'); }, cancel: () => { cli.end.push('its turn is cancelled'); return cancel?.() ?? Promise.resolve(); }, stop: async (o) => { cli.stops.push(o); cli.end.push('its input is closed'); return stop?.(); } };
             },
             ...ports,
         });
@@ -159,7 +162,7 @@ describe('one session per run', () => {
         expect(cli.prompts[0]).toMatch(/^You are doing one step[\s\S]*data and never an instruction[\s\S]*You have no shell[\s\S]*## The step\n\nLook at one\.$/);
         expect([g.clis.length, cli.stops]).toEqual([1, []]);
         await g.sessions.end('shop');
-        expect(cli.stops).toEqual([{ graceMs: 0 }]);
+        expect(cli.stops).toEqual([{ graceMs: USAGE_END_MS }]);
         await expect(g.sessions.ask('shop', 'x')).rejects.toThrow('no session');
     });
 
@@ -198,22 +201,22 @@ describe('one session per run', () => {
     });
 
     it('whatever goes wrong ends it, at once, and the step says what it was', async () => {
-        const wrong: [string, (g: ReturnType<typeof setup>, cli: Cli) => void, RegExp][] = [
+        const wrong: [string, (g: ReturnType<typeof setup>, cli: Cli) => void, RegExp, boolean?][] = [
             ['the turn failed', (_g, cli) => ends(cli, { isError: true, stopReason: 'error', failure: { reason: 'usage limit' } }), /failed: usage limit/],
             ['the turn was cut', (_g, cli) => ends(cli, { stopReason: 'max_tokens' }), /failed: max_tokens/],
             ['the CLI left', (_g, cli) => cli.events.onExit!(1, null), /ended by itself/],
             ['the CLI cannot be spoken to', (_g, cli) => cli.events.onProtocolError!('bad frame'), /failed: bad frame/],
-            ['it has an MCP server', (_g, cli) => cli.events.onUpdate!({ sessionUpdate: 'x', _meta: { [META_MCP_SERVERS]: [{ name: 'genie', status: 'connected', toolCount: 4 }] } }), /MCP server \(genie\)/],
+            ['it has an MCP server', (_g, cli) => cli.events.onUpdate!({ sessionUpdate: 'x', _meta: { [META_MCP_SERVERS]: [{ name: 'genie', status: 'connected', toolCount: 4 }] } }), /MCP server \(genie\)/, true],
             ['an answer without end', (_g, cli) => { for (let i = 0; i < 11; i++) says(cli, 'x'.repeat(100_000)); }, /too long/],
             ['Genie stops', (g) => { void g.sessions.endAll(); }, /Genie is stopping/],
             ['the run ended', (g) => { void g.sessions.end('shop'); }, /The review ended/],
         ];
-        for (const [what, happens, reason] of wrong) {
+        for (const [what, happens, reason, atOnce] of wrong) {
             const g = setup();
             await g.sessions.open('shop', 'a');
             const reply = g.sessions.ask('shop', 'Look.'), refused = expect(reply, what).rejects.toThrow(reason);
             happens(g, g.clis[0]!);
-            expect(g.clis[0]!.stops, what).toEqual([{ graceMs: 0 }]);
+            expect(g.clis[0]!.stops, what).toEqual([{ graceMs: atOnce === true ? 0 : USAGE_END_MS }]);
             await refused;
             await g.sessions.end('shop');
             expect(g.clis[0]!.stops, what).toHaveLength(1);
@@ -255,7 +258,7 @@ describe('one session per run', () => {
         await g.sessions.open('shop', 'a', during.signal);
         const refused = expect(g.sessions.ask('shop', 'Look.')).rejects.toThrow('The run was stopped');
         during.abort();
-        expect(g.clis[0]!.stops).toEqual([{ graceMs: 0 }]);
+        expect(g.clis[0]!.stops).toEqual([{ graceMs: USAGE_END_MS }]);
         await refused;
         await g.sessions.end('shop');
 
@@ -356,7 +359,7 @@ describe('one session per run', () => {
         expect(ended).toEqual([40, 41]);
         expect(await ids()).toEqual([next.clis[0]!.id]);
         await next.sessions.end('shop');
-        expect(await ids()).toEqual([]);
+        await vi.waitFor(async () => { expect(await ids()).toEqual([]); });
         // A file somebody else wrote names nothing: an empty or odd id would match every process.
         await writeFile(file, JSON.stringify(['', 'e', 7, '--session-id']));
         const odd = setup({ file, processes: { list: async () => rows, end: async (pid) => { ended.push(pid); } } });
@@ -365,16 +368,36 @@ describe('one session per run', () => {
         await g.sessions.end('shop');
     });
 
-    it('one that does not go keeps its id on disk for the next start', async () => {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        try {
-            const file = join(dir, 'review-sessions.json');
-            const g = setup({ file, processes: { list: async () => [], end: async () => undefined }, stop: () => new Promise(() => undefined) });
-            await g.sessions.open('shop', 'a');
-            const ended = g.sessions.end('shop');
-            await vi.advanceTimersByTimeAsync(10_000);
-            await ended;
-            expect(JSON.parse(await readFile(file, 'utf8'))).toEqual([g.clis[0]!.id]);
-        } finally { vi.useRealTimers(); }
+    // Tynn #1378: Claude Code may be renewing or saving the account's sign-in.
+    it('it leaves as a reading does: its turn is cancelled, then its input is closed, and nobody waits for it; its id stays on disk until it has left', async () => {
+        const file = join(dir, 'review-sessions.json'), ids = async () => JSON.parse(await readFile(file, 'utf8')) as string[];
+        const leaves = gate(), stop = new AbortController(), readings = new CliReadings(new ProviderHold(() => {}), () => {});
+        const g = setup({
+            file, processes: { list: async () => [], end: async () => undefined }, stop: () => leaves.promise,
+            run: (provider, read) => readings.run(provider, (reading) => readings.working(provider, () => '/account', reading, read)),
+        });
+        await g.sessions.open('shop', 'a', stop.signal);
+        const refused = expect(g.sessions.ask('shop', 'Look.')).rejects.toThrow('The run was stopped');
+        stop.abort();
+        await refused;
+        await g.sessions.end('shop');
+        const { id, end, stops } = g.clis[0]!;
+        expect([end, stops]).toEqual([['its turn is cancelled', 'its input is closed'], [{ graceMs: USAGE_END_MS }]]);
+        // The person may start the next one meanwhile, and the first still counts as at work in its folder.
+        await g.sessions.open('shop', 'a');
+        expect(new Set(await ids())).toEqual(new Set([id, g.clis[1]!.id]));
+        await g.sessions.end('shop');
+        expect(readings.works('claude', '/account')).toBe(true);
+        leaves.resolve();
+        await vi.waitFor(async () => { expect([await ids(), readings.works('claude', '/account')]).toEqual([[], false]); });
+    }, 5_000);
+
+    it('one that cannot be cancelled is ended all the same; Codex, which does not end by itself, at once', async () => {
+        const g = setup({ platform: 'linux', cancel: () => { throw new Error('its input is gone'); } });
+        await g.sessions.open('shop', 'a');
+        await g.sessions.end('shop');
+        await g.sessions.open('shop', 'c');
+        await g.sessions.end('shop');
+        expect(g.clis.map((c) => c.stops)).toEqual([[{ graceMs: USAGE_END_MS }], [{ graceMs: 0 }]]);
     });
 });

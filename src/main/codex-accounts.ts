@@ -21,13 +21,16 @@ const ANSWER_MS = 30_000;
 /** The person finishes it in the browser, so it is given minutes. */
 const SIGN_IN_MS = 10 * 60_000;
 
+/** How long Codex gets to end by itself, its input closed, before it is ended (Tynn #1378; measured with 0.180.0: some milliseconds). */
+const CODEX_END_MS = 5_000;
+
 /** `code`: `timeout`, `ended`, `cannot-ask` (as usage failures say them), `aborted`, `missingDirectory`, `page` or `failed`. */
 export class CodexAccountError extends Error {
     readonly code: string;
     constructor(code: string, message: string) { super(message); this.name = 'CodexAccountError'; this.code = code; }
 }
 
-interface RunOptions { readonly timeoutMs: number; readonly signal?: AbortSignal | undefined }
+interface RunOptions { readonly timeoutMs: number; readonly signal?: AbortSignal | undefined; /** Cut short, it ends at once: nobody is signed in yet, and nobody shall be. */ readonly cutAtOnce?: boolean }
 
 /** The host's environment by prism-acp's allow-list, and THIS account's folder whatever spelling of CODEX_HOME the host had. */
 export function codexAccountEnv(configDir: string, cli: CodexCliOptions): Record<string, string | undefined> {
@@ -54,13 +57,15 @@ async function inAccount<T>(configDir: string, cli: CodexCliOptions, args: reado
         abort = () => reject(new CodexAccountError('aborted', 'cancelled'));
         options.signal?.addEventListener('abort', abort, { once: true });
     });
-    cut.catch(() => {});
+    let over = false;
+    cut.catch(() => { over = true; });
     try {
         return await Promise.race([use(run, exited), cut]);
     } finally {
         clearTimeout(timer);
         if (abort) options.signal?.removeEventListener('abort', abort);
-        await run.stop({ graceMs: 0 }).catch(() => undefined);
+        // Never cut off (Tynn #1378): it may be saving the sign-in. Its input is closed, and it ends by itself.
+        await run.stop({ graceMs: over && options.cutAtOnce === true ? 0 : CODEX_END_MS }).catch(() => undefined);
     }
 }
 
@@ -144,7 +149,7 @@ export async function readCodexUsage(configDir: string, cli: CodexCliOptions = {
  * Cancelling ends Codex, which gives up the sign-in with nothing written.
  */
 export function signInCodexAccount(configDir: string, options: { readonly onUrl: (url: string) => void; readonly signal?: AbortSignal; readonly timeoutMs?: number }, cli: CodexCliOptions = {}): Promise<CodexAccountStatus> {
-    return withServer(configDir, cli, { timeoutMs: options.timeoutMs ?? SIGN_IN_MS, signal: options.signal }, async (peer) => {
+    return withServer(configDir, cli, { timeoutMs: options.timeoutMs ?? SIGN_IN_MS, signal: options.signal, cutAtOnce: true }, async (peer) => {
         // Listened for before it is asked: the answer to the start and the end can come together.
         const ended: Array<Record<string, unknown>> = [];
         let look = (): void => {};
