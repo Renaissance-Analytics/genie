@@ -628,7 +628,7 @@ describe('a mail.json an older Genie left that cannot be read', () => {
 
     it('one that may not be read now is left too, and asked for again after a while', async () => {
         await left(JSON.stringify({ messages: [], cursors: {} }), 3_600_000);
-        // Its own look would come after the kill and say the line waited for below, in place of the one that is tested.
+        // No timer of its own: its look would come after the kill and say the line waited for below.
         const store = await open();
         await store.copyNow();
         kill();
@@ -638,7 +638,8 @@ describe('a mail.json an older Genie left that cannot be read', () => {
         expect(said.join()).toContain('looked at again');
         expect(readdirSync(box()).filter((n) => n.includes('damaged'))).toEqual([]);
         expect(statSync(json()).isDirectory()).toBe(true);
-        // Looked at once more and still not to be read: only what is asked for after that finds it gone.
+        // The opening says the same line. Looked at once more and still not to be read: only what is asked for after that finds it gone.
+        said = [];
         await vi.waitFor(() => { expect(said.join()).toContain('was not taken over yet'); }, 10_000);
         rmdirSync(json());
         await vi.waitFor(() => { expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['here']); }, 10_000);
