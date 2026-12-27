@@ -11,6 +11,7 @@ import type { StreamEvent } from '../src/core/stream-event.js';
 import { readLedgerBefore } from '../src/core/thread-pages.js';
 import { classifyDataPath } from '../src/main/data-root.js';
 import { HelperLinks } from '../src/main/helper-links.js';
+import { HostRegistry } from '../src/main/host-registry.js';
 import { runtimeDir } from '../src/main/paths.js';
 import { SessionHost } from '../src/main/session-host.js';
 
@@ -19,6 +20,7 @@ let dir: string;
 let now: number;
 let host: SessionHost;
 let events: DriverEvents;
+let links: HelperLinks;
 let timers: { at: number; run: () => void; off: boolean }[];
 const processTree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
 
@@ -38,8 +40,9 @@ beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie2-helpers-'));
     now = 1_760_000_000_000;
     timers = [];
+    links = new HelperLinks(dir, () => {});
     host = new SessionHost({
-        userData: dir, processTree, clock: () => now, helperLinks: new HelperLinks(dir, () => {}),
+        userData: dir, processTree, clock: () => now, helperLinks: links,
         rateLimit: { schedule: (ms, run) => { const t = { at: now + ms, run, off: false }; timers.push(t); return () => { t.off = true; }; } },
         driverFor: () => (options) => { events = options.events; return { start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null }; },
     });
@@ -113,6 +116,43 @@ describe('what is kept', () => {
         await new HelperLinks(dir, () => {}).save('a1', [memo]);
         expect(new HelperLinks(dir, () => {}).load('a1')).toEqual([memo]);
         expect(new HelperLinks(dir, () => {}).load('a2')).toEqual([]);
+    });
+
+    it('goes with an agent that is off this computer’s list or whose workspace was removed, and stays for one that sleeps', async () => {
+        const memo = { id: 'h1', call: null, on: 'x', since: 5 };
+        const agents = ['one', 'two', 'three'].map((name) => agentRecord({ id: mintAgentId(), workspaceId: name === 'three' ? 'shop' : 'blog', provider: 'claude', name }));
+        const [, two, three] = agents as [AgentRecord, AgentRecord, AgentRecord];
+        const files = {
+            list: agents, damagedAgents: [] as { fault: string }[], asleep: false, workspaces: ['shop', 'blog'],
+            readWorkspaces: async () => files.workspaces.map((id) => ({ id, path: join(dir, id), ...(files.asleep ? { asleep: true } : {}) })),
+            readAgents: async () => files.list,
+        };
+        const registry = new HostRegistry(files as never);
+        for (const a of agents) await links.save(a.id, [memo]);
+        let written = (): Promise<void> => Promise.resolve();
+        const kept = () => { const next = new HelperLinks(dir, () => {}); return agents.filter((a) => next.load(a.id).length > 0).map((a) => a.name); };
+        const change = async (to: object) => { Object.assign(files, to); await registry.refresh(); await written(); return kept(); };
+        // The list was not read yet: nobody is gone.
+        await links.follow((id) => registry.goneForGood(id), (listener) => { written = listener; });
+        expect(kept()).toEqual(['one', 'two', 'three']);
+        expect(await change({ asleep: true })).toEqual(['one', 'two', 'three']);
+        // A row that cannot be read could be any of them.
+        expect(await change({ list: [two, three], damagedAgents: [{ fault: 'x' }] })).toEqual(['one', 'two', 'three']);
+        expect(await change({ damagedAgents: [] })).toEqual(['two', 'three']);
+        expect(await change({ workspaces: ['shop'], list: [three] })).toEqual(['three']);
+    });
+
+    it('a last row of an agent that was taken off the list does not bring it back', async () => {
+        const r = agent();
+        host.start(r, dir);
+        begin();
+        expect(links.load(r.id)).toHaveLength(1);
+        host.stop(r.id, { graceful: false });
+        await host.ended(r.id);
+        await links.follow(() => true, () => {});
+        expect(links.load(r.id)).toEqual([]);
+        end();
+        expect(links.load(r.id)).toEqual([]);
     });
 
     it('damaged, it reads as none and that is said', async () => {
