@@ -33,7 +33,8 @@ export function mailClosedDeckItem(closed: MailClosed): DeckItem {
         at: closed.since,
         answer: { kind: 'inline', options: [{ id: 'open', label: 'Try again', tone: 'ok' }, ...(damaged ? [{ id: MAIL_EMPTY_OPTION, label: 'Start with an empty mailbox', tone: 'neutral' as const }] : [])] },
         forwardedFrom: null,
-        detail: `Reason: ${closed.why}.\nUntil it opens, agents get no messages and cannot send any. ${damaged
+        // Beside the buttons, never folded as `detail` is: what becomes of the damaged file is read before the second one is pressed.
+        why: `Reason: ${closed.why}.\nUntil it opens, agents get no messages and cannot send any. ${damaged
             ? 'You can start with an empty mailbox. The damaged file is kept beside it.'
             : 'What they already have is not lost. Genie also tries again by itself.'}`,
     };
