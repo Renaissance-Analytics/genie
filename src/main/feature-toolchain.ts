@@ -410,6 +410,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 checkControl.stop = false;
             }
             next.toolStatuses = statuses;
+            if (tc.composer) next.toolchainComposer = await tc.composer.view();
             // One row's Check now (Tynn #1241) is not a check of them all.
             if (!stopped && action.tool === undefined) next.toolchainCheckedAt = tc.now();
             // What earlier updates left behind goes at a check too (Tynn #1237).

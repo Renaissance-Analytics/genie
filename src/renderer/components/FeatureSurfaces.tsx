@@ -2107,7 +2107,7 @@ function ComposerPanel({ composer, busy, onAction }: { composer: NonNullable<Too
                     <p className="text-[var(--fg-2)]">Installed by Genie, which keeps it new by itself.</p>
                 ) : (
                     <>
-                        <p className="text-[var(--fg-2)]">{composer.others.length > 0 ? 'This one is not Genie’s, so Genie does not update it.' : 'There is no Composer here yet.'}</p>
+                        <p className="text-[var(--fg-2)]">{composer.others.length > 0 ? 'This one is not Genie’s. Genie’s own comes beside it and is kept new.' : 'There is no Composer here yet.'}</p>
                         {composer.refused ? <p data-composer-refused="" className="text-xs text-[var(--warning)]">{`Genie could not install its own: ${composer.refused}.`}</p> : null}
                         <HostButton type="button" size="sm" color="blue" action="toolchain.composer-install" className="mt-1" data-composer-install="" disabled={busy} run={() => onAction({ kind: 'toolchain.install', tool: 'composer', consent: true })}>
                             {composer.others.length > 0 ? 'Use Genie’s instead' : 'Install'}
