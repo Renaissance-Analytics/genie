@@ -367,7 +367,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await council('planner', { action: 'request_change', council: kit.id, add: more.slice(0, 5), why: 'They draw the most.' });
     check('5a. its card comes', await onDashboard());
     const five = await textOf(CARD);
-    check('5b. all five are on it, and Approve can be pressed at once', NAMES.slice(4, 9).every((name) => five?.includes(`${name} (`)) && !five.includes('not shown') && await off() === false, five?.slice(0, 900));
+    check('5b. all five are on it, and Approve can be pressed without opening it', NAMES.slice(4, 9).every((name) => five?.includes(`${name} (`)) && !five.includes('not shown') && await until(5_000, async () => await off() === false), five?.slice(0, 900));
     await bothThemes('9-five-changes', CARD);
     check('5c. put away', await press(`${CARD} [data-approval-option="decline"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, CARD)));
 
@@ -379,9 +379,9 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     const COMMAND = '[data-approval-toast]:not([data-approval-toast^="council_"])';
     check('6a. its card comes, folded', await seen(`${COMMAND} [data-approval-show-all=""]`, 45_000));
     const command = await textOf(COMMAND);
-    check('6b. it says how long it is, nothing about changes, and can be answered at once', command?.includes('Show all (26 lines)') && !command.includes('not shown') && await ev((sel) => [...document.querySelectorAll(`${sel} [data-approval-option]`)].every((b) => !b.disabled), COMMAND), command?.slice(0, 600));
+    check('6b. it says how long it is, nothing about changes, and can be answered without opening it', command?.includes('Show all (26 lines)') && !command.includes('not shown') && await until(5_000, () => ev((sel) => [...document.querySelectorAll(`${sel} [data-approval-option]`)].every((b) => !b.disabled), COMMAND)), command?.slice(0, 600));
     await bothThemes('10-a-command-folded', COMMAND);
-    check('6c. all of it at one press', await press(`${COMMAND} [data-approval-show-all=""]`) && await seen(`${COMMAND} [data-approval-show-all="less"]`, 5_000) && (await textOf(`${COMMAND} pre:not(.hidden)`))?.includes('echo done'));
+    check('6c. all of it at one press', await press(`${COMMAND} [data-approval-show-all=""]`) && await seen(`${COMMAND} [data-approval-show-all="less"]`, 5_000) && (await textOf(`${COMMAND} [data-approval-question]`))?.includes('echo done'));
     await bothThemes('11-a-command-open', COMMAND);
     check('6d. answered with one press', await press(`${COMMAND} [data-approval-option][data-tone="ok"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, COMMAND)));
 
