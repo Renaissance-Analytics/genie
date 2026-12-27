@@ -606,7 +606,7 @@ it('the host and the other windows are wired to it', () => {
     expect(host).toMatch(/switchTo\(action\.id, context, \{ perUse: action\.perUse === true \}\)/);
     expect(host).toMatch(/useAnother\(action\.method, context, \{ label: action\.label, activate: action\.activate, perUse: action\.perUse \}\)/);
     expect(host).toMatch(/payment: paymentOf,\n\s*agents: \(\) => host\.runningOf\(own\)/);
-    expect(host).toMatch(/upToDate\(fresh \? 0 : 60_000\)/);
+    expect(host).toMatch(/fresh \? await lives\.nowOf\(id\) : \(await lives\.upToDate\(60_000\)\)/);
     // A switch by a name has nowhere to say yes: it is sent to the menu.
     expect(host.match(/= askedInTheMenu\(await (claude|codex)SignIns\.switchTo\(/g)).toHaveLength(2);
     // Outside the panel (the line in the chat, a retry in a notice) the same question is asked in a notice.

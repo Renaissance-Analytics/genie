@@ -273,6 +273,79 @@ describe('an agent that wants to start in that folder', () => {
     });
 });
 
+describe('a session of Genie’s own there, as a review’s', () => {
+    const review = (r: ReturnType<typeof rig>, folderOf: () => string | null | undefined) => {
+        let end!: () => void, left!: () => void;
+        const began: Array<string | null | undefined> = [], stopped = new Promise<void>((ok) => { end = ok; }), gone = new Promise<void>((ok) => { left = ok; });
+        const over = r.readings.run('claude', (reading) => r.readings.working('claude', folderOf, reading, async (x) => { began.push(folderOf()); x.gone(gone); await stopped; return 'reviewed'; }));
+        return { began, over, end: () => { end(); }, left: () => { left(); } };
+    };
+    it('waits for the reading in its account’s folder to leave, works there until its process has left, and nothing is read beside it', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        void r.readings.run('claude', h.read('one'), '/a');
+        await tick();
+        const v = review(r, () => '/a');
+        await tick();
+        expect([h.open['one']!.signal.aborted, v.began, r.readings.works('claude', '/a')]).toEqual([true, [], false]);
+        h.open['one']!.answer('30%'); h.open['one']!.left();
+        await tick();
+        expect([v.began, r.readings.works('claude', '/a'), r.readings.works('claude', '/b'), r.readings.works('claude', null)]).toEqual([['/a'], true, false, false]);
+        const { w, p } = probes({ inUse: (a) => r.readings.works('claude', a.configDir!) });
+        expect([await p.request({ ...studio, configDir: '/a' }), w.reads]).toEqual(['skipped', 0]);
+        v.end();
+        await tick();
+        expect(r.readings.works('claude', '/a')).toBe(true);
+        v.left();
+        expect(await v.over).toBe('reviewed');
+        expect([r.readings.works('claude', '/a'), await p.request({ ...studio, configDir: '/a' }), w.reads]).toEqual([false, 'read', 1]);
+    });
+    it('goes to the account that is active once it may begin, and one in nobody’s folder waits for nothing', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        let active: string | undefined = '/a';
+        void r.readings.run('claude', h.read('one'), '/a');
+        void r.readings.run('claude', h.read('two'), '/b');
+        await tick();
+        const v = review(r, () => active);
+        await tick();
+        active = '/b';
+        h.open['one']!.answer('30%'); h.open['one']!.left();
+        await tick();
+        expect([v.began, h.open['two']!.signal.aborted]).toEqual([[], true]);
+        h.open['two']!.answer('30%'); h.open['two']!.left();
+        await tick();
+        expect([v.began, r.readings.works('claude', '/a'), r.readings.works('claude', '/b')]).toEqual([['/b'], false, true]);
+        active = undefined;
+        const codex = review(r, () => active);
+        await tick();
+        expect(codex.began).toEqual([undefined]);
+        for (const x of [v, codex]) { x.end(); x.left(); }
+        expect(await Promise.all([v.over, codex.over])).toEqual(['reviewed', 'reviewed']);
+    });
+    it('its CLI is to be replaced while it waits: it does not begin before that is done', async () => {
+        vi.useFakeTimers();
+        const r = rig(), h = held();
+        void r.readings.run('claude', h.read('one'), '/a').catch(() => {});
+        await tick();
+        const v = review(r, () => '/a');
+        let done!: () => void;
+        const update = r.readings.updating('claude', 'Updating', () => new Promise<void>((ok) => { done = ok; }));
+        // It stops waiting for the reading after 15 seconds; the update has ended both by then.
+        await tick(FOLDER_WAIT_MS + 1_000);
+        expect(v.began).toEqual([]);
+        h.open['one']!.fail(new UsageReadError(USAGE_FAILURE.ended, 'ended')); h.open['one']!.left();
+        await tick(100_000);
+        expect([v.began, typeof done]).toEqual([[], 'function']);
+        done();
+        await update;
+        await tick(100_000);
+        expect(v.began).toEqual(['/a']);
+        v.end(); v.left();
+        await v.over;
+    });
+});
+
 describe('Genie stops', () => {
     it('no reading begins any more, those running are asked to leave, and the stop waits for them no longer than it says', async () => {
         vi.useFakeTimers();
@@ -801,9 +874,17 @@ describe('the log and the card', () => {
 describe('genie-host', () => {
     const host = readFileSync('src/main/genie-host.ts', 'utf8').replace(/\r\n/g, '\n');
     it('gives every run of Claude Code in an account’s folder that folder', () => {
-        const runs = host.split('\n').filter((l) => l.includes('cliReadings.run(') && !/^\s*(\/\/|\*)/.test(l));
+        const all = host.split('\n').filter((l) => l.includes('cliReadings.run(') && !/^\s*(\/\/|\*)/.test(l));
+        // Codex's are not kept apart, and a program asked for its version is in nobody's folder: those two, and no other.
+        const none = all.filter((l) => l.includes("cliReadings.run('codex', ") || l.includes('cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth'));
+        expect(none).toHaveLength(2);
+        const runs = all.filter((l) => !none.includes(l));
         expect(runs.length).toBeGreaterThanOrEqual(7);
         for (const line of runs) expect(line).toMatch(/readingFolder\(|realDescribeClaude\(dir\), dir\)|realDescribeClaude\(configDir\), configDir\)/);
+    });
+    it('a review is in its account’s folder as an agent is, and the account is read after it', () => {
+        expect(host).toMatch(/run: \(provider, read\) => cliReadings\.run\(provider, \(reading\) => cliReadings\.working\(provider, \(\) => \(isAcpProvider\(provider\) \? readingFolder\(accounts\.activeFor\(provider\)\) : undefined\), reading, read\)\)\n\s+\.finally\(\(\) => \{ if \(provider === 'claude'\) readAtRest\(accounts\.activeFor\(provider\)\); \}\)/);
+        expect(host).toMatch(/inUse: \(account\) => \{[^\n]*cliReadings\.works\('claude', dir\)/);
     });
     it('lets a start, a move, a Take Over and the agents of a restart wait for the folder, and a stop for the readings', () => {
         expect(host).toMatch(/launchWaits: \(account, ms\) => \{[^\n]*cliReadings\.wait\('claude', dir, ms\)/);

@@ -114,6 +114,9 @@ export class CliReadings {
         while (this.wait(provider, folder) !== null) await new Promise<void>((go) => { this.#folder(provider, folder).waiting.push(go); });
     }
 
+    async working<T>(_provider: string, _folder: () => string | null | undefined, reading: CliReading, work: (reading: CliReading) => Promise<T>): Promise<T> { return work(reading); }
+    works(_provider: string, _folder: string | null): boolean { return false; }
+
     /** Genie stops: no reading begins any more, and those running get `ms` to end by themselves. */
     async close(ms: number): Promise<void> {
         this.#closed = true;
