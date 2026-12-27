@@ -61,7 +61,7 @@ describe('one parser for the Take Over window\'s hash', () => {
     it('main finds the open window that way', () => {
         const main = readFileSync(new URL('../src/main/main.ts', import.meta.url), 'utf8');
         const opener = main.slice(main.indexOf('function openTakeOverWindow('), main.indexOf('function takeOverWindow('));
-        expect(opener).toContain('sameTakeOverWindow(w.webContents.getURL(), route)');
+        expect(opener).toContain('separateWindows.find(route)');
         expect(opener).not.toContain('endsWith(');
     });
 

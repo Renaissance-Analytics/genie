@@ -542,7 +542,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     // takes full control of it: said by its name, never a button here that could only refuse.
     const instead = start && hostName ? insteadOnPhone(start, hostName, readOnly ? 'look' : fullControl ? 'all' : 'workspace') : undefined;
     // One way to start it: the card's own, and none on a phone that only reads.
-    const startHere = !running && !readOnly && !(panel === 'chat' && start && (onFixStart || instead));
+    const startHere = !running && !readOnly && !comingSaid?.now && !(panel === 'chat' && start && (onFixStart || instead));
     // Held by its provider's limit (Tynn #794): the same words as every surface, and Resume now.
     const held = limitWords(detail.session?.limit);
     /** Any other failure, as the desktop's chat says it (Tynn #1220): the header has only the word. A limit has its own line. */

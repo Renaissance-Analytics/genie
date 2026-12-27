@@ -848,11 +848,12 @@ function AgentViewBody({
                         </span>
                         {/* THE ACTIONS MAY SHRINK AND WRAP (Tynn #1131): with the account line among them, a shrink-0 group ran past the edge. */}
                         <span data-bar-actions="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end">
-                            {actions.start && onStart ? (
+                            {/* Its start is under way (Tynn #1277): nothing to press, and the icons beside it stay where they are. */}
+                            {actions.start && onStart ? (coming?.now ? <span aria-hidden="true" data-start-slot="" className="size-6 shrink-0" /> : (
                                 <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="start" aria-label="Start" title="Start: the agent's session begins; its conversation resumes when it has one" onClick={() => onStart(agent.id)} className={BAR_ACTION}>
                                     <Icon name="play" size="xs" />
                                 </Button>
-                            ) : null}
+                            )) : null}
                             {/* STOP THIS TURN: the TURN ends, the agent keeps running ("Stop agent" is in More). Its slot is kept while
                                 nothing runs, so the icons beside it do not move as turns start and end. An agent that offers Start runs none: Start
                                 stands in that place, and the bar of one never started stays on one line at 1280px with the chat open. */}

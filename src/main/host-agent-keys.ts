@@ -34,6 +34,8 @@ export interface HostAgentKeysOptions {
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
     /** How long a Take Over waits for Tynn. Absent = {@link TAKE_OVER_KEY_MS}. */
     readonly takeOverWaitMs?: number;
+    /** The wait that all sessions' starts share (Tynn #1277). */
+    readonly starts?: AgentTynnPrepOptions['starts'];
     /** Where the mounts that have no key yet are kept (Tynn #1275). */
     readonly unfinished?: SyncFile;
     /** What is the matter with an agent's key here changed (Tynn #1289). */
@@ -93,6 +95,7 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.onSettled ? { onSettled: options.onSettled } : {}),
         ...(options.log ? { log: options.log } : {}),
         ...(options.unfinished ? { unfinished: options.unfinished } : {}),
+        ...(options.starts ? { starts: options.starts } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
         ...(options.onTakeOverAsked ? { onTakeOverAsked: options.onTakeOverAsked } : {}),
         ...(options.onKeyState ? { onKeyState: options.onKeyState } : {}),
