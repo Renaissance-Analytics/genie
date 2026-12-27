@@ -153,28 +153,31 @@ function ReposTable({ view, onEdit, onContainer, add }: { view: FeaturesView; on
                 </div>
             ) : null}
             {view.repositories.length === 0 ? <Empty tab="repos" icon="folder-git-2" title="No repositories connected" hint="Connect a repository so its product gets a release line." /> : (
-                <table className="w-full text-[12px]">
-                    <thead><tr><th className={th}>Repository</th><th className={th}>Kind</th><th className={th}>Branch</th><th className={th}>Release cycle</th>{view.canManage ? <th className={th} /> : null}</tr></thead>
-                    <tbody>
+                // Beside an open chat the page is too narrow for five columns: each row is then a small block, its edit button beside the name.
+                <div className="@container">
+                <table className="w-full text-[12px] @max-xl:block">
+                    <thead className="@max-xl:hidden"><tr><th className={th}>Repository</th><th className={th}>Kind</th><th className={th}>Branch</th><th className={th}>Release cycle</th>{view.canManage ? <th className={th} /> : null}</tr></thead>
+                    <tbody className="@max-xl:block">
                         {view.repositories.map((r) => {
                             const look = KIND_LOOK[r.kind] ?? KIND_LOOK.code!;
                             return (
-                                <tr key={r.id} data-repository={r.id} className="border-t border-[var(--border-1)]">
-                                    <td className={td}>
-                                        {r.githubUrl ? <Button href={r.githubUrl} target="_blank" rel="noreferrer" size="xs" variant="ghost" className="w-fit font-mono">{r.label}</Button> : <span className="font-mono text-[11px] text-[var(--fg-1)]">{r.label}</span>}
-                                        {r.label !== r.url ? <div className="font-mono text-[10px] text-[var(--fg-3)]">{r.url}</div> : null}
+                                <tr key={r.id} data-repository={r.id} className="border-t border-[var(--border-1)] @max-xl:flex @max-xl:flex-wrap @max-xl:items-center @max-xl:gap-x-3 @max-xl:gap-y-1 @max-xl:py-2">
+                                    <td className={`${td} min-w-48 @max-xl:w-[calc(100%-3.5rem)] @max-xl:min-w-0 @max-xl:p-0`}>
+                                        {r.githubUrl ? <Button href={r.githubUrl} target="_blank" rel="noreferrer" size="xs" variant="ghost" className="w-fit font-mono" labelClassName="text-left break-all whitespace-normal">{r.label}</Button> : <span className="font-mono text-[11px] break-all text-[var(--fg-1)]">{r.label}</span>}
+                                        {r.label !== r.url ? <div className="font-mono text-[10px] break-all text-[var(--fg-3)]">{r.url}</div> : null}
                                     </td>
-                                    <td className={td}><span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-2)] px-2 py-0.5 text-[11px]"><Icon name={look.icon} size="xs" />{look.label}</span></td>
-                                    <td className={`${td} font-mono text-[11px]`}>{r.branch ?? '—'}</td>
-                                    <td className={`${td} text-[11px]`} title={r.isProduct ? `Pattern: ${r.patternLabel ?? r.pattern ?? '—'}${r.gitLinkage ? ` · linkage: ${r.gitLinkage}` : ''}` : undefined}>
+                                    <td className={`${td} @max-xl:order-2 @max-xl:p-0`}><span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-2)] px-2 py-0.5 text-[11px]"><Icon name={look.icon} size="xs" />{look.label}</span></td>
+                                    <td className={`${td} font-mono text-[11px] @max-xl:order-2 @max-xl:p-0 @max-xl:wrap-anywhere`}><span className="font-sans text-[var(--fg-3)] @xl:hidden">Branch </span>{r.branch ?? '—'}</td>
+                                    <td className={`${td} text-[11px] @max-xl:order-2 @max-xl:p-0`} title={r.isProduct ? `Pattern: ${r.patternLabel ?? r.pattern ?? '—'}${r.gitLinkage ? ` · linkage: ${r.gitLinkage}` : ''}` : undefined}>
                                         {r.isProduct ? (r.releaseCycle ?? '—').replace(/_/g, ' ') : <span className="text-[var(--fg-3)]">no version line</span>}
                                     </td>
-                                    {view.canManage ? <td className={`${td} text-right`}><EditButton id={r.id} label={r.label} onClick={() => onEdit(r)} /></td> : null}
+                                    {view.canManage ? <td className={`${td} text-right @max-xl:order-1 @max-xl:w-11 @max-xl:p-0`}><EditButton id={r.id} label={r.label} onClick={() => onEdit(r)} /></td> : null}
                                 </tr>
                             );
                         })}
                     </tbody>
                 </table>
+                </div>
             )}
         </>
     );
