@@ -183,6 +183,24 @@ try {
     const still = [await waits(first.id), await waits(second.id)];
     check('letters-answer-nothing', asked.every(Boolean) && JSON.stringify(asked) === JSON.stringify(still), 'A answers neither', { asked, still });
 
+    // The same, as it looks: light and dark, wide and narrow. Its words and its button whole each time.
+    const isDark = () => page.evaluate(() => document.documentElement.classList.contains('dark')), wasDark = await isDark();
+    const theme = async (dark) => { await page.evaluate((value) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value }).then(() => true), dark ? 'dark' : 'light'); await until('the theme', async () => ((await isDark()) === dark ? true : null), 10_000); };
+    const marker = () => page.evaluate(() => {
+        const whole = (el) => { const r = el?.getBoundingClientRect(); return Boolean(r) && r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight && el.scrollWidth <= el.clientWidth + 1; };
+        const el = document.querySelector('[data-chat="pinned"] [data-approval-marker]');
+        return { words: el?.textContent.trim() ?? null, whole: whole(el), button: whole(el?.querySelector('[data-action="approval-show"]')) };
+    });
+    for (const width of [1440, 1024]) for (const dark of [false, true]) {
+        await size(width, width === 1440 ? 900 : 768); await theme(dark);
+        if (await page.evaluate(() => document.querySelector('[data-chat-strip]')?.getBoundingClientRect().width > 0)) { await press('[data-chat-strip]'); await sleep(600); }
+        const seen = await marker(), name = `letters-2-behind-${width}-${dark ? 'dark' : 'light'}`;
+        check(name, seen.whole && seen.button, 'where the request is, and its button, are whole', seen);
+        await shot(name);
+    }
+    await theme(wasDark); await size(1440); await size(1280, 820);
+    await until('the chat as it was', async () => ((await marker()).whole ? true : null), 10_000);
+
     await press(other.shows ? '[data-action="approval-show"]' : '[data-toast-more]');
     await sleep(1_800);
     const open = await chat(), both = await toasts();
