@@ -87,7 +87,7 @@ export class CliReadings {
         if (place.inIt === null && place.coming === 0) return null;
         place.inIt?.abort();
         if (place.wanted === null) {
-            const wanted = { passed: false, timer: setTimeout(() => {
+            const wanted: NonNullable<Folder['wanted']> = { passed: false, timer: setTimeout(() => {
                 wanted.passed = true;
                 this.#log(`cli readings provider=${provider}: an account's reading did not leave in ${FOLDER_WAIT_MS / 1000} s; what waited starts beside it`);
                 this.#tell(place);
