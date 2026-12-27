@@ -195,6 +195,8 @@ describe('the key it started on is refused later', () => {
 describe('Take Over shares that wait (Tynn #1356)', () => {
     const withKey = async () => { const c = computer(), atlas = c.agent('atlas'); await c.genie().start(atlas); return { c, atlas }; };
     const revoke = (c: ReturnType<typeof computer>) => { c.remote[0]!.tokens[0]!.active = false; };
+    /** Its asking goes on behind the window that is open, and reads the disk before it ends: that takes as long as it takes. */
+    const asksAgain = (g: ReturnType<ReturnType<typeof computer>['genie']>) => expect.poll(() => g.keys.waiting(), { message: 'Tynn is asked again by itself', timeout: 20_000 }).toBe(true);
     it('Tynn never answers: it opens after the wait, with the key the agent has', async () => {
         const { c, atlas } = await withKey();
         c.state.silent = true;
@@ -224,8 +226,7 @@ describe('Take Over shares that wait (Tynn #1356)', () => {
         c.state.silent = true;
         const g = c.genie();
         await g.open(atlas);
-        c.answers(); await settled();
-        expect(g.keys.waiting(), 'Tynn is asked again by itself').toBe(true);
+        c.answers(); await asksAgain(g);
         expect(await g.keys.recovery()).toEqual([]);
         expect(g.keys.waiting()).toBe(false);
         expect(g.keys.keyState(atlas.id)).toBeNull();
@@ -235,7 +236,7 @@ describe('Take Over shares that wait (Tynn #1356)', () => {
         c.state.silent = true;
         const g = c.genie();
         await g.open(atlas);
-        c.answers(); await settled(); revoke(c);
+        c.answers(); await asksAgain(g); revoke(c);
         expect(await g.keys.recovery()).toEqual([]);
         expect(g.keys.keyState(atlas.id)).toBe('revoked');
         expect(g.keys.waiting()).toBe(false);

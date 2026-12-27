@@ -34,6 +34,8 @@ export interface CouncilRequestPorts {
     env(workspaceId: string): Promise<EnvValues>;
     /** Why the councils stand still, or null. */
     stopped(): string | null;
+    /** What this agent asked for already in a council that is there, by its name (council-changes.ts). */
+    waiting?(agent: string): string | null;
     make(plan: CouncilPlan): Promise<{ readonly council: { readonly id: string; readonly name: string; readonly slug: string }; readonly failed: readonly string[] }>;
     send(mail: CouncilMail & { readonly to: string; readonly key: string }): Promise<void>;
     log(line: string): void;
@@ -90,6 +92,9 @@ export class CouncilRequests {
 
     // --- The agent ---------------------------------------------------------------------------------------------------
 
+    /** What this agent waits for already, by its name. */
+    waiting(agent: string): string | null { return this.#kept.find((k) => k.state !== 'ended' && k.asker.id === agent)?.ask.name ?? null; }
+
     async ask(me: Me, input: CouncilAskInput): Promise<{ readonly name: string }> {
         const project = input.project ?? this.#p.slugs().get(me.workspaceId) ?? '';
         if (![...this.#p.slugs().values()].includes(project)) throw new CouncilError(`There is no workspace ${JSON.stringify(project.slice(0, 80))} here for \`project\`. Nothing was asked`);
@@ -103,6 +108,8 @@ export class CouncilRequests {
         signRecord('workflow', { ...workflow, schema: 'council/workflow.v1', version: 1 }, key);
         const waiting = this.#kept.filter((k) => k.state !== 'ended'), mine = waiting.find((k) => k.asker.id === me.agent);
         if (mine) throw new CouncilError(`You asked for ${mine.ask.name} already, and the person has not answered yet. You are told when they have. Nothing was asked`);
+        const other = this.#p.waiting?.(me.agent) ?? null;
+        if (other !== null) throw new CouncilError(`You asked for a change of ${other} already, and the person has not answered yet. You are told when they have. Nothing was asked`);
         if (waiting.length >= AT_MOST) throw new CouncilError('Too many councils wait for the person already. Nothing was asked');
         const kept: Kept = { id: randomUUID(), at: (this.#p.now ?? Date.now)(), asker: { id: me.agent, name: this.#p.agent(me.agent)?.name ?? me.agent }, ask, state: 'waiting' };
         this.#held.set(kept.id, null);
