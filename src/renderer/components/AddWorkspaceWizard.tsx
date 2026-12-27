@@ -40,7 +40,7 @@ import {
  */
 
 const button = 'rounded-md border border-[var(--border-1)] px-3 py-1 text-xs hover:bg-[var(--bg-2)] disabled:opacity-50';
-const primaryButton = 'flex items-center gap-1.5 rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)] disabled:opacity-50';
+const primaryButton = 'flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium disabled:opacity-50';
 const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs ${on ? 'border-[var(--violet-400)] bg-[var(--violet-500)]/15 text-[var(--fg-1)]' : 'border-[var(--border-1)] text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`;
 const muted = 'text-xs text-[var(--fg-3)]';
 const table = 'w-full border-collapse text-xs [&_td]:border-t [&_td]:border-[var(--border-1)] [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold [&_th]:text-[var(--fg-3)]';
@@ -401,7 +401,7 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
         const ready = !busy && (!read.staged || parent.trim() !== '');
         body = <ExistingWorkspaceView path={read.path} staged={read.staged === true} url={read.url} parent={parent} sep={sep} onBrowse={() => pickParent(setParent, parent)} />;
         footer = (
-            <Button size="xs" labelClassName="contents" type="button" data-action="add-existing" disabled={!ready} onClick={() => finish(() => (read.staged && read.url ? (discard(read.path), cloneExisting(read.url, parent)) : registerExisting(read.path)))} className={primaryButton}>
+            <Button size="xs" color="violet" labelClassName="contents" type="button" data-action="add-existing" disabled={!ready} onClick={() => finish(() => (read.staged && read.url ? (discard(read.path), cloneExisting(read.url, parent)) : registerExisting(read.path)))} className={primaryButton}>
                 <Icon name="check" size="xs" />{busy ? 'Adding…' : 'Add workspace'}
             </Button>
         );
@@ -447,9 +447,9 @@ export function AddWorkspaceWizard({ read, primaryWorkspace, sep, browseParent, 
             <>
                 {step > 0 ? <Button size="xs" type="button" data-action="wizard-back" disabled={busy} onClick={() => setStep(step - 1)} className={button}>Back</Button> : null}
                 {step < WIZARD_STEPS.length - 1 ? (
-                    <Button size="xs" labelClassName="contents" type="button" data-action="wizard-next" disabled={busy || !canLeaveStep(d, step)} onClick={() => go(step + 1)} className={primaryButton}>Next<Icon name="arrow-right" size="xs" /></Button>
+                    <Button size="xs" color="violet" labelClassName="contents" type="button" data-action="wizard-next" disabled={busy || !canLeaveStep(d, step)} onClick={() => go(step + 1)} className={primaryButton}>Next<Icon name="arrow-right" size="xs" /></Button>
                 ) : (
-                    <Button size="xs" labelClassName="contents" type="button" data-action="build-workspace" disabled={busy || finishProblem !== null} onClick={() => {
+                    <Button size="xs" color="violet" labelClassName="contents" type="button" data-action="build-workspace" disabled={busy || finishProblem !== null} onClick={() => {
                         setBusy(true); setError(null);
                         void build(plan, remote).then((r) => {
                             if (!r.ok) { setError(r.reason); return; }

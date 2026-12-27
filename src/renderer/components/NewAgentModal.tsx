@@ -16,7 +16,7 @@ import { ProviderLogo, providerName } from './ProviderLogo.js';
  */
 
 const button = 'rounded-md border border-[var(--border-1)] px-3 py-1 text-xs hover:bg-[var(--bg-2)] disabled:opacity-50';
-const primary = 'rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)] disabled:opacity-50';
+const primary = 'rounded-md px-3 py-1 text-xs font-medium disabled:opacity-50';
 const field = 'rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm';
 const muted = 'text-xs text-[var(--fg-3)]';
 
@@ -65,7 +65,7 @@ export function NewAgentView({ workspaceName, name, purpose, provider, busy, err
             <OnlyLookLine />
             <div className="flex justify-end gap-2">
                 <Button size="xs" type="button" className={button} disabled={busy} onClick={onCancel}>Cancel</Button>
-                <LookOff><Button size="xs" type="button" data-action="create-agent" className={primary} disabled={!ready} onClick={onCreate}>{busy ? 'Creating…' : 'Create agent'}</Button></LookOff>
+                <LookOff><Button size="xs" color="violet" type="button" data-action="create-agent" className={primary} disabled={!ready} onClick={onCreate}>{busy ? 'Creating…' : 'Create agent'}</Button></LookOff>
             </div>
         </div>
     );

@@ -90,7 +90,7 @@ export function ElevationPrompt({ elevation }: ElevationPromptProps) {
                     <Button size="xs" type="button" data-action="elevation-cancel" disabled={sending} onClick={() => { if (field.current) field.current.value = ''; send(null); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-[13px] font-medium">
                         Cancel
                     </Button>
-                    <Button size="xs" type="submit" data-action="elevation-allow" disabled={sending} className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[13px] font-medium text-white">
+                    <Button size="xs" color="blue" type="submit" data-action="elevation-allow" disabled={sending} className="rounded-lg px-3 py-1.5 text-[13px] font-medium">
                         {sending ? 'Checking…' : 'Allow'}
                     </Button>
                 </div>

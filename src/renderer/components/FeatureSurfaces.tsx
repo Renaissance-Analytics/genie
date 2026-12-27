@@ -959,9 +959,9 @@ export function DeleteDataConfirm({ instance, workspaces, onAction, onCancel }: 
             {verdict.allowed ? (
                 <>
                     <span>Removes {instance.engine} {instance.version} and deletes {verdict.deletes}. This cannot be undone.</span>
-                    <Button size="xs"
+                    <Button size="xs" color="red"
                         type="button"
-                        className="ml-auto rounded-lg bg-[var(--danger)] px-2.5 py-1 text-[13px] text-white"
+                        className="ml-auto rounded-lg px-2.5 py-1 text-[13px]"
                         onClick={() => onAction({ kind: 'services.remove', serviceId: instance.id, deleteData: true, ...(holder ? { workspaceId: holder } : {}) })}
                     >
                         Delete the data
