@@ -100,5 +100,6 @@ export function useApprovalHold(request: string): { off: boolean; pressed: () =>
 /** For what says that A and D answer `approval`: whether a card of it is on the screen. */
 export function useAnswerKeys(approval: ApprovalShown | null): boolean {
     const hold = useContext(ApprovalHoldContext);
-    return useSyncExternalStore(hold?.subscribe ?? never, () => approval !== null && (hold === null || hold.onScreen(approval)), live);
+    const now = (): boolean => approval !== null && (hold === null || hold.onScreen(approval));
+    return useSyncExternalStore(hold?.subscribe ?? never, now, now);
 }
