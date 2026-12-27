@@ -175,7 +175,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/crash/', 'the crash records'),
     machine('runtime/lifecycle.log', 'the host’s own log', { atStart: true, live: true }),
     machine('runtime/lifecycle.log.1', 'the host’s own log, before the last turn-over'),
-    machine('runtime/update-failed.json', 'the last update that failed'),
+    machine('runtime/update-failed.json', 'the last update that failed, until the person puts it away or it is in'),
     machine('runtime/attach-report.json', 'how this machine found the root, what it made again and what the person put away'),
     machine('runtime/process-logs/', 'what the kept processes printed'),
     machine('logs/', 'what the host, the browser process and the updater printed', { names: ['genie-host.log', 'genie-browser.log', 'genie-updater.log'], live: true }),

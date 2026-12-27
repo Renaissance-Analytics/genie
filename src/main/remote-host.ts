@@ -1896,11 +1896,16 @@ export class RemoteHost {
         }
     }
 
-    /** A window's own additions (its renderer notice; gate renderer-crash B3/B4) on its snapshot, and on no other connection's. */
+    /**
+     * A window's own additions (its renderer notice; gate renderer-crash B3/B4) on its snapshot, and on no other connection's. Its
+     * own Deck items (Tynn #1361) go before the host's, once the host has read its Deck.
+     */
     #windowSnapshot(connection: Connection, snapshot: unknown): unknown {
         if (!connection.local || !snapshot || typeof snapshot !== 'object') return snapshot;
         const own = this.#localSnapshot?.(connection.id);
-        return own ? { ...(snapshot as Record<string, unknown>), ...own } : snapshot;
+        if (!own) return snapshot;
+        const { deckItems: mine, ...rest } = own, hosts = (snapshot as { deckItems?: unknown }).deckItems;
+        return { ...(snapshot as Record<string, unknown>), ...rest, ...(Array.isArray(mine) && Array.isArray(hosts) ? { deckItems: [...(mine as unknown[]), ...(hosts as unknown[])] } : {}) };
     }
 
     #broadcast(channel: string, payload: unknown): void {

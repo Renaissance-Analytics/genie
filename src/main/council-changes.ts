@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CHANGE_CLOSE, CHANGE_DECLINE, changeWith, councilChangeItem, councilChangeOf, outgrown, type ChangeFace, type CouncilChange, type CouncilChangeInput, type CouncilNow, type Subjects } from '../core/council-change.js';
 import { COUNCIL_APPROVE, councilChangeRequest, isCouncilChange } from '../core/council-deck.js';
@@ -9,11 +8,11 @@ import { CouncilError } from '../core/council/index.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { DeckItem } from '../core/deck.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
+import { AskedList } from './asked-list.js';
 import { flagsIn, heldBack, type CouncilDesk, type Me } from './council-desk.js';
 import { noteRefusal } from './council-notices.js';
 import { CHANGED_SINCE, type CouncilOwner, type CouncilStore } from './council-store.js';
 import { runtimeDir } from './paths.js';
-import { writeJsonAtomic } from './store.js';
 
 /**
  * THE CHANGES OF A COUNCIL'S MEMBERS THAT A MEMBER ASKS FOR (Tynn #1394). It asks with the `council` tool; an owner the
@@ -85,8 +84,7 @@ const words = (error: unknown): string => (error instanceof Error ? error.messag
 
 export class CouncilChanges implements AskedOfPerson {
     readonly #p: CouncilChangePorts;
-    readonly #file: string;
-    #kept: Kept[];
+    readonly #kept: AskedList<Kept>;
     readonly #held = new Map<string, string | null>();
     readonly #failed = new Map<string, { readonly n: number; readonly why: string }>();
     readonly #making = new Set<string>();
@@ -96,20 +94,11 @@ export class CouncilChanges implements AskedOfPerson {
 
     constructor(ports: CouncilChangePorts) {
         this.#p = ports;
-        this.#file = join(runtimeDir(ports.home), 'council-changes.json');
-        this.#kept = this.#read();
+        this.#kept = new AskedList(join(runtimeDir(ports.home), 'council-changes.json'), 'the changes agents asked for in a council',
+            (k) => typeof k?.id === 'string' && typeof k.asker?.id === 'string' && [k.change?.add, k.change?.remove, k.change?.change].every(Array.isArray), (line) => ports.log(line));
     }
 
-    #read(): Kept[] {
-        let text: string;
-        try { text = readFileSync(this.#file, 'utf8'); } catch { return []; }
-        try {
-            const kept: unknown = JSON.parse(text);
-            return Array.isArray(kept) ? (kept as Kept[]).filter((k) => typeof k?.id === 'string' && typeof k.asker?.id === 'string' && [k.change?.add, k.change?.remove, k.change?.change].every(Array.isArray)) : [];
-        } catch (error) { this.#p.log(`the changes agents asked for in a council could not be read, so they are asked for again: ${words(error)}`); return []; }
-    }
-    async #save(): Promise<void> { await writeJsonAtomic(this.#file, this.#kept); }
-    #waits(): readonly Kept[] { return this.#kept.filter((k) => !k.ended); }
+    #waits(): readonly Kept[] { return this.#kept.all.filter((k) => !k.ended); }
 
     onChange(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
     #changed(): void {
@@ -135,13 +124,13 @@ export class CouncilChanges implements AskedOfPerson {
         const change = councilChangeOf(input, now, (named) => this.#named(store, now, named));
         const rule = secretIn(change, await this.#p.env(me.workspaceId).catch(() => { throw new CouncilError('Your workspace’s env could not be read, so Genie cannot tell whether this holds a secret. Nothing was asked'); }));
         if (rule !== null) throw new CouncilError(`This holds what looks like ${rule}, and the person would read it. Nothing was asked`);
+        if (!this.#kept.load()) throw new CouncilError('What was asked before cannot be read right now, so nothing more can be asked. Try again in a few minutes. Nothing was asked');
         const mine = this.waiting(me.agent) ?? this.#p.waiting?.(me.agent) ?? null;
         if (mine !== null) throw new CouncilError(`You asked for something about ${mine} already, and the person has not answered yet. You are told when they have. Nothing was asked`);
         if (this.#waits().length >= AT_MOST) throw new CouncilError('Too many changes of councils wait for the person already. Nothing was asked');
         const kept: Kept = { id: randomUUID(), at: (this.#p.now ?? Date.now)(), asker: { id: me.agent, name: this.#p.agent(me.agent)?.name ?? me.agent }, change };
         this.#held.set(kept.id, null);
-        this.#kept.push(kept);
-        try { await this.#save(); } catch (error) { this.#kept = this.#kept.filter((k) => k !== kept); throw error; }
+        await this.#kept.add(kept);
         this.#changed();
         return { name: council.name };
     }
@@ -218,7 +207,7 @@ export class CouncilChanges implements AskedOfPerson {
         if (!k || !weights) throw new Error(DECK_ITEM_GONE);
         const before = k.chosen;
         k.chosen = choose(weights, before ?? {}, member, was, weight);
-        try { await this.#save(); } catch (error) { if (before) k.chosen = before; else delete k.chosen; throw error; }
+        try { await this.#kept.save(); } catch (error) { if (before) k.chosen = before; else delete k.chosen; throw error; }
         this.#changed();
     }
 
@@ -281,7 +270,7 @@ export class CouncilChanges implements AskedOfPerson {
         k.ended = ended;
         this.#failed.delete(k.id);
         this.#changed();
-        await this.#save();
+        await this.#kept.save();
         // The person's answer is recorded and the card is gone; the mail goes out after (Tynn #1255).
         void this.#tell();
     }
@@ -295,16 +284,15 @@ export class CouncilChanges implements AskedOfPerson {
         }));
     }
     async #tellAll(): Promise<void> {
-        for (const k of this.#kept.filter((x) => x.ended)) {
+        for (const k of this.#kept.all.filter((x) => x.ended)) {
             let all = true;
             for (const { to, mail } of this.#mails(k)) {
                 if (!this.#p.agent(to)) continue;
                 try { await this.#p.send({ ...mail, to, key: `council-change:${k.id}:${to}` }); } catch (error) { all = false; this.#p.log(`${this.#face(null, to).name} was not told of a change in the council ${k.change.name}: ${words(error)}`); }
             }
             if (!all) continue;
-            this.#kept = this.#kept.filter((x) => x !== k);
             this.#held.delete(k.id);
-            await this.#save();
+            await this.#kept.remove(k);
         }
     }
 
@@ -324,6 +312,7 @@ export class CouncilChanges implements AskedOfPerson {
 
     /** Looks at what waits again, ends what was done before Genie could say so, and tells who was not told yet. */
     async tick(): Promise<void> {
+        this.#kept.load();
         if (this.#p.stopped() === null) {
             for (const k of this.#waits()) {
                 if (!this.#making.has(k.id) && this.#done(k)) { await this.#end(k, { how: 'done', note: '' }); continue; }

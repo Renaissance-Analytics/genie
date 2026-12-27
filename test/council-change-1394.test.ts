@@ -1,3 +1,5 @@
+import { mkdirSync, renameSync, rmdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isCouncilChange } from '../src/core/council-deck.js';
 import { CouncilError, PRESETS } from '../src/core/council/index.js';
@@ -7,6 +9,7 @@ import { CouncilNotices } from '../src/main/council-notices.js';
 import { CouncilRequests } from '../src/main/council-requests.js';
 import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { councilTools } from '../src/main/mcp-tools-council.js';
+import { runtimeDir } from '../src/main/paths.js';
 import { PERSON, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
 
 /**
@@ -15,7 +18,8 @@ import { PERSON, councilPageRig, endCouncilRigs } from './helpers/council-page-r
  */
 afterEach(endCouncilRigs);
 type Answer = Record<string, any>;
-const PLAIN = { ...PRESETS.find((p) => p.id === 'consent')!.workflow };
+/** Its rules without what only consent has. */
+const PLAIN = Object.fromEntries(Object.entries(PRESETS.find((p) => p.id === 'consent')!.workflow).filter(([key]) => !key.startsWith('blocking_')));
 
 async function rig(over: Parameters<typeof councilPageRig>[0] = {}) {
     const r = await councilPageRig(over);
@@ -94,9 +98,9 @@ describe('asking', () => {
     });
 
     it.each([
-        ['one that could approve alone', { ...PLAIN, decision_method: 'majority', majority: { num: 1, den: 2 }, blocking_threshold: undefined, blocking_severities: undefined }, { change: [{ member: 'name-b', weight: 5 }] }, 'name-b alone could approve a proposal.'],
+        ['one that could approve alone', { ...PLAIN, decision_method: 'majority', majority: { num: 1, den: 2 } }, { change: [{ member: 'name-b', weight: 5 }] }, 'name-b alone could approve a proposal.'],
         ['an objection that stops nothing', { blocking_threshold: 2 }, { change: [{ member: 'name-b', weight: 0 }] }, 'No objection could ever stop a proposal.'],
-        ['the others that cannot stop it', { blocking_threshold: 2 }, { change: [{ member: 'name-b', weight: 5 }] }, 'The others together could not stop a proposal without name-b.'],
+        ['the others that cannot stop it', { blocking_threshold: { num: 1, den: 2 } }, { change: [{ member: 'name-b', weight: 5 }] }, 'The others together could not stop a proposal without name-b.'],
         ['one that decides alone', {}, { remove: ['name-b'] }, 'name-a would be the only one who must vote, and decide alone.'],
         ['a vote for nothing', {}, { change: [{ member: 'name-b', weight: 0 }] }, 'The vote of name-b would count for nothing.'],
         ['nothing to vote on', {}, { change: [{ member: 'name-b', subjects: { ui: [] } }] }, 'name-b would not have to vote on anything.'],
@@ -250,6 +254,24 @@ describe('the person’s answer', () => {
         expect(r.sent.map((m) => m.to)).toEqual(['agent-a', 'agent-d']);
     });
 
+    it('WHAT WAITS IS NOT LOST when its file cannot be read for a while: nothing is asked meanwhile, and then it is there again', async () => {
+        const r = await rig(), file = join(runtimeDir(r.home), 'council-changes.json');
+        await r.ask();
+        renameSync(file, `${file}.held`);
+        // Not missing, and not to be read.
+        mkdirSync(file);
+        r.restart();
+        expect(r.items()).toEqual([]);
+        expect(await r.ask({ remove: ['name-c'] }, 'b')).toMatchObject({ isError: true, error: expect.stringContaining('cannot be read right now') });
+        rmdirSync(file);
+        renameSync(`${file}.held`, file);
+        await r.genie().notices.tick();
+        expect(r.items().map((i) => i.agentId)).toEqual(['agent-a']);
+        expect(await r.ask({ remove: ['name-c'] }, 'b')).toMatchObject({ ok: true });
+        r.restart();
+        expect(r.items().map((i) => i.agentId)).toEqual(['agent-a', 'agent-b']);
+    });
+
     it('a member that has left Genie can still be removed, by its name', async () => {
         const r = await rig();
         r.world.agents.delete('agent-c');
@@ -391,7 +413,7 @@ describe('what is open and what was decided', () => {
         await r.vote('a', ref); await r.vote('c', ref);
         const { ruling, fault } = (await r.store().ruling(r.council.id, ref))!;
         expect([fault, ruling.state]).toEqual([null, 'approved']);
-        expect(ruling.voters.map((v) => (v as { member?: string }).member)).toEqual(['agent-b', 'agent-a', 'agent-c']);
+        expect(ruling.voters.map((v) => (v as { member?: string }).member)).toEqual(['agent-a', 'agent-b', 'agent-c']);
         expect(r.store().standing(r.council.id, ref).seats.map((s) => s.weight)).toEqual([1, 1, 1]);
     });
 
@@ -409,7 +431,7 @@ describe('what is open and what was decided', () => {
     });
 
     it.each([
-        ['every member must approve', { ...PLAIN, decision_method: 'unanimous', blocking_threshold: undefined, blocking_severities: undefined }, {}, 'can no longer be approved by the vote'],
+        ['every member must approve', { ...PLAIN, decision_method: 'unanimous' }, {}, 'can no longer be approved by the vote'],
         ['a quorum needs its weight', { quorum: { count: 2 } }, { default_silence_policy: 'proceed_and_notify' }, 'can no longer reach its quorum'],
         ['silence goes to the owner', { quorum: 'none' }, { default_silence_policy: 'escalate' }, 'That silence sends it to you'],
     ])('A REMOVED MEMBER THAT HAS NOT VOTED counts as silent; where that decides, the card says so, by proposal: %s', async (_what, workflow, charter, says) => {

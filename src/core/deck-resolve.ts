@@ -2,7 +2,7 @@ import { COPY_DETAIL_OPTION, deckCopyText, type DeckItem } from './deck.js';
 import { TRUST_DECK_ID } from './gen-ca.js';
 import { ELEVATION_WAITING_DECK_ID } from './elevation-waiting.js';
 import { HOSTS_APPROVAL_DECK_ID, HOSTS_APPROVE_OPTION, HOSTS_LATER_OPTION } from './hosts-approval.js';
-import { MAIN_ERROR_DECK_PREFIX } from './main-errors.js';
+import { MAIN_ERROR_DECK_PREFIX, OPEN_UPDATE_LOG_OPTION } from './main-errors.js';
 import { SITE_REACH_DECK_PREFIX, SITE_REACH_LATER_OPTION, SITE_REACH_OPEN_OPTION, siteReachUrl } from './site-reach.js';
 import { ATTACH_DECK_PREFIX } from './attach-report.js';
 import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
@@ -12,7 +12,7 @@ import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
 import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
-import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID } from './council-deck.js';
+import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID, isCouncilChange } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from './not-saved.js';
 import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
@@ -192,7 +192,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
         return refuse(`this question was raised on ${host} and must be answered there`);
     }
     if (item.answer.kind === 'form') return refuse('this question needs the full form; there is no one-click answer');
-    if (!item.answer.options.some((o) => o.id === optionId)) return refuse(`${optionId} is not one of this item’s options`);
+    if (!item.answer.options.some((o) => o.id === optionId)) return refuse((isCouncilChange(item.id) ? item.why : undefined) ?? `${optionId} is not one of this item’s options`);
 
     switch (item.source) {
         case 'agent-question':
@@ -252,6 +252,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
                 // An action that does something (Tynn #693), beside Dismiss.
                 if (optionId === 'retry') return { kind: 'retry-host-copy', id: item.id };
                 if (optionId === 'report') return { kind: 'report-main-error', id: item.id };
+                if (optionId === OPEN_UPDATE_LOG_OPTION) return { kind: 'open-lifecycle-log', id: item.id };
                 if (optionId === 'open-log') return { kind: 'open-lifecycle-log', ...(item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'report') ? { id: item.id } : {}) };
                 return { kind: 'dismiss-main-error', id: item.id };
             }

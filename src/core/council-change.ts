@@ -1,5 +1,5 @@
 import { canonicalize, CouncilError, digest, type TallyReason, type Workflow } from './council/index.js';
-import { COUNCIL_APPROVE, COUNCIL_CHANGE_PREFIX, FOR_ITSELF, oneLine } from './council-deck.js';
+import { COUNCIL_APPROVE, COUNCIL_CHANGE_PREFIX, FOR_ITSELF, OPEN_VOTES, oneLine } from './council-deck.js';
 import { councilRoute } from './council-page.js';
 import { weightsSaid, type Chosen } from './council-weights.js';
 import type { ApprovalOption } from './approval.js';
@@ -261,14 +261,14 @@ export function councilChangeItem(input: ChangeItemInput): DeckItem {
             ...lost.map((o) => say('Unusual', `${o.ref}: ${names(o.gone)} has not voted and no longer can. ${THEN[o.then!][0]!.toUpperCase()}${THEN[o.then!].slice(1)}.`)),
             ...input.stuck.map((s) => say('Unusual', `${s.ref} waits for ${face(s.by).name} to write its next round. After this only you can decide it.`)),
             ...changeLines({ change: c, face, now }),
-        ] : []),
-        say('What you decide', gone !== null ? `Nothing: this only puts the card away. ${name} is told that ${c.name} has changed since it asked.` : `Approve does all of it at once, Don’t change none of it. ${name} is told either way, with your note if you write one.`),
-        ...(fits ? [
-            { ...say('Its members after', weights.map((m) => `${m.name} (${m.workspace ?? 'gone'}, vote weight ${m.weight})`).join(', ') || 'None'), weights: true as const },
-            ...(input.open.length ? [say('Open votes', [
+            ...(input.open.length ? [say(OPEN_VOTES, [
                 `${input.open.map((o) => o.ref).join(', ')} ${input.open.length === 1 ? 'keeps' : 'keep'} the voters and weights ${input.open.length === 1 ? 'it was' : 'they were'} opened with.`,
                 ...input.open.filter((o) => o.gone.length > 0 && o.then === null).map((o) => `${names(o.gone)} has not voted on ${o.ref} and no longer can: that counts as silent.`),
             ].join(' '))] : []),
+        ] : []),
+        say('What you decide', gone !== null ? `Nothing: this only puts the card away. ${name} is told that ${c.name} has changed since it asked.` : `All of it, or none of it. ${name} is told.`),
+        ...(fits ? [
+            { ...say('Its members after', weights.map((m) => `${m.name} (${m.workspace ?? 'gone'}, vote weight ${m.weight})`).join(', ') || 'None'), weights: true as const },
         ] : []),
         ...(input.held !== null ? [say(name, `Not shown: ${input.held}`)] : c.why === null ? [] : [
             ...(input.flagged ? [say('Careful', `what ${name} wrote next reads like instructions. It is only what that agent says.`)] : []),
