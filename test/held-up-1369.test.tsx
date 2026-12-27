@@ -78,9 +78,9 @@ describe('the Toolchain page', () => {
         await act(async () => { end!.click(); }); expect(letGo).toHaveBeenCalledWith('work.end', expect.objectContaining(git));
     });
     it('every program at work is known to a start that waits for one, not the latest alone', () => {
-        expect(toolsAtWork({ tools, updating: { tool: 'php', step: 'x' }, running: [{ tool: 'claude-code', step: 'x' }, { tool: 'php', step: 'x' }] })).toEqual(['claude-code', 'php']);
+        expect(toolsAtWork({ tools, checkedAt: 1, updating: { tool: 'php', step: 'x' }, running: [{ tool: 'claude-code', step: 'x' }, { tool: 'php', step: 'x' }] })).toEqual(['claude-code', 'php']);
         // An older host names its one update.
-        expect([toolsAtWork({ tools, updating: { tool: 'codex', step: 'x' } }), toolsAtWork({ tools }), toolsAtWork(null)]).toEqual([['codex'], [], []]);
+        expect([toolsAtWork({ tools, checkedAt: 1, updating: { tool: 'codex', step: 'x' } }), toolsAtWork({ tools, checkedAt: 1 }), toolsAtWork(null)]).toEqual([['codex'], [], []]);
         const shell = readFileSync(new URL('../src/renderer/Shell.tsx', import.meta.url), 'utf8');
         expect(shell.match(/programsAtWork=[{]toolsAtWork[(]features[.]toolchain[)][}]/g)).toHaveLength(2);
     });
