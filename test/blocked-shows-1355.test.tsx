@@ -160,7 +160,8 @@ async function lockOf(status: string | Error = 'active') {
         reachable: () => is.reachable, cloud: () => null, random: () => 0.5, now: () => is.now, log: () => {},
         schedule: (ms, fn) => { const t = { ms, fn }; timers.push(t); return () => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); }; },
     });
-    const tick = async () => { const [t] = timers.splice(0); t!.fn(); await settled(); await settled(); };
+    // It asks for its next turn only once the answer is on disk, and on Windows making that file private takes a moment.
+    const tick = async () => { const [t] = timers.splice(0); t!.fn(); await vi.waitFor(() => { expect(timers, 'it goes on').toHaveLength(1); }, { timeout: 20_000 }); };
     return { lock, is, timers, tick };
 }
 
