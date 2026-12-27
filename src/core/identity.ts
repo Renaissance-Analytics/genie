@@ -228,12 +228,12 @@ export interface PlanStepRecord {
     readonly waits?: StepWait | undefined;
 }
 
-/** An agent here (`agent` its id, `name` as it was then), or something Genie cannot see (`what`), and until when. */
+/** An agent here (`agent` its id, `name` as it was then), or something Genie cannot see (`what`) and until when. */
 export interface StepWait {
     readonly agent?: string | undefined;
     readonly name?: string | undefined;
     readonly what?: string | undefined;
-    /** ISO. Absent = not said. */
+    /** ISO, with `what` only. Absent = not said. */
     readonly until?: string | undefined;
     /** When the agent first said so (ISO). */
     readonly since: string;
@@ -247,7 +247,7 @@ export function planStepOf(v: unknown): PlanStepRecord | null {
     const step = { content: r['content'], status: r['status'] }, w = (typeof r['waits'] === 'object' && r['waits'] !== null ? r['waits'] : {}) as Record<string, unknown>;
     const agent = text(w['agent']), what = text(w['what']), since = text(w['since']), name = text(w['name']), until = text(w['until']);
     if (since === undefined || (agent === undefined && what === undefined)) return step;
-    return { ...step, waits: { ...(agent ? { agent } : {}), ...(name ? { name } : {}), ...(what ? { what } : {}), ...(until ? { until } : {}), since } };
+    return { ...step, waits: { ...(agent ? { agent } : {}), ...(name ? { name } : {}), ...(what ? { what } : {}), ...(until && !agent ? { until } : {}), since } };
 }
 export const planStepsKept = (steps: readonly unknown[]): PlanStepRecord[] => steps.flatMap((s) => planStepOf(s) ?? []);
 

@@ -37,6 +37,7 @@ export function stepWaitOf(raw: unknown, find: AttentionToolsDeps['findAgent'], 
     const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
     const agent = (str(r.agent) ?? '').trim(), what = (str(r.what) ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), until = (str(r.until) ?? '').trim();
     if ((agent === '') === (what === '')) return 'waits_for needs either `agent` (its name) or `what` (what you wait for, in a few words)';
+    if (agent !== '' && until !== '') return 'waits_for: `until` goes with `what`; for an agent Genie wakes you when it answers or stops';
     let at: string | undefined;
     if (until !== '') {
         const span = SPAN.exec(until), ms = span ? now + Number(span[1]) * (/^h/i.test(span[2]!) ? 3_600_000 : 60_000) : Date.parse(until);
@@ -153,7 +154,7 @@ export const PLAN_TOOL: BuiltinTool = declareBuiltinTool(
                 properties: {
                     agent: { type: 'string', description: 'The agent you wait for: its name, or name@workspace' },
                     what: { type: 'string', description: 'Anything else you wait for, in a few words: a test run, a review' },
-                    until: { type: 'string', description: 'When to look again: a time (2026-12-27T14:30:00Z) or a span (30m, 2h)' },
+                    until: { type: 'string', description: 'With `what` only: when to look again, a time (2026-12-27T14:30:00Z) or a span (30m, 2h)' },
                 },
             } }, required: ['content', 'status'] } },
         },
