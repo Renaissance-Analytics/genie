@@ -304,7 +304,7 @@ describe('Take Over shares that wait (Tynn #1356)', () => {
 });
 
 it('a wait that has ended is used up, also when its timer rings a moment before the clock says so', async () => {
-    const starts = startWait({ ms: WAIT, schedule: (_ms, ring) => { queueMicrotask(ring); return () => {}; } });
+    const starts = startWait({ ms: WAIT, schedule: (_ms, ring) => { const early = setTimeout(ring, 0); return () => clearTimeout(early); } });
     expect(await starts.within(Promise.resolve('here')), 'CONTROL: an answer ends no wait').toBe('here');
     expect(starts.left()).toBeGreaterThan(0);
     expect(await starts.within(new Promise<never>(() => {}))).toBeNull();
