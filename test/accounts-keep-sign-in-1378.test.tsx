@@ -9,6 +9,7 @@ import { CliReadings, FOLDER_KEPT_MS, FOLDER_WAIT_MS, FOLDER_WORDS, type CliRead
 import type { Headroom } from '../src/core/headroom.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
+import type { DriverEvents } from '../src/core/session.js';
 import { ProviderHold } from '../src/core/provider-hold.js';
 import { USAGE_FAILURE, UsageReadError } from '../src/core/usage-failure.js';
 import { REFUSED_AGAIN_MS, UsageProbes, type UsageProbePorts } from '../src/core/usage-probe.js';
@@ -210,16 +211,15 @@ describe('an agent that wants to start in that folder', () => {
     const noProcesses: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
     const driverFor: DriverFor = () => () => ({ start: () => {}, prompt: () => {}, kill: () => {}, get cliSessionId() { return null; } });
 
-    it('its start is shown as progress and goes on by itself, and the host says which folders its agents run in', async () => {
+    it('its start is shown as progress and goes on by itself', async () => {
         const dir = folder(), waits: { words: string | null } = { words: FOLDER_WORDS };
         const host = new SessionHost({ userData: dir, driverFor, processTree: noProcesses, activeAccount: () => account, launchWaits: () => waits.words });
         const atlas: AgentRecord = agentRecord({ id: mintAgentId(), workspaceId: 'docs', provider: 'claude', name: 'atlas' });
         expect(host.start(atlas, dir)).toEqual({ ok: false, reason: FOLDER_WORDS, held: true });
-        expect([host.startHeld(atlas.id), host.runsIn('claude', '/a')]).toEqual([true, false]);
+        expect(host.startHeld(atlas.id)).toBe(true);
         waits.words = null;
         host.launchUnblocked();
         expect(host.probe(atlas.id)?.running).toBe(true);
-        expect([host.runsIn('claude', '/a'), host.runsIn('claude', null), host.runsIn('codex', '/a')]).toEqual([true, false, false]);
         host.stopAll();
         await host.settled();
     });
@@ -551,6 +551,132 @@ describe('a reading gives way to an agent that wants to start', () => {
     }, 20_000);
 });
 
+describe('an account whose agents all rest is read', () => {
+    /** A host with one agent, atlas, whose driver the test drives; `readings` is asked as genie-host asks it. */
+    async function resting(how: { ready?: Promise<void> } = {}) {
+        const dir = folder(), own = (x: string): AccountRecord => ({ ...studio, id: `account_${x.repeat(32)}`, configDir: `/accounts/${x}` });
+        const from = own('1'), to = own('2'), THREAD = '8c2b9a52-3c8e-4f7a-9d61-1378aaaa0003';
+        let active = from, processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
+        const tree: ProcessTree = { snapshot: () => [...processes], killTree: (all) => { const ids = new Set(all.map((x) => x.pid)); processes = processes.filter((x) => !ids.has(x.pid)); return { killed: all.length, refused: false }; } };
+        const runs: Array<{ account: string; prompts: unknown[]; events: DriverEvents }> = [];
+        const driverFor: DriverFor = (_agent, _cwd, _resume, extras) => ({ events }) => {
+            const pid = process.pid + 1_000_000 + runs.length + 1, run = { account: extras!.account!.id, prompts: [] as unknown[], events };
+            let running = false;
+            runs.push(run);
+            return {
+                start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'claude-fixture' }); }, prompt: (content) => { run.prompts.push(content); }, cancel: () => Promise.resolve(),
+                kill: () => { running = false; processes = processes.filter((x) => x.pid !== pid); }, get running() { return running; }, get cliSessionId() { return THREAD; },
+                ...(how.ready ? { ready: how.ready } : {}),
+            };
+        };
+        const readings: CliReadings = new CliReadings(new ProviderHold(() => {}), () => {}, () => { host.launchUnblocked(); });
+        const atlas: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'docs', provider: 'claude', name: 'atlas' }), threadId: THREAD };
+        const host: SessionHost = new SessionHost({
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, currentRecord: () => atlas, threadInAccount: () => 'present',
+            launchWaits: (account) => readings.wait('claude', account.configDir!), folderFree: (account) => readings.clear('claude', account.configDir!),
+        });
+        expect(host.start(atlas, dir)).toEqual({ ok: true });
+        const h = held();
+        let reads = 0;
+        const { p } = probes({
+            turn: (a, read, givesWay) => readings.run('claude', read, a.configDir, givesWay), inUse: (a) => host.worksIn('claude', a.configDir!),
+            read: (_a, x) => { reads += 1; return h.read(`read ${reads}`)(x!).then(() => room); },
+        });
+        const end = async () => { host.stopAll(); await host.drained(0); await host.settled(); };
+        return { host, atlas, runs, from, to, h, p, reads: () => reads, end, switchTo: () => { active = to; host.accountChanged('claude'); host.accountSwitched('claude', { account: to, headroom: null }); } };
+    }
+    const DONE = { stopReason: 'end_turn', isError: false, raw: 'end_turn' } as const;
+
+    it('an agent works in its account’s folder during its turn and while it starts, not at rest', async () => {
+        const w = await resting();
+        expect(w.host.worksIn('claude', '/accounts/1')).toBe(false);
+        w.host.prompt(w.atlas.id, 'Go on');
+        expect([w.host.worksIn('claude', '/accounts/1'), w.host.worksIn('claude', '/accounts/2'), w.host.worksIn('codex', '/accounts/1')]).toEqual([true, false, false]);
+        w.runs[0]!.events.onTurnEnd?.(DONE);
+        await vi.waitFor(() => expect(w.host.worksIn('claude', '/accounts/1')).toBe(false));
+        await w.end();
+
+        let up!: () => void;
+        const s = await resting({ ready: new Promise<void>((ok) => { up = ok; }) });
+        expect(s.host.worksIn('claude', '/accounts/1')).toBe(true);
+        const rested = vi.fn(), asked = s.host.atRestIn('claude', '/accounts/1').then(rested);
+        await new Promise((r) => setTimeout(r, 400));
+        expect(rested).not.toHaveBeenCalled();
+        up();
+        await asked;
+        expect(s.host.worksIn('claude', '/accounts/1')).toBe(false);
+        await s.end();
+    }, 20_000);
+
+    it('a switch with an idle agent: it moves, and then the account is read, with its process there', async () => {
+        const w = await resting();
+        w.switchTo();
+        const asked = w.p.soon(w.to, () => w.host.atRestIn('claude', '/accounts/2'));
+        await vi.waitFor(() => expect(w.h.began).toEqual(['read 1']), 10_000);
+        expect(w.runs.map((r) => r.account)).toEqual([w.from.id, w.to.id]);
+        expect(w.p.state(w.to.id)).toEqual({ state: 'reading' });
+        w.h.open['read 1']!.answer('30%'); w.h.open['read 1']!.left();
+        expect([await asked, w.p.state(w.to.id)]).toEqual(['read', null]);
+        await w.end();
+    }, 20_000);
+
+    it('a message during the reading: the reading leaves, the agent gets the message then, and is not read beside', async () => {
+        const w = await resting();
+        const asked = w.p.request(w.from);
+        await vi.waitFor(() => expect(w.h.began).toEqual(['read 1']));
+        expect(w.h.open['read 1']!.signal.aborted).toBe(false);
+        w.host.prompt(w.atlas.id, 'Go on', 'you');
+        expect([w.h.open['read 1']!.signal.aborted, w.runs[0]!.prompts]).toEqual([true, []]);
+        w.h.open['read 1']!.fail(new UsageReadError(USAGE_FAILURE.ended, 'ended')); w.h.open['read 1']!.left();
+        await vi.waitFor(() => expect(w.runs[0]!.prompts).toHaveLength(1));
+        expect([await asked, w.p.state(w.from.id), w.reads()]).toEqual(['skipped', null, 1]);
+        // A second message in the same turn waits for nothing.
+        w.host.prompt(w.atlas.id, 'And this', 'you');
+        expect(w.runs[0]!.prompts).toHaveLength(2);
+        await w.end();
+    }, 20_000);
+
+    it('a turn that Claude Code opens by itself makes the reading leave too', async () => {
+        const w = await resting();
+        w.host.prompt(w.atlas.id, 'Go on');
+        w.runs[0]!.events.onTurnEnd?.(DONE);
+        await vi.waitFor(() => expect(w.host.worksIn('claude', '/accounts/1')).toBe(false));
+        void w.p.request(w.from, { manual: true });
+        await vi.waitFor(() => expect(w.h.began).toEqual(['read 1']));
+        expect(w.h.open['read 1']!.signal.aborted).toBe(false);
+        w.runs[0]!.events.onUpdate?.({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'The build is done.' } } as never);
+        await vi.waitFor(() => expect(w.h.open['read 1']!.signal.aborted).toBe(true));
+        w.h.open['read 1']!.answer('30%'); w.h.open['read 1']!.left();
+        await w.end();
+    }, 20_000);
+
+    it('the card says "Reading usage" from the switch on until it is read, and nothing where Genie does not read', async () => {
+        let rest!: () => void, now = null as number | null;
+        const rests = vi.fn(() => new Promise<void>((ok) => { rest = ok; }));
+        const { w, p } = probes({ lastReadingAt: () => now });
+        const asked = p.soon(studio, rests), twice = p.soon(studio, rests);
+        await vi.waitFor(() => expect(rests).toHaveBeenCalledTimes(1));
+        expect([p.state(ID), p.states()[ID], w.reads]).toEqual([{ state: 'reading' }, { state: 'reading' }, 0]);
+        const snapshot = { offers: [], providers: accountsView([studio], [], { claude: ID }, {}, { usage: p.states() }) } as AccountsSnapshot;
+        expect(renderToStaticMarkup(<AccountsSettings snapshot={snapshot} offerWindows="both" onSetOfferWindows={() => {}} onAct={async () => ({ ok: true })} now={T0} />)).toContain('Usage unknown · Reading usage…');
+        rest();
+        expect([await asked, await twice, w.reads, p.state(ID)]).toEqual(['read', 'read', 1, null]);
+        // One read in the last 15 minutes is not read again, and says nothing.
+        now = T0 - 60_000;
+        const fresh = probes({ lastReadingAt: () => now });
+        expect([await fresh.p.soon(studio, rests), rests.mock.calls.length, fresh.w.reads]).toEqual(['skipped', 1, 0]);
+        // Nor is one whose reading costs.
+        const paid = probes({ costs: async () => true });
+        expect([await paid.p.soon(studio, rests), rests.mock.calls.length, paid.w.reads, paid.p.state(ID)]).toEqual(['skipped', 1, 0, null]);
+    });
+
+    it('an agent that begins a turn before it is read: it is not read, and the card is let go', async () => {
+        let works = false;
+        const { w, p } = probes({ inUse: () => works });
+        expect([await p.soon(studio, async () => { works = true; }), w.reads, p.state(ID)]).toEqual(['skipped', 0, null]);
+    });
+});
+
 describe('who is signed in is asked in one folder after another', () => {
     const more = ['c', 'd'].map((x): AccountRecord => ({ ...studio, id: `account_${x.repeat(32)}`, configDir: `/accounts/${x}`, identity: { name: null, email: `${x}@example.invalid`, plan: 'Max' } }));
     const live = () => {
@@ -618,7 +744,10 @@ describe('genie-host', () => {
         expect(host).toMatch(/\}, \(\) => \{ if \(!shuttingDown\) sessionsForInbox\?\.launchUnblocked\(\); \}\);\n\s+\/\*\* The folder a run of Claude Code/);
     });
     it('reads beside no agent and no Take Over, and tries once more only for Claude Code', () => {
-        expect(host).toMatch(/inUse: \(account\) => \{[^\n]*host\.runsIn\('claude', dir\) \|\| takeOverHost\.runsIn\(account\)/);
+        expect(host).toMatch(/inUse: \(account\) => \{[^\n]*host\.worksIn\('claude', dir\) \|\| takeOverHost\.runsIn\(account\)/);
+        // A switch and a launch ask once the agents there are at rest.
+        expect(host).toMatch(/usageProbes\.soon\(account, \(\) => host\.atRestIn\('claude', dir\)\)/);
+        expect(host.match(/readAtRest\(account\)/g)).toHaveLength(2);
         expect(host).toContain("onceMore: (account) => account.provider === 'claude' && !refusedSignIns.has(account.id),");
     });
 });

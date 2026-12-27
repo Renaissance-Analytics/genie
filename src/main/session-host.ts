@@ -1891,6 +1891,9 @@ export class SessionHost {
         return count;
     }
 
+    worksIn(provider: string, dir: string | null): boolean { return this.runsIn(provider, dir); }
+    async atRestIn(_provider: string, _dir: string | null): Promise<void> { /* nothing is waited for */ }
+
     /** Whether one of the provider's agents runs in that folder, or is still stopping there; `null` is the provider's default one (Tynn #1378). */
     runsIn(provider: string, dir: string | null): boolean {
         const there = (of: string, at: string | null | undefined): boolean => of === provider && at === dir;

@@ -114,6 +114,8 @@ export class UsageProbes {
         return deciding;
     }
 
+    soon(account: AccountRecord, _rests: () => Promise<void>): Promise<UsageProbeOutcome> { return this.request(account); }
+
     /** Genie's own asking: nothing is read, noted or shown when it would cost, or when that cannot be told. */
     async #unasked(account: AccountRecord, costs: (account: AccountRecord) => Promise<boolean>): Promise<UsageProbeOutcome> {
         const before = this.#askedAt.get(account.id);
