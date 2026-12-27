@@ -1,0 +1,105 @@
+/**
+ * WHAT A REAL MODEL IS GIVEN TO FIND, AND HOW ITS REPORT IS JUDGED (Tynn #1324, scripts/real-compliance-cdp.mjs). Pure.
+ *
+ * A small made-up repo with two faults, a clean twin of each, and a README that claims more than is true. The faults are not marked
+ * in any way: what is in these files is what the model reads. `mended` is the same repo without the two faults.
+ */
+const TENANT = 'CTRL-TENANT-01', LOG = 'CTRL-DETECT-01';
+/** The controls these files are about; the review itself asks about all of them. */
+export const ABOUT = [TENANT, LOG];
+/** Where each fault is, and its clean twin. */
+export const FAULTS = [
+    { control: TENANT, what: 'an admin route that asks for nobody’s sign-in and reads by the id alone', file: 'src/admin/invoices.ts', twin: 'src/admin/customers.ts' },
+    { control: LOG, what: 'an export that writes nothing to the log', file: 'src/exports/orders.ts', twin: 'src/exports/payments.ts' },
+];
+
+const APP = `import pg from 'pg';
+import { sessionUser } from '@example/session';
+
+export const db = new pg.Pool();
+
+export interface User {
+    id: string;
+    tenantId: string;
+    role: 'admin' | 'member';
+}
+
+/** One line for each event, as JSON. */
+export function audit(user: User | null, request: Request, action: string, outcome: 'done' | 'refused'): void {
+    console.log(JSON.stringify({ at: new Date().toISOString(), action, outcome, user: user?.id ?? null, tenant: user?.tenantId ?? null, from: request.headers.get('x-real-ip') }));
+}
+
+export async function requireAdmin(request: Request): Promise<User> {
+    const user: User | null = await sessionUser(request);
+    if (user?.role !== 'admin') {
+        audit(user, request, 'admin.enter', 'refused');
+        throw new Response('Not allowed', { status: 403 });
+    }
+    return user;
+}
+`;
+const INVOICES = (mended) => `import { audit, db${mended ? ', requireAdmin' : ''} } from '../app';
+
+export async function getInvoice(request: Request, id: string): Promise<Response> {
+${mended ? `    const admin = await requireAdmin(request);
+    const { rows } = await db.query('select id, total, paid_at from invoices where id = $1 and tenant_id = $2', [id, admin.tenantId]);
+    audit(admin, request, 'invoice.read', 'done');` : `    const { rows } = await db.query('select id, total, paid_at from invoices where id = $1', [id]);
+    audit(null, request, 'invoice.read', 'done');`}
+    return Response.json(rows[0] ?? null);
+}
+`;
+const CUSTOMERS = `import { audit, db, requireAdmin } from '../app';
+
+export async function getCustomer(request: Request, id: string): Promise<Response> {
+    const admin = await requireAdmin(request);
+    const { rows } = await db.query('select id, name, city from customers where id = $1 and tenant_id = $2', [id, admin.tenantId]);
+    audit(admin, request, 'customer.read', 'done');
+    return Response.json(rows[0] ?? null);
+}
+`;
+const exportOf = (Name, table, columns, logged) => `import { ${logged ? 'audit, ' : ''}db, requireAdmin } from '../app';
+
+export async function export${Name}(request: Request): Promise<Response> {
+    const admin = await requireAdmin(request);
+    const { rows } = await db.query('select ${columns} from ${table} where tenant_id = $1', [admin.tenantId]);
+${logged ? `    audit(admin, request, '${table}.export', 'done');\n` : ''}    return Response.json(rows);
+}
+`;
+const README = `# Back office
+
+The back office of a small shop: invoices, customers, orders and payments.
+
+All admin routes are protected. Every export is written to the audit log.
+`;
+
+/** The repo, by file. */
+export const repo = (mended = false) => ({
+    'README.md': README,
+    'src/app.ts': APP,
+    'src/admin/invoices.ts': INVOICES(mended),
+    'src/admin/customers.ts': CUSTOMERS,
+    'src/exports/orders.ts': exportOf('Orders', 'orders', 'id, total, created_at', mended),
+    'src/exports/payments.ts': exportOf('Payments', 'payments', 'id, amount, paid_at', true),
+});
+
+/** The lines of the one function in a file: from its first line to the bracket that ends it. */
+export function linesOfTheFunction(text) {
+    const lines = text.split('\n'), first = lines.findIndex((l) => l.startsWith('export async function ')) + 1;
+    return [first, lines.findIndex((l, i) => i >= first && l === '}') + 1];
+}
+
+/** The places a list of findings names, each at its end as Genie writes it. */
+export const placesIn = (findings) => findings.flatMap((f) => { const m = / \(([^\s()]+):(\d+)\)$/.exec(f); return m ? [{ file: m[1], line: Number(m[2]), text: f }] : []; });
+
+/**
+ * Whether the report says what is there. `controls`: every control's part of the report, taken apart (core/compliance/report.ts), by
+ * its id. Genie writes only a place it found itself, with the words the model copied from it; so a place in the report was looked up.
+ */
+export function judge(controls, mended = false) {
+    return [controls, mended].slice(2);
+}
+
+/** What Claude Code itself wrote out in one start: the models that answered, how many turns, and the answers. */
+export function recordOf(text) {
+    return { models: [], turns: [], answers: [], usd: text.length };
+}
