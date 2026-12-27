@@ -9,7 +9,7 @@
  */
 import { spawn as start, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -18,7 +18,13 @@ import { composerCurrentText, composerDirs, composerScript } from '../../src/cor
 import { PHP_RECIPES } from '../../src/core/php-versions.js';
 import { HOST_TOOLS } from '../../src/core/toolchain.js';
 import { GenieComposer, nodeComposerPorts } from '../../src/main/composer-tool.js';
-import { httpFetchOver, installPhpVersion, nodePhpVersionsFs, phpVersionsRoot } from '../../src/main/php-versions.js';
+import { realFancyTermPort } from '../../src/main/fancy-term-port.js';
+import { restoreHostEnvironment } from '../../src/main/feature-native-toolchain.js';
+import { supervisedCommand } from '../../src/main/flow-runner.js';
+import { ProcessBook } from '../../src/main/process-book.js';
+import { ProcessSupervisor } from '../../src/main/process-supervisor.js';
+import { httpFetchOver, installPhpVersion, managedPhp, nodePhpVersionsFs, phpVersionsRoot } from '../../src/main/php-versions.js';
+import { nodeLinkFs, setDefault } from '../../src/main/toolchain-defaults.js';
 import { probeInstalled } from '../../src/main/toolchain-prober.js';
 import { execFileRunner } from '../../src/main/toolchain-runner.js';
 
@@ -46,7 +52,7 @@ if (process.argv[2] === '--one') {
 }
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'composer 1396 ')));
-const home = join(root, 'home'), toolchain = join(root, 'tool chain'), project = join(root, 'pro ject');
+const home = join(root, 'home'), genieHome = join(root, 'tool chain'), toolchain = join(genieHome, 'genie2-toolchain'), project = join(root, 'pro ject');
 for (const d of [home, toolchain, project]) mkdirSync(d, { recursive: true });
 // The person's own Composer home, with a made-up sign-in in it.
 const theirs = join(home, 'their-composer');
@@ -54,6 +60,7 @@ mkdirSync(theirs);
 writeFileSync(join(theirs, 'auth.json'), '{"http-basic":{"example.test":{"username":"made-up","password":"made-up"}}}');
 const before = sha(join(theirs, 'auth.json'));
 
+const machinePath = process.env['PATH'] ?? '';
 if (WINDOWS) {
     const version = PHP_RECIPES.map((r) => r.version).find((v) => v.startsWith('8.4.'))!;
     const php = await installPhpVersion(version, true, { platform, root: phpVersionsRoot(toolchain), fs: nodePhpVersionsFs(), run: execFileRunner, fetchBytes: net.bytes, fetchText: net.text, cpus: availableParallelism() });
@@ -225,6 +232,51 @@ const ones = await Promise.all([1, 2].map(() => new Promise<{ code: number | nul
 check(ones.every((o) => o.code === 0), 'two processes install at the same moment: both end with it', ones.map((o) => short(o.out, 160)).join(' / '));
 check(readdirSync(composerDirs(both, platform).versions).join() === version && !readdirSync(composerDirs(both, platform).bin).some((f) => /\.(?:new|old)-/.test(f)), 'and there is one whole folder and nothing beside it', readdirSync(composerDirs(both, platform).versions).join());
 check(sha(join(theirs, 'auth.json')) === before, 'the person\'s sign-in file is as it was');
+
+console.log('8. a flow\'s command and a background process (Tynn #1077)');
+if (!WINDOWS) {
+    // Genie builds its PHP from source here: this machine's program stands in for that build, in the folder where Genie keeps one.
+    const v = spawnIn('php', ['-r', 'echo PHP_VERSION;']).out.trim(), dir = join(phpVersionsRoot(toolchain), v);
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(realpathSync(spawnIn('bash', ['-c', 'command -v php']).out.trim()), join(dir, 'php'));
+    chmodSync(join(dir, 'php'), 0o755);
+    writeFileSync(join(dir, 'php-cgi'), '');
+}
+const phps = managedPhp({ platform, root: phpVersionsRoot(toolchain), fs: nodePhpVersionsFs() });
+const chosen = setDefault('php', phps[0]?.version ?? 'none', { platform, toolchainDir: toolchain, fs: nodeLinkFs(platform), managed: () => phps.map((x) => x.version) });
+check(chosen.kind === 'set', 'CONTROL: Genie has a PHP, and it is the default', JSON.stringify(chosen));
+// The PATH as genie-host makes it at its start, from the machine's own: nothing this test put there.
+process.env['PATH'] = machinePath;
+restoreHostEnvironment(genieHome, process.env);
+const supervisor = new ProcessSupervisor(realFancyTermPort());
+const ws = { id: 'ws-1077', path: project };
+const book = await ProcessBook.open(home, { supervisor, envFor: () => ({}), asleep: () => false });
+const flow = supervisedCommand({ supervisor, workspacePath: (id) => (id === ws.id ? ws.path : null), envFor: () => ({}) }, { processId: 'flow-run:1077', name: 'flow: 1077' });
+const kept = (name: string, command: string): Promise<{ exitCode: number | null; output: string }> => new Promise((done) => {
+    // Listened for before it is made: a quick one can end inside create.
+    const off = supervisor.onChange((s) => {
+        if (s.name !== name || (s.state !== 'exited' && s.state !== 'failed')) return;
+        clearTimeout(late); off();
+        setTimeout(() => done({ exitCode: s.exitCode ?? null, output: supervisor.readLog(s.id)?.text ?? '' }), 200);
+    });
+    const late = setTimeout(() => { off(); done({ exitCode: null, output: 'it did not end within 90 s' }); }, 90_000);
+    void book.create({ workspaceId: ws.id, workspacePath: ws.path, name, command, restart: 'never' }).catch((error: unknown) => { clearTimeout(late); off(); done({ exitCode: null, output: String(error) }); });
+});
+/** Genie's Composer says which PHP runs it, by its whole path; a terminal may break a long line anywhere. */
+const genies = (out: string): boolean => {
+    const flat = out.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\s+/g, '').replaceAll('\\', '/').toLowerCase();
+    const folder = (p: string): string => p.replace(/\s+/g, '').replaceAll('\\', '/').toLowerCase();
+    return flat.includes(`composerversion${version}`) && [phps[0]!.dir, join(toolchain, 'current', 'php')].some((d) => flat.includes(folder(d)));
+};
+const COMMANDS: ReadonlyArray<readonly [string, string]> = [
+    ['as it is typed', 'composer --version'], [WINDOWS ? 'Git Bash' : 'bash', 'bash -c "composer --version"'], ...(WINDOWS ? [['cmd', 'cmd /d /c composer --version'] as const] : []),
+];
+for (const [name, command] of COMMANDS) {
+    const step = await flow(ws.id, command, undefined).catch((error: unknown) => ({ exitCode: null, output: String(error) }));
+    check(step.exitCode === 0 && genies(step.output), `a flow's terminal_run, ${name}: Genie's Composer on Genie's PHP`, `exit ${step.exitCode} ${short(step.output)}`);
+    const process1077 = await kept(`composer ${name}`, command);
+    check(process1077.exitCode === 0 && genies(process1077.output), `a background process, ${name}: Genie's Composer on Genie's PHP`, `exit ${process1077.exitCode} ${short(process1077.output)}`);
+}
 
 console.log(failed === 0 ? 'ALL PASS' : `${failed} FAILED`);
 process.exit(failed === 0 ? 0 : 1);
