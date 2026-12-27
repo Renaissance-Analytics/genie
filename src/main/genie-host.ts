@@ -4082,6 +4082,8 @@ async function main(): Promise<void> {
             // Every session stopped and its stop verified, every write drained — bounded, so a stuck stop never keeps a
             // host nobody wants.
             const agentsLeft = setInterval(() => stopping.step('agents', host.count), 500);
+            // A review first: it ends because Genie stops, and is told as that.
+            flowsService.builtins()?.quit();
             // A reading of an account beside them: it may be renewing that sign-in, so it ends by itself when it can (Tynn #1378).
             await Promise.all([Promise.race([host.stopAll().then(() => host.drained(2_000)), bound]).catch(() => undefined), cliReadings.close(QUIT_READING_MS)]);
             clearInterval(agentsLeft);
