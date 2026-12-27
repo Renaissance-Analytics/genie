@@ -122,8 +122,11 @@ export interface RulesOwnerView {
     readonly access: 'owner';
     readonly canManage: boolean;
     readonly overridesRevision: number;
+    /** The product repositories: those that may have rules of their own. */
     readonly repositories: readonly RulesRepository[];
+    /** The workspace's own, which always use the workspace's rules (Tynn refuses an edit there): never offered, only told apart. */
     readonly ownRepositories: readonly RulesRepository[];
+    /** The workspace's rules, read only: Tynn has no door for them here. Null from a Tynn that does not send them. */
     readonly workspace: Ruleset | null;
     readonly agents: readonly RulesAgent[];
     /** In force first, as Tynn sends them (newest first); a revoked one has `revokedAt`. */
@@ -176,6 +179,20 @@ function catalogue(raw: unknown): RulesCatalogue {
     };
 }
 
+/**
+ * The ids of the workspace's OWN repositories among those Tynn sent, chosen as Tynn chooses them (ownAmong, Tynn #1410):
+ * every one of kind `envelope`; where none is, the oldest (ids are in order of making) whose address ends in `.agi`. Any
+ * other `.agi` name is a product's. Only for a Tynn that sends the workspace's rules: an older one takes an edit there.
+ */
+function ownRepositoryIds(json: Row): ReadonlySet<string> {
+    if (!Object.hasOwn(json, 'workspace')) return new Set();
+    const all = rows(json.repositories).flatMap((r) => { const id = str(r.id); return id === null ? [] : [{ id, kind: str(r.kind), url: str(r.url) ?? '' }]; });
+    const tagged = all.filter((r) => r.kind === 'envelope');
+    if (tagged.length > 0) return new Set(tagged.map((r) => r.id));
+    const named = all.filter((r) => /\.agi(?:\.git)?\/?$/i.test(r.url)).map((r) => r.id).sort();
+    return new Set(named.slice(0, 1));
+}
+
 /** GET /rules/proposals (rule_proposal.pending); null when it is not that. */
 export function parseRuleProposals(json: unknown): RuleProposal[] | null {
     if (!isRow(json) || json.type !== 'rule_proposal.pending' || !Array.isArray(json.proposals)) return null;
@@ -196,7 +213,8 @@ export function parseRuleProposals(json: unknown): RuleProposal[] | null {
  */
 export function parseRules(json: unknown, proposals: unknown): RulesOwnerView | null {
     if (!isRow(json) || json.schema !== 'rules.v1') return null;
-    const repositories = rows(json.repositories).flatMap((r): RulesRepository[] => {
+    const own = ownRepositoryIds(json);
+    const all = rows(json.repositories).flatMap((r): RulesRepository[] => {
         const id = str(r.id); const set = ruleset(r.ruleset);
         if (id === null || set === null) return [];
         const wip = isRow(r.wip) ? r.wip : {};
@@ -226,7 +244,10 @@ export function parseRules(json: unknown, proposals: unknown): RulesOwnerView | 
         access: 'owner',
         canManage: json.can_manage_rules === true,
         overridesRevision: num(json.overrides_revision) ?? 0,
-        repositories, ownRepositories: [], workspace: null, agents, overrides, effective,
+        repositories: all.filter((r) => !own.has(r.id)),
+        ownRepositories: all.filter((r) => own.has(r.id)),
+        workspace: isRow(json.workspace) ? ruleset(json.workspace.ruleset) : null,
+        agents, overrides, effective,
         catalogue: catalogue(json.catalogue),
         rulesUrl: https(json.rules_url),
         proposals: read ?? [],
@@ -359,15 +380,16 @@ export function overrideSelectBody(c: RulesCatalogue, o: { agentId: string; repo
  */
 export function proposalNow(v: RulesOwnerView, p: RuleProposal, key: string): { now: RuleValue } | null {
     const change = p.changes.find((c) => c.key === key);
-    const repos = p.repo === null ? [] : v.repositories.filter((r) => r.name === p.repo);
+    const repos = p.repo === null ? [] : [...v.repositories, ...v.ownRepositories].filter((r) => r.name === p.repo);
     if (!change || repos.length !== 1) return null;
     const rules = repos[0]!.ruleset.rules;
     const now = Object.prototype.hasOwnProperty.call(rules, key) ? rules[key]! : null;
     return same(now, change.from) ? null : { now };
 }
 
-export function proposalIsForOwn(_v: RulesOwnerView, _p: RuleProposal): boolean {
-    return false;
+/** Whether a proposal is for the workspace's own repository: Tynn refuses to approve it. Not when a product has that name too. */
+export function proposalIsForOwn(v: RulesOwnerView, p: RuleProposal): boolean {
+    return v.ownRepositories.some((r) => r.name === p.repo) && !v.repositories.some((r) => r.name === p.repo);
 }
 
 export function proposalRejectBody(reason: string): Built {

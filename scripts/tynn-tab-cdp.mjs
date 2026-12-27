@@ -413,8 +413,13 @@ function rulesBody() {
     const override = r.overrides.find((o) => o.key === 'wip.limit' && o.revoked_at === null);
     return {
         schema: 'rules.v1', project_id: PROJECT, can_manage_rules: true, overrides_revision: r.overridesRevision,
-        repositories: [{ id: 'rp-1', name: 'sample-app', url: 'https://git.example.test/sample-app', kind: 'github',
-            ruleset: { id: 'rs-1', revision: r.repo.revision, rules: r.repo.rules, preset_id: 'balanced', updated_at: isoIn(-1), history: [] },
+        // Tynn #1416: the workspace's rules, and its own repository, which always uses them and takes no edit.
+        workspace: { ruleset: { id: 'rs-ws', revision: 2, rules: { 'wip.limit': 9, 'claim.mode': 'optional' }, preset_id: null, updated_at: isoIn(-1), history: [] } },
+        repositories: [{ id: 'rp-0', name: 'sample-space.agi', url: 'https://git.example.test/sample-space.agi', kind: 'envelope',
+            ruleset: { id: 'rs-0', revision: 2, rules: { 'wip.limit': 9, 'claim.mode': 'optional' }, uses: 'workspace', preset_id: null, updated_at: isoIn(-1), history: [] },
+            wip: { count: 0, limit: 9, counts: ['running', 'blocked', 'awaiting_review'] } },
+        { id: 'rp-1', name: 'sample-app', url: 'https://git.example.test/sample-app', kind: 'github',
+            ruleset: { id: 'rs-1', revision: r.repo.revision, rules: r.repo.rules, uses: 'own', preset_id: 'balanced', updated_at: isoIn(-1), history: [] },
             wip: { count: 2, limit: r.repo.rules['wip.limit'] ?? null, counts: ['running', 'blocked', 'awaiting_review'] } }],
         agents: [{ id: 'ag-1', name: 'builder', status: 'active', ruleset: { id: 'as-1', revision: r.agent.revision, rules: r.agent.rules, preset_id: null, updated_at: isoIn(-2), history: [] } }],
         overrides: r.overrides.map((o) => ({ ...o, created_at: isoIn(-1) })),
@@ -913,6 +918,10 @@ try {
     const rulesSent = () => tynn.rules.sent.map((x) => ({ method: x.method, path: x.path, body: x.body, version: x.version }));
     const rulesSeen = () => ev(`JSON.stringify({
         nav: [...document.querySelectorAll('[data-tynn-section]')].map((x) => x.getAttribute('data-tynn-section')).join(','),
+        cards: [...document.querySelectorAll('[data-rules-repo]')].map((el) => el.getAttribute('data-rules-repo')).join(','),
+        choices: [...document.querySelectorAll('[data-effective-repo] option')].map((el) => el.value).join(','),
+        workspace: (document.querySelector('[data-rules-workspace] [data-rule-value="wip.limit"]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+        workspaceEdit: Boolean(document.querySelector('[data-rules-workspace] [data-rules-edit]')),
         wip: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-progress]')?.innerText ?? '').trim(),
         repoRevision: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').trim(),
         repoValues: Object.fromEntries([...document.querySelectorAll('[data-rules-repo="rp-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
@@ -936,8 +945,12 @@ try {
         && f1.proposals[1].changes[0] === 'Claiming: optional → off' && f1.proposals[1].now.length === 0 && f1.proposals[1].widens && f1.proposals[1].widensLines.join('|') === 'claim.mode: optional → off (looser claiming)'
         && f1.openTynn?.href === RULES_URL && f1.openTynn?.target === '_blank' && !f1.preset,
         'F1-rules-shows-repositories-agents-overrides-effective-and-pending-proposals-with-open-in-tynn', JSON.stringify(f1));
+    check(f1.cards === 'rp-1' && f1.choices === 'rp-1' && /WIP limit\s*9/.test(f1.workspace) && !f1.workspaceEdit,
+        'F1b-the-workspaces-rules-are-shown-and-its-own-repository-has-no-card-and-no-choice', JSON.stringify(f1));
     await ev(`document.querySelector('[data-tynn-page="rules"]')?.scrollTo?.(0, 0)`); await sleep(200);
     await shot('14-rules');
+    await ev(`document.querySelector('[data-rules-workspace]')?.scrollIntoView({ block: 'start' })`); await sleep(200);
+    await shot('14-1416-rules-workspace');
 
     await spikePress('[data-rules-repo="rp-1"] [data-rules-edit]');
     await waitFor('the repository form', `Boolean(document.querySelector('[data-rules-form="repository:rp-1"]'))`, 10_000);
