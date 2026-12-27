@@ -98,7 +98,7 @@ describe('blocked changes on a cloud machine', () => {
     it('one set before Tynn said so is lifted, the log says it once, and whoever is connected can change things again', async () => {
         const owner = await connect();
         host.lock();
-        expect(await owner.call('prompt', 'agent_a', 'x')).toMatchObject({ ok: false, reason: 'changes from other machines are blocked on this Genie' });
+        expect(await owner.call('prompt', 'agent_a', 'x')).toMatchObject({ ok: false, reason: 'Changes from other machines are blocked on this Genie' });
         let told = 0;
         const off = host.onChange(() => { told += 1; });
         expect(cloud(true)).toEqual(['remote: changes are allowed on studio again: Tynn says it is a cloud machine, where they are never blocked']);

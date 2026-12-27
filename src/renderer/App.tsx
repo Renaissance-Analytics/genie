@@ -38,6 +38,7 @@ import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-q
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
+import { mayAskLock, useAskLockOnFocus } from './lock-ask.js';
 import { openSiteHere, siteGuestOf, useSharedSites } from './shared-sites-view.js';
 import { chatSubjectInScope, routeInScope, windowScopeOf } from '../core/workspace-window.js';
 import { TakeOverWindow } from './components/TakeOverWindow.js';
@@ -57,12 +58,13 @@ import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, SERVAB
 import { setDashboardFilter } from './dashboard-filter.js';
 import { useHostHome, withPickerStart } from './host-home.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
+import { WorkInHand } from './work-in-hand.js';
 import { fixStart, phoneStartFixes } from './start-fix.js';
 import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
-import { approvalKey, deckApproval, refusalWords } from '../core/approval-answering.js';
+import { deckApproval, refusalWords } from '../core/approval-answering.js';
 import { ALERT_KINDS, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
@@ -156,6 +158,7 @@ import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
 import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
+import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
 import { useAgentFiles } from './use-agent-files.js';
@@ -1577,6 +1580,8 @@ function DesktopApp({ bridge }: AppProps) {
     }, [mailSignalList.length]);
     const featureAct = (action: FeatureAction): Promise<ActOutcome> =>
         (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return { ok: true as const }; }, (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
+    // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
+    useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
     // Asked for from the menu, where there is no button to say it at.
     useHostRequests(resolvedBridge, features.settings.values, () => { void featureAct({ kind: 'whatsNew.show' }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new did not open', body: r.reason }); }); });
     // The add-workspace remote choice's GitHub asks (Add workspace parity 10): sign in where Settings does it, GitHub's own
@@ -1639,6 +1644,12 @@ function DesktopApp({ bridge }: AppProps) {
     const [addBusy, setAddBusy] = useState(false);
     const navigateRef = useRef(navigate);
     navigateRef.current = navigate;
+    useEffect(() => {
+        if (!resolvedBridge?.onShowPage) return;
+        const work = new WorkInHand(document);
+        const off = resolvedBridge.onShowPage((asked) => { if (!work.held()) navigateRef.current(asked); });
+        return () => { work.stop(); off(); };
+    }, [resolvedBridge]);
     /*
      * "IT CAME WITH AGENTS" (Add workspace parity item 6; Genie 1's WorkspaceBroughtAgents): after ANY add, the `.agents/*`
      * the workspace brought and has not registered, offered for adoption over the workspace it opened. Nothing to offer =
@@ -2159,6 +2170,7 @@ function DesktopApp({ bridge }: AppProps) {
     // The panels in their own windows (§4.3): the host's list, pushed; a remote bridge has none.
     const filesWindows = resolvedBridge?.files.windows;
     const filesPopped = useFilesPopped(filesWindows);
+    const filesWaiting = useFilesWaiting(filesWindows);
     // An agent writing a file you have dirty is ASKED to pause, over its inbox (§4.3); lifted the same way.
     const tellAgent = (agent: string, text: string) => {
         void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'inbox.send', to: agent, text }).then(setFeatures).catch((error: unknown) => {
@@ -2241,7 +2253,7 @@ function DesktopApp({ bridge }: AppProps) {
             const optionId = approvalChoice(chatApprovalHere, action);
             if (!optionId || !chatDetail) return;
             e.preventDefault();
-            if (hold && (chatApprovalHere?.request ? hold.off(approvalKey(chatApprovalHere)) : hold.justPressed())) return;
+            if (hold && chatApprovalHere && !hold.answers(chatApprovalHere)) return;
             hold?.pressed();
             void answerApproval(chatDetail.agent.id, optionId, '', chatApprovalHere);
         };
@@ -2491,7 +2503,7 @@ function DesktopApp({ bridge }: AppProps) {
                 </div>
             );
         }
-        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} />;
+        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} updates={resolvedBridge?.updates} />;
     }
     // THE FLOW EDITOR IN ITS OWN WINDOW (genie#1204, Genie 1's genie#505): fancy-flow's canvas and nothing else.
     if (parsed.surface === 'flow') {
@@ -2886,6 +2898,7 @@ function DesktopApp({ bridge }: AppProps) {
             filesWorkspaceId={filesWorkspaceId}
             onToggleFilesPin={toggleFilesPin}
             filesPopped={filesPopped}
+            filesWaiting={filesWaiting}
             dockNotice={dockNotice?.kind === 'held' ? { ...dockNotice, reason: heldForSeveral(dockNotice.reason, waitingWith(dockNotice, snapshot.agents)) } : dockNotice}
             onDismissDockNotice={() => setDockNotice(null)}
             onFilesDirtyChange={setFilesDirty}

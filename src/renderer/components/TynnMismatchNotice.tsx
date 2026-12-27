@@ -1,6 +1,7 @@
 import { HostButton } from './HostButton.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
 import type { TynnMismatchKind } from '../../core/tynn-api-version.js';
+import { isApart } from '../../core/tynn-apart.js';
 import { updateGenieButton, type TynnUpdateControls } from '../../core/tynn-update-notice.js';
 
 export interface TynnMismatchShown { readonly kind: TynnMismatchKind; readonly reason: string }
@@ -18,7 +19,7 @@ export function guardMismatch<T extends object>(host: T, report: (shown: TynnMis
             if (!out || typeof (out as Promise<unknown>).then !== 'function') return out;
             return (out as Promise<unknown>).then((r) => {
                 const m = r as { ok?: unknown; state?: unknown; kind?: unknown; reason?: unknown } | null;
-                if (m && m.ok === false && m.state === 'mismatch' && (m.kind === 'update-genie' || m.kind === 'update-tynn') && typeof m.reason === 'string') {
+                if (m && m.ok === false && m.state === 'mismatch' && isApart(m.kind) && typeof m.reason === 'string') {
                     report({ kind: m.kind, reason: m.reason });
                 }
                 if (m && m.ok === false && m.state === 'error' && typeof m.reason === 'string') failed?.(m.reason);
@@ -33,7 +34,7 @@ export function guardMismatch<T extends object>(host: T, report: (shown: TynnMis
  * THE NOTICE (the coordinator's review of 6-mismatch.png, 2026-12-13): an icon, a title, Tynn's reason, and what to do.
  * When Genie must update, ONE button runs Genie's own update (check, download, restart to install) and shows each step;
  * "no update yet" is said under it. When the Tynn is the older one, Genie's update cannot help: no update button, and a
- * "Check again" that reads Tynn again once it has been updated.
+ * "Check again" that reads Tynn again once it has been updated. Nor does it when Tynn's version could not be read.
  */
 export function TynnMismatchNotice({ shown, updates, onRecheck }: { shown: TynnMismatchShown; updates?: TynnUpdateControls | undefined; onRecheck: () => void }) {
     const genie = shown.kind === 'update-genie';
@@ -49,7 +50,7 @@ export function TynnMismatchNotice({ shown, updates, onRecheck }: { shown: TynnM
             <span data-tynn-mismatch-icon="" className={`flex h-12 w-12 items-center justify-center rounded-full ${genie ? 'bg-[color-mix(in_srgb,var(--accent,#7c9cff)_18%,transparent)] text-[var(--accent,#7c9cff)]' : 'bg-[color-mix(in_srgb,#f59e0b_18%,transparent)] text-[#f59e0b]'}`}>
                 <Icon name={genie ? 'download' : 'triangle-alert'} size="md" />
             </span>
-            <h2 className="text-[15px] font-semibold text-[var(--fg-1)]">{genie ? 'Update Genie to use this Tynn' : 'This Tynn needs an update'}</h2>
+            <h2 className="text-[15px] font-semibold text-[var(--fg-1)]">{genie ? 'Update Genie to use this Tynn' : shown.kind === 'update-tynn' ? 'This Tynn needs an update' : 'Tynn’s version is not known'}</h2>
             <p data-tynn-mismatch-reason="" className="text-[12px] leading-relaxed text-[var(--fg-3)]">{shown.reason}</p>
             {button && updates ? (
                 <div className="flex w-full flex-col items-center gap-2">

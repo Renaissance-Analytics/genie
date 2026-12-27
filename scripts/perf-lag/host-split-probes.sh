@@ -407,7 +407,7 @@ probe "the-vault-is-read-afresh" src/main/tynn-agent-identities.ts \
     test/host-prepares-agents.test.ts "THE VAULT IS READ AFRESH"
 
 probe "moved-secrets-name-who-could-not-find-a-key" src/main/agent-tynn-prep.ts \
-    "            if (!(signedIn && SIGN_IN_CURES.has(code)) && !(asked.secretsMoved && code === 'storage')) continue;" "            if (!(signedIn && SIGN_IN_CURES.has(code))) continue;" \
+    "            if (!(signedIn && signInCures(code)) && !(asked.secretsMoved && code === 'storage')) continue;" "            if (!(signedIn && signInCures(code))) continue;" \
     test/host-prepares-agents.test.ts "after the one-time move"
 
 

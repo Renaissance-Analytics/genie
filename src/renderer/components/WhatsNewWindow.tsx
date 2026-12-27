@@ -28,7 +28,7 @@ export function WhatsNewBody({ whatsNew, onClose }: { whatsNew: { version: strin
         <div data-whats-new={whatsNew.version} className="flex flex-col gap-4">
             <ContentRenderer clipboardWriter={genieClipboardWriter} value={whatsNew.notes} format="markdown" lineSpacing={1.5} className="max-h-[60vh] overflow-auto text-sm text-[var(--fg-2)]" />
             <div className="flex justify-end">
-                <Button size="xs" type="button" data-action="whats-new-close" onClick={onClose} className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-white">Close</Button>
+                <Button size="xs" color="blue" type="button" data-action="whats-new-close" onClick={onClose} className="rounded-lg px-3 py-1.5 text-sm font-medium">Close</Button>
             </div>
         </div>
     );

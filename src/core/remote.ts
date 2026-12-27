@@ -76,7 +76,7 @@ export class Baton {
 export const PIN_TTL_MS = 120_000;
 
 /** What somebody hears whose change is refused while changes are blocked here. "Locked" is the machine lock alone (Tynn #1351). */
-export const CHANGES_BLOCKED = 'changes from other machines are blocked on this Genie';
+export const CHANGES_BLOCKED = 'Changes from other machines are blocked on this Genie';
 
 /**
  * WHY THE PIN ON SCREEN WENT AWAY WITHOUT PAIRING (Tynn #751): it ran out, or five wrong tries cancelled it. The desktop

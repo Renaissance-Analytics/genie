@@ -70,7 +70,6 @@ import { nextEditAfter, rowsInRange, type TimeRange } from '../../core/lanes.js'
 import { findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
 import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
 import type { RepoCommit } from '../../core/commits.js';
-import { approvalKey } from '../../core/approval-answering.js';
 import { ApprovalHoldContext } from '../approval-hold.js';
 import { agentViewAction, approvalChoice, inspectorOnEnter, isTypingTarget, stepRow, toggleThoughts } from '../../core/keys.js';
 import { useStreamPrep } from '../use-stream-prep.js';
@@ -758,7 +757,7 @@ function AgentViewBody({
                     if (!optionId) return;
                     e.preventDefault();
                     // One that has just come up is not what the person saw (approval-hold.ts).
-                    if (hold && (approval?.request ? hold.off(approvalKey(approval)) : hold.justPressed())) return;
+                    if (hold && approval && !hold.answers(approval)) return;
                     hold?.pressed();
                     onAnswerApproval?.(optionId);
                     return;
@@ -850,11 +849,12 @@ function AgentViewBody({
                         </span>
                         {/* THE ACTIONS MAY SHRINK AND WRAP (Tynn #1131): with the account line among them, a shrink-0 group ran past the edge. */}
                         <span data-bar-actions="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end">
-                            {actions.start && onStart ? (
+                            {/* Its start is under way (Tynn #1277): nothing to press, and the icons beside it stay where they are. */}
+                            {actions.start && onStart ? (coming?.now ? <span aria-hidden="true" data-start-slot="" className="size-6 shrink-0" /> : (
                                 <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="start" aria-label="Start" title="Start: the agent's session begins; its conversation resumes when it has one" onClick={() => onStart(agent.id)} className={BAR_ACTION}>
                                     <Icon name="play" size="xs" />
                                 </Button>
-                            ) : null}
+                            )) : null}
                             {/* STOP THIS TURN: the TURN ends, the agent keeps running ("Stop agent" is in More). Its slot is kept while
                                 nothing runs, so the icons beside it do not move as turns start and end. An agent that offers Start runs none: Start
                                 stands in that place, and the bar of one never started stays on one line at 1280px with the chat open. */}
@@ -1092,7 +1092,7 @@ function AgentViewBody({
                     ) : null}
 
                     {approval && placement === 'chat' ? <ApprovalMarker where="the chat" /> : null}
-                    {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" /> : null}
+                    {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" item={`approval:${agent.id}`} /> : null}
                 </div>
             ) : null}
 

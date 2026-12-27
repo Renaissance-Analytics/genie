@@ -14,7 +14,7 @@ import { tynnProjectSlug, type TynnOwner, type TynnProject } from '../../core/ty
  */
 
 const button = 'rounded-md border border-[var(--border-1)] px-3 py-1 text-xs hover:bg-[var(--bg-2)] disabled:opacity-50';
-const primary = 'flex items-center gap-1.5 rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)] disabled:opacity-50';
+const primary = 'flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium disabled:opacity-50';
 const field = 'rounded-md border border-[var(--border-1)] bg-[var(--bg-0)] px-2.5 py-1.5';
 const muted = 'text-xs text-[var(--fg-3)]';
 
@@ -99,7 +99,7 @@ export function CreateTynnProjectView({ name, slug, ownerKey, owners, busy, erro
             </label>
             {error ? <p data-tynn-project-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
             <div className="flex items-center justify-end gap-2">
-                <Button size="xs" labelClassName="contents" type="button" data-action="create-tynn-project" disabled={busy || name.trim() === ''} onClick={onCreate} className={primary}><Icon name="check" size="xs" />{busy ? 'Creating…' : 'Create project'}</Button>
+                <Button size="xs" color="violet" labelClassName="contents" type="button" data-action="create-tynn-project" disabled={busy || name.trim() === ''} onClick={onCreate} className={primary}><Icon name="check" size="xs" />{busy ? 'Creating…' : 'Create project'}</Button>
             </div>
         </div>
     );
