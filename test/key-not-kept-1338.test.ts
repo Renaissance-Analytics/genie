@@ -8,6 +8,7 @@ import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity
 import { noTynnWords } from '../src/core/take-over-tynn.js';
 import { renewable, tynnKeyNote, tynnKeyWords } from '../src/core/tynn-key-state.js';
 import { hostAgentKeys } from '../src/main/host-agent-keys.js';
+import { startWait } from '../src/main/start-wait.js';
 import { TynnAccount } from '../src/main/tynn-account.js';
 
 /*
@@ -54,7 +55,7 @@ const host = () => hostAgentKeys({
         set: async (n: string, v: string) => { held.set(n, v); return { ok: true as const }; },
         delete: async (n: string) => { held.delete(n); return { ok: true as const }; },
     } as never,
-    tynn: () => tynn as never, workspaces: () => [{ id: 'ws', path: join(dir, 'workspace') }],
+    tynn: () => tynn as never, workspaces: () => [{ id: 'ws', path: join(dir, 'workspace') }], starts: startWait({ ms: 60_000 }),
 } as never) as any;
 const start = async (keys: any) => { const r = await keys(atlas, join(dir, 'workspace')); return { tools: (r.servers as readonly McpServer[]).some((s) => s.name === 'tynn'), note: r.note as string | null }; };
 
@@ -97,7 +98,7 @@ describe('what Genie keeps of the key cannot be read or saved', () => {
     it('a Take Over says it in its window', async () => {
         block();
         const keys = host();
-        expect(await keys.takeOver(atlas, 60_000)).toEqual({ server: null, why: 'not-kept' });
+        expect(await keys.takeOver(atlas)).toEqual({ server: null, why: 'not-kept' });
         expect(keys.keyState(atlas.id)).toBe('not-kept');
         says(noTynnWords('not-kept' as never));
     }, 120_000);
@@ -107,7 +108,7 @@ describe('what Genie keeps of the key cannot be read or saved', () => {
         const keys = host();
         expect((await start(keys)).note).toMatch(/keychain/);
         expect(keys.keyState(atlas.id)).toBeNull();
-        expect(await keys.takeOver(atlas, 60_000)).toEqual({ server: null, why: 'storage' });
+        expect(await keys.takeOver(atlas)).toEqual({ server: null, why: 'storage' });
     }, 120_000);
 
     it('a new key is not the answer, so the page offers none', () => {

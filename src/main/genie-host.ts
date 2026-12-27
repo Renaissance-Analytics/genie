@@ -142,7 +142,8 @@ import { KeptProcessLogs } from './kept-process-logs.js';
 import { nudgeOnRoster } from './scheduled-nudge.js';
 import { BrowserService } from './browser-service.js';
 import { spawnBrowserProcess, spawnGenieWindow, spawnUpdaterProcess, windowExitOf } from './engine-launch.js';
-import { clearUpdateFailed, helperLaunch, hostDrainAgents, hostInstallDir, hostRunsFromCopy, readUpdateFailed, relaunchSpec, remoteUpdatesPort, updaterDefaultLaunch, updaterHelperEnv, UpdatesService, writeUpdateFailed } from './updates-host.js';
+import { helperLaunch, hostDrainAgents, hostInstallDir, hostRunsFromCopy, relaunchSpec, remoteUpdatesPort, updaterDefaultLaunch, updaterHelperEnv, UpdatesService, writeUpdateFailed } from './updates-host.js';
+import { updateFailedFile } from './update-failed-file.js';
 import { shareLinksOver } from './tynn-share-links.js';
 import { AgentShutdownDrain } from '../core/agent-shutdown-drain.js';
 import { drainedCliUpdate, resumeAfterCliUpdate } from '../core/cli-update-drain.js';
@@ -745,7 +746,7 @@ async function main(): Promise<void> {
         },
         onUnbound: (connectionId) => { featureCallers.unbindConnection(connectionId); },
         onBrowser: (connectionId, browser) => { featureCallers.connectionBrowser(connectionId, browser); hostFeatures?.invalidate(); },
-        // The window's "the page came back" notice (gate renderer-crash B3/B4): its snapshot is pushed again, with it.
+        // The window's "the page came back" notice (gate renderer-crash B3/B4), or its own errors (Tynn #1361): its snapshot is pushed again, with it.
         onNotice: () => { phoneRegistryNow?.touch(); },
     });
     const featureChanges = new Set<() => void>();
@@ -1066,7 +1067,7 @@ async function main(): Promise<void> {
     const pokeSummary = (): void => { for (const l of [...summaryPokes]) l(); };
     /** The same account a little earlier: read from this computer, and not yet confirmed by Tynn. An agent's own key is found by it. */
     let tynnSaved: TynnAccount | null = null;
-    /** All sessions' starts wait for Tynn together, whatever they ask it (Tynn #1277). */
+    /** All sessions' starts, and Take Overs, wait for Tynn together, whatever they ask it (Tynn #1277, #1356). */
     const startsWait = startWait();
     const tynnOpening = proxyMemory.then((memory) => TynnAccount.open(hostTynnPorts({
         file: join(home, 'credentials', 'tynn.json'),
@@ -1196,7 +1197,7 @@ async function main(): Promise<void> {
         ready: () => tynnOpening.catch(() => null),
         settled: () => stores.registrySettled(),
         onPrepared: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
-        onTakeOverAsked: () => { void agentSettingsNow?.look('bound'); },
+        onTakeOverAsked: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
         // Its page, and its row in the workspace's list of agents.
         onKeyState: (id) => { phoneRegistryNow?.touchAgent(id as AgentId); phoneRegistryNow?.touch(); },
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
@@ -1362,12 +1363,11 @@ async function main(): Promise<void> {
         windowConnected: () => engineRef?.windowConnected() ?? false,
         exit: () => shutdown('an update is installing'),
         log: (line) => { say(line); lifecycleLog(line); },
-        // A failed install's reason, for the first window after it, once.
-        failed: readUpdateFailed(home),
-        clearFailed: () => { clearUpdateFailed(home); },
+        // An update that was not installed, until the person puts it away or it is in (Tynn #1361).
+        failed: updateFailedFile(home, runningVersion, say),
         // The helper went after the drain: why recorded, and Genie started again from the window's launch.
         handOverFailed: (reason, launch) => {
-            writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-host.log') });
+            writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-host.log'), to: updatesService.dump().version, from: runningVersion });
             spawnGenieWindow(relaunchSpec(launch, process.env), process.env);
         },
     });

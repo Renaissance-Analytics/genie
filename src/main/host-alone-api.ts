@@ -156,9 +156,9 @@ export interface HostAlonePorts {
     /** Deleted for everyone, and restored (agent-archive.ts, Tynn #1275). Absent = a delete is this computer's alone. */
     readonly archive?: Pick<AgentArchive, 'outlook' | 'begin' | 'of' | 'isLeaving' | 'usedAgain' | 'choose' | 'restore'> | undefined;
     readonly withConfig?: AgentOpsWiring['withConfig'];
-    /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). */
     readonly startSession?: AgentOpsWiring['startSession'];
+    /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null; serve?(put: (agentId: string, settings: SyncedHere) => Promise<SyncAnswer>): void }) | undefined;
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
     readonly lifecycleLog?: ((line: string) => void) | undefined;
