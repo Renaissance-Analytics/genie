@@ -1879,7 +1879,7 @@ async function main(): Promise<void> {
      */
     const usageProbes = new UsageProbes({
         turn: (account, read, givesWay) => cliReadings.run(account.provider, read, readingFolder(account), givesWay),
-        inUse: (account) => { const dir = readingFolder(account); return dir !== undefined && (host.runsIn('claude', dir) || takeOverHost.runsIn(account)); },
+        inUse: (account) => { const dir = readingFolder(account); return dir !== undefined && (host.worksIn('claude', dir) || takeOverHost.runsIn(account)); },
         // Claude Code's, unless it is known to be refused already. Codex lets go of a refused one itself, and says so when asked next.
         onceMore: (account) => account.provider === 'claude' && !refusedSignIns.has(account.id),
         log: (line) => { say(line); lifecycleLog(line); },
@@ -1899,6 +1899,7 @@ async function main(): Promise<void> {
         changed: () => { accountsChangedNow?.(); },
         now: () => Date.now(),
     });
+    const readAtRest = (account: AccountRecord): void => { const dir = readingFolder(account); void (dir === undefined ? usageProbes.request(account) : usageProbes.soon(account, () => host.atRestIn('claude', dir))); };
     // EVERY SWITCH TELLS THE AGENTS THEIR NEW ROOM (Tynn #1011, the owner's requirement): the new account's last reading,
     // published at once and put ahead of each running agent's next turn; its limit holds lifted.
     const announceSwitch = (provider: string, accountId: string): void => {
@@ -1908,8 +1909,8 @@ async function main(): Promise<void> {
         settingsFollow.prepare(account);
         const reading = headroomFeedNow?.accounts().find((r) => r.provider === provider && r.accountId === accountId);
         host.accountSwitched(provider, { account, headroom: reading?.room ?? null });
-        // Its own reading, at once when it has none of its own in 15 min (Tynn #1084).
-        void usageProbes.request(account);
+        // Its own reading, when it has none of its own in 15 min (Tynn #1084), once the agents have moved (Tynn #1378).
+        readAtRest(account);
     };
     // EVERY CLAUDE SIGN-IN IN THE BROWSER (Tynn #1011; the owner: "I should not see any terminals nor do we store login keys"):
     // prism-acp's hidden login(), Anthropic's page opened on the screen of the window that asked; sign out is its logout().
@@ -2466,7 +2467,7 @@ async function main(): Promise<void> {
         accountReady: (account) => accountStartRefusal(account, (dir) => accounts.prepareCodexDir(dir)),
         trustedLaunch: (account, cwd) => { trustForLaunch(account, cwd); },
         // An account's first use (Tynn #1084): its usage is read when it has none of its own, and the panel's "still on" count moves.
-        onAccountUsed: (account) => { void usageProbes.request(account); accountsChangedNow?.(); },
+        onAccountUsed: (account) => { readAtRest(account); accountsChangedNow?.(); },
         // An agent turned out to stay on its account (or stopped): the Accounts panel's count changes (Tynn #1084).
         onMovesChanged: () => { accountsChangedNow?.(); accountStays.changed(); },
         // An agent held on the limit, or let go (Tynn #1089): the active-out rule looks again.

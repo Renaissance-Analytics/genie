@@ -117,6 +117,9 @@ export interface StartHow {
     readonly fromRecord?: 'gone' | 'asked';
 }
 
+/** How long a reading waits for a switch's moves, and then for the agents that start on the account, before it looks whether it may (Tynn #1378). */
+const MOVES_WAIT_MS = 10_000, STARTS_WAIT_MS = 60_000;
+
 /** The longest a new chat's first work waits for Genie's record of the earlier one: past it, it goes without. */
 const RECORD_READ_MS = 15_000;
 
@@ -1598,7 +1601,7 @@ export class SessionHost {
         if (record.plan && record.plan.length > 0) entry.readings.seedPlan(record.plan);
 
         let reportedTurns = record.lastTurn ?? 0;
-        let heldBefore = false;
+        let heldBefore = false, turnBefore = false;
         let numberedTurn = record.lastTurn ?? 0;
         const session: AgentSession = new AgentSession({
             agentId: record.id,
@@ -1659,7 +1662,7 @@ export class SessionHost {
             // Nor does a run that moved and has not answered yet (Tynn #1248): it may still quit, and what it was given would go with it.
             // THE ONE PLACE THAT DECIDES IT: a run launched in a trusted workspace takes no work once it no longer is. It goes to the next run.
             // And READ NOW (Tynn #364): work for a run launched trusted waits for a fresh read unless the person's own yes stands.
-            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id),
+            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id) && this.#folderGiven(record.id),
             onLimitBreach: (reason) => this.#limitBreach(record.id, this.#runLogin(entry), reason),
             /*
              * A change the UI renders — a parked approval, an answered one, a turn ending.
@@ -1668,6 +1671,8 @@ export class SessionHost {
              * happened to arrive, and a blocked agent produces no further rows by definition.
              */
             onStateChange: () => {
+                // One it opened by itself: a reading beside it is asked to leave (Tynn #1378).
+                if (session.inTurn !== turnBefore) { turnBefore = session.inTurn; if (turnBefore && entry.account) this.#launchWaits?.(entry.account); }
                 if (record.threadId !== null && session.startFailure?.cause === 'no-conversation') this.#refusedChat.set(record.id, record.threadId);
                 // HELD, OR NOT ANY MORE (Tynn #1089): said once per change, after the gate has the reading that held it.
                 if (session.held !== heldBefore) {
@@ -1876,7 +1881,11 @@ export class SessionHost {
             if (record) this.start(record, asked.cwd, asked.how);
             this.#emit(id);
         }
-        for (const id of this.#running.keys()) this.#scheduleMove(id);
+        for (const [id, entry] of [...this.#running]) {
+            this.#scheduleMove(id);
+            // What was said to it while a reading was in its folder goes now.
+            if (entry.session.workWaiting) entry.session.releaseWork();
+        }
     }
 
     /**
@@ -1891,13 +1900,27 @@ export class SessionHost {
         return count;
     }
 
-    worksIn(provider: string, dir: string | null): boolean { return this.runsIn(provider, dir); }
-    async atRestIn(_provider: string, _dir: string | null): Promise<void> { /* nothing is waited for */ }
+    /** Whether one of the provider's agents WORKS in that folder: in a turn, starting or stopping there. `null` is the provider's default one (Tynn #1378). */
+    worksIn(provider: string, dir: string | null): boolean {
+        return this.#runsIn(provider, dir).some((e) => e.session.inTurn || e.session.starting) || [...this.#stoppingIn.values()].some((e) => e.provider === provider && e.dir === dir);
+    }
 
-    /** Whether one of the provider's agents runs in that folder, or is still stopping there; `null` is the provider's default one (Tynn #1378). */
-    runsIn(provider: string, dir: string | null): boolean {
-        const there = (of: string, at: string | null | undefined): boolean => of === provider && at === dir;
-        return [...this.#running.values()].some((e) => there(e.provider, e.launchedConfigDir)) || [...this.#stoppingIn.values()].some((e) => there(e.provider, e.dir));
+    /** Resolves once a switch's moves are over and no agent is starting in that folder, or it took long: what is asked for then looks again. */
+    async atRestIn(provider: string, dir: string | null): Promise<void> {
+        const sleep = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms).unref?.(); });
+        await Promise.race([this.moved(), sleep(MOVES_WAIT_MS)]);
+        const end = Date.now() + STARTS_WAIT_MS;
+        while (Date.now() < end && this.#runsIn(provider, dir).some((e) => e.session.starting)) await sleep(250);
+    }
+
+    #runsIn(provider: string, dir: string | null): Running[] {
+        return [...this.#running.values()].filter((e) => e.provider === provider && e.launchedConfigDir === dir);
+    }
+
+    /** A turn may begin: nothing of Genie's reads in its account's folder (Tynn #1378). Asking tells a reading to leave; what waits goes by `launchUnblocked`. */
+    #folderGiven(agentId: AgentId): boolean {
+        const entry = this.#running.get(agentId);
+        return !entry?.account || entry.session.inTurn || (this.#launchWaits?.(entry.account) ?? null) === null;
     }
 
     /**

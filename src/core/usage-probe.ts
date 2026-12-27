@@ -45,7 +45,7 @@ export interface UsageProbePorts {
     readonly begins?: () => number;
     /** The read said something of the sign-in itself: nobody is signed in there, or the provider refused what is saved. */
     readonly signedOut?: (account: AccountRecord, by: SignedOutBy, since: number) => void;
-    /** Whether an agent or a Take Over runs in the account's folder: its own turns say the usage, and nothing reads beside them (Tynn #1378). */
+    /** Whether an agent works in the account's folder now (a turn, a start) or a Take Over is open in it: nothing reads beside them (Tynn #1378). */
     readonly inUse?: (account: AccountRecord) => boolean;
     /** Whether a sign-in the provider refused is read once more before that is said. Absent: it is said at once. */
     readonly onceMore?: (account: AccountRecord) => boolean;
@@ -72,7 +72,8 @@ export type UsageProbeOutcome = 'read' | 'skipped' | 'failed';
  *  - an account with a reading of its own in the last 15 min is not asked (a real run keeps it fresh);
  *  - no account is asked twice in 15 min, whichever triggers asked and whether the last read worked;
  *  - one read at a time per account: triggers that arrive together share it.
- *  - an account whose folder an agent or a Take Over runs in is not read by Genie: the agent's own turns say its usage.
+ *  - an account in whose folder an agent works now, or a Take Over is open, is not read by Genie: the agent's own turns say its usage.
+ *    One whose agents all rest is.
  * "Check usage now" (`manual`) asks at once, whatever these rules say; it still shares a read under way.
  * A REFUSED SIGN-IN IS READ ONCE MORE, some minutes later, before it is said to be over (Tynn #1378): one that is only refused for a moment
  * is not the person's to mend. Not where a read costs, and not where the provider's CLI says that nobody is signed in.
@@ -89,6 +90,10 @@ export class UsageProbes {
     /** Refused once: read again at the end of the wait. */
     readonly #again = new Map<string, { readonly at: number; due: boolean; readonly cancel: () => void }>();
 
+    /** Asked for once the agents there are at rest; `#waits`: those the panel already says are read. */
+    readonly #soon = new Map<string, Promise<UsageProbeOutcome>>();
+    readonly #waits = new Set<string>();
+
     constructor(ports: UsageProbePorts) { this.#p = ports; }
 
     request(account: AccountRecord, options: UsageProbeAsk = {}): Promise<UsageProbeOutcome> {
@@ -99,12 +104,7 @@ export class UsageProbes {
         if (under) return options.manual === true ? under.then((how) => (how === 'skipped' ? this.request(account, options) : how)) : under;
         if (options.manual === true) return this.#start(account, true);
         if (this.#p.inUse?.(account) === true) return Promise.resolve('skipped');
-        if (options.atOnce !== true) {
-            const now = this.#p.now(), last = this.#p.lastReadingAt(account.id);
-            if (last !== null && now - last < PROBE_STALE_MS) return Promise.resolve('skipped');
-            const asked = this.#askedAt.get(account.id);
-            if (asked !== undefined && now - asked < PROBE_STALE_MS) return Promise.resolve('skipped');
-        }
+        if (options.atOnce !== true && this.#isRecent(account.id)) return Promise.resolve('skipped');
         const { costs } = this.#p;
         if (!costs) return this.#start(account);
         const found = this.#deciding.get(account.id);
@@ -114,7 +114,30 @@ export class UsageProbes {
         return deciding;
     }
 
-    soon(account: AccountRecord, _rests: () => Promise<void>): Promise<UsageProbeOutcome> { return this.request(account); }
+    /**
+     * Read once the agents there are at rest (`rests`): after a switch they move first, and one that starts is not read beside (Tynn
+     * #1378). Meanwhile the panel says that it is being read, as it is about to be.
+     */
+    soon(account: AccountRecord, rests: () => Promise<void>): Promise<UsageProbeOutcome> {
+        const { id } = account, found = this.#soon.get(id);
+        if (found) return found;
+        if (this.#isRecent(id)) return Promise.resolve('skipped');
+        const run = (async (): Promise<UsageProbeOutcome> => {
+            if (await this.#isPaid(account)) return 'skipped';
+            this.#waits.add(id);
+            this.#p.changed();
+            await rests();
+            return this.request(account);
+        })().finally(() => { this.#soon.delete(id); if (this.#waits.delete(id)) this.#p.changed(); });
+        this.#soon.set(id, run);
+        return run;
+    }
+
+    /** Read, or asked for, in the last 15 minutes. */
+    #isRecent(accountId: string): boolean {
+        const now = this.#p.now(), last = this.#p.lastReadingAt(accountId), asked = this.#askedAt.get(accountId);
+        return (last !== null && now - last < PROBE_STALE_MS) || (asked !== undefined && now - asked < PROBE_STALE_MS);
+    }
 
     /** Genie's own asking: nothing is read, noted or shown when it would cost, or when that cannot be told. */
     async #unasked(account: AccountRecord, costs: (account: AccountRecord) => Promise<boolean>): Promise<UsageProbeOutcome> {
@@ -204,7 +227,7 @@ export class UsageProbes {
     }
 
     state(accountId: string): UsageProbeState | null {
-        if (this.#running.has(accountId)) return { state: 'reading' };
+        if (this.#running.has(accountId) || this.#waits.has(accountId)) return { state: 'reading' };
         const again = this.#again.get(accountId);
         if (again) return { state: 'again', at: again.at };
         const failed = this.#failed.get(accountId);
@@ -214,7 +237,7 @@ export class UsageProbes {
     /** Every account with something to show, for the panel. */
     states(): Readonly<Record<string, UsageProbeState>> {
         const out: Record<string, UsageProbeState> = {};
-        for (const id of new Set([...this.#running.keys(), ...this.#again.keys(), ...this.#failed.keys()])) { const s = this.state(id); if (s) out[id] = s; }
+        for (const id of new Set([...this.#running.keys(), ...this.#waits, ...this.#again.keys(), ...this.#failed.keys()])) { const s = this.state(id); if (s) out[id] = s; }
         return out;
     }
 
