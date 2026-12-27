@@ -80,11 +80,10 @@ describe('what is not moved', () => {
     });
 });
 
-describe('Paused, Signed out or Login needed, with background work: its own word, in the Working group', () => {
+describe('Paused or Signed out, with background work: its own word, in the Working group', () => {
     const HELD: ReadonlyArray<readonly [string, Partial<AgentRow>]> = [
         ['Paused', { limit: { state: 'needs-person', message: null } }],
         ['Signed out', { signedOut: true }],
-        ['Login needed', { designLogin: true }],
     ];
 
     it.each(HELD)('%s', (word, over) => {

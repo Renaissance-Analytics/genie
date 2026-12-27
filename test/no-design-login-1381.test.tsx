@@ -69,7 +69,7 @@ describe('where an agent is seen, even when an older host says it waits on that 
 describe('an older Genie that asks for the window', () => {
     it('is told in words what to do, and no sign-in is started', async () => {
         const never = async () => { throw new Error('not asked'); };
-        const api = buildHostApi({ features: {}, workspaceOps: {}, agentOps: {}, updates: null, signIns: { loginFor: never, providerLogin: never, design: never, switchAccount: never } } as unknown as HostApiDeps);
+        const api = buildHostApi({ features: {}, workspaceOps: {}, agentOps: {}, updates: null, signIns: { loginFor: never, providerLogin: never, switchAccount: never } } as unknown as HostApiDeps);
         const context: CallContext = { connectionId: 'c1', origin: 'relay', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'laptop' };
         // Still a write of the host owner's, as that Genie knows it.
         expect(capabilityOf('logins.design')).toBe('write');

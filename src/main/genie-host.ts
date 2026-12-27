@@ -296,7 +296,6 @@ import { headroomArrival, IdentityWatch, identityReadHooks } from './identity-wa
 import type { AccountRecord } from '../core/accounts.js';
 import { afterSignedIn, LoginHost, statusCommandFor } from './login-host.js';
 import { accountIdentityFrom, SIGNED_IN_AGAIN } from '../core/provider-login.js';
-import { tellDesignLoginRan } from '../core/design-login.js';
 import { workstationKeyStore } from './workstation-identity.js';
 import { WorkstationService } from './workstation-service.js';
 import { TYNN_ROLE_RESTRICTED } from '../core/tynn-role.js';
@@ -1946,7 +1945,6 @@ async function main(): Promise<void> {
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
         takeOversIn: (configDir) => takeOverHost.openIn(configDir),
-        designSignInsIn: (configDir) => logins?.openIn(configDir) ?? 0,
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.
         ended: () => { host.launchUnblocked(); },
         // What its last usage read said ("This account isn't signed in…") is over: asked again at once (Tynn #1181).
@@ -2627,7 +2625,6 @@ async function main(): Promise<void> {
             if (!isAcpProvider(provider)) return null;
             return accountId === undefined ? accounts.activeFor(provider) : accounts.get(accountId);
         },
-        folderBusy: (configDir) => claudeSignIns.busy(configDir),
         scratch: () => hostScratch.directory(),
         terminals: terminalHost,
         // Where the window shows it is the window's: a person's click opens the route this returns the terminal for.
@@ -2649,8 +2646,6 @@ async function main(): Promise<void> {
                 });
             });
         },
-        // CLAUDE DESIGN (#1081): no status to ask, so the agents that waited are told it was RUN and to retry.
-        onDesignLoginEnded: () => { tellDesignLoginRan(host); },
     });
     const phoneRegistry = phoneRegistryNow = new Registry(new HostRegistryStore({ call: (store, method, args) => stores.call(store, method, args), registryDropped: () => registryStore.dropped }));
     await phoneRegistry.load({ name: hostname(), healthy: true });

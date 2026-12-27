@@ -137,7 +137,7 @@ interface Replica {
 }
 
 const EMPTY_VIEW: EngineAgentView = { probe: null, runOf: null, promptable: null, lastTurnEnd: null, turns: 0, turnsEndedThisRun: 0, recentStderr: [], refusal: null, unusableThreadId: null, models: { state: false, switch: false }, deliverable: null, inTurn: false, queued: [] };
-const EMPTY_GLOBAL: EngineGlobalView = { startedIds: [], heldLogins: [], signedOutProviders: [], pausedProviders: [], pausedAgents: {}, signedOutAgents: {}, designLoginAgents: [] };
+const EMPTY_GLOBAL: EngineGlobalView = { startedIds: [], heldLogins: [], signedOutProviders: [], pausedProviders: [], pausedAgents: {}, signedOutAgents: {} };
 const NO_ROWS: readonly TimedEvent[] = [];
 
 export class SessionEngineClient {
@@ -762,14 +762,6 @@ export class SessionEngineClient {
 
     signedOutAgents(provider: string): AgentId[] {
         return [...(this.#global.signedOutAgents[provider] ?? [])] as AgentId[];
-    }
-
-    designLoginAgents(): AgentId[] {
-        return [...this.#global.designLoginAgents] as AgentId[];
-    }
-
-    clearDesignLogin(agentId: string): void {
-        void this.call('engine.clearDesignLogin', [agentId]);
     }
 
     resumeLimit(provider: string, accountId?: string): void {

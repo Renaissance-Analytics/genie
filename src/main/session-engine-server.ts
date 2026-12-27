@@ -627,9 +627,6 @@ export class SessionEngineServer {
             case 'engine.resumeLimit':
                 host.resumeLimit(str(0), typeof args[1] === 'string' ? args[1] : undefined);
                 return true;
-            case 'engine.clearDesignLogin':
-                host.clearDesignLogin(str(0));
-                return true;
             case 'engine.stopAll':
                 await host.stopAll((left) => this.#event(conn, 'engine.stopAllLeft', left));
                 return true;
@@ -867,7 +864,6 @@ export class SessionEngineServer {
             pausedProviders: host.pausedProviders(),
             pausedAgents: Object.fromEntries(host.pausedProviders().map((p) => [p, host.pausedAgents(p)])),
             signedOutAgents: Object.fromEntries(host.signedOutProviders().map((p) => [p, host.signedOutAgents(p)])),
-            designLoginAgents: host.designLoginAgents(),
         };
         const text = JSON.stringify(view);
         if (text === conn.lastGlobal) return;

@@ -373,8 +373,6 @@ export interface ChatFlyoutProps {
     startInstead?: string | undefined;
     /** Its account paused by the provider: `Try again` on the context line, for every agent on that login. */
     onAccountRetry?: (() => unknown) | undefined;
-    /** A tool was refused for want of Claude Design's login (#1081): `Log in to Claude Design` on the context line. */
-    onDesignLogin?: (() => void) | undefined;
     /** Its chat is not being saved (Tynn #1251): said above the composer, with the button when this window may save it. */
     notSaved?: NotSaved | null | undefined;
     onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
@@ -494,7 +492,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
     dockKeep, place = 'docked', onInUse,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
@@ -855,7 +853,7 @@ function ChatFlyoutBody({
 
             {/* THE CONTEXT LINE: what the agent is doing, in the board's words. Absent until read — never "Idle" as a guess.
                 While a turn runs that can be stopped, `Stop this turn` sits at its end: with the turn, not under Send. */}
-            {thread?.context || thread?.account || onStopTurn || onResumeLimit || onProviderLogin || onAccountRetry || onDesignLogin ? (
+            {thread?.context || thread?.account || onStopTurn || onResumeLimit || onProviderLogin || onAccountRetry ? (
                 <div data-chat-context={thread?.context?.tone ?? 'ok'} {...(thread?.context?.title ? { title: thread.context.title } : {})} className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-[12px] ${CONTEXT_TONE[thread?.context?.tone ?? 'ok']}`}>
                     {thread?.context?.retryAt !== undefined ? <RetryCountdown at={thread.context.retryAt} /> : <ChatPlanLine text={thread?.context?.text ?? 'Working'} plan={thread?.context?.planView} />}
                     {thread?.account ? (
@@ -888,17 +886,6 @@ function ChatFlyoutBody({
                         >
                             Try again
                         </HostButton>
-                    ) : null}
-                    {onDesignLogin ? (
-                        <Button size="xs"
-                            type="button"
-                            data-action="design-login"
-                            title="Open Claude Code in a window of its own to run /design-login; this agent is told to retry once it has run"
-                            onClick={() => onDesignLogin()}
-                            className={`ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
-                        >
-                            Log in to Claude Design
-                        </Button>
                     ) : null}
                     {onResumeLimit ? (
                         <HostButton action="agent.resume-limit" of={thread?.agentId ?? ''} size="xs"

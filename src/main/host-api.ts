@@ -405,6 +405,8 @@ const named = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 
 /** A host with no sign-ins wired (a test's, or one still starting) says so. */
 export const SIGN_IN_UNAVAILABLE = 'this host cannot start a sign-in';
+/** To an older Genie, whose agents still offer that login (Tynn #1381). */
+const NO_DESIGN_LOGIN = 'This Genie no longer opens the Claude Design login. Start Claude Code in a terminal on that agent’s machine and type /design-login there.';
 
 export function buildHostApi(deps: HostApiDeps): HostApi {
     const agent = (id: unknown): AgentRecord | null => deps.find(str(id));
@@ -851,7 +853,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'providerLogin':
                 return deps.signIns ? deps.signIns.providerLogin(str(args[0]), context) : { ok: false, reason: SIGN_IN_UNAVAILABLE };
             case 'logins.design':
-                return deps.signIns ? deps.signIns.design(context) : { ok: false, reason: SIGN_IN_UNAVAILABLE };
+                return { ok: false, reason: NO_DESIGN_LOGIN };
             case 'accounts.switch':
                 return deps.signIns ? deps.signIns.switchAccount(str(args[0]), args[1], context) : { ok: false, reason: SIGN_IN_UNAVAILABLE };
             // The crash report: the draft, and only what the person sends (Tynn #386 part 4; #897 2c-2).
