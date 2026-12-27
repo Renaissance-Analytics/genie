@@ -12,6 +12,7 @@
  *   480   the smallest window: a page with a form, and the chat over it
  *   a chat being typed in stands over the page when the window gets narrow, its words and caret as they were
  *   back and forth over a limit: one change; at 1440 everything is where it was
+ *   a workspace's settings at 1024 and 480: nothing in them is wider than the page
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -222,6 +223,23 @@ try {
     await sleep(500);
     const places = await page.evaluate('window.places');
     check('no-jumping-at-the-limit', JSON.stringify(places) === JSON.stringify(['docked', 'folded']), 'six times back and forth over the limit: the chat folds once', places);
+
+    // A workspace's settings (Tynn #1356): nothing in it is wider than the page, so it never scrolls sideways.
+    await page.evaluate((hash) => { window.location.hash = hash; return true; }, `#genie://workspace/${wren.workspaceId}?view=settings`);
+    await until('the workspace’s settings', () => page.evaluate(() => Boolean(document.querySelector('[data-repos] li') && document.querySelector('[data-form="add-repo"]'))), 30_000);
+    for (const width of [1024, 480]) {
+        await size(width);
+        const room = await page.evaluate(() => {
+            let pane = document.querySelector('[data-repos]').parentElement;
+            while (pane && !['auto', 'scroll'].includes(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
+            const right = pane.getBoundingClientRect().left + pane.clientWidth;
+            const past = [...pane.querySelectorAll('*')].filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.right > right + 1; });
+            return { page: pane.clientWidth, tooWide: pane.scrollWidth - pane.clientWidth, past: past.filter((el) => !past.some((o) => o !== el && el.contains(o))).slice(0, 12).map((el) => `${el.closest('[data-ws-card]')?.getAttribute('data-ws-card') ?? ''}: ${el.getAttribute('data-action') ?? el.getAttribute('name') ?? el.textContent.trim().slice(0, 40)}`) };
+        });
+        check(`${width}-a-workspace-s-settings-fit`, room.page > 0 && room.tooWide <= 0, 'nothing in them is wider than the page', room);
+        await page.evaluate(() => { document.querySelector('[data-repos]').scrollIntoView({ block: 'center' }); return true; });
+        await shot(`${width}-a-workspace-s-settings`);
+    }
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
     failure = e.stack ?? String(e); console.error(failure);
