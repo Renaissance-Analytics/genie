@@ -1,11 +1,12 @@
 import { renameOver } from '../core/atomic-rename.js';
 import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { damagedRow, type DamagedRow } from '../core/agent-whereabouts.js';
 import { AGENT_RECORD_FIELDS, asAgentId, withoutAgentAccount, type AgentRecord } from '../core/identity.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { runtimeDir } from './paths.js';
-import { restrictPrivateFile } from './private-credentials.js';
+import { createPrivateFile, restrictPrivateFile } from './private-credentials.js';
 
 /**
  * WHAT GENIE REMEMBERS BETWEEN RUNS — workspaces and agent records.
@@ -114,28 +115,34 @@ export const PRIVATE_FILE = { mode: 0o600 } as const;
  * A private file an older Genie left open is tightened when its store opens: it may not be rewritten for a long time. No
  * file yet is fine; a failure is said, never fatal (a store that cannot chmod still works, and no worse than before).
  */
-export async function makePrivate(file: string): Promise<void> {
+export async function makePrivate(file: string, mode: number = PRIVATE_FILE.mode): Promise<void> {
     if (process.platform === 'win32') {
         // A file that is not there yet is fine, as below. A store that cannot tighten an old file still opens; the ACL path has said why.
         if (!(await lstat(file).then(() => true, () => false))) return;
         await restrictPrivateFile(file).catch((error: unknown) => { console.error(`[genie] could not make ${file} private: ${error instanceof Error ? error.message : String(error)}`); });
         return;
     }
-    await chmod(file, PRIVATE_FILE.mode).catch((error: NodeJS.ErrnoException) => {
+    await chmod(file, mode).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') console.error(`[genie] could not make ${file} private: ${error.message}`);
     });
 }
 
 /**
- * A small secret that is not JSON (host.token, mcp-endpoint.json's text), whole and private before its name appears. On POSIX the mode at create does that; on Windows the temp file is restricted
- * before the rename, so nobody can read it open under its real name.
+ * A secret in a file of its own text (host.token, mcp-endpoint.json, a workspace's MCP files): the new file beside it is the person's only before the text goes in, and whole before it has the name.
+ * `onAnyDrive`: a drive that keeps no permissions stops the write no more than it stops makePrivate; it is said.
  */
-export async function writeTextPrivate(file: string, text: string): Promise<void> {
+export async function writeTextPrivate(file: string, text: string, { onAnyDrive = false, create = createPrivateFile }: { readonly onAnyDrive?: boolean; readonly create?: (path: string) => Promise<void> } = {}): Promise<void> {
     await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${++tmpCounter}.tmp`;
+    const tmp = `${file}.${randomUUID()}.tmp`;
     try {
-        await writeFile(tmp, text, { encoding: 'utf8', mode: PRIVATE_FILE.mode });
-        await restrictPrivateFile(tmp);
+        try { await create(tmp); } catch (error) {
+            // Off Windows this is a folder nothing can be made in: no other way would help.
+            if (!onAnyDrive || process.platform !== 'win32') throw error;
+            console.error(`[genie] could not make ${file} private: ${error instanceof Error ? error.message : String(error)}`);
+            await rm(tmp, { force: true });
+            await writeFile(tmp, '', { flag: 'wx' });
+        }
+        await writeFile(tmp, text, { encoding: 'utf8', flag: 'r+' });
         await renameOver(tmp, file);
     } catch (error) {
         await rm(tmp, { force: true }).catch(() => undefined);

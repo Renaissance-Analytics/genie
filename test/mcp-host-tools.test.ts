@@ -103,6 +103,18 @@ describe('openFileForUser with no window', () => {
         expect(r.queuedOpens).toEqual([{ name: 'openFileForUser', args: { path: 'src/a.ts', line: 3 }, headers: { 'genie-session': 'session-1' }, caller: CALLER }]);
     });
 
+    it.each([[true], [false]])('from nobody Genie knows, with a window open (%s), it is refused: not kept, not forwarded', async (connected) => {
+        const r = rig({ connected, answer: async () => ({ text: 'opened', isError: false }) });
+        const nobody: Array<Record<string, string>> = [{}, { 'genie-session': 'session-gone' }];
+        for (const headers of nobody) {
+            const result = await r.byName('openFileForUser').handler({ path: 'src/a.ts' } as JsonObject, ctx(headers));
+            expect(result.isError).toBe(true);
+            expect(result.text).toMatch(/could not tell who is calling|does not know this session/);
+        }
+        expect(r.queuedOpens).toEqual([]);
+        expect(r.forwarded).toEqual([]);
+    });
+
     it('with a window it is forwarded like any window tool (CONTROL for the queue above)', async () => {
         const r = rig({ connected: true, answer: async () => ({ text: 'opened', isError: false }) });
         expect(await r.byName('openFileForUser').handler({ path: 'src/a.ts' } as JsonObject, ctx())).toEqual({ text: 'opened', isError: false });

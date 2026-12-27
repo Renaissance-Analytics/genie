@@ -75,7 +75,7 @@ describe('genie-host serves the plugin tools with no window', () => {
         await until(() => mcp!.endpoint() !== null);
         const sheet = mcp.registrations().find((r) => r.definition.name === SHEET)!;
         const forwarded = mcp.registrations().find((r) => r.definition.name === 'openFileForUser')!;
-        const headers = { 'genie-session': 'nobody' };
+        const headers = { 'genie-session': 'take-over-1' };
         const viaWindow = await forwarded.handler({ path: 'x' } as never, { server: 'genie', tool: 'openFileForUser', headers } as never);
         expect(viaWindow.text).toContain('forwarded to a window');
         const own = await sheet.handler({} as never, { server: 'genie', tool: SHEET, headers } as never);

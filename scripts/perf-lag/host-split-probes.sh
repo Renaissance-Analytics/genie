@@ -197,7 +197,7 @@ probe "private-files-are-0600" src/main/store.ts \
     test/runtime-file-modes.test.ts "a fresh write is 0600"
 
 probe "open-files-are-tightened" src/main/store.ts \
-    "    await chmod(file, PRIVATE_FILE.mode).catch(" "    await Promise.resolve().catch(" \
+    "    await chmod(file, mode).catch(" "    await Promise.resolve().catch(" \
     test/runtime-file-modes.test.ts "tightened at open"
 
 # Decision 2: scrollback is not saved; an upgrade deletes what an older Genie left

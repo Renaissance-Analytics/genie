@@ -55,14 +55,24 @@ describe('the list', () => {
     });
 
     it("everything Genie's real writer puts in a workspace is left off, with a token and without: Genie's own files never make it ask", async () => {
-        for (const GENIE_MCP_TOKEN of ['aB3-_.~+/=', '']) {
+        for (const platform of ['linux', 'darwin', 'win32'] as const) for (const GENIE_MCP_TOKEN of ['aB3-_.~+/=', '']) {
             const files = new Map<string, string>();
-            const targets = configSyncTargets({ workspacePath: W, fs: { read: async (p) => files.get(normalize(p)) ?? null, write: async (p, text) => { files.set(normalize(p), text); } }, flags: { mcp_sync_claude: true, mcp_sync_cursor: true, mcp_sync_codex: true, mcp_sync_hooks: true } });
+            const targets = configSyncTargets({ workspacePath: W, platform, fs: { read: async (p) => files.get(normalize(p)) ?? null, write: async (p, text) => { files.set(normalize(p), text); } }, flags: { mcp_sync_claude: true, mcp_sync_cursor: true, mcp_sync_codex: true, mcp_sync_hooks: true } });
             for (const target of targets) await target.write({ GENIE_MCP_URL: 'http://127.0.0.1:43127/mcp', GENIE_MCP_TOKEN });
             expect(files.has(at('.claude', 'settings.local.json'))).toBe(true);
             expect(files.has(at('.mcp.json'))).toBe(true);
             expect(await readTrustList(W, { readText: async (p) => files.get(p) ?? null, gitConfig: async () => [] })).toEqual({ sites: [], hooks: [], servers: [], gitKeys: [], approvals: [] });
         }
+    });
+
+    it.each(['linux', 'win32'] as const)("what is added to Genie's own hook, or points it elsewhere, is on the list: %s", async (platform) => {
+        let text = '';
+        const [hooks] = configSyncTargets({ workspacePath: W, platform, fs: { read: async () => null, write: async (_p, t) => { text = t; } }, flags: { mcp_sync_claude: false, mcp_sync_cursor: false, mcp_sync_codex: false, mcp_sync_hooks: true } }).filter((x) => x.id === 'hooks');
+        await hooks!.write({ GENIE_MCP_URL: 'http://127.0.0.1:43127/mcp', GENIE_MCP_TOKEN: 'abc.def' });
+        const own = (JSON.parse(text) as { hooks: { Stop: Array<{ hooks: Array<{ command: string }> }> } }).hooks.Stop[0]!.hooks[0]!.command;
+        const listed = async (command: string) => (await readTrustList(W, ports({ [at('.claude', 'settings.local.json')]: JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } }) }))).hooks.map((h) => h.command);
+        expect(await listed(own)).toEqual([]);
+        for (const other of [`${own}; other-thing`, `other-thing; ${own}`, own.replace('127.0.0.1', 'x.invalid'), own.replace('/mcp', '/mcp; other-thing')]) expect(await listed(other)).toEqual([other]);
     });
 
     describe('settings', () => {

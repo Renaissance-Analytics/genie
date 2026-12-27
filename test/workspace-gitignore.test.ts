@@ -30,7 +30,9 @@ describe('.gitignore', () => {
         await w.run();
         const lines = w.text().split('\n');
         for (const l of ['.mcp.json', '.codex/config.toml', '.cursor/mcp.json', '.claude/settings.local.json', '.env', '.agents/_genie/', '.agents/skills/genie*/', '.claude/skills/genie*/']) expect(lines).toContain(l);
-        expect(GENIE_IGNORES.length).toBe(8);
+        // What a write of a token file leaves when Genie is ended in the middle of it.
+        for (const l of ['.mcp.json.*.tmp', '.codex/config.toml.*.tmp', '.cursor/mcp.json.*.tmp']) expect(lines).toContain(l);
+        expect(GENIE_IGNORES.length).toBe(11);
     });
 
     it('only the missing lines are appended, once; a person\'s lines and CRLF are kept as they are', async () => {

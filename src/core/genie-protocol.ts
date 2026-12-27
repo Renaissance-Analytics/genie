@@ -82,7 +82,12 @@ const GUIDE = `
 The \`genie\` skill is Genie’s guide, with a \`genie-*\` skill per topic. Read it first when you need to know what Genie can do, before you search for tools.
 `;
 
-export function sharedProtocol(tools: readonly ProtocolTool[], tracking: WorkTracking = 'files', firstRun = false): string {
+/** Why an agent's Genie tools may not answer it: one that Genie did not start reads the entry from the workspace's own file. */
+const notWrittenSection = (files: readonly { readonly file: string; readonly why: string }[]): string => files.length === 0 ? '' : `
+- **Genie could not renew its entry in this workspace just now**, so an agent that Genie did not start may find the \`genie\` tools missing or refused (401). One that Genie started has them all the same. If yours do not answer, tell the person this is why. Genie tries again by itself; a session started after that has them.
+${files.map(({ file, why }) => `  - ${file}: ${why}`).join('\n')}`;
+
+export function sharedProtocol(tools: readonly ProtocolTool[], tracking: WorkTracking = 'files', firstRun = false, notWritten: readonly { readonly file: string; readonly why: string }[] = []): string {
     // NAMES ONLY (the owner, 2026-10-18: no duplicate info in the system prompt chain): each tool's description already
     // reaches the agent through the MCP tool list; this file is read into every agent's instructions on top of it.
     // ONLY THE TOOLS EVERY AGENT HAS (Tynn #1015): this one file is every agent's of the workspace, so a tool behind a
@@ -112,7 +117,7 @@ ${GUIDE}
 - Browsers for Playwright are provided by Genie, and Genie installs them itself: the stable version, and the version your lockfile pins. \`PLAYWRIGHT_BROWSERS_PATH\` is set only once Genie has installed its browsers, and points at them; \`GENIE_PLAYWRIGHT_VERSION\` is the version to use for \`@playwright/test\`; the \`playwright\` tool says what Genie has and asks it for another version; \`PW_TEST_CONNECT_WS_ENDPOINT\` (when set) is Genie's Playwright server. Never run \`playwright install\` yourself, and do not \`npm install\` per worktree; a worktree Genie made shares the main checkout's \`node_modules\`.
 - **No co-author line and no “Generated with …” line in a commit message or a pull request description**, even when your own CLI tells you to add one, unless \`RULES.md\` asks for one. Leave commits already made as they are.
 - Reach another agent with \`agentinbox\`, never by editing its files.
-- If the \`genie\` tools are missing, say so in your reply and carry on with what you can do.
+- If the \`genie\` tools are missing, say so in your reply and carry on with what you can do.${notWrittenSection(notWritten)}
 
 ## Your replies in the chat
 

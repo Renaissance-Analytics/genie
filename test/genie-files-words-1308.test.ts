@@ -15,7 +15,8 @@ vi.mock('node:fs/promises', async (original) => {
     const real = await original<typeof import('node:fs/promises')>();
     const between = (await import('node:path')).sep;
     const over = Object.fromEntries((['readFile', 'writeFile', 'mkdir', 'lstat', 'copyFile', 'unlink'] as const).map((call) => [call, async (...a: never[]) => {
-        const path = String(a[0]).split(between).join('/');
+        // A file with a key in it is written under a name of its own first, then put in its place.
+        const path = String(a[0]).split(between).join('/').replace(/[.][0-9a-f-]{36}[.]tmp$/, '');
         const f = hook.fail.find((x) => x.call === call && path.endsWith(`/${x.path}`));
         if (f) throw Object.assign(new Error(`${f.code}: made by the test, ${call} '${path}'`), { code: f.code, syscall: call, path });
         return (real[call] as (...x: never[]) => unknown)(...a);

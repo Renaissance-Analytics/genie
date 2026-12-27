@@ -89,10 +89,12 @@ export function hostRegistrations(all: readonly Registration[], options: HostToo
         if (HOST_NATIVE_TOOLS.has(name) && WINDOW_ACTIONS[name] === undefined) return r;
         const forward = async (args: JsonObject, context: ToolContext): Promise<McpToolResult> => {
             const resolved = callerFrom(args, context.headers, options.resolveCaller);
-            const call: ForwardedToolCall = { name, args, headers: { ...context.headers }, caller: typeof resolved === 'string' ? null : resolved };
             // Never on this host (P10.1d): nothing is forwarded, run or kept, and never "open Genie" — there is none to open.
             if (name === 'pages' && !can.browser) return { text: NO_PAGES_HERE, isError: true };
             if (!can.window) return { text: notAvailableHere(name, 'a Genie window'), isError: true };
+            // Nobody Genie knows is refused here, as a host tool refuses it: nothing of theirs is kept or reaches a window.
+            if (typeof resolved === 'string') return { text: resolved, isError: true };
+            const call: ForwardedToolCall = { name, args, headers: { ...context.headers }, caller: resolved };
             if (!options.window.connected()) {
                 if (name === 'openFileForUser') {
                     options.openFileLater(call);

@@ -197,7 +197,7 @@ describe('.gitignore', () => {
         put('.gitignore', before);
         await docs(false);
         expect(text('.gitignore').startsWith(`${before}\r\n`)).toBe(true);
-        expect(text('.gitignore').match(/\.mcp\.json/g)).toHaveLength(1);
+        expect(text('.gitignore').split('\r\n').filter((line) => line.replace(String.fromCharCode(0xfeff), '') === '.mcp.json')).toHaveLength(1);
         expect(text('.gitignore').replace(/\r\n/g, '')).not.toContain('\n');
         await docs(false);
         expect(readdirSync(ws).filter((n) => n.startsWith('.gitignore'))).toEqual(['.gitignore']);

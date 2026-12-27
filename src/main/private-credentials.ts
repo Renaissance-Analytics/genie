@@ -46,7 +46,7 @@ class SharedCredentialDirectoryError extends Error {
     constructor() { super('Private Tynn credential directory contains unrelated entries; refusing to change its permissions.'); }
 }
 
-function temporaryCredentialName(name: string, fileName: string): boolean {
+export function temporaryCredentialName(name: string, fileName: string): boolean {
     const normalize = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
     const candidate = normalize(name);
     const prefix = `${normalize(fileName)}.`;
@@ -101,6 +101,7 @@ const OWNER_ONLY_READ_BACK = `        $rules=@($actual.GetAccessRules($true,$tru
 function windowsAcl(targets: readonly Target[]): string {
     // A fresh protected DACL replaces explicit foreign grants as well as inherited ones.
     // Never /reset an existing credential directory: that would temporarily restore parent grants.
+    // The owner is named only where it is not this user, by SID, or cannot be read: naming one takes a right of its own, which not every folder gives. The read-back asks for this user either way.
     const paths = targets.map((target) => `@{Path=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(target.path, 'utf16le').toString('base64')}'));Directory=$${target.directory}}`).join(',');
     return `
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -114,8 +115,10 @@ function windowsAcl(targets: readonly Target[]): string {
             $acl=[Security.AccessControl.DirectorySecurity]::new()
             $inheritance=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
         } else { $acl=[Security.AccessControl.FileSecurity]::new() }
+        $mine=$false
+        try { $mine=$(if ($target.Directory) { [IO.Directory]::GetAccessControl($path,'Owner') } else { [IO.File]::GetAccessControl($path,'Owner') }).GetOwner([Security.Principal.SecurityIdentifier]).Value -eq $sid.Value } catch { $mine=$false }
         $acl.SetAccessRuleProtection($true,$false)
-        $acl.SetOwner($sid)
+        if (-not $mine) { $acl.SetOwner($sid) }
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,[Security.AccessControl.FileSystemRights]::FullControl,$inheritance,[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow))
         if ($target.Directory) {
             [IO.Directory]::SetAccessControl($path,$acl)
@@ -425,6 +428,39 @@ export async function restrictPrivateFile(file: string): Promise<void> {
     const target = { path: resolve(file), directory: false };
     if (!await inspect(target)) throw new Error(REFUSED);
     await withHelperOrALaunch(() => restrict([target]));
+}
+
+/** An empty new file that has the owner-only ACL from the moment it exists, with the same read-back. */
+function windowsNewFile(file: string): string {
+    return `
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $path=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(file, 'utf16le').toString('base64')}'))
+    $inheritance=[Security.AccessControl.InheritanceFlags]::None
+    $acl=[Security.AccessControl.FileSecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.SetOwner($sid)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,[Security.AccessControl.FileSystemRights]::FullControl,[Security.AccessControl.AccessControlType]::Allow))
+    $stream=[IO.FileStream]::new($path,[IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::Modify,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$acl)
+    $stream.Dispose()
+    $actual=[IO.File]::GetAccessControl($path)
+${OWNER_ONLY_READ_BACK}
+`;
+}
+
+/**
+ * A NEW, EMPTY FILE THAT BELONGS TO THE PERSON WHO RUNS GENIE FROM ITS CREATION. The name must be the caller's alone (one with a random part): whatever is
+ * there is never taken over.
+ */
+export async function createPrivateFile(file: string): Promise<void> {
+    const path = resolve(file);
+    if (process.platform !== 'win32') { await (await open(path, 'wx', 0o600)).close(); return; }
+    let again = false;
+    await withHelperOrALaunch(async () => {
+        // The helper was lost on the way: it may have made the file before.
+        if (again) await rm(path, { force: true });
+        again = true;
+        await startWindowsAcl(windowsNewFile(path)).completed;
+    });
 }
 
 /**

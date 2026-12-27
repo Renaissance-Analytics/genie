@@ -60,26 +60,27 @@ export function whyNot(done: 'read' | 'written', error: unknown, platform: NodeJ
 }
 
 /** What the log said last of a file that could not be read or written: said again once that has changed, not at every try. */
-const logged = new Map<string, string>();
+const logged = new Map<string, { readonly line: string; /** Said by `saidInWords` of a write: only a write that went well ends it, a read does not. */ readonly untilWritten: boolean }>();
+const wentWell = (done: 'read' | 'written', path: string): void => { if (done === 'written' || logged.get(path)?.untilWritten !== true) logged.delete(path); };
 /** `whyNot`, with the code in the log. */
-export function couldNotBe(done: 'read' | 'written', path: string, error: unknown): string {
+export function couldNotBe(done: 'read' | 'written', path: string, error: unknown, untilWritten = false): string {
     const line = `[persons-file] ${path} could not be ${done}: ${codeOf(error)}`;
-    if (logged.get(path) !== line) { logged.set(path, line); console.error(line); }
+    if (logged.get(path)?.line !== line) { logged.set(path, { line, untilWritten }); console.error(line); }
     return whyNot(done, error);
 }
 
 /** A file of Genie's own, read or written as `run` does it: an error of the system's is thrown as its name and why, the code in the log. */
 export async function saidInWords<T>(done: 'read' | 'written', path: string, run: () => Promise<T>, words = (why: string): Error => new Error(`${basename(path)} ${why}.`)): Promise<T> {
-    try { const got = await run(); logged.delete(path); return got; } catch (error) {
+    try { const got = await run(); wentWell(done, path); return got; } catch (error) {
         if (typeof (error as NodeJS.ErrnoException | null)?.code !== 'string') throw error;
-        throw words(couldNotBe(done, path, error));
+        throw words(couldNotBe(done, path, error, done === 'written'));
     }
 }
 
 /** Its bytes; null: there is none. Thrown (LeftAlone) when it cannot be read. */
 export async function bytesOf(path: string): Promise<Buffer | null> {
     for (let attempt = 0; ; attempt += 1) {
-        try { const bytes = await readFile(path); logged.delete(path); return bytes; } catch (error) {
+        try { const bytes = await readFile(path); wentWell('read', path); return bytes; } catch (error) {
             const code = codeOf(error);
             if (code === 'ENOENT') return null;
             if (process.platform === 'win32' && HELD.has(code) && attempt < HELD_DELAYS_MS.length && !(await stat(path).then((s) => s.isDirectory(), () => false))) {
@@ -110,7 +111,7 @@ export async function readPersonsFile(path: string): Promise<Seen> {
 /** Its text, for a caller that cannot wait: one that is held is not tried again. */
 export function readPersonsFileSync(path: string): string | null {
     let bytes: Buffer;
-    try { bytes = readFileSync(path); logged.delete(path); } catch (error) {
+    try { bytes = readFileSync(path); wentWell('read', path); } catch (error) {
         if (isGone(error)) return null;
         throw new LeftAlone(path, codeOf(error) === 'EISDIR' ? 'is not a file' : couldNotBe('read', path, error));
     }

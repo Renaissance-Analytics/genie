@@ -62,6 +62,8 @@ export const takeOverRefused = (reason: string): string => `Take Over did not op
 
 interface Live {
     terminalId: string;
+    /** What its calls to Genie's server name it by: this window's alone, and nobody's when it is over. */
+    callerId: string;
     /** The account's own folder it runs in; absent for the CLI's default one. */
     configDir?: string;
     startedAt: number;
@@ -119,7 +121,7 @@ export class TakeOverHost {
         // The TUI ended. The take-over simply ends with it — no restart, no revive, no fault.
         this.#terminals.onExit((id) => {
             for (const [agentId, entry] of this.#live) {
-                if (entry.terminalId === id) { this.#live.delete(agentId); entry.ended(); this.#changed(); }
+                if (entry.terminalId === id) { this.#forget(agentId, entry); entry.ended(); this.#changed(); }
             }
         });
     }
@@ -171,7 +173,7 @@ export class TakeOverHost {
         try { opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) }); }
         catch (error) { return { ok: false, reason: takeOverRefused(error instanceof Error ? error.message : String(error)) }; }
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
-        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: once(options.ended) });
+        this.#live.set(record.id, { terminalId: opened.id, callerId, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: once(options.ended) });
         this.#changed();
         if (!window) return { ok: true, terminalId: opened.id, started: true, ...(options.noTynn ? { noTynn: options.noTynn } : {}) };
         this.#openWindow(`genie://takeover/${opened.id}`);
@@ -199,7 +201,7 @@ export class TakeOverHost {
     windowClosed(terminalId: string): void {
         for (const [agentId, entry] of this.#live) {
             if (entry.terminalId !== terminalId) continue;
-            this.#live.delete(agentId);
+            this.#forget(agentId, entry);
             this.#terminals.close(terminalId);
             entry.ended();
             this.#changed();
@@ -225,6 +227,11 @@ export class TakeOverHost {
     onChange(listener: () => void): () => void {
         this.#listeners.add(listener);
         return () => { this.#listeners.delete(listener); };
+    }
+
+    #forget(agentId: AgentId, entry: Live): void {
+        this.#live.delete(agentId);
+        this.#callers.delete(entry.callerId);
     }
 
     #changed(): void {

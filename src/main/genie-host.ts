@@ -18,7 +18,7 @@ import { RestoreStates } from '../core/restore-states.js';
 import { startProgress } from '../core/start-progress.js';
 import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
-import { syncWorkspaceFiles } from './host-workspace-files.js';
+import { configAgain, syncWorkspaceFiles } from './host-workspace-files.js';
 import { AgentFilesHealth } from '../core/agent-files-health.js';
 import { alertAgents } from '../core/alert-diff.js';
 import { filesTrust, trustWithoutHosting } from './agent-files-trust.js';
@@ -317,7 +317,7 @@ import { CAP_GUEST_MAIL } from '../core/guest-mail.js';
 import { stationLinkOver } from './cross-station-link.js';
 import { CAP_CROSS_STATION, CROSS_STATION_MAIL, sharedWorkspaceId } from '../core/cross-station.js';
 import { deviceSocket } from './device-socket.js';
-import { configWriter, writeWorkspaceConfig } from './workspace-config-sync.js';
+import { configWriter, removeEarlierStopHook, writeWorkspaceConfig } from './workspace-config-sync.js';
 import { deviceTokenStore } from './device-tokens.js';
 import { KeyringService, restartBrowserOnUnlock } from './keyring-service.js';
 import { hostTynnRecovery, wallClockJumps } from './host-tynn-recovery.js';
@@ -2915,7 +2915,8 @@ async function main(): Promise<void> {
     if (withoutHosting) workspacesListeners.add(() => withoutHosting.workspacesChanged());
     const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth });
     const featureFiles = featureWorkspaceFiles({ mayWriteInto: (folder, source) => agentFilesTrust.may(folder, 'docs', source), settings, health: featureFilesHealth,
-        tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files' });
+        tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files', notWritten: (folder) => filesAgain.notWritten(folder) });
+    const filesAgain = configAgain({ write: (path) => featureConfig(path), there: (path) => hostRegistry.workspaceStates().some((w) => w.path === path && !w.asleep), changed: (path) => { void featureFiles.syncAgentDocs(path); } });
     const featureConfig = async (workspacePath: string, source: import('../core/agent-files-health.js').SyncSource = 'start') => {
         if (!await agentFilesTrust.may(workspacePath, 'config', source)) return [];
         const endpoint = mcp?.endpoint();
@@ -2930,6 +2931,7 @@ async function main(): Promise<void> {
             mcp_sync_codex: values.mcp_sync_codex !== false, mcp_sync_hooks: values.mcp_sync_hooks !== false,
         } }));
         featureFilesHealth.config(workspacePath, [...results], Date.now(), source);
+        filesAgain.heard(workspacePath, results);
         return results;
     };
     const featureIssueWatch = new IssueWatchReplica();
@@ -3968,11 +3970,13 @@ async function main(): Promise<void> {
     {
         let stopWorkspaceFiles: (() => void) | null = null;
         let stopped = false;
-        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); agentFilesTrust.close(); void withoutHosting?.close(); } });
+        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); filesAgain.stop(); agentFilesTrust.close(); void withoutHosting?.close(); } });
         void mcp.ready().then(() => {
             if (stopped) return;
             stopWorkspaceFiles = syncWorkspaceFiles({
                 workspaces: () => phoneRegistry.listWorkspaces(),
+                everyWorkspace: () => hostRegistry.workspaceStates(),
+                removeEarlierHook: (path) => withConfig(path, () => removeEarlierStopHook(path)),
                 onWorkspacesChanged: (listener) => phoneRegistry.subscribe(() => listener()),
                 tynnSignedIn: () => tynnAccountNow?.status().signedIn === true,
                 onTynnChanged: (listener) => {

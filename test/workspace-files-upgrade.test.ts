@@ -20,7 +20,7 @@ function memFs(files: Record<string, string>) {
 const W = '/w/moic';
 const payload = { GENIE_MCP_URL: 'http://127.0.0.1:4100/mcp', GENIE_MCP_TOKEN: 'tok-new' };
 const flags = { mcp_sync_claude: true, mcp_sync_cursor: true, mcp_sync_codex: true, mcp_sync_hooks: true };
-const run = async (fs: SyncFs) => { for (const t of configSyncTargets({ workspacePath: W, fs, flags })) await t.write(payload); };
+const run = async (fs: SyncFs, platform?: NodeJS.Platform) => { for (const t of configSyncTargets({ workspacePath: W, fs, flags, ...(platform ? { platform } : {}) })) await t.write(payload); };
 
 const V1_HOOK = `curl -s -X POST "$GENIE_MCP_URL" -H 'Content-Type: application/json' -d "{\\"jsonrpc\\":\\"2.0\\",\\"id\\":1,\\"method\\":\\"tools/call\\",\\"params\\":{\\"name\\":\\"imDone\\",\\"arguments\\":{\\"terminalId\\":\\"$GENIE_TERMINAL_ID\\"}}}" >/dev/null 2>&1 || true`;
 
@@ -86,5 +86,28 @@ describe('the Stop hook (.claude/settings.local.json)', () => {
         expect(commands.filter((c) => c.includes('imDone'))).toHaveLength(1);
         expect(commands).toContain('say done');
         expect(commands.join('\n')).not.toContain('\\"name\\"');
+    });
+
+    const BETA69_HOOK = `curl -s -X POST -H "Authorization: Bearer tok-old" -H "Content-Type: application/json" -H "Mcp-Param-TerminalId: $GENIE_TERMINAL_ID" --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"imDone","arguments":{"terminalId":"$GENIE_TERMINAL_ID"}}}' http://127.0.0.1:4100/mcp > /dev/null`;
+    const file = `${W}/.claude/settings.local.json`;
+    const theirs = { type: 'command', command: 'say done', timeout: 5 };
+
+    it.each(['linux', 'darwin', 'win32'] as const)('an earlier Genie 2 hook is replaced once, and a second sync changes nothing: %s', async (platform) => {
+        const { fs, store } = memFs({ [file]: JSON.stringify({ hooks: { Stop: [{ matcher: '', hooks: [{ type: 'command', command: BETA69_HOOK }] }] } }) });
+        await run(fs, platform);
+        const once = store.get(file)!;
+        expect((JSON.parse(once).hooks.Stop as Array<{ hooks: unknown[] }>).flatMap((s) => s.hooks)).toHaveLength(1);
+        expect(once).not.toContain('tok-old');
+        await run(fs, platform);
+        expect(store.get(file)).toBe(once);
+    });
+
+    it('a hook a person put beside Genie\'s, in the same entry, stays as it is', async () => {
+        const { fs, store } = memFs({ [file]: JSON.stringify({ hooks: { Stop: [{ matcher: 'x', hooks: [theirs, { type: 'command', command: BETA69_HOOK }] }], SessionStart: [{ hooks: [theirs] }] } }) });
+        await run(fs);
+        const { hooks } = JSON.parse(store.get(file)!) as { hooks: Record<string, Array<{ matcher?: string; hooks: unknown[] }>> };
+        expect(hooks.Stop![0]).toEqual({ matcher: 'x', hooks: [theirs] });
+        expect(hooks.Stop).toHaveLength(2);
+        expect(hooks.SessionStart).toEqual([{ hooks: [theirs] }]);
     });
 });

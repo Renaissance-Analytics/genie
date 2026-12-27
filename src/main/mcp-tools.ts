@@ -1,7 +1,7 @@
 import { NEEDS_PERSON, securityStateLine } from '../core/security-notices.js';
 import type { Liveness } from '../core/liveness.js';
 import { prepareQuestionVisuals, recordQuestionOnBoard } from './question-visuals.js';
-import { callerFrom } from './mcp-callers.js';
+import { callerFrom, isTurnEndReport } from './mcp-callers.js';
 import type { JsonObject, McpToolResult, ToolDefinition } from '@particle-academy/prism-mcp';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
 import { type Question } from '../core/attention.js';
@@ -191,7 +191,9 @@ export function genieTools(deps: GenieToolsDeps): Registration[] {
 
     const imDone: Registration = {
         definition: builtinToolDefinition(IM_DONE_TOOL),
-        handler: withCaller(async (caller, args) => {
+        handler: withCaller(async (caller, args, context) => {
+            // The Stop hook's word that a turn ended: a reply (mcp-signal.ts says it), so nothing is handed over or written down.
+            if (isTurnEndReport(args, context.headers)) return ok({ ok: true });
             const terminalId = str(args.terminalId) ?? '';
             const glowed = deps.glow(terminalId);
             const handoff = str(args.handoff);

@@ -241,7 +241,7 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
         }
         case 'action':
             return typeof signal.agentId === 'string' && typeof signal.action === 'string'
-                ? { agentId: signal.agentId, kind: signal.action, ...(text(signal.tool) ? { tool: text(signal.tool) } : {}), ...(text(signal.reason) ? { reason: text(signal.reason) } : {}) }
+                ? { agentId: signal.agentId, kind: signal.action, ...(text(signal.tool) ? { tool: text(signal.tool) } : {}), ...(text(signal.reason) ? { reason: text(signal.reason) } : {}), ...(text(signal.context) ? { context: text(signal.context) } : {}) }
                 : null;
         default:
             return null;
