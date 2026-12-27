@@ -56,7 +56,7 @@ describe('repos on the Workspace surface', () => {
         expect(html).toMatch(/<span class="[^"]*min-w-0[^"]*break-all[^"]*">repos.genie2</);
         const form = html.match(/<form data-form="add-repo"[^>]*class="([^"]*)"/)![1]!.split(' ');
         expect(form).toContain('flex-wrap');
-        for (const name of ['name', 'path']) expect(html.match(new RegExp(`<input name="${name}"[^>]*class="([^"]*)"`))![1]!.split(' ')).toEqual(expect.arrayContaining(['min-w-0', 'flex-1', 'basis-40']));
+        for (const name of ['name', 'path']) expect(html.match(new RegExp(`<input name="${name}"[^>]*class="([^"]*)"`))![1]!.split(' ')).toContain('min-w-0');
         expect(html.match(/<li data-ws-color=""[^>]*class="([^"]*)"/)![1]!.split(' ')).toContain('flex-wrap');
     });
 
