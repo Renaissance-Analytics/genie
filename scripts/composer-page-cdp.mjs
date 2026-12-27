@@ -8,6 +8,7 @@
  *   3. An old alias in a startup file: said among the problems, with file, line and where the copy goes; one press takes that line out.
  *   4. A newer Composer is out (Genie's is an older real one): Update brings it.
  *   5. The person's own PATH, turned on by an earlier Genie: Composer's folder is offered, and added on the press alone.
+ *   6. Its file is gone and there is no network, at a start: the other copy answers, and the page says so. It comes back with the network.
  *
  *   node scripts/composer-page-cdp.mjs [out-dir]
  *
@@ -40,7 +41,8 @@ const check = (ok, name, detail = '') => { console.log(`### composer-page ${name
 mkdirSync(OUT, { recursive: true });
 
 const root = mkdtempSync(join(tmpdir(), 'composer-page-'));
-const home = join(root, 'home'), bin = join(root, 'bin'), log = join(OUT, 'electron.log');
+// The other copy lies as deep as a real one can.
+const home = join(root, 'home'), bin = join(home, 'AppData', 'Local', 'Programs', 'development-tools', 'shared-between-projects', 'php-command-line-tools', 'composer-installer', 'bin'), log = join(OUT, 'electron.log');
 const composerDir = join(home, '.genie', 'genie2-toolchain', 'composer');
 for (const d of [bin, join(home, 'AppData', 'Roaming'), join(home, 'AppData', 'Local')]) mkdirSync(d, { recursive: true });
 seedWhatsNewSeen(join(home, '.genie'));
@@ -58,7 +60,9 @@ for (const name of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH
 const out = openSync(log, 'a');
 const args = ['.', `--remote-debugging-port=${PORT}`, ...(WIN ? [] : ['--no-sandbox'])];
 if (!WIN && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE ?? '')) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
-const app = spawn(createRequire(import.meta.url)('electron'), args, { env, stdio: ['ignore', out, out], detached: !WIN });
+const electron = createRequire(import.meta.url)('electron');
+const launch = (more = {}) => spawn(electron, args, { env: { ...env, ...more }, stdio: ['ignore', out, out], detached: !WIN });
+let app = launch();
 const hostPid = () => { try { return JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'host.json'), 'utf8')).pid ?? null; } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 async function stop() {
@@ -75,6 +79,28 @@ async function stop() {
 const PANEL = '[data-tool-panel="composer"]', CARD = '[data-tool-card="composer"]';
 let p = null;
 const act = (action) => p.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => String(e)), action);
+/** The page of the app that runs now, at the Toolchain's Composer. */
+async function open() {
+    const target = await until(async () => mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()), 120_000, 500);
+    if (!target) throw new Error('the window never appeared on its debugger port');
+    p = await Page.connect(target.webSocketDebuggerUrl);
+    await waitForPageProbe(p);
+    await p.size(1440, 900);
+    await closeWhatsNew((e) => p.evaluate(e));
+    await p.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
+    if (!(await has(p, CARD, 180_000))) throw new Error('the Toolchain never drew its Composer card');
+    await click(p, `${CARD} [data-select-tool="composer"]`);
+}
+async function startAgain(more) {
+    p.close();
+    if (!(await stop())) throw new Error('the app before did not end');
+    app = launch(more);
+}
+/** What of the panel is wider than the panel. */
+const tooWide = () => p.evaluate((s) => {
+    const panel = document.querySelector(s), right = panel.getBoundingClientRect().right;
+    return [...panel.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > right + 1).map((e) => e.outerHTML.slice(0, 80));
+}, PANEL);
 const again = () => act({ kind: 'toolchain.check', force: true });
 const reads = (selector, words, ms = 60_000) => until(async () => { const said = await text(p, selector); return said !== null && words.test(said) ? said : null; }, ms);
 /** The thing the picture is of in view, the mouse out of the way. */
@@ -86,25 +112,25 @@ const shot = async (name, selector = PANEL) => {
 };
 const genies = (...words) => { const r = spawnSync(join(composerDir, 'bin', WIN ? 'composer.exe' : 'composer'), words, { env, encoding: 'utf8', timeout: 60_000 }); return `${r.stdout ?? ''}${r.stderr ?? ''}`; };
 
-setTimeout(() => { check(false, 'the-12-min-cap'); void stop().then(() => process.exit(1)); }, 12 * 60_000).unref();
+setTimeout(() => { check(false, 'the-15-min-cap'); void stop().then(() => process.exit(1)); }, 15 * 60_000).unref();
 try {
     const php = spawnSync('php', ['-r', 'echo PHP_VERSION;'], { env, encoding: 'utf8' }).stdout;
     check(/^\d/.test(php ?? ''), '0-CONTROL-this-machine-has-a-PHP', php);
     const newest = (await (await fetch('https://getcomposer.org/versions')).json()).stable[0].version;
-    const target = await until(async () => mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()), 120_000, 500);
-    if (!target) throw new Error('the window never appeared on its debugger port');
-    p = await Page.connect(target.webSocketDebuggerUrl);
-    await waitForPageProbe(p);
-    await p.size(1440, 900);
-    await closeWhatsNew((e) => p.evaluate(e));
-    await p.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
-    if (!(await has(p, CARD, 180_000))) throw new Error('the Toolchain never drew its Composer card');
-    await click(p, `${CARD} [data-select-tool="composer"]`);
+    await open();
 
     // 1. THEIR OWN PHP AND THEIR OWN COMPOSER: nothing came by itself.
     check(await has(p, `${PANEL} [data-composer-install]`, 60_000) && !existsSync(composerDir), '1-only-the-other-copy-and-one-button', await text(p, PANEL));
     check((await text(p, `${PANEL} [data-composer-other]`)) === theirs, '1b-the-other-copy-by-its-folder', await text(p, `${PANEL} [data-composer-other]`));
     await shot('1-another-copy');
+    await p.size(1024, 768);
+    await sleep(1_000);
+    if (!(await has(p, PANEL, 3_000))) await click(p, `${CARD} [data-select-tool="composer"]`);
+    const wide = await tooWide();
+    check(wide.length === 0, '1c-at-1024-the-long-path-stays-inside', wide.join(' '));
+    await shot('1b-another-copy-1024');
+    await p.size(1440, 900);
+    await sleep(1_000);
 
     // 2. GENIE'S, ON THE PRESS.
     await click(p, `${PANEL} [data-composer-install]`);
@@ -157,6 +183,21 @@ try {
         await click(p, '[data-machine-path-add]');
         check(await gone(p, '[data-machine-path-add]', 30_000) && readFileSync(profile, 'utf8').includes(`${composerDir}/bin`), '5c-added-on-the-press');
     }
+
+    // 6. ITS FILE GONE, NO NETWORK: seen at a start, when Genie looks (a minute after it; here at once).
+    const program = join(composerDir, 'bin', WIN ? 'composer.exe' : 'composer');
+    rmSync(join(composerDir, 'versions'), { recursive: true, force: true });
+    check(existsSync(program), '6-CONTROL-genies-program-is-first-on-the-PATH');
+    await startAgain({ HTTPS_PROXY: 'http://127.0.0.1:9', GENIE_PHP_PATCH_FIRST_MS: '3000' });
+    await open();
+    check(await until(async () => !existsSync(program) && existsSync(`${program}.waiting`), 120_000), '6b-it-steps-aside');
+    check(await reads(CARD, /2[.]0[.]0/) !== null, '6c-the-other-copy-answers', await text(p, CARD));
+    check(await reads(PANEL, /getcomposer[.]org could not be reached/) !== null, '6d-and-the-page-says-why', await text(p, PANEL));
+    await shot('8-stepped-aside');
+    await shot('8b-stepped-aside-card', CARD);
+    await startAgain({ GENIE_PHP_PATCH_FIRST_MS: '3000' });
+    await open();
+    check(await reads(PANEL, /Installed by Genie/, 180_000) !== null && !existsSync(`${program}.waiting`), '6e-back-with-the-network-and-nobody-pressed', await text(p, PANEL));
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.stack : String(error));
     try { await p?.shot(join(OUT, '99-at-the-failure.png')); } catch { /* gone */ }
