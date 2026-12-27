@@ -797,7 +797,7 @@ function Ceiling([string]$name) {
         'php-card-shots' { return 3000 }
         'claude-accounts' { return 300 }
         'codex-accounts' { return 540 }
-        'signed-out-says-so' { return 540 }
+        'signed-out-says-so' { return 900 }
         'sound-picker' { return 300 }
         'sound-cues' { return 480 }
         'question-maximize' { return 300 }

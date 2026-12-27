@@ -188,14 +188,14 @@ export function runUpdaterHelper(ports: UpdaterHelperPorts): { readonly done: Pr
             const why = error instanceof Error ? error.message : String(error);
             await client.call('reply', [event.id, false, why]).catch(() => {});
             // An install that fails here comes after the host's drain: Genie is started again, and the next window told why.
-            if (event.op === 'install') giveUp(`the update was not installed: ${why}`);
+            if (event.op === 'install') giveUp(why);
         } finally {
             busy -= 1;
             if (!installing && !ended) armIdle();
         }
     };
 
-    /** After the drain, an install that does not happen: why recorded for the next window, Genie started again, then leave. */
+    /** After the drain, an install that does not happen: why (and only why, the notice says the rest) recorded for the next window, Genie started again, then leave. */
     const giveUp = (reason: string): void => {
         try { ports.recordFailure(reason, checked); } catch (error) { ports.log(`updater: why could not be recorded: ${error instanceof Error ? error.message : String(error)}`); }
         try { ports.relaunch(); } catch (error) { ports.log(`updater: Genie could not be started again: ${error instanceof Error ? error.message : String(error)}`); }
@@ -213,8 +213,8 @@ export function runUpdaterHelper(ports: UpdaterHelperPorts): { readonly done: Pr
             ...(ports.caseInsensitive !== undefined ? { caseInsensitive: ports.caseInsensitive } : {}),
         });
         if (!gone.gone) {
-            ports.log(gone.words);
-            giveUp(gone.words.replace(/^updater: /, ''));
+            ports.log(`updater: the update was not installed: ${gone.words}`);
+            giveUp(gone.words);
             return;
         }
         ports.log('updater: no Genie process maps the install any more; running the installer');
@@ -270,7 +270,7 @@ export async function waitForGenieGone(input: {
         if (holding.length === 0) return { gone: true };
         if (input.now() >= until) {
             const list = holding.slice(0, 12).map((p) => `pid ${p.pid} (${p.executable})`).join(', ');
-            return { gone: false, words: `updater: the update was not installed: Genie was still running from its install after ${Math.round(input.wait.boundMs / 1000)} s — ${list}. Nothing was replaced; open Genie and install the update again.` };
+            return { gone: false, words: `Genie was still running from its install after ${Math.round(input.wait.boundMs / 1000)} s — ${list}. Nothing was replaced; open Genie and install the update again.` };
         }
         await input.sleep(WAIT_POLL_MS);
     }

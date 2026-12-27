@@ -1,7 +1,7 @@
 import { Button, Callout, Icon, Input, Modal, Select, Tabs, Textarea } from '@particle-academy/react-fancy';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { LiveState } from '../../core/tynn-board.js';
-import { FEATURES_FORMS, REPOSITORY_KINDS, REPOSITORY_PATTERNS, REPOSITORY_PROVIDERS, type DomainRow, type FeatureRow, type FeaturesTab, type FeaturesView, type RepositoryRow } from '../../core/tynn-features.js';
+import { FEATURES_FORMS, REPOSITORY_KINDS, REPOSITORY_PATTERNS, type DomainRow, type FeatureRow, type FeaturesTab, type FeaturesView, type RepositoryRow } from '../../core/tynn-features.js';
 import type { TynnPageActionInput, TynnPageState } from '../../core/tynn-pages.js';
 import { LiveMark, OpLine } from './TynnBoardPanel.js';
 
@@ -9,7 +9,7 @@ import { LiveMark, OpLine } from './TynnBoardPanel.js';
  * THE TYNN TAB'S FEATURES (genie#1295 row F1, Tynn story #325, workspace-ux 0.10.0 surface `features`) — tynn.ai's
  * Features page (Pages/v2/Project/Features.jsx), natively. Four tabs, each with its count: Features (title, domain, tasks
  * done of total), Domains (description, how many features), Models (table, field count; read only for everyone) and
- * Repositories (label, kind, branch, release cycle, provider). A person who may manage the project adds, edits and
+ * Repositories (label, kind, branch, release cycle). A person who may manage the project adds, edits and
  * deletes features, domains and repositories through the web forms' fields and limits; a workspace with no `.agi`
  * container is offered one, with no URL guessed (tynn.ai#107). A write says it is running, then that it worked, or
  * Tynn's reason with Retry. Tynn's text is drawn as text. react-fancy throughout: Tabs for the tabs, Buttons, Modal.
@@ -153,29 +153,31 @@ function ReposTable({ view, onEdit, onContainer, add }: { view: FeaturesView; on
                 </div>
             ) : null}
             {view.repositories.length === 0 ? <Empty tab="repos" icon="folder-git-2" title="No repositories connected" hint="Connect a repository so its product gets a release line." /> : (
-                <table className="w-full text-[12px]">
-                    <thead><tr><th className={th}>Repository</th><th className={th}>Kind</th><th className={th}>Branch</th><th className={th}>Release cycle</th><th className={th}>Provider</th>{view.canManage ? <th className={th} /> : null}</tr></thead>
-                    <tbody>
+                // Beside an open chat the page is too narrow for five columns: each row is then a small block, its edit button beside the name.
+                <div className="@container">
+                <table className="w-full text-[12px] @max-xl:block">
+                    <thead className="@max-xl:hidden"><tr><th className={th}>Repository</th><th className={th}>Kind</th><th className={th}>Branch</th><th className={th}>Release cycle</th>{view.canManage ? <th className={th} /> : null}</tr></thead>
+                    <tbody className="@max-xl:block">
                         {view.repositories.map((r) => {
                             const look = KIND_LOOK[r.kind] ?? KIND_LOOK.code!;
                             return (
-                                <tr key={r.id} data-repository={r.id} className="border-t border-[var(--border-1)]">
-                                    <td className={td}>
-                                        {r.githubUrl ? <Button href={r.githubUrl} target="_blank" rel="noreferrer" size="xs" variant="ghost" className="w-fit font-mono">{r.label}</Button> : <span className="font-mono text-[11px] text-[var(--fg-1)]">{r.label}</span>}
-                                        {r.label !== r.url ? <div className="font-mono text-[10px] text-[var(--fg-3)]">{r.url}</div> : null}
+                                <tr key={r.id} data-repository={r.id} className="border-t border-[var(--border-1)] @max-xl:flex @max-xl:flex-wrap @max-xl:items-center @max-xl:gap-x-3 @max-xl:gap-y-1 @max-xl:py-2">
+                                    <td className={`${td} min-w-48 @max-xl:w-[calc(100%-3.5rem)] @max-xl:min-w-0 @max-xl:p-0`}>
+                                        {r.githubUrl ? <Button href={r.githubUrl} target="_blank" rel="noreferrer" size="xs" variant="ghost" className="w-fit font-mono" labelClassName="text-left break-all whitespace-normal">{r.label}</Button> : <span className="font-mono text-[11px] break-all text-[var(--fg-1)]">{r.label}</span>}
+                                        {r.label !== r.url ? <div className="font-mono text-[10px] break-all text-[var(--fg-3)]">{r.url}</div> : null}
                                     </td>
-                                    <td className={td}><span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-2)] px-2 py-0.5 text-[11px]"><Icon name={look.icon} size="xs" />{look.label}</span></td>
-                                    <td className={`${td} font-mono text-[11px]`}>{r.branch ?? '—'}</td>
-                                    <td className={`${td} text-[11px]`} title={r.isProduct ? `Pattern: ${r.patternLabel ?? r.pattern ?? '—'}${r.gitLinkage ? ` · linkage: ${r.gitLinkage}` : ''}` : undefined}>
+                                    <td className={`${td} @max-xl:order-2 @max-xl:p-0`}><span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-2)] px-2 py-0.5 text-[11px]"><Icon name={look.icon} size="xs" />{look.label}</span></td>
+                                    <td className={`${td} font-mono text-[11px] @max-xl:order-2 @max-xl:p-0 @max-xl:wrap-anywhere`}><span className="font-sans text-[var(--fg-3)] @xl:hidden">Branch </span>{r.branch ?? '—'}</td>
+                                    <td className={`${td} text-[11px] @max-xl:order-2 @max-xl:p-0`} title={r.isProduct ? `Pattern: ${r.patternLabel ?? r.pattern ?? '—'}${r.gitLinkage ? ` · linkage: ${r.gitLinkage}` : ''}` : undefined}>
                                         {r.isProduct ? (r.releaseCycle ?? '—').replace(/_/g, ' ') : <span className="text-[var(--fg-3)]">no version line</span>}
                                     </td>
-                                    <td className={`${td} text-[11px]`}>{r.provider ?? '—'}</td>
-                                    {view.canManage ? <td className={`${td} text-right`}><EditButton id={r.id} label={r.label} onClick={() => onEdit(r)} /></td> : null}
+                                    {view.canManage ? <td className={`${td} text-right @max-xl:order-1 @max-xl:w-11 @max-xl:p-0`}><EditButton id={r.id} label={r.label} onClick={() => onEdit(r)} /></td> : null}
                                 </tr>
                             );
                         })}
                     </tbody>
                 </table>
+                </div>
             )}
         </>
     );
@@ -193,8 +195,7 @@ function initialValues(kind: FormKind, row: Editing['row'], container: boolean):
     }
     const r = row as RepositoryRow | null;
     return {
-        url: r?.url ?? '', default_branch: r?.branch ?? 'main', scm_provider: r?.provider ?? 'github', repo_mode: r?.repoMode ?? '',
-        ci_provider: r?.ciProvider ?? '', ci_config_path: r?.ciConfigPath ?? '', codeowners_path: r?.codeownersPath ?? '',
+        url: r?.url ?? '', default_branch: r?.branch ?? 'main',
         kind: container ? 'envelope' : r?.kind ?? 'code', versioning_pattern: r?.pattern ?? '',
     };
 }
@@ -242,15 +243,7 @@ export function TynnFeaturesForm({ kind, row, view, container = false, onSubmit,
                         <Select label="Kind" description="Products get a version line; the container repo does not." list={REPOSITORY_KINDS.map((k) => ({ value: k.value, label: k.label }))} {...field('kind')} />
                         {values.kind !== 'envelope' ? <Select label="Versioning pattern" description="This product's own release cycle." list={REPOSITORY_PATTERNS.map((p) => ({ value: p.value, label: p.label }))} {...field('versioning_pattern')} /> : null}
                     </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        <Input label="Default branch" placeholder="main" {...field('default_branch')} />
-                        <Select label="Provider" list={REPOSITORY_PROVIDERS.map((p) => ({ value: p.value, label: p.label }))} {...field('scm_provider')} />
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        <Input label="CI provider (optional)" placeholder="github-actions" {...field('ci_provider')} />
-                        <Input label="CI config path (optional)" placeholder=".github/workflows/ci.yml" {...field('ci_config_path')} />
-                    </div>
-                    <Input label="CODEOWNERS path (optional)" placeholder=".github/CODEOWNERS" {...field('codeowners_path')} />
+                    <Input label="Default branch" placeholder="main" {...field('default_branch')} />
                 </>
             )}
             <div className="flex items-center gap-2">

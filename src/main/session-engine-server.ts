@@ -246,6 +246,13 @@ export class SessionEngineServer {
         options.updates?.onEvent((state) => {
             for (const conn of this.#connections) if (conn.authed && conn.local) this.#event(conn, 'updates.event', state);
         });
+        options.updates?.onFailedChange(() => { for (const conn of this.#connections) if (conn.authed && conn.local) this.#sayFailedUpdate(conn); });
+    }
+
+    #sayFailedUpdate(conn: Connection): void {
+        const failed = this.#options.updates?.failed() ?? null;
+        if (failed !== null) this.#event(conn, 'updates.failed', failed);
+        else if (!conn.launcher) this.#event(conn, 'updates.noneFailed', null);
     }
 
     /** The session host's options that this server answers. Built BEFORE the host (it is handed to its constructor). */
@@ -446,9 +453,7 @@ export class SessionEngineServer {
             this.#event(conn, 'updates.dump', this.#options.updates.dump());
             // Why the last install did not happen (P5b): every local window as it connects, until its Dismiss (Tynn #1361). A window
             // from before knows no such event as the second, and leaves it.
-            const failed = this.#options.updates.failed();
-            if (failed !== null) this.#event(conn, 'updates.failed', failed);
-            else if (!conn.launcher) this.#event(conn, 'updates.noneFailed', null);
+            this.#sayFailedUpdate(conn);
         }
         if (this.#options.processes) this.#event(conn, 'processes.event', this.#options.processes.dump());
         if (this.#options.terminals) this.#event(conn, 'terminals.dump', this.#options.terminals.dump());
