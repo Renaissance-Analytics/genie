@@ -129,6 +129,7 @@ export function wireHostPlanKeepalive(p: {
         waiters: () => p.registry.listAgents().filter((a) => { if (a.mode !== 'automated') return false; const s = plain(a.id); return s !== null && s.promptable && skipReason(s, 'replied') === null; }).map((a) => a.id),
         waits: waitsNow,
         helper: (id) => helperAt({ host: p.host, known, asked: p.asked, toCome }, id as AgentId),
+        busy: (id) => { const live = p.host.probe(id as AgentId); return p.host.inTurn(id as AgentId) || live?.starting === true || live?.account?.restarting === true || (live?.background ?? 0) !== 0; },
         name: nameOf,
         tell: (id, text) => {
             let given = false;

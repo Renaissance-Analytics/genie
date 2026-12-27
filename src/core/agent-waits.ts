@@ -5,8 +5,9 @@ import type { PlanStepRecord, StepWait } from './identity.js';
  * will idle while the other agents finish their work and the plan nudge keeps nudging them too fast").
  *
  * WHOM IT WAITS FOR comes from the stored mail, so it holds across a restart: the last mail between the two is its own, and it
- * opened the exchange. An answer is not work given: the one who reports back does not wait for its driver. What its plan says
- * (`waits_for`) counts as well, and is the only way to name something that is no agent.
+ * opened the exchange. An answer is not work given: the one who reports back does not wait for its driver. But the driver may
+ * not be the one that opened it; so whoever did not waits as well, only while the other one is in the turn that mail started,
+ * and hears nothing when it ends. What its plan says (`waits_for`) counts too, and is the only way to name what is no agent.
  *
  * WHEN THE WAIT ENDS WITHOUT AN ANSWER it is told ONCE for each mail, with whom and why. A turn that ends is not the end of the
  * other's work: it must be at rest for {@link REST_MS}. One that failed, is held, signed out, stopped by the person or gone is
@@ -47,6 +48,8 @@ export interface Wait {
     /** The other one has the mail. */
     readonly read: boolean;
     readonly told: boolean;
+    /** It may as well have been an answer: a wait until the turn that mail started is over, and nothing to tell. */
+    readonly onlyWhileItWorks: boolean;
 }
 
 interface Pair { readonly other: string; opener: string; last: WaitMail; at: number; heard: number; away: boolean; readonly paused: Set<string> }
@@ -85,18 +88,19 @@ const time = (iso: string | undefined): number | null => { const at = iso === un
 /** What `me` waits for now: from its mail, and from the step of its plan it is on. `saidOf`: a plan's wait that was told, with no mail to mark. */
 export function waitsOf(me: string, pairs: MailPairs, steps: readonly PlanStepRecord[], now: number, name: (id: string) => string, saidOf: (key: string) => boolean = () => false): Wait[] {
     const mine = pairs.get(me), out: Wait[] = [];
-    const byMail = (p: Pair): Wait => ({ on: p.away ? null : p.other, what: p.away ? name(p.other) : null, mail: p.last.id, since: p.at, until: null, read: p.last.readAt !== null, told: p.last.waitTold === true || p.paused.has(p.last.id) });
-    for (const p of mine?.values() ?? []) if (p.last.from === me && p.opener === me && now - p.at < MAIL_MS) out.push(byMail(p));
+    const byMail = (p: Pair, onlyWhileItWorks: boolean): Wait => ({ onlyWhileItWorks, on: p.away ? null : p.other, what: p.away ? name(p.other) : null, mail: p.last.id, since: p.at, until: null, read: p.last.readAt !== null, told: p.last.waitTold === true || p.paused.has(p.last.id) });
+    for (const p of mine?.values() ?? []) if (p.last.from === me && now - p.at < MAIL_MS && !(p.away && p.opener !== me)) out.push(byMail(p, p.opener !== me));
     const said: StepWait | undefined = currentStep(steps)?.waits;
     if (!said) return out;
     const since = time(said.since) ?? now;
     if (said.agent === undefined) {
-        out.push({ on: null, what: said.what ?? 'something', mail: null, since, until: time(said.until), read: true, told: false });
-    } else if (!out.some((w) => w.on === said.agent)) {
-        const p = mine?.get(said.agent);
-        if (p && p.last.from === me && !p.away) out.push(byMail(p));
+        out.push({ on: null, what: said.what ?? 'something', mail: null, since, until: time(said.until), read: true, told: false, onlyWhileItWorks: false });
+    } else {
+        const p = mine?.get(said.agent), at = out.findIndex((w) => w.on === said.agent);
+        // Said in so many words: it is no answer.
+        if (p && p.last.from === me && !p.away) out.splice(at < 0 ? out.length : at, 1, byMail(p, false));
         // Heard from since the plan said so: that wait is over.
-        else if ((p?.heard ?? 0) < since) out.push({ on: said.agent, what: null, mail: null, since, until: null, read: true, told: saidOf(planKey(me, said.agent, since)) });
+        else if ((p?.heard ?? 0) < since) out.push({ on: said.agent, what: null, mail: null, since, until: null, read: true, told: saidOf(planKey(me, said.agent, since)), onlyWhileItWorks: false });
     }
     return out;
 }
@@ -139,6 +143,8 @@ export interface AgentWaitsPorts {
     readonly waiters: () => readonly string[];
     readonly waits: (id: string) => readonly Wait[];
     readonly helper: (id: string) => HelperAt;
+    /** In a turn, or its background work runs: nothing that is only to come. */
+    readonly busy: (id: string) => boolean;
     readonly name: (id: string) => string;
     /** `false` = it could not be given to it, and is tried at the next look. */
     readonly tell: (id: string, text: string) => boolean;
@@ -156,6 +162,8 @@ export class AgentWaits {
     /** Since when each one that somebody waits for is at rest. */
     readonly #rest = new Map<string, number>();
     readonly #kept = new Set<string>();
+    /** The mails whose turn is over, of those waited for only that long. */
+    readonly #over = new Set<string>();
     #words = new Map<string, string>();
     #timer: (() => void) | null = null;
 
@@ -176,8 +184,9 @@ export class AgentWaits {
                 if (until > now) { again = Math.min(again, until); on.push(wait.what!); } else outside = wait.what;
                 continue;
             }
-            const j = this.#judge(wait, [id], waiters);
             const name = this.#ports.name(wait.on);
+            if (wait.onlyWhileItWorks) { if (this.#inItsTurn(wait)) { on.push(name); again = Math.min(again, now + REST_MS); } continue; }
+            const j = this.#judge(wait, [id], waiters);
             // Told of it before: only its work keeps this one waiting.
             if (wait.told) { if (j.is === 'works' || j.is === 'asks') { on.push(name); again = Math.min(again, now + REST_MS); } continue; }
             if (j.is === 'over') { ended.push({ wait, why: j.why, circle: j.circle?.filter((c) => c !== id).map((c) => this.#ports.name(c)) }); continue; }
@@ -186,6 +195,13 @@ export class AgentWaits {
         }
         if (ended.length > 0) return { state: 'tell', ended };
         return on.length > 0 ? { state: 'quiet', again, words: `Waiting for ${list(on)}` } : { state: 'none', outside };
+    }
+
+    #inItsTurn(wait: Wait): boolean {
+        if (this.#over.has(wait.mail!)) return false;
+        if (wait.read ? this.#ports.busy(wait.on!) : wait.since + UNREAD_MS > this.#ports.now()) return true;
+        this.#over.add(wait.mail!);
+        return false;
     }
 
     #judge(wait: Wait, path: readonly string[], waiters: readonly string[]): Judged {
@@ -201,6 +217,7 @@ export class AgentWaits {
         let circle: readonly string[] | null = null;
         for (const w of this.#ports.waits(b)) {
             if (w.on === null) { if ((w.until ?? w.since + OUTSIDE_MS) > now) return goesOn(); continue; }
+            if (w.onlyWhileItWorks) { if (this.#inItsTurn(w)) return goesOn(); continue; }
             const back = path.indexOf(w.on);
             if (back >= 0) { if (!w.told) circle = [...path.slice(back), b]; continue; }
             const further = this.#judge(w, [...path, b], waiters);
