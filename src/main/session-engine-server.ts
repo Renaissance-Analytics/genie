@@ -133,11 +133,11 @@ export interface EngineServerOptions {
     readonly crash?: { view(): CrashStateView; dismiss(): CrashStateView; onChange(listener: (view: CrashStateView) => void): () => void };
     /** The host's app door and its keys (P5a.2). Absent = `engine.appInbox` is refused. Local windows only. */
     readonly appInbox?: AppInboxHost;
-    /** Takes the window's environment into this host's (`engine.windowEnv`, and with each start); `adoptWindowEnv` on `process.env` by default. */
     /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). Absent = the session host's own start. */
     readonly startSession?: AgentStart;
     /** An agent's service variables (DB_URL and the rest), from genie-host's own engines (Tynn #1044). Absent = none. */
     readonly serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
+    /** Takes the window's environment into this host's (`engine.windowEnv`, and with each start); `adoptWindowEnv` on `process.env` by default. */
     readonly adoptWindowEnv?: (env: Readonly<Record<string, string>>) => void;
     /** The host's process book and scheduler (P3.3c: processes-host.ts). Absent = `engine.processes` is refused. */
     readonly processes?: ProcessesService;

@@ -1065,7 +1065,7 @@ async function main(): Promise<void> {
     const pokeSummary = (): void => { for (const l of [...summaryPokes]) l(); };
     /** The same account a little earlier: read from this computer, and not yet confirmed by Tynn. An agent's own key is found by it. */
     let tynnSaved: TynnAccount | null = null;
-    /** All sessions' starts wait for Tynn together, whatever they ask it (Tynn #1277). */
+    /** All sessions' starts, and Take Overs, wait for Tynn together, whatever they ask it (Tynn #1277, #1356). */
     const startsWait = startWait();
     const tynnOpening = proxyMemory.then((memory) => TynnAccount.open(hostTynnPorts({
         file: join(home, 'credentials', 'tynn.json'),
@@ -1195,7 +1195,7 @@ async function main(): Promise<void> {
         ready: () => tynnOpening.catch(() => null),
         settled: () => stores.registrySettled(),
         onPrepared: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
-        onTakeOverAsked: () => { void agentSettingsNow?.look('bound'); },
+        onTakeOverAsked: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
         // Its page, and its row in the workspace's list of agents.
         onKeyState: (id) => { phoneRegistryNow?.touchAgent(id as AgentId); phoneRegistryNow?.touch(); },
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.

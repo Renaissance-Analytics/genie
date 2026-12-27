@@ -57,7 +57,7 @@ export interface AgentTynnPrepOptions {
     readonly onSettled?: () => void;
     /** How long a click waits for a mount. Absent = {@link MOUNT_WAIT_MS}. */
     readonly mountWaitMs?: number;
-    /** The wait that all sessions' starts share (Tynn #1277). Absent = one of its own, no longer than `mountWaitMs`. */
+    /** The wait that all sessions' starts and Take Overs share (Tynn #1277, #1356). Absent = one of its own, no longer than `mountWaitMs`. */
     readonly starts?: StartWait;
     /**
      * MOUNTED (Tynn #1016): the agent was bound to Tynn's shared agent of its name; these are the settings Tynn holds for it.
@@ -198,8 +198,10 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
      */
     const keyForStart = async (held: Held, tynn: TynnSessionPort | null, signal: AbortSignal): Promise<TynnAgentToken> => {
         const refused = keys.get(held.agent.id);
-        const result = await keyInTime(held, tynn, signal);
-        // Nobody asked Tynn again, and it had refused this key: that stands until Tynn says otherwise.
+        return standing(refused, tynn, await keyInTime(held, tynn, signal));
+    };
+    /** Nobody asked Tynn again, and it had refused this key: that stands until Tynn says otherwise. */
+    const standing = (refused: TynnKeyState | undefined, tynn: TynnSessionPort | null, result: TynnAgentToken): TynnAgentToken => {
         const stands = (result.status === 'already' && result.unverified === true) || (result.status === 'failed' && result.code === 'offline' && !result.key);
         return stands && refused && REFUSED.has(refused) ? { ...NO_ANSWER, code: tynn?.status().signedIn === true ? 'offline' : 'refused', key: refused } : result;
     };
@@ -312,7 +314,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             await Promise.allSettled(ids.flatMap((id) => mounting.get(id)?.work ?? []));
             await tokens.release(ids);
         } catch (error) { stay(); throw error; }
-        for (const id of ids) { owing.delete(id); finished(id); without.delete(id); prepared.delete(id); unverified.delete(id); restart.delete(id); heard(id, null); }
+        for (const id of ids) { owing.delete(id); finished(id); without.delete(id); prepared.delete(id); unverified.delete(id); opened.delete(id); restart.delete(id); heard(id, null); }
         return { done: () => { stay(); void settleOwed().then(() => options.onSettled?.()); } };
     };
     /** Has this agent a key on this computer, for anyone (Tynn #1016)? */
@@ -363,27 +365,49 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
                 unverified.delete(id); restart.add(id); named.add(id);
             } else if (result.status === 'unlinked' || !result.unverified) unverified.delete(id);
         }
+        // A Take Over is not restarted: the agent's page says what is the matter.
+        for (const [id, held] of [...opened]) {
+            const result = await keyOf(held, tynn);
+            if (result.status === 'failed') {
+                if (result.code === 'offline' || isApart(result.code)) continue;
+                if (result.key) keep(id, result.key);
+            } else if (result.status !== 'unlinked' && result.unverified) continue;
+            opened.delete(id);
+        }
         return [...named];
     };
 
     const prepare = (agent: AgentRecord, signal: AbortSignal): Promise<readonly McpServer[]> => prepareIn(sessions, agent, signal);
     /**
-     * FOR A TAKE OVER (Tynn #1230), beside the agent's session, whose own book it never touches. A person waits, so only for
-     * `waitMs`; then the key the agent already has is used. The asking itself is never cut off: a session's start may be waiting
-     * for the same answer, and a key Tynn is just making would be left unconfirmed.
+     * FOR A TAKE OVER (Tynn #1230), beside the agent's session, whose own book it never touches. It shares the starts' wait
+     * (Tynn #1356); then the key the agent already has is used, unless Tynn refused it, and is checked when Tynn answers.
+     * The asking itself is never cut off: a session's start may be waiting for the same answer, and a key Tynn is just making would
+     * be left unconfirmed.
      */
-    const takeOver = async (agent: AgentRecord, waitMs: number): Promise<TakeOverKey> => {
+    const takeOver = async (agent: AgentRecord): Promise<TakeOverKey> => {
         // Its page hears what is the matter with the key; only the session's own start may say that nothing is.
         let key: TynnKeyState | undefined;
         const own = book((id, result) => { key = result?.status === 'failed' ? result.key : undefined; if (key) keep(id, key); });
         const asked = prepareIn(own, agent, new AbortController().signal).then(
-            ([server]): TakeOverKey => ({ server: server ?? null, why: server ? null : key === 'not-kept' ? key : own.without.get(agent.id) ?? null }),
+            ([server]): TakeOverKey => {
+                const held = own.unverified.get(agent.id);
+                if (held) opened.set(agent.id, held); else opened.delete(agent.id);
+                return { server: server ?? null, why: server ? null : key === 'not-kept' ? key : key && REFUSED.has(key) ? 'inactive' : own.without.get(agent.id) ?? null };
+            },
             (error: unknown): TakeOverKey => ({ server: null, why: error instanceof McpPreparationError && isNoTynn(error.code) ? error.code : 'failed' }),
         );
         void asked.then(() => options.onTakeOverAsked?.());
-        return (await within(asked, waitMs)) ?? (await within(alreadyHeld(agent), HELD_KEY_MS)) ?? { server: null, why: 'offline' };
+        const signedIn = options.tynn()?.status().signedIn === true;
+        // Signed out, nothing is asked of Tynn: only the keychain is.
+        return (await (signedIn ? starts.within(asked) : within(asked, HELD_KEY_MS))) ?? (await within(alreadyHeld(agent), HELD_KEY_MS)) ?? { server: null, why: signedIn ? 'offline' : 'refused' };
     };
+    /** Take Overs that opened on a key nobody has checked. */
+    const opened = new Map<string, Held>();
     const alreadyHeld = async (agent: AgentRecord): Promise<TakeOverKey | null> => {
+        const refused = keys.get(agent.id);
+        if (refused && REFUSED.has(refused)) return { server: null, why: 'inactive' };
+        // One being mounted has its key a moment before it has its settings.
+        if (mounting.has(agent.id)) return null;
         const path = options.workspaces()?.find((w) => w.id === agent.workspaceId)?.path;
         const projectId = path === undefined ? null : tynnProjectIdOf(await projectText(path).catch(() => null));
         const key = projectId === null ? null : await tokens.held({ projectId, agent, tynn: options.tynn() ?? null });
@@ -411,12 +435,11 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         checkStop();
         const projectId = tynnProjectIdOf(text);
         if (projectId === null) { owing.delete(agent.id); hears(agent.id, null); return []; }
-        // A Take Over has an end of its own.
         const session = without === sessions.without;
         const ready = options.ready?.();
-        if (ready) await (session ? starts.within(ready) : ready);
+        if (ready) await starts.within(ready);
         const held: Held = { agent, path: here.path, text };
-        const ensure = (tynn: TynnSessionPort | null) => (session ? keyForStart(held, tynn, signal) : keyOf(held, tynn, { signal, waitMs }));
+        const ensure = async (tynn: TynnSessionPort | null) => (session ? keyForStart(held, tynn, signal) : standing(keys.get(agent.id), tynn, await keyOf(held, tynn, { signal, waitMs })));
         // Just added: the write that adds it, and the one before that took another off, are in the list before anything is read off it.
         if (options.whereabouts?.({ id: agent.id, name: agent.name, projectId }) !== true) { await options.settled?.(); checkStop(); }
         await options.readAgainFor?.(agent.id);
@@ -449,7 +472,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     };
 
     /** Is an agent running without what Tynn answering would give it: no key for want of Tynn, or a key nobody has checked? */
-    const waiting = (): boolean => unverified.size > 0 || owedAway || [...without.values(), ...[...owing.values()].map((o) => o.code)].some((code) => code === 'offline' || isApart(code));
+    const waiting = (): boolean => unverified.size > 0 || opened.size > 0 || owedAway || [...without.values(), ...[...owing.values()].map((o) => o.code)].some((code) => code === 'offline' || isApart(code));
 
     const linkedText = async (agent: AgentRecord): Promise<string | null> => {
         const workspace = options.workspaces()?.find((w) => w.id === agent.workspaceId);
