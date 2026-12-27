@@ -1065,8 +1065,8 @@ function AgentViewBody({
                         </div>
                     ) : session?.failure ? (
                         <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">
-                            <div className="flex items-center gap-2 font-mono text-[12px] text-[var(--danger)]">
-                                <Icon name="circle-alert" size="xs" />
+                            <div className="flex items-start gap-2 font-mono text-[12px] text-[var(--danger)]">
+                                <Icon name="circle-alert" size="xs" className="mt-0.5 shrink-0" />
                                 <span>{session.failure.reason}</span>
                                 {session.providerStop?.code === session.failure.reason && session.providerStop.count > 1 ? <span data-stream-stop-count="">{session.providerStop.count} times</span> : null}
                             </div>
