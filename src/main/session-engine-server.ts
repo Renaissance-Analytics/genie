@@ -21,7 +21,7 @@ import {
     type EngineMethod,
     type WireAttachment,
 } from '../core/engine-protocol.js';
-import type { AgentId, AgentRecord } from '../core/identity.js';
+import { planStepsKept, type AgentId, type AgentRecord } from '../core/identity.js';
 import { cancelIntent } from '../core/session.js';
 import type { ClientTransport } from '../core/remote-protocol.js';
 import type { TimedEvent } from '../core/stream-view.js';
@@ -266,7 +266,7 @@ export class SessionEngineServer {
             onCarryOverSent: (agentId) => this.callback({ name: 'carryOverSent', agentId }),
             onRedockSent: (agentId, at) => this.callback({ name: 'redockSent', agentId, at }),
             markGenieWords: (agentId) => this.callback({ name: 'genieWords', agentId }),
-            onPlan: (agentId, steps) => this.callback({ name: 'plan', agentId, steps: steps.map((s) => ({ content: s.content, status: s.status })) }),
+            onPlan: (agentId, steps) => this.callback({ name: 'plan', agentId, steps: planStepsKept(steps) }),
             onTurnNumbered: (agentId, n) => this.callback({ name: 'turnNumbered', agentId, n }),
             onAction: (agentId, kind) => this.callback({ name: 'action', agentId, kind }),
             onHeadroom: (provider, headroom, stamp) => this.callback({ name: 'headroom', provider, headroom, ...(stamp ? { stamp } : {}) }),
