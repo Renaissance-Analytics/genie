@@ -892,9 +892,10 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                                     <span className="font-medium">{r.slug}</span>
                                     <span className="min-w-0 break-all font-mono text-[11px] text-[var(--fg-4)]">{r.path}</span>
                                     {r.host ? <span className="rounded bg-[var(--bg-2)] px-1 text-[10px] uppercase tracking-wide text-[var(--fg-3)]">host</span> : null}
-                                    <span className="ml-auto" />
-                                    <Button size="xs" type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</Button>
-                                    {!r.host ? <Button size="xs" type="button" data-action="remove-repo" data-repo-slug={r.slug} onClick={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</Button> : null}
+                                    <span className="ml-auto flex shrink-0 items-center gap-3">
+                                        <Button size="xs" type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</Button>
+                                        {!r.host ? <Button size="xs" type="button" data-action="remove-repo" data-repo-slug={r.slug} onClick={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</Button> : null}
+                                    </span>
                                 </li>
                             ))}
                         </ul>
