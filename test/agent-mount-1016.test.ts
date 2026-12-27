@@ -191,7 +191,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home', option
         goes: async (how: 'unmount' | 'delete', named = 'atlas') => { const asked = await previewDelete(ops, agent(named).id, how, []); return asked.ok ? asked.plan.removes : asked.reason; },
         removeWorkspace: () => then(removeWorkspace(workspaces, 'ws')),
         start: async (named = 'atlas', signal = new AbortController().signal) => ({ servers: (await prep.prepare(agent(named), signal)).map((s) => s.name), said: prep.note(agent(named).id as AgentId) }),
-        takeOver: (named = 'atlas') => prep.takeOver(agent(named), 5_000),
+        takeOver: (named = 'atlas') => prep.takeOver(agent(named)),
         renew: (named = 'atlas') => prep.renew(agent(named)),
         /** Its row: as last drawn, and as it would be now. They are to be the same. */
         row: (named = 'atlas') => { const id = agent(named).id; return { drawn: drawn.get(id) ?? null, now: rowSays(id) }; },
