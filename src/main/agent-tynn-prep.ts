@@ -93,6 +93,8 @@ const projectText = async (workspacePath: string): Promise<string | null> => {
 const tynnServer = (mcp: { readonly url: string; readonly token: string }): McpServer => ({ type: 'http', name: 'tynn', url: mcp.url, headers: [{ name: 'Authorization', value: `Bearer ${mcp.token}` }] });
 /** Reading the key from the keychain, once the wait for Tynn is over. */
 const HELD_KEY_MS = 5_000;
+/** A Take Over of an agent that has no key here waits this long at least: its window gets no Tynn later, as a session does. */
+const FIRST_KEY_MS = 2_000;
 /** A click does not wait longer than this for Tynn to give an agent its first key; a session's start waits less (start-wait.ts). The key it then makes is kept. */
 const MOUNT_WAIT_MS = 20_000;
 const NO_ANSWER: Extract<TynnAgentToken, { status: 'failed' }> = { status: 'failed', code: 'offline', reason: 'Tynn did not answer in time.' };
@@ -381,6 +383,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     /**
      * FOR A TAKE OVER (Tynn #1230), beside the agent's session, whose own book it never touches. It shares the starts' wait
      * (Tynn #1356); then the key the agent already has is used, unless Tynn refused it, and is checked when Tynn answers.
+     * One that has none gives Tynn a moment, also when the starts have used that wait: Tynn may answer again by now.
      * The asking itself is never cut off: a session's start may be waiting for the same answer, and a key Tynn is just making would
      * be left unconfirmed.
      */
@@ -399,7 +402,9 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         void asked.then(() => options.onTakeOverAsked?.());
         const signedIn = options.tynn()?.status().signedIn === true;
         // Signed out, nothing is asked of Tynn: only the keychain is.
-        return (await (signedIn ? starts.within(asked) : within(asked, HELD_KEY_MS))) ?? (await within(alreadyHeld(agent), HELD_KEY_MS)) ?? { server: null, why: signedIn ? 'offline' : 'refused' };
+        const from = Date.now();
+        return (await (signedIn ? starts.within(asked) : within(asked, HELD_KEY_MS))) ?? (await within(alreadyHeld(agent), HELD_KEY_MS))
+            ?? (signedIn ? await within(asked, Math.max(0, FIRST_KEY_MS - (Date.now() - from))) : null) ?? { server: null, why: signedIn ? 'offline' : 'refused' };
     };
     /** Take Overs that opened on a key nobody has checked. */
     const opened = new Map<string, Held>();
