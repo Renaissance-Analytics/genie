@@ -74,8 +74,9 @@ try {
     mkdirSync(join(home, 'logs'), { recursive: true });
     // Its own sentence (updater-helper.ts), with a program whose path has a name longer than a line of the notice.
     const LONG = 'averylongfoldername'.repeat(4), WHY = `Genie was still running from its install after 30 s — pid 4242 (/opt/genie/${LONG}/genie). Nothing was replaced; open Genie and install the update again.`;
+    const NEXT = '2.0.0-beta.70', NEXT_LONG = '2026.12.27-901';
     writeFileSync(LOG, `updater: the update was not installed: ${WHY}\n`);
-    writeFileSync(RECORD, JSON.stringify({ at: Date.now() - 60_000, reason: WHY, log: LOG, to: '99.0.0', from: running }));
+    writeFileSync(RECORD, JSON.stringify({ at: Date.now() - 60_000, reason: WHY, log: LOG, to: NEXT, from: running }));
 
     const electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
@@ -141,19 +142,32 @@ try {
         return { cut, longer, past: el.scrollWidth - el.clientWidth, sameFont: getComputedStyle(el).fontFamily === getComputedStyle(document.body).fontFamily };
     });
     const readable = (read) => read !== null && read.cut.length === 0 && read.past <= 0 && read.sameFont;
+    /** Whether the folded title is read whole: nothing of it past its own edges, its button's or the notice's; and on how many lines. */
+    const title = () => page.evaluate(() => {
+        const button = document.querySelector('[data-notice-toast] [data-deck-preview]'), label = button?.querySelector('[data-react-fancy-button-label]');
+        if (!label) return null;
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const lines = [...range.getClientRects()].filter((r) => r.width > 0), within = [button, button.closest('[data-notice-toast]')].map((el) => el.getBoundingClientRect());
+        const out = lines.filter((r) => within.some((w) => r.left < w.left - 1 || r.right > w.right + 1 || r.top < w.top - 1 || r.bottom > w.bottom + 1)).length;
+        return { text: label.textContent, lines: new Set(lines.map((r) => Math.round(r.top))).size, out, over: label.scrollHeight > label.clientHeight + 1 || label.scrollWidth > label.clientWidth + 1 };
+    });
+    const whole = (read, to) => read !== null && read.text === `Genie’s update to ${to} was not installed.` && read.lines >= 1 && read.lines <= 2 && read.out === 0 && !read.over;
     const badge = () => page.evaluate(() => Number(document.querySelector('[data-deck-badge]')?.getAttribute('data-deck-badge') ?? 0));
     const opened = () => main.evaluate('globalThis.opened');
     const pressOn = (id, option) => press(`[data-notice-toast="${id}"] [data-approval-option="${option}"]`);
     const showAll = (id) => press(`[data-notice-toast="${id}"] [data-action="deck-expand"]`).catch((e) => console.log(`NOTE ${e.message}`));
     const one = (label, ms = 20_000) => until(label, async () => { const now = await drawn(); return now.length > 0 ? now : null; }, ms).catch(() => []);
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    const isUpdate = (list) => list.length === 1 && list[0].kind === 'action' && list[0].text.includes('update to 99.0.0 was not installed') && same(list[0].buttons, ['Open the log', 'Dismiss']);
+    const isUpdate = (list, to = NEXT) => list.length === 1 && list[0].kind === 'action' && list[0].text.includes(`update to ${to} was not installed`) && same(list[0].buttons, ['Open the log', 'Dismiss']);
 
     // ---- An update that was not installed.
     await open(); await go('#genie://settings', 'settings');
     const first = await one('the failed update');
     check('update-said', isUpdate(first), 'the main window says it as it opens, with Open the log and Dismiss', first);
     check('update-counts', (await badge()) >= 1, 'it counts beside Dashboard', { badge: await badge() });
+    const said = await title();
+    check('update-title', whole(said, NEXT), 'its title is read whole while it is folded', said);
     await shot('update-1-said');
     if (first.length > 0) { await pressOn(first[0].id, 'open-update-log').catch((e) => console.log(`NOTE ${e.message}`)); await sleep(800); }
     const log = await opened(), after = await drawn();
@@ -177,6 +191,15 @@ try {
     await close(); await open(); await go('#genie://settings', 'settings'); await sleep(4_000);
     check('update-stays-gone', (await drawn()).length === 0, 'closed and opened once more: it stays gone', await drawn());
     await shot('update-4-stays-gone');
+
+    // The same with a version as the launcher counts them, the longest there is.
+    await close();
+    writeFileSync(RECORD, JSON.stringify({ at: Date.now(), reason: WHY, log: LOG, to: NEXT_LONG, from: running }));
+    await open(); await go('#genie://settings', 'settings');
+    const long = await one('the update with a long version'), longSaid = await title();
+    check('update-title-long', isUpdate(long, NEXT_LONG) && whole(longSaid, NEXT_LONG), 'a long version: its title is read whole too', longSaid);
+    await shot('update-5-long-version');
+    if (long.length > 0) { await pressOn(long[0].id, 'dismiss'); await until('it to go', async () => (await drawn()).length === 0).catch(() => null); }
 
     // ---- An error in the window's own process.
     const fail = () => main.evaluate("setTimeout(() => { throw new Error('a list could not be read'); }, 0); true");

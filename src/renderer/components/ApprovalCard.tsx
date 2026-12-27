@@ -1,5 +1,5 @@
 import { Button, Icon, Input } from '@particle-academy/react-fancy';
-import { useState, type ReactNode } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import { AUTONOMY_UNTRUSTED } from '../../core/agent-ops.js';
 import type { Approval, OptionTone } from '../../core/approval.js';
 import type { DeckLine } from '../../core/deck.js';
@@ -8,6 +8,7 @@ import { approvalChoice } from '../../core/keys.js';
 import { visibleApprovalText, type ApprovalTextPart } from '../../core/approval-text.js';
 import { foldApproval, type ApprovalBlock } from '../../core/fold-approval.js';
 import { isAlertUrl } from '../../core/security-notices.js';
+import { ApprovalsBehindContext } from '../approval-behind.js';
 import { useApprovalHold } from '../approval-hold.js';
 import { useOnlyLook } from '../only-look.js';
 
@@ -268,13 +269,23 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
  * It says a decision is parked and where to make it. A surface that showed nothing would leave
  * someone reading a stream that has silently stopped, which is the worst version of this: the
  * agent looks idle and is in fact waiting on them.
+ *
+ * `item`: the request's Deck id. One that waits behind "+N more" has no notice to answer it in yet: the marker says so, and
+ * shows it on a press (Tynn #1342).
  */
-export function ApprovalMarker({ where }: { where: string }) {
+export function ApprovalMarker({ where, item }: { where: string; item?: string | undefined }) {
     const looking = useOnlyLook() !== null;
+    const waiting = useContext(ApprovalsBehindContext);
+    const behind = !looking && item !== undefined && waiting?.ids.has(item) ? waiting : null;
     return (
         <div data-approval-marker className="m-3 flex items-center gap-2 rounded-md border border-[var(--border-1)] px-3 py-1.5 text-xs text-[var(--warning)]">
             <Icon name="circle-help" size="xs" className="shrink-0" />
-            {looking ? 'This agent is waiting on a decision.' : `This agent is waiting on a decision — answer it in ${where}.`}
+            {looking ? 'This agent is waiting on a decision.' : behind ? (
+                <>
+                    <span className="min-w-0 flex-1">{`This agent is waiting on a decision. It is behind “+${behind.more} more” at the bottom left.`}</span>
+                    <Button type="button" size="xs" data-action="approval-show" onClick={behind.show} className="shrink-0">Show it</Button>
+                </>
+            ) : `This agent is waiting on a decision — answer it in ${where}.`}
         </div>
     );
 }

@@ -137,7 +137,8 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                     return (
                         <span data-deck-title={item.id} className="flex min-w-0 flex-1 items-baseline gap-2">
                             {expanded ? <span className="min-w-0 break-words font-semibold text-[var(--fg-1)]">{deckBody(title).title}</span> : (
-                                <Button size="xs" type="button" data-deck-preview={item.id} onClick={() => setExpanded(true)} className="min-w-0 truncate text-left font-semibold text-[var(--fg-1)] justify-start">{preview}</Button>
+                                // A pop-up is narrow: its title goes on in a second line (Tynn #1363). A Deck row is one line.
+                                <Button size="xs" type="button" data-deck-preview={item.id} onClick={() => setExpanded(true)} className={`min-w-0 text-left font-semibold text-[var(--fg-1)] justify-start ${stacked ? 'h-auto' : 'truncate'}`} {...(stacked ? { labelClassName: 'line-clamp-2 [overflow-wrap:anywhere]' } : {})}>{preview}</Button>
                             )}
                             <Button size="xs" type="button" data-action="deck-expand" aria-expanded={expanded} onClick={() => setExpanded((e) => !e)} className="shrink-0 text-[12px] text-[var(--accent)]">{expanded ? 'Show less' : 'Show all'}</Button>
                         </span>
@@ -202,7 +203,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
              * never its text again in a monospace box.
              */}
             {item.answer.kind === 'inline' && item.source === 'agent-question' && toastIds?.has(item.id) && !looking ? (
-                <ApprovalMarker where="the toast at the bottom left" />
+                <ApprovalMarker where="the toast at the bottom left" item={item.id} />
             ) : null}
             {onCard && item.answer.kind === 'inline' ? (
                 <ApprovalCard key={item.request} compact heldAs={heldAs(item)} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />

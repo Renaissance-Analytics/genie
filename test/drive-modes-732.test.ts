@@ -221,6 +221,8 @@ describe('features-host: a mode is set from this machine\'s own window only (Tyn
             .toMatchObject({ ok: false, reason: expect.stringContaining('own screen') });
         expect(await f.invoke({ kind: 'remote.setAgentMail', id: 'c1', on: true }, { ...CALLER_A, origin: 'relay' }), 'nor agent mail (Tynn #1268)')
             .toMatchObject({ ok: false, reason: expect.stringContaining('own screen') });
+        expect(await f.invoke({ kind: 'remote.askLock' }, { ...CALLER_A, origin: 'relay' }), 'nor whether it is locked (Tynn #1355)')
+            .toMatchObject({ ok: false, reason: expect.stringContaining('own screen') });
     });
 });
 

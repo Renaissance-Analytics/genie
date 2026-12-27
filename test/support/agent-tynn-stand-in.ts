@@ -6,7 +6,10 @@
  */
 export type Config = Record<string, unknown>;
 export interface StandInAgent { id: string; name: string; external_id: string | null; status: string; config: Config | null; purpose: Record<string, unknown> | null; revision: number; tokens: unknown[] }
-interface Row { revision: number; fields: string[]; changeId?: string; body?: string }
+/** Who changed it in Tynn. `agent`: through one of their agents. `withheld`: Tynn keeps the values to itself. */
+export interface Who { readonly person?: { readonly id: string; readonly name: string } | null; readonly agent?: string; readonly approved?: { readonly id: string; readonly name: string }; readonly via?: string; readonly withheld?: boolean; readonly at?: string }
+export const SAM: Who = { person: { id: 'user-9', name: 'Sam' }, via: 'web' };
+interface Row { revision: number; fields: string[]; changeId?: string; body?: string; changes: Record<string, unknown>; who: Who }
 export interface Call { readonly method: string; readonly path: string; readonly body: any }
 
 const KNOWN = ['provider', 'model', 'instructions', 'permissions', 'mode', 'auto_approve', 'access_scope'];
@@ -27,17 +30,19 @@ export function agentTynn(project = 'project-42') {
         /** What the account route answers; null = nothing. */ me: 200 as number | null,
         /** Every change is answered with this status instead. */ patchStatus: null as number | null,
         /** Run once, between Genie's reading and its sending. */ beforePatch: null as null | (() => void),
+        /** What the history route answers instead; null = the history. */ history: null as null | number | 'nonsense',
+        /** How long an answer takes, in ms. */ slow: 0,
         open: 0, mostOpen: 0,
     };
     const answer = (status: number, body: unknown) => { const text = JSON.stringify(body); return { ok: status < 300, status, json: async () => JSON.parse(text) as unknown }; };
     const said = (a: StandInAgent) => { const { revision, ...rest } = clone(a); return state.revisions ? { ...rest, revision } : rest; };
     const fields = (a: StandInAgent): Record<string, unknown> => ({ name: a.name, status: a.status, purpose: a.purpose, ...Object.fromEntries(Object.entries(a.config ?? {}).map(([k, v]) => [`config.${k}`, v])) });
-    const write = (a: StandInAgent, next: Partial<StandInAgent>, by: { changeId?: string; body?: string } = {}): string[] => {
+    const write = (a: StandInAgent, next: Partial<StandInAgent>, by: { changeId?: string; body?: string } = {}, who: Who = { person: { id: state.userId ?? 'user-7', name: 'Me' }, via: 'genie' }): string[] => {
         const before = fields(a), after = fields({ ...a, ...next });
         const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => !same(before[k], after[k]));
         if (changed.length === 0) return changed;
         Object.assign(a, clone(next)); a.revision += 1;
-        history.set(a.id, [...(history.get(a.id) ?? []), { revision: a.revision, fields: changed, ...by }]);
+        history.set(a.id, [...(history.get(a.id) ?? []), { revision: a.revision, fields: changed, ...by, who, changes: Object.fromEntries(changed.map((k) => [k, who.withheld ? { withheld: true } : { before: before[k] ?? null, after: after[k] ?? null }])) }]);
         return changed;
     };
     const base = `/api/v1/projects/${project}/agents`;
@@ -76,11 +81,26 @@ export function agentTynn(project = 'project-42') {
             calls.push({ method: init.method, path, body });
             state.open++; state.mostOpen = Math.max(state.mostOpen, state.open);
             try {
-                await new Promise((done) => setTimeout(done, 0));
+                await new Promise((done) => setTimeout(done, state.slow));
                 if (state.down) throw new Error('fetch failed');
                 if (path === '/api/v1/me') { if (state.me === null) throw new Error('fetch failed'); return answer(state.me, {}); }
                 if (!state.maintainer) return answer(404, {});
                 if (path === base && init.method === 'GET') return answer(200, { project_id: project, agents: agents.map(said) });
+                const asked = /^(.+)\/([^/]+)\/revisions[?](.+)$/.exec(path);
+                if (asked && asked[1] === base && init.method === 'GET') {
+                    if (!state.revisions) return answer(404, {});
+                    if (state.history === 'nonsense') return answer(200, { hello: 'there' });
+                    if (state.history !== null) return answer(state.history, {});
+                    const a = agents.find((x) => x.id === decodeURIComponent(asked[2]!)), q = new URLSearchParams(asked[3]);
+                    if (!a) return answer(404, {});
+                    const before = Number(q.get('before') ?? Infinity), limit = Number(q.get('limit') ?? 50);
+                    const rows = (history.get(a.id) ?? []).filter((r) => r.revision < before).sort((x, y) => y.revision - x.revision);
+                    const page = rows.slice(0, limit).map((r) => ({
+                        revision: r.revision, kind: 'updated', at: r.who.at ?? '2026-12-24T09:00:00+00:00', via: r.who.via ?? 'web', person: r.who.person ?? null, agent: r.who.agent ? { id: 'tynn-agent-1', name: r.who.agent } : null,
+                        approved_by: r.who.approved ?? null, workstation: null, reason: null, changes: r.changes,
+                    }));
+                    return answer(200, { agent: { id: a.id, name: a.name, revision: a.revision }, revisions: page, next: rows.length > limit ? page.at(-1)!.revision : null });
+                }
                 if (init.method === 'PATCH' && path.startsWith(`${base}/`)) {
                     const between = state.beforePatch; state.beforePatch = null; between?.();
                     const a = agents.find((x) => x.id === decodeURIComponent(path.slice(base.length + 1)));
@@ -103,6 +123,6 @@ export function agentTynn(project = 'project-42') {
             agents.push(a); return a;
         },
         /** Somebody else's change, from another machine or the website. */
-        elsewhere(a: StandInAgent, config: Config, more: Partial<StandInAgent> = {}): void { write(a, { ...more, config: kept({ ...(a.config ?? {}), ...config }) }); },
+        elsewhere(a: StandInAgent, config: Config, more: Partial<StandInAgent> = {}, who: Who = SAM): void { write(a, { ...more, config: kept({ ...(a.config ?? {}), ...config }) }, {}, who); },
     };
 }

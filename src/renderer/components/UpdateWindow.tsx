@@ -58,11 +58,11 @@ export function UpdateWindow({ update, onAction, onClose }: UpdateWindowProps) {
                         Close
                     </Button>
                     {update.action ? (
-                        <HostButton action={updateAction(update.action)} size="xs"
+                        <HostButton action={updateAction(update.action)} size="xs" color="blue"
                             type="button"
                             data-action={update.action}
                             run={() => onAction(update.action!)}
-                            className="rounded-md bg-[var(--primary)] px-3 py-1 text-[13px] font-medium text-white hover:opacity-90"
+                            className="rounded-md px-3 py-1 text-[13px] font-medium"
                         >
                             {update.action === 'update-check' ? 'Retry' : update.action === 'launcher-updates' ? 'Open Updates' : update.action === 'update-install' ? `Restart to install Genie ${update.version}` : `Download Genie ${update.version}`}
                         </HostButton>

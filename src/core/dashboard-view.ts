@@ -73,6 +73,8 @@ export interface Delivery {
 export interface AgentRow {
     /** What the host will do with it while it does not run (Tynn #1164). Absent = nothing: a stopped agent is stopped. */
     coming?: ComingAgent | null | undefined;
+    /** What it waits for, in words, while its turn is over (Tynn #1377): `Waiting for crank`. Absent = nothing. */
+    waiting?: string | undefined;
     /** Its provider login's rate-limit gate (Tynn #794); absent/`null` = not reported. */
     limit?: GateView | null | undefined;
     /** Signed out of its provider (the login refused, #967): `Log in` fixes it. Absent = not reported. */

@@ -6,7 +6,7 @@ const MODES: Array<{ value: DriveMode; label: string }> = [{ value: 'view', labe
 
 /**
  * WHO IS CONNECTED TO THIS MACHINE (Tynn #726): on every window of the machine being reached, for as long as anyone is
- * connected — never hidden, never dismissed. Lock stops every write at once; Manage is Settings → Remote access.
+ * connected — never hidden, never dismissed. Block changes refuses every write at once, and people can still look; Manage is Settings → Remote access.
  *
  * DRIVE MODES (Tynn #732): each person connected is on View (watch only) or Control (full control), switched here at any
  * time by the person at this machine. Beside it, whether their agents may message the ones here (Tynn #1268), for someone
@@ -35,9 +35,9 @@ export function ConnectedHereBanner({ remote, onAction, onNavigate }: {
                 </span>
             ))}
             {remote.locked ? (
-                <Button size="xs" type="button" data-action="connected-here-unlock" onClick={() => onAction({ kind: 'remote.unlock' })}>Unlock</Button>
+                <Button size="xs" type="button" data-action="connected-here-unlock" onClick={() => onAction({ kind: 'remote.unlock' })}>Allow changes</Button>
             ) : remote.neverLocks ? null : (
-                <Button size="xs" type="button" data-action="connected-here-lock" onClick={() => onAction({ kind: 'remote.lock' })}>Lock</Button>
+                <Button size="xs" type="button" data-action="connected-here-lock" onClick={() => onAction({ kind: 'remote.lock' })}>Block changes</Button>
             )}
             <Button size="xs" variant="ghost" type="button" data-action="connected-here-manage" onClick={() => onNavigate('genie://settings/remote')}>Manage</Button>
         </div>

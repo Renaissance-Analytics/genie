@@ -33,8 +33,8 @@ export interface PluginEditorBodyProps {
     readonly path: string;
     readonly files: GenieBridge['files'];
     readonly onDirtyChange: (dirty: boolean) => void;
-    /** Hands the parent this body's save, so its Save button and Ctrl/Cmd+S drive it. */
-    readonly registerSave: (save: () => Promise<void>) => void;
+    /** Hands the parent this body's save, so its Save button and Ctrl/Cmd+S drive it. `true` once it is on disk. */
+    readonly registerSave: (save: () => Promise<boolean>) => void;
 }
 
 type Model =
@@ -89,9 +89,9 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         return () => { alive = false; };
     }, [vetted, files, workspaceId, pluginId, path, fancyExport, rev]);
 
-    const write = useCallback(async (expected: string | null) => {
+    const write = useCallback(async (expected: string | null): Promise<boolean> => {
         const m = modelRef.current;
-        if (!m || !files.writeBytes) return;
+        if (!m || !files.writeBytes) return false;
         try {
             const docs = await documents();
             let bytes: Uint8Array;
@@ -108,7 +108,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
             if (!r.ok) {
                 if (r.conflict) setConflict({ sha: r.conflict.sha });
                 setError(r.reason);
-                return;
+                return false;
             }
             sha.current = r.sha;
             setConflict(null);
@@ -116,8 +116,10 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
             // Re-anchor the front-matter split on what is now on disk, so the next untouched save stays byte-exact.
             if (m.kind === 'doc' && m.split && written !== null) { const split = parseFrontMatter(written); setModel({ ...m, split, frontMatter: split.frontMatter, body: split.body }); }
             dirtyRef.current(false);
+            return true;
         } catch (e) {
             setError(words(e));
+            return false;
         }
     }, [files, workspaceId, pluginId, path]);
 
