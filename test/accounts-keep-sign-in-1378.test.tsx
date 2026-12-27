@@ -8,7 +8,7 @@ import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.j
 import { CliReadings, FOLDER_WAIT_MS, FOLDER_WORDS, type CliReading } from '../src/core/cli-readings.js';
 import type { Headroom } from '../src/core/headroom.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
-import type { ProcessTree } from '../src/core/process-tree.js';
+import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { ProviderHold } from '../src/core/provider-hold.js';
 import { USAGE_FAILURE, UsageReadError } from '../src/core/usage-failure.js';
 import { REFUSED_AGAIN_MS, UsageProbes, type UsageProbePorts } from '../src/core/usage-probe.js';
@@ -406,6 +406,172 @@ describe('Genie does not read beside an agent', () => {
         await tick(1);
         expect([await asked, h.began, p.state(ID)]).toMatchObject(['failed', ['one'], { code: USAGE_FAILURE.ended }]);
     });
+});
+
+describe('a reading gives way to an agent that wants to start', () => {
+    /** The host's parts as it joins them: one account, its reading, and an agent that asks for the folder and starts when it is told. */
+    const joined = (how: { paid?: () => Promise<boolean>; canRead?: () => Promise<null> } = {}) => {
+        const r = rig(), h = held(), w = { started: null as number | null, reads: 0, began: 0 };
+        let wants = false;
+        const start = () => { if (!wants || w.started !== null) return; if (r.readings.wait('claude', '/a') === null) w.started = Date.now() - w.began; };
+        r.freed.mockImplementation(start);
+        const { p } = probes({
+            turn: (_a, read, givesWay) => r.readings.run('claude', read, '/a', givesWay),
+            coming: () => r.readings.expect('claude', '/a'),
+            inUse: () => w.started !== null,
+            canRead: how.canRead ?? (() => null),
+            ...(how.paid ? { costs: how.paid } : {}),
+            read: (_a, x) => { w.reads += 1; return h.read(`read ${w.reads}`)(x!).then(() => room); },
+        });
+        return { r, h, w, p, agent: () => { wants = true; w.began = Date.now(); start(); } };
+    };
+    /** As Claude Code does when its input closes before it has an answer. */
+    const cutShort = (h: ReturnType<typeof held>, name: string) => { h.open[name]!.fail(new UsageReadError(USAGE_FAILURE.ended, 'ended')); h.open[name]!.left(); };
+
+    it('Genie\'s own, before anything was sent: it is not begun again, the agent starts at once, and the card says nothing of it', async () => {
+        vi.useFakeTimers();
+        let may!: () => void;
+        const j = joined({ canRead: () => new Promise((ok) => { may = () => ok(null); }) });
+        const asked = j.p.request(studio);
+        await tick();
+        j.agent();
+        expect(j.w.started).toBeNull();
+        may();
+        await tick(100);
+        expect([j.w.started, j.w.reads]).toEqual([0, 0]);
+        await tick(5_000);
+        expect([await asked, j.p.state(ID), j.w.reads, j.r.logs]).toEqual(['skipped', null, 0, []]);
+    });
+
+    it('Genie\'s own, sent and cut short with no answer: it is not read again', async () => {
+        vi.useFakeTimers();
+        const j = joined();
+        const asked = j.p.request(studio);
+        await tick();
+        j.agent();
+        await tick(1_000);
+        cutShort(j.h, 'read 1');
+        await tick(100);
+        expect([j.w.started, j.w.reads]).toEqual([1_000, 1]);
+        await tick(5_000);
+        expect([await asked, j.p.state(ID), j.w.reads, j.r.logs]).toEqual(['skipped', null, 1, []]);
+    });
+
+    it('Genie\'s own, decided on while an agent asks: it does not begin, and is asked for again at the next occasion', async () => {
+        vi.useFakeTimers();
+        let paid!: (costs: boolean) => void;
+        const j = joined({ paid: () => new Promise((ok) => { paid = ok; }) });
+        const asked = j.p.request(studio);
+        await tick();
+        j.agent();
+        await tick(100);
+        paid(false);
+        await tick(100);
+        expect([j.w.started, j.w.reads]).toEqual([0, 0]);
+        await tick(5_000);
+        expect([await asked, j.p.state(ID), j.w.reads]).toEqual(['skipped', null, 0]);
+        // The agent has gone again: that skipped one does not count as asked.
+        j.w.started = null;
+        const next = j.p.request(studio);
+        await tick();
+        paid(false);
+        await tick();
+        expect(j.w.reads).toBe(1);
+        j.h.open['read 1']!.answer('30%'); j.h.open['read 1']!.left();
+        await tick();
+        expect(await next).toBe('read');
+    });
+
+    it('one the person asked for: the agent starts first, then it is read, and the card says "Reading usage" all the while', async () => {
+        vi.useFakeTimers();
+        const j = joined();
+        const asked = j.p.request(studio, { manual: true });
+        await tick();
+        j.agent();
+        await tick(1_000);
+        cutShort(j.h, 'read 1');
+        await tick(100);
+        expect([j.w.started, j.w.reads, j.p.state(ID)]).toEqual([1_000, 1, { state: 'reading' }]);
+        await tick(5_000);
+        expect([j.w.reads, j.p.state(ID)]).toEqual([2, { state: 'reading' }]);
+        j.h.open['read 2']!.answer('30%'); j.h.open['read 2']!.left();
+        await tick();
+        expect([await asked, j.p.state(ID), j.r.logs]).toEqual(['read', null, []]);
+    });
+
+    it('the person asks while Genie\'s own gives way: they are answered with a reading', async () => {
+        vi.useFakeTimers();
+        const j = joined();
+        const own = j.p.request(studio);
+        await tick();
+        const theirs = j.p.request(studio, { manual: true });
+        j.agent();
+        cutShort(j.h, 'read 1');
+        await tick(5_000);
+        expect(j.w.reads).toBe(2);
+        j.h.open['read 2']!.answer('30%'); j.h.open['read 2']!.left();
+        await tick();
+        expect([await own, await theirs]).toEqual(['skipped', 'read']);
+    });
+
+    it('CONTROL: one that was sent and still answers counts, and an update of the CLI is no agent: that one is read again', async () => {
+        vi.useFakeTimers();
+        const j = joined();
+        const asked = j.p.request(studio);
+        await tick();
+        j.agent();
+        j.h.open['read 1']!.answer('30%'); j.h.open['read 1']!.left();
+        await tick();
+        expect([await asked, j.w.started, j.w.reads]).toEqual(['read', 0, 1]);
+
+        const u = joined(), reading = u.p.request(studio);
+        await tick();
+        const update = u.r.readings.updating('claude', 'updating', async () => 'updated');
+        await tick(10_000);
+        cutShort(u.h, 'read 1');
+        await tick();
+        expect([await update, u.w.reads]).toEqual(['updated', 2]);
+        u.h.open['read 2']!.answer('30%'); u.h.open['read 2']!.left();
+        expect(await reading).toBe('read');
+    });
+
+    it('an agent that was to move to that account moves once the folder is free, with no further change of account', async () => {
+        const dir = folder(), own = (x: string): AccountRecord => ({ ...studio, id: `account_${x.repeat(32)}`, configDir: `/accounts/${x}` });
+        const from = own('1'), to = own('2'), THREAD = '8c2b9a52-3c8e-4f7a-9d61-1378aaaa0002';
+        let active = from, processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
+        const tree: ProcessTree = { snapshot: () => [...processes], killTree: (all) => { const ids = new Set(all.map((x) => x.pid)); processes = processes.filter((x) => !ids.has(x.pid)); return { killed: all.length, refused: false }; } };
+        const runs: string[] = [];
+        const driverFor: DriverFor = (_agent, _cwd, _resume, extras) => () => {
+            const pid = process.pid + 1_000_000 + runs.length + 1;
+            let running = false;
+            runs.push(extras!.account!.id);
+            return {
+                start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'claude-fixture' }); }, prompt: () => {}, cancel: () => Promise.resolve(),
+                kill: () => { running = false; processes = processes.filter((x) => x.pid !== pid); }, get running() { return running; }, get cliSessionId() { return THREAD; },
+            };
+        };
+        const h = held(), waits = vi.fn((account: AccountRecord) => readings.wait('claude', account.configDir!));
+        const readings: CliReadings = new CliReadings(new ProviderHold(() => {}), () => {}, () => { host.launchUnblocked(); });
+        const atlas: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'docs', provider: 'claude', name: 'atlas' }), threadId: THREAD };
+        const host: SessionHost = new SessionHost({
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, currentRecord: () => atlas, threadInAccount: () => 'present',
+            launchWaits: waits, folderFree: (account) => readings.clear('claude', account.configDir!),
+        });
+        expect(host.start(atlas, dir)).toEqual({ ok: true });
+        const reading = readings.run('claude', h.read('one'), to.configDir!);
+        await vi.waitFor(() => expect(h.began).toEqual(['one']));
+        waits.mockClear();
+        active = to;
+        host.accountChanged('claude');
+        await vi.waitFor(() => expect(waits).toHaveBeenCalled());
+        await host.moved();
+        expect([runs, h.open['one']!.signal.aborted]).toEqual([[from.id], true]);
+        h.open['one']!.answer('30%'); h.open['one']!.left();
+        await reading;
+        await vi.waitFor(() => expect(runs).toEqual([from.id, to.id]));
+        await host.moved();
+        host.stopAll(); await host.drained(0); await host.settled();
+    }, 20_000);
 });
 
 describe('who is signed in is asked in one folder after another', () => {

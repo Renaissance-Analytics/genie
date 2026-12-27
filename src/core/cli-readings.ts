@@ -41,7 +41,7 @@ export class CliReadings {
     constructor(hold: ProviderHold, log: (line: string) => void, freed: () => void = () => {}) { this.#hold = hold; this.#log = log; this.#freed = freed; }
 
     /** `folder`: the account's own, `null` = the provider's default one; absent = it touches no account's. */
-    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>, folder?: string | null): Promise<T> {
+    async run<T>(provider: string, read: (reading: CliReading) => Promise<T>, folder?: string | null, _givesWay = false): Promise<T> {
         const place = folder === undefined ? null : this.#folder(provider, folder);
         for (;;) {
             // Looked at again after each wait: it may be held anew before this went on.

@@ -28,7 +28,7 @@ export interface UsageProbePorts {
      * Its turn on the provider's CLI (Tynn #1163, core/cli-readings.ts): not while that CLI is being replaced, and done again,
      * whole, when an update had to end it, so whose home it is is asked again too. Absent: at once.
      */
-    readonly turn?: <T>(account: AccountRecord, read: (reading: CliReading) => Promise<T>) => Promise<T>;
+    readonly turn?: <T>(account: AccountRecord, read: (reading: CliReading) => Promise<T>, givesWay: boolean) => Promise<T>;
     /**
      * Why this account cannot be read here now (the default home is signed in to another), or `null` when it can. It may ask
      * Claude Code afresh (a live state not read yet must not refuse the account the person is signed in to).
@@ -156,7 +156,7 @@ export class UsageProbes {
                 sent = true;
                 return { room: await this.#p.read(account, reading) };
             };
-            const turn = () => (this.#p.turn ? this.#p.turn(account, once) : once());
+            const turn = () => (this.#p.turn ? this.#p.turn(account, once, !manual) : once());
             let got = await turn();
             while (got === 'sent') {
                 if (await this.#isPaid(account)) { await failed(USAGE_FAILURE.ended, 'This reading was ended for an update of the CLI, or for an agent starting on this account. A second one costs, or may cost, so it was not made again.'); return 'failed'; }
