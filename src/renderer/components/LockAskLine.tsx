@@ -4,5 +4,5 @@ import { useLockAsk } from '../lock-ask.js';
 export function LockAskLine({ tynn }: { tynn: string }) {
     const ask = useLockAsk();
     if (ask === null) return null;
-    return <p role="status" data-lock-ask={ask.state} className="pt-0.5 text-xs text-[var(--fg-3)]">{ask.state === 'asking' ? `Asking ${tynn} whether it is unlocked…` : ask.state === 'still-locked' ? `${tynn} says that it is still locked.` : `${ask.why}. Genie goes on asking.`}</p>;
+    return <p role="status" data-lock-ask={ask.state} className="pt-0.5 text-xs text-[var(--fg-3)]">{ask.state === 'failed' ? `${ask.why}. Genie goes on asking.` : ask.state === 'asking' ? `Asking ${tynn} whether it is unlocked…` : `${tynn} says that it is still locked.`}</p>;
 }

@@ -89,7 +89,7 @@ describe('blocked is blocked for the person’s own devices too', () => {
         ['a link with Control of the workstation', guest], ['a link with Control of one workspace', { ...guest, workspaceId: 'shop' }],
     ])('the host refuses the changes of %s, and takes them before and after', async (_who, preAuth) => {
         const doors: Array<(c: ServerConnection) => void> = [], reached: string[] = [];
-        const api = hostRemoteApi({ hostName: 'studio', own: {}, workspaceOfAgent: () => 'shop', alone: () => ({ invoke: async (method: string, ...args: unknown[]) => { if (method === 'prompt') reached.push(String(args[1])); return { ok: true }; }, onEvent: () => () => {} }) } as never);
+        const api = hostRemoteApi({ hostName: 'studio', own: {}, workspaceOfAgent: () => 'shop', alone: () => ({ invoke: async (method: string, args: readonly unknown[]) => { if (method === 'prompt') reached.push(String(args[1])); return { ok: true }; }, onEvent: () => () => {} }) } as never);
         const host = await RemoteAccessHost.open({ home, hostName: 'studio', api, transport: { onConnection: (cb) => { doors.push(cb); return () => {}; } }, now: () => 1_000_000 });
         const line = inMemoryPair(), auth = preAuth ? { kind: 'relay' as const } : { kind: 'pin' as const, code: host.issuePin().code };
         for (const cb of doors) cb(preAuth ? { ...line.server, preAuth } : line.server);
