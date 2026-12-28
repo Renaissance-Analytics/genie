@@ -13,7 +13,7 @@
  *    limit: its probe turn ends with that error, as the real CLI's does when the account may not be used;
  *  - the same without it: an agent. Its first turn reports the folder's limit; a prompt that asks for "a long piece of work"
  *    then runs one Bash call that takes HOLD_MS (the agent is busy: a switch ends the call after 30 seconds, Tynn #1248); one that asks
- *    it to "ask Claude Design" gets a tool call refused for want of `/design-login`, in Claude Code's own words (#1081); any other
+ *    it to "ask Claude Design" gets a tool call refused for want of `/design-login`, in Claude Code's own words (Tynn #1381); any other
  *    turn ends at once. What an agent is sent is a line in `said.jsonl` beside this file.
  * Every launch is written to `calls.jsonl` beside this file (its arguments and folder), which is how the row proves the probe
  * ran in the right folder with the right flags. prism-acp hands the child a filtered environment, so the place is beside the
@@ -53,7 +53,7 @@ const HOLD_MS = 240_000;
 const CLI_VERSION = '2.1.330';
 const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1084aaaa0001';
 const MODELS = [{ value: 'default', displayName: 'Default (recommended)', description: 'Use the default model', resolvedModel: 'claude-opus-5-5' }];
-/** What Claude Code answers a Design tool in a session with no terminal (test/design-login.test.tsx has the measured one). */
+/** What Claude Code answers a Design tool in a session with no terminal (test/no-design-login-1381.test.tsx has the measured one). */
 const DESIGN_REFUSED = 'DesignSync needs design-system authorization, and /design-login cannot run in this non-interactive session. Run claude in a terminal on this machine and use /design-login there, then retry.';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);

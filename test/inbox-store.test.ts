@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { HUMAN } from '../src/core/inbox.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AGENTINBOX — the durable half (§6.4).
@@ -27,7 +28,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rmHome(dir, { recursive: true, force: true });
 });
 
 describe('send and receive', () => {
@@ -302,7 +303,8 @@ describe('mail its sender named, after its thread was deleted (Tynn #1199)', () 
         expect((await named(reopened, 'k1')).id).toBe(first.id);
         expect(heard).toEqual([]);
         expect(reopened.all()).toEqual([]);
-        expect(await readFile(store.mailFile, 'utf8')).not.toContain('the words');
+        await reopened.copyNow();
+        for (const file of ['mail.json', 'mail.db', 'mail.db-wal']) expect(await readFile(join(dirname(store.mailFile), file), 'latin1')).not.toContain('the words');
         // CONTROL: another one goes through.
         await named(reopened, 'k2');
         expect(heard).toEqual(['k2']);
@@ -323,6 +325,7 @@ describe('mail its sender named, after its thread was deleted (Tynn #1199)', () 
         const full = await InboxStore.open(dir);
         await named(full, 'newest');
         await full.deleteThread(from, b);
+        await full.copyNow();
         const kept = (JSON.parse(await readFile(full.mailFile, 'utf8')) as { deletedKeys: { key: string }[] }).deletedKeys;
         expect(kept).toHaveLength(2000);
         expect([kept[0]!.key, kept.at(-1)!.key]).toEqual(['old-1', 'newest']);

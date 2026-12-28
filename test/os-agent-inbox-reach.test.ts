@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@particle-academy/prism-mcp';
@@ -12,6 +12,7 @@ import { CallerBook, sessionCallerOf } from '../src/main/mcp-callers.js';
 import { genieTools, type Registration } from '../src/main/mcp-tools.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * GENIE (genie@system, the OS agent) CAN MESSAGE EVERY AGENT (Tynn story #385; the owner on beta.59: its `agentinbox list`
@@ -56,7 +57,7 @@ beforeEach(async () => {
         thumbsUp: () => {},
     });
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 const agent = (name: string): AgentRecord => registry.listAgents().find((a) => a.name === name)!;
 async function inbox(as: AgentRecord, args: JsonObject) {

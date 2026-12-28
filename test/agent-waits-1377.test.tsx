@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { helperAt } from '../src/main/host-plan-keepalive.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { attentionTools } from '../src/main/mcp-tools-attention.js';
 import { PlanColumnView } from '../src/renderer/components/PlanColumn.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * AN AGENT THAT WAITS FOR ANOTHER ONE IS LEFT ALONE (Tynn #1377; the owner, 2026-12-27: "Agents that are driving other agents
@@ -406,7 +407,7 @@ describe('the Active Plan column', () => {
 describe('told is written with the mail', () => {
     let dir = '';
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'waits-')); });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
     it('and is still there after a restart', async () => {
         const inbox = await InboxStore.open(dir), a = mintAgentId(), b = mintAgentId();
         const sent = await inbox.send({ from: a, to: b, text: 'please', workspaceRoot: dir });
