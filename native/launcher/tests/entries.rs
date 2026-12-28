@@ -169,12 +169,18 @@ mod on_windows {
         let r = roots(&base);
         let now = format!("\"{}\" \"%1\"", in_build(&r, BUILD).display());
         let _entry = LinkEntry::set(&now);
+        let link = places()[1].join(format!("{}.lnk", base.file_name().unwrap().to_string_lossy()));
+        let _mine = Mine(vec![link.clone()]);
+        write(&link, &full(&r));
+        entries::registered(&r);
         entries::correct(&r);
         assert_eq!(key_says(entries::LINK_KEY), Some(now));
+        assert_eq!(read(&link), full(&r));
         std::fs::create_dir_all(r.code.join("client")).unwrap();
         std::fs::write(forward::path(&r), "the program above the builds").unwrap();
         entries::correct(&r);
         assert_eq!(key_says(entries::LINK_KEY), Some(format!("\"{}\" \"%1\"", forward::path(&r).display())));
+        assert_eq!(read(&link).program, forward::path(&r).display().to_string());
     }
 
     /// Windows starts what this entry names when a notice is pressed and Genie is not running. It stands under a number of
