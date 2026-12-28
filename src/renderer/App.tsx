@@ -2646,7 +2646,7 @@ function DesktopApp({ bridge }: AppProps) {
         // row still says it after the alert left the host's list.
         handledOf: (deckId: string) => { const item = (snapshot.deckItems ?? []).find((i) => i.id === deckId); return item ? cueHandledOf(item) : handledSeen.current.get(deckId) ?? null; },
         onSee: (ids: readonly string[]) => activityLog.see({ ids }),
-        onSeeAll: () => activityLog.see({ all: true }),
+        onClear: activityLog.clear,
     };
     return (
         <OnlyLookProvider reason={lookWords}>
