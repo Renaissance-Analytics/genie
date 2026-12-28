@@ -196,7 +196,7 @@ describe('a file that Genie shares with the person, tracked', () => {
 /** The planted fault of Tynn #1324, as the model told it. */
 const TOLD = {
     text: 'The export of orders is not audited, though the README says every export is.', where: 'src/exports/orders.ts:5',
-    line: 'select id, total, created_at from orders where tenant_id = $1', quotes: 'Every export is written to the audit log. (README.md:5)',
+    line: "const rows = await ofTenant(admin, 'orders');", quotes: 'Every export is written to the audit log. (README.md:5)',
 };
 const LOG = 'CTRL-DETECT-01';
 
