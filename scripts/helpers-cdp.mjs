@@ -235,7 +235,8 @@ try {
     say('4. one finishes; its result comes after ten quiet minutes. Meanwhile, one is opened');
     finishHelper('builder', 'h4', 'completed', REPORT);
     const finishedAt = Date.now();
-    check('4a. it is said in the panel at once', await says('[data-helper="h4"]', 'Finished'), await textOf('[data-helper="h4"]'));
+    check('4a. it is said in the panel at once', await says('[data-helper="h4"]', 'Finished · Eleven reports were copies'), await textOf('[data-helper="h4"]'));
+    await chatShots('2-one-finished-its-result-at-once');
     check('4b. a click opens one on its own steps', await press('[data-helper="h2"]') && await says('[data-helper-work="h2"]', 'Check every link'), await textOf('[data-helper-work]'));
     const own = await ev(() => [...document.querySelectorAll('[data-surface="agent"] [data-stream-row]')].map((r) => r.textContent));
     check('4c. and only its own', own.length === 2 && own.some((t) => t.includes('help.md')) && !own.some((t) => t.includes('reports.md')), own);
@@ -259,7 +260,7 @@ try {
     finishHelper('planner', 'p3', 'failed', 'The pages did not open.');
     await goTo(`genie://agent/${AGENTS.planner}?tab=stream`);
     check('6a. another agent’s panel is open though this one is folded', await there('[data-helpers-list]') && await until(20_000, () => ev(() => document.querySelectorAll('[data-helper]').length === 12)));
-    check('6b. a failure is said', await says('[data-helper="p3"]', 'Failed'), await textOf('[data-helper="p3"]'));
+    check('6b. a failure is said', await says('[data-helper="p3"]', '· The pages did not open.'), await textOf('[data-helper="p3"]'));
     await chatShots('7-twelve');
     for (const [name, width, height] of [['1280x560', 1280, 560], ['1024x480', 1024, 480]]) {
         await size(width, height);
@@ -269,8 +270,9 @@ try {
         await both(`7-twelve_low-window-${name}`);
     }
     await size(1440, 900);
-    check('6e. a failure is in the chat after a minute, and stays in the panel', await there('[data-helper-end="failed"]', 90_000) && await says('[data-helper="p3"]', 'Failed'), await textOf('[data-helper-end="failed"]'));
+    check('6e. a failure is in the chat after a minute, and has left the panel', await there('[data-helper-end="failed"]', 90_000) && await ev(() => document.querySelector('[data-helper="p3"]') === null), await textOf('[data-helper-end="failed"]'));
     await chatShots('8-one-failed');
+    begin('planner', 'p13', 'Part 13: read all of it once more');
 
     say('7. a phone');
     const remote = (action) => ev((a) => window.genieTest.features.act(a).then((d) => d.remote), action);

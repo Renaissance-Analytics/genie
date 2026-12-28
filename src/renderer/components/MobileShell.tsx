@@ -499,9 +499,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const [panel, setPanel] = useState<MobilePanel>(initialPanel);
     const [selectedRow, setSelectedRow] = useState<string | null>(null);
     // The helper opened (Tynn #1426): its report and its own steps, on the work page.
-    const [helper, setHelper] = useState<string | null>(null);
+    const [opened, setOpened] = useState<{ agentId: string; id: string } | null>(null);
+    // Of this agent alone: another one's page never shows it.
+    const helper = opened !== null && opened.agentId === detail?.agent.id ? opened.id : null;
     const helped = useHelperWork(detail?.rows ?? NO_ROWS, helper, detail?.session?.helpers);
-    const openHelper = (id: string) => { setHelper(id); setPanel('work'); };
+    const openHelper = (id: string) => { if (detail) setOpened({ agentId: detail.agent.id, id }); setPanel('work'); };
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
     const chatScroll = useRef<HTMLElement | null>(null);
     const following = useRef(true);
@@ -669,7 +671,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                 </main>
             ) : (
                 <main data-mobile-panel="work" data-mobile-scroll className={`${SCROLL} flex flex-col`}>
-                    {helped && helper ? <HelperWorkHead id={helper} work={helped} onLeave={() => setHelper(null)} /> : null}
+                    {helped && helper ? <HelperWorkHead id={helper} work={helped} onLeave={() => setOpened(null)} /> : null}
                     <div className="min-h-0 flex-1">
                         <Stream
                             only={helped?.calls}

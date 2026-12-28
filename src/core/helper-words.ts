@@ -60,6 +60,9 @@ export function cutWords(text: string, max: number): string {
 /** Longest start of a report a chat row holds; the whole of it is in the Agent view. */
 export const REPORT_START = 280;
 
+/** Of that start, what one line of the list holds. */
+export const LINE_REPORT = 140;
+
 /** The start of a helper's report, without its Markdown. Empty when there is none, or when it looks like it holds a key. */
 export function reportStart(report: string | null): string {
     if (report === null || secretIn(report) !== null) return '';

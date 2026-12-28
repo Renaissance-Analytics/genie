@@ -1,5 +1,5 @@
 import type { TaskEvent } from './background-tasks.js';
-import { cutWords, lastDid, reportStart } from './helper-words.js';
+import { cutWords, lastDid, LINE_REPORT, reportStart } from './helper-words.js';
 import type { StreamEvent } from './stream-event.js';
 
 /**
@@ -40,7 +40,9 @@ export interface HelperView {
     readonly waitsFor?: 'command' | 'helper';
     /** How it ended, while it is not at work. Absent = it was stopped, or nobody said. */
     readonly ended?: HelperOutcome;
-    /** It failed then, and the person has not written since: kept, whatever it did after. */
+    /** The first words of its report, from its end until the chat is told of it. Absent = none to show. */
+    readonly report?: string;
+    /** It failed then, and the person has not written since: said with whatever it did after. */
     readonly failedAt?: number;
 }
 
@@ -302,11 +304,13 @@ export class Helpers {
         const out: HelperView[] = [];
         for (const h of this.#helpers.values()) {
             const job = h.running ? undefined : this.#jobOf(h.id);
-            if (!h.running && !job && h.ended === null && h.stoppedAt === null && h.failedAt === null) continue;
+            // Told in the chat, it leaves the list with the same change; a failure told there is still said if it goes on.
+            if (!h.running && !job && h.ended === null && h.stoppedAt === null) continue;
             const state = !alive ? 'stopped' : h.running ? 'working' : job ? 'waits' : 'stopped';
             const ended = h.running ? undefined : h.ended?.outcome;
+            const report = h.running ? '' : cutWords(h.ended?.report ?? '', LINE_REPORT);
             out.push({ id: h.id, call: h.call, on: h.on, state, since: h.since, last: h.last,
-                ...(state === 'waits' ? { waitsFor: job!.kind } : {}), ...(ended ? { ended } : {}), ...(h.failedAt !== null ? { failedAt: h.failedAt } : {}) });
+                ...(state === 'waits' ? { waitsFor: job!.kind } : {}), ...(ended ? { ended } : {}), ...(report === '' ? {} : { report }), ...(h.failedAt !== null ? { failedAt: h.failedAt } : {}) });
         }
         const view = out.sort((a, b) => a.since - b.since).slice(-LISTED);
         this.#views.set(alive, view);

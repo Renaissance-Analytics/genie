@@ -31,7 +31,7 @@ const foldStorage = (): Storage | null => {
 };
 
 const HelperRow = memo(function HelperRow({ helper, now, phone, onOpen }: { helper: HelperView; now: number; phone: boolean; onOpen?: ((id: string) => void) | undefined }) {
-    const line = helperLine(helper, now), mark = MARKS[line.mark], on = personLine(helper.on) || 'No description';
+    const line = helperLine(helper, now), mark = MARKS[line.mark], on = personLine(helper.on) || 'No description', words = personLine(line.words);
     const body = (
         <>
             <span className={`flex h-[18px] w-3.5 shrink-0 items-center justify-center ${mark.icon === null ? '' : mark.tint}`} aria-hidden>
@@ -39,7 +39,7 @@ const HelperRow = memo(function HelperRow({ helper, now, phone, onOpen }: { help
             </span>
             <span className="min-w-0 flex-1">
                 <span className={`text-[12.5px] leading-[18px] text-[var(--fg-1)] ${phone ? 'line-clamp-2 whitespace-normal' : 'block truncate'}`}>{on}</span>
-                <span className={`block text-[11.5px] leading-4 ${line.bad ? BAD : line.mark === 'waits' ? WARN : 'text-[var(--fg-3)]'}`}>{line.words}</span>
+                <span title={words} className={`block truncate text-[11.5px] leading-4 ${line.bad ? BAD : line.mark === 'waits' ? WARN : 'text-[var(--fg-3)]'}`}>{words}</span>
             </span>
             {line.since === null ? null : <span className="shrink-0 whitespace-nowrap text-[11.5px] leading-[18px] tabular-nums text-[var(--fg-3)]">{line.since}</span>}
         </>

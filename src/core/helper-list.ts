@@ -38,14 +38,15 @@ function markOf(h: HelperView): Mark {
 export function helperLine(h: HelperView, now: number): HelperLine {
     const mark = markOf(h), failed = h.failedAt === undefined ? null : agoWords(h.failedAt, now);
     const job = h.waitsFor === 'helper' ? 'a helper it started' : 'a command it started';
+    const result = h.report === undefined ? '' : ` · ${h.report}`;
     const said = (): string => {
         if (mark === 'works') {
             const last = h.last === null ? 'Just started' : `${h.last.words} · ${agoWords(h.last.at, now)}`;
             return failed === null ? last : `Failed ${failed}, at work again${h.last === null ? '' : ` · ${last}`}`;
         }
         if (mark === 'waits') return `${failed === null ? 'Waits' : `Failed ${failed}, waits now`} for ${job}${h.last === null ? '' : ` · ${elapsed(now - h.last.at)}`}`;
-        if (mark === 'failed') return `Failed${failed === null ? '' : ` ${failed}`}${h.state === 'waits' ? `, ${job} still runs` : ''}`;
-        if (mark === 'done') return failed === null ? 'Finished' : `Finished, after it failed ${failed}`;
+        if (mark === 'failed') return `Failed${failed === null ? '' : ` ${failed}`}${h.state === 'waits' ? `, ${job} still runs` : ''}${result}`;
+        if (mark === 'done') return `${failed === null ? 'Finished' : `Finished, after it failed ${failed}`}${result}`;
         return 'Stopped';
     };
     return { mark, bad: failed !== null, words: said(), since: h.state === 'stopped' ? null : elapsed(now - h.since) };
