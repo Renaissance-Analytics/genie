@@ -101,7 +101,10 @@ import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type 
 import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import { accountPayment, usageReadCosts } from '../core/account-payment.js';
+import { paysThrough, withoutSignIn } from '../core/accounts.js';
+import { AccountKeys } from './account-keys.js';
 import { TrustVerdicts } from './trust-verdict.js';
 import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
 import { writeGenieInstructions } from './genie-instructions.js';
@@ -984,7 +987,8 @@ async function main(): Promise<void> {
             settingsFollow.prepare(account);
             trustForLaunch(account, cwd);
             // As its agents' starts do (Tynn #752): no settings there may change who pays.
-            return account.cloud ? whoPaysProblem({ label: account.label, place: account.cloud, cwd, configDir: account.configDir ?? null }) : null;
+            const place = paysThrough(account);
+            return place !== null ? whoPaysProblem({ label: account.label, place, cwd, configDir: account.configDir ?? null }) : null;
         },
         chatReady: (record) => { const account = accounts.activeFor(record.provider); agentChats.ready(record, account, chatFolderFree(account) && account.configDir !== undefined && host.runningIn(account.configDir) === 0); },
         terminals: terminalHost,
@@ -1963,10 +1967,13 @@ async function main(): Promise<void> {
         activeOutHost?.goesBack(provider, null);
         if (provider === 'claude' && switchBackNow) await switchBackNow.leave(provider, id, set); else await set();
     };
-    /** Why the agents may not be moved to a cloud account now (Tynn #752): settings where they work that would change who pays. */
+    /** THE API KEYS OF CLAUDE ACCOUNTS (Tynn #1452), in this computer's keychain and nowhere else. */
+    const accountKeys = new AccountKeys({ secrets: keychain, backend: secrets.kind, add: (label, keep) => accounts.addKey({ label, keep }), get: (id) => accounts.get(id), changed: () => { accountsChangedNow?.(); } });
+    /** Why the agents may not be moved to a cloud account, or one with an API key, now (Tynn #752): settings where they work that would change who pays. */
     const cloudRefusal = (account: AccountRecord): string | null => {
-        if (account.cloud === undefined) return null;
-        const found = whoPaysProblems({ label: account.label, place: account.cloud, configDir: account.configDir ?? null }, host.foldersOf(account.provider));
+        const place = paysThrough(account);
+        if (place === null) return null;
+        const found = whoPaysProblems({ label: account.label, place, configDir: account.configDir ?? null }, host.foldersOf(account.provider));
         return found.length === 0 ? null : found.map(({ workspace, problem }) => `${basename(hostRegistry.workspace(workspace)?.path ?? workspace)}: ${problem}`).join(' ');
     };
     /** What a sign-in does around the provider's own CLI: the same for a Claude account and a Codex one (Tynn #1190). */
@@ -1982,7 +1989,13 @@ async function main(): Promise<void> {
             readLive(provider);
         },
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
-        forget: async (id) => { await accounts.forget(id); await cloudTests.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.(); },
+        forget: async (id) => {
+            const keyed = accounts.get(id)?.method === 'key';
+            await accounts.forget(id);
+            // Once more now that it is gone: another window may have pressed Replace key meanwhile (Tynn #1452).
+            if (keyed) await accountKeys.drop(id);
+            await cloudTests.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.();
+        },
         open: async (url, context) => {
             const ui = context ? featureCallers.presentation(context) : null;
             if (!ui?.openExternal) throw new Error('Open Genie on this machine to sign in: the sign-in page opens in this machine\'s browser.');
@@ -2024,8 +2037,11 @@ async function main(): Promise<void> {
     const cloudTests = new CloudTests({
         turn: (run) => cliReadings.run('claude', run, undefined, false, READING_END_MS),
         test: async (account, reading) => {
-            const result = await testCloudAccount({ label: account.label, place: account.cloud!, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading });
+            const began = Date.now(), read = account.method === 'key' ? await accountKeys.forLaunch(account) : null;
+            if (read?.ok === false) return read;
+            const result = await testCloudAccount({ label: account.label, place: account.cloud, key: read?.key, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading });
             if (result.ok) refusedSignIns.turned(account, true);
+            if (result.ok || result.refused) accountKeys.turned(account, result.ok, began);
             return result;
         },
         changed: () => { accountsChangedNow?.(); }, now: () => Date.now(),
@@ -2058,6 +2074,9 @@ async function main(): Promise<void> {
         cloudLogin: (place, label, how) => signInToCloud(place, label, how, startCloud),
         cloudSetUp: (place, names, signal) => awsProfiles.setUp(place, names, signal),
         cloudWorks: (place) => { awsProfiles.worked(place.profile); },
+        // One with an API key (Tynn #1452): the keychain is asked, never Claude Code.
+        keyState: (account) => accountKeys.state(account),
+        dropKey: (id) => accountKeys.drop(id),
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not. When a reading in
         // that folder does not leave in 3 seconds, what it was told as it began counts (Tynn #1378).
         signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.soon(dir, MESSAGE_WAIT_MS), defaultDir: () => claudeLaunchConfigDir({}) })),
@@ -2144,8 +2163,9 @@ async function main(): Promise<void> {
                 // One paid per use only with the person's yes to who is billed (Tynn #1205).
                 const asked = await signInsOf(target.id).perUseAsked(target.id, action.perUse === true);
                 if (asked) return asked;
-                // A cloud account goes by Switch (Tynn #752), which asks its provider and looks at the workspaces' settings first.
-                if (target.cloud !== undefined) { const switched = await claudeSignIns.switchTo(target.id, context, { perUse: action.perUse === true }); accountsChangedNow?.(); return switched; }
+                // A cloud account, or one with an API key, goes by Switch (Tynn #752, #1452), which asks its provider or the keychain and looks at the
+                // workspaces' settings first.
+                if (withoutSignIn(target)) { const switched = await claudeSignIns.switchTo(target.id, context, { perUse: action.perUse === true }); accountsChangedNow?.(); return switched; }
                 await makeActive(target.provider, target.id);
                 readingAttribution.signedIn(target.provider);
                 announceSwitch(target.provider, target.id);
@@ -2158,6 +2178,12 @@ async function main(): Promise<void> {
                 const account = accounts.get(action.id);
                 if (!account) return { ok: false, reason: 'Genie does not know that account.' };
                 return account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? { ok: false, reason: `${account.label} is being signed in or removed right now.` } : cloudTests.run(account);
+            }
+            else if (action.kind === 'check-key') {
+                const account = accounts.get(action.id);
+                if (account?.method !== 'key') return { ok: false, reason: 'That account does not work with an API key.' };
+                // The row says what is wrong; the button says that nothing changed.
+                if ((await accountKeys.state(account)).state === 'locked') return { ok: false, reason: 'The keychain still does not answer.' };
             }
             else if (action.kind === 'read-usage') {
                 // Tynn #1084: the panel opening (each account under the 15-min rules), or "Check usage now" (that one, at once).
@@ -2176,24 +2202,47 @@ async function main(): Promise<void> {
                 if (moved === 0) return { ok: false, reason: 'No agent is waiting to move to the active account.' };
                 accountsChangedNow?.();
             }
+            // Its key goes too (Tynn #1452).
+            else if (accounts.get(action.id)?.method === 'key') return await claudeSignIns.signOut(action.id);
             else { await accounts.forget(action.id); await cloudTests.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); refusedSignIns.forget(action.id); saveBoardNow?.(); }
             return { ok: true };
         } catch (error) {
             return { ok: false, reason: error instanceof Error ? error.message : String(error) };
         }
     };
+    const keysKept = process.platform !== 'darwin' && secrets.kind === 'os';
+    const { signedInActive: keyReplaced } = signInPorts('claude');
+    /** An API key, in its own call (Tynn #1452): for a new account, or in place of the one an account has. */
+    const keepKey = async (request: AccountKeyRequest, key: string): Promise<KeepKeyResult> => {
+        if (!keysKept) return { ok: false, reason: 'Genie cannot keep an API key on this machine.' };
+        if (request.kind === 'add') return accountKeys.add(request.label, key);
+        const dir = accounts.get(request.id)?.configDir;
+        if (dir !== undefined && claudeSignIns.busy(dir)) return { ok: false, reason: 'That account is being removed.' };
+        const kept = await accountKeys.replace(request.id, key);
+        if (kept.ok) {
+            // What its last test said was about the key before.
+            void cloudTests.forget(request.id);
+            // The agents that key left signed out come back on the new one.
+            if (accounts.activeFor('claude').id === request.id) keyReplaced('claude', request.id);
+        }
+        return kept;
+    };
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }) });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
-    accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
+    accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false, keepKey };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
     // readings are held, then shown under the account found; the first after a sign-in or a new active account keeps no earlier
     // window. A new active account tells the window, which re-reads its account chips.
     const readingAttribution = new ReadingAttribution();
     let offerReadingNow: ((provider: string, room: Headroom, stamp: ReadingStamp) => void) | null = null;
     let accountsChangedNow: (() => void) | null = null;
+    // Every API key read once the keychain is open (Tynn #1452), so none is repeated from an old chat, and again when it answers after it did not.
+    const readKeys = (): Promise<void> => accountKeys.look(accounts.list());
+    const keysRead = accounts.list().some((a) => a.method === 'key') ? keychainOpening.then(readKeys, readKeys) : Promise.resolve();
+    keychain.onAnswerChange((answers) => { if (answers) void readKeys(); });
     // A SIGN-IN DONE OUTSIDE GENIE (Tynn #854, identity-watch.ts): who is signed in is asked again, the provider's own way.
     // Every read of a CLI waits while that CLI may be being replaced (Tynn #1153): on Windows one that runs cannot be.
     const identityWatch = new IdentityWatch({ refresh: (provider) => readIdentity(provider), now: () => Date.now() });
@@ -2622,8 +2671,10 @@ async function main(): Promise<void> {
         onMovesChanged: () => { accountsChangedNow?.(); accountStays.changed(); },
         // An agent held on the limit, or let go (Tynn #1089): the active-out rule looks again.
         onHeldChanged: () => { checkActiveOut(); },
-        // A cloud account whose sign-in has run out says so on its card (Tynn #1462).
-        onTurnSignIn: (account, signedIn) => { refusedSignIns.turned(account, signedIn); },
+        // A cloud account whose sign-in has run out says so on its card (Tynn #1462), and so does a key that was refused (Tynn #1452).
+        onTurnSignIn: (account, signedIn, startedAt) => { refusedSignIns.turned(account, signedIn); accountKeys.turned(account, signedIn, startedAt); },
+        accountKey: (account) => accountKeys.forLaunch(account),
+        keysRead,
         userData: home,
         ...engineHostOptions,
         // The servers Genie provides to every agent (Tynn #1017; the Fancy Dev Kit's fancy-ui), each switchable off per workspace.
@@ -3797,7 +3848,11 @@ async function main(): Promise<void> {
                 // In its account's folder as an agent is (Tynn #1378), and that account is read after it.
                 run: (provider, read) => cliReadings.run(provider, (reading) => cliReadings.working(provider, () => (isAcpProvider(provider) ? readingFolder(accounts.activeFor(provider)) : undefined), reading, read))
                     .finally(() => { if (provider === 'claude') readAtRest(accounts.activeFor(provider)); }),
-                driver: async (record, cwd, id) => reviewDriverFor(record, cwd, id, { account: accounts.activeFor(record.provider), ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) }),
+                driver: async (record, cwd, id) => {
+                    const account = accounts.activeFor(record.provider), read = account.method === 'key' ? await accountKeys.forLaunch(account) : null;
+                    if (read?.ok === false) throw new Error(read.reason);
+                    return reviewDriverFor(record, cwd, id, { account, accountKey: read?.key, ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) });
+                },
             });
             void reviews.sweep();
             const engineFlows = startFlowsEngine({

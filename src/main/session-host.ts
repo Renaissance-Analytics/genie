@@ -1,7 +1,8 @@
 import { asksElse, type ApprovalAnswered } from '../core/approval-answering.js';
 import { isOsAgent } from '../core/os-agent.js';
 import type { Liveness, StalledReason } from '../core/hung-call.js';
-import { type AccountRecord, type ProviderAccountHome } from '../core/accounts.js';
+import { paysThrough, withoutSignIn, type AccountRecord, type ProviderAccountHome } from '../core/accounts.js';
+import type { KeyForLaunch } from './account-keys.js';
 import { askedWhy, codexDecisionFor, permissionDecisionFor } from '../core/agent-ops.js';
 import { PROGRAM_LOOKUP_VARIABLE } from '../core/program-lookup.js';
 import { listModels, type CodexConfig, type ListModelsOptions, type McpServer, type SessionModelState } from '@particle-academy/prism-acp';
@@ -30,7 +31,7 @@ import { barredProgram, opensDesktopApp, providerOnPath, providerProgramProblem,
 import { barredFile } from './barred-file.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
-import { McpPreparationError } from './mcp-preparation-error.js';
+import { McpPreparationError, StartRefusal } from './mcp-preparation-error.js';
 import { mcpOffFor, sameMcpServer } from '../core/agent-mcp.js';
 import { skillPolicyOptions } from '../core/agent-skill-switches.js';
 import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
@@ -196,6 +197,7 @@ import { promptDeliveries, type PromptAction, type PromptDelivery } from '../cor
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
 import { codexThreadIn } from './codex-threads.js';
+import { coverKey } from '../core/account-key.js';
 import { choosesProvider, cloudModels, modelOn, modelUsedWords } from '../core/cloud-accounts.js';
 import { cloudLaunchOptions, whoPaysProblem } from './cloud-launch.js';
 import { genieRoot, legacyProviderHomes, sessionsDir, userHome } from './paths.js';
@@ -225,7 +227,7 @@ import type { StartWhy } from '../core/start-why.js';
 
 /** Injected so a test can run this host without spawning a provider CLI. */
 /** `extras.mcpServers`: the MCP servers this session starts with (Genie's own, with the agent's caller key). */
-export type DriverFor = (record: AgentRecord, cwd: string, resumeSessionId: string | null, extras?: { account?: AccountRecord; mcpServers?: readonly McpServer[]; untrusted?: GenieInstructionFiles; serviceEnv?: Readonly<Record<string, string>>; /** The MCP servers its workspace has off by default (Tynn #628). */ workspaceMcpOff?: readonly string[]; /** Codex's own entries of Genie's names, off for this run (codex-server-names.ts). */ mcpHeldOff?: readonly string[]; /** What Codex is told at its launch of the entries left out (codex-server-names.ts `codexLeftOutArgs`). */ codexArgs?: readonly string[] }) => SessionDriverFactory | null;
+export type DriverFor = (record: AgentRecord, cwd: string, resumeSessionId: string | null, extras?: { account?: AccountRecord; /** The key of an account that works with one (Tynn #1452): a function, so nothing that is written down of a start has it. */ accountKey?: () => string; mcpServers?: readonly McpServer[]; untrusted?: GenieInstructionFiles; serviceEnv?: Readonly<Record<string, string>>; /** The MCP servers its workspace has off by default (Tynn #628). */ workspaceMcpOff?: readonly string[]; /** Codex's own entries of Genie's names, off for this run (codex-server-names.ts). */ mcpHeldOff?: readonly string[]; /** What Codex is told at its launch of the entries left out (codex-server-names.ts `codexLeftOutArgs`). */ codexArgs?: readonly string[] }) => SessionDriverFactory | null;
 
 /**
  * THE AGENT'S SERVICE VARIABLES, AS PRISM-ACP TAKES THEM (the owner, 2026-10-16: "ONLY let through Genie-managed
@@ -532,7 +534,7 @@ function realCliOptions(provider: string): { binary?: string; binaryArgs?: reado
 export const realListModels = (provider: Parameters<ListProviderModels>[0], account?: ProviderAccountHome): ReturnType<ListProviderModels> => {
     const problem = providerStartProblem(provider);
     if (problem !== null) return Promise.reject(new Error(problem));
-    if (account?.cloud) return Promise.resolve(cloudModels(account.cloud));
+    if (account && withoutSignIn(account)) return Promise.resolve(cloudModels(account.cloud));
     return listModels(provider, listModelsOptionsFor(provider, process.env, { execPath: process.execPath, electron: Boolean(process.versions.electron) }, undefined, account));
 };
 
@@ -609,8 +611,14 @@ export function mcpPolicyOptions(record: { readonly mcpOff?: readonly string[] |
  * with CLAUDE_CONFIG_DIR, in that one: the home `legacyProviderHomes` calls the default, so nothing about it changes. With no
  * account book (a bare host), the option is left out: the old behaviour.
  */
-export function claudeDriverAccountOptions(account: { readonly legacy: boolean; readonly configDir?: string } | undefined, env: Readonly<Record<string, string | undefined>> = process.env): { configDir?: string | null } {
+export function claudeDriverAccountOptions(account: ({ readonly legacy: boolean; readonly configDir?: string } & Partial<Pick<AccountRecord, 'method' | 'label'>>) | undefined, env: Readonly<Record<string, string | undefined>> = process.env, key?: string): { configDir?: string | null; credentials?: { mode: 'apiKey'; apiKey: string; home: string } } {
     if (account === undefined) return {};
+    // WITH AN API KEY (Tynn #1452): prism-acp puts it in Claude Code's environment alone, and Claude Code in the account's own folder. Without the
+    // key there is no launch: Claude Code would look for another way to sign in.
+    if (account.method === 'key') {
+        if (key === undefined || account.configDir === undefined) throw new StartRefusal(`Genie has no key for ${account.label ?? 'that account'}, so nothing was started on it.`);
+        return { credentials: { mode: 'apiKey', apiKey: key, home: account.configDir } };
+    }
     return { configDir: claudeLaunchConfigDir(account, env) };
 }
 
@@ -656,9 +664,10 @@ export function onCloud<T extends { readonly model?: string | undefined }>(recor
 
 export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) => {
     // Said in Genie's words, naming the file, before the driver refuses in its own.
-    const account = extras?.account;
-    const problem = providerStartProblem(record.provider) ?? (account?.cloud ? whoPaysProblem({ label: account.label, place: account.cloud, cwd, configDir: account.configDir ?? null }) : null);
-    if (problem !== null) return () => { throw new Error(problem); };
+    const account = extras?.account, place = paysThrough(account);
+    const problem = providerStartProblem(record.provider) ?? (account && place !== null ? whoPaysProblem({ label: account.label, place, cwd, configDir: account.configDir ?? null }) : null);
+    if (problem !== null) return () => { throw new StartRefusal(problem); };
+    const key = account?.method === 'key' ? extras?.accountKey : undefined;
     const resume = resumeSessionId ? { resumeSessionId } : {};
     const mcp = extras?.mcpServers && extras.mcpServers.length > 0 ? { mcpServers: extras.mcpServers } : {};
     // The workspace's managed-service variables, by allow-list (serviceEnvDriverOptions) — nothing else Genie holds.
@@ -666,16 +675,19 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
     // The provider's normal home, whichever account is signed in to it (Tynn #753).
     const launch = providerLaunchOptions(providerBinary(record.provider), extras?.serviceEnv ?? {}, { execPath: process.execPath, electron: Boolean(process.versions.electron) });
 
+    // What it says, without the key it runs on (Tynn #1452).
+    const covered = <E extends object>(events: E): E => (key === undefined ? events : coverKey(key(), events));
+
     switch (record.provider) {
         case 'claude':
-            return (options) => new ClaudeDriver({ ...claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), ...cloudLaunchOptions(extras?.account?.cloud, launch), ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(options.events, {
+            return (options) => new ClaudeDriver({ ...claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), ...cloudLaunchOptions(place, launch), ...claudeDriverAccountOptions(extras?.account, process.env, key?.()), ...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, covered(driverEvents(withToolSetting(options.events, {
                 cwd,
                 home: userHome(),
                 root: genieRoot(),
                 configDir: claudeLaunchConfigDir(extras?.account ?? {}) ?? join(userHome(), '.claude'),
                 pluginDirs: extras?.untrusted ? [extras.untrusted.pluginDir] : [],
                 since: Date.now(),
-            })));
+            }))));
 
         case 'codex':
             return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...(extras?.codexArgs?.length ? { binaryArgs: [...(launch.binaryArgs ?? []), ...extras.codexArgs] } : {}), ...codexDriverAccountOptions(extras?.account, launch), ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? [], extras?.mcpHeldOff ?? []), ...codexConfigOptions(extras?.untrusted ?? null, record) }, driverEvents(options.events));
@@ -794,7 +806,9 @@ export class SessionHost {
     readonly #onMovesChanged: (() => void) | undefined;
     /** Tynn #1089: an agent's limit hold began or ended (what the active-out rule acts on). */
     readonly #onHeldChanged: ((provider: string) => void) | undefined;
-    readonly #onTurnSignIn: ((account: AccountRecord, signedIn: boolean) => void) | undefined;
+    readonly #onTurnSignIn: ((account: AccountRecord, signedIn: boolean, startedAt: number) => void) | undefined;
+    readonly #accountKey: ((account: AccountRecord) => Promise<KeyForLaunch>) | undefined;
+    readonly #keysRead: Promise<unknown> | undefined;
     /** Starts a sign-in in their account's folder refused (Tynn #1011), as they were asked: started when the sign-in is over (`launchUnblocked`). */
     readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string; readonly held: boolean }>();
     /** The Claude folder of each run that is stopping, or that a stop could not end: its process is in that folder until it has ended. */
@@ -1011,8 +1025,12 @@ export class SessionHost {
         /** An agent turned out to stay on its account, or stopped staying (Tynn #1084): the Accounts panel's count changed. */
         onMovesChanged?: () => void;
         onHeldChanged?: (provider: string) => void;
-        /** What a turn that ended said of its account's sign-in (Tynn #1462): it replied, or it ended signed out. */
-        onTurnSignIn?: (account: AccountRecord, signedIn: boolean) => void;
+        /** What a turn that ended said of its account's sign-in (Tynn #1462): it replied, or it ended signed out. `startedAt`: when its run began. */
+        onTurnSignIn?: (account: AccountRecord, signedIn: boolean, startedAt: number) => void;
+        /** The key of an account that works with one (Tynn #1452), read for one start. Without this such an account starts nothing. */
+        accountKey?: (account: AccountRecord) => Promise<KeyForLaunch>;
+        /** Every such key was read once: what an old chat repeats of one is known from then on. */
+        keysRead?: Promise<unknown>;
         /** The person wrote to an agent (a message of their own starts a turn): the plan keepalive's count starts again. */
         onPersonTurn?: (agentId: AgentId) => void;
         /** Each agent's headroom reading, with its provider: the Dashboard header's one-per-provider indicator (main buffers). */
@@ -1089,6 +1107,8 @@ export class SessionHost {
         this.#onMovesChanged = options.onMovesChanged;
         this.#onHeldChanged = options.onHeldChanged;
         this.#onTurnSignIn = options.onTurnSignIn;
+        this.#accountKey = options.accountKey;
+        this.#keysRead = options.keysRead;
         this.#mcpServersFor = options.mcpServersFor;
         this.#untrustedFilesFor = options.untrustedFilesFor;
         this.#endToolCalls = options.endToolCalls;
@@ -1505,7 +1525,8 @@ export class SessionHost {
         if (account) this.#prepareAccount?.(account);
         // WHERE A START HAS GOT TO (Tynn #558): told to the lifecycle log, and to the person if it does not come up.
         const startPhase = (phase: AgentStartPhase): void => { const run = this.#running.get(record.id)?.run; if (run !== undefined) this.#lifecycle?.phase?.(record.id, run, phase); };
-        const deferred = this.#prepareMcpServers !== undefined || this.#untrustedFilesFor !== undefined;
+        const keyed = account?.method === 'key';
+        const deferred = this.#prepareMcpServers !== undefined || this.#untrustedFilesFor !== undefined || keyed;
         let waitingFor = deferred ? 'its connections (MCP servers and sign-ins)' : 'the provider to answer';
         let startReport: ReturnType<typeof setTimeout> | null = null;
         // Read before each launch, not kept: a workspace trusted or changed since the last one counts now. A failure here starts nothing.
@@ -1519,13 +1540,18 @@ export class SessionHost {
             if (untrusted !== null && record.provider === 'codex') throw new McpPreparationError('codexUntrusted');
             const prepared = this.#prepareMcpServers ? withBuiltIn(await this.#prepareMcpServers(record, cwd, signal)) : mcpServers;
             if (signal.aborted) throw new Error('Preparation was cancelled.');
+            // THE KEY OF ITS ACCOUNT (Tynn #1452), read for this start alone. None: nothing starts, on this account or another.
+            if (keyed) waitingFor = 'the keychain of this computer';
+            const read = account && keyed ? await this.#accountKey?.(account) ?? { ok: false as const, reason: `Genie has no key for ${account.label}, so nothing was started on it.` } : null;
+            if (signal.aborted) throw new Error('Preparation was cancelled.');
+            if (read?.ok === false) throw new StartRefusal(read.reason);
             // THE VERDICT AGAIN, JUST BEFORE THE SPAWN (Tynn #364): preparing MCP servers can take a while on the network, and
             // the person's Untrust can land meanwhile. A start read as trusted that is not trusted now starts nothing. The
             // other way (read as not trusted, trusted now) starts restricted, which runs nothing of the folder's.
             if (untrusted === null && this.#untrustedNow?.(record) === true) throw new McpPreparationError('trustMoved');
             if (account && (this.#accountReady?.(account) ?? null) !== null) throw new McpPreparationError('accountFolder');
             if (account && untrusted === null && this.#untrustedFilesFor !== undefined) this.#trustedLaunch?.(account, cwd);
-            const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...handedOver(prepared), serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [], ...(untrusted ? { untrusted } : {}) });
+            const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...(read ? { accountKey: read.key } : {}), ...handedOver(prepared), serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [], ...(untrusted ? { untrusted } : {}) });
             if (!factory) throw new Error('The provider is unsupported.');
             const current = this.#running.get(record.id);
             if (current) {
@@ -1701,7 +1727,7 @@ export class SessionHost {
                     reportedTurns = turns;
                     this.#reportResumed(record.id, entry);
                     const on = this.#accountOn(entry), end = session.lastTurnEnd;
-                    if (on && (end === 'replied' || end === 'signed-out')) { try { this.#onTurnSignIn?.(on, end === 'replied'); } catch { /* a listener's failure is its own */ } }
+                    if (on && (end === 'replied' || end === 'signed-out')) { try { this.#onTurnSignIn?.(on, end === 'replied', entry.startedAt); } catch { /* a listener's failure is its own */ } }
                     // A REPLY that ended — not a failed, stopped or held turn; and the plan sounds again next turn.
                     if (session.lastTurnEnd === 'replied') {
                         this.#onAction?.(record.id, 'replied');
@@ -3200,6 +3226,7 @@ export class SessionHost {
         if (known?.thread === threadId && !again) return known.done;
         const look = async (): Promise<void> => {
             try {
+                await this.#keysRead;
                 const file = await providerChatFile(provider, threadId, this.#chatHomes(provider));
                 const answer = file === null ? null : await putBackMissed(store, agentId, { provider, threadId, file });
                 if (answer === null || answer.rows === 0) return;

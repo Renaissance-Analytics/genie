@@ -20,6 +20,7 @@ import { useSoundCues } from '../sound-cues-context.js';
 import { AccountsChip } from './AccountsChip.js';
 import type { AccountsSnapshot } from '../../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
+import type { OnKeepKey } from './AccountKey.js';
 import type { Theirs } from '../working.js';
 import { offerWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { WORKSPACE_PULSE } from './Sidebar.js';
@@ -1039,9 +1040,11 @@ export interface RateLimitPillsProps {
     onOpenSettings?: (() => void) | undefined;
     /** Tynn #1011: add a Claude account of its own, or make one active. */
     onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
+    /** An API key for an account (Tynn #1452). */
+    onKeepAccountKey?: OnKeepKey | undefined;
 }
 
-export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onOpenSettings }: RateLimitPillsProps) {
+export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onKeepAccountKey, onOpenSettings }: RateLimitPillsProps) {
     // Re-read twice a minute: a window that resets while the header is open turns Refreshed without a new reading.
     const now = useNow(true, pinned, 30_000);
     const viewOf = (p: string) => accounts?.providers.find((v) => v.provider === p) ?? null;
@@ -1051,7 +1054,7 @@ export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount,
         <div data-rate-limits="" className="flex items-center gap-1.5">
             {providers.map((p) => {
                 const view = viewOf(p);
-                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} clouds={accounts?.clouds} awsSetUp={accounts?.awsSetUp} onOpenSettings={onOpenSettings} />;
+                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} clouds={accounts?.clouds} awsSetUp={accounts?.awsSetUp} keys={accounts?.keys} onKeepKey={onKeepAccountKey} onOpenSettings={onOpenSettings} />;
                 return limits[p] ? <RateLimitPill key={p} provider={p} limit={limits[p]!} now={now} /> : null;
             })}
         </div>

@@ -130,14 +130,20 @@ function saidByAccount(place: CloudPlace): Record<string, string> {
     return { ...cloudEnv(place), ...same };
 }
 
-/** What in a settings file says something else than this account about who pays, by name and never by value; none = nothing. */
-export function payingSettings(settings: unknown, place: CloudPlace): string[] {
+/** Whether a variable of that name sends Claude Code to another provider, account or address, whichever account it runs on. */
+export const paysElsewhere = (name: string): boolean => PAYS_ANYWHERE.test(name.toUpperCase());
+
+/**
+ * What in a settings file says something else than this account about who pays, by name and never by value; none = nothing. `console`: an
+ * account with an API key (Tynn #1452), where any such name is something else: it is not compared, for it would be the key.
+ */
+export function payingSettings(settings: unknown, place: CloudPlace | 'console'): string[] {
     if (typeof settings !== 'object' || settings === null) return [];
     const { env } = settings as Record<string, unknown>;
-    const ours = saidByAccount(place);
+    const ours = place === 'console' ? {} : saidByAccount(place);
     const others = Object.entries(typeof env === 'object' && env !== null ? env : {}).filter(([written, value]) => {
         const name = written.toUpperCase();
-        if (!PAYS_ANYWHERE.test(name) && (!PAYS_THERE[place.kind].test(name) || HARMLESS.test(name))) return false;
+        if (!PAYS_ANYWHERE.test(name) && (place === 'console' || !PAYS_THERE[place.kind].test(name) || HARMLESS.test(name))) return false;
         return !Object.hasOwn(ours, name) || String(value) !== ours[name];
     });
     return [...CREDENTIAL_COMMANDS.filter((name) => Object.hasOwn(settings, name)), ...others.map(([written]) => written)];
@@ -172,9 +178,9 @@ export function modelUsedWords(chosen: string | undefined, used: string, place: 
     return { level: 'info', message: `On ${label} this agent uses ${used}. ${why}, so Claude Code chose it.` };
 }
 
-/** What to choose from there: Claude Code's own short names, with what the account calls them. Nobody is asked: a list costs a start. */
-export function cloudModels(place: CloudPlace): SessionModelState {
-    const named = MODEL_FAMILIES.map((family) => { const there = place.models?.[family]; return { modelId: family, name: `${family[0]!.toUpperCase()}${family.slice(1)}`, ...(there === undefined ? {} : { resolvedModel: there }) }; });
+/** What to choose from there: Claude Code's own short names, with what the account calls them, if it does. Nobody is asked: a list costs a start. */
+export function cloudModels(place?: CloudPlace): SessionModelState {
+    const named = MODEL_FAMILIES.map((family) => { const there = place?.models?.[family]; return { modelId: family, name: `${family[0]!.toUpperCase()}${family.slice(1)}`, ...(there === undefined ? {} : { resolvedModel: there }) }; });
     return { availableModels: [{ modelId: 'default', name: 'Default', isDefault: true }, ...named], currentModelId: null };
 }
 

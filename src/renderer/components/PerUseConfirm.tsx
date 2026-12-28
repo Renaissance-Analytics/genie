@@ -40,12 +40,12 @@ export function PaidUsageRead({ of, perUse, unread, reading, onCheck }: { readon
     );
 }
 
-/** An account on somebody's cloud (Tynn #752) has no usage to read: where it is, and one turn to try it, which says that it costs. */
-export function CloudAccountTry({ account, onTest }: { readonly account: Pick<AccountView, 'id' | 'cloud' | 'test'>; readonly onTest?: (() => unknown) | undefined }) {
+/** An account on somebody's cloud (Tynn #752), or with an API key (Tynn #1452), has no usage to read: where it is, and one turn to try it, which says that it costs. */
+export function CloudAccountTry({ account, onTest }: { readonly account: Pick<AccountView, 'id' | 'test'> & Partial<Pick<AccountView, 'cloud'>>; readonly onTest?: (() => unknown) | undefined }) {
     const { test } = account;
     return (
         <div data-account-cloud="" className="flex min-w-0 flex-col items-start gap-1 text-[11px] text-[var(--fg-3)]">
-            <span className="break-words">{account.cloud}</span>
+            {account.cloud ? <span className="break-words">{account.cloud}</span> : null}
             {test?.state === 'works' ? <span data-account-test="works" role="status" className="break-words text-[var(--success)]">{`It works${test.model === null ? '.' : `: ${test.model} answered.`}`}</span> : null}
             {test?.state === 'failed' ? <span data-account-test="failed" role="alert" className="break-words text-[var(--danger)]">{test.reason}</span> : null}
             {onTest ? (

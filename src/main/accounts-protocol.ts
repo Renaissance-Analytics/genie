@@ -1,4 +1,5 @@
 import { accountsActionOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
+import { accountKeyRequestOf, keyProblem, type AccountKeyRequest, type KeepKeyResult } from '../core/account-key.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import { ACCOUNTS_METHODS, type AccountsMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 
@@ -23,9 +24,12 @@ export interface AccountsPort {
     act(action: AccountsAction, context?: CallContext): Promise<AccountsActResult> | AccountsActResult;
     /** Not now on one offer: `true` when it was standing and has gone. */
     dismissOffer(id: string): Promise<boolean> | boolean;
+    /** Keep an API key for a new account, or in place of the one an account has (Tynn #1452). No answer repeats it. */
+    keepKey?(request: AccountKeyRequest, key: string): Promise<KeepKeyResult> | KeepKeyResult;
 }
 
 export const NOT_AN_ACCOUNT_ACTION = 'That is not an account action.';
+export const NOT_A_KEY_REQUEST = 'That is not an API key for an account.';
 export const ACCOUNTS_NOT_READY = 'The accounts are not ready on this host yet.';
 
 export function isAccountsMethod(method: string): method is AccountsMethod {
@@ -45,6 +49,14 @@ export async function answerAccounts(port: AccountsPort | undefined, method: Acc
         }
         case 'accounts.dismissOffer':
             return typeof args[0] === 'string' && args[0] !== '' && port ? (await port.dismissOffer(args[0])) === true : false;
+        case 'accounts.keepKey': {
+            const request = accountKeyRequestOf(args[0]), key = args[1];
+            if (request === null || typeof key !== 'string') return { ok: false, reason: NOT_A_KEY_REQUEST } satisfies KeepKeyResult;
+            const problem = keyProblem(key);
+            if (problem !== null) return { ok: false, reason: problem } satisfies KeepKeyResult;
+            if (!port) return { ok: false, reason: ACCOUNTS_NOT_READY } satisfies KeepKeyResult;
+            return port.keepKey?.(request, key) ?? { ok: false, reason: 'This Genie keeps no API keys.' } satisfies KeepKeyResult;
+        }
     }
 }
 

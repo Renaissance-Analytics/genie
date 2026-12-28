@@ -19,6 +19,7 @@ import { whoPaysProblem } from '../src/main/cloud-launch.js';
 import { Keychain, type KeyringModule } from '../src/main/keychain.js';
 import { mcpPreparationMessage } from '../src/main/mcp-preparation-error.js';
 import { claudeDriverAccountOptions, realDriverFor, SessionHost, type DriverFor } from '../src/main/session-host.js';
+import { reviewDriverFor } from '../src/main/review-session.js';
 import { TakeOverHost } from '../src/main/take-over-host.js';
 
 /**
@@ -197,6 +198,15 @@ describe('a start on it (Tynn #1452)', () => {
         // prism-acp refuses the two together: the key mode brings its own folder.
         expect(Object.keys(rest)).not.toContain('configDir');
         expect(inspect(rest, { depth: null })).not.toContain(KEY);
+    });
+    it('a review’s own session is given it the same way, and not without it', () => {
+        const review = (accountKey?: () => string) => reviewDriverFor({ provider: 'claude' }, dir, '00000000-0000-4000-8000-000000000001', { account: keyed(), accountKey })({ cwd: dir, events: {} } as never);
+        review(() => KEY);
+        const { credentials, ...rest } = captured.at(-1)!;
+        expect(credentials).toMatchObject({ mode: 'apiKey', apiKey: KEY });
+        expect(inspect(rest, { depth: null })).not.toContain(KEY);
+        expect(() => review()).toThrow(/Work key/);
+        expect(captured).toHaveLength(1);
     });
     it('without its key there is no launch at all: Claude Code would look for another way to sign in', () => {
         expect(() => claudeDriverAccountOptions(keyed())).toThrow(/Work key/);

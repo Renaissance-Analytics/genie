@@ -1,18 +1,25 @@
 import { mkdirSync } from 'node:fs';
-import { ClaudeDriver } from '@particle-academy/prism-acp';
+import { ClaudeDriver, type TurnOutcome } from '@particle-academy/prism-acp';
 import type { AccountsActResult } from '../core/account-settings.js';
-import type { AccountRecord } from '../core/accounts.js';
+import { coverKey, maskKeys } from '../core/account-key.js';
+import { withoutSignIn, type AccountRecord } from '../core/accounts.js';
 import type { CliReading } from '../core/cli-readings.js';
 import { MODEL_FAMILIES, type CloudPlace, type CloudTestState } from '../core/cloud-accounts.js';
 import { MODEL_META } from '../core/stream-event.js';
 import { USAGE_END_MS, USAGE_PROBE_PROMPT } from './claude-usage-read.js';
 import { cloudLaunchOptions } from './cloud-launch.js';
 
-export type CloudTestResult = { readonly ok: true; readonly model: string | null } | { readonly ok: false; readonly reason: string };
+export type CloudTestResult = { readonly ok: true; readonly model: string | null } | {
+    readonly ok: false; readonly reason: string;
+    /** Its provider did not take the sign-in, or the key. */
+    readonly refused?: true;
+};
 
 export interface CloudTestOptions {
     readonly label: string;
-    readonly place: CloudPlace;
+    /** The account's cloud, or its API key (Tynn #1452): one of them. */
+    readonly place?: CloudPlace | undefined;
+    readonly key?: (() => string) | undefined;
     readonly configDir: string | null;
     /** An empty folder: nothing of a workspace is in reach. */
     readonly cwd: string;
@@ -28,15 +35,15 @@ const CUT_MS = 2_000;
 /** How long whoever needs the account's folder waits for that process, at most. */
 const GONE_MS = 15_000;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-/** The smallest model the account names; none named, Claude Code's own choice. */
-const smallest = (place: CloudPlace): string | undefined => [...MODEL_FAMILIES].reverse().find((family) => place.models?.[family] !== undefined);
+/** The smallest model the account names; none named, Claude Code's own choice. Anthropic itself has them all. */
+const smallest = (place: CloudPlace | undefined): string | undefined => place === undefined ? 'haiku' : [...MODEL_FAMILIES].reverse().find((family) => place.models?.[family] !== undefined);
 
 /**
- * ONE SMALL PAID TURN ON A CLOUD ACCOUNT (Tynn #752), when the person asks: the one way to know that its names, its sign-in and its models
+ * ONE SMALL PAID TURN ON A CLOUD ACCOUNT (Tynn #752), or on one with an API key (Tynn #1452), when the person asks: the one way to know that its names, its sign-in and its models
  * work together. A one-word question with no tools, no settings, no MCP and nothing kept. It never rejects: what went wrong is the answer.
  */
 export function testCloudAccount(options: CloudTestOptions): Promise<CloudTestResult> {
-    const { label, place, reading } = options;
+    const { label, place, key, reading } = options;
     return new Promise((resolve) => {
         let settled = false, driver: ClaudeDriver | null = null, model: string | null = null, said = '';
         const finish = (result: CloudTestResult, graceMs = CUT_MS): void => {
@@ -47,34 +54,36 @@ export function testCloudAccount(options: CloudTestOptions): Promise<CloudTestRe
             try { const left = driver?.stop({ graceMs }); if (left) reading?.gone(left); } catch { /* already gone */ }
             resolve(result);
         };
-        const failed = (reason: string): void => finish({ ok: false, reason });
+        const failed = (reason: string, refused = false): void => finish({ ok: false, reason: maskKeys(reason), ...(refused ? { refused: true as const } : {}) });
         const cut = (): void => failed('The test was ended for an update of Claude Code. Try again when that is done.');
         const timer = setTimeout(() => failed(`${label} did not answer in time.`), options.timeoutMs ?? TEST_MS);
         if (reading?.signal.aborted) return cut();
         reading?.signal.addEventListener('abort', cut);
         try {
             mkdirSync(options.cwd, { recursive: true });
-            const launch = cloudLaunchOptions(place, options.launch), named = smallest(place);
+            const launch = cloudLaunchOptions(place ?? 'console', options.launch), named = smallest(place), secret = key?.();
+            if (place === undefined && (secret === undefined || options.configDir === null)) throw new Error(`there is no key for ${label}`);
+            const cover = <E extends object>(events: E): E => (secret === undefined ? events : coverKey(secret, events));
             driver = new ClaudeDriver({
                 ...launch,
-                cwd: options.cwd, configDir: options.configDir, strictMcpConfig: true, settingSources: [],
+                cwd: options.cwd, ...(secret === undefined ? { configDir: options.configDir } : { credentials: { mode: 'apiKey' as const, apiKey: secret, home: options.configDir! } }), strictMcpConfig: true, settingSources: [],
                 ...(named === undefined ? {} : { model: named }),
                 binaryArgs: [...(launch.binaryArgs ?? []), '--tools', '', '--max-turns', '1', '--no-session-persistence'],
-            }, {
-                onUpdate: (update) => {
+            }, cover({
+                onUpdate: (update: unknown) => {
                     const u = update as { _meta?: Record<string, unknown>; sessionUpdate?: unknown; content?: { text?: unknown } };
                     const used = u._meta?.[MODEL_META];
                     if (typeof used === 'string' && used !== '') model = used;
                     if (u.sessionUpdate === 'agent_message_chunk' && typeof u.content?.text === 'string') said = (said + u.content.text).slice(0, 300);
                 },
-                onTurnEnd: (outcome) => {
+                onTurnEnd: (outcome: TurnOutcome) => {
                     if (!outcome.isError) { finish({ ok: true, model }, USAGE_END_MS); return; }
                     // The provider's own words when it gave any: a model it does not know is named there.
-                    failed(`The test turn on ${label} failed: ${said.trim() || outcome.failure?.reason || outcome.raw || 'no reason was given'}`);
+                    failed(`The test turn on ${label} failed: ${said.trim() || outcome.failure?.reason || outcome.raw || 'no reason was given'}`, outcome.failure?.kind === 'auth');
                 },
                 onExit: () => failed('Claude Code ended before it answered.'),
-                onProtocolError: (problem) => failed(`Claude Code could not be asked: ${problem}`),
-            });
+                onProtocolError: (problem: string) => failed(`Claude Code could not be asked: ${problem}`),
+            }));
             driver.start();
             driver.prompt(USAGE_PROBE_PROMPT);
         } catch (error) { failed(`Claude Code could not be asked: ${words(error)}`); }
@@ -100,8 +109,8 @@ export class CloudTests {
     constructor(ports: CloudTestPorts) { this.#p = ports; }
 
     run(account: AccountRecord): AccountsActResult {
-        const { id, cloud } = account;
-        if (cloud === undefined) return { ok: false, reason: 'Only an account on somebody\u2019s cloud is tested this way.' };
+        const { id } = account;
+        if (!withoutSignIn(account)) return { ok: false, reason: 'Only an account on somebody\u2019s cloud, or one with an API key, is tested this way.' };
         if (this.#states.get(id)?.state === 'running') return { ok: true };
         const running: CloudTestState = { state: 'running' }, turn: Turn = { id, stop: new AbortController(), left: Promise.resolve() };
         this.#turns.add(turn);

@@ -85,7 +85,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'updates.forceDrain': [],
     headroom: [], accountRetry: ['agent_a'],
     // Client/host split step 2a (Tynn #895): the account chips, for every client.
-    'accounts.list': [], 'accounts.act': [{ kind: 'rename', id: 'acct_1', label: 'Work' }], 'accounts.dismissOffer': ['offer_1'],
+    'accounts.list': [], 'accounts.act': [{ kind: 'rename', id: 'acct_1', label: 'Work' }], 'accounts.dismissOffer': ['offer_1'], 'accounts.keepKey': [{ kind: 'add', label: 'Work key' }, 'made-up-key-1452'],
     // The activity history (Tynn #1139): this host keeps no log, and says so the same both ways.
     'activityLog.list': [], 'activityLog.see': [{ ids: ['cue_1'] }], 'activityLog.probe': [{ action: { agentId: null, kind: 'ghci' } }],
     // The councils (Tynn #867): this host has none, and says so the same both ways.

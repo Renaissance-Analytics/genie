@@ -15,6 +15,7 @@ import type { TynnUpdateControls } from '../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../core/tynn-issues.js';
 import { rateLimitAlert, type Headroom } from '../core/headroom.js';
 import { headerLimits, type AccountsSnapshot } from '../core/accounts-view.js';
+import type { OnKeepKey } from './components/AccountKey.js';
 import type { AccountsAction, AccountsActResult, SwitchWay } from '../core/account-settings.js';
 import { deviceExpiryAlert } from '../core/device-expiry.js';
 import { PairPrompt } from './components/PairPrompt.js';
@@ -182,6 +183,8 @@ export interface ShellProps {
     onSwitchAccount?: ((provider: string, choose?: string) => void) | undefined;
     /** Rename or forget a known account (Tynn #484). */
     onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
+    /** An API key for an account (Tynn #1452). */
+    onKeepAccountKey?: OnKeepKey | undefined;
     /** Not now on a switch offer (S8). */
     onDismissSwitchOffer?: ((id: string) => unknown) | undefined;
     /** The clock the rate limits are read against (a window past its reset reads Refreshed); tests pin it. */
@@ -493,7 +496,7 @@ const NO_DECK_ITEMS: readonly DeckItem[] = [];
  * ShellProps goes here or on the test's list of those that only read or stay on this machine (only-look-1265.test.tsx).
  */
 export const SHELL_WRITES = [
-    'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
+    'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onKeepAccountKey', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
     'onAnswerDeckForm', 'onRestartAndSend', 'onResolveQueued', 'onAddAgent', 'onSaveToRepo', 'cloneOffers', 'onAddWorkspace', 'onWakeWorkspace', 'onAnswerCompliance',
     'onPauseAgent', 'onResumeAgent', 'onTynnRecheck', 'onTakeOver', 'onOpenScratchTerminal', 'onChooseProviderProgram', 'onRestartAgent',
     'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onPutBackEntry', 'onAccountRetry', 'onSaveChat', 'onMoveNow',
@@ -535,6 +538,7 @@ function ShellBody({
     onSwitchAccount,
     onDismissSwitchOffer,
     onAccountsAct,
+    onKeepAccountKey,
     now,
     mailSignals,
     workspaceFaults,
@@ -1010,7 +1014,7 @@ function ShellBody({
                 // written through its feature channel — so a window on another machine shows and sets that machine's.
                 dnd={dndView && !scoped && !readOnly ? { view: dndView, onToggle: () => onFeature(dndToggleAction(dndView.on)) } : undefined}
                 // THE ACCOUNT PILLS (Tynn #949): in the title bar, beside the workstation name, so they are on every view.
-                accountPills={scoped ? undefined : { limits: rateLimits ?? {}, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onOpenSettings: () => onNavigate('genie://settings/providers'), now }}
+                accountPills={scoped ? undefined : { limits: rateLimits ?? {}, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onKeepAccountKey, onOpenSettings: () => onNavigate('genie://settings/providers'), now }}
             />
             {remoteShown?.onTakeControl ? (
                 <RemoteRefusalBar refusal={remoteShown.refusal ?? null} needsBaton={remoteShown.needsBaton === true && !remoteShown.driving} driver={remoteShown.driver} onTakeControl={remoteShown.onTakeControl} onDismiss={() => remoteShown.onDismissRefusal?.()} />
@@ -1289,7 +1293,7 @@ function ShellBody({
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId, note) => onAnswerDeckItem(item, optionId, note)} refusedAnswer={refusedAnswer} /></ErrorBoundary> : null}
                     {/* A link that names no workspace, before they are read (Tynn #1290): the window opens the tab once they are. */}
                     {parsed.surface === 'compliance' && !listProblem ? <div className="px-7 py-5"><Reading /></div> : null}
-                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct }} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onKeepKey: onKeepAccountKey }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
 

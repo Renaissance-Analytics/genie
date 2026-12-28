@@ -141,6 +141,7 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('accounts.list', 'refuse'),
         row('accounts.act', 'refuse', [{ kind: 'rename', id: 'acct_1', label: 'Work' }]),
         row('accounts.dismissOffer', 'refuse', ['offer_1']),
+        row('accounts.keepKey', 'refuse', [{ kind: 'add', label: 'Work key' }, 'made-up-key-1452']),
         // The design sign-in an older Genie asks for (Tynn #1381), and a switch of account (Tynn #896): the host owner's.
         row('logins.design', 'refuse'),
         row('accounts.switch', 'refuse', ['claude']),

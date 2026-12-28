@@ -13,6 +13,7 @@ import { ProviderLogo } from './ProviderLogo.js';
 import { PlanChip } from './AccountsChip.js';
 import { AccountFailure } from './AccountFailure.js';
 import { AccountSettingsFollow } from './AccountSettingsFollow.js';
+import { AccountKeyBadge, AccountKeyTry, type OnKeepKey } from './AccountKey.js';
 import { AddAccountForm } from './AddAccountForm.js';
 import { HostButton } from './HostButton.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
@@ -25,7 +26,7 @@ import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
  * signed in on the host marked Active (every agent of the provider uses it, Tynn #751). A row has ONE button: Switch, or Sign in
  * again for an account its provider says is signed out (Tynn #1181); the rest is in its menu (Rename, Check usage now, Forget,
  * which is refused for the active account and says so, Sign out and remove). Under them, always, the way to a new one: Add
- * account (Codex too since Tynn #1190); "Use another account" (Tynn #850) where the host's accounts cannot be asked. Above them, the windows that make Genie offer a switch (S8). There is no per-agent account: agents use the signed-in one.
+ * account (Codex too since Tynn #1190). One that works with an API key (Tynn #1452) has Replace key and Remove in its menu instead. Add account is there too; "Use another account" (Tynn #850) where the host's accounts cannot be asked. Above them, the windows that make Genie offer a switch (S8). There is no per-agent account: agents use the signed-in one.
  */
 /** The choices of `when_active_account_out`, in the words of its setting. */
 const WHEN_OUT_CHOICES: ReadonlyArray<{ value: 'ask' | 'switch'; label: string }> = [
@@ -43,10 +44,12 @@ export interface AccountsSettingsProps {
     readonly onSetWhenOut?: ((value: string) => void) | undefined;
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
+    /** An API key for an account (Tynn #1452), in a call of its own. */
+    readonly onKeepKey?: OnKeepKey | undefined;
     readonly now?: number | undefined;
 }
 
-export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, now }: AccountsSettingsProps) {
+export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, onKeepKey, now }: AccountsSettingsProps) {
     const at = now ?? Date.now();
     // Tynn #1084: open, this page asks for readings (under the probe's 15-min rules), and every 5 min while it stays open.
     const act = useRef(onAct);
@@ -82,12 +85,12 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                 <div key={p.provider} data-settings-accounts-provider={p.provider} className="flex flex-col">
                     <ProviderLogo provider={p.provider} size="md" className="mb-1 text-[var(--fg-1)]" />
                     <ul className="divide-y divide-[var(--border-1)]">
-                        {p.accounts.map((a) => <AccountRow key={a.id} account={a} now={at} onSwitch={onSwitch} onAct={onAct}
+                        {p.accounts.map((a) => <AccountRow key={a.id} account={a} now={at} onSwitch={onSwitch} onAct={onAct} onKeepKey={onKeepKey}
                             signIn={snapshot.signIns?.find((x) => x.accountId === a.id)}
                             failure={snapshot.signInFailures?.find((x) => x.accountId === a.id)} />)}
                     </ul>
                     {onAct
-                        ? <AddAccount provider={p.provider} clouds={snapshot.clouds} awsSetUp={snapshot.awsSetUp} onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => (f.provider ?? 'claude') === p.provider && !p.accounts.some((a) => a.id === f.accountId))} />
+                        ? <AddAccount provider={p.provider} clouds={snapshot.clouds} awsSetUp={snapshot.awsSetUp} keys={snapshot.keys} onKeepKey={onKeepKey} onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => (f.provider ?? 'claude') === p.provider && !p.accounts.some((a) => a.id === f.accountId))} />
                         /* USE ANOTHER ACCOUNT (Tynn #850): naming no account, even with one known. */
                         : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>}
                     {p.follow && onAct ? <AccountSettingsFollow provider={p.provider} view={p.follow} onAct={onAct} /> : null}
@@ -96,6 +99,9 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
         </section>
     );
 }
+
+/** Asked before an account with an API key goes (Tynn #1452). */
+const REMOVE_KEY = 'Its key is deleted from this computer’s keychain. Your conversations are kept. The key itself goes on working until you delete it in the Claude Console.';
 
 function usageWords(w: AccountWindowRow, now: number): string {
     if ('unknown' in w) return 'unknown';
@@ -107,7 +113,7 @@ function usageWords(w: AccountWindowRow, now: number): string {
  * ADD ACCOUNT (Tynn #1181): the popover's form, here. A sign-in that failed for an account that is gone again (it was added for that
  * sign-in) is said here, since it has no row; its Retry carries the name.
  */
-function AddAccount({ provider, clouds, awsSetUp, onAct, failures }: { provider: string; clouds?: boolean | undefined; awsSetUp?: boolean | undefined; onAct: NonNullable<AccountsSettingsProps['onAct']>; failures: readonly ClaudeSignInFailure[] }) {
+function AddAccount({ provider, clouds, awsSetUp, keys, onKeepKey, onAct, failures }: { provider: string; clouds?: boolean | undefined; awsSetUp?: boolean | undefined; keys?: boolean | undefined; onKeepKey?: OnKeepKey | undefined; onAct: NonNullable<AccountsSettingsProps['onAct']>; failures: readonly ClaudeSignInFailure[] }) {
     const [adding, setAdding] = useState(false);
     const [refused, setRefused] = useState<{ action: AccountsAction; reason: string } | null>(null);
     const [asking, setAsking] = useState<{ action: AccountsAction; question: PerUseQuestion } | null>(null);
@@ -121,14 +127,17 @@ function AddAccount({ provider, clouds, awsSetUp, onAct, failures }: { provider:
             {asking ? <PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /> : null}
             {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} of={f.key} install={f.install} installing={f.installing} onInstall={() => act({ kind: 'install-program', key: f.key })} setUp={f.setUp} onSetUp={(names) => act({ kind: 'set-up-profile', key: f.key, setUp: names })} onRetry={() => act(f.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
             {adding
-                ? <AddAccountForm provider={provider} clouds={clouds} awsSetUp={awsSetUp} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
+                ? <AddAccountForm provider={provider} clouds={clouds} awsSetUp={awsSetUp} keys={keys} onKeepKey={onKeepKey} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
                 : <Button type="button" size="xs" variant="ghost" icon="plus" data-action="account-add" className="self-start" onClick={() => setAdding(true)}>Add account</Button>}
         </div>
     );
 }
 
-function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { account: AccountView; now: number; signIn?: ClaudeSignInView | undefined; failure?: ClaudeSignInFailure | undefined; onSwitch: AccountsSettingsProps['onSwitch']; onAct: AccountsSettingsProps['onAct'] }) {
+function AccountRow({ account, now, onSwitch, onAct, onKeepKey, signIn, failure }: { account: AccountView; now: number; onKeepKey: OnKeepKey | undefined; signIn?: ClaudeSignInView | undefined; failure?: ClaudeSignInFailure | undefined; onSwitch: AccountsSettingsProps['onSwitch']; onAct: AccountsSettingsProps['onAct'] }) {
     const [renaming, setRenaming] = useState<string | null>(null);
+    /** It works with an API key (Tynn #1452); another one is being typed. */
+    const keyed = account.method === 'key';
+    const [replacing, setReplacing] = useState(false);
     // A REFUSAL, WITH RETRY AND DISMISS, as in the popover (Tynn #1165). It stays until the row's next action, or Dismiss.
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; reason: string } | null>(null);
     // Who is billed, asked before the switch (Tynn #1205).
@@ -153,7 +162,12 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
     const signedOut = onAct !== undefined && account.live?.signedIn === false;
     // Codex's main account signs in again in Codex itself: here it would get a folder that takes its place (Tynn #1190).
     const again = onAct !== undefined && !signedOut && (account.provider === 'claude' || account.ownDirectory === true);
-    const menu: readonly RowAction[] = [
+    const menu: readonly RowAction[] = keyed ? [
+        ...(onKeepKey ? [{ id: 'replace-key', label: 'Replace key', icon: 'key-round', acts: [] }] : []),
+        { id: 'rename', label: 'Rename', icon: 'pencil', acts: [] },
+        // The active one is refused without a question: the row says what to do first.
+        ...(onAct ? [{ id: 'sign-out', label: 'Remove', icon: 'trash-2', acts: [], danger: true, ...(account.active ? {} : { confirm: { title: `Remove ${account.label}?`, body: REMOVE_KEY, confirmLabel: 'Remove account and key' } }) }] : []),
+    ] : [
         ...(again ? [{ id: 'sign-in', label: signInWords(account), icon: 'log-in', acts: [] }] : []),
         { id: 'rename', label: 'Rename', icon: 'pencil', acts: [] },
         // One whose read is paid for by use has its own button in the row, which says so (Tynn #1205).
@@ -170,6 +184,8 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
         else if (id === 'rename') { setRefused(null); setRenaming(account.label); }
         else if (id === 'check-usage') act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true });
         else if (id === 'forget') forget();
+        else if (id === 'replace-key') { setRefused(null); setReplacing(true); }
+        else if (id === 'sign-out' && keyed && forgetRefusal(account) !== null) refuse({ kind: 'sign-out', id: account.id }, forgetRefusal(account)!);
         else if (id === 'sign-out') { setLeaving(true); void Promise.resolve(act({ kind: 'sign-out', id: account.id })).finally(() => setLeaving(false)); }
     };
     return (
@@ -185,6 +201,7 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                 <PlanChip plan={account.plan} />
                 {account.active ? <Badge size="sm" variant="outline" color="blue" data-account-active="">Active</Badge> : null}
                 {account.live ? <LiveBadge live={account.live} /> : null}
+                {keyed ? <AccountKeyBadge /> : null}
                 {account.perUse ? <PerUseBadge perUse={account.perUse} /> : null}
                 {renaming !== null ? (
                     <span className="ml-auto flex items-center gap-1.5">
@@ -192,7 +209,7 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                         <Button type="button" size="xs" variant="ghost" data-action="account-rename-cancel" onClick={() => setRenaming(null)}>Cancel</Button>
                     </span>
                 ) : signIn ? null : leaving ? (
-                    <span data-account-leaving="" role="status" className="ml-auto flex items-center gap-1.5 text-xs text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Signing out…</span>
+                    <span data-account-leaving="" role="status" className="ml-auto flex items-center gap-1.5 text-xs text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />{keyed ? 'Removing…' : 'Signing out…'}</span>
                 ) : (
                     <span className="ml-auto flex items-center gap-1.5">
                         {signedOut
@@ -207,10 +224,11 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
             <div className="flex flex-wrap gap-3 pl-7 text-xs text-[var(--fg-3)]">
                 {/* Tynn #1070: an account never read says so; one read lists the windows IT has, and only those. */}
                 {/* Tynn #1084: being read now, or why it could not be; "Check usage now" reads it at once. */}
-                {account.cloud ? <CloudAccountTry account={account} onTest={onAct ? () => act({ kind: 'test-account', id: account.id }) : undefined} /> : account.usage?.state === 'reading'
+                {keyed ? <AccountKeyTry account={account} replacing={replacing} onReplacing={setReplacing} onKeepKey={onKeepKey} onTest={onAct ? () => act({ kind: 'test-account', id: account.id }) : undefined} onCheck={onAct ? () => onAct({ kind: 'check-key', id: account.id }) : undefined} />
+                    : account.cloud ? <CloudAccountTry account={account} onTest={onAct ? () => act({ kind: 'test-account', id: account.id }) : undefined} /> : account.usage?.state === 'reading'
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
                     : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
-                {usageReadPaid(account) && !account.cloud ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
+                {usageReadPaid(account) && !account.cloud && !keyed ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
                 {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
                 {/* Signed out is why it could not be read, and the line above says that. */}
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}

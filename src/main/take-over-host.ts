@@ -162,6 +162,8 @@ export class TakeOverHost {
         if (this.#accountFor) {
             const account = this.#accountFor(record);
             if (!account || account.provider !== record.provider) return { ok: false, reason: 'The agent’s provider account is unavailable; repair its account before Take Over.' };
+            // Not with an API key (Tynn #1452): Genie gives a key only to the agents it runs itself.
+            if (account.method === 'key') return { ok: false, reason: `${account.label ?? 'This account'} works with an API key, and Take Over does not open on such an account. Switch to another account first.` };
             // An account Genie added has a folder of its own (Tynn #1011, Codex #1190); the provider's main one names none (Tynn #753).
             configDir = account.configDir;
             cloud = account.cloud;

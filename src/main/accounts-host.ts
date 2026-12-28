@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
-import { accountIdentityOf, accountLabel, accountLabelOf, legacyAccountId, unknownAccountIdentity, type AccountIdentity, type AccountRecord } from '../core/accounts.js';
+import { accountIdentityOf, accountLabel, accountLabelOf, legacyAccountId, unknownAccountIdentity, withoutSignIn, type AccountIdentity, type AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import { isClaudeLoginMethod } from '../core/claude-accounts.js';
 import { cloudPlaceOf, type CloudPlace } from '../core/cloud-accounts.js';
@@ -63,7 +63,8 @@ function parseBook(value: unknown): Parsed {
 }
 
 /**
- * THE ACCOUNTS ON SOMEBODY'S CLOUD HAVE A FILE OF THEIR OWN (Tynn #752). A Genie from before them refuses a book with an account it does not
+ * THE ACCOUNTS ON SOMEBODY'S CLOUD, AND THOSE WITH AN API KEY (Tynn #1452), HAVE A FILE OF THEIR OWN (Tynn #752). No key is in it: that is in
+ * the computer's keychain (account-keys.ts). A Genie from before them refuses a book with an account it does not
  * know, and does not start: after a step back to it, it reads its own book, on the account that was active before. One of these it cannot
  * read is kept as it is, and is no account here.
  */
@@ -74,11 +75,11 @@ function parseCloudBook(value: unknown): { accounts: AccountRecord[]; others: un
     const accounts: AccountRecord[] = [], others: unknown[] = [];
     for (const raw of book.accounts as unknown[]) {
         const a = (raw ?? {}) as Record<string, unknown>;
-        const cloud = cloudPlaceOf(a.cloud);
-        if (cloud === null || a.provider !== 'claude' || typeof a.id !== 'string' || !MANAGED_ID.test(a.id) || accounts.some((other) => other.id === a.id) || typeof a.label !== 'string' ||
+        const cloud = cloudPlaceOf(a.cloud), keyed = a.method === 'key' && a.cloud === undefined;
+        if ((cloud === null && !keyed) || a.provider !== 'claude' || typeof a.id !== 'string' || !MANAGED_ID.test(a.id) || accounts.some((other) => other.id === a.id) || typeof a.label !== 'string' ||
             typeof a.home !== 'string' || !isAbsolute(a.home) || typeof a.configDir !== 'string' || !isAbsolute(a.configDir) || typeof a.createdAt !== 'string') { others.push(raw); continue; }
         accounts.push({ id: a.id, provider: 'claude', label: accountLabelOf(a.label), labelEdited: true, home: a.home, legacy: false, identity: unknownAccountIdentity(), createdAt: a.createdAt,
-            configDir: a.configDir, method: 'cloud', cloud });
+            configDir: a.configDir, ...(cloud === null ? { method: 'key' as const } : { method: 'cloud' as const, cloud }) });
     }
     return { accounts, others, active: accounts.some((a) => a.id === book.active) ? book.active! : null };
 }
@@ -200,6 +201,25 @@ export class AccountsHost {
             if (!prepared.ok) throw new Error(prepared.reason);
             syncCleanupPeriod(configDir, this.#options.legacyHomes.claude);
             const account: AccountRecord = { ...base, configDir, method: 'cloud', cloud };
+            const next = [...this.#accounts, account];
+            await this.#write(next, this.#active); this.#accounts = next;
+            return detached(account);
+        });
+    }
+
+    /**
+     * A CLAUDE ACCOUNT WITH AN API KEY (Tynn #1452): a folder of its own as every added one. `keep` puts its key in the keychain and comes first;
+     * it throws when it could not, and then there is no account. It is not made active, and nothing here ever has the key.
+     */
+    addKey(input: { label: string; keep: (id: string) => Promise<void> }): Promise<AccountRecord> {
+        return this.#queue(async () => {
+            const base = this.#newAccount('claude', input.label, null);
+            await input.keep(base.id);
+            const configDir = resolve(this.#options.root, 'accounts', 'claude', base.id);
+            const prepared = prepareAccountDir(configDir, this.#sharedStore());
+            if (!prepared.ok) throw new Error(prepared.reason);
+            syncCleanupPeriod(configDir, this.#options.legacyHomes.claude);
+            const account: AccountRecord = { ...base, configDir, method: 'key' };
             const next = [...this.#accounts, account];
             await this.#write(next, this.#active); this.#accounts = next;
             return detached(account);
@@ -364,7 +384,7 @@ export class AccountsHost {
         return this.#queue(async () => {
             const account = this.#accounts.find((a) => a.id === id);
             if (!account) throw new Error('Unknown account');
-            const refused = forgetRefusal({ label: account.label, active: this.activeFor(account.provider).id === id });
+            const refused = forgetRefusal({ label: account.label, active: this.activeFor(account.provider).id === id, ...(account.method ? { method: account.method } : {}) });
             if (refused) throw new Error(refused);
             const ordinal = this.#accounts.filter((a) => a.provider === account.provider).findIndex((a) => a.id === id) + 1;
             const next = account.legacy
@@ -403,7 +423,7 @@ export class AccountsHost {
     get #cloudFile(): string { return join(runtimeDir(this.#options.root), 'claude-cloud-accounts.json'); }
 
     async #write(accounts: readonly AccountRecord[], active: Readonly<Partial<Record<AcpProvider, string>>>): Promise<void> {
-        const onCloud = accounts.filter((a) => a.cloud !== undefined), known = accounts.filter((a) => a.cloud === undefined);
+        const onCloud = accounts.filter(withoutSignIn), known = accounts.filter((a) => !withoutSignIn(a));
         const chosen = onCloud.find((a) => a.id === active.claude);
         const { claude: _claude, ...rest } = active;
         // Under a cloud account the book goes on naming the one from before; if that one has gone, none.
@@ -414,7 +434,7 @@ export class AccountsHost {
         this.#under = under;
         if (onCloud.length === 0 && this.#others === null) return;
         this.#others ??= [];
-        const cloudBook: CloudBook = { version: 1, accounts: [...onCloud.map(({ identity: _who, labelEdited: _edited, legacy: _legacy, method: _method, ...kept }) => kept), ...this.#others], active: chosen?.id ?? null };
+        const cloudBook: CloudBook = { version: 1, accounts: [...onCloud.map(({ identity: _who, labelEdited: _edited, legacy: _legacy, method, ...kept }) => (method === 'key' ? { ...kept, method } : kept)), ...this.#others], active: chosen?.id ?? null };
         await writeJsonAtomic(this.#cloudFile, cloudBook);
     }
 }

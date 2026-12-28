@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { choosesCloud, choosesProvider, cloudEnv, payingSettings, type CloudPlace } from '../core/cloud-accounts.js';
+import { choosesCloud, choosesProvider, cloudEnv, payingSettings, paysElsewhere, type CloudPlace } from '../core/cloud-accounts.js';
 import type { Platform } from '../core/toolchain.js';
 import { pathWithFirst } from '../core/toolchain-repair.js';
 import { genieRoot } from './paths.js';
@@ -33,10 +33,18 @@ export function pathOnCloud(place: CloudPlace, env: Readonly<Record<string, stri
 
 /**
  * A LAUNCH ON A CLOUD ACCOUNT (Tynn #752): that account's own names, and no other that says who asks or who pays, whether it came from
- * the workspace or from Genie's own environment. Whatever else the launch had stays.
+ * the workspace or from Genie's own environment. Whatever else the launch had stays. `console`: an account with an API key (Tynn #1452), which
+ * prism-acp adds itself; nothing here may send that key to another address, or name another one.
  */
-export function cloudLaunchOptions<T extends LaunchEnv>(place: CloudPlace | undefined, launch: T, azure?: () => string | null): T {
-    if (place === undefined) return launch;
+export function cloudLaunchOptions<T extends LaunchEnv>(place: CloudPlace | 'console' | null | undefined, launch: T, azure?: () => string | null): T {
+    if (place === null || place === undefined) return launch;
+    if (place === 'console') {
+        return {
+            ...launch,
+            parentEnv: Object.fromEntries(Object.entries(launch.parentEnv ?? process.env).filter(([name]) => !paysElsewhere(name))),
+            allowEnv: (launch.allowEnv ?? []).filter((name) => !paysElsewhere(name)),
+        };
+    }
     const ours = cloudEnv(place), parent = launch.parentEnv ?? process.env;
     const kept = (name: string) => !choosesProvider(name) && !choosesCloud(name);
     return {
@@ -54,7 +62,7 @@ const NOT_STARTED = (label: string) => `so Genie does not start this agent on ${
  * something else than its account, or that runs a command for credentials. Read at every start: a change while it runs is seen at the
  * next one. `null`: nothing does.
  */
-export function whoPaysProblem(launch: { readonly label: string; readonly place: CloudPlace; readonly cwd: string; readonly configDir: string | null }): string | null {
+export function whoPaysProblem(launch: { readonly label: string; readonly place: CloudPlace | 'console'; readonly cwd: string; readonly configDir: string | null }): string | null {
     const workspace = 'The Claude settings of this workspace', person = 'Your own Claude settings';
     const files: ReadonlyArray<readonly [string, string]> = [
         [workspace, join(launch.cwd, '.claude', 'settings.json')],
@@ -76,7 +84,7 @@ export function whoPaysProblem(launch: { readonly label: string; readonly place:
 }
 
 /** The same before a switch, for the workspaces of the agents it would move: each one once. */
-export function whoPaysProblems(account: { readonly label: string; readonly place: CloudPlace; readonly configDir: string | null }, agents: ReadonlyArray<{ readonly workspace: string; readonly cwd: string }>): Array<{ readonly workspace: string; readonly problem: string }> {
+export function whoPaysProblems(account: { readonly label: string; readonly place: CloudPlace | 'console'; readonly configDir: string | null }, agents: ReadonlyArray<{ readonly workspace: string; readonly cwd: string }>): Array<{ readonly workspace: string; readonly problem: string }> {
     const once = new Map(agents.map((agent) => [agent.cwd, agent.workspace]));
     return [...once].flatMap(([cwd, workspace]) => { const problem = whoPaysProblem({ ...account, cwd }); return problem === null ? [] : [{ workspace, problem }]; });
 }
