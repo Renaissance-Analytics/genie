@@ -8,6 +8,7 @@ import { isOsAgent } from '../core/os-agent.js';
 import type { InUseFolder } from '../core/workspace-storage.js';
 import { nodeAgentConfigFs } from './agent-config-host.js';
 import { moveToTrash } from './agent-trash.js';
+import { changeProjectJson, type ProjectJsonWrite } from './project-json.js';
 import type { Registry } from './registry.js';
 import { renameRetrying } from './workspace-storage-host.js';
 
@@ -37,7 +38,6 @@ export interface AgentRenamePorts {
     vaultName?(id: string, name: string): Promise<void>;
     /** A running one is started again under its new name, when it is free. */
     applyOnStart?(id: AgentId): unknown;
-    readonly withConfig?: <T>(path: string, run: () => Promise<T>) => Promise<T>;
     log?(line: string): void;
     /** For tests: a drive that does not answer. Waited for before a workspace's folder is looked at. */
     answers?(): Promise<void>;
@@ -55,6 +55,8 @@ const inTime = async (work: Promise<unknown>, ms: number): Promise<boolean> => {
     try { return await Promise.race([work.then(() => true), new Promise<false>((done) => { timer = setTimeout(() => done(false), ms); })]); }
     finally { clearTimeout(timer); }
 };
+/** project.json stays as it is. */
+const NOTHING: ProjectJsonWrite = { ok: true, text: '', changed: false, backup: null };
 const IN_USE = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
 const why = (error: unknown): string => {
     const code = (error as NodeJS.ErrnoException | null)?.code ?? '';
@@ -68,7 +70,6 @@ export function agentRenaming(ports: AgentRenamePorts) {
     const find = (id: string): AgentRecord | null => ports.registry()?.find(id as AgentId) ?? null;
     const others = (agent: AgentRecord): readonly AgentRecord[] => ports.registry()?.agentsOf(agent.workspaceId).filter((a) => a.id !== agent.id) ?? [];
     const rootOf = (agent: AgentRecord): string | null => ports.registry()?.workspace(agent.workspaceId)?.path ?? null;
-    const withConfig = <T>(path: string, run: () => Promise<T>): Promise<T> => (ports.withConfig ? ports.withConfig(path, run) : run());
 
     /** Why it cannot move now, or null. */
     const held = (agent: AgentRecord, root: string): string | null => {
@@ -121,17 +122,18 @@ export function agentRenaming(ports: AgentRenamePorts) {
                 undo.push(() => renameRetrying(folder.to, folder.from));
             }
             ports.step?.('config');
-            await withConfig(root, async () => {
-                const path = join(root, 'project.json'), was = await fs.readText(path), config = await renamedConfig(agent, root, to);
-                if (config === null || was === null) return;
-                if (!config.ok) throw new Error(config.reason);
-                if (!config.changed) return;
-                if (config.backup) await fs.writeTextAtomic(join(root, config.backup.name), config.backup.text);
-                await fs.writeTextAtomic(path, config.text);
-                undo.push(() => withConfig(root, async () => {
-                    // Only what was written here is taken back: somebody may have saved something since.
-                    if (await fs.readText(path) === config.text) await fs.writeTextAtomic(path, was);
-                }));
+            // What it was given and what it made of that, the last time: it is asked again when somebody else saved the file meanwhile.
+            let was = null as string | null, written = null as string | null;
+            const config = await changeProjectJson(root, (text) => {
+                const next = text === null ? NOTHING : agentConfigRenamed(text, namesOf(agent), to);
+                [was, written] = next.ok && next.changed ? [text, next.text] : [null, null];
+                return next;
+            });
+            if (!config.ok) throw new Error(config.reason);
+            if (written !== null) undo.push(async () => {
+                // Only what was written here is taken back: somebody may have saved something since.
+                const back = await changeProjectJson(root, (text) => (was !== null && text === written ? { ok: true, text: was, changed: true, backup: null } : NOTHING));
+                if (!back.ok) throw new Error(back.reason);
             });
             ports.step?.('record');
             const instructions = ownFolder(agent) !== null || (agent.instructions === null && folder !== null) ? personaFile(to) : agent.instructions;

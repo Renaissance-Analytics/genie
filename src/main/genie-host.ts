@@ -2819,7 +2819,6 @@ async function main(): Promise<void> {
         tynn: { rename: settingsQueue.rename },
         vaultName: (id, name) => agentKeys.renamed(id, name),
         applyOnStart: (id) => nameChanged?.(id),
-        withConfig,
         log: lifecycleLog,
     });
     await renaming.finish();
