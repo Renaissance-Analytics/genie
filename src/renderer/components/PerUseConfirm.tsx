@@ -46,7 +46,7 @@ export function CloudAccountTry({ account, onTest }: { readonly account: Pick<Ac
     return (
         <div data-account-cloud="" className="flex min-w-0 flex-col items-start gap-1 text-[11px] text-[var(--fg-3)]">
             <span className="break-words">{account.cloud}</span>
-            {test?.state === 'works' ? <span data-account-test="works" role="status" className="break-words text-[var(--success)]">{`It works${test.model === null ? '.' : `: ${test.model} answered.`}`}</span> : null}
+            {test?.state === 'works' ? <span data-account-test="works" role="status" className="break-words text-[var(--success)]">{`It works${test.model === null ? '.' : `. Claude Code started on ${test.model}.`}`}</span> : null}
             {test?.state === 'failed' ? <span data-account-test="failed" role="alert" className="break-words text-[var(--danger)]">{test.reason}</span> : null}
             {onTest ? (
                 <HostButton action="accounts.test" of={account.id} underWay={test?.state === 'running'} type="button" size="xs" variant="ghost" icon="circle-play" data-action="account-test" run={onTest}

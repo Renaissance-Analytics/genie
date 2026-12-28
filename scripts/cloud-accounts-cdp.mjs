@@ -352,7 +352,7 @@ try {
         await click(`${row(work)} [data-action="account-test"]`);
         check(await reads(`${row(work)} [data-action="account-test"]`, /Testing/, 3_000), '5-the-press-shows-at-once');
         await pictures('5a-testing', row(work));
-        check(/us\.example\.sonnet-1 answered/.test(await reads(`${row(work)} [data-account-test="works"]`, /\w/, 60_000) ?? '') && tests() === 1, '5-it-works-and-says-what-answered-after-one-turn', `${await text(p, row(work))} (${tests()} turns)`);
+        check(/us\.example\.sonnet-1[.]/.test(await reads(`${row(work)} [data-account-test="works"]`, /\w/, 60_000) ?? '') && tests() === 1, '5-it-works-and-says-what-it-started-on-after-one-turn', `${await text(p, row(work))} (${tests()} turns)`);
         await pictures('5b-it-works', row(work));
         claudeSays({ uses: 'us.example.sonnet-1', fail: LONG_REFUSAL });
         await click(`${row(work)} [data-action="account-test"]`);
