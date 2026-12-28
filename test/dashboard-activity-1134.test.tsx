@@ -150,16 +150,16 @@ describe('the Activity tab: one row per event, in the Agents table\'s row and gr
     });
 
     it('unseen rows carry the dot; seen ones are dimmed, without it', () => {
-        // Clear is drawn where seeing is possible: the window's store hands its onSee down.
-        const root = tab({ onSee: () => {} });
+        // Clear is drawn where clearing is possible: the window hands its onClear down.
+        const root = tab({ onClear: async () => ({ ok: true }) });
         expect(root.querySelector('[data-activity-row="r1"]')?.getAttribute('data-activity-seen')).toBe('false');
         expect(root.querySelector('[data-activity-row="r1"] [data-activity-unseen]')).not.toBeNull();
         const old = root.querySelector('[data-activity-row="r2"]')!;
         expect(old.getAttribute('data-activity-seen')).toBe('true');
         expect(old.querySelector('[data-activity-unseen]')).toBeNull();
         expect(old.className).toMatch(/opacity-55/);
-        // A seen row has nothing to clear.
-        expect(old.querySelector('[data-activity-clear]')).toBeNull();
+        // A seen row is cleared off the list as well (Tynn #1481).
+        expect(old.querySelector('[data-activity-clear]')).not.toBeNull();
         expect(root.querySelector('[data-activity-row="r1"] [data-activity-clear]')).not.toBeNull();
     });
 
@@ -192,14 +192,14 @@ describe('the Activity tab: one row per event, in the Agents table\'s row and gr
     });
 
     it('the filters: kind chips with their counts, the workspace filter, Clear all; and the footer\'s totals', () => {
-        const root = tab({ onSeeAll: () => {} });
+        const root = tab({ onClear: async () => ({ ok: true }) });
         const chips = [...root.querySelectorAll('[data-activity-kind]')].map((c) => [c.getAttribute('data-activity-kind'), text(c), c.getAttribute('aria-pressed')]);
         expect(chips).toEqual([
             ['all', 'All 9', 'true'], ['replies', 'Replies 2', 'false'], ['plans', 'Plans 2', 'false'], ['flows', 'Flows 1', 'false'],
             ['questions', 'Questions 3', 'false'], ['alerts', 'Alerts 1', 'false'],
         ]);
         expect(root.querySelector('[data-activity-workspace]')).not.toBeNull();
-        expect(text(root.querySelector('[data-activity-clear-all]'))).toContain('Clear all');
+        expect(text(root.querySelector('[data-activity-clear-all]'))).toBe('Clear all 9');
         expect(text(root.querySelector('[data-activity-footer]'))).toContain('9 events · newest first');
         expect(text(root.querySelector('[data-activity-footer]'))).toContain('7 new · 4 need you');
     });
@@ -227,8 +227,8 @@ describe('the Activity tab, used', () => {
     afterEach(() => { act(() => root.unmount()); host.remove(); });
     const click = (el: Element | null) => { expect(el).not.toBeNull(); act(() => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); };
     function draw(view: Partial<SoundCuesView> = {}, props: Partial<Parameters<typeof Dashboard>[0]> = {}) {
-        const calls = { onSee: vi.fn(), onSeeAll: vi.fn(), onOpen: vi.fn<(cue: SoundCue, ids: readonly string[]) => void>(), onOpenItem: vi.fn(), onAnswer: vi.fn() };
-        act(() => root.render(within({ onSee: calls.onSee, onSeeAll: calls.onSeeAll, onOpen: calls.onOpen, ...view }, board({ waiting: waitingOf({ onOpenItem: calls.onOpenItem, onAnswer: calls.onAnswer }), ...props }))));
+        const calls = { onSee: vi.fn(), onClear: vi.fn(async () => ({ ok: true as const })), onOpen: vi.fn<(cue: SoundCue, ids: readonly string[]) => void>(), onOpenItem: vi.fn(), onAnswer: vi.fn() };
+        act(() => root.render(within({ onSee: calls.onSee, onClear: calls.onClear, onOpen: calls.onOpen, ...view }, board({ waiting: waitingOf({ onOpenItem: calls.onOpenItem, onAnswer: calls.onAnswer }), ...props }))));
         return calls;
     }
     const shown = () => [...host.querySelectorAll('[data-activity-row]')].map((r) => r.getAttribute('data-activity-row'));
@@ -252,12 +252,14 @@ describe('the Activity tab, used', () => {
         expect(shown()).toHaveLength(9);
     });
 
-    it('Clear marks that row seen, where it is; Clear all marks every one', () => {
+    it('Clear asks for that row to be taken off; Clear all for every one shown (Tynn #1481)', async () => {
         const calls = draw({}, { initialTab: 'activity' });
         click(host.querySelector('[data-activity-row="r1"] [data-activity-clear]'));
-        expect(calls.onSee).toHaveBeenCalledWith(['r1']);
+        expect(calls.onClear).toHaveBeenLastCalledWith(['r1']);
         click(host.querySelector('[data-activity-clear-all]'));
-        expect(calls.onSeeAll).toHaveBeenCalledTimes(1);
+        expect(calls.onClear).toHaveBeenLastCalledWith(['q1', 'r1', 'p1', 'f1', 's1', 'u1', 'q2', 'r2', 'p2']);
+        expect(calls.onSee).not.toHaveBeenCalled();
+        await act(async () => { await Promise.resolve(); });
     });
 
     it('Open goes to what the row is about, and clears nothing', () => {
@@ -267,6 +269,7 @@ describe('the Activity tab, used', () => {
         expect(calls.onOpen.mock.calls[0]![0].id).toBe('r1');
         expect(calls.onOpen.mock.calls[0]![1]).toEqual(['r1']);
         expect(calls.onSee).not.toHaveBeenCalled();
+        expect(calls.onClear).not.toHaveBeenCalled();
     });
 
     it('Answer opens the question where it is answered; Retry answers the failed update with its own Retry', () => {
