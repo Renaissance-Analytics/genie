@@ -207,19 +207,20 @@ export function agentRenaming(ports: AgentRenamePorts) {
         return others(agent).some((a) => sameName(a.name, name) || sameName(folderOf(a), name)) ? `Tynn calls it ${name}, and another agent here has that name, ${keeps}` : null;
     };
 
-    const followNow = async (id: string): Promise<void> => {
+    const followNow = async (id: string, late: () => boolean): Promise<void> => {
         const agent = find(id), root = agent ? rootOf(agent) : null;
         if (!agent || root === null || !agent.formerNames?.length || agent.renaming !== undefined || ownFolder(agent) === null) return;
         await ports.answers?.();
         const taken = new Set(others(agent).map((a) => folderOf(a).toLowerCase()));
         for (const folder of namesOf(agent)) {
             if (taken.has(folder.toLowerCase()) || !(await there(join(root, '.agents', folder, 'AGENT.md')))) continue;
-            if (folder !== folderOf(agent)) await ports.registry()!.setInstructions(agent.id, personaFile(folder));
+            if (folder !== folderOf(agent) && !late()) await ports.registry()!.setInstructions(agent.id, personaFile(folder));
             return;
         }
     };
 
-    const follow = async (id: string): Promise<void> => { await inTime(followNow(id), FOLLOW_WAIT_MS); };
+    /** Given up, it writes nothing any more: a session may have started on the record as it was. The next start looks again. */
+    const follow = async (id: string): Promise<void> => { let late = false; late = !await inTime(followNow(id, () => late), FOLLOW_WAIT_MS); };
 
     return {
         /** The person gives it another name, on its page. */
