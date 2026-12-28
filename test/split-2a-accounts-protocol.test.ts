@@ -29,12 +29,15 @@ const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const localProof: PreAuth = { kind: 'local', label: 'local', isOwner: true, workspaceId: null, readonly: false };
 const SNAPSHOT: AccountsSnapshot = { providers: [], offers: [{ id: 'offer_1' } as never] };
 const RENAME: AccountsAction = { kind: 'rename', id: 'acct_1', label: 'Work' };
-/** A new account, a new one on somebody's cloud, a program installed for one, and a turn on one, which is paid for (Tynn #752): one rule for all four. */
+const SET_UP = { startUrl: 'https://example.awsapps.com/start', startRegion: 'us-east-1', accountId: '123456789012', role: 'ExampleRole' };
+/** A new account, a new one on somebody's cloud, a program installed for one, a turn on one, which is paid for (Tynn #752), and the AWS profile one needs (Tynn #1462): one rule for all. */
 const ADDS: AccountsAction[] = [
     { kind: 'use-another', method: 'subscription', label: 'Work' },
     { kind: 'add-cloud', label: 'Work', place: { kind: 'bedrock', profile: 'example-work', region: 'us-west-2' } },
     { kind: 'install-program', key: 'cloud:Work' },
     { kind: 'test-account', id: 'acct_1' },
+    { kind: 'add-cloud', label: 'Work', place: { kind: 'bedrock', profile: 'example-work', region: 'us-west-2' }, setUp: SET_UP },
+    { kind: 'set-up-profile', key: 'cloud:Work', setUp: SET_UP },
 ];
 const METHODS = ['accounts.list', 'accounts.act', 'accounts.dismissOffer'] as const;
 const CHANNELS = ['genie:accounts', 'genie:accounts-act', 'genie:switch-offer-dismiss'] as const;
