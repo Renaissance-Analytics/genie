@@ -33,7 +33,9 @@ describe('feature actions as presses', () => {
         expect(JSON.stringify([press, listed])).not.toMatch(/SECRET/i);
         expect(press.of.length).toBeLessThan(80);
         if (listed) expect(listed.work).toEqual(press);
-        for (const value of VALUES) expect([value, pressOfFeature(said(kind, { [value]: 'something else' })).of]).toEqual([value, press.of]);
+        // An old Composer alias is known by its line: that is no value somebody gave, and the mark does not say it.
+        const which: readonly string[] = kind === 'toolchain.composerAlias' ? ['text'] : [];
+        for (const value of VALUES.filter((v) => !which.includes(v))) expect([value, pressOfFeature(said(kind, { [value]: 'something else' })).of]).toEqual([value, press.of]);
     });
     it('another one is another press, and another action on the same one is too', () => {
         const start = (siteId: string) => pressOfFeature({ kind: 'hosting.startSite', siteId });
@@ -45,6 +47,9 @@ describe('feature actions as presses', () => {
         expect(update('8.4')).not.toEqual(pressOfFeature({ kind: 'toolchain.checkUpdates', tool: 'php' }));
         const install = (browsers: string[]) => pressOfFeature({ kind: 'toolchain.installPlaywright', version: '1.60.0', browsers, consent: true });
         expect(install(['chromium'])).not.toEqual(install(['firefox']));
+        const alias = (file: string, text: string) => pressOfFeature({ kind: 'toolchain.composerAlias', file, text, consent: true });
+        expect(alias('/h/.bashrc', 'one')).toEqual(alias('/h/.bashrc', 'one'));
+        expect([alias('/h/.bashrc', 'two'), alias('/h/.profile', 'one')]).not.toContainEqual(alias('/h/.bashrc', 'one'));
         // Read as one list, not run together.
         expect(pressOfFeature({ kind: 'services.use', workspaceId: 'ab', serviceId: 'c' })).not.toEqual(pressOfFeature({ kind: 'services.use', workspaceId: 'a', serviceId: 'bc' }));
     });

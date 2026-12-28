@@ -119,6 +119,8 @@ export const FEATURE_PRESSES = {
     'toolchain.stopCheck': { now: true },
     'toolchain.update': { ...once, ids: (a) => [a.tool, a.version], long: true },
     'toolchain.install': { ...once, ...tool, long: true },
+    // The line itself says which one it is: a file can hold two.
+    'toolchain.composerAlias': { ids: (a) => [a.file, a.text] },
     'toolchain.login': tool,
     'toolchain.startDocker': { long: true },
     'toolchain.repairCli': { ...once, ...tool, long: true },

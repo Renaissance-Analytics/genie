@@ -15,7 +15,8 @@
  *   - Every elevated step is answered in the CLIENT, with that password, typed into the password field Genie shows. A
  *     wrong one first, which must ask again (#973). The password never appears in argv or in any file: a sampler reads
  *     every process's argv while the row runs, and ~/.genie and ci-out are read for it at the end.
- *   - pacman installs php, composer and git, and updates a git the harness holds one version back (#968). The sync is
+ *   - Composer comes from getcomposer.org into Genie's own folder: no password, no package (Tynn #1396).
+ *   - pacman installs php and git, and updates a git the harness holds one version back (#968). The sync is
  *     settled with no partial upgrade: `pacman -Dk` is clean and the new commands run.
  *   - Docker: the image's "installed, daemon inactive" state, then Start; then the real install path after the harness
  *     removes it; then a Genie service (redis) started on it (#970).
@@ -464,8 +465,8 @@ try {
         }
     }
 
-    // 6. PACMAN INSTALLS, each through the in-client prompt: php (unless 5b installed it), composer, git.
-    for (const [tool, pkg] of [['php', 'php'], ['composer', 'composer'], ['git', 'git']].filter(([tool]) => !(tool === 'php' && phpDone))) {
+    // 6. PACMAN INSTALLS, each through the in-client prompt: php (unless 5b installed it), git.
+    for (const [tool, pkg] of [['php', 'php'], ['git', 'git']].filter(([tool]) => !(tool === 'php' && phpDone))) {
         const before = await card(tool);
         if (!before) {
             // No card and no install command anywhere: a language whose section offers only Genie's own builds. A person
@@ -501,6 +502,21 @@ try {
         const steps = await stepsOf(tool);
         if (r.prompted || r.done) track(`${tool}-install-progress`, steps.length > 0 ? 'PASS' : 'RED', 'pacman', steps.length > 0 ? `steps: ${steps.join(' → ')}` : 'the card showed no progress step while it installed');
         else track(`${tool}-install-progress`, 'BLOCKED', 'pacman', 'not reached');
+    }
+
+    // 6b. COMPOSER (Tynn #1396): Genie's own, on the PHP pacman has just installed, with nobody asked for a password.
+    {
+        const c = await card('composer');
+        if (!pkgVersion('php')) track('composer-install', 'BLOCKED', 'none', 'not reached: there is no PHP to run it');
+        else if (c?.tone !== 'not-installed') track('composer-install', 'FAIL', 'none', `CONTROL: the card should start not-installed; it shows ${JSON.stringify(c).slice(0, 200)}`);
+        else {
+            await press('composer', '^Install$');
+            let asked = false;
+            const after = await until(180_000, async () => { asked ||= Boolean(await promptShown()); const now = await card('composer'); return now && now.tone !== 'not-installed' && shows(now) ? now : null; });
+            const answers = out(join(homedir(), '.genie', 'genie2-toolchain', 'composer', 'bin', 'composer'), '--version', '--no-ansi');
+            const good = after && !asked && !pkgVersion('composer') && answers.includes(`Composer version ${after.version}`);
+            track('composer-install', good ? 'PASS' : 'FAIL', 'none', `the card shows ${after?.version ?? 'no version'}; asked for a password ${asked}; pacman -Q composer ${pkgVersion('composer') || 'not installed'}; it answers "${answers.slice(0, 120)}"`);
+        }
     }
 
     // 7. THE SYNC WITHOUT A PARTIAL UPGRADE: every installed package's dependencies are met, and what was installed runs.
