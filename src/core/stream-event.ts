@@ -67,7 +67,7 @@ export type StreamEvent =
      * message). Its text is the WHOLE reply so far, and it takes the place of the agent's message before it in the turn:
      * `core/whole-replies.ts`. Set only by the session that joined them.
      */
-    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; continues?: true; /** Put back from that provider's own file of the conversation (core/put-back.ts, Tynn #1251). */ recoveredFrom?: 'claude' | 'codex' }
+    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; continues?: true; /** Put back from that provider's own file of the conversation (core/put-back.ts, Tynn #1251). */ recoveredFrom?: 'claude' | 'codex'; /** Genie's words for the agent alone: the chat shows this line, and the text in it (Tynn #1119). */ foldedAs?: string }
     /**
      * A queued message's receipt. Separate rows preserve the original message, time and append-only wire. `unconfirmed`:
      * steered into a running turn with an uncertain outcome (Codex, Tynn #440) — maybe delivered, so never sent again.

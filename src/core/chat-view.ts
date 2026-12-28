@@ -101,7 +101,7 @@ export interface ChatMessage {
     read?: number | null;
     /**
      * A PROVIDER SWITCH'S CARRY-OVER (Tynn story #380): the exact text the turn carried above the person's words, drawn
-     * as a collapsed marker that opens to it. Absent on every other message.
+     * as a collapsed marker that opens to it. So is what Genie asked of the agent, with its answer (Tynn #1119). Absent on every other message.
      */
     carried?: string;
     /** Genie switched off an entry of a .codex/config.toml (Tynn #1246): its id, for Put it back while it is off. */
@@ -294,6 +294,8 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     let previous: StreamEvent | undefined;
     // The agent's reply newest in this turn: a row that continues it puts its whole text there (Tynn #1235, core/whole-replies.ts).
     let reply = -1;
+    // What Genie asked of the agent in the turn that runs (Tynn #1119): the answer to it is Genie's, and goes into the same closed line.
+    let asked: { readonly at: number; readonly parts: string[]; reply: string | null } | null = null;
     // The agent's last sign of life: any row that is not the person's own message (Tynn #699).
     let lastOutputAt: number | null = null;
     for (const row of detail.rows) if (!(row.event.kind === 'message' && row.event.speaker === 'you') && row.at !== null && (lastOutputAt === null || row.at > lastOutputAt)) lastOutputAt = row.at;
@@ -301,6 +303,22 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         const e = row.event;
         if (repeatsCompaction(previous, e)) continue;
         if (!(e.kind === 'notice' && e.level === 'debug')) previous = e;
+        // Its turn is over, or somebody else's words went into it (one that waits has not yet): what follows is not the answer to Genie.
+        if (e.kind === 'turn' || e.kind === 'run' || e.kind === 'stopped' || (e.kind === 'message' && e.speaker !== 'agent' && e.pending === undefined) || (e.kind === 'prompt_delivery' && e.status === 'sent')) asked = null;
+        if (e.kind === 'message' && e.foldedAs !== undefined) {
+            if (e.pending && deliveries.get(e.pending.id) === 'discarded') continue;
+            asked = { at: out.length, parts: [e.text], reply: null };
+            out.push({ id: row.id, who: 'system', from: '', text: e.foldedAs, delivered: true, at: row.at, carried: e.text });
+            continue;
+        }
+        if (asked !== null && (e.kind === 'think' || e.kind === 'message')) {
+            if (e.text.trim() === '') continue;
+            if (e.kind === 'message' && asked.reply !== null && continuesReply(e, asked.reply)) asked.parts.pop();
+            asked.parts.push(`${detail.agent.name}${e.kind === 'think' ? ', thinking' : ''}:\n${e.text.trim()}`);
+            asked.reply = e.kind === 'message' ? e.text : null;
+            out[asked.at] = { ...out[asked.at]!, carried: asked.parts.join('\n\n') };
+            continue;
+        }
         if (e.kind === 'stopped') {
             const text = e.by === null ? 'Stopped' : `Stopped by ${e.by}`;
             out.push({ id: row.id, who: 'stopped', from: e.by ?? '', text, delivered: true, at: row.at });

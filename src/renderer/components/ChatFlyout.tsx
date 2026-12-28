@@ -1484,7 +1484,8 @@ const KeptDraft = memo(
 
 /**
  * WHAT A PROVIDER SWITCH CARRIED INTO A TURN (Tynn story #380): "Context carried from <provider> (N turns)", closed until
- * opened, then the exact text the provider was given above the person's words. Never drawn as the person's message.
+ * opened, then the exact text the provider was given above the person's words. Never drawn as the person's message. What Genie
+ * asked of the agent, and the answer to it, is drawn the same way (Tynn #1119).
  */
 export function ChatCarriedRow({ m }: { m: ChatThreadMessage }) {
     return (

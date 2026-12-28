@@ -15,7 +15,7 @@ import { BackgroundCount, touchesBackground } from '../core/background-count.js'
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
-import { askWords, backIn, BringBack, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
+import { askedLine, askWords, backIn, BringBack, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
 import { cutWork, cutWorkWords, type CutWork, type MoveCut } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
@@ -2626,7 +2626,7 @@ export class SessionHost {
                 entry.readingCut = undefined;
                 entry.bring = new BringBack(found.cut, why, {
                     ready: () => reported && session.promptable && !session.held && takesWork(),
-                    ask: (words) => { const queued = session.prompt(words, 'genie'); if (queued !== null) { session.discardPrompt(queued); throw new Error('it was not taken'); } },
+                    ask: (words, again) => { const queued = session.prompt(words, 'genie', null, { foldedAs: askedLine(record.name, again) }); if (queued !== null) { session.discardPrompt(queued); throw new Error('it was not taken'); } },
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },

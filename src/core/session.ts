@@ -3488,6 +3488,8 @@ export interface PromptContext {
      * it is discarded, never kept as a draft the next Restart owes (`#leaveQueuedAsDrafts`). Never written to the row.
      */
     readonly retold?: boolean | undefined;
+    /** Genie's words for the agent alone: the one line the chat shows for them (Tynn #1119). */
+    readonly foldedAs?: string | undefined;
 }
 
 /**
@@ -3522,7 +3524,7 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
     const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {};
     return by === null || by === 'you'
         ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments }
-        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail };
+        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }) };
 }
 
 /**

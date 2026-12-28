@@ -78,6 +78,9 @@ export function askWords(cut: CutWork, how: { readonly why: string; readonly aga
     return out.join('\n');
 }
 
+/** The line the person has of it in the chat: the words are the agent's. */
+export const askedLine = (name: string, again: boolean): string => `Genie asked ${name}${again ? ' once more' : ''} to start its background work again`;
+
 /** The tasks this run reported as started, or as running. A resumed Claude reports what it lost as `stopped`: that is no start. */
 function startedIn(rows: readonly TimedEvent[]): Set<string> {
     return new Set(rows.flatMap(({ event: e }) => (e.kind !== 'notice' ? [] : [...(e.task?.event === 'started' ? [e.task.taskId] : []), ...(e.tasks ?? []).map((t) => t.taskId)])));
@@ -147,7 +150,7 @@ export interface BringBackPorts {
     /** The run can take a turn now, and nothing else holds its work. */
     ready(): boolean;
     /** Opens a turn with these words, ahead of what waits; throws when the provider did not take them. */
-    ask(words: string): void;
+    ask(words: string, again: boolean): void;
     /** What waited goes now. `failed`: the turn failed, and what waited was put aside as not delivered. */
     release(failed: boolean): void;
     /** What waited goes now, into the turn that is running. */
@@ -228,7 +231,7 @@ export class BringBack {
         this.#endedAtAsk = this.#ports.turnsEnded();
         this.#asking = true;
         let taken = true;
-        try { this.#ports.ask(askWords(this.#cut, { why: this.#why, ...(this.#again === undefined ? {} : { again: this.#again }) })); }
+        try { this.#ports.ask(askWords(this.#cut, { why: this.#why, ...(this.#again === undefined ? {} : { again: this.#again }) }), this.#again !== undefined); }
         catch { taken = false; }
         this.#asking = false;
         if (!taken) {
