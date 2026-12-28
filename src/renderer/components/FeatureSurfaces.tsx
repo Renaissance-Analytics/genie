@@ -2119,7 +2119,7 @@ function ComposerPanel({ composer, busy, onAction }: { composer: NonNullable<Too
                 <section className="flex flex-col gap-1 px-5 py-3.5">
                     <h4 className={heading}>{composer.others.length === 1 ? 'Another copy' : 'Other copies'}</h4>
                     {composer.others.map((other) => <p key={other} data-composer-other={other} className={path}>{other}</p>)}
-                    <p className="text-xs text-[var(--fg-3)]">{composer.version !== null ? 'Genie runs its own first; ' : ''}{composer.others.length === 1 ? 'this one is left as it is.' : 'these are left as they are.'}</p>
+                    <p className="text-xs text-[var(--fg-3)]">{composer.version !== null ? 'Genie runs its own first; ' : ''}{composer.others.length === 1 ? `${composer.version !== null ? 'this' : 'This'} one is left as it is.` : `${composer.version !== null ? 'these' : 'These'} are left as they are.`}</p>
                 </section>
             ) : null}
             {composer.aliases.length > 0 ? (

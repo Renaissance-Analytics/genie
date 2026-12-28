@@ -89,12 +89,13 @@ describe('what the Toolchain says of Composer', () => {
     it('another copy is named by its folder, and said to be left as it is', () => {
         const html = render({ tools: [row()], checkedAt: 1, composer: view({ others: ['/usr/bin/composer'] }) });
         expect(html).toContain('data-composer-other="/usr/bin/composer"');
-        expect(words(html)).toMatch(/left as it is/);
+        expect(words(html)).toMatch(/Genie runs its own first; this one is left as it is[.]/);
     });
     it('only another copy here, on their own PHP: one button gets Genie\'s, and it is not called installed by Genie', () => {
         const html = render({ tools: [row({ installed: '2.8.1', latest: '2.8.1' })], checkedAt: 1, composer: view({ version: null, others: ['/usr/bin/composer'] }) });
         expect(html).toContain('data-composer-install');
         expect(words(html)).not.toMatch(/Installed by Genie/);
+        expect(words(html)).toMatch(/This one is left as it is[.]/);
         expect(render({ tools: [row()], checkedAt: 1, composer: view() })).not.toContain('data-composer-install');
     });
     it('the alias: said among the problems, then one card with file, line, where the copy goes and one button each', () => {
