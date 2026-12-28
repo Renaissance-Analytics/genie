@@ -12,7 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { composerDirs } from '../../src/core/php-composer.js';
 import { PHP_RECIPES } from '../../src/core/php-versions.js';
 import { GenieComposer, nodeComposerPorts } from '../../src/main/composer-tool.js';
@@ -78,12 +78,25 @@ writeFileSync(join(project, 'composer.json'), JSON.stringify({
     scripts: { nested: '@composer --version --no-ansi', selfie: '@composer self-update' },
 }));
 
+/** Composer's own output as it is when it was started as Genie's script: each place its file is named, by path or by name, counted. */
+const byItsName = (text: string): { text: string; paths: number; names: number } => {
+    const json = (path: string) => JSON.stringify(path).slice(1, -1).replaceAll('/', '\\/');
+    let paths = 0, names = 0;
+    for (const [from, to] of [[json(phar), json(dirs.script)], [phar, dirs.script]] as const) { const parts = text.split(from); paths += parts.length - 1; text = parts.join(to); }
+    const parts = text.split('composer.phar');
+    names = parts.length - 1;
+    return { text: parts.join(basename(dirs.script)), paths, names };
+};
+
 for (const php of phps) {
     console.log(php.name);
     php.run([phar, 'update', '--no-ansi']);
     for (const args of [['--version'], ['--version', '--no-ansi'], ['show', '--format=json'], ['config', '--list'], ['validate', '--no-check-publish'], ['no-such-command'], ['list', '--format=json'], ['help', 'update'], ['show', 'nobody/nothing']]) {
         const own = php.run([phar, ...args]), ours = php.run([dirs.script, ...args]);
-        const same = own.stdout === ours.stdout && own.stderr === ours.stderr && own.code === ours.code;
+        // Composer writes the script it was started with into its usage lines, and that is Genie's here: the one thing that may differ.
+        const named = byItsName(own.stdout);
+        const same = (own.stdout === ours.stdout || named.text === ours.stdout) && own.stderr === ours.stderr && own.code === ours.code;
+        if (same && own.stdout !== ours.stdout) told(`its own name differs, nothing else: ${named.paths} times the whole path, ${named.names} times the file name (${Buffer.byteLength(own.stdout)} and ${Buffer.byteLength(ours.stdout)} bytes)`);
         check(same, `composer ${args.join(' ')}: the same ${Buffer.byteLength(own.stdout)} bytes, ${Buffer.byteLength(own.stderr)} on stderr, and exit ${own.code}`, same ? '' : `begins ${JSON.stringify(ours.stdout.slice(0, 120))}, exit ${ours.code}; Composer's begins ${JSON.stringify(own.stdout.slice(0, 80))}; stderr ${JSON.stringify(ours.stderr.slice(0, 200))}, Composer's ${JSON.stringify(own.stderr.slice(0, 200))}`);
     }
     // The two the comparison above is for: one that prints a lot, and one that only complains and fails.
