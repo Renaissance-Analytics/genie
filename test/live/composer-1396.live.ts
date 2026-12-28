@@ -15,7 +15,8 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { composerCurrentText, composerDirs, composerScript } from '../../src/core/php-composer.js';
-import { PHP_RECIPES } from '../../src/core/php-versions.js';
+import { catalogVersions } from '../../src/core/php-releases.js';
+import { PhpReleaseFeed } from '../../src/main/php-release-feed.js';
 import { HOST_TOOLS } from '../../src/core/toolchain.js';
 import { GenieComposer, nodeComposerPorts } from '../../src/main/composer-tool.js';
 import { realFancyTermPort } from '../../src/main/fancy-term-port.js';
@@ -62,7 +63,8 @@ const before = sha(join(theirs, 'auth.json'));
 
 const machinePath = process.env['PATH'] ?? '';
 if (WINDOWS) {
-    const version = PHP_RECIPES.map((r) => r.version).find((v) => v.startsWith('8.4.'))!;
+    // As Genie reads them at its start: the list it was built with is out of date the day php.net brings a newer one.
+    const version = catalogVersions(await new PhpReleaseFeed({ platform, fetchText: net.text, now: Date.now, timeoutMs: 60_000 }).refresh()).find((v) => v.startsWith('8.4.'))!;
     const php = await installPhpVersion(version, true, { platform, root: phpVersionsRoot(toolchain), fs: nodePhpVersionsFs(), run: execFileRunner, fetchBytes: net.bytes, fetchText: net.text, cpus: availableParallelism() });
     if (php.kind !== 'installed') { console.log(`no PHP to test with: ${JSON.stringify(php)}`); process.exit(1); }
     process.env['PATH'] = `${php.dir}${delimiter}${process.env['PATH'] ?? ''}`;
