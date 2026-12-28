@@ -37,6 +37,8 @@ export interface AddressContext {
     /** This window's workstation — the machine it is connected to (a remote host's window: that host's name). */
     readonly workstation: string;
     readonly workspaces: readonly AddressWorkspace[];
+    /** Those of them that are hibernated: they keep their number (`addressed`), and have no page. */
+    readonly asleep?: ReadonlySet<string> | undefined;
     readonly agents: readonly AddressAgent[];
     /** A workspace's designed tabs (its `workspace_tabs` setting), when known. */
     readonly tabsOf?: ((workspaceId: string) => ReadonlyArray<{ id: string; name: string }> | undefined) | undefined;
@@ -72,6 +74,18 @@ export function slugify(name: string): string {
 
 const folderOf = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
+/**
+ * EVERY WORKSPACE THAT HAS AN ADDRESS, in the order its number is given by (`web`, `web-2`): the host's own, which only grows at its
+ * end. The hibernated ones are listed apart in a snapshot, each with its `place` in that order.
+ */
+export function addressed({ workspaces, hibernatedWorkspaces }: { readonly workspaces: readonly AddressWorkspace[]; readonly hibernatedWorkspaces?: readonly (AddressWorkspace & { readonly place?: number | undefined })[] | undefined }): AddressWorkspace[] {
+    const all = [...workspaces], asleep = (hibernatedWorkspaces ?? []).filter((h) => !workspaces.some((w) => w.id === h.id));
+    // From the first place on, each lands where it stands. An older host says none: after the others.
+    const placeOf = (w: { readonly place?: number | undefined }): number => w.place ?? Number.MAX_SAFE_INTEGER;
+    for (const w of [...asleep].sort((a, b) => placeOf(a) - placeOf(b))) all.splice(placeOf(w), 0, w);
+    return all;
+}
+
 /** A unique slug per workspace, in list order: never a page word, a repeat gets -2, -3… */
 export function slugsFor(workspaces: readonly AddressWorkspace[]): Map<string, string> {
     const taken = new Set<string>(PAGES);
@@ -85,6 +99,24 @@ export function slugsFor(workspaces: readonly AddressWorkspace[]): Map<string, s
     }
     return out;
 }
+
+/**
+ * THE NAMES IN AGENTS' ADDRESSES (`kestrel@web-2`), with the hibernated workspaces counted: one that sleeps keeps its name, so nobody
+ * else's changes and its mail is not taken for another's (Tynn #1372). The map lists the awake ones alone, for a hibernated one is in no
+ * list; `taken` is what `resolveAddress` (core/inbox.ts) asks so that nobody else answers to its name.
+ */
+export class AwakeSlugs extends Map<string, string> {
+    readonly taken: ReadonlySet<string>;
+    /** `workspaces`: every one, in the registry's own order. */
+    constructor(workspaces: readonly (AddressWorkspace & { readonly asleep: boolean })[]) {
+        const all = slugsFor(workspaces), asleep = new Set(workspaces.filter((w) => w.asleep).map((w) => w.id));
+        super([...all].filter(([id]) => !asleep.has(id)));
+        this.taken = new Set([...all].filter(([id]) => asleep.has(id)).map(([, slug]) => slug));
+    }
+}
+
+/** A workspace's slug, when it has a page here. */
+const slugIn = (ctx: AddressContext, workspaceId: string): string | undefined => (ctx.asleep?.has(workspaceId) ? undefined : slugsFor(ctx.workspaces).get(workspaceId));
 
 /** A workspace's designed tabs by slug (unique, never a tab word or an agent's name there). */
 function tabSlugs(ctx: AddressContext, workspaceId: string): Map<string, string> {
@@ -132,7 +164,7 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
     const params = new URLSearchParams();
     switch (r.surface) {
         case 'workspace': {
-            const slug = slugsFor(ctx.workspaces).get(r.workspaceId);
+            const slug = slugIn(ctx, r.workspaceId);
             if (!slug) return internal;
             let tab = 'dashboard';
             if (VIEW_WORDS.includes(r.view)) tab = r.view;
@@ -151,7 +183,7 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
             return withQuery(`${ws}/${slug}/${tab}`, params);
         }
         case 'files': {
-            const slug = slugsFor(ctx.workspaces).get(r.workspaceId);
+            const slug = slugIn(ctx, r.workspaceId);
             return slug ? `genie://${ws}/${slug}/files` : internal;
         }
         case 'agent': {
@@ -164,7 +196,7 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
             if (r.layout === 'turns') params.set('layout', 'turns');
             const sub = r.tab === 'stream' ? '' : `/${r.tab}`;
             if (agent.workspaceId === OS_WORKSPACE) return withQuery(`${ws}/genie${sub}`, params);
-            const slug = slugsFor(ctx.workspaces).get(agent.workspaceId);
+            const slug = slugIn(ctx, agent.workspaceId);
             if (!slug) return internal;
             return withQuery(`${ws}/${slug}/${agentSegment(ctx, agent)}${sub}`, params);
         }
@@ -260,7 +292,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
         }
     }
     const workspaceId = [...slugsFor(ctx.workspaces)].find(([, slug]) => slug === second)?.[0];
-    if (!workspaceId) return null;
+    if (!workspaceId || ctx.asleep?.has(workspaceId)) return null;
     const wsQuery = q(keep(['files', 'filter', 'line']));
     if (third === undefined || third === 'dashboard') return `genie://workspace/${workspaceId}${wsQuery}`;
     if (VIEW_WORDS.includes(third)) {

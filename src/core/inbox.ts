@@ -128,9 +128,10 @@ export function hibernatedRecipientRefusal(text: string, records: readonly Agent
  * Resolve an address against the roster.
  *
  * An ambiguous name is reported, never guessed: v1 routed `claude:review` to whichever agent registered first, and a
- * message meant for one workspace's reviewer landed in another's. A workspace is matched by its slug or its id.
+ * message meant for one workspace's reviewer landed in another's. A workspace is matched by its slug or its id, but not by an id
+ * that is a hibernated one's slug (`taken`, core/address.ts AwakeSlugs): the slug is what an address shows, so the letter is that one's.
  */
-export function resolveAddress(text: string, roster: readonly AgentRecord[], slugs: ReadonlyMap<string, string> = new Map()): Resolution {
+export function resolveAddress(text: string, roster: readonly AgentRecord[], slugs: ReadonlyMap<string, string> & { readonly taken?: ReadonlySet<string> } = new Map()): Resolution {
     if (text === HUMAN || text === 'you') return { kind: 'human' };
     // The `from` on mail is the sender's id, so the id is an address too: an answer goes back to
     // exactly who wrote, with no name to look up. Resolving is not permission — `reachable` still decides.
@@ -143,7 +144,7 @@ export function resolveAddress(text: string, roster: readonly AgentRecord[], slu
         (r) =>
             r.name.toLowerCase() === name &&
             (address.provider === null || r.provider === address.provider) &&
-            (address.workspace === null || r.workspaceId === address.workspace || workspaceWord(r, slugs) === address.workspace),
+            (address.workspace === null || (r.workspaceId === address.workspace && !slugs.taken?.has(address.workspace)) || workspaceWord(r, slugs) === address.workspace),
     );
     if (matches.length === 0) return { kind: 'none' };
     if (matches.length === 1) return { kind: 'one', id: matches[0]!.id };

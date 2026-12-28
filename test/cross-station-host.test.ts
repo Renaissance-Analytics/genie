@@ -476,7 +476,7 @@ describe('the owner’s rule: received only when the agent is CAPABLE OF RECEIVI
     it('B’s bolt is in a hibernated workspace: refused as nobody there is, never said received, nothing stored; why is in B’s own log (Tynn #1372)', async () => {
         sides.B.asleepWs.add('ws_p8x');
         const r = await sendFromA('bolt@p8x@laptop', 'are you asleep?'), nobody = await sendFromA('nobody@p8x@laptop', 'anyone?');
-        expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/bolt@p8x.*was not delivered/) });
+        expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/bolt@p8x.*it was not delivered/) });
         // The sender reads the same words as for an address nobody ever had.
         const words = (answer: typeof r) => (answer as { reason: string }).reason.replace(/bolt|nobody(?=@)/g, 'X');
         expect(words(r)).toBe(words(nobody));

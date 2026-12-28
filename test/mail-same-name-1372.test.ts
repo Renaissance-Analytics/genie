@@ -123,6 +123,7 @@ describe('the window says the same address as the host', () => {
         const page = 'genie://workspace/client?view=settings', before = addressOf(page, context());
         await sleep('web', true);
         expect([before, addressOf(page, context())]).toEqual(['genie://desk/web-2/settings', 'genie://desk/web-2/settings']);
+        expect(addressOf('genie://workspace/web?view=settings', context())).toBe('genie://workspace/web?view=settings');
         expect(routeOfAddress('genie://desk/web/settings', context())).toBeNull();
         expect(routeOfAddress('genie://desk/web/kestrel', context())).toBeNull();
     });
