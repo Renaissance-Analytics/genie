@@ -2,10 +2,11 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPrivateFile, isOwnerOnlyFile, newPrivateFile, useAclHelper } from '../src/main/private-credentials.js';
 import { PRIVATE_FILE, writeJsonAtomic, writeTextPrivate } from '../src/main/store.js';
 import { WindowsHelper } from '../src/main/windows-helper.js';
+import { ACL_FAILURE } from './helpers/acl-guard.js';
 
 /**
  * A NEW PRIVATE FILE (Tynn #1397): made with its permissions. Where a folder gives it others than it was asked for, it is made
@@ -39,7 +40,12 @@ afterEach(async () => { useAclHelper(undefined); await rm(dir, { recursive: true
 it('a name that is there is refused, and what is there stays', async () => {
     const file = join(dir, 'there');
     await writeFile(file, 'theirs');
-    await expect(createPrivateFile(file)).rejects.toThrow();
+    // Windows' own program was refused, and that is said once: here on purpose, so this test takes the line (helpers/acl-guard.ts).
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+        await expect(createPrivateFile(file)).rejects.toThrow();
+        expect(warned.mock.calls.map(([name]) => name)).toEqual(process.platform === 'win32' ? [ACL_FAILURE] : []);
+    } finally { warned.mockRestore(); }
     expect(await readFile(file, 'utf8')).toBe('theirs');
 }, 60_000);
 
