@@ -212,8 +212,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                         <SettingsLeftBehind provider={provider} left={view.follow.left} onAct={(action) => { void onAccountsAct(action); }} onChoose={onOpenSettings ? () => { setOpen(false); onOpenSettings(); } : undefined} />
                     ) : null}
                     {wayBack ? (
-                        // Whole here (Tynn #1428): beside the chip it may be cut short.
-                        <Callout color={wayBack.switchTo ? 'amber' : 'blue'} icon={<Icon name="info" size="sm" />} data-accounts-way-back="">{wayBack.words}</Callout>
+                        // Whole here (Tynn #1428): beside the chip it may be cut short. No warning in any of the three places.
+                        <Callout color="blue" icon={<Icon name="info" size="sm" />} data-accounts-way-back="">{wayBack.words}</Callout>
                     ) : null}
                     {stillOn.length > 0 ? (
                         /*

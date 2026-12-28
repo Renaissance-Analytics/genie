@@ -456,6 +456,24 @@ describe('on screen', () => {
         await act(async () => { host.querySelector<HTMLButtonElement>('[data-chat-active-out] [data-action="switch-now"]')!.click(); });
         expect(onNow).toHaveBeenCalledTimes(1);
     });
+    it('one piece of news, one colour: Switch back is no warning in the chat nor in the popover; the way out still is', async () => {
+        const OUT: ActiveOutView = { words: 'Account 1 is out. Account 2 has room.', switchTo: { id: C, label: 'Account 2' } };
+        const button = async (view: ActiveOutView) => {
+            await act(async () => { root.render(<ChatFlyout key={view.words} thread={thread(view)} onSend={() => {}} onClose={() => {}} onSwitchAccount={() => {}} onSwitchNow={async () => ({ ok: true })} />); });
+            return host.querySelector<HTMLElement>('[data-chat-active-out] [data-action="switch-account"]')!.className;
+        };
+        expect(await button(OFFER)).not.toContain('--warning');
+        expect(await button(OUT)).toContain('--warning');
+        const box = async (activeOut: ActiveOutView) => {
+            const view = { ...accountsView(KNOWN, [], { claude: A }, {})[0]!, activeOut };
+            await act(async () => { root.render(<AccountsChip key={activeOut.words} view={view} offer={null} now={NOW} onSwitch={() => {}} onAccountsAct={async () => ({ ok: true })} />); });
+            await act(async () => { host.querySelector<HTMLElement>('[data-account-chip="claude"]')!.click(); });
+            return document.querySelector<HTMLElement>('[data-accounts-way-back]')!.className;
+        };
+        const offered = await box(OFFER);
+        expect(offered).not.toMatch(/amber|warning/);
+        expect(offered).toBe(await box(FOLLOW));
+    });
     it('CONTROL: a window that may do nothing has the words and no button', () => {
         const html = renderToStaticMarkup(<ChatFlyout thread={thread(FOLLOW)} onSend={() => {}} onClose={() => {}} />);
         expect(html).toContain(FOLLOW.words);

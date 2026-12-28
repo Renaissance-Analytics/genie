@@ -927,7 +927,7 @@ function ChatFlyoutBody({
                             data-action="switch-account"
                             title={`Make ${thread.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
                             onClick={() => onSwitchAccount(thread.activeOut!.switchTo!.id, ...(thread.activeOut!.back ? ['back' as const] : []))}
-                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs text-[var(--fg-1)] ${thread.activeOut.back ? 'border-[var(--border-1)] hover:bg-[var(--bg-2)]' : `border-[var(--warning)] bg-[var(--warning)]/10 hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}`}
                         >
                             {thread.activeOut.back ? 'Switch back' : `Switch to ${thread.activeOut.switchTo.label}`}
                         </Button>
