@@ -315,6 +315,32 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
     return null;
 }
 
+/** WHICH WORKSPACE AN ADDRESS WAS READ AS (Tynn #1371): kept beside the address, for a name can pass to another workspace and an id cannot. */
+export interface AddressPlace {
+    readonly address: string;
+    readonly workstation: string;
+    readonly workspaceId: string;
+    /** What it was called, for the words once it is gone. */
+    readonly name: string;
+}
+
+/** The workspace this address names now; `null` when it is no page of one here. */
+export function placeOf(address: string, ctx: AddressContext): AddressPlace | null {
+    const m = /^genie:\/\/([^/?]+)\/([^/?]+)/.exec(address);
+    if (!m || m[1]!.toLowerCase() !== ctx.workstation.toLowerCase()) return null;
+    const workspaceId = [...slugsFor(ctx.workspaces)].find(([id, slug]) => slug === m[2] && !ctx.asleep?.has(id))?.[0];
+    const found = ctx.workspaces.find((w) => w.id === workspaceId);
+    return found ? { address, workstation: ctx.workstation, workspaceId: found.id, name: found.name ?? folderOf(found.path) } : null;
+}
+
+/** That address with the name its workspace has now; `null` when the workspace has no page here any more. */
+export function addressAtPlace(place: AddressPlace, ctx: AddressContext): string | null {
+    // Another machine's list says nothing about this one's workspaces: it is read there by its name (rehomeAddress).
+    if (place.workstation.toLowerCase() !== ctx.workstation.toLowerCase()) return place.address;
+    const slug = slugIn(ctx, place.workspaceId);
+    return slug === undefined ? null : place.address.replace(/^(genie:\/\/[^/?]+\/)[^/?]+/, (_all, before: string) => `${before}${slug}`);
+}
+
 /**
  * Leaving a remote host (the two-VM proof, 2026-10-20): the address that named THAT machine names this one, same page —
  * Disconnect on the host's Remote access lands on this machine's Remote access, not the Dashboard. Only `from`'s own

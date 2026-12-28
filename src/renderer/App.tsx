@@ -1403,7 +1403,14 @@ function DesktopApp({ bridge }: AppProps) {
     };
     // An OLD address (genie://workspace/<id>?chat=…, a link, a host navigation) is rewritten in place to the new form.
     const shownAddress = addressContext ? addressOf(route, addressContext) : address;
-    useAddressQualifier(address, shownAddress, addressContext);
+    // The workspace whose page this window was on was removed (Tynn #1371), said until the person closes it. Not where they removed it.
+    const [workspaceGone, setWorkspaceGone] = useState<string | null>(null);
+    const removedHere = useRef<ReadonlySet<string>>(new Set());
+    useAddressQualifier(address, shownAddress, addressContext, (place) => { if (!removedHere.current.has(place.workspaceId) && windowScope.kind !== 'workspace') setWorkspaceGone(place.name); });
+    const removeHere = (id: string) => {
+        removedHere.current = new Set([...removedHere.current, id]);
+        return resolvedBridge!.workspaces.remove(id);
+    };
     // Leaving a remote host: the same page, on this machine.
     useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
     const [features, setFeatures] = useFeatures(resolvedBridge);
@@ -2012,7 +2019,7 @@ function DesktopApp({ bridge }: AppProps) {
               ...(shares ? { onShare: () => { setShare({ workspaceId, name: workspaceLabel(snapshot.workspaces, workspaceId), links: null, minted: null, problem: null, busy: false }); readShares(workspaceId); } } : {}),
               onCancelRemove: () => setWsView((v) => ({ ...v, removePreview: false })),
               onConfirmRemove: () => {
-                  void resolvedBridge.workspaces.remove(workspaceId).then((r) => {
+                  void removeHere(workspaceId).then((r) => {
                       if (r.ok) navigate(DEFAULT_ROUTE);
                       else setWsView((v) => ({ ...v, removePreview: false, lastOutcome: r.reason }));
                   });
@@ -2899,6 +2906,8 @@ function DesktopApp({ bridge }: AppProps) {
             onToggleFilesPin={toggleFilesPin}
             filesPopped={filesPopped}
             filesWaiting={filesWaiting}
+            workspaceGone={workspaceGone}
+            onDismissWorkspaceGone={() => setWorkspaceGone(null)}
             dockNotice={dockNotice?.kind === 'held' ? { ...dockNotice, reason: heldForSeveral(dockNotice.reason, waitingWith(dockNotice, snapshot.agents)) } : dockNotice}
             onDismissDockNotice={() => setDockNotice(null)}
             onFilesDirtyChange={setFilesDirty}
