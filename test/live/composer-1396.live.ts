@@ -121,7 +121,9 @@ const shells = WINDOWS ? [bash, hook, ps5, ...(existsSync(PWSH) ? [ps7] : []), c
 console.log('2. composer require "x/y:^4.0"');
 // One repository with all of them: of two that have a package, Composer looks into the first alone.
 const PACKAGES = { type: 'package', package: ['3.0.0', '4.0.0', '4.2.0', '5.0.0'].map((v) => ({ name: 'x/y', version: v, type: 'metapackage' })) };
+// Without the lock the shell before wrote: with it, Composer keeps what it has and names nothing.
 const fresh = (): void => {
+    for (const left of ['composer.lock', 'vendor']) rmSync(join(project, left), { recursive: true, force: true });
     writeFileSync(join(project, 'composer.json'), JSON.stringify({ name: 'a/b', repositories: [PACKAGES, { 'packagist.org': false }], require: {} }));
 };
 const asked = (): string => (JSON.parse(readFileSync(join(project, 'composer.json'), 'utf8')) as { require?: Record<string, string> }).require?.['x/y'] ?? 'nothing';
