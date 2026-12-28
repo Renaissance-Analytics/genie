@@ -978,16 +978,15 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots
         crate::asked::clear(&ctx.roots);
     }
     publish(&ctx)?;
-    // The program the Start menu's Genie names (forward.rs). One that cannot be written is tried again at the next start.
+    // The program the Start menu's Genie names (forward.rs), and what still names one build made to name it (entries.rs):
+    // before a host is started or a window opened, so that none of them opens Genie past this launcher. One that cannot be
+    // written is tried again at the next start.
     #[cfg(windows)]
     {
-        let ctx = Arc::clone(&ctx);
-        std::thread::spawn(move || {
-            let placed = std::env::current_exe().map_err(|e| e.to_string()).and_then(|me| crate::forward::place(&ctx.roots, &me));
-            if let Err(why) = placed {
-                eprintln!("genie: {why}");
-            }
-        });
+        if let Err(why) = std::env::current_exe().map_err(|e| e.to_string()).and_then(|me| crate::forward::place(&ctx.roots, &me)) {
+            eprintln!("genie: {why}");
+        }
+        crate::entries::correct(&ctx.roots);
     }
     if let Some(old) = handover {
         eprintln!("genie: took over from the launcher {old}");

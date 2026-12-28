@@ -892,6 +892,12 @@ pub fn apply_window(shared: &Shared, roots: &Roots, track: Track) -> Result<(Str
         }
     }
     state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))?;
+    // The client before this one may have named itself for the genie:// links when it started (entries.rs).
+    #[cfg(windows)]
+    if track == Track::Client {
+        let roots = roots.clone();
+        std::thread::spawn(move || crate::entries::correct(&roots));
+    }
     retain(shared, roots, track);
     // The browser runs on a client build: once it has moved, a client build only its old previous needed can go.
     if track == Track::Browser {
