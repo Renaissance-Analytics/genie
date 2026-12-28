@@ -79,6 +79,7 @@ mod on_windows {
 
     #[test]
     fn genies_program_and_its_doctors_are_both_called_genie() {
+        assert_eq!(description(Path::new(env!("CARGO_BIN_EXE_genie"))).as_deref(), Some("Genie"));
         let base = temp_dir("doctor-name");
         let (launcher, copy) = installed(&base);
         assert_eq!(description(&launcher).as_deref(), Some("Genie"));
