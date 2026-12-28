@@ -622,7 +622,7 @@ fn a_client_that_went_back_is_not_said_once_that_build_or_a_later_one_is_in_nor_
     let client_on = |build: &str| {
         let mut st = genie_launcher::state::State::default();
         st.point("client", build, "stable");
-        genie_launcher::state::write_atomic(&r.state_file(), &st).unwrap();
+        genie_launcher::state::change(&r, "test", |now| Ok(*now = st)).unwrap();
     };
     let start = || {
         let shared = genie_launcher::updates::Shared::default();
@@ -1260,7 +1260,7 @@ fn a_failure_kept_over_two_restarts_ends_once_the_host_is_on_that_build() {
     let host_on = |build: &str| {
         let mut st = genie_launcher::state::State::default();
         st.point("host", build, "stable");
-        genie_launcher::state::write_atomic(&r.state_file(), &st).unwrap();
+        genie_launcher::state::change(&r, "test", |now| Ok(*now = st)).unwrap();
     };
     let start = || {
         let shared = genie_launcher::updates::Shared::default();
@@ -1360,7 +1360,7 @@ fn the_went_back_screen_is_dismissed_once_for_every_launcher_after() {
     std::fs::create_dir_all(r.state_file().parent().unwrap()).unwrap();
     let mut st = genie_launcher::state::State::default();
     st.point("host", OLD, "stable");
-    genie_launcher::state::write_atomic(&r.state_file(), &st).unwrap();
+    genie_launcher::state::change(&r, "test", |now| Ok(*now = st)).unwrap();
     let file = r.runtime_dir().join("host-update.json");
     let back = |failed: Value| std::fs::write(&file, json!({"hostUpdate": {"phase": "rolled-back", "from": OLD, "to": NEW, "said": "went back", "at": 7}, "failed": failed}).to_string()).unwrap();
     let start = || {
@@ -1669,6 +1669,27 @@ fn an_install_never_takes_back_a_newer_build_applied_while_it_unpacked() {
     let (r, _l, _feed) = host_update_applied_while_installing("u-install-older", BETWEEN);
     assert_eq!(current(&r, "client"), NEW, "{}", state(&r));
     assert_eq!(current(&r, "browser"), BETWEEN, "what was not updated meanwhile is installed: {}", state(&r));
+}
+
+#[test]
+fn an_update_another_genie_has_just_installed_is_not_applied_a_second_time() {
+    // Applying has found it ready before the other one has written it down; what is installed is looked at again under the lock.
+    let _one = one_at_a_time();
+    let (base, r, key, _feed, _l, _w) = client_applied("u-applied-twice");
+    hold(&r, "installed");
+    let child = installing(&base, &r, &key, NEWER);
+    stands_still(&r, "installed");
+    let applying = {
+        let r = r.clone();
+        std::thread::spawn(move || Wire::hello(&r).call("launcher.apply", json!([{"track": "client"}])))
+    };
+    wait_for("CONTROL: applying waits for the install", 30, || waiting(&r) == 1);
+    let_go(&r, "installed");
+    installed(child);
+    let answer = applying.join().unwrap();
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(answer.to_string().contains("no client update ready"), "{answer}");
+    assert_eq!((current(&r, "client"), quick(&r)), (json!(NEWER), (false, 0)), "installed, and not on trial: {}", state(&r));
 }
 
 #[test]

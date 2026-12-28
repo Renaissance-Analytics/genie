@@ -1,14 +1,22 @@
 //! `state.json`: per track `{current, previous, channel}`, and the install profile. Written to a temporary file in the
 //! same folder and renamed over the old one, so a reader sees the old file or the new one, never a torn one.
+//!
+//! It is changed in one way only, `change` (Tynn #1445): the lock of the operating system on `state.lock` beside it is held
+//! from the read to the write, so what one thread or one `genie` process writes is never undone by another that had read the
+//! file before. Reading needs no lock.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::layout::Roots;
 
 pub const FORMAT: u32 = 1;
+
+/// How long a change waits for the others' to end (each is one read and one write) before it is refused.
+const LOCK_BOUND: Duration = Duration::from_secs(10);
 
 /// `host.current` for a host the launcher adopted but did not start: the single-app install's, at the bridge (L9).
 pub const ADOPTED: &str = "adopted";
@@ -113,7 +121,7 @@ pub fn read(path: &Path) -> Result<State, String> {
     }
 }
 
-pub fn write_atomic(path: &Path, state: &State) -> std::io::Result<()> {
+fn write_atomic(path: &Path, state: &State) -> std::io::Result<()> {
     let dir = path.parent().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no folder"))?;
     std::fs::create_dir_all(dir)?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("state.json");
@@ -132,9 +140,111 @@ pub fn write_atomic(path: &Path, state: &State) -> std::io::Result<()> {
     result
 }
 
-/// One change of the state, `who` asking.
-pub fn change<T>(_roots: &Roots, _who: &str, _what: impl FnOnce(&mut State) -> Result<T, String>) -> Result<T, String> {
-    Err("not built yet".to_string())
+/// THE ONE WAY state.json IS CHANGED: the lock taken, the file read as it is now, `what` run on it, the result written, the
+/// lock let go. `what` does nothing but the change: whatever takes time (unpacking, checking a build, starting or stopping a
+/// program) is done before or after, and the updates' lock (`Context::busy`) may be held around a change but is never taken
+/// inside one (tests/source_guard.rs holds both). Where `what` refuses, or changes nothing, nothing is written. Without the
+/// lock nothing is written either: that is refused, in words. `who` names the caller, for the tests.
+pub fn change<T>(roots: &Roots, who: &str, what: impl FnOnce(&mut State) -> Result<T, String>) -> Result<T, String> {
+    let _lock = Lock::take(roots, who)?;
+    let file = roots.state_file();
+    let mut st = read(&file)?;
+    let before = st.clone();
+    let _held = held(roots, who);
+    let answer = what(&mut st)?;
+    if st != before {
+        write_atomic(&file, &st).map_err(|e| format!("state.json could not be written: {e}"))?;
+    }
+    Ok(answer)
+}
+
+/// The system's exclusive lock on `state.lock`. Opened anew for each change, so it also holds between two threads of one
+/// process; the system lets it go when its process dies. Not state.json itself, which every write replaces.
+struct Lock(std::fs::File);
+
+impl Lock {
+    fn take(roots: &Roots, who: &str) -> Result<Lock, String> {
+        let path = roots.state_lock_file();
+        let cannot = |e: std::io::Error| format!("{} could not be locked: {e}. Nothing was changed.", path.display());
+        std::fs::create_dir_all(&roots.code).map_err(cannot)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path).map_err(cannot)?;
+        let t = Instant::now();
+        let mut waits = false;
+        while !try_lock(&file).map_err(cannot)? {
+            if !waits {
+                waits = true;
+                said_waiting(roots, who);
+            }
+            if t.elapsed() >= LOCK_BOUND {
+                return Err("Another part of Genie is still changing what is installed here. Nothing was changed; try again.".to_string());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(Lock(file))
+    }
+}
+
+/// `false` while another holds it.
+#[cfg(unix)]
+fn try_lock(file: &std::fs::File) -> std::io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(true);
+    }
+    let e = std::io::Error::last_os_error();
+    match e.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => Ok(false),
+        _ => Err(e),
+    }
+}
+
+/// `false` while another holds it.
+#[cfg(windows)]
+fn try_lock(file: &std::fs::File) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_LOCK_VIOLATION};
+    use windows_sys::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY};
+    let mut at: windows_sys::Win32::System::IO::OVERLAPPED = unsafe { std::mem::zeroed() };
+    if unsafe { LockFileEx(file.as_raw_handle(), LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &mut at) } != 0 {
+        return Ok(true);
+    }
+    let e = std::io::Error::last_os_error();
+    match e.raw_os_error().map(|c| c as u32) {
+        Some(ERROR_LOCK_VIOLATION | ERROR_IO_PENDING) => Ok(false),
+        _ => Err(e),
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Closing the file lets go too, but Windows does not say how soon.
+        #[cfg(unix)]
+        unsafe {
+            use std::os::unix::io::AsRawFd;
+            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+        }
+        #[cfg(windows)]
+        unsafe {
+            use std::os::windows::io::AsRawHandle;
+            let mut at: windows_sys::Win32::System::IO::OVERLAPPED = std::mem::zeroed();
+            windows_sys::Win32::Storage::FileSystem::UnlockFileEx(self.0.as_raw_handle(), 0, 1, 0, &mut at);
+        }
+    }
+}
+
+/// For the tests: `who` has found the lock taken (a line of `<data root>/state-waits.txt`).
+fn said_waiting(_roots: &Roots, _who: &str) {
+    #[cfg(feature = "test-keys")]
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(_roots.data.join("state-waits.txt")) {
+        let _ = writeln!(f, "{_who}");
+    }
 }
 
 /// A TEST'S HOLD (test builds only): the first to come to `place` once `<data root>/hold-<place>.txt` is there takes it

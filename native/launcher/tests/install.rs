@@ -64,21 +64,22 @@ fn the_code_root_and_data_root_follow_the_environment_and_each_os() {
 
 #[test]
 fn state_json_is_written_whole_and_points_current_and_previous() {
-    let base = temp_dir("state");
-    let file = base.join("state.json");
+    let r = roots(&temp_dir("state"));
+    let file = r.state_file();
     let mut s = state::read(&file).expect("no file is the empty state");
     assert!(s.tracks.is_empty());
     s.point("host", "2026.11.18-1", "stable");
     s.point("host", "2026.11.25-1", "stable");
-    state::write_atomic(&file, &s).unwrap();
+    state::change(&r, "test", |now| Ok(*now = s)).unwrap();
     let back = state::read(&file).unwrap();
     let host = back.track("host").unwrap();
     assert_eq!(host.current.as_deref(), Some("2026.11.25-1"));
     assert_eq!(host.previous.as_deref(), Some("2026.11.18-1"));
     assert_eq!(host.channel, "stable");
-    // No temporary file is left beside it.
-    let names: Vec<_> = std::fs::read_dir(&base).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names, vec![std::ffi::OsString::from("state.json")]);
+    // No temporary file is left beside it, only the file its changes are locked by.
+    let mut names: Vec<_> = std::fs::read_dir(&r.code).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, vec!["state.json", "state.lock"]);
     std::fs::write(&file, b"not json").unwrap();
     assert!(state::read(&file).is_err());
 }
