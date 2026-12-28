@@ -64,23 +64,99 @@ fn the_code_root_and_data_root_follow_the_environment_and_each_os() {
 
 #[test]
 fn state_json_is_written_whole_and_points_current_and_previous() {
-    let base = temp_dir("state");
-    let file = base.join("state.json");
+    let r = roots(&temp_dir("state"));
+    let file = r.state_file();
     let mut s = state::read(&file).expect("no file is the empty state");
     assert!(s.tracks.is_empty());
     s.point("host", "2026.11.18-1", "stable");
     s.point("host", "2026.11.25-1", "stable");
-    state::write_atomic(&file, &s).unwrap();
+    state::change(&r, "test", |now| Ok(*now = s)).unwrap();
     let back = state::read(&file).unwrap();
     let host = back.track("host").unwrap();
     assert_eq!(host.current.as_deref(), Some("2026.11.25-1"));
     assert_eq!(host.previous.as_deref(), Some("2026.11.18-1"));
     assert_eq!(host.channel, "stable");
-    // No temporary file is left beside it.
-    let names: Vec<_> = std::fs::read_dir(&base).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names, vec![std::ffi::OsString::from("state.json")]);
+    // No temporary file is left beside it, only the file its changes are locked by.
+    let mut names: Vec<_> = std::fs::read_dir(&r.code).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, vec!["state.json", "state.lock"]);
     std::fs::write(&file, b"not json").unwrap();
     assert!(state::read(&file).is_err());
+}
+
+#[test]
+fn a_change_of_the_state_writes_what_changed_and_nothing_when_it_refuses_or_changes_nothing() {
+    let r = roots(&temp_dir("state-change"));
+    state::change(&r, "test", |_| Ok(())).expect("changing nothing is no fault");
+    assert!(!r.state_file().exists(), "nothing changed, nothing written");
+    let why = state::change(&r, "test", |st| {
+        st.point("client", "2026.11.25-1", "stable");
+        Err::<(), _>("no".to_string())
+    });
+    assert_eq!(why, Err("no".to_string()));
+    assert!(!r.state_file().exists(), "refused, nothing written");
+    state::change(&r, "test", |st| Ok(st.point("client", "2026.11.25-1", "stable"))).unwrap();
+    state::change(&r, "test", |st| Ok(st.point("host", "2026.11.25-1", "stable"))).unwrap();
+    let st = state::read(&r.state_file()).unwrap();
+    assert!(st.track("client").is_some() && st.track("host").is_some(), "each change starts from what is there: {st:?}");
+    // A file that is not a state is not written over.
+    std::fs::write(r.state_file(), b"not json").unwrap();
+    assert!(state::change(&r, "test", |st| Ok(st.point("host", "2026.11.26-1", "stable"))).is_err());
+    assert_eq!(std::fs::read(r.state_file()).unwrap(), b"not json");
+}
+
+#[test]
+fn a_change_that_cannot_have_the_lock_is_refused_and_nothing_is_written() {
+    let r = roots(&temp_dir("state-refused"));
+    std::fs::write(r.data.join("hold-first.txt"), b"").unwrap();
+    let first = {
+        let r = r.clone();
+        std::thread::spawn(move || state::change(&r, "first", |st| Ok(st.point("client", "2026.11.25-1", "stable"))))
+    };
+    let held = r.data.join("held-first.txt");
+    common::live::wait_for("the first change stands still", 30, || held.exists());
+    let why = state::change(&r, "second", |st| Ok(st.point("host", "2026.11.25-1", "stable"))).unwrap_err();
+    assert!(why.contains("Nothing was changed"), "{why}");
+    assert!(!r.state_file().exists(), "never written without the lock");
+    std::fs::remove_file(&held).unwrap();
+    first.join().unwrap().expect("the first change went through");
+    let st = state::read(&r.state_file()).unwrap();
+    assert!(st.track("client").is_some() && st.track("host").is_none(), "{st:?}");
+}
+
+/// The system's answers to a lock: those that say the file system has none, and others.
+#[cfg(unix)]
+const NO_LOCKS: &[i32] = &[libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS, libc::ENOLCK];
+#[cfg(unix)]
+const OTHERS: &[i32] = &[libc::EIO, libc::EBADF, libc::EACCES, libc::EINVAL, libc::EWOULDBLOCK, libc::EINTR];
+/// ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION.
+#[cfg(windows)]
+const NO_LOCKS: &[i32] = &[50, 1];
+/// ERROR_ACCESS_DENIED, ERROR_INVALID_HANDLE, ERROR_LOCK_VIOLATION, ERROR_NOT_ENOUGH_MEMORY, ERROR_IO_DEVICE.
+#[cfg(windows)]
+const OTHERS: &[i32] = &[5, 6, 33, 8, 1117];
+
+#[test]
+fn only_a_file_system_without_locks_is_changed_without_one() {
+    let which = |codes: &[i32]| codes.iter().map(|c| state::knows_no_locks(*c)).collect::<Vec<_>>();
+    assert_eq!(which(NO_LOCKS), vec![true; NO_LOCKS.len()], "{NO_LOCKS:?}");
+    assert_eq!(which(OTHERS), vec![false; OTHERS.len()], "{OTHERS:?}");
+    // The same in a change itself. No other test of this file is on such a file system, so what is said once is said here.
+    let r = roots(&temp_dir("state-no-locks"));
+    let answers = |code: i32| std::fs::write(r.data.join("lock-error.txt"), code.to_string()).unwrap();
+    let said = || std::fs::read_to_string(r.data.join("state-no-locks.txt")).unwrap_or_default().lines().count();
+    answers(OTHERS[0]);
+    let why = state::change(&r, "test", |st| Ok(st.point("client", "2026.11.25-1", "stable"))).expect_err("any other error refuses");
+    assert!(why.contains("could not be locked") && why.contains("Nothing was changed"), "{why}");
+    assert!(!r.state_file().exists(), "and writes nothing");
+    assert_eq!(said(), 0);
+    for (track, code) in ["client", "host"].iter().zip(NO_LOCKS) {
+        answers(*code);
+        state::change(&r, "test", |st| Ok(st.point(track, "2026.11.25-1", "stable"))).expect("an install that worked there goes on working");
+    }
+    let st = state::read(&r.state_file()).unwrap();
+    assert!(st.track("client").is_some() && st.track("host").is_some(), "{st:?}");
+    assert_eq!(said(), 1, "said once, not at every change");
 }
 
 #[test]
@@ -198,6 +274,27 @@ fn a_second_install_keeps_the_first_as_previous_and_the_same_build_refuses() {
     assert!(again.contains("not newer"), "{again}");
     let older = install_from(&r, &options(&one, Profile::Both, "stable"), &[verifying(&key)]).unwrap_err();
     assert!(older.contains("not newer"), "{older}");
+}
+
+#[test]
+fn a_build_older_than_the_one_waiting_under_an_adopted_host_is_installed_when_nobody_moved_it_meanwhile() {
+    // An older package is refused against `current` (above). Under an adoption `current` is no build, so this one is checked
+    // and installed; and what was installed is what state.json names, not the newer build that was there all along.
+    let base = temp_dir("older-adopted");
+    let r = roots(&base);
+    let key = throwaway_key();
+    let one = base.join("one");
+    both(&one, &key, "2026.11.25-1");
+    install_from(&r, &options(&one, Profile::Both, "stable"), &[verifying(&key)]).unwrap();
+    state::change(&r, "test", |st| Ok(st.adopt("host"))).unwrap();
+    let two = base.join("two");
+    write_package(&two, &key, &Package::new("client", "2026.11.26-1", client_files()));
+    with_browser(&two, &key, "2026.11.26-1");
+    let mut host = Package::new("host", "2026.11.18-1", host_files());
+    host.with_client = Some("2026.11.26-1");
+    write_package(&two, &key, &host);
+    install_from(&r, &options(&two, Profile::Both, "stable"), &[verifying(&key)]).expect("installs");
+    assert_eq!(state::read(&r.state_file()).unwrap().installed("host").as_deref(), Some("2026.11.18-1"));
 }
 
 fn assert_nothing_landed(r: &Roots, track: Track) {
