@@ -316,7 +316,8 @@ async function personaFolderToRemove(ports: AgentOpsPorts, record: AgentRecord):
     const agentsDir = join(workspace, '.agents');
     const folder = join(agentsDir, folderOf(record));
     const refuse = (where: string): Refusal => ({ ok: false, reason: `${record.name}'s folder ${where} is not inside ${agentsDir}, so Genie will not delete it — unmount the agent instead, which removes no file` });
-    if (!strictlyInside(resolve(agentsDir), resolve(folder))) return refuse(resolve(folder));
+    // Its name as well, where that is not its folder's (Tynn #1277): the handoff moved with the folder goes by the name.
+    for (const at of [folder, join(agentsDir, record.name)]) if (!strictlyInside(resolve(agentsDir), resolve(at))) return refuse(resolve(at));
     const real = await ports.realPath(folder);
     if (real === null) return { ok: true, folder };
     const realAgentsDir = (await ports.realPath(agentsDir)) ?? resolve(agentsDir);
