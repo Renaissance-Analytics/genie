@@ -154,7 +154,7 @@ try {
     // 2. GENIE'S, ON THE PRESS.
     await click(p, `${PANEL} [data-composer-install]`);
     check(await reads(PANEL, /Installed by Genie/, 120_000) !== null, '2-installed-by-genie', await text(p, PANEL));
-    check(await reads(CARD, new RegExp(newest.replaceAll('.', '[.]'))) !== null, '2b-the-host-that-was-running-finds-it-on-its-PATH', await text(p, CARD));
+    check(await reads(CARD, new RegExp(`Composer${newest.replaceAll('.', '[.]')}`)) !== null, '2b-the-host-that-was-running-finds-it-on-its-PATH', await text(p, CARD));
     check(genies('--version', '--no-ansi').includes(`Composer version ${newest}`), '2c-and-it-answers', genies('--version', '--no-ansi'));
     check(readFileSync(theirs, 'utf8') === theirsWas && (await text(p, `${PANEL} [data-composer-other]`)) === theirs, '2d-the-other-copy-is-as-it-was-and-named');
     check(await p.evaluate(() => document.querySelector('[data-problem="composer-alias"]') === null), '2e-CONTROL-no-alias-no-problem');
@@ -181,6 +181,9 @@ try {
     writeFileSync(join(composerDir, 'current.txt'), `version=${OLD}\nnewest=${OLD}\nsha256=${createHash('sha256').update(body).digest('hex')}\n`);
     check(genies('--version', '--no-ansi').includes(`Composer version ${OLD}`), '4-CONTROL-the-older-one-answers');
     await again();
+    // The open tool takes the cards' place: the button is on the card, so the tool is closed first, as a person does.
+    await click(p, '[data-panel-close]');
+    check(await gone(p, '[data-panel-close]', 5_000), '4-CONTROL-the-cards-are-there');
     const update = `${CARD} [data-action="toolchain-update"][data-version="${newest}"]`;
     check(await has(p, update, 60_000), '4b-the-newest-is-offered', await text(p, CARD));
     await shot('5-update-available', CARD);
@@ -190,6 +193,7 @@ try {
 
     // 5. THE PERSON'S OWN PATH.
     if (!WIN) {
+        await click(p, `${CARD} [data-select-tool="composer"]`);
         const profile = join(home, '.profile'), profileText = () => (existsSync(profile) ? readFileSync(profile, 'utf8') : 'no .profile');
         // The open tool takes the cards' place in a window of this width: the button is reached by scrolling, with nothing closed first.
         const covered = await reachable('[data-machine-path-apply]');
