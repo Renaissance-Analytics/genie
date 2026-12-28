@@ -281,7 +281,7 @@ describe('An agent on another workstation writes: its mail starts the armed flow
     const genie = useGenie();
     const STATION = 'st_01m88e0vzh4a36rj22h53hfcwr';
     /** As genie-host wires it, on this Genie's real inbox and scheduler. */
-    const wire = (g: Genie) => startFlowsOnOutsideMail({ inbox: g.services.inbox, agent: (id) => (id === 'agent_atlas' ? { name: 'atlas', workspaceId: WS } : null), scheduler: g.services.flowScheduler });
+    const wire = (g: Genie) => startFlowsOnOutsideMail({ inbox: g.services.inbox, agents: () => [{ id: 'agent_atlas', name: 'atlas', workspaceId: WS }], scheduler: g.services.flowScheduler });
     /** As the cross-station host stores what a station hands it. */
     const arrives = (g: Genie, id: string, from = 'kai@shop') => g.services.inbox.receiveFromStation({ station: STATION, stationName: 'BetaBox', id, from: `peer:${STATION}:${from}` as never, to: 'agent_atlas' as never, text: `hello $(id) ${id}`, sentAt: '2026-10-27T10:00:00.000Z' });
     const mailFlow = (g: Genie, name: string, trigger: Record<string, unknown> = {}) =>
