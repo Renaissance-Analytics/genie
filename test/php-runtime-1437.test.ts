@@ -285,6 +285,9 @@ describe('a security release Genie installs by itself', () => {
         await k.notices.installRuntime(ID, { runtime: async () => ({ ok: false, outcome: 'restart', reason: 'x' }), pass: k.pass });
         expect(k.item().detail).toContain('Restart Windows');
         expect(labels(k.item())).toEqual(['Dismiss']);
+        // A check before that restart changes nothing about it.
+        await k.pass();
+        expect(k.item().detail).toContain('Restart Windows');
     });
 
     it('pressed twice at once it asks for the administrator once', async () => {
@@ -331,6 +334,6 @@ describe('a security release Genie installs by itself', () => {
         } as unknown as DeckAnswerPorts;
         await answerDeck({ kind: 'deck.answer', item, optionId: button.id } as never, ports);
         expect(did).toEqual([`runtime ${ID}`]);
-        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain('installRuntime: async (id) => (await featureNative.php?.patchRuntime?.(id)) ?? false');
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain('installRuntime: (id) => phpPatchNotices.installRuntime(id, { runtime: (version) => featureNative.php!.installVcRuntime!(version), pass: phpPatchPass })');
     });
 });
