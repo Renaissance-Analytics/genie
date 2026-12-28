@@ -118,7 +118,7 @@ describe('the two lists', () => {
     it('what a write leaves half-done is machine, whatever it was writing; a database’s own side files are the database’s', async () => {
         const { classifyDataPath } = await dataRoot();
         for (const left of ['runtime/agents.json.4242.17.tmp', 'runtime/ptys.json.4242.tmp', 'github.json.tmp', 'marketplace-publisher-keys.json.0f8fad5b-d9cb-469f-a165-70867728950e.tmp',
-            'runtime/workspace-trust.json.unreadable', 'keychain-migration.json.corrupt-1700000000000', 'agent-sync.json.corrupt-1700000000000', 'agent-mounts.json.corrupt-1700000000000', 'agent-archive.json.corrupt-1700000000000']) {
+            'runtime/workspace-trust.json.unreadable', 'keychain-migration.json.corrupt-1700000000000', 'agent-credentials.json.corrupt-1700000000000', 'agent-sync.json.corrupt-1700000000000', 'agent-mounts.json.corrupt-1700000000000', 'agent-archive.json.corrupt-1700000000000']) {
             expect(classifyDataPath(left)?.kind, left).toBe('machine');
         }
         expect(classifyDataPath('runtime/knowledge.db-wal')?.path).toBe('runtime/knowledge.db');

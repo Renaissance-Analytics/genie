@@ -214,6 +214,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('tynn-approves.json', 'the agents the person approved in Genie whose start is not finished: the request, never a key (Tynn #1196)'),
     machine('switch-offers.json', 'the account switches offered'),
     machine('switch-back.json', 'the account each provider’s agents go back to once its limit has reset (Tynn #1428)'),
+    machine('agent-credentials.json', 'only as .corrupt-<when>: an agent-credentials/ record that could not be read, set aside beside its folder by the person’s click (Tynn #1277)'),
     machine('agent-sync.json', 'only as .corrupt-<when>: an agent-sync/ list that could not be read, set aside beside its folder (Tynn #1005)'),
     machine('agent-mounts.json', 'only as .corrupt-<when>: an agent-mounts/ list that could not be read, set aside beside its folder (Tynn #1275)'),
     machine('agent-archive.json', 'only as .corrupt-<when>: an agent-archive/ list that could not be read, set aside beside its folder (Tynn #1275)'),
