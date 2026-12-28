@@ -85,6 +85,12 @@ describe('what came while a look ran', () => {
         for (const data of seen) expect(data.toolchain!.node!.managed.map((m) => m.version)).toEqual(['24.23.0']);
     });
 
+    it('a program found at the start of an agent: its row has it', async () => {
+        delete f.versions['codex'];
+        const seen = await lookWith(() => { f.versions['codex'] = '0.9.0'; f.service.toolFound('codex'); });
+        for (const data of seen) expect(row(data, 'codex')).toMatchObject({ installed: '0.9.0' });
+    });
+
     it('CONTROL: what came before a look is in it, and nothing is read a second time', async () => {
         composer = view('2.11.4'); await f.service.refreshComposer();
         const before = looks;
