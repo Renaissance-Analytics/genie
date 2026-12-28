@@ -27,7 +27,9 @@ import { describe, expect, it } from 'vitest';
 // `linux-elevation.ts` runs in genie-host only (Tynn #973): the sudo of an elevated step the person allowed; main never imports it.
 // `legacy-host-start.ts` is engine-launch.ts's own host start, moved there by Tynn #1058 L4 (the single-app install's, until
 // the bridge, L9, deletes it): the same one detached spawn of genie-host, through genie-launch.exe on Windows.
-const SPAWN_HOST = new Set(['src/main/spawn-exec.ts', 'src/main/spawn-host-client.ts', 'src/main/engine-launch.ts', 'src/main/legacy-host-start.ts', 'src/main/spawn-relay.ts', 'src/main/spawn-host.ts', 'src/main/linux-elevation.ts']);
+// `through-launcher-process.ts` is no Genie window (Tynn #1456): a client opened past its launcher starts the launcher, once,
+// and ends. No window of its own waits on that thread, and the launcher must outlive it.
+const SPAWN_HOST = new Set(['src/main/spawn-exec.ts', 'src/main/spawn-host-client.ts', 'src/main/engine-launch.ts', 'src/main/legacy-host-start.ts', 'src/main/spawn-relay.ts', 'src/main/spawn-host.ts', 'src/main/linux-elevation.ts', 'src/main/through-launcher-process.ts']);
 
 /** Still spawning on main, by name. Remove a line when its module moves; never add one. */
 const KNOWN: Readonly<Record<string, string>> = {

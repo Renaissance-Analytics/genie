@@ -40,8 +40,12 @@ export function clientBuildOf(execPath: string): string | null {
     return !build.includes('+') && parseTrackBuild(build) !== null ? build : null;
 }
 
-export function openedPastTheLauncher(_execPath: string, _env: Readonly<Record<string, string | undefined>>): boolean {
-    return false;
+/**
+ * OPENED PAST THE LAUNCHER (Tynn #1456): the client's own program, and no launcher named itself. A shortcut, a genie:// link
+ * and a pressed notice start it so. A development tree and a Genie of one program are not in a client folder.
+ */
+export function openedPastTheLauncher(execPath: string, env: Readonly<Record<string, string | undefined>>): boolean {
+    return clientBuildOf(execPath) !== null && launcherLink(env) === null;
 }
 
 /** How main hands that build to its window's preload (an argument of the page's process). */

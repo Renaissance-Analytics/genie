@@ -1,9 +1,10 @@
 //! THE CONTROL WIRE. JSON lines, the engine protocol's frames (`hello` -> `welcome` | `refused`, `call` -> `result`), on
 //! the named pipe `genie-launcher-<user SID>` (protected DACL: the user and SYSTEM) or `<data root>/runtime/launcher.sock`
 //! (0600), with the token in `<data root>/runtime/launcher.token` (0600) and `launcher.json` `{pid, endpoint, build,
-//! schema}` beside `host.json`. The hello carries an offer on track `launcher` and both sides `negotiate`.
+//! schema, exe}` beside `host.json`. The hello carries an offer on track `launcher` and both sides `negotiate`.
 //!
-//! Methods (L2): `launcher.status`, `launcher.ensureHost`, `launcher.stopHost`, `launcher.openWindow {host}`,
+//! Methods (L2): `launcher.status`, `launcher.ensureHost`, `launcher.stopHost`, `launcher.openWindow {host}` (or
+//! `{url}`, `{show}`),
 //! `launcher.startBrowser`. L5 (the tray, logon and quit): `launcher.attach {pid}` (a client holds its link open and is
 //! told `{kind: event, name: launcher.closeUi}` on it), `launcher.closeUi` ("Just close the UI": every client closes, the
 //! host and the launcher keep running, the host is marked left running), `launcher.shutDown` ("Shut down everything":
@@ -321,6 +322,36 @@ fn start_client(roots: &Roots, args: Vec<String>) -> Result<Value, String> {
     start_component(roots, component("client").ok_or("no client component")?, args)
 }
 
+/// How a link of Genie's own begins.
+pub const GENIE_LINK: &str = "genie://";
+
+/// The client's arguments for what a window is asked for: `{host}`, `{url}` (a genie:// link) or `{show}` (one of the
+/// tray's pages); nothing asked, Genie alone. What it cannot be is refused, never handed on as an option of the client's.
+pub fn window_args(asked: &Value) -> Result<Vec<String>, String> {
+    if let Some(host) = asked["host"].as_str() {
+        if host.starts_with("--") {
+            return Err(format!("'{host}' is not a host's address"));
+        }
+        return Ok(vec!["--host".to_string(), host.to_string()]);
+    }
+    let mut args = vec!["--open-window".to_string()];
+    if let Some(url) = asked["url"].as_str() {
+        if !url.starts_with(GENIE_LINK) {
+            return Err(format!("only a {GENIE_LINK} link opens in Genie, not '{url}'"));
+        }
+        args.push(url.to_string());
+    }
+    if let Some(show) = asked["show"].as_str() {
+        use crate::tray::Action;
+        if ![Action::OpenDeck, Action::OpenSettings, Action::OpenTaskManager].iter().any(|a| a.route() == Some(show)) {
+            return Err(format!("Genie has no page '{show}' to open at"));
+        }
+        args.push("--show".to_string());
+        args.push(show.to_string());
+    }
+    Ok(args)
+}
+
 /// The frames that answer one line.
 pub fn handle_line(ctx: &Context, conn: &mut Connection, line: &str) -> Vec<Value> {
     let Ok(frame) = serde_json::from_str::<Value>(line) else {
@@ -435,11 +466,7 @@ pub fn handle_line(ctx: &Context, conn: &mut Connection, line: &str) -> Vec<Valu
         "launcher.openWindow" => {
             let _g = busy();
             opened(roots);
-            let wanted = args.first().and_then(|a| a["host"].as_str()).map(str::to_string);
-            let started = start_client(roots, match wanted {
-                Some(h) => vec!["--host".to_string(), h],
-                None => vec!["--open-window".to_string()],
-            });
+            let started = window_args(args.first().unwrap_or(&Value::Null)).and_then(|a| start_client(roots, a));
             if let Ok(v) = &started {
                 started_window(ctx, v);
             }
@@ -988,7 +1015,7 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots
 fn publish(ctx: &Context) -> Result<(), String> {
     let runtime = ctx.roots.runtime_dir();
     write_private(&runtime.join("launcher.token"), ctx.token.as_bytes())?;
-    let record = json!({"pid": std::process::id(), "endpoint": ctx.endpoint, "build": LAUNCHER_BUILD, "schema": LAUNCHER_SCHEMA});
+    let record = json!({"pid": std::process::id(), "endpoint": ctx.endpoint, "build": LAUNCHER_BUILD, "schema": LAUNCHER_SCHEMA, "exe": launcher_exe()?});
     write_private(&runtime.join("launcher.json"), record.to_string().as_bytes())
 }
 

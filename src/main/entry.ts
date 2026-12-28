@@ -1,6 +1,8 @@
 import './process-start.js';
 import { app } from 'electron';
 import { entryFor } from '../core/entry-mode.js';
+import { openedPastTheLauncher } from '../core/launcher-link.js';
+import { asksToQuit } from '../core/quit-flag.js';
 import { appUserModelIdFor } from './app-identity.js';
 
 /**
@@ -21,6 +23,9 @@ if (entry === 'doctor') {
     void import('./browser-process.js');
 } else if (entry === 'updater') {
     void import('./updater-process.js');
+} else if (entry === 'main' && !asksToQuit(process.argv) && openedPastTheLauncher(process.execPath, process.env)) {
+    // Started from the Start menu, a link or a notice, with no launcher behind it: the launcher opens Genie (Tynn #1456).
+    void import('./through-launcher-process.js');
 } else {
     void import('./main.js');
 }
