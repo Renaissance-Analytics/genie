@@ -1,4 +1,4 @@
-import { agentShells } from './agent-shells.js';
+import { agentShells, type AgentShell } from './agent-shells.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
@@ -32,6 +32,9 @@ export class BackgroundCount {
         }
         return this.#count;
     }
+
+    /** What still runs, by kind (Tynn #1428). */
+    kinds(_rows: readonly TimedEvent[]): readonly AgentShell['kind'][] { return []; }
 
     /** How many times the ledger was read (the test's count). */
     get scans(): number {

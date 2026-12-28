@@ -43,6 +43,7 @@ export interface MoveState {
     /** {@link MOVE_BOUND_MS} is over; `last`: {@link MOVE_EDIT_MS} too. */
     readonly due: boolean;
     readonly last: boolean;
+    readonly quiet?: boolean | undefined;
 }
 
 export function moveWhen(s: MoveState): MoveWhen {
@@ -59,10 +60,10 @@ export function moveWhen(s: MoveState): MoveWhen {
 }
 
 /** What it waits for with no time limit: the header says so. */
-export type MoveAfter = 'answer' | 'message' | 'account';
+export type MoveAfter = 'answer' | 'message' | 'account' | 'quiet';
 export const moveAfter = (when: MoveWhen): MoveAfter | undefined => (when === 'answer' || when === 'message' || when === 'account' ? when : undefined);
 
-const AFTER: Record<MoveAfter, string> = { answer: ' after you answer', message: ' with your next message', account: ' once it is ready' };
+const AFTER: Record<MoveAfter, string> = { answer: ' after you answer', message: ' with your next message', account: ' once it is ready', quiet: '' };
 
 /** The account line of an agent that is not staying: the header's and the Dashboard's words, and what they mean, on hover. */
 export function accountLine(a: { readonly label: string; readonly movesTo?: string | undefined; readonly after?: MoveAfter | undefined; readonly restarting?: boolean | undefined }): { words: string; title: string; warn: boolean } {

@@ -17,7 +17,7 @@ export type AccountsAction =
      * Switch to THIS account, by its id (the review of #2139): the host makes it active when Claude Code says it is signed in,
      * and signs it in in the browser (active once it is) only when it is not.
      */
-    | { readonly kind: 'switch'; readonly id: string; readonly perUse?: true }
+    | { readonly kind: 'switch'; readonly id: string; readonly perUse?: true; readonly way?: 'out' | 'back' }
     /** Tynn #1011: sign in in the browser (prism-acp login()); never a terminal. */
     | { readonly kind: 'sign-in'; readonly id: string }
     /** Stop it, or put away one that already failed (Tynn #1160). */

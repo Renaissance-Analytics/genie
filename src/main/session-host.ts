@@ -2117,6 +2117,12 @@ export class SessionHost {
         return view && this.#heldOnActiveRun(entry, entry.provider) ? { activeOut: view } : {};
     }
 
+    /** Genie goes back to an account (Tynn #1428): so far a switch like any other. */
+    goesBack(_provider: string, _to: { readonly id: string; readonly words: string } | null): void { /* the old switch */ }
+    setBackOffer(_provider: string, _view: import('../core/active-out.js').ActiveOutView | null): void { /* offered nowhere yet */ }
+    saysWentBack(_provider: string, _words: string): void { /* said nowhere yet */ }
+    following(_provider: string): Array<{ readonly name: string; readonly does: string }> { return []; }
+
     accountChanged(provider: string): void {
         // Another account now: who went back from the one before is no news of this switch.
         if (this.#failedMove.get(provider)?.to.id !== this.#activeAccount?.(provider)?.id && this.#failedMove.delete(provider)) this.#movesChanged();

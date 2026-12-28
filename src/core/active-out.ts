@@ -63,6 +63,7 @@ export interface ActiveOutInput {
     readonly known: readonly ActiveOutAccount[];
     readonly choice: ActiveOutChoice;
     readonly room: (accountId: string) => AccountRoom;
+    readonly prefer?: string | null;
 }
 
 /** What the setting does now: nothing while the active account has room; else the other account with the MOST room that is not signed out. */
@@ -107,6 +108,9 @@ export function activeOutWords(out: ActiveOut, provider = 'claude'): string {
 export interface ActiveOutView {
     readonly words: string;
     readonly switchTo?: { readonly id: string; readonly label: string };
+    readonly back?: true;
+    readonly moveNow?: true;
+    readonly calm?: true;
 }
 
 export function activeOutView(out: ActiveOut, provider = 'claude'): ActiveOutView | null {

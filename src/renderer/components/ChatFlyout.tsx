@@ -380,6 +380,7 @@ export interface ChatFlyoutProps {
     onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
     /** Tynn #1089: `Switch to <account>` on the active-out line — the normal switch (`accounts.act` switch). */
     onSwitchAccount?: ((accountId: string) => void) | undefined;
+    onSwitchNow?: (() => Promise<{ readonly ok: boolean; readonly reason?: string }>) | undefined;
     /** Tynn #1089: Send all, one message at a time with a result each (core/send-all.ts); `sending` is how far it is. */
     onSendAllKept?: ((items: readonly import('../../core/send-all.js').SendAllItem[]) => void) | undefined;
     sending?: import('../../core/send-all.js').SendAllState | null | undefined;
