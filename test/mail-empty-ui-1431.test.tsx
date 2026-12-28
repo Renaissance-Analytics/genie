@@ -230,6 +230,70 @@ describe('Empty', () => {
         expect(chips()).toContain('billing-portal 140*');
     });
 
+    describe('the question closed while they go', () => {
+        const closings: ReadonlyArray<readonly [string, () => void]> = [
+            ['Escape', () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }],
+            ['the cross', () => at('[data-mail-question] [aria-label="Close"]').click()],
+        ];
+        const deleting = async (over: Port = {}) => {
+            const m = both(), go = held<MailCame>();
+            await draw(m, { remove: go.ask, ...over });
+            await press('[data-mail-show="ws-b"]');
+            await press('[data-action="mail-empty"]');
+            await press('[data-action="mail-empty-confirm"]');
+            return { m, go, ids: m.whose().workspaces.find((w) => w.workspaceId === 'ws-b')!.ids };
+        };
+        const close = (by: () => void) => act(async () => { by(); await settle(); });
+
+        it.each(closings)('by %s: it goes on and the page says so; then the list and the counts are without them', async (_, by) => {
+            const { m, go, ids } = await deleting();
+            expect(there('[data-mail-emptying]')).toBe(false);
+            await close(by);
+            expect(there('[data-mail-question]')).toBe(false);
+            expect(words('[data-mail-emptying]')).toBe('Deleting 240 mails of billing-portal');
+            expect(at<HTMLElement>('[data-mail-emptying]').querySelector('.animate-spin')).not.toBeNull();
+            await go.answer(await m.remove(ids, 'ws-b'));
+            expect(there('[data-mail-emptying]')).toBe(false);
+            expect(words('[data-mail-total]')).toBe('Genie Mail · 16 mails');
+            expect(rows()).toHaveLength(16);
+        });
+
+        it('STOPPED THEN: why is on the page until it is put away, with the counts as they are', async () => {
+            const { m, go, ids } = await deleting();
+            await close(closings[0]![1]);
+            const came = await m.remove(ids.slice(0, 100), 'ws-b');
+            await go.answer({ ...came, done: { did: 'delete', asked: 240, left: 140, problem: 'fetch failed' } });
+            expect(words('[data-mail-emptying]')).toBe('Deleting 240 mails of billing-portal stopped: fetch failed. 140 of the 240 are still here.');
+            expect(at<HTMLElement>('[data-mail-emptying]').getAttribute('role')).toBe('alert');
+            expect(chips()).toContain('billing-portal 140*');
+            await press('[data-action="mail-emptying-dismiss"]');
+            expect(there('[data-mail-emptying]')).toBe(false);
+        });
+
+        it('refused then, with the page left as well: it is there when the page is opened again', async () => {
+            const { go } = await deleting();
+            await close(closings[1]![1]);
+            act(() => root.unmount());
+            root = createRoot(host);
+            await go.fail('the connection closed');
+            await draw(both());
+            expect(words('[data-mail-emptying]')).toContain('Deleting 240 mails of billing-portal stopped: the connection closed');
+            await press('[data-action="mail-emptying-dismiss"]');
+        });
+
+        it('the next question does not say why another one stopped', async () => {
+            const { go } = await deleting();
+            await go.fail('fetch failed');
+            expect(words('[data-action-refused="mail.delete"]')).toContain('fetch failed');
+            await press('[data-action="mail-empty-cancel"]');
+            await press('[data-mail-show="ws-s"]');
+            await press('[data-action="mail-empty"]');
+            expect(words('[data-mail-question]')).toContain('Delete all 16 mails of storefront?');
+            expect(there('[data-action-refused="mail.delete"]')).toBe(false);
+            expect(there('[data-mail-emptying]')).toBe(false);
+        });
+    });
+
     it('how many are left is not known: no number is made up', async () => {
         const done: GenieMailDone = { did: 'delete', asked: 256, left: null, problem: 'connect ECONNREFUSED' };
         await draw(both(), { remove: async () => ({ done, list: null }) });
@@ -295,6 +359,16 @@ describe('Pick', () => {
         expect(m.pool.map((x) => x.id)).toContain('b99');
     });
 
+    it('why the picked of one did not go is not said over another one’s', async () => {
+        await draw(both(), { remove: async () => { throw new Error('fetch failed'); } });
+        await press('[data-action="mail-pick"]');
+        await press('[data-mail-item="s0"]');
+        await press('[data-action="mail-delete-picked"]');
+        expect(words('[data-action-refused="mail.delete"]')).toContain('fetch failed');
+        await press('[data-mail-show="ws-b"]');
+        expect(there('[data-action-refused="mail.delete"]')).toBe(false);
+    });
+
     it('put away with its cross, the rows open mail again', async () => {
         await draw(both());
         await press('[data-action="mail-pick"]');
@@ -338,6 +412,16 @@ describe('the open mail', () => {
             act(() => root.unmount());
             root = createRoot(host);
         }
+    });
+
+    it('deleted while the person went to another page: they are not taken back', async () => {
+        const m = both(), go = held<MailCame>();
+        await draw(m, { openId: 'b0', remove: go.ask });
+        await press('[data-action="mail-delete-open"]');
+        act(() => root.unmount());
+        root = createRoot(host);
+        await go.answer(await m.remove(['b0'], null));
+        expect(opened).toEqual([]);
     });
 
     it('over the list on a narrow page: what acts on the list is not there to press', async () => {
