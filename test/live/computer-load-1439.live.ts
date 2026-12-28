@@ -29,7 +29,8 @@ const alive = (pid: number): boolean => { try { process.kill(pid, 0); return tru
 
 const dir = mkdtempSync(join(tmpdir(), 'genie-1439-'));
 const used = (who: string): number => { try { return readdirSync(join(dir, who)).reduce((n, f) => n + Number(readFileSync(join(dir, who, f), 'utf8')), 0); } catch { return 0; } };
-/** Busy for so many milliseconds of its own CPU, then its own account of it. */
+/** Busy for so many milliseconds of its own CPU, then its own account of it. What it uses to end, and its console window's program on Windows, is
+ *  not in that account (10 to 25 ms a program), so it is busy for most of a second. */
 writeFileSync(join(dir, 'busy.mjs'), `import { mkdirSync, writeFileSync } from 'node:fs';
 const [, , who, ms] = process.argv; const me = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
 while (me() < Number(ms)); mkdirSync(who, { recursive: true }); writeFileSync(who + '/' + process.pid + '-' + Date.now(), String(me()));`);
@@ -41,7 +42,7 @@ const run = (file, args) => new Promise((r) => { const c = spawn(file, args, { s
 createInterface({ input: process.stdin }).on('line', async (line) => {
   const [what, a, b, c] = line.split(' ');
   if (what === 'quick') for (let i = 0; i < Number(a); i += 1) await run(win ? process.env.ComSpec : '/bin/true', win ? ['/d', '/c', 'exit'] : []);
-  if (what === 'busy') await Promise.all([0, 1].map(async () => { for (let i = 0; i < Number(a) / 2; i += 1) await run(node, [c, b, '300']); }));
+  if (what === 'busy') await Promise.all([0, 1].map(async () => { for (let i = 0; i < Number(a) / 2; i += 1) await run(node, [c, b, '800']); }));
   if (what === 'detach') { const d = spawn(node, [a, '--password', 'hunter22-made-up'], { stdio: 'ignore', detached: true, windowsHide: true }); d.unref(); console.log('pid ' + d.pid); }
   if (what === 'end') process.exit(0);
   console.log('done ' + what);
@@ -146,7 +147,7 @@ await Promise.all([first, second]);
 await sleep(24_000);
 for (const [who, a] of [['nova', nova], ['orla', orla]] as const) {
     const said = used(`u-${who}`), counted = total(`agent:${a.id}`) - base[who];
-    check(said > 1000 && Math.abs(counted - said) < Math.max(0.08 * said, 400), `${who}: programs under a second are in the agent’s CPU`, `their own account ${Math.round(said)} ms, counted ${Math.round(counted)} ms`);
+    check(said > 1000 && Math.abs(counted - said) < 0.05 * said, `${who}: programs under a second are in the agent’s CPU`, `their own account ${Math.round(said)} ms, counted ${Math.round(counted)} ms`);
 }
 
 // A TERMINAL AND A KEPT PROCESS OF THE AGENT, and what they start.

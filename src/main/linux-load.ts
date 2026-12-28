@@ -18,7 +18,7 @@ export interface LinuxPorts {
     readonly rmdir: (path: string) => void;
     readonly write: (path: string, text: string) => void;
     readonly now: () => number;
-    /** How long a look took, for the pause after it. */
+    /** The processor time this process has used: what a look cost, for the pause after it. By the wall's clock a busy computer would be looked at less. */
     readonly clock: () => number;
     readonly later: (fn: () => void, ms: number) => () => void;
     readonly pid: number;
@@ -31,7 +31,8 @@ const TICK_MS = 10;
 const PAGE = 4096;
 const GROUPS = '/sys/fs/cgroup';
 const GROUP = 'genie-agent-';
-export const NOT_SEEN = 'programs that ended within two seconds: their CPU is with who started them, their number is not; one that was started detached and ended that fast is only in what nobody is named for';
+/** `ms`: how long it had not looked. */
+const notSeen = (ms: number): string => `programs that ended within ${ms <= EVERY_MS ? 'two' : Math.ceil(ms / 1000)} seconds: their CPU is with who started them, their number is not; one that was started detached and ended that fast is only in what nobody is named for`;
 
 /** `name`: another one when the program became another by exec. */
 interface Known { readonly name: string; readonly command: string | null; readonly system: boolean }
@@ -41,7 +42,7 @@ export function realLinuxPorts(): LinuxPorts {
         read: (path) => { try { return readFileSync(path, 'latin1'); } catch { return null; } },
         list: (path) => { try { return readdirSync(path); } catch { return []; } },
         mkdir: (path) => { mkdirSync(path); }, rmdir: (path) => { rmdirSync(path); }, write: (path, text) => { writeFileSync(path, text); },
-        now: Date.now, clock: () => performance.now(),
+        now: Date.now, clock: () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; },
         later: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return () => { clearTimeout(t); }; },
         pid: process.pid, uid: process.getuid?.() ?? -1,
     };
@@ -62,6 +63,7 @@ export class LinuxLoad implements LoadReader {
     #run = 0;
     #known = new Map<string, Known>();
     #made = 0;
+    #pause = EVERY_MS;
     readonly #groups = new Map<string, string>();
     readonly #base: string | null;
     readonly #boot: number;
@@ -76,11 +78,14 @@ export class LinuxLoad implements LoadReader {
 
     start(on: Parameters<LoadReader['start']>[0]): void {
         const run = `l${(this.#run += 1)}`;
+        let first = true;
         const look = (): void => {
             const from = this.ports.clock();
             try { on.reading(this.#read(run)); } catch (error) { this.#stop = null; on.ended(error instanceof Error ? error.message : String(error)); return; }
-            // Under one percent of one processor, with thousands of programs too.
-            this.#stop = this.ports.later(look, Math.max(EVERY_MS, (this.ports.clock() - from) * 150));
+            // Under one percent of one processor, with thousands of programs too. The first look reads every command line, once: that is no measure.
+            this.#pause = first ? EVERY_MS : Math.max(EVERY_MS, (this.ports.clock() - from) * 150);
+            first = false;
+            this.#stop = this.ports.later(look, this.#pause);
         };
         this.#stop = this.ports.later(look, 0);
     }
@@ -142,7 +147,7 @@ export class LinuxLoad implements LoadReader {
             run, atMs: ports.now(), cores: availableParallelism(), busyMs: busy, memoryBytes: memory, memoryUsedBytes: Math.max(0, memory - free), processes, groups, reapers,
             commandOf: (pid, startedAtMs) => known.get(`${pid}@${startedAtMs}`)?.command ?? null,
             cookieOf: (pid) => (ports.read(`/proc/${pid}/environ`) ?? '').split('\0').find((e) => e.startsWith(COOKIE))?.slice(COOKIE.length) ?? null,
-            notSeen: [NOT_SEEN],
+            notSeen: [notSeen(this.#pause)],
         };
     }
 
