@@ -90,6 +90,8 @@ export interface ClaudeSignInPorts {
     readonly cloudNotes?: (place: CloudPlace, label: string) => readonly string[];
     readonly logout: (configDir: string, options?: { signal?: AbortSignal }) => Promise<void>;
     readonly describe: (configDir: string) => Promise<{ readonly signedIn: boolean }>;
+    /** The test turn on that account, which costs money, ended with its process (Tynn #752). False: it is still in the folder. */
+    readonly endTest?: (id: string) => Promise<boolean>;
     /** How many agent runs are in that folder now (one still stopping included): a folder is never removed under one. */
     readonly inUse: (configDir: string) => number;
     /** Take Over windows open in that folder (Tynn #1183). */
@@ -602,6 +604,8 @@ export class ClaudeSignIns {
         if (this.busy(configDir)) return { ok: false, reason: `${account.label} is signing in right now. Cancel that first.` };
         const using = this.#stillUsed(configDir);
         if (using !== null) return { ok: false, reason: using };
+        const testing: Result = { ok: false, reason: `The test turn on ${account.label} is still ending. Try again in a moment.` };
+        if ((await this.#p.endTest?.(id)) === false) return testing;
         let gone = false;
         try { await this.#p.logout(configDir); } catch (error) {
             // A folder that is not there holds no sign-in: what is left is to forget the account (a removal finished elsewhere).
@@ -616,6 +620,7 @@ export class ClaudeSignIns {
             }
             if (signedIn) { this.#p.tell(`${account.label} is still signed in, so Genie kept it.`); return { ok: true }; }
         }
+        if ((await this.#p.endTest?.(id)) === false) return testing;
         // Asked again after the waits above: a run that came into the folder meanwhile keeps it.
         const now = this.#stillUsed(configDir);
         if (now !== null) return { ok: false, reason: now };

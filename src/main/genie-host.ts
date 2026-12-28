@@ -1981,7 +1981,7 @@ async function main(): Promise<void> {
             readLive(provider);
         },
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
-        forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.(); },
+        forget: async (id) => { await accounts.forget(id); await cloudTests.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.(); },
         open: async (url, context) => {
             const ui = context ? featureCallers.presentation(context) : null;
             if (!ui?.openExternal) throw new Error('Open Genie on this machine to sign in: the sign-in page opens in this machine\'s browser.');
@@ -1994,6 +1994,7 @@ async function main(): Promise<void> {
         agents: () => host.runningOf(own),
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
+        endTest: (id) => cloudTests.end(id),
         takeOversIn: (configDir) => takeOverHost.openIn(configDir),
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.
         ended: () => { host.launchUnblocked(); },
@@ -2135,7 +2136,11 @@ async function main(): Promise<void> {
                 readLive(target.provider);
                 accountsChangedNow?.();
             }
-            else if (action.kind === 'test-account') { const account = accounts.get(action.id); return account ? cloudTests.run(account) : { ok: false, reason: 'Genie does not know that account.' }; }
+            else if (action.kind === 'test-account') {
+                const account = accounts.get(action.id);
+                if (!account) return { ok: false, reason: 'Genie does not know that account.' };
+                return account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? { ok: false, reason: `${account.label} is being signed in or removed right now.` } : cloudTests.run(account);
+            }
             else if (action.kind === 'read-usage') {
                 // Tynn #1084: the panel opening (each account under the 15-min rules), or "Check usage now" (that one, at once).
                 // Answered at once: "Reading usage…" and then the result reach the windows as the accounts change.
@@ -2153,7 +2158,7 @@ async function main(): Promise<void> {
                 if (moved === 0) return { ok: false, reason: 'No agent is waiting to move to the active account.' };
                 accountsChangedNow?.();
             }
-            else { await accounts.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); cloudTests.forget(action.id); refusedSignIns.forget(action.id); saveBoardNow?.(); }
+            else { await accounts.forget(action.id); await cloudTests.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); refusedSignIns.forget(action.id); saveBoardNow?.(); }
             return { ok: true };
         } catch (error) {
             return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -4250,7 +4255,7 @@ async function main(): Promise<void> {
             // A review first: it ends because Genie stops, and is told as that.
             flowsService.builtins()?.quit();
             // A reading of an account beside them: it may be renewing that sign-in, so it ends by itself when it can (Tynn #1378).
-            await Promise.all([Promise.race([host.stopAll().then(() => host.drained(2_000)), bound]).catch(() => undefined), cliReadings.close(QUIT_READING_MS), claudeSignIns.quit()]);
+            await Promise.all([Promise.race([host.stopAll().then(() => host.drained(2_000)), bound]).catch(() => undefined), cliReadings.close(QUIT_READING_MS), claudeSignIns.quit(), cloudTests.quit()]);
             clearInterval(agentsLeft);
             stopping.step('terminals', terminalHost.list().length);
             // ITS TERMINALS (§7.1: nothing Genie spawned outlives it; Tynn #953): this host holds them, so it ends them, never

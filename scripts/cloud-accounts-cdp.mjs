@@ -289,6 +289,8 @@ try {
         await pictures('4-account-in-use', row(work));
 
         // 5. THE TEST TURN.
+        // As long as a provider's refusals are, with a name in it that no line can break; Genie keeps the first 300 characters.
+        const LONG_REFUSAL = 'API Error: 403 This profile may not use this model. User: arn:aws:sts::000000000000:assumed-role/ExampleWorkDeveloperAccessForModels/person@example.invalid is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-west-2:000000000000:inference-profile/us.example.sonnet-1 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action. Ask the administrator of the account for access to this model.';
         const tests = () => starts().filter((c) => c.test && c.cloud).length;
         check(tests() === 0, '5-control-no-turn-was-paid-for-before-the-press', tests());
         claudeSays({ uses: 'us.example.sonnet-1', delayMs: 25_000 });
@@ -297,7 +299,7 @@ try {
         await pictures('5a-testing', row(work));
         check(/us\.example\.sonnet-1 answered/.test(await reads(`${row(work)} [data-account-test="works"]`, /\w/, 60_000) ?? '') && tests() === 1, '5-it-works-and-says-what-answered-after-one-turn', `${await text(p, row(work))} (${tests()} turns)`);
         await pictures('5b-it-works', row(work));
-        claudeSays({ uses: 'us.example.sonnet-1', fail: 'API Error: 403 This profile may not use this model.' });
+        claudeSays({ uses: 'us.example.sonnet-1', fail: LONG_REFUSAL });
         await click(`${row(work)} [data-action="account-test"]`);
         check(/may not use this model/.test(await reads(`${row(work)} [data-account-test="failed"]`, /\w/, 60_000) ?? ''), '5-one-that-fails-says-the-providers-words', await text(p, row(work)));
         await pictures('5c-it-failed', row(work));

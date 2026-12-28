@@ -23,6 +23,10 @@ export interface CloudTestOptions {
 
 /** Claude Code tries a refused request again by itself for a while. */
 const TEST_MS = 2 * 60_000;
+/** A turn that is cut off costs money until its process is gone: it gets no more than this to go by itself. */
+const CUT_MS = 2_000;
+/** How long whoever needs the account's folder waits for that process, at most. */
+const GONE_MS = 15_000;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /** The smallest model the account names; none named, Claude Code's own choice. */
 const smallest = (place: CloudPlace): string | undefined => [...MODEL_FAMILIES].reverse().find((family) => place.models?.[family] !== undefined);
@@ -35,12 +39,12 @@ export function testCloudAccount(options: CloudTestOptions): Promise<CloudTestRe
     const { label, place, reading } = options;
     return new Promise((resolve) => {
         let settled = false, driver: ClaudeDriver | null = null, model: string | null = null, said = '';
-        const finish = (result: CloudTestResult): void => {
+        const finish = (result: CloudTestResult, graceMs = CUT_MS): void => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
             reading?.signal.removeEventListener('abort', cut);
-            try { const left = driver?.stop({ graceMs: USAGE_END_MS }); if (left) reading?.gone(left); } catch { /* already gone */ }
+            try { const left = driver?.stop({ graceMs }); if (left) reading?.gone(left); } catch { /* already gone */ }
             resolve(result);
         };
         const failed = (reason: string): void => finish({ ok: false, reason });
@@ -64,7 +68,7 @@ export function testCloudAccount(options: CloudTestOptions): Promise<CloudTestRe
                     if (u.sessionUpdate === 'agent_message_chunk' && typeof u.content?.text === 'string') said = (said + u.content.text).slice(0, 300);
                 },
                 onTurnEnd: (outcome) => {
-                    if (!outcome.isError) { finish({ ok: true, model }); return; }
+                    if (!outcome.isError) { finish({ ok: true, model }, USAGE_END_MS); return; }
                     // The provider's own words when it gave any: a model it does not know is named there.
                     failed(`The test turn on ${label} failed: ${said.trim() || outcome.failure?.reason || outcome.raw || 'no reason was given'}`);
                 },
@@ -85,9 +89,13 @@ export interface CloudTestPorts {
     readonly now: () => number;
 }
 
+/** One turn asked for: what cuts it off, and when its process is gone. */
+interface Turn { readonly id: string; readonly stop: AbortController; left: Promise<void> }
+
 /** The tests asked for, and how the last one of each account went. One press is one turn. */
 export class CloudTests {
     readonly #p: CloudTestPorts;
+    readonly #turns = new Set<Turn>();
     readonly #states = new Map<string, CloudTestState>();
     constructor(ports: CloudTestPorts) { this.#p = ports; }
 
@@ -95,13 +103,15 @@ export class CloudTests {
         const { id, cloud } = account;
         if (cloud === undefined) return { ok: false, reason: 'Only an account on somebody\u2019s cloud is tested this way.' };
         if (this.#states.get(id)?.state === 'running') return { ok: true };
-        const running: CloudTestState = { state: 'running' };
+        const running: CloudTestState = { state: 'running' }, turn: Turn = { id, stop: new AbortController(), left: Promise.resolve() };
+        this.#turns.add(turn);
         this.#states.set(id, running);
         this.#p.changed();
         void (async () => {
             let result: CloudTestResult;
-            try { result = await this.#p.turn((reading) => this.#p.test(account, reading)); } catch (error) { result = { ok: false, reason: words(error) }; }
-            // Forgotten meanwhile.
+            try { result = await this.#p.turn((reading) => this.#one(turn, account, reading)); } catch (error) { result = { ok: false, reason: words(error) }; }
+            void turn.left.then(() => { this.#turns.delete(turn); });
+            // Ended meanwhile, for its account goes or Genie quits.
             if (this.#states.get(id) !== running) return;
             this.#states.set(id, result.ok ? { state: 'works', model: result.model, at: this.#p.now() } : { state: 'failed', reason: result.reason, at: this.#p.now() });
             this.#p.changed();
@@ -109,6 +119,29 @@ export class CloudTests {
         return { ok: true };
     }
 
+    /** Cut off by an update of Claude Code, or because its account goes. */
+    async #one(turn: Turn, account: AccountRecord, reading: CliReading): Promise<CloudTestResult> {
+        if (turn.stop.signal.aborted) return { ok: false, reason: 'The test was ended.' };
+        const leaving: Promise<unknown>[] = [];
+        const answer = this.#p.test(account, { signal: AbortSignal.any([reading.signal, turn.stop.signal]), gone: (left) => { leaving.push(left); reading.gone(left); } });
+        turn.left = answer.then(() => undefined, () => undefined).then(() => Promise.allSettled(leaving)).then(() => undefined);
+        return answer;
+    }
+
+    /** The turn on that account ended with its process, not only its answer dropped: it goes on costing, and holds the folder. False: it is still there. */
+    end(accountId: string, withinMs = GONE_MS): Promise<boolean> { return this.#end((turn) => turn.id === accountId, withinMs); }
+    /** Genie quits, which waits no longer for it than for a reading. */
+    quit(withinMs = 10_000): Promise<boolean> { return this.#end(() => true, withinMs); }
+
+    async #end(which: (turn: Turn) => boolean, withinMs: number): Promise<boolean> {
+        const turns = [...this.#turns].filter(which);
+        for (const { id, stop } of turns) { stop.abort(); if (this.#states.get(id)?.state === 'running') this.#states.delete(id); }
+        if (turns.length > 0) this.#p.changed();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<boolean>((done) => { timer = setTimeout(() => done(false), withinMs); });
+        try { return await Promise.race([Promise.all(turns.map((turn) => turn.left)).then(() => true), late]); } finally { clearTimeout(timer); }
+    }
+
     states(): Readonly<Record<string, CloudTestState>> { return Object.fromEntries(this.#states); }
-    forget(accountId: string): void { this.#states.delete(accountId); }
+    async forget(accountId: string): Promise<void> { this.#states.delete(accountId); await this.end(accountId); }
 }

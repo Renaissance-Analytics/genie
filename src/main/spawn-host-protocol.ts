@@ -16,6 +16,13 @@
  * them and these methods are the genie-host side's to serve; nothing here knows it is talking to Electron.
  */
 
+/**
+ * `host.ready {pid, protocol, without}`: `without: true` says that this spawn host takes away the variables a `pty.open` names in its own
+ * `without` (Tynn #752). One that does not say so would start the terminal WITH them and say nothing, so it is never asked to.
+ */
+export const LEAVES_OUT = { without: true } as const;
+export const CANNOT_LEAVE_OUT = 'Genie’s terminals still run an older version, which would hand it settings of this computer that can bill somebody else. Quit Genie completely, start it again, then try once more.';
+
 /** v1 was implicit. v2 carries authoritative UTF-16 positions and producer epochs. */
 export const SPAWN_PROTOCOL = 2;
 // `spawn.detached [file, args, env, logFile, hide]` → `{pid}`: a process of Genie's own (the Genie browser) that runs on by itself,
