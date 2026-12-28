@@ -276,8 +276,9 @@ export class BringBack {
         const held = this.#holds;
         this.#holds = false;
         this.#phase = 'settling';
-        if (held) this.#ports.release(failed);
+        // The line first, when all is known: it is of this turn, not of the one that what waited begins.
         this.#settle(false);
+        if (held) this.#ports.release(failed);
         if (this.#phase === 'settling') this.#cancel = this.#ports.later(BRING_BACK_MS, () => { this.#cancel = null; this.#settle(true); });
     }
 
