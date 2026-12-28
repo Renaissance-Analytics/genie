@@ -48,6 +48,18 @@ describe('Add an account with an API key (Tynn #1452)', () => {
         expect(box.textContent).toMatch(/only in .*keychain/i);
         expect(box.textContent).toContain('Paid per use, to Anthropic.');
     });
+    it('Console and API key are told apart before one is chosen', async () => {
+        draw(null);
+        await press(by('account-add'), 'Add account');
+        const lines = [...box.querySelectorAll('[data-add-account-difference]')].map((e) => e.textContent);
+        expect(lines).toEqual(['Console: you sign in in the browser.', 'API key: you paste a key.']);
+    });
+    it('where there is no key to paste there is nothing to tell apart', async () => {
+        draw(null, { snapshot: { keys: undefined } });
+        await press(by('account-add'), 'Add account');
+        expect(box.querySelector('[data-add-account-method]')).toBeTruthy();
+        expect(box.querySelector('[data-add-account-difference]')).toBeNull();
+    });
     it('sends the key beside the name, never in an account action, and closes', async () => {
         const { onAct, onKeepKey } = await open();
         expect(by('account-add-key')?.disabled).toBe(true);
@@ -114,6 +126,12 @@ describe('its row (Tynn #1452)', () => {
         await press(by('account-test', row()), 'Test');
         expect(onAct).toHaveBeenCalledWith({ kind: 'test-account', id: 'account_1' });
     });
+    it('a test that worked names the model it was told of, and none when it was told of none', () => {
+        draw(account({ test: { state: 'works', model: 'example-model-7', at: 5 } }));
+        expect(row().querySelector('[data-account-test="works"]')?.textContent).toContain('example-model-7');
+        draw(account({ test: { state: 'works', model: null, at: 5 } }));
+        expect(row().querySelector('[data-account-test="works"]')?.textContent).toBe('It works.');
+    });
     it('Replace key asks for the new one, sends it by the account’s id, and closes', async () => {
         const { onAct, onKeepKey } = draw();
         await menu('replace-key');
@@ -138,6 +156,7 @@ describe('its row (Tynn #1452)', () => {
     it.each([
         ['locked', 'The keychain is locked, so Genie cannot read the key.', false],
         ['missing', 'The key of this account is no longer in the keychain.', true],
+        ['refused', 'Anthropic refused this key.', true],
     ] as const)('a key that is %s is said on the row, with what helps', async (state, reason, replace) => {
         draw(account({ active: true, key: { state, reason } }));
         expect(row().querySelector('[data-account-key-problem]')?.textContent).toContain(reason);

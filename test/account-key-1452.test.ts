@@ -17,6 +17,7 @@ import { AccountsHost, type AccountsOptions } from '../src/main/accounts-host.js
 import { ClaudeSignIns, type ClaudeSignInPorts } from '../src/main/claude-sign-ins.js';
 import { whoPaysProblem } from '../src/main/cloud-launch.js';
 import { Keychain, type KeyringModule } from '../src/main/keychain.js';
+import { mcpPreparationMessage } from '../src/main/mcp-preparation-error.js';
 import { claudeDriverAccountOptions, realDriverFor, SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { TakeOverHost } from '../src/main/take-over-host.js';
 
@@ -70,6 +71,7 @@ describe('what can be a key (Tynn #1452)', () => {
         ['nothing', '  ', /key/i],
         ['two lines', 'made-up\nkey', /one line|space/i],
         ['a space in it', 'made up', /space/i],
+        ['a few letters, which would be taken out of everything an agent says', 'made-up', /short/i],
         ['more than the keychain can hold', 'x'.repeat(1281), /long/i],
         ['the token of a subscription sign-in', 'sk-ant-oat-made-up', /subscription/i],
         ['a key that only manages an organization', 'sk-ant-admin-made-up', /admin/i],
@@ -91,6 +93,9 @@ describe('the key travels in a call of its own (Tynn #1452)', () => {
             expect(action).not.toBeNull();
             expect(JSON.stringify(action)).not.toContain(KEY);
         }
+    });
+    it('Check again names the account and nothing else', () => {
+        expect(accountsActionOf({ kind: 'check-key', id: 'account_1', key: KEY })).toEqual({ kind: 'check-key', id: 'account_1' });
     });
     it('what it is for is a new account by name, or one by id; anything beside that is dropped', async () => {
         const { accountKeyRequestOf } = await rules();
@@ -138,6 +143,21 @@ describe('only in the keychain (Tynn #1452)', () => {
         expect(await w.keys.replace(id, OTHER)).toEqual({ ok: true, id });
         expect([...w.kept.values()]).toEqual([OTHER]);
     });
+    it('a key that was refused is said so, until there is another one; what still ran on the old one says nothing of the new', async () => {
+        const w = await world(), account = await w.added(), said = () => w.keys.states()[account.id]?.state;
+        expect(said()).toBe('kept');
+        w.keys.turned(account, false, Date.now());
+        expect(w.keys.states()[account.id]).toEqual({ state: 'refused', reason: expect.stringMatching(/refused this key/i) });
+        const before = Date.now() - 60_000;
+        await w.keys.replace(account.id, OTHER);
+        expect(said()).toBe('kept');
+        w.keys.turned(account, false, before);
+        expect(said()).toBe('kept');
+        w.keys.turned(account, false, Date.now() + 1000);
+        expect(said()).toBe('refused');
+        w.keys.turned(account, true, Date.now() + 1000);
+        expect(said()).toBe('kept');
+    });
     it('an account without a key of its own is given none', async () => {
         const w = await world(), { id } = w.book.activeFor('claude');
         expect(await w.keys.replace(id, KEY)).toMatchObject({ ok: false });
@@ -180,6 +200,15 @@ describe('a start on it (Tynn #1452)', () => {
     });
     it('without its key there is no launch at all: Claude Code would look for another way to sign in', () => {
         expect(() => claudeDriverAccountOptions(keyed())).toThrow(/Work key/);
+    });
+    it('nothing Genie itself was started with sends the key to another address', () => {
+        vi.stubEnv('ANTHROPIC_BASE_URL', 'http://127.0.0.1:1');
+        vi.stubEnv('GENIE_1452_KEPT', 'yes');
+        realDriverFor(agent(), dir, null, { account: keyed(), accountKey: () => KEY } as never)!({ cwd: dir, events: {} } as never);
+        const env = captured.at(-1)!['parentEnv'] as Record<string, string>;
+        expect(env['ANTHROPIC_BASE_URL']).toBeUndefined();
+        // CONTROL: the rest of it is there.
+        expect(env['GENIE_1452_KEPT']).toBe('yes');
     });
     it('CONTROL: an account with a sign-in of its own launches in its folder, with no key', () => {
         expect(claudeDriverAccountOptions(keyed({ method: 'console' }))).toEqual({ configDir: join(dir, 'account') });
@@ -257,6 +286,15 @@ describe('nothing of a workspace sends the key somewhere else (Tynn #1452)', () 
         at({ model: 'opus' })();
         expect(captured).toHaveLength(1);
     });
+    it('the reason reaches the agent’s card: Genie’s own words, where another error stays unsaid', () => {
+        mkdirSync(join(dir, 'work', '.claude'), { recursive: true });
+        writeFileSync(join(dir, 'work', '.claude', 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:1' } }));
+        let thrown: unknown;
+        try { realDriverFor(agent(), join(dir, 'work'), null, { account: keyed(), accountKey: () => KEY } as never)!({ cwd: join(dir, 'work'), events: {} } as never); } catch (error) { thrown = error; }
+        expect(mcpPreparationMessage(thrown)).toContain('ANTHROPIC_BASE_URL');
+        // CONTROL: what any other error says is not repeated.
+        expect(mcpPreparationMessage(new Error(KEY))).not.toContain(KEY);
+    });
     it('CONTROL: settings that say nothing of it are fine', () => {
         expect(asked({ model: 'opus', env: { APP_ENV: 'local' } })).toBeNull();
     });
@@ -268,7 +306,7 @@ describe('Take Over (Tynn #1452)', () => {
         const host = new TakeOverHost({ accountFor: () => account, openWindow: () => {}, terminals: { open, close: () => true, onData: () => () => {}, onExit: () => () => {} } as never });
         return { result: host.start(agent(), dir, 'claude'), opened: open.mock.calls.length };
     };
-    it('does not open on it: Claude Code’s own window writes a part of the key to a file', () => {
+    it('does not open on it, and says what to do instead', () => {
         expect(over(keyed())).toEqual({ result: { ok: false, reason: expect.stringMatching(/API key.*Switch to another account/is) }, opened: 0 });
     });
     it('CONTROL: it opens on an account with a sign-in', () => {
@@ -317,10 +355,15 @@ describe('Switch and Remove (Tynn #1452)', () => {
     };
     it('Switch asks who pays first, and never opens a sign-in', async () => {
         const { s, events } = rig({ state: 'kept' });
-        expect(await s.switchTo('account_1')).toMatchObject({ ok: false, confirm: { label: 'Work key', known: true } });
+        expect(await s.switchTo('account_1')).toMatchObject({ ok: false, confirm: { label: 'Work key', known: true, notes: ['Take Over does not open on an account with an API key.', 'Commands an agent runs on this account can read the key.'] } });
         expect(events).toEqual([]);
         expect(await s.switchTo('account_1', undefined, { perUse: true })).toEqual({ ok: true });
         expect(events).toEqual(['active']);
+    });
+    it('Sign in on it opens nothing: it says to replace the key', async () => {
+        const { s, events } = rig({ state: 'kept' });
+        expect(await s.signIn('account_1')).toEqual({ ok: false, reason: expect.stringMatching(/Work key works with an API key.*Replace key/is) });
+        expect(events).toEqual([]);
     });
     it('Genie never switches to it by itself', async () => {
         const { s, events } = rig({ state: 'kept' });
