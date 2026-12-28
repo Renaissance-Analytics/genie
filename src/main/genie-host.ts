@@ -99,7 +99,7 @@ import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
 import { writeGenieInstructions } from './genie-instructions.js';
 import { SpawnLedger } from './spawn-ledger.js';
 import { startSpawnRelay, type SpawnRelay } from './spawn-relay.js';
-import { ComputerLoadHost, loadReaderHere, ptyOwnersOf, toldAside } from './computer-load-host.js';
+import { ComputerLoadHost, loadReaderHere, ptyOwnersOf, TerminalOpeners, toldAside } from './computer-load-host.js';
 import { routeExecThroughSpawnHost, SpawnHostClient } from './spawn-host-client.js';
 import { setGitExecRoute } from './git-exec.js';
 import { ProcessSupervisor, osPidAlive } from './process-supervisor.js';
@@ -1071,7 +1071,7 @@ async function main(): Promise<void> {
     const hostBook = new ProcessBookReplica((method, args) => processesService.call(method, args));
     processesService.onEvent((dump) => hostBook.rebase(dump));
     // WHAT USES THIS COMPUTER, AND WHO STARTED IT (Tynn #1439): told of every program this host starts, before the first is.
-    const openedTerminals = new Map<string, string>();
+    const openers = new TerminalOpeners(() => terminalHost.list());
     const workspaceNamed = (id: string): string | null => { const w = hostRegistry.workspace(id); return w ? workspaceNameFor(w.path) : null; };
     const loadReader = loadReaderHere(join(runtime, 'meter'));
     const computerLoad = loadReader === null ? null : new ComputerLoadHost({
@@ -1081,7 +1081,7 @@ async function main(): Promise<void> {
             const takenOver = new Map(Object.entries(takeOverHost.live()).map(([agentId, t]) => [t.terminalId, agentId]));
             return ptyOwnersOf({
                 terminals: terminalHost.list(), supervised: processSupervisor.list(), kept: hostBook.list(),
-                openedBy: (id) => takenOver.get(id) ?? openedTerminals.get(id) ?? null, workspace: workspaceNamed,
+                openedBy: (id) => takenOver.get(id) ?? openers.of(id), workspace: workspaceNamed,
             });
         },
         log: lifecycleLog,
@@ -3971,7 +3971,7 @@ async function main(): Promise<void> {
         compliance,
         // `computerLoad` (Tynn #1439): the genie agent sees everybody's programs, any other its own.
         ...(computerLoad ? { computerLoad } : {}),
-        openedBy: (terminalId, agentId) => { openedTerminals.set(terminalId, agentId); },
+        openedBy: (terminalId, agentId) => { openers.opened(terminalId, agentId); },
         // THE AGENTS' `mail` (Genie Mail G6): the inbox book and the shared Mailpit, both this host's.
         ...(hostingStack?.mail ? { mail: hostingStack.mail } : {}),
         // THE AGENTS' `sites` AND `services` (Tynn #444): this host's own hosting (P5a) under its own supervisor — what the
@@ -4097,8 +4097,7 @@ async function main(): Promise<void> {
         onPtys: (ptys) => {
             writePtys(ptys);
             loadTold.ptys(ptys);
-            const open = new Set(ptys.map((p) => p.id));
-            for (const id of openedTerminals.keys()) if (!open.has(id)) openedTerminals.delete(id);
+            openers.changed();
         },
         onChildStart: (profile, pid) => { loadTold.spawnHost(profile, pid); },
     });

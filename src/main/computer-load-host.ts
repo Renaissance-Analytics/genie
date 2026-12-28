@@ -254,6 +254,23 @@ export interface PtyBooks {
     readonly workspace: (id: string) => string | null;
 }
 
+/** Which agent opened which terminal, for as long as that terminal is there. */
+export class TerminalOpeners {
+    readonly #by = new Map<string, string>();
+
+    /** `terminals`: every terminal there is now. One that is starting is in it, with no number yet (0). */
+    constructor(private readonly terminals: () => ReadonlyArray<{ readonly id: string; readonly pid: number }>) {}
+
+    opened(terminalId: string, agentId: string): void { this.#by.set(terminalId, agentId); }
+    of(terminalId: string): string | null { return this.#by.get(terminalId) ?? null; }
+
+    /** Some terminal or process of Genie's started or ended. */
+    changed(): void {
+        const there = new Set(this.terminals().filter((t) => t.pid > 0).map((t) => t.id));
+        for (const id of this.#by.keys()) if (!there.has(id)) this.#by.delete(id);
+    }
+}
+
 export function ptyOwnersOf(books: PtyBooks): (pty: Pty) => LoadOwner | null {
     const terminals = new Map(books.terminals.map((t) => [t.id, t]));
     const supervised = new Map(books.supervised.flatMap((s) => (s.pid === null ? [] : [[s.pid, s] as const])));

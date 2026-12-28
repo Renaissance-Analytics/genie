@@ -8,7 +8,7 @@ import { mintAgentId } from '../src/core/identity.js';
 import { makeProcessTree } from '../src/core/process-tree.js';
 import { AgentSession } from '../src/core/session.js';
 import { openDurableStore } from '../src/core/thread-store.js';
-import { AGAIN_MS, ComputerLoadHost, psRows, ptyOwnersOf, RESTARTED, toldAside, type LoadTold, type Pty } from '../src/main/computer-load-host.js';
+import { AGAIN_MS, ComputerLoadHost, psRows, ptyOwnersOf, RESTARTED, TerminalOpeners, toldAside, type LoadTold, type Pty } from '../src/main/computer-load-host.js';
 import type { LoadReader, PutAnswer } from '../src/main/load-reader.js';
 
 /** What genie-host tells the reader and when (Tynn #1439), with a reader that only writes down what it was asked. */
@@ -233,6 +233,28 @@ describe('a counter that ended by itself', () => {
         host.stop();
         reader.on!.ended('stopped');
         expect(timers).toHaveLength(6);
+    });
+});
+
+describe('the agent that opened a terminal', () => {
+    it('is known though something else of Genie’s starts before that terminal has its number', () => {
+        let there = [{ id: 't1', pid: 0 }];
+        const openers = new TerminalOpeners(() => there);
+        openers.opened('t1', 'nova');
+        // Another program's start or end, while the terminal is still starting (Windows, in a real run).
+        openers.changed();
+        expect(openers.of('t1')).toBe('nova');
+        there = [{ id: 't1', pid: 41 }];
+        openers.changed();
+        expect(openers.of('t1')).toBe('nova');
+    });
+    it('is forgotten when that terminal is gone, and no other', () => {
+        let there = [{ id: 't1', pid: 41 }, { id: 't2', pid: 42 }];
+        const openers = new TerminalOpeners(() => there);
+        openers.opened('t1', 'nova'); openers.opened('t2', 'orla');
+        there = [{ id: 't2', pid: 42 }];
+        openers.changed();
+        expect([openers.of('t1'), openers.of('t2'), openers.of('t3')]).toEqual([null, 'orla', null]);
     });
 });
 
