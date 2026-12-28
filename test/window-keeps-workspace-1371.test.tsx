@@ -85,10 +85,10 @@ describe('the first of two workspaces called Web is removed', () => {
 
     it('no time takes it away', async () => {
         const list = await open('genie://desk/web/settings');
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-        const push = list(FIRST_GONE);
+        // The clock runs by itself as well, so one thing is waited for at a time.
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
+        await list(FIRST_GONE);
         for (let i = 0; i < 20; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-        await push;
         expect(gone()).toMatch(/^Web was removed/);
     });
 
@@ -106,6 +106,19 @@ describe('the first of two workspaces called Web is removed', () => {
         expect([hash(), gone()]).toEqual(['genie://desk/hosting', null]);
         // Back: the entry's address and what was kept with it.
         window.location.hash = `#${entry.address}`; window.history.replaceState(entry.state, ''); await settle();
+        expect([hash(), shown()]).toEqual(['genie://desk/dashboard', null]);
+        expect(gone()).toMatch(/^Web was removed/);
+    });
+
+    it('Back from the second one’s page to one of the first at the same address: that one is gone, and the second one’s is not taken for it', async () => {
+        const list = await open('genie://desk/web/settings');
+        const entry = window.history.state as unknown;
+        await go('genie://desk/web-2/settings');
+        await list(FIRST_GONE);
+        expect([hash(), shown(), gone()]).toEqual(['genie://desk/web/settings', SECOND, null]);
+        // Two entries, one address: the browser says that it went back (popstate), and no address changed.
+        await act(async () => { window.history.replaceState(entry, ''); window.dispatchEvent(new PopStateEvent('popstate', { state: entry })); });
+        await settle();
         expect([hash(), shown()]).toEqual(['genie://desk/dashboard', null]);
         expect(gone()).toMatch(/^Web was removed/);
     });
