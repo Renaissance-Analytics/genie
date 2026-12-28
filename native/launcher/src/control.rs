@@ -1226,7 +1226,8 @@ fn hand_over(ctx: &Arc<Context>, build: &str, guard: std::sync::MutexGuard<'_, (
         if let Some(prev) = st_before.as_ref().and_then(|t| t.current.clone()) {
             let _ = crate::desktop::write_entries(roots, &prev);
         }
-        if let Ok(mut st) = state::read(&roots.state_file()) {
+        // The launcher's entry alone; every other track stays as it is by now.
+        let undone = state::change(roots, "put-back", |st| {
             match st_before {
                 Some(t) => {
                     st.tracks.insert(Track::Launcher.as_str().to_string(), t.clone());
@@ -1235,13 +1236,19 @@ fn hand_over(ctx: &Arc<Context>, build: &str, guard: std::sync::MutexGuard<'_, (
                     st.tracks.remove(Track::Launcher.as_str());
                 }
             }
-            let _ = state::write_atomic(&roots.state_file(), &st);
+            Ok(())
+        });
+        if let Err(why) = undone {
+            eprintln!("genie: state.json still names the launcher {build}: {why}");
         }
     };
-    if let Ok(mut st) = state::read(&roots.state_file()) {
-        let channel = before.as_ref().map(|t| t.channel.clone()).unwrap_or_else(|| "stable".to_string());
+    let pointed = state::change(roots, "hand-over", |st| {
+        let channel = st.track(Track::Launcher.as_str()).map(|t| t.channel.clone()).unwrap_or_else(|| "stable".to_string());
         st.point(Track::Launcher.as_str(), build, &channel);
-        let _ = state::write_atomic(&roots.state_file(), &st);
+        Ok(())
+    });
+    if let Err(why) = pointed {
+        eprintln!("genie: state.json does not name the launcher {build} yet: {why}");
     }
     // Let go: the accept loop (woken by one connection of our own), the lock, the tray, the attached clients' links.
     ctx.handing_over.store(true, Ordering::SeqCst);

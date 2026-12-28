@@ -821,18 +821,19 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
 /// `launcher.channel {channel}` (every track) or `{track, channel}`.
 pub fn set_channel(roots: &Roots, args: &Value) -> Result<Value, String> {
     let channel = args["channel"].as_str().filter(|c| *c == "stable" || *c == "dev").ok_or("launcher.channel needs {channel: stable|dev}")?;
-    let mut st = state::read(&roots.state_file())?;
     let only = args["track"].as_str().map(|t| Track::parse(t).ok_or_else(|| format!("there is no track '{t}'"))).transpose()?;
-    for track in Track::ALL {
-        if only.map_or(true, |o| o == track) {
-            if let Some(t) = st.tracks.get_mut(track.as_str()) {
-                t.channel = channel.to_string();
-            } else if track == Track::Launcher {
-                st.tracks.insert(track.as_str().to_string(), state::TrackState { channel: channel.to_string(), ..Default::default() });
+    state::change(roots, "channel", |st| {
+        for track in Track::ALL {
+            if only.map_or(true, |o| o == track) {
+                if let Some(t) = st.tracks.get_mut(track.as_str()) {
+                    t.channel = channel.to_string();
+                } else if track == Track::Launcher {
+                    st.tracks.insert(track.as_str().to_string(), state::TrackState { channel: channel.to_string(), ..Default::default() });
+                }
             }
         }
-    }
-    state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))?;
+        Ok(())
+    })?;
     Ok(json!({"channel": channel}))
 }
 
@@ -873,25 +874,31 @@ pub fn retain(shared: &Shared, roots: &Roots, track: Track) -> Vec<String> {
 /// `told` is run with what every open window is told.
 pub fn apply_window(shared: &Shared, roots: &Roots, track: Track) -> Result<(String, Value), String> {
     let keys = keys::trusted_keys(roots);
-    let mut st = state::read(&roots.state_file())?;
-    let current = current_of(&st, track);
-    let (build, m) = ready_build(roots, &keys, track, current.as_deref()).ok_or_else(|| format!("There is no {} update ready to apply.", track.as_str()))?;
-    if track == Track::Browser {
-        let client = current_of(&st, Track::Client);
-        let wanted = m.with_client.clone().unwrap_or_default();
-        if client.as_deref() != Some(wanted.as_str()) {
-            return Err(format!("The browser {build} runs on client {wanted}; update the client first."));
+    let none = || format!("There is no {} update ready to apply.", track.as_str());
+    let current = current_of(&state::read(&roots.state_file())?, track);
+    // Its files are checked here, before the lock; what is installed is looked at again under it.
+    let (build, m) = ready_build(roots, &keys, track, current.as_deref()).ok_or_else(none)?;
+    state::change(roots, "apply", |st| {
+        if current_of(st, track).map_or(false, |c| compare_track_builds(&build, &c) != std::cmp::Ordering::Greater) {
+            return Err(none());
         }
-    }
-    let channel = channel_of(&st, track);
-    st.point(track.as_str(), &build, &channel);
-    if track == Track::Client {
-        if let Some(t) = st.tracks.get_mut(track.as_str()) {
-            t.trial = true;
-            t.quick_exits = 0;
+        if track == Track::Browser {
+            let client = current_of(st, Track::Client);
+            let wanted = m.with_client.clone().unwrap_or_default();
+            if client.as_deref() != Some(wanted.as_str()) {
+                return Err(format!("The browser {build} runs on client {wanted}; update the client first."));
+            }
         }
-    }
-    state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))?;
+        let channel = channel_of(st, track);
+        st.point(track.as_str(), &build, &channel);
+        if track == Track::Client {
+            if let Some(t) = st.tracks.get_mut(track.as_str()) {
+                t.trial = true;
+                t.quick_exits = 0;
+            }
+        }
+        Ok(())
+    })?;
     retain(shared, roots, track);
     // The browser runs on a client build: once it has moved, a client build only its old previous needed can go.
     if track == Track::Browser {
@@ -911,7 +918,6 @@ pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, buil
     while t.elapsed() < CLIENT_UP && pid_alive(pid) {
         std::thread::sleep(Duration::from_millis(200));
     }
-    let mut went_back = None;
     let came_up = pid_alive(pid) || shared.attaches.load(Ordering::SeqCst) != attaches;
     if !came_up {
         let beside = window_open();
@@ -928,29 +934,32 @@ pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, buil
             return;
         }
     }
-    let Ok(mut st) = state::read(&roots.state_file()) else { return };
-    let Some(t) = st.tracks.get_mut(Track::Client.as_str()) else { return };
-    if !t.trial || t.current.as_deref() != Some(build.as_str()) {
-        return;
-    }
-    if came_up {
+    // The build it went back to, when this was the last try.
+    let judged = state::change(&roots, "watch", |st| {
+        let Some(t) = st.tracks.get_mut(Track::Client.as_str()) else { return Ok(None) };
+        if !t.trial || t.current.as_deref() != Some(build.as_str()) {
+            return Ok(None);
+        }
+        if came_up {
+            t.trial = false;
+            t.quick_exits = 0;
+            return Ok(None);
+        }
+        t.quick_exits += 1;
+        if t.quick_exits < CLIENT_TRIES {
+            return Ok(None);
+        }
+        let Some(prev) = t.previous.clone() else { return Ok(None) };
+        t.previous = Some(build.clone());
+        t.current = Some(prev.clone());
         t.trial = false;
         t.quick_exits = 0;
-    } else {
-        t.quick_exits += 1;
-        if t.quick_exits >= CLIENT_TRIES {
-            if let Some(prev) = t.previous.clone() {
-                t.previous = Some(build.clone());
-                t.current = Some(prev.clone());
-                t.trial = false;
-                t.quick_exits = 0;
-                went_back = Some(prev);
-            }
-        }
-    }
-    let wrote = state::write_atomic(&roots.state_file(), &st);
-    if let (Some(prev), Ok(_)) = (went_back, wrote) {
-        shared.client_went_back(&build, &prev);
+        Ok(Some(prev))
+    });
+    match judged {
+        Ok(Some(prev)) => shared.client_went_back(&build, &prev),
+        Ok(None) => {}
+        Err(why) => eprintln!("genie: how Genie {build} started could not be kept: {why}"),
     }
 }
 
@@ -1002,14 +1011,15 @@ pub fn ask_host(shared: &Shared, roots: &Roots, windows_open: usize) -> Result<V
 }
 
 fn point_host(roots: &Roots, host_build: &str, client: Option<&str>) -> Result<(), String> {
-    let mut st = state::read(&roots.state_file())?;
-    let channel = channel_of(&st, Track::Host);
-    st.point(Track::Host.as_str(), host_build, &channel);
-    if let Some(c) = client {
-        let channel = channel_of(&st, Track::Client);
-        st.point(Track::Client.as_str(), c, &channel);
-    }
-    state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))
+    state::change(roots, "point-host", |st| {
+        let channel = channel_of(st, Track::Host);
+        st.point(Track::Host.as_str(), host_build, &channel);
+        if let Some(c) = client {
+            let channel = channel_of(st, Track::Client);
+            st.point(Track::Client.as_str(), c, &channel);
+        }
+        Ok(())
+    })
 }
 
 /// THE SWAP, once the host that drained has said it is going (`launcher.apply {track: host, afterPid}`): wait for its pid,

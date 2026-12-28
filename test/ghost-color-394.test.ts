@@ -9,7 +9,6 @@ it('story394: a queued colour pass checks current hibernation before reading a c
     let first = true;
     const options = { fs: {
         readText: async (path: string) => { reads.push(path); if (first) { first = false; await held; } return null; },
-        writeTextAtomic: async () => { throw new Error('no manifest exists to write in this fixture'); },
     }, onChanged: () => {}, mayReadFolder: (path: string) => path !== '/ghost' || !asleep } as WorkspaceColorsOptions;
     const colors = new WorkspaceColors(options);
     const active = { id: 'awake', path: '/awake' }, ghost = { id: 'ghost', path: '/ghost' };
