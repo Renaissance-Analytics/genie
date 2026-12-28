@@ -315,12 +315,12 @@ describe('from the account (Tynn #752)', () => {
 });
 
 describe('what an account offers when its program is not there (Tynn #752)', () => {
-    it('AWS and Google: Genie’s install; Azure, and everything on macOS: its vendor’s page', () => {
+    it('Genie’s install; everything on macOS: its vendor’s page', () => {
         for (const platform of ['linux', 'win32'] as const) {
             expect(cloudInstall('bedrock', platform)).toMatchObject({ tool: 'aws-cli' });
             expect(cloudInstall('vertex', platform)).toMatchObject({ tool: 'gcloud' });
-            expect(cloudInstall('foundry', platform)).toMatchObject({ page: expect.stringMatching(/^https:[/][/]learn[.]microsoft[.]com[/]/) });
+            expect(cloudInstall('foundry', platform)).toMatchObject({ tool: 'azure-cli' });
         }
-        for (const kind of ['bedrock', 'vertex', 'foundry'] as const) expect(cloudInstall(kind, 'darwin')).toHaveProperty('page');
+        for (const kind of ['bedrock', 'vertex', 'foundry'] as const) expect(cloudInstall(kind, 'darwin')).toHaveProperty('page', expect.stringMatching(/^https:[/][/](aws[.]amazon|cloud[.]google|learn[.]microsoft)[.]com[/]/));
     });
 });

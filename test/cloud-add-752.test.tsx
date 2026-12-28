@@ -69,6 +69,16 @@ describe('in the host (Tynn #752)', () => {
         expect(w.book.size).toBe(0);
         expect(w.s.failures()).toMatchObject([{ install: { tool: 'aws-cli' }, retry: add({ perUse: true }) }]);
     });
+    it('one Genie cannot install here offers its vendor’s page, with the reason (Tynn #1460)', async () => {
+        const asked = vi.fn(async () => 'It needs a newer system.');
+        const w = world({ programNotHere: asked });
+        await w.s.addCloud('Work account', { kind: 'foundry', resource: 'example-resource' }, undefined, { perUse: true });
+        await vi.waitFor(() => expect(w.s.failures()).toHaveLength(1));
+        expect(asked.mock.calls).toEqual([['azure-cli']]);
+        expect(w.s.failures()[0]!.install).toMatchObject({ page: expect.stringContaining('learn.microsoft.com'), why: 'It needs a newer system.' });
+        expect(await w.s.install(w.s.failures()[0]!.key)).toMatchObject({ ok: false });
+        expect(w.install).not.toHaveBeenCalled();
+    });
     it('installed from there, the sign-in goes on by itself', async () => {
         const w = world();
         await w.s.addCloud('Work account', AWS, undefined, { perUse: true });
@@ -225,8 +235,10 @@ describe('what failed offers the install (Tynn #752)', () => {
         expect(box.textContent).toContain('Installing');
         expect(button('account-retry')).toBeNull();
     });
-    it('Azure: its vendor’s page, and Retry once it is there', () => {
-        draw({ install: { name: 'Azure CLI', by: 'Microsoft', page: 'https://learn.microsoft.com/cli/azure/install-azure-cli' } });
+    it('Azure where Genie cannot install it: why, its vendor’s page, and Retry once it is there', () => {
+        draw({ install: { name: 'Azure CLI', by: 'Microsoft', page: 'https://learn.microsoft.com/cli/azure/install-azure-cli', why: 'It needs a newer system.' } });
+        expect(box.textContent).toContain('It needs a newer system.');
+        expect(box.textContent).not.toMatch(/no administrator/i);
         expect(button('account-install-program')).toBeNull();
         expect(box.querySelector('a[data-action="account-get-program"]')!.getAttribute('href')).toContain('learn.microsoft.com');
         expect(button('account-retry')).not.toBeNull();
