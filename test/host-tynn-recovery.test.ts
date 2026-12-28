@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
@@ -20,6 +20,7 @@ import { Store } from '../src/main/store.js';
 import type { TynnSessionPort } from '../src/main/tynn-agent-token.js';
 import { fakeKeychain } from './helpers/tynn-storage.js';
 import { until } from './helpers/until.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * TYNN COMES BACK, AND NOBODY HAS TO OPEN A WINDOW (P3.4 cut c; the owner's "this should not happen at all"). The host owns the account and
@@ -45,7 +46,7 @@ beforeEach(async () => {
 const closers: Array<() => void> = [];
 afterEach(async () => {
     for (const close of closers.splice(0)) close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
 const record = (over: Partial<Parameters<typeof agentRecord>[0]> = {}): AgentRecord =>

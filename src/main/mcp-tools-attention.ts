@@ -2,6 +2,7 @@ import { callerFrom } from './mcp-callers.js';
 import { relative, resolve } from 'node:path';
 import { confinePath, OutsideWorkspaceError } from './workspace-confine.js';
 import type { JsonObject, McpToolResult } from '@particle-academy/prism-mcp';
+import type { PlanStepRecord, StepWait } from '../core/identity.js';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
 import { MIRRORED_TERMINAL_ID, type Caller, type Registration, type ToolContext, type ToolHandler } from './mcp-tools.js';
 
@@ -19,13 +20,39 @@ export interface AttentionToolsDeps {
      */
     readonly openFile: (target: { workspaceId: string; path: string; absolutePath: string; line: number | null }) => Promise<{ ok: true } | { ok: false; reason: string }>;
     /** Hand the caller's plan to its session (`SessionHost.reportPlan`); `false` = it has no running session. Absent = refused. */
-    readonly reportPlan?: (agentId: string, steps: readonly { content: string; status: string }[]) => boolean | Promise<boolean>;
+    readonly reportPlan?: (agentId: string, steps: readonly PlanStepRecord[]) => boolean | Promise<boolean>;
     /** The caller's KEPT plan (identity.ts `plan`), running or not; `null` = it has reported none. Absent = cannot read. */
-    readonly readPlan?: (agentId: string) => readonly { content: string; status: string }[] | null;
+    readonly readPlan?: (agentId: string) => readonly PlanStepRecord[] | null;
+    /** The agent here that a step's `waits_for` names, or why there is none, in words (Tynn #1377). Absent = a step cannot name one. */
+    readonly findAgent?: (name: string, callerId: string) => { readonly id: string; readonly name: string } | string;
+    readonly now?: () => number;
 }
 
 /** The statuses a plan step may have — the ones ACP plan entries use, and the column draws (✓ ◐ ○). */
 const PLAN_STATUSES = ['pending', 'in_progress', 'completed'] as const;
+
+const SPAN = /^([0-9]{1,4}) *(m|min|minutes?|h|hours?)$/i;
+/** A step's `waits_for` as Genie keeps it (Tynn #1377), or why it cannot, in words. The same wait said again keeps when it began. */
+export function stepWaitOf(raw: unknown, find: AttentionToolsDeps['findAgent'], caller: string, now: number, before: StepWait | undefined): StepWait | string {
+    const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+    const agent = (str(r.agent) ?? '').trim(), what = (str(r.what) ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), until = (str(r.until) ?? '').trim();
+    if ((agent === '') === (what === '')) return 'waits_for needs either `agent` (its name) or `what` (what you wait for, in a few words)';
+    if (agent !== '' && until !== '') return 'waits_for: `until` goes with `what`; for an agent Genie wakes you when it answers or stops';
+    let at: string | undefined;
+    if (until !== '') {
+        const span = SPAN.exec(until), ms = span ? now + Number(span[1]) * (/^h/i.test(span[2]!) ? 3_600_000 : 60_000) : Date.parse(until);
+        if (Number.isNaN(ms)) return `waits_for: "${until}" is not a time; use one like 2026-12-27T14:30:00Z, or a span like 30m or 2h`;
+        if (ms <= now) return `waits_for: ${until} is over already`;
+        at = new Date(ms).toISOString();
+    }
+    const found = agent === '' ? null : find ? find(agent, caller) : 'this Genie cannot wait for an agent';
+    if (typeof found === 'string') return `waits_for: ${found}. For anything Genie does not know here, use \`what\``;
+    if (found?.id === caller) return 'waits_for: that is you';
+    const same = before !== undefined && (found ? before.agent === found.id : before.what === what);
+    return { ...(found ? { agent: found.id, name: found.name } : { what }), ...(at ? { until: at } : {}), since: same ? before.since : new Date(now).toISOString() };
+}
+/** A kept wait as its agent reads it back, in the words it gave. */
+const saidWait = (w: StepWait): Record<string, string> => ({ ...(w.agent !== undefined ? { agent: w.name ?? w.agent } : { what: w.what ?? '' }), ...(w.until ? { until: w.until } : {}) });
 
 const ok = (payload: unknown): McpToolResult => ({ text: JSON.stringify(payload), isError: false });
 const err = (message: string): McpToolResult => ({ text: JSON.stringify({ ok: false, error: message }), isError: true });
@@ -79,18 +106,22 @@ export function attentionTools(deps: AttentionToolsDeps): Registration[] {
                 if (!deps.readPlan) return err('this Genie cannot read plans back');
                 const kept = deps.readPlan(caller.agentId);
                 if (!kept || kept.length === 0) return ok({ ok: true, steps: null, note: `${caller.agentName} has no plan kept; report one with steps` });
-                return ok({ ok: true, steps: kept.map((s) => ({ content: s.content, status: s.status })), step: kept.filter((s) => s.status === 'completed').length, of: kept.length });
+                return ok({ ok: true, steps: kept.map((s) => ({ content: s.content, status: s.status, ...(s.waits ? { waits_for: saidWait(s.waits) } : {}) })), step: kept.filter((s) => s.status === 'completed').length, of: kept.length });
             }
             const raw = Array.isArray(args.steps) ? args.steps : null;
             if (!raw || raw.length === 0) return err('plan needs `steps`: the whole list, each { content, status }');
-            const steps: Array<{ content: string; status: string }> = [];
+            const steps: PlanStepRecord[] = [], before = deps.readPlan?.(caller.agentId) ?? [];
             for (const [i, s] of raw.entries()) {
                 const r = (typeof s === 'object' && s !== null ? s : {}) as Record<string, unknown>;
                 const content = typeof r.content === 'string' ? r.content.trim() : '';
                 const status = typeof r.status === 'string' ? r.status : '';
                 if (content === '') return err(`step ${i + 1} has no content`);
                 if (!(PLAN_STATUSES as readonly string[]).includes(status)) return err(`step ${i + 1}: status "${status}" is not one of ${PLAN_STATUSES.join(', ')}`);
-                steps.push({ content, status });
+                // Done: it waits for nothing any more.
+                if (r.waits_for === undefined || r.waits_for === null || status === 'completed') { steps.push({ content, status }); continue; }
+                const waits = stepWaitOf(r.waits_for, deps.findAgent, caller.agentId, (deps.now ?? Date.now)(), before.find((k) => k.content === content)?.waits);
+                if (typeof waits === 'string') return err(`step ${i + 1}: ${waits}`);
+                steps.push({ content, status, waits });
             }
             if (!deps.reportPlan) return err('this Genie cannot show plans');
             if (!(await deps.reportPlan(caller.agentId, steps))) return err(`${caller.agentName} has no running session to show a plan in`);
@@ -117,7 +148,15 @@ export const PLAN_TOOL: BuiltinTool = declareBuiltinTool(
         type: 'object',
         properties: {
             terminalId: MIRRORED_TERMINAL_ID,
-            steps: { type: 'array', items: { type: 'object', properties: { content: { type: 'string' }, status: { type: 'string', enum: [...PLAN_STATUSES] } }, required: ['content', 'status'] } },
+            steps: { type: 'array', items: { type: 'object', properties: { content: { type: 'string' }, status: { type: 'string', enum: [...PLAN_STATUSES] }, waits_for: {
+                type: 'object',
+                description: 'The step cannot go on before this is done. Genie leaves you alone meanwhile, and wakes you when that agent answers or stops.',
+                properties: {
+                    agent: { type: 'string', description: 'The agent you wait for: its name, or name@workspace' },
+                    what: { type: 'string', description: 'Anything else you wait for, in a few words: a test run, a review' },
+                    until: { type: 'string', description: 'With `what` only: when to look again, a time (2026-12-27T14:30:00Z) or a span (30m, 2h)' },
+                },
+            } }, required: ['content', 'status'] } },
         },
     },
     'Plan'

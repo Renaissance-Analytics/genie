@@ -42,5 +42,6 @@ export function hostsApprovalDeckItem(input: { added: readonly string[]; removed
         forwardedFrom: null,
         why: 'Changing the hosts file needs an administrator. Genie asks your computer for that only when you click Approve; until then the site works in Genie’s browser.',
         detail: input.manualBlock,
+        detailAs: 'output',
     };
 }

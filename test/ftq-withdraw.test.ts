@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@particle-academy/prism-mcp';
@@ -12,6 +12,7 @@ import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller, type GenieToolsDeps, type Registration } from '../src/main/mcp-tools.js';
 import { QuestionWindow, type QuestionView } from '../src/main/question-window.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AN AGENT UPDATES OR CANCELS ITS OWN QUESTION (the owner, 2026-10-15: "agents need to have the ability to update or
@@ -71,7 +72,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rmHome(dir, { recursive: true, force: true });
 });
 
 describe('cancel', () => {

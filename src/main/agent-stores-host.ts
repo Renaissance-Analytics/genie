@@ -1,7 +1,7 @@
 import type { DeckItem } from '../core/deck.js';
 import type { ApprovalQueue, AutoApproved } from './approval-queue.js';
 import type { AttentionData, AttentionStore, QuestionLeft } from './attention-store.js';
-import type { InboxMessage, InboxStore, SendInput } from './inbox-store.js';
+import type { InboxMessage, InboxStore, MailChanged, SendInput } from './inbox-store.js';
 import type { KnowledgeStore } from './knowledge-store.js';
 import type { ChatDraftStore } from './chat-draft-store.js';
 import type { SettingsStore } from './settings-store.js';
@@ -88,12 +88,13 @@ export class AgentStoresService {
     /** The mail as the windows were last told it: what the next delta is taken against. */
     #known = new Map<string, InboxMessage>();
     #knownCursors = '{}';
+    #knownVisibility: unknown = null;
 
     constructor(stores: AgentStores, options: { forwardedCall?: (id: string) => import('./mcp-tools.js').McpCall | undefined } = {}) {
         this.#stores = stores;
         this.#forwardedCall = options.forwardedCall ?? (() => undefined);
         this.#rememberMail();
-        stores.inbox.onChanged(() => this.#mailChanged());
+        stores.inbox.onChanged((change) => this.#mailChanged(change));
         stores.inbox.onSend((to, message) => this.#emit({ store: 'inbox', kind: 'sent', to, messageId: message.id }));
         stores.inbox.onRead((reader, ids) => this.#emit({ store: 'inbox', kind: 'read', reader, ids: ids ? [...ids] : null }));
         // Only what changed crosses (Tynn #546): on the owner's machine the whole was 8.6 MB per change, to every link.
@@ -204,13 +205,29 @@ export class AgentStoresService {
         const mail = this.#stores.inbox.snapshot();
         this.#known = new Map(mail.messages.map((m) => [m.id, m]));
         this.#knownCursors = JSON.stringify(mail.cursors);
+        this.#knownVisibility = this.#stores.inbox.visibility();
     }
 
     /** What changed since the windows were last told, by message id: appended, updated (a read mark), removed (a deletion). */
-    #mailChanged(): void {
+    #mailChanged(change?: MailChanged): void {
         const mail = this.#stores.inbox.snapshot();
         const appended: InboxMessage[] = [];
         const updated: InboxMessage[] = [];
+        const visibility = this.#stores.inbox.visibility();
+        // ONLY WHAT CHANGED (Tynn #1257): the walk over all mail below is for when a workspace went to sleep or woke, which shows
+        // and hides mail nobody touched.
+        if (change && visibility === this.#knownVisibility) {
+            for (const m of change.put) {
+                if (!this.#stores.inbox.sees(m)) continue;
+                const before = this.#known.get(m.id);
+                if (!before) appended.push(m);
+                else if (before !== m) updated.push(m);
+                this.#known.set(m.id, m);
+            }
+            this.#tellMail(mail, appended, updated, change.removed.flatMap((m) => (this.#known.delete(m.id) ? [m.id] : [])));
+            return;
+        }
+        this.#knownVisibility = visibility;
         const seen = new Set<string>();
         for (const m of mail.messages) {
             seen.add(m.id);
@@ -219,8 +236,12 @@ export class AgentStoresService {
             else if (before !== m) updated.push(m);
         }
         const removed = [...this.#known.keys()].filter((id) => !seen.has(id));
-        const cursors = JSON.stringify(mail.cursors);
         this.#known = new Map(mail.messages.map((m) => [m.id, m]));
+        this.#tellMail(mail, appended, updated, removed);
+    }
+
+    #tellMail(mail: ReturnType<InboxStore['snapshot']>, appended: InboxMessage[], updated: InboxMessage[], removed: string[]): void {
+        const cursors = JSON.stringify(mail.cursors);
         if (appended.length === 0 && updated.length === 0 && removed.length === 0 && cursors === this.#knownCursors) return;
         this.#knownCursors = cursors;
         this.#emit({ store: 'inbox', kind: 'delta', appended, updated, removed, cursors: { ...mail.cursors }, ...(mail.filtered ? { filtered: true } : {}) });

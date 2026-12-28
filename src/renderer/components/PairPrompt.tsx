@@ -174,7 +174,7 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
                     <Button size="xs" type="button" data-action="deny-pair" loading={busy && mine?.allow === false} disabled={busy} onClick={() => answer(request.id, false)} className={`${btn} border border-[var(--border-1)] hover:bg-[var(--bg-2)]`}>
                         {busy && mine?.allow === false ? 'Denying…' : 'Deny'}
                     </Button>
-                    <Button size="xs" type="button" data-action="allow-pair" loading={busy && mine?.allow === true} disabled={busy} onClick={() => answer(request.id, true)} className={`${btn} bg-[var(--primary)] text-white`}>
+                    <Button size="xs" color="blue" type="button" data-action="allow-pair" loading={busy && mine?.allow === true} disabled={busy} onClick={() => answer(request.id, true)} className={btn}>
                         {busy && mine?.allow === true ? 'Allowing…' : 'Allow'}
                     </Button>
                 </div>

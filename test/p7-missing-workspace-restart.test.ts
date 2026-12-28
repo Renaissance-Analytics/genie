@@ -39,7 +39,10 @@ describe('wired: trustRestart refuses before it stops anything', () => {
     it('CONTROL: the slice is the function, and it does stop and start', () => {
         expect(start).toBeGreaterThan(0);
         expect(body).toMatch(/host\.stop\(id\)/);
-        expect(body).toMatch(/host\.start\(record, /);
+        // By the one start that asks Tynn first (main/agent-start.ts, Tynn #1277).
+        expect(body).toMatch(/const started = await startAgent\(record, /);
+        expect(src).toMatch(/agentStart\(\{\s*start: \(record, cwd, how\) => host\.start\(record, cwd, how\)/);
+        expect(body, 'nothing is started, or asked of Tynn, before the refusal').not.toMatch(/startAgent\([\s\S]*missingFolderRefusal/);
     });
 
     it('asks for the missing-folder refusal with this host’s flag, and returns it, before host.stop', () => {

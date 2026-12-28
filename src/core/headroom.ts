@@ -200,6 +200,7 @@ export interface RateLimitAlert {
 
 /** "Once a rate limit hits 30%" — 30% LEFT — the dot shows; "turns red at 10%". */
 export const LIMIT_WARNING_LEFT_PCT = 30;
+/** Nearly used: red, offered to switch away from (switch-offer.ts), and not gone back to (switch-back.ts). */
 export const LIMIT_DANGER_LEFT_PCT = 10;
 
 /**

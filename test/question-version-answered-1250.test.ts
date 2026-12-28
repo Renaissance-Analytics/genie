@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -11,6 +11,7 @@ import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/
 import { applyDeckFeatureAction, type DeckFeatureServices } from '../src/main/feature-deck.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { QuestionWindow, type QuestionView } from '../src/main/question-window.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AN ANSWER TO AN OLDER VERSION IS SENT AS THAT, AND A DRAFT OUTLIVES ITS QUESTION IN MAIN (Tynn #1250). The host keeps what a
@@ -32,7 +33,7 @@ beforeEach(async () => {
     id = (await attention.ask({ ...owner, agentName: 'kai', questions: V0 }, { userActive: true })).questionId;
     await attention.update({ ...owner, questionId: id, questions: V1 });
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 const items = (): DeckItem[] => deckItemsFrom({ questions: attention.pending(), userList: [], unreadDms: [], agents: {} });
 const ports = () => ({ deckItems: items, attention, approvals: { resolve: () => true }, inbox }) as unknown as DeckAnswerPorts & DeckFeatureServices;

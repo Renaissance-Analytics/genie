@@ -11,7 +11,7 @@ export function ProviderQuote({ message, details }: { message?: string | null | 
     if (!message && list.length === 0) return null;
     return (
         <figure data-provider-quote="" className="mt-1.5 font-sans text-[12px]">
-            <figcaption className="text-[11px] text-[var(--fg-3)]">The provider wrote (quoted as sent, not checked by Genie):</figcaption>
+            <figcaption className="text-[11px] text-[var(--fg-3)]">The provider wrote (not checked by Genie):</figcaption>
             {message ? (
                 <blockquote data-provider-message="" className="mt-0.5 max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 border-[var(--border-1)] pl-2 text-[var(--fg-2)]">{message}</blockquote>
             ) : null}

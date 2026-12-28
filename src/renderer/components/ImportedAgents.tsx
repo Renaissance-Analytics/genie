@@ -168,7 +168,7 @@ export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], 
                     <div className="flex items-center justify-between gap-3">
                         {Name({ name: a.name, provider: a.provider, star: a.isDefault === true })}
                         {busy ? <HostButton action="agent.mount" of={`${workspaceId}/${a.name}`} underWay type="button" size="xs" data-action="mount-agent" data-agent={a.name} run={() => true}>Mounting…</HostButton>
-                            : onUnmount && !asked ? <LookOff><HostButton action="agent.unmount" of={a.id} type="button" size="xs" variant="ghost" data-action="unmount-agent" data-agent={a.name} run={() => onUnmount(a.id)}>Unmount</HostButton></LookOff> : null}
+                            : onUnmount && !asked ? <LookOff><HostButton action="agent.unmount" of={a.id} type="button" size="xs" data-action="unmount-agent" data-agent={a.name} run={() => onUnmount(a.id)}>Unmount</HostButton></LookOff> : null}
                     </div>
                     {asked && onConfirmUnmount && onCancelUnmount ? <LookOff><RemoveAgentForm agentId={a.id} agentName={a.name} running={a.running === true} plan={asked.plan} onConfirm={(also, handoff) => onConfirmUnmount(a.id, also, handoff)} onCancel={onCancelUnmount} className="border-t border-[var(--border-1)] pt-2" /></LookOff> : null}
                     {busy ? null : Note({ text: notes[a.name] })}
