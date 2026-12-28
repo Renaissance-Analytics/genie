@@ -21,7 +21,8 @@ const asked = { read: vi.fn(async () => ({ state: 'signed-out' as const })), new
     lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) };
 /** What a window's passes have written into a project.json (Tynn #1370): counted with the rest. */
 const written = { color: vi.fn(async () => ({ ok: true as const, color: '#2563eb' })), agentSettings: vi.fn(async () => ({ ok: true as const, moved: [] })) };
-const answers = { ...accessOwnAnswers(() => asked), 'projectJson.write': (_args: unknown[], context?: CallContext) => answerProjectJsonWrite(written, ['color', 'shop', '#2563eb'], context) } as Readonly<Record<string, (args: unknown[], context?: CallContext) => Promise<unknown>>>;
+const WRITES = [['color', 'shop', '#2563eb'], ['agentSettings', 'shop']];
+const answers = { ...accessOwnAnswers(() => asked), 'projectJson.write': (args: unknown[], context?: CallContext) => answerProjectJsonWrite(written, args, context) } as Readonly<Record<string, (args: unknown[], context?: CallContext) => Promise<unknown>>>;
 const times = () => [...Object.values(asked), ...Object.values(written)].reduce((n, f) => n + f.mock.calls.length, 0);
 
 let dir: string, devices: DeviceStore, host: RemoteHost, accept: (c: ServerConnection) => void;
@@ -72,6 +73,13 @@ describe('who may ask', () => {
         await c.call('baton.take', [{}]);
         expect(ACCESS.length).toBeGreaterThanOrEqual(8);
         for (const m of ACCESS) expect(await c.call(m, [ARGS[m]]), m).toMatchObject({ ok: false, reason: expect.stringMatching(why) });
+        // Writing into a project.json (Tynn #1370) is refused to each of them too.
+        for (const args of WRITES) expect(await c.call('projectJson.write', args), args[0]).toMatchObject({ ok: false, reason: expect.stringMatching(why) });
+        expect(times()).toBe(0);
+    });
+    it('writing into a project.json is refused to the own window of this machine as well: only the process of Genie asks it (Tynn #1370)', async () => {
+        const c = await window({ window: 'main' })();
+        for (const args of WRITES) expect(await c.call('projectJson.write', args), args[0]).toMatchObject({ ok: false, reason: expect.stringMatching(/asked by Genie itself/) });
         expect(times()).toBe(0);
     });
     it('nor one that says it is the window without the door saying so', async () => {
@@ -119,5 +127,7 @@ describe('what comes later', () => {
         expect(await naming(/['"`]access[.](read|newLink|endLink|takeAway|lock|letIn|remove|addAgain)['"`]/)).toEqual(['host-actions.ts', 'remote-bridge.ts', 'remote-protocol.ts', 'WhoHasAccess.tsx', 'who-has-access.ts'].sort());
         expect(await naming(/accessOwnAnswers|whoHasAccess[(]/)).toEqual(['genie-host.ts', 'host-api.ts', 'who-has-access.ts']);
         expect(await naming(/[/]api[/]v1[/]this-workstation/)).toEqual(['who-has-access.ts']);
+        expect(await naming(/['"`]projectJson[.]write['"`]/)).toEqual(['host-alone-api.ts', 'host-api.ts', 'main.ts', 'remote-protocol.ts']);
+        expect(await naming(/answerProjectJsonWrite/)).toEqual(['host-api.ts', 'project-json-write.ts']);
     });
 });
