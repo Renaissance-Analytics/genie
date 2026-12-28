@@ -42,12 +42,21 @@ export function cloudInstall(kind: CloudKind, platform: string): CloudInstall {
     return platform === 'linux' || platform === 'win32' ? { name, by, tool } : { name, by, page: VENDOR_PAGES[kind] };
 }
 
+export type BedrockPlace = Extract<CloudPlace, { readonly kind: 'bedrock' }>;
+/** What an AWS profile is set up from (Tynn #1462): where a company signs in at Amazon and where that is, whose account, and as what. None is a secret. */
+export interface AwsSetUp { readonly startUrl: string; readonly startRegion: string; readonly accountId: string; readonly role: string }
+export const AWS_SET_UP_FIELDS = ['startUrl', 'startRegion', 'accountId', 'role'] as const satisfies readonly (keyof AwsSetUp)[];
+
 /** Each becomes a variable and an argument of the provider's program: nothing that begins like an option, no line break. */
 const SHAPES: Readonly<Record<string, RegExp>> = {
     profile: /^[A-Za-z0-9_][A-Za-z0-9_.@+= -]{0,127}$/,
     region: /^[a-z][a-z0-9-]{1,39}$/,
     project: /^[a-z][a-z0-9.:-]{3,99}$/,
     resource: /^[A-Za-z0-9][A-Za-z0-9-]{1,63}$/,
+    startUrl: /^(?=.{9,512}$)https:[/][/][A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?:[/#][A-Za-z0-9._~/#-]*)?$/,
+    startRegion: /^[a-z][a-z0-9-]{1,39}$/,
+    accountId: /^[0-9]{12}$/,
+    role: /^[A-Za-z0-9_+=,.@][A-Za-z0-9_+=,.@-]{0,63}$/,
 };
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/;
 
@@ -66,6 +75,22 @@ export function cloudPlaceOf(value: unknown): CloudPlace | null {
     const named = Object.entries(models);
     if (!named.every(([family, name]) => (MODEL_FAMILIES as readonly string[]).includes(family) && typeof name === 'string' && MODEL.test(name))) return null;
     return { kind, ...rest, ...(named.length > 0 ? { models: Object.fromEntries(named) } : {}) } as CloudPlace;
+}
+
+/** The four names as a window sent them, or `null`: anything else beside them could be a secret. */
+export function awsSetUpOf(value: unknown): AwsSetUp | null {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+    const names = value as Record<string, unknown>;
+    return Object.keys(names).length === AWS_SET_UP_FIELDS.length && AWS_SET_UP_FIELDS.every((f) => typeof names[f] === 'string' && cloudFieldFits(f, names[f])) ? { ...names } as unknown as AwsSetUp : null;
+}
+
+/**
+ * Why Genie sets up no profile of that name, or `null`. `default` is what every AWS program here goes by when it is told none. And the AWS CLI
+ * asks whether a name is IN the word "plugins" (2.44.8, configure/__init__.py), so a piece of that word is written to a place of its own.
+ */
+export function profileSetUpRefusal(profile: string): string | null {
+    if (profile === 'default') return 'Every AWS program on this machine uses the profile named default. Choose another profile name.';
+    return 'plugins'.includes(profile) ? `The AWS CLI keeps the name ${profile} for itself. Choose another profile name.` : null;
 }
 
 /** What Claude Code is started with on it. The first makes it ignore any other choice of provider in a settings file. */

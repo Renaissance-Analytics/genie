@@ -87,7 +87,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                             failure={snapshot.signInFailures?.find((x) => x.accountId === a.id)} />)}
                     </ul>
                     {onAct
-                        ? <AddAccount provider={p.provider} clouds={snapshot.clouds} onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => (f.provider ?? 'claude') === p.provider && !p.accounts.some((a) => a.id === f.accountId))} />
+                        ? <AddAccount provider={p.provider} clouds={snapshot.clouds} awsSetUp={snapshot.awsSetUp} onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => (f.provider ?? 'claude') === p.provider && !p.accounts.some((a) => a.id === f.accountId))} />
                         /* USE ANOTHER ACCOUNT (Tynn #850): naming no account, even with one known. */
                         : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>}
                     {p.follow && onAct ? <AccountSettingsFollow provider={p.provider} view={p.follow} onAct={onAct} /> : null}
@@ -107,7 +107,7 @@ function usageWords(w: AccountWindowRow, now: number): string {
  * ADD ACCOUNT (Tynn #1181): the popover's form, here. A sign-in that failed for an account that is gone again (it was added for that
  * sign-in) is said here, since it has no row; its Retry carries the name.
  */
-function AddAccount({ provider, clouds, onAct, failures }: { provider: string; clouds?: boolean | undefined; onAct: NonNullable<AccountsSettingsProps['onAct']>; failures: readonly ClaudeSignInFailure[] }) {
+function AddAccount({ provider, clouds, awsSetUp, onAct, failures }: { provider: string; clouds?: boolean | undefined; awsSetUp?: boolean | undefined; onAct: NonNullable<AccountsSettingsProps['onAct']>; failures: readonly ClaudeSignInFailure[] }) {
     const [adding, setAdding] = useState(false);
     const [refused, setRefused] = useState<{ action: AccountsAction; reason: string } | null>(null);
     const [asking, setAsking] = useState<{ action: AccountsAction; question: PerUseQuestion } | null>(null);
@@ -119,9 +119,9 @@ function AddAccount({ provider, clouds, onAct, failures }: { provider: string; c
         <div data-settings-add-account="" className="flex flex-col gap-2 py-1 text-xs">
             {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
             {asking ? <PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /> : null}
-            {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} of={f.key} install={f.install} installing={f.installing} onInstall={() => act({ kind: 'install-program', key: f.key })} onRetry={() => act(f.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
+            {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} of={f.key} install={f.install} installing={f.installing} onInstall={() => act({ kind: 'install-program', key: f.key })} setUp={f.setUp} onSetUp={(names) => act({ kind: 'set-up-profile', key: f.key, setUp: names })} onRetry={() => act(f.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
             {adding
-                ? <AddAccountForm provider={provider} clouds={clouds} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
+                ? <AddAccountForm provider={provider} clouds={clouds} awsSetUp={awsSetUp} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
                 : <Button type="button" size="xs" variant="ghost" icon="plus" data-action="account-add" className="self-start" onClick={() => setAdding(true)}>Add account</Button>}
         </div>
     );
@@ -216,7 +216,7 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}
             </div>
-            {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} of={failure.key} install={failure.install} installing={failure.installing} onInstall={() => act({ kind: 'install-program', key: failure.key })} onRetry={() => act(failure.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: failure.accountId })} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
+            {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} of={failure.key} install={failure.install} installing={failure.installing} onInstall={() => act({ kind: 'install-program', key: failure.key })} setUp={failure.setUp} onSetUp={(names) => act({ kind: 'set-up-profile', key: failure.key, setUp: names })} onRetry={() => act(failure.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: failure.accountId })} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
             {asking ? <div className="pl-7"><PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /></div> : null}
             {refused ? <div className="pl-7 text-xs"><AccountFailure reason={refused.reason} onRetry={retry} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} /></div> : null}
         </li>

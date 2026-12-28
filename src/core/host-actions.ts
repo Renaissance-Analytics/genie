@@ -56,6 +56,8 @@ export const HOST_ACTIONS = {
     'accounts.open-sign-in': check,
     // Under way until the program is there; pressed again meanwhile it is the same install.
     'accounts.install-program': opening,
+    // Asked again it finds what the first one wrote (Tynn #1462).
+    'accounts.set-up-profile': check,
     // An agent that is on its way already is left alone: safe.
     'accounts.move-now': check,
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).

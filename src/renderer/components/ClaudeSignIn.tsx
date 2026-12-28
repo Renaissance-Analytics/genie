@@ -39,6 +39,7 @@ export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onA
 
 function CloudSignInPage({ signIn, by, onAct }: { signIn: ClaudeSignInView; by: string; onAct: ((action: AccountsAction) => Promise<unknown> | void) | undefined }) {
     const { page } = signIn, { state, copy } = useCopyText();
+    if (signIn.settingUp !== undefined) return <p data-sign-in-setting-up="" className="break-words">Setting up the AWS profile {signIn.settingUp}. The sign-in goes on by itself.</p>;
     if (!page) return <p>Asking {by} for its sign-in page…</p>;
     return (
         <>

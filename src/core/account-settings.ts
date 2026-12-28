@@ -1,7 +1,7 @@
 import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowPartId } from './account-settings-follow.js';
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
-import { cloudPlaceOf, type CloudPlace } from './cloud-accounts.js';
+import { awsSetUpOf, cloudPlaceOf, type AwsSetUp, type CloudPlace } from './cloud-accounts.js';
 
 /** A switch pressed on the way back (Tynn #1428): no agent is cut for it. Absent: a switch like any other. */
 export type SwitchWay = 'back';
@@ -38,7 +38,9 @@ export type AccountsAction =
      */
     | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; /** Absent: Claude (Tynn #1190). */ readonly provider?: 'codex'; readonly label?: string; readonly activate?: false; readonly perUse?: true }
     /** Tynn #752: a Claude account on somebody's cloud, by the names of the place alone; signed in by that provider's own program. */
-    | { readonly kind: 'add-cloud'; readonly label: string; readonly place: CloudPlace; readonly activate?: false; readonly perUse?: true }
+    | { readonly kind: 'add-cloud'; readonly label: string; readonly place: CloudPlace; /** Its AWS profile is set up first (Tynn #1462). */ readonly setUp?: AwsSetUp; readonly activate?: false; readonly perUse?: true }
+    /** Tynn #1462: the AWS profile a sign-in did not find, set up from these names; the sign-in goes on after. By that failure's key. */
+    | { readonly kind: 'set-up-profile'; readonly key: string; readonly setUp: AwsSetUp }
     /** Tynn #752: the program a sign-in did not find, through the Toolchain; the sign-in goes on once it is there. By that failure's key. */
     | { readonly kind: 'install-program'; readonly key: string }
     /** Tynn #752: one small paid turn on a cloud account, to see that it works. */
@@ -98,9 +100,15 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
     }
     if (v['kind'] === 'add-cloud') {
         const label = typeof v['label'] === 'string' ? v['label'].trim() : '', place = cloudPlaceOf(v['place']);
-        return label === '' || place === null ? null : { kind: 'add-cloud', label, place, ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
+        const setUp = v['setUp'] === undefined ? undefined : awsSetUpOf(v['setUp']);
+        if (setUp === null || (setUp !== undefined && place?.kind !== 'bedrock')) return null;
+        return label === '' || place === null ? null : { kind: 'add-cloud', label, place, ...(setUp ? { setUp } : {}), ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
     }
     if (v['kind'] === 'install-program') return typeof v['key'] === 'string' && v['key'] !== '' ? { kind: 'install-program', key: v['key'] } : null;
+    if (v['kind'] === 'set-up-profile') {
+        const setUp = awsSetUpOf(v['setUp']);
+        return typeof v['key'] === 'string' && v['key'] !== '' && setUp !== null ? { kind: 'set-up-profile', key: v['key'], setUp } : null;
+    }
     if (v['kind'] === 'submit-code') {
         // A code is one short line: anything else is not a code, and is never handed on.
         const code = typeof v['code'] === 'string' ? v['code'].trim() : '';

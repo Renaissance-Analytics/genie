@@ -89,6 +89,8 @@ export interface AccountsSnapshot {
     readonly signInFailures?: readonly import('./claude-accounts.js').ClaudeSignInFailure[] | undefined;
     /** Tynn #752: this host can add a Claude account on somebody's cloud. Absent from an older one. */
     readonly clouds?: true;
+    /** Tynn #1462: and set up the AWS profile one needs. */
+    readonly awsSetUp?: true;
 }
 
 export interface KnownAccountRecord {
