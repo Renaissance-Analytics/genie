@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agentConfigOf, agentConfigsOf, agentConfigWrite } from '../src/core/agent-config.js';
+import { agentRecord, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ServiceInstance } from '../src/core/services.js';
 import { servicesDeclaration, servicesRestorePlan, withElements, workspaceSettingsDeclaration, workspaceSettingsRestore, type ElementSources } from '../src/core/workspace-elements.js';
 import { SHARED_SCHEMAS_PIN } from '../src/core/shared-schemas-pin.js';
@@ -246,6 +247,7 @@ describe('the elements in project.json', () => {
 });
 
 describe('what the workspace holds', () => {
+    const agent = (id: string, name: string, workspaceId: string, over: Partial<AgentRecord> = {}): AgentRecord => ({ ...agentRecord({ id: id as AgentId, workspaceId, name, provider: 'claude' }), ...over });
     const ports = () => ({
         services: { list: () => [dedicatedPg, sharedRedis] },
         settings: { workspaceValues: (id: string) => (id === WS ? { agent_cap: '4', approval_gates: 'none' } : { agent_cap: '16' }) },
@@ -253,9 +255,9 @@ describe('what the workspace holds', () => {
             chosenDefaultAgentOf: (id: string) => (id === WS ? 'agent_1' : null),
             workspaceMcpOff: (id: string) => (id === WS ? ['slack'] : []),
             listAgents: () => [
-                { id: 'agent_1', name: 'lift', workspaceId: WS, issueWatch: { delivery: 'push' as const, kinds: ['issue.new' as const] } },
-                { id: 'agent_2', name: 'scout', workspaceId: WS },
-                { id: 'agent_3', name: 'stranger', workspaceId: 'someoneelse', issueWatch: { delivery: 'off' as const, kinds: [] } },
+                agent('agent_1', 'lift', WS, { issueWatch: { delivery: 'push', kinds: ['issue.new'] } }),
+                agent('agent_2', 'scout', WS),
+                agent('agent_3', 'stranger', 'someoneelse', { issueWatch: { delivery: 'off', kinds: [] } }),
             ],
             listWorkspaces: () => [{ id: WS, envFile: '.env.local' }, { id: 'someoneelse', envFile: '.env' }],
         },

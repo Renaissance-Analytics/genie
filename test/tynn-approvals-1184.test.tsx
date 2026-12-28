@@ -59,7 +59,7 @@ function genie(over: Partial<TynnApprovalPorts> = {}) {
 
 it('the agent that asked has another name since: the card is still its own, and the one asked for is a new agent (Tynn #1277)', async () => {
     const g = genie({ agentNamed: () => null, askedBy: (_ws, name) => (name === 'planner' || name === 'reviewer' ? { id: `once-${name}` } : null) });
-    await g.approvals.look();
+    await g.approvals.tick();
     const item = g.approvals.items()[0]!;
     expect(item.agentId).toBe('once-planner');
     await g.press('approve');
