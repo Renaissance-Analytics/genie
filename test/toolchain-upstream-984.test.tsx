@@ -256,13 +256,14 @@ describe('a dead line (Tynn #984)', () => {
         expect(line.gaveUp).toBe(0);
     }, 90_000);
 
-    it('an agent CLI that does not answer holds nobody up; its row comes by itself, and it is asked once', async () => {
+    it('an agent CLI that is held for its update check holds nobody up; its row comes by itself, and it is asked once', async () => {
         const came: string[] = [];
         let asked = 0, answer: () => void = () => {};
         const answered = new Promise<void>((resolve) => { answer = resolve; });
         const tc = nativeFeatureToolchain({
             home, busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), download: async () => { throw new Error('no network'); },
             providerHealth: new ProviderHealthBook(async (provider) => { asked += 1; await answered; throw new Error(`${provider} was not looked at`); }), newestCame: (tool) => { came.push(tool); },
+            cliReading: async (_provider, read) => { await answered; return read(); },
         });
         const began = Date.now(), rows = await tc.probe();
         expect(Date.now() - began).toBeLessThan(12_000);

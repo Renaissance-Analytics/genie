@@ -422,8 +422,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         if (status === null) throw new Error('Genie does not manage this tool');
         return byItsList((await agentRows([status]))[0]!, listOf(name));
     };
-    // A LOOK AT ALL OF THEM WAITS A FEW SECONDS FOR EACH (Tynn #984): a CLI that asks its own server before it answers, or waits for
-    // another reading of its account, held the whole page. Its row comes by itself when it has answered.
+    // A LOOK AT ALL OF THEM WAITS A FEW SECONDS FOR EACH (Tynn #984). At its start Genie looks for updates of the agent CLIs, up to 30
+    // seconds on a dead line, and nothing else runs them meanwhile: that held the whole page. Such a row comes by itself later.
     const looks = new Soon<ToolStatus>((name) => rowOf(name, newest.soon).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) })), (tool) => deps.newestCame?.(tool), LOOK_MS);
     return {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.

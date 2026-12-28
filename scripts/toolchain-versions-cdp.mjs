@@ -304,6 +304,8 @@ try {
     check(claims !== null, '5d-without-a-list-no-version-is-called-the-newest', claims === null ? await text(p, card('node')) : claims.map(([l]) => l).join(' '));
     check(/^Could not look for newer versions of /.test((await text(p, '[data-not-looked]')) ?? ''), '5e-and-the-top-of-the-page-says-it', await text(p, '[data-not-looked]'));
     for (const key of ['node', 'composer', 'playwright']) if (await p.evaluate((s) => document.querySelector(s) !== null, card(key))) await pictures(`5d-${key}-not-looked`, key, 'card');
+    const bare = () => p.evaluate(() => [...document.querySelectorAll('[data-tool-card][data-card-state="missing"]')].filter((c) => !c.querySelector('[data-card-actions]')?.textContent.trim()).map((c) => c.getAttribute('data-tool-card')));
+    check(await until(async () => (await bare()).length === 0, 20_000), '5g-every-tool-that-is-not-here-has-a-way-to-get-it-or-says-why-not', (await bare()).join(' '));
     check(lang !== null, '5-a-card-without-a-list-has-a-button-that-asks-again', lang);
     if (lang) {
         const ask = `${card(lang)} [data-card-primary="read-versions"]`;
