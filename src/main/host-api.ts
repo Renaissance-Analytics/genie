@@ -57,6 +57,7 @@ import { answerCompliance, isComplianceMethod, type CompliancePort } from './com
 import { readGateRequest } from './approvals-gate-protocol.js';
 import { readWindowView } from './host-window-view.js';
 import { answerRegistryWrite } from './registry-protocol.js';
+import { answerProjectJsonWrite, type ProjectJsonWrites } from './project-json-write.js';
 
 /** Business ports for the own window's keys, device memory and Tynn session. No outgoing channel or window port. */
 export interface LocalOwnerDeps {
@@ -193,6 +194,8 @@ export interface HostApiDeps {
     approvalsGate?: (caller: import('./mcp-tools.js').Caller, action: string, detail: string, forwardedCallId: string | null) => Promise<'allowed' | 'denied' | 'expired'>;
     /** genie-host's registry, read and written by main's window registry (registry-protocol.ts; Tynn #1007). Absent = refused. */
     registryFiles?: import('./registry-protocol.js').RegistryFiles;
+    /** What this machine's window has written into a project.json (project-json-write.ts, Tynn #1370). */
+    projectJson?: ProjectJsonWrites;
     /** Ask Tynn again whether this host is signed in (Tynn #959, 2g-3b). Absent = refused. */
     tynnRecheck?: () => Promise<void>;
     takeOver?: {
@@ -405,6 +408,8 @@ const named = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 
 /** A host with no sign-ins wired (a test's, or one still starting) says so. */
 export const SIGN_IN_UNAVAILABLE = 'this host cannot start a sign-in';
+/** To an older Genie, whose agents still offer that login (Tynn #1381). */
+const NO_DESIGN_LOGIN = 'This Genie no longer opens the Claude Design login. Start Claude Code in a terminal on that agent’s machine and type /design-login there.';
 
 export function buildHostApi(deps: HostApiDeps): HostApi {
     const agent = (id: unknown): AgentRecord | null => deps.find(str(id));
@@ -851,7 +856,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'providerLogin':
                 return deps.signIns ? deps.signIns.providerLogin(str(args[0]), context) : { ok: false, reason: SIGN_IN_UNAVAILABLE };
             case 'logins.design':
-                return deps.signIns ? deps.signIns.design(context) : { ok: false, reason: SIGN_IN_UNAVAILABLE };
+                return { ok: false, reason: NO_DESIGN_LOGIN };
             case 'accounts.switch':
                 return deps.signIns ? deps.signIns.switchAccount(str(args[0]), args[1], context) : { ok: false, reason: SIGN_IN_UNAVAILABLE };
             // The crash report: the draft, and only what the person sends (Tynn #386 part 4; #897 2c-2).
@@ -926,6 +931,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             // hostRemoteApi's own method (registry-protocol.ts hostRegistryAnswers); this is the same answer on this path.
             case 'registry.write':
                 return answerRegistryWrite(deps.registryFiles, args, context);
+            case 'projectJson.write':
+                return answerProjectJsonWrite(deps.projectJson, args, context);
             // The machine woke, or an agent found IssueWatch signed out: this host asks Tynn again (Tynn #959, 2g-3b).
             case 'tynn.recheck':
                 if (!deps.tynnRecheck) return { ok: false, reason: 'this host has no Tynn account to ask' };

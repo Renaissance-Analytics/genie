@@ -113,7 +113,7 @@ const PLACE: Readonly<Record<string, SectionId>> = {
     // Drawn in Providers' Accounts block (Tynn #484), not as a generic row.
     switch_offer_windows: 'providers',
     // Beside it (Tynn #1089).
-    when_active_account_out: 'providers',
+    when_active_account_out: 'providers', tell_agents_to_save: 'providers',
     // Under a provider's accounts (Tynn #1182).
     account_settings_follow: 'providers', account_plugin_servers: 'providers',
 };

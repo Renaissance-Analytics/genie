@@ -376,8 +376,6 @@ export interface AgentViewProps {
     onProviderLogin?: ((agentId: string) => void) | undefined;
     /** `Try again` for an agent whose ACCOUNT the provider paused (the owner, 2026-10-21): every agent on that login comes back. */
     onAccountRetry?: ((agentId: string) => unknown) | undefined;
-    /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
-    onDesignLogin?: ((agentId: string) => void) | undefined;
     /** Save now a chat that is not being saved (Tynn #1251). Absent = this window may not. */
     onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
     /** `Start` for a declared agent that is not running: start it (it reattaches rather than starting a second). */
@@ -463,7 +461,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
     chatSubject, approvalKeys = true, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
-    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, waiting = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
+    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, waiting = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
     // Tynn #1084: the fresh restart of an agent that cannot move is asked first.
@@ -627,7 +625,7 @@ function AgentViewBody({
 
     // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell. A move, a restart or an
     // account it stays on asks for the person's attention, and stays in the bar.
-    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, restarting: session.account.restarting }) : null;
+    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, restarting: session.account.restarting }) : null;
     const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && !session.account.movesTo && !session.account.restarting && !session.account.stays ? accountSaid : null;
 
     // A tab the agent does not have falls back to its first one, rather than rendering an empty
@@ -884,18 +882,6 @@ function AgentViewBody({
                         >
                             Try again
                         </HostButton>
-                    ) : null}
-                    {/* CLAUDE DESIGN'S LOGIN (#1081): a tool was refused for want of /design-login; one click opens it. */}
-                    {actions.designLogin && onDesignLogin ? (
-                        <Button size="xs"
-                            type="button"
-                            data-action="design-login"
-                            title="Open Claude Code in a window of its own to run /design-login; the agents waiting on it are told to retry once it has run"
-                            onClick={() => onDesignLogin(agent.id)}
-                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
-                        >
-                            Log in to Claude Design
-                        </Button>
                     ) : null}
                     {session?.account || (actions.resumeLimit && onResumeLimit) ? (
                         // THE ACCOUNT LINE (Tynn #1131): its words and its buttons, a group that may shrink and wrap. The words

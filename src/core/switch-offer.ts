@@ -1,6 +1,6 @@
 import type { AccountPayment } from './account-payment.js';
 import type { AccountHeadroom } from './headroom-board.js';
-import { usedPct, windowWords, type WindowReading } from './headroom.js';
+import { LIMIT_DANGER_LEFT_PCT, usedPct, windowWords, type WindowReading } from './headroom.js';
 
 /**
  * SWITCH OFFERS (Tynn #481, Accounts S8). The owner: when a limit is near, "a one-click switch offer, never automatic", and
@@ -14,7 +14,7 @@ import { usedPct, windowWords, type WindowReading } from './headroom.js';
 export type SwitchOfferWindows = '5h' | 'weekly' | 'both';
 export const SWITCH_OFFER_WINDOWS_SETTING = 'switch_offer_windows' as const;
 /** "Near": this share of a window left, or less (decision 2, approved 2026-11-07). */
-export const SWITCH_OFFER_LEFT_PCT = 10;
+export const SWITCH_OFFER_LEFT_PCT = LIMIT_DANGER_LEFT_PCT;
 
 const CHOICES: ReadonlySet<string> = new Set(['5h', 'weekly', 'both']);
 

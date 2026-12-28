@@ -1,5 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtemp } from 'node:fs/promises';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -27,6 +27,8 @@ import { SettingsStore } from '../src/main/settings-store.js';
 import { SiteManager } from '../src/main/site-manager.js';
 import { Store } from '../src/main/store.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { rmHome, rmHomeSync } from './helpers/mail.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * SAFE MODE STARTS NOTHING (spec §2; Tynn #386; the owner, 2026-11-06: "we come up in safe mode, with no agents auto
@@ -109,7 +111,7 @@ async function wakeRig(safe: () => boolean) {
     const host = new SessionHost({ userData: dir, driverFor, processTree: noProcessTree });
     const log: string[] = [];
     const off = wireHostMailWake({ inbox, host, registry, settings, osaDir: dir, log: (l) => log.push(l), safeMode: safe });
-    cleanups.push(async () => { off(); host.stopAll(); await host.settled(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rm(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+    cleanups.push(async () => { off(); host.stopAll(); await host.settled(); await rmHome(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rmHome(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
     return { inbox, host, atlas, log };
 }
 
@@ -144,7 +146,7 @@ const fileDoc = {
 
 async function flowRig(safe: () => boolean) {
     const dir = await mkdtemp(join(tmpdir(), 'safe-flows-'));
-    cleanups.push(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+    cleanups.push(() => rmHome(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
     const store = await FlowStore.open(dir);
     const armedTimers: number[] = [];
     const runs: string[] = [];
@@ -215,7 +217,7 @@ const nightly = { workspaceId: WS.id, workspacePath: WS.path, name: 'nightly', c
 
 async function bookRig(safe: () => boolean) {
     const home = await mkdtemp(join(tmpdir(), 'safe-book-'));
-    cleanups.push(() => rm(home, { recursive: true, force: true }));
+    cleanups.push(() => rmHome(home, { recursive: true, force: true }));
     // The run before: the person kept a worker running, and a task on a schedule.
     const before = await ProcessBook.open(home, { supervisor: fakeSupervisor(), envFor: () => ({}), asleep: () => false });
     await before.create(worker);
@@ -266,7 +268,7 @@ function sitesRig(safe: () => boolean) {
     let port = 4100;
     const sites = new SiteManager({ supervisor: new ProcessSupervisor(pty, { now: () => 0, schedule: () => () => {} }), allocatePort: () => ++port, caddyBin: '/opt/caddy', configDir: '/cfg', writeConfig: () => {}, phpWorkers: 1 });
     const ports: EnvelopeSitesPorts = {
-        fs: { readText: async (p) => files.get(p) ?? null, writeTextAtomic: async (p, t) => { files.set(p, t); }, exists: async (p) => dirs.has(p) || files.has(p) },
+        fs: withProjectJson({ readText: async (p) => files.get(p) ?? null, writeTextAtomic: async (p, t) => { files.set(p, t); }, exists: async (p: string) => dirs.has(p) || files.has(p) }),
         runState: { load: async () => [], save: async () => {} },
         trust: { load: async () => null, save: async () => {} },
         envFor: () => ({}),
@@ -336,7 +338,7 @@ describe('engines', () => {
 describe('Leave safe mode', () => {
     it('starts no agent, process, site or flow by itself; it only lets the clocks arm again', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'safe-leave-'));
-        cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+        cleanups.push(() => rmHomeSync(dir, { recursive: true, force: true }));
         // A run, then a run that was killed: this start is in safe mode.
         SafeMode.open(dir, { now: () => 1_000, pid: 1 }).writeCleanExit('a window asked');
         SafeMode.open(dir, { now: () => 2_000, pid: 2 }).beat(['agent_idle']);

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -21,6 +21,7 @@ import { SessionEngineServer } from '../src/main/session-engine-server.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { Store } from '../src/main/store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * P5c: ISSUEWATCH AND THE LIVE BOARD IN GENIE-HOST. They were built in the window's main: with no window nobody listened to
@@ -108,7 +109,7 @@ afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c();
 async function workspaceDir(linked: boolean): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), 'p5c-ws-'));
     await writeFile(join(dir, 'project.json'), JSON.stringify(linked ? { name: 'Acme', tynn: { projectId: PROJECT } } : { name: 'Loose' }));
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    cleanups.push(() => rmHome(dir, { recursive: true, force: true }));
     return dir;
 }
 const projectOfDir = (dir: string | undefined): string | null => {
@@ -154,7 +155,7 @@ async function hostRig(options: { authStatus?: number; safeMode?: () => boolean 
     });
     const log: string[] = [];
     const off = wireHostMailWake({ inbox, host, registry, settings, osaDir: dir, log: (l) => log.push(l), issueWatch: issueWatch.delivery, ...(options.safeMode ? { safeMode: options.safeMode } : {}) });
-    cleanups.push(async () => { issueWatch.stop(); off(); host.stopAll(); await host.settled(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+    cleanups.push(async () => { issueWatch.stop(); off(); host.stopAll(); await host.settled(); await rmHome(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
     return { host, registry, tynn, issueWatch, pusher, waiter, outsider, log, projectFor };
 }
 

@@ -8,6 +8,7 @@ import { HostRegistryStore } from '../src/main/agent-stores-replica.js';
 import { buildHostApi, type HostApiDeps } from '../src/main/host-api.js';
 import { Registry } from '../src/main/registry.js';
 import type { RecordChange } from '../src/main/store.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 // Real window host-API add/restart operations, creation, registry and host-store proxy.
 // Only storage transport, persona files and the provider process are replaced; no timers or OS work.
@@ -72,8 +73,7 @@ async function rig() {
             workspace: (id) => registry.workspace(id),
             agentsOf: (id) => registry.agentsOf(id),
             exists: async () => false, mkdirp: async () => {}, listDirs: async () => [],
-            readText: async (path) => files.get(path) ?? null,
-            writeTextAtomic: async (path, text) => { files.set(path, text); },
+            ...withProjectJson({ readText: async (path) => files.get(path) ?? null, writeTextAtomic: async (path, text) => { files.set(path, text); } }),
             register: (input) => registry.register(input),
         }, workspaceId, input),
         agentOps: { restart: (id, kind) => restartAgent(restartPorts, id, kind, kind === 'fresh' ? 'fresh' : 'restart') },

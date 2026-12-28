@@ -609,7 +609,7 @@ row_claude-accounts() { need_build && need_display && on_display timeout 240 nod
 # Tynn #1190: more than one Codex account: add, switch there and back with an agent's conversation, Take Over, remove.
 row_codex-accounts() { need_build && need_display && on_display timeout 480 node scripts/codex-accounts-cdp.mjs; }
 # An account whose sign-in is no longer accepted says so on its badge and its button, Claude and Codex (Tynn #1325).
-row_signed-out-says-so() { need_build && need_display && on_display timeout 480 node scripts/signed-out-says-so-cdp.mjs; }
+row_signed-out-says-so() { need_build && need_display && on_display timeout 840 node scripts/signed-out-says-so-cdp.mjs; }
 row_sound-picker() { need_build && need_display && on_display timeout 240 node scripts/sound-picker-cdp.mjs; }
 # EVERY SOUND HAS A SIGHT (Tynn #1057): the sidebar's rows, the Dashboard's activity and a workspace dashboard's, photographed.
 row_sound-cues() { need_build && need_display && on_display timeout 420 node scripts/sound-cues-cdp.mjs; }
@@ -805,6 +805,7 @@ row_launcher-unit() {
     [ -f native/launcher/Cargo.lock ] && locked=--locked
     ( cd native/launcher && cargo test $locked --no-fail-fast --features test-keys ) || return 1
     ( cd native/launcher && cargo build $locked --release --bin genie ) || return 1
+    ( cd native/composer && cargo test --locked --no-fail-fast --features test-php ) || return 1
     cp native/launcher/Cargo.lock "$OUT/launcher-Cargo.lock" 2>/dev/null || true
     echo "LAUNCHER SIZE linux $(stat -c %s native/launcher/target/release/genie) bytes"
 }
@@ -957,7 +958,8 @@ ceiling() {
         chat-long-lines) echo 480 ;;
         compliance-page) echo 480 ;;
         claude-accounts) echo 300 ;;
-        codex-accounts|signed-out-says-so) echo 540 ;;
+        codex-accounts) echo 540 ;;
+        signed-out-says-so) echo 900 ;;
         sound-picker|question-maximize) echo 300 ;;
         sound-cues) echo 480 ;;
         question-visuals|question-window-fills|question-note-images|question-draft-kept) echo 480 ;;

@@ -34,7 +34,7 @@ export interface CouncilPagePorts {
     store(): CouncilStore | null;
     /** The same, made when there is none: only a new council asks. */
     create(): CouncilStore;
-    readonly desk: Pick<CouncilDesk, 'admit' | 'remove'>;
+    readonly desk: Pick<CouncilDesk, 'admit' | 'remove' | 'keysFor' | 'dropKeys'>;
     readonly proofs: Pick<OwnerProofs, 'prove'>;
     owner(): CouncilOwner;
     /** Why they stand still, and to look again. */

@@ -100,6 +100,7 @@ export function wireHostMailWake(p: {
     const offMail = wireInboxPush({
         inbox: p.inbox,
         host: p.host,
+        agents: () => p.registry.listAgents().map((a) => a.id),
         reminders: ({ run }) => inboxNotices({
             agents: new Map(p.registry.listAgents().map((a) => [a.id as string, { name: a.name }])),
             unread: (id) => p.inbox.unread(id as AgentId),

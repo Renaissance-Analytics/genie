@@ -3,8 +3,9 @@ import { ConnectWatch, connectNotice } from '../core/connected-here.js';
 import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
+import { HOST_ERROR_DECK_PREFIX } from '../core/host-errors.js';
 import { MainErrorBook, dismissMainError, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
-import { updateIsIn } from '../core/update-failed.js';
+import { updateIsInWindow } from '../core/update-failed.js';
 import { forwardRendererConsole } from '../core/render-error.js';
 import { relayWorkstationOf, remoteFromSearch, remoteWindowSearch } from '../core/remote-window.js';
 import { takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
@@ -64,7 +65,6 @@ import { legacyUnsealer, type LegacyUnsealer } from './legacy-unsealer.js';
 import { actOnConnectLink, connectLinkDecisionOf } from '../core/connect-link.js';
 import { remoteWindowAction, windowsLeftByAccountChange } from '../core/remote-window-policy.js';
 import { mkdir, readFile as readFileText, writeFile as writeFileText } from 'node:fs/promises';
-import { moveAgentFrontmatter, nodeAgentConfigFs } from './agent-config-host.js';
 import { sweepLeftoverProvidersAsync } from './leftover-sweep.js';
 import { openLifecycleLog } from './lifecycle-log.js';
 import { StallWatchdog, timeIpcHandlers, watchOutboundCalls } from './stall-watchdog.js';
@@ -116,7 +116,7 @@ import { execFileRunner } from './toolchain-runner.js';
 import { latestIndex, type CommandRunner } from './toolchain-prober.js';
 import { type Platform } from '../core/toolchain.js';
 import { ensurePhpCaBundle, nodeToolchainFs, phpCaBundleNow, processEnv, restoreToolchainEnv } from './toolchain-ops.js';
-import { nodeLinkFs, restoreDefaultsEnv } from './toolchain-defaults.js';
+import { nodeLinkFs, restoreComposerPath, restoreDefaultsEnv } from './toolchain-defaults.js';
 import { runElevatedBatch, type PrivilegedStep } from './elevate.js';
 import { nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, type PhpCaPort, type PhpVersionsPorts } from './php-versions.js';
 import { BrowserPane } from './browser-pane.js';
@@ -160,7 +160,7 @@ import { genieToolDeps, toolRoster } from './genie-tool-deps.js';
 import type { OpenInBrowser } from './hosting-actions.js';
 import { TERMINAL_NEEDS_YOU } from '../core/terminal-surface.js';
 import { clearGenieRunning, markGenieRunning } from './genie-running-file.js';
-import { followWorkspaceColors, WorkspaceColors } from './workspace-color-host.js';
+import { followWorkspaceColors, WorkspaceColors, type Kept } from './workspace-color-host.js';
 import { nodeEnvelopeFs } from './envelope-sites-host.js';
 import { installContextMenu, type MenuWebContents } from './context-menu.js';
 
@@ -197,6 +197,7 @@ import { installContextMenu, type MenuWebContents } from './context-menu.js';
  */
 const mainErrors = new MainErrorBook();
 installMainErrorPolicy(process, mainErrors);
+const NO_UPDATES_WINDOW = 'Genie’s launcher did not answer, so its Updates window could not be opened. Try again in a moment.';
 /** Clear the record of the update that failed, on genie-host, for its Dismiss (Tynn #1361). Set at boot, before one can be shown. */
 let clearFailedUpdate: (at: number) => Promise<void> = async () => { throw new Error('Genie has not finished starting; try again in a moment'); };
 /** Make genie-host's copy again, for the Deck item's Try again (Tynn #693): its error, or `null` when it is made. Set at boot. */
@@ -446,24 +447,15 @@ function alertAccountPaused(provider: string): void {
 
 /** The automatic update checks (§7, genie2#91): stopped on quit so no check fires into a closing app. */
 let registry: Registry | null = null;
-/** Each workspace's colour (genie#1300): read from and written to its project.json. */
-let workspaceColors: WorkspaceColors | null = null;
 /** Save to repo (Tynn #756): this workspace's project.json and repo files, saved against upstream. */
 const NO_OFFERS = { ok: false as const, reason: 'Genie’s host is not running, so nothing is watching the repo' };
-/** The workspace folders this run has already moved AGENT.md front matter out of (Tynn #694). */
+/** The workspace folders whose AGENT.md front matter genie-host has moved into project.json since this window began (Tynn #694, #1370). */
 const agentConfigsMoved = new Set<string>();
+/** genie-host moves them, and says in its own log what it did: it is the one process that writes a project.json. One that failed is asked again. */
 async function moveAgentConfigs(workspaces: readonly { id: string; path: string }[]): Promise<void> {
-    const fs = nodeAgentConfigFs();
     for (const w of workspaces) {
         if (agentConfigsMoved.has(w.path)) continue;
-        agentConfigsMoved.add(w.path);
-        try {
-            const moved = await moveAgentFrontmatter(fs, w.path);
-            if (!moved.ok) console.warn(`[genie] agent config for ${w.id}: ${moved.reason}`);
-            else if (moved.moved.length > 0) console.log(`[genie] agent config for ${w.id}: moved ${moved.moved.join(', ')} from AGENT.md front matter into project.json`);
-        } catch (error) {
-            console.warn(`[genie] agent config for ${w.id}: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        if (callRefusal(await ownProtocol.call('projectJson.write', ['agentSettings', w.id])) === null) agentConfigsMoved.add(w.path);
     }
 }
 /**
@@ -472,8 +464,8 @@ async function moveAgentConfigs(workspaces: readonly { id: string; path: string 
  */
 let hostSummaryNow: HostSummary = EMPTY_HOST_SUMMARY;
 /**
- * MAIN'S OWN PROTOCOL CLIENT (Tynn #896, 2b-2b): what main itself asks of the host (the tray's Log in and Claude Design
- * login) is a protocol call answered by genie-host, one connection per call, tunnelled over the engine link like the
+ * MAIN'S OWN PROTOCOL CLIENT (Tynn #896, 2b-2b): what main itself asks of the host (the tray's Log
+ * in) is a protocol call answered by genie-host, one connection per call, tunnelled over the engine link like the
  * window's door once the link is composed. Before that a call is refused as still starting.
  */
 const ownProtocol = ownProtocolClient();
@@ -751,13 +743,6 @@ function broadcast(channel: string, ...args: unknown[]): void {
  * Genie 2's own data root, which v1 never wrote to. The first release read `~/.genie/genie.db`,
  * found nothing, and reported "nothing to carry over" to an owner with 27 workspaces.
  */
-/** A workspace's colour from its Settings (genie#1300): written to its project.json through Genie's writer. */
-async function setWorkspaceColor(rawId: unknown, color: unknown): Promise<{ ok: true } | { ok: false; reason: string }> {
-    const workspace = typeof rawId === 'string' ? registry?.workspace(rawId) ?? null : null;
-    if (!workspace || !workspaceColors) return { ok: false, reason: 'name a workspace' };
-    if (typeof color !== 'string') return { ok: false, reason: 'name a colour (#rrggbb)' };
-    return workspaceColors.set(workspace.path, color);
-}
 
 
 
@@ -1149,6 +1134,7 @@ async function boot(): Promise<void> {
     // chose, so everything Genie starts inherits them. Two file reads; nothing runs (toolchain-ops.ts).
     restoreToolchainEnv({ platform: process.platform as Platform, env: processEnv, fs: nodeToolchainFs(), dataDir: toolchainDataDir() });
     // Each language's chosen default goes first for everything Genie starts (main/toolchain-defaults.ts, plan TC3a).
+    restoreComposerPath({ platform: process.platform as Platform, toolchainDir: toolchainDataDir(), env: processEnv });
     restoreDefaultsEnv({ platform: process.platform as Platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(process.platform as Platform), env: processEnv });
     // BEFORE any PHP starts (genie#1334): Genie's managed PHP has a CA bundle, and every managed version's php.ini names
     // it — the one `current/php` points at too, which no site start rewrites. A file read when the bundle is there; the
@@ -1170,18 +1156,20 @@ async function boot(): Promise<void> {
     registry = theRegistry;
     theRegistry.setWorkspaceNamer(workspaceNameFor);
     // WORKSPACE COLOURS (genie#1300): every workspace has one — its project.json's `appearance.color`, or a palette colour
-    // Genie writes there (main/workspace-color-host.ts). A pass runs when the estate changes: at once for a workspace
+    // Genie-host writes there when this window asks (main/workspace-color-host.ts, Tynn #1370). A pass runs when the estate changes: at once for a workspace
     // without a colour (one just added), and at most every 5 s otherwise, so an agent's edit of the colour is picked up.
-    const colors = new WorkspaceColors({ fs: nodeEnvelopeFs(), mayReadFolder: (path) => theRegistry.workspaceStates().find((w) => w.path === path)?.asleep !== true, onChanged: () => theRegistry.touch(), log: (line) => console.log(`[genie] ${line}`) });
-    workspaceColors = colors;
+    const colors = new WorkspaceColors({ fs: nodeEnvelopeFs(), assign: async (w, color) => {
+        const answer = await ownProtocol.call('projectJson.write', ['color', w.id, color]);
+        const refusal = callRefusal(answer);
+        return refusal === null && answer.ok ? answer.value as Kept : { ok: false, reason: refusal ?? 'refused' };
+    }, mayReadFolder: (path) => theRegistry.workspaceStates().find((w) => w.path === path)?.asleep !== true, onChanged: () => theRegistry.touch(), log: (line) => console.log(`[genie] ${line}`) });
     theRegistry.setWorkspaceColorer((path) => colors.colorOf(path));
     // The colour passes (main/workspace-color-host.ts `followWorkspaceColors`, shared with genie-host, Tynn #956): the rail's
-    // order, so the colours beside each other differ; this window is the one that WRITES them.
+    // order, so the colours beside each other differ; this window is the one that has them WRITTEN.
     followWorkspaceColors(theRegistry, colors, {
         log: (line) => console.warn(`[genie] ${line}`),
         // AGENT CONFIG INTO project.json (Tynn #694): the first time this Genie reads a workspace, any AGENT.md front
-        // matter is moved into its project.json `agents` and stripped from the file. After the colour pass, so the
-        // two never write one project.json at once; once per folder per run (a later move is a no-op anyway).
+        // matter is moved into its project.json `agents` and stripped from the file, by genie-host (Tynn #1370).
         after: (current) => moveAgentConfigs(current.filter((w) => theRegistry.workspaceStates().find((s) => s.path === w.path)?.asleep !== true)),
     });
     // THE PLAN KEEPALIVE runs in genie-host now (main/host-plan-keepalive.ts, Tynn #754): it reads the sessions there.
@@ -1253,7 +1241,7 @@ async function boot(): Promise<void> {
             } else if (signal.kind === 'limit-alert' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'limit-alert', sound: typeof signal.sound === 'string' ? signal.sound : 'synth', title: signal.title, body: signal.body });
             // How an account switch came out (Tynn #482): every window shows it, with Retry when nothing changed.
             else if (signal.kind === 'account-switch') broadcast('genie:action', { agentId: null, kind: 'account-switch', outcome: (raw as { outcome?: unknown }).outcome });
-            // Something about the accounts changed in the host (Claude Design's authorization, Tynn #480): windows read them again.
+            // Something about the accounts changed in the host: windows read them again.
             else if (signal.kind === 'accounts-changed') broadcast('genie:action', { agentId: null, kind: 'accounts-changed' });
             // How a Claude sign-in or sign-out came out (Tynn #1011): every window says it, and reads the accounts again.
             else if (signal.kind === 'account-notice' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'account-notice', title: signal.title, body: signal.body, retry: (raw as { retry?: unknown }).retry, about: (raw as { about?: unknown }).about });
@@ -1519,7 +1507,7 @@ async function boot(): Promise<void> {
         // An update that was not installed (the host keeps its record): said until the person puts it away (Tynn #1361). A window that
         // is that update, or a later one, says nothing and has the record cleared: genie-host can be older than its window.
         replica.onFailedInstall((notice) => {
-            const isIn = notice !== null && updateIsIn(notice, app.getVersion());
+            const isIn = notice !== null && updateIsInWindow(notice, app.getVersion(), ownClientBuild);
             if (isIn) void replica.clearFailed(notice.at).catch((error: unknown) => { lifecycleLog(`update: the record of a failed update that is in by now was not cleared: ${error instanceof Error ? error.message : String(error)}`); });
             mainErrors.updateFailed(isIn ? null : notice);
         });
@@ -1956,9 +1944,12 @@ async function boot(): Promise<void> {
             deckItems: () => mainErrors.deckItems(),
             dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at)),
             retryHostCopy: (id) => retryHostCopy(mainErrors, id, () => remakeHostCopy()),
+            openUpdates: () => ownProtocol.call('updates.openLauncher', []).then((answer) => (answer.ok && answer.value === true ? null : NO_UPDATES_WINDOW), () => NO_UPDATES_WINDOW),
             openLog: (id) => {
                 const update = id ? mainErrors.list().find((error) => error.id === id)?.update : undefined;
                 const logs = join(genieRoot(), 'logs');
+                // An error genie-host survived (Tynn #1362): its log, not this window's.
+                if (id?.startsWith(HOST_ERROR_DECK_PREFIX)) return shell.openPath(join(logs, 'genie-host.log')).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
                 if (update) return shell.openPath(updateLogToOpen(update.log, logs, join(logs, 'genie-browser.log'))).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
                 if (id && !mainErrors.list().some((error) => error.id === id && (error.kind === 'uncaught-exception' || error.kind === 'unhandled-rejection'))) return Promise.resolve('This error is no longer available.');
                 const path = id ? join(genieRoot(), 'logs', 'genie-browser.log') : join(runtimeDir(genieRoot()), 'lifecycle.log');

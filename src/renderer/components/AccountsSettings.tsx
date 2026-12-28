@@ -1,4 +1,4 @@
-import { Avatar, Badge, Button, Input, MultiSwitch } from '@particle-academy/react-fancy';
+import { Avatar, Badge, Button, Icon, Input, MultiSwitch } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
@@ -8,16 +8,19 @@ import { askedOf, confirmedAction, isYes, forgetRefusal, SWITCH_OFFER_WINDOW_CHO
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { usedWords } from '../../core/headroom.js';
+import { SAVE_NOTE_CHOICES, saveNoteChoice, SAVE_NOTE_SETTING } from '../../core/save-note.js';
+import { SETTINGS } from '../../core/settings.js';
 import { parseSwitchOfferWindows } from '../../core/switch-offer.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { PlanChip } from './AccountsChip.js';
 import { AccountFailure } from './AccountFailure.js';
 import { AccountSettingsFollow } from './AccountSettingsFollow.js';
 import { AddAccountForm } from './AddAccountForm.js';
+import { HostButton } from './HostButton.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { RowMenu } from './RowMenu.js';
 import type { RowAction } from './hosting-rows.js';
-import { UsageFailureNote } from './UsageFailureNote.js';
+import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
 
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). Every known account of each provider with its usage, the one
@@ -40,12 +43,15 @@ export interface AccountsSettingsProps {
     /** The `when_active_account_out` setting as stored (Tynn #1089): `ask` (the default) or `switch`. */
     readonly whenOut?: unknown;
     readonly onSetWhenOut?: ((value: string) => void) | undefined;
+    /** The `tell_agents_to_save` setting as stored (Tynn #1441). */
+    readonly saveNote?: unknown;
+    readonly onSetSaveNote?: ((value: string) => void) | undefined;
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
     readonly now?: number | undefined;
 }
 
-export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, now }: AccountsSettingsProps) {
+export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, saveNote, onSetSaveNote, onSwitch, onAct, now }: AccountsSettingsProps) {
     const at = now ?? Date.now();
     // Tynn #1084: open, this page asks for readings (under the probe's 15-min rules), and every 5 min while it stays open.
     const act = useRef(onAct);
@@ -76,6 +82,16 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                     </div>
                 ) : null}
             </div>
+            {onSetSaveNote ? (
+                <div data-save-note="" className="flex flex-col gap-1 text-xs text-[var(--fg-3)]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span>Tell agents to save when the limit is nearly used</span>
+                        <MultiSwitch size="sm" className="max-sm:[&_button]:px-1.5" list={SAVE_NOTE_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
+                            value={saveNoteChoice(saveNote)} onValueChange={(v) => onSetSaveNote(v)} aria-label="Tell agents to save when the limit is nearly used" />
+                    </div>
+                    <p>{SETTINGS.find((s) => s.key === SAVE_NOTE_SETTING)?.description}</p>
+                </div>
+            ) : null}
             {snapshot === undefined ? <p className="text-sm text-[var(--fg-3)]">Accounts show once Genie’s host answers.</p> : null}
             {snapshot?.providers.map((p) => (
                 <div key={p.provider} data-settings-accounts-provider={p.provider} className="flex flex-col">
@@ -141,10 +157,7 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
     };
     // SWITCH BY ID (the review of #2139; Codex too since Tynn #1190): the host makes it active when its provider says it is signed
     // in and signs it in only when it is not. Never a login by its email: two accounts may share one.
-    const switchTo = () => {
-        if (onAct) act({ kind: 'switch', id: account.id });
-        else onSwitch?.(account.provider, chooseWords(account));
-    };
+    const switchTo = (): unknown => (onAct ? act({ kind: 'switch', id: account.id }) : onSwitch?.(account.provider, chooseWords(account)));
     const forget = () => {
         const why = forgetRefusal(account);
         if (why) { refuse({ kind: 'forget', id: account.id }, why); return; }
@@ -165,12 +178,14 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
         // agent uses; then the account and its folder go. No window, no terminal.
         ...(account.ownDirectory === true && !account.active ? [{ id: 'sign-out', label: 'Sign out and remove', icon: 'log-out', acts: [], danger: true }] : []),
     ];
+    // It takes a while: Claude Code is asked to sign out, and then whether it is. The row says so from the press.
+    const [leaving, setLeaving] = useState(false);
     const run = (id: string) => {
         if (id === 'sign-in') act({ kind: 'sign-in', id: account.id });
         else if (id === 'rename') { setRefused(null); setRenaming(account.label); }
         else if (id === 'check-usage') act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true });
         else if (id === 'forget') forget();
-        else if (id === 'sign-out') act({ kind: 'sign-out', id: account.id });
+        else if (id === 'sign-out') { setLeaving(true); void Promise.resolve(act({ kind: 'sign-out', id: account.id })).finally(() => setLeaving(false)); }
     };
     return (
         <li data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
@@ -191,11 +206,13 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                         <Button type="button" size="xs" data-action="account-rename-save" disabled={!renaming.trim()} onClick={() => act({ kind: 'rename', id: account.id, label: renaming.trim() })}>Save</Button>
                         <Button type="button" size="xs" variant="ghost" data-action="account-rename-cancel" onClick={() => setRenaming(null)}>Cancel</Button>
                     </span>
-                ) : signIn ? null : (
+                ) : signIn ? null : leaving ? (
+                    <span data-account-leaving="" role="status" className="ml-auto flex items-center gap-1.5 text-xs text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Signing out…</span>
+                ) : (
                     <span className="ml-auto flex items-center gap-1.5">
                         {signedOut
                             ? <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} onClick={() => run('sign-in')}>{signInWords(account)}</Button>
-                            : !account.active ? <Button type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} onClick={switchTo}>Switch</Button> : null}
+                            : !account.active ? <HostButton action="accounts.switch" of={account.id} type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} run={switchTo}>Switch</HostButton> : null}
                         <RowMenu items={menu} onRun={(item) => run(item.id)} label={`More for ${account.label}`} />
                     </span>
                 )}
@@ -209,6 +226,7 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
                     : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
                 {usageReadPaid(account) ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
+                {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
                 {/* Signed out is why it could not be read, and the line above says that. */}
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}

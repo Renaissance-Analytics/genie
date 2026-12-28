@@ -35,6 +35,11 @@ export const FEATURES_FORMS = {
     repository: { fields: ['url', 'default_branch', 'scm_provider', 'repo_mode', 'ci_provider', 'ci_config_path', 'codeowners_path', 'kind', 'versioning_pattern'], required: ['url'], max: {} },
 } as const satisfies Readonly<Record<string, { fields: readonly string[]; required: readonly string[]; max: Readonly<Record<string, number>> }>>;
 export type FeaturesForm = keyof typeof FEATURES_FORMS;
+/**
+ * Repository fields the contract still takes and nothing in Genie or Tynn reads (Tynn #1366): not shown, not offered, and
+ * never sent, so a value stored before stays as it is.
+ */
+export const REPOSITORY_UNREAD: readonly string[] = ['scm_provider', 'repo_mode', 'ci_provider', 'ci_config_path', 'codeowners_path'];
 /** Who may add, edit and delete: the answer's own `can_manage` (Tynn still decides; a refusal is its 404). */
 export const FEATURES_MANAGE_GUARD = 'can_manage';
 export const FEATURES_ENVELOPE = { field: 'envelope_status', values: ['present', 'none'] } as const;
@@ -75,20 +80,12 @@ export const REPOSITORY_PATTERNS = [
     { value: 'feature', label: 'Feature (Epic.Feature.Step)' },
     { value: 'hybrid', label: 'Hybrid (semantic + calendar)' },
 ] as const;
-export const REPOSITORY_PROVIDERS = [
-    { value: 'github', label: 'GitHub' },
-    { value: 'gitlab', label: 'GitLab' },
-    { value: 'bitbucket', label: 'Bitbucket' },
-    { value: 'other', label: 'Other' },
-] as const;
 
 export interface FeatureRow { readonly id: string; readonly title: string; readonly slug: string | null; readonly description: string | null; readonly docsUrl: string | null; readonly domainId: string | null; readonly domain: string | null; readonly tasks: number; readonly done: number }
 export interface DomainRow { readonly id: string; readonly name: string; readonly slug: string | null; readonly description: string | null; readonly features: number }
 export interface RepositoryRow {
     readonly id: string; readonly url: string; readonly label: string; readonly githubUrl: string | null;
-    readonly branch: string | null; readonly provider: string | null; readonly repoMode: string | null;
-    readonly ciProvider: string | null; readonly ciConfigPath: string | null; readonly codeownersPath: string | null;
-    readonly kind: string; readonly isProduct: boolean;
+    readonly branch: string | null; readonly kind: string; readonly isProduct: boolean;
     readonly pattern: string | null; readonly patternLabel: string | null; readonly releaseCycle: string | null; readonly gitLinkage: string | null;
 }
 export interface ModelRow { readonly id: string; readonly name: string; readonly table: string | null; readonly description: string | null; readonly fields: number }
@@ -120,9 +117,7 @@ export function parseFeatures(json: unknown): FeaturesView | null {
             if (id === null || url === null) return [];
             return [{
                 id, url, label: str(r.label) ?? url, githubUrl: str(r.github_url),
-                branch: str(r.default_branch), provider: str(r.scm_provider), repoMode: str(r.repo_mode),
-                ciProvider: str(r.ci_provider), ciConfigPath: str(r.ci_config_path), codeownersPath: str(r.codeowners_path),
-                kind: str(r.kind) ?? 'code', isProduct: r.is_product === true,
+                branch: str(r.default_branch), kind: str(r.kind) ?? 'code', isProduct: r.is_product === true,
                 pattern: str(r.versioning_pattern), patternLabel: str(r.versioning_pattern_label), releaseCycle: str(r.release_cycle), gitLinkage: str(r.git_linkage),
             }];
         }),
@@ -175,7 +170,7 @@ const NEEDS: Readonly<Record<string, string>> = {
 };
 
 /**
- * A write's body: only the web form's fields, trimmed; an emptied optional field is sent as null (cleared). What the form
+ * A write's body: only the web form's fields that do something, trimmed; an emptied optional field is sent as null (cleared). What the form
  * would refuse (a required field empty, a limit passed) is refused here in words, and nothing is sent. Tynn checks it all
  * again, and its 422 is said in its own words.
  */
@@ -186,7 +181,7 @@ export function featuresBody(action: string, raw: unknown): { ok: true; body: Re
     const given = isRow(raw) ? raw : {};
     const body: Record<string, unknown> = {};
     for (const field of spec.fields) {
-        if (!Object.hasOwn(given, field)) continue;
+        if (!Object.hasOwn(given, field) || (form === 'repository' && REPOSITORY_UNREAD.includes(field))) continue;
         const v = given[field];
         if (typeof v === 'string') body[field] = v.trim() === '' ? null : v.trim();
         else if (v === null) body[field] = null;

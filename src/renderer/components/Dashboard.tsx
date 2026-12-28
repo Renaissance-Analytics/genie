@@ -197,9 +197,9 @@ function DeliveryCell({ delivery, root }: { delivery: Delivery | null; root?: st
 /** The 32px agent row. */
 /** The badges' colours: an approval blocks an agent (amber), a question is the person's to answer (violet), the rest are quiet. */
 const BADGE_TONE: Record<WaitingKind, string> = {
-    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning)] dark:hover:bg-[var(--warning)]/20',
-    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent)] dark:hover:bg-[var(--accent)]/20',
-    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success)] dark:hover:bg-[var(--success)]/20',
+    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning-text)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning-text)] dark:hover:bg-[var(--warning)]/15',
+    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent-text)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent-text)] dark:hover:bg-[var(--accent)]/15',
+    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success-text)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success-text)] dark:hover:bg-[var(--success)]/15',
     todo: 'border-[var(--border-2)] text-[var(--fg-2)]',
     genie: 'border-[var(--border-2)] text-[var(--fg-2)]',
     stale: 'border-[var(--border-2)] text-[var(--fg-3)]',

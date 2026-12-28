@@ -1,10 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import * as pushes from '../src/main/agent-push.js';
 import { InboxStore, type InboxMessage } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 interface Changes { onMessagesChanged(listener: (messages: readonly InboxMessage[]) => void): () => void }
 const observe = (source: object, listener: (messages: readonly InboxMessage[]) => void) => {
@@ -19,7 +20,7 @@ const wire = (source: object, changed: (id: string) => void) => {
 };
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-inbox-chat-672-')); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 const sender = mintAgentId(), recipient = mintAgentId();
 
 describe('mail-card changes reach only their participants after the inbox has adopted them', () => {

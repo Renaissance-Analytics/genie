@@ -103,8 +103,10 @@ export interface DeckItem {
     stale?: StaleReason | undefined;
     /** Why this was asked although its agent is Autonomous (Tynn #439), in words. Absent = nothing to explain. */
     why?: string | undefined;
-    /** The technical detail (an error, its paths): drawn once, folded with the rest of the item, never in its title (Tynn #693). */
+    /** The rest of what there is to know: drawn once, folded with the rest of the item, never in its title (Tynn #693). */
     detail?: string | undefined;
+    /** The detail is technical output (an error, lines for a file), drawn as it was written; absent = sentences (Tynn #1363). */
+    detailAs?: 'output' | undefined;
     /** What an approval says before its answer, a line each (Tynn #1184: what a new agent may and may not do, and why). */
     lines?: readonly DeckLine[] | undefined;
     /** The vote weights the person may change before approving (Tynn #1288); each that is changed makes another thing to approve. */

@@ -61,14 +61,18 @@ export interface DeckAnswerPorts {
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
+    /** Open the agents' mail now, or an empty one in place of a damaged file (Tynn #1257); a refusal is thrown in words. */
+    readonly openMail?: (empty: boolean) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** The person's word on what somebody else let an agent do (Tynn #1277); a refusal is thrown in words. Absent or undefined = this caller may not say it. */
     readonly agentWider?: ((agentId: string, choice: 'allow' | 'keep', token: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | undefined;
     /** Save now a chat that is not being saved (Tynn #1251); a refusal is thrown in words. */
     readonly saveChat?: (agentId: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** A turn Genie ended as stalled (Tynn #855): Stop or Restart the agent, or Dismiss; `false` when there is no such item. */
     readonly stalledTurns?: { act(agentId: string, action: 'stop' | 'restart' | 'dismiss'): Promise<boolean> };
+    /** What genie-host survived (Tynn #1362), as this caller is shown it; absent or undefined = this caller has none and may dismiss none. */
+    readonly hostErrors?: { items(): readonly DeckItem[]; dismiss(id: string): boolean } | undefined;
     /** `deckItems`: the window's own record of them, the items an answer to one is resolved against (Tynn #861). */
-    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null> };
+    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null> };
 }
 
 const NEEDS_WINDOW = (what: string): string => `${what} needs Genie’s window on this machine: open Genie there`;
@@ -81,6 +85,8 @@ async function ownItem(ports: DeckAnswerPorts, id: unknown): Promise<DeckItem | 
     if (typeof id !== 'string' || id === '') return null;
     const own = ports.deckItems().find((i) => i.id === id);
     if (own) return own;
+    const hosts = ports.hostErrors?.items().find((i) => i.id === id);
+    if (hosts) return hosts;
     // Genie's own record of an error its window's process caught (main-errors.ts) is that process's, asked of it.
     const errors = ports.mainErrors?.deckItems ? await ports.mainErrors.deckItems() : [];
     return (Array.isArray(errors) ? errors : []).find((i) => i.id === id) ?? null;
@@ -263,6 +269,12 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!saved.ok) throw new Error(saved.reason);
             break;
         }
+        case 'open-mail': {
+            if (!ports.openMail) throw new Error('this Genie cannot open the mail from here; nothing was done');
+            const opened = await ports.openMail(command.empty);
+            if (!opened.ok) throw new Error(opened.reason);
+            break;
+        }
         case 'stalled-turn':
             // A turn Genie ended as stalled (Tynn #855): the agent is stopped or restarted on its conversation here, on its host.
             if (!ports.stalledTurns) throw new Error('this Genie does not keep stalled turns; nothing was done');
@@ -281,6 +293,21 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.mainErrors) throw new Error('the main process’s error record is not wired into this Genie; nothing was dismissed');
             if (!await ports.mainErrors.dismiss(command.id)) throw new Error(`no recorded error ${command.id}`);
             break;
+        case 'dismiss-host-error':
+            // The host's own record, put away for everyone who sees it (Tynn #1362).
+            if (!ports.hostErrors?.dismiss(command.id)) throw new Error(DECK_ITEM_GONE);
+            break;
+        case 'open-host-log': {
+            if (!ports.mainErrors?.openLog) throw new Error(NEEDS_WINDOW('opening the log'));
+            const failed = await ports.mainErrors.openLog(command.id);
+            if (failed !== null) throw new Error(`Genie could not open the log: ${failed}`);
+            break;
+        }
+        case 'report-host-error':
+            // The draft, in the person's browser, from the window they clicked in. On another machine that window opens it itself (renderer/opened-here.ts).
+            if (!ports.openExternal) throw new Error(NEEDS_WINDOW('opening an issue draft'));
+            await ports.openExternal(command.url);
+            break;
         case 'retry-host-copy': {
             // The copy is made by the window that starts the host; its failure comes back in words (Tynn #693).
             if (!ports.mainErrors?.retryHostCopy) throw new Error(NEEDS_WINDOW('making the host’s copy'));
@@ -292,6 +319,12 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.mainErrors?.openLog) throw new Error(NEEDS_WINDOW('opening the log'));
             const failed = await (command.id ? ports.mainErrors.openLog(command.id) : ports.mainErrors.openLog());
             if (failed !== null) throw new Error(`Genie could not open the log: ${failed}`);
+            break;
+        }
+        case 'open-launcher-updates': {
+            if (!ports.mainErrors?.openUpdates) throw new Error(NEEDS_WINDOW('opening the Updates window'));
+            const failed = await ports.mainErrors.openUpdates(command.id);
+            if (failed !== null) throw new Error(failed);
             break;
         }
         case 'report-main-error': {

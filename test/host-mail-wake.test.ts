@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { Store } from '../src/main/store.js';
+import { rmHome, savedMail } from './helpers/mail.js';
 
 /**
  * MAIL WAKES AN AGENT WITH NO WINDOW (the host split, P3.2; the owner, 2026-10-31: "the person must never have to type for
@@ -43,7 +44,8 @@ const driverFor: DriverFor = (record) => {
 };
 
 const cleanups: Array<() => Promise<void> | void> = [];
-afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); fakes.clear(); });
+// The real clock first: a test that ran out of time never reaches its own `finally`, and every wait after it would stand still.
+afterEach(async () => { vi.useRealTimers(); for (const c of cleanups.splice(0).reverse()) await c(); fakes.clear(); });
 
 async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: boolean; provider?: 'claude' | 'codex' } = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'host-wake-'));
@@ -63,7 +65,7 @@ async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: bo
     const subscribe = options.sessionEvents === false ? vi.spyOn(host, 'subscribe').mockReturnValue(() => {}) : null;
     const log: string[] = [];
     const off = wireHostMailWake({ inbox, host, registry, settings, osaDir: dir, log: (l) => log.push(l) });
-    cleanups.push(async () => { off(); subscribe?.mockRestore(); host.stopAll(); await host.settled(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rm(ws, { recursive: true, force: true }); });
+    cleanups.push(async () => { off(); subscribe?.mockRestore(); host.stopAll(); await host.settled(); await rmHome(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rmHome(ws, { recursive: true, force: true }); });
     return { dir, inbox, host, atlas, other, log };
 }
 
@@ -222,9 +224,9 @@ describe('mail wakes an agent in genie-host', () => {
             expect(fake.prompts[1]).toContain('the queued result');
             expect(r.inbox.receipts(r.other.id)[0]!.readAt).not.toBeNull();
             await read;
-            const reopened = await InboxStore.open(r.dir);
-            expect(reopened.receipts(r.other.id).find((receipt) => receipt.message.id === first.id)!.readAt).not.toBeNull();
-            expect(reopened.unread(r.atlas.id)).toEqual([]);
+            const saved = savedMail(r.dir).filter((m) => m.to === r.atlas.id);
+            expect(saved.map((m) => m.id)).toEqual([first.id]);
+            expect(saved[0]!.readAt).not.toBeNull();
 
             const dropped = await r.inbox.send({ from: r.other.id, to: r.atlas.id, text: 'must wait if the queued prompt is dropped' });
             await vi.advanceTimersByTimeAsync(1_500);
@@ -287,8 +289,7 @@ describe('mail wakes an agent in genie-host', () => {
             });
             expect(handOff).toHaveBeenCalledTimes(5);
             await persisted;
-            const reopened = await InboxStore.open(r.dir);
-            expect(reopened.unread(r.atlas.id)[0]).toMatchObject({ id: message.id, deliveryRefusal: { attempts: 5, reason } });
+            expect(savedMail(r.dir).filter((m) => m.to === r.atlas.id)).toMatchObject([{ id: message.id, readAt: null, deliveryRefusal: { attempts: 5, reason } }]);
             handOff.mockRestore();
             const read = new Promise<void>((resolve) => {
                 const off = r.inbox.onRead(() => { off(); resolve(); });
