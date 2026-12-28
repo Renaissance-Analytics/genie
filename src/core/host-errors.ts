@@ -37,7 +37,7 @@ export interface HostErrorViewer {
 
 /** The issue draft Report opens: what the person did, and the version. Nothing of the error. */
 export function hostErrorReportUrl(version: string): string {
-    const query = new URLSearchParams({ title: `[v${version}] Genie’s background host recovered from an internal error`, body: 'What were you doing when this happened?\n\nWhat did you expect, and what happened instead?\n\nTechnical details remain in your local Genie log. Review any details you choose to share before submitting this issue.' });
+    const query = new URLSearchParams({ title: `[v${version}] Genie recovered from an internal error`, body: 'What were you doing when this happened?\n\nWhat did you expect, and what happened instead?\n\nTechnical details remain in your local Genie log. Review any details you choose to share before submitting this issue.' });
     return `https://github.com/Renaissance-Analytics/genie/issues/new?${query}`;
 }
 
@@ -51,7 +51,7 @@ export function hostErrorItems(book: Pick<MainErrorBook, 'list' | 'replaced'>, v
     const items: DeckItem[] = errors.map((e) => ({
         ...base,
         id: HOST_ERROR_DECK_PREFIX + e.id.slice(e.id.lastIndexOf(':') + 1),
-        title: viewer.here ? 'Genie’s background host recovered from an internal error.' : `Genie on ${viewer.host} recovered from an internal error.`,
+        title: viewer.here ? 'Genie recovered from an internal error.' : `Genie on ${viewer.host} recovered from an internal error.`,
         detail: `Genie went on, but something may not have finished.${e.count > 1 ? ` This happened ${e.count} times.` : ''} ${log}`,
         at: e.firstAt,
         answer: { kind: 'inline', options: [...openLog, report, dismiss] },
@@ -60,7 +60,7 @@ export function hostErrorItems(book: Pick<MainErrorBook, 'list' | 'replaced'>, v
         items.push({
             ...base,
             id: HOST_ERRORS_MORE_ID,
-            title: `Genie’s background host${viewer.here ? '' : ` on ${viewer.host}`} recovered from ${book.replaced} more ${book.replaced === 1 ? 'error' : 'errors'} than Genie lists.`,
+            title: `Genie${viewer.here ? '' : ` on ${viewer.host}`} recovered from ${book.replaced} more ${book.replaced === 1 ? 'error' : 'errors'} than it lists.`,
             detail: log,
             at: errors.reduce((last, e) => Math.max(last, e.lastAt), 0),
             answer: { kind: 'inline', options: [...openLog, dismiss] },
