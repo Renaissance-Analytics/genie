@@ -91,6 +91,7 @@ import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
 import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
+import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import { accountPayment, usageReadCosts } from '../core/account-payment.js';
@@ -1844,6 +1845,9 @@ async function main(): Promise<void> {
     // Switch offers (Tynn #481): made from the rate-limit board, composed with it below.
     let switchOffersNow: SwitchOfferService | null = null;
     let activeOutNow: ActiveOutService | null = null;
+    /** Back to an account once its limit has reset (Tynn #1428), made with it below; and the switch Genie itself makes for it now. */
+    let switchBackNow: SwitchBackService | null = null;
+    let goingBackTo: string | null = null;
     let checkActiveOutNow: (() => void) | null = null;
     /** The session host, once made (below): what ActiveOutService reads and tells (Tynn #1089). */
     let activeOutHost: SessionHost | null = null;
@@ -1940,12 +1944,18 @@ async function main(): Promise<void> {
     };
     // EVERY CLAUDE SIGN-IN IN THE BROWSER (Tynn #1011; the owner: "I should not see any terminals nor do we store login keys"):
     // prism-acp's hidden login(), Anthropic's page opened on the screen of the window that asked; sign out is its logout().
+    /** Any switch but the way back is somebody's choice (Tynn #1428): every agent moves for it within moments, and the way back is over. */
+    const switchedTo = (provider: string, id: string): void => {
+        if (goingBackTo !== id) activeOutHost?.goesBack(provider, null);
+        switchBackNow?.check();
+    };
     /** What a sign-in does around the provider's own CLI: the same for a Claude account and a Codex one (Tynn #1190). */
     const signInPorts = (own: AcpProvider) => ({
         get: (id) => accounts.get(id),
         activeId: () => accounts.activeFor(own).id,
         setActive: (id) => accounts.setActive(own, id),
         activated: (provider, id) => {
+            switchedTo(provider, id);
             readingAttribution.signedIn(provider);
             announceSwitch(provider, id);
             host.accountChanged(provider);
@@ -2049,7 +2059,16 @@ async function main(): Promise<void> {
         try {
             if (action.kind === 'rename') await accounts.rename(action.id, action.label);
             else if (action.kind === 'sign-in') return await signInsOf(action.id).signIn(action.id, context);
-            else if (action.kind === 'switch') { const switched = await signInsOf(action.id).switchTo(action.id, context, { perUse: action.perUse === true }); accountsChangedNow?.(); return switched; }
+            else if (action.kind === 'switch') {
+                const provider = accounts.get(action.id)?.provider ?? 'claude';
+                // Pressed on the line about the way back (Tynn #1428): no agent is cut for it, as when Genie goes by itself.
+                if (action.way === 'back' && switchBackNow) { const back = await switchBackNow.back(provider, action.id); accountsChangedNow?.(); return back.ok ? { ok: true } : { ok: false, reason: back.reason ?? 'It was refused.' }; }
+                const make = () => signInsOf(action.id).switchTo(action.id, context, { perUse: action.perUse === true });
+                // Pressed where the active account ran out: that one is gone back to once its limit has reset.
+                const switched = await (action.way === 'out' && switchBackNow && provider === 'claude' ? switchBackNow.leave(provider, action.id, make) : make());
+                accountsChangedNow?.();
+                return switched;
+            }
             else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate, perUse: action.perUse });
             else if (action.kind === 'cancel-sign-in') { if (!claudeSignIns.cancel(action.id)) codexSignIns.cancel(action.id); }
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
@@ -2068,6 +2087,7 @@ async function main(): Promise<void> {
                 const asked = await signInsOf(target.id).perUseAsked(target.id, action.perUse === true);
                 if (asked) return asked;
                 await accounts.setActive(target.provider, target.id);
+                switchedTo(target.provider, target.id);
                 readingAttribution.signedIn(target.provider);
                 announceSwitch(target.provider, target.id);
                 host.accountChanged(target.provider);
@@ -2101,7 +2121,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2426,11 +2446,13 @@ async function main(): Promise<void> {
         activeId: (provider) => accounts.activeFor(provider as (typeof ACP_PROVIDERS)[number]).id,
         room: roomOf,
         choice: () => (settings.snapshot()[ACTIVE_OUT_SETTING] === 'switch' ? 'switch' : 'ask'),
+        prefer: (provider) => switchBackNow?.ready(provider) ?? null,
         // The host is made further down: until then no agent runs, so none is held (and `host` is not read before it exists).
         heldOnActive: (provider) => activeOutHost?.heldOnActive(provider) ?? false,
         switchTo: async (id) => {
             switchedFor = activeOutHost?.heldOnActiveIds('claude') ?? [];
-            const switched = await claudeSignIns.switchTo(id, undefined, { signIn: false });
+            const make = () => claudeSignIns.switchTo(id, undefined, { signIn: false });
+            const switched = await (switchBackNow ? switchBackNow.leave('claude', id, make) : make());
             if (!switched.ok) say(`[accounts] when the active account runs out: no switch: ${switched.reason}`);
             // Refused: who is signed in is read again, so an account that is signed out is not chosen next.
             if (!switched.ok) void claudeLive.refresh();
@@ -2452,7 +2474,40 @@ async function main(): Promise<void> {
         },
     });
     activeOutNow = activeOut;
-    const checkActiveOut = (): void => { void activeOut.check().catch((error: unknown) => say(`when the active account runs out: ${error instanceof Error ? error.message : String(error)}`)); };
+    /*
+     * BACK TO THE ACCOUNT THAT WAS LEFT, once its limit has reset (Tynn #1428, core/switch-back.ts): under Switch by itself, under Ask me
+     * with one click on the same lines. Its usage is read once after the reset, and no agent is cut for it. For the providers the way out
+     * runs for: Claude. Its own file is this machine's: another machine with the same accounts decides for itself.
+     */
+    const switchBackFile = join(home, 'switch-back.json');
+    const switchBack = new SwitchBackService({
+        load: () => { try { return JSON.parse(readFileSync(switchBackFile, 'utf8')); } catch { return []; } },
+        save: (entries) => { try { writeFileSync(switchBackFile, JSON.stringify(entries)); } catch (error) { say(`[accounts] the account to go back to could not be saved: ${error instanceof Error ? error.message : String(error)}`); } },
+        now: () => Date.now(),
+        later: (run, ms) => { const timer = setTimeout(run, ms); timer.unref(); return () => { clearTimeout(timer); }; },
+        known: accountsToSwitchTo,
+        activeId: (provider) => accounts.activeFor(provider as (typeof ACP_PROVIDERS)[number]).id,
+        reading: (id) => { const r = headroomFeed.accounts().find((a) => a.accountId === id); return r ? { room: r.room, at: headroomFeed.readingAt(r.provider, id) } : null; },
+        refusedUntil: (id) => activeOutHost?.refusedUntil('claude', id) ?? null,
+        choice: () => (settings.snapshot()[ACTIVE_OUT_SETTING] === 'switch' ? 'switch' : 'ask'),
+        // An earlier reading, however young, is from before the reset; every other rule of a read stands (one that costs is not made).
+        readUsage: (id) => { const account = accounts.get(id); if (account) void usageProbes.request(account, { atOnce: true }); },
+        switchBack: async (id, words) => {
+            const line = `[accounts] back to ${id}: its limit has reset`;
+            goingBackTo = id;
+            activeOutHost?.goesBack('claude', { id, words });
+            const switched = await claudeSignIns.switchTo(id, undefined, { signIn: false }).catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) })).finally(() => { goingBackTo = null; });
+            if (switched.ok) activeOutHost?.saysWentBack('claude', words);
+            else { activeOutHost?.goesBack('claude', null); void claudeLive.refresh(); }
+            const said = switched.ok ? line : `${line}, but it was refused: ${switched.reason}`;
+            say(said); lifecycleLog(said);
+            return switched;
+        },
+        changed: (provider) => { activeOutHost?.setBackOffer(provider, switchBackNow?.chatView(provider) ?? null); accountsChangedNow?.(); },
+    });
+    switchBackNow = switchBack;
+    settings.onChange((key) => { if (key === ACTIVE_OUT_SETTING) { switchBack.check(); checkActiveOut(); } });
+    const checkActiveOut = (): void => { switchBack.check(); void activeOut.check().catch((error: unknown) => say(`when the active account runs out: ${error instanceof Error ? error.message : String(error)}`)); };
     checkActiveOutNow = checkActiveOut;
     headroomFeed.subscribe(() => { limitAlerts.check(); switchOffers.check(); checkActiveOut(); });
     bootStep('remote and genie 1 imports', stepAt);

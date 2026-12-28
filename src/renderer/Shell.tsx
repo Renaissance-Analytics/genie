@@ -15,7 +15,7 @@ import type { TynnUpdateControls } from '../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../core/tynn-issues.js';
 import { rateLimitAlert, type Headroom } from '../core/headroom.js';
 import { headerLimits, type AccountsSnapshot } from '../core/accounts-view.js';
-import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import type { AccountsAction, AccountsActResult, SwitchWay } from '../core/account-settings.js';
 import { deviceExpiryAlert } from '../core/device-expiry.js';
 import { PairPrompt } from './components/PairPrompt.js';
 import type { MailSignal } from '../core/mail-signals.js';
@@ -382,7 +382,9 @@ export interface ShellProps {
     /** Tynn #1089: Send all with a result each, how far it is, and the active-out line's `Switch to`. */
     onSendAllKept?: ((items: readonly import('../core/send-all.js').SendAllItem[]) => void) | undefined;
     sendAll?: import('../core/send-all.js').SendAllState | null | undefined;
-    onSwitchToAccount?: ((accountId: string) => void) | undefined;
+    onSwitchToAccount?: ((accountId: string, way: SwitchWay) => void) | undefined;
+    /** This agent follows to the account Genie went back to, now (Tynn #1428). */
+    onSwitchNow?: ((agentId: string) => Promise<AccountsActResult>) | undefined;
     /** Start an agent that is not running (the Agent view's Start). */
     onStartAgent?: ((agentId: string) => void) | undefined;
     /** The safe-mode banner's Start for an agent (Tynn #386): the one Restart, with its answer, so the banner says it. */
@@ -497,7 +499,7 @@ export const SHELL_WRITES = [
     'onAnswerDeckForm', 'onRestartAndSend', 'onResolveQueued', 'onAddAgent', 'onSaveToRepo', 'cloneOffers', 'onAddWorkspace', 'onWakeWorkspace', 'onAnswerCompliance',
     'onPauseAgent', 'onResumeAgent', 'onTynnRecheck', 'onTakeOver', 'onOpenScratchTerminal', 'onChooseProviderProgram', 'onRestartAgent',
     'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onPutBackEntry', 'onAccountRetry', 'onDesignLogin', 'onSaveChat', 'onMoveNow',
-    'onSendAllKept', 'onSwitchToAccount', 'onStartAgent', 'onSafeModeStartAgent', 'onShareWorkstation', 'onAddWorkspaceFromGit', 'onAddWorkspaceFromTynn',
+    'onSendAllKept', 'onSwitchToAccount', 'onSwitchNow', 'onStartAgent', 'onSafeModeStartAgent', 'onShareWorkstation', 'onAddWorkspaceFromGit', 'onAddWorkspaceFromTynn',
 ] as const satisfies readonly (keyof ShellProps)[];
 
 /** What a window that may only look draws of the machine it shows. */
@@ -619,6 +621,7 @@ function ShellBody({
     onSendAllKept,
     sendAll,
     onSwitchToAccount,
+    onSwitchNow,
     onStartAgent,
     onSafeModeStartAgent,
     onOpenPalette,
@@ -1658,6 +1661,7 @@ function ShellBody({
                         onSendAllKept={readOnly ? undefined : onSendAllKept}
                         sending={sendAll ?? null}
                         onSwitchAccount={scoped || readOnly ? undefined : onSwitchToAccount}
+                        onSwitchNow={chatThread && onSwitchNow && !scoped && !readOnly ? () => onSwitchNow(chatThread.agentId) : undefined}
                     />
                     </ShownContext.Provider>
                     </ErrorBoundary>

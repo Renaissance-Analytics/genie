@@ -13,6 +13,7 @@ import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount } from '../core/background-count.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
+import { followsWords, type Follower } from '../core/switch-back.js';
 import { cutWork, cutWorkWords, resumedWords, type CutWork, type MoveCut } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
@@ -727,6 +728,8 @@ interface Running {
     moveWait?: { due: boolean; last: boolean; timer: ReturnType<typeof setTimeout> | undefined };
     /** The next look at whether it moves, one at a time. */
     moveLook?: { timer: ReturnType<typeof setTimeout>; dropped: () => void };
+    /** What it was last said to do before it follows to the account Genie went back to (Tynn #1428). */
+    saidDoes?: string | undefined;
     /** This run is a move's: its chat is told once it is up. */
     sayRunning?: boolean;
     /** What waited goes to this run after all, now: not held again for the same move. */
@@ -2114,14 +2117,69 @@ export class SessionHost {
 
     #activeOutOf(entry: Running): Pick<LiveSession, 'activeOut'> {
         const view = this.#activeOut.get(entry.provider);
-        return view && this.#heldOnActiveRun(entry, entry.provider) ? { activeOut: view } : {};
+        if (view && this.#heldOnActiveRun(entry, entry.provider)) return { activeOut: view };
+        const gone = this.#goneBackFor(entry);
+        if (gone !== null) return this.#staysWhy(entry) === null && this.#moveWhen(entry) === 'quiet' ? { activeOut: { words: followsWords(gone.words), moveNow: true } } : {};
+        const offered = this.#backOffer.get(entry.provider);
+        return offered && entry.session.running && this.#movesTo(entry) === null ? { activeOut: offered } : {};
     }
 
-    /** Genie goes back to an account (Tynn #1428): so far a switch like any other. */
-    goesBack(_provider: string, _to: { readonly id: string; readonly words: string } | null): void { /* the old switch */ }
-    setBackOffer(_provider: string, _view: import('../core/active-out.js').ActiveOutView | null): void { /* offered nowhere yet */ }
-    saysWentBack(_provider: string, _words: string): void { /* said nowhere yet */ }
-    following(_provider: string): Array<{ readonly name: string; readonly does: string }> { return []; }
+    /** The account Genie went back to by itself, per provider, and the words for it (Tynn #1428, core/switch-back.ts). */
+    readonly #goneBack = new Map<string, { readonly id: string; readonly words: string }>();
+    /** "Switch back", under Ask me: where every agent on the active account is. */
+    readonly #backOffer = new Map<string, import('../core/active-out.js').ActiveOutView>();
+
+    /**
+     * GENIE GOES BACK TO AN ACCOUNT (Tynn #1428): said before the switch, so no agent is moved for it before it is quiet. `null`: somebody chose
+     * an account, or it was refused; from then on a switch moves every agent within moments, as always (Tynn #1248).
+     */
+    goesBack(provider: string, to: { readonly id: string; readonly words: string } | null): void {
+        if (to === null) { if (!this.#goneBack.delete(provider)) return; } else this.#goneBack.set(provider, to);
+        for (const [id, entry] of this.#running) if (entry.provider === provider) { if (this.#elsewhere(entry) !== null) this.#scheduleMove(id); this.#emit(id); }
+    }
+
+    setBackOffer(provider: string, view: import('../core/active-out.js').ActiveOutView | null): void {
+        if (view === null) { if (!this.#backOffer.delete(provider)) return; } else this.#backOffer.set(provider, view);
+        for (const [id, entry] of this.#running) if (entry.provider === provider) this.#emit(id);
+    }
+
+    /** Every running agent of the provider is told in its chat; one that has not come along yet, that it will. */
+    saysWentBack(provider: string, words: string): void {
+        for (const [id, entry] of this.#running) {
+            if (entry.provider !== provider) continue;
+            entry.session.notice(this.#movesTo(entry) !== null && this.#moveWhen(entry) === 'quiet' ? followsWords(words) : words, { level: 'info', chat: true });
+            this.#emit(id);
+        }
+    }
+
+    /** The agents that have not come along yet, and what each still does. */
+    following(provider: string): Follower[] {
+        const out: Follower[] = [];
+        for (const [id, entry] of this.#running) {
+            if (entry.provider !== provider || this.#goneBackFor(entry) === null || this.#staysWhy(entry) !== null) continue;
+            const does = this.#stillDoes(entry);
+            if (does !== null && !entry.session.limitIdle) out.push({ name: this.#currentRecord?.(id)?.name ?? entry.startRecord?.name ?? id, does });
+        }
+        return out;
+    }
+
+    /** The way back this run has still to follow, or `null`: it is on the active account, or somebody chose that one. */
+    #goneBackFor(entry: Running): { readonly id: string; readonly words: string } | null {
+        const to = this.#movesTo(entry), gone = this.#goneBack.get(entry.provider);
+        return to && gone && gone.id === to.id ? gone : null;
+    }
+
+    /** What a restart now would cut or lose, in words; `null`: nothing, it is quiet. */
+    #stillDoes(entry: Running): string | null {
+        const { session } = entry;
+        if (session.pendingApproval !== null) return 'waits for an answer';
+        if (session.inTurn || session.starting || entry.sayRunning === true) return 'is working';
+        const kinds = entry.background.kinds(entry.rows);
+        if (kinds.includes('shell')) return 'runs a command';
+        if (kinds.includes('subagent')) return 'has a helper working';
+        if (kinds.length > 0) return 'runs a task';
+        return entry.provider !== 'codex' && session.cooling ? 'has just finished' : null;
+    }
 
     accountChanged(provider: string): void {
         // Another account now: who went back from the one before is no news of this switch.
@@ -2149,7 +2207,7 @@ export class SessionHost {
             // so its hold stays and what waited goes to the new process, never to the account that refuses it.
             const moves = entry.account !== undefined && entry.launchedConfigDir !== undefined && entry.launchedConfigDir !== accountLaunchDir(input.account);
             // Honest about where it is (Tynn #1084): until it has moved, it is still on the old account.
-            entry.session.accountSwitched(switchNoteFor({ to: input.account.label, from: entry.account?.label ?? input.account.label, movesLater: moves, headroom: input.headroom, nowMs: now }), input.headroom, !moves);
+            entry.session.accountSwitched(switchNoteFor({ to: input.account.label, from: entry.account?.label ?? input.account.label, movesLater: moves, whenQuiet: this.#goneBackFor(entry) !== null, headroom: input.headroom, nowMs: now }), input.headroom, !moves);
             if (moves) this.#scheduleMove(id);
             // Only a run on the new account can read the new account's room.
             else if (reader === null && entry.session.canReadRateLimits) reader = entry;
@@ -2193,6 +2251,7 @@ export class SessionHost {
             cooling: entry.provider !== 'codex' && session.cooling,
             failedIdle: idle && session.turnState === 'failed' && entry.heldForMove !== true && entry.background.count(entry.rows) === 0,
             due: entry.moveWait?.due === true, last: entry.moveWait?.last === true,
+            quiet: this.#goneBackFor(entry) === null ? undefined : this.#stillDoes(entry) === null,
         });
     }
 
@@ -2220,13 +2279,14 @@ export class SessionHost {
      * WHAT IS SENT AFTER A SWITCH GOES TO THE ACCOUNT SWITCHED TO (Tynn #1190). The person sees the new account as the active one from
      * the switch on, and the agent moves a moment later. What is sent in between waits in the session, mid-turn too (Tynn #1248: the
      * process it would go to is about to end), and the new run gets it (`deliverOwed`). Only for a move that comes by itself: an agent
-     * that waits for an answer, or whose new account's folder is not free, may stay for long, and works on where it is.
+     * that waits for an answer or for its own quiet moment, or whose new account's folder is not free, may stay for long, and works on
+     * where it is.
      */
     #waitsForMove(agentId: AgentId): boolean {
         const entry = this.#running.get(agentId);
         if (!entry || entry.releasing === true || !entry.session.running || entry.session.needsNewDriver || this.#elsewhere(entry) === null) return false;
         const when = this.#moveWhen(entry);
-        if (when === 'answer' || when === 'account') return false;
+        if (when === 'answer' || when === 'account' || when === 'quiet') return false;
         if (entry.heldForMove !== true) { entry.heldForMove = true; this.#scheduleMove(agentId); }
         return true;
     }
@@ -2293,9 +2353,10 @@ export class SessionHost {
             if (!force && entry !== asked && this.#elsewhere(entry) === null) return;
             if (!force && this.#movesTo(entry) !== null) {
                 const when = this.#moveWhen(entry);
+                this.#sayFollows(entry);
                 if (when !== 'now') {
                     // Nothing waits here for a move that may be long in coming: what was held goes on in this run.
-                    if (when === 'answer' || when === 'account') this.#releaseFromMove(agentId, entry);
+                    if (when === 'answer' || when === 'account' || when === 'quiet') this.#releaseFromMove(agentId, entry);
                     return;
                 }
             }
@@ -2311,6 +2372,14 @@ export class SessionHost {
             this.#inLine.add(agentId);
             try { await gap; } finally { this.#inLine.delete(agentId); }
         }
+    }
+
+    /** The Accounts chip names what each agent still does before it follows: it is told when that changed (Tynn #1428). */
+    #sayFollows(entry: Running): void {
+        const does = this.#goneBackFor(entry) === null ? undefined : this.#stillDoes(entry) ?? undefined;
+        if (entry.saidDoes === does) return;
+        entry.saidDoes = does;
+        this.#movesChanged();
     }
 
     /** This agent starts moving now: the next one MOVE_GAP_MS later. */
@@ -3313,6 +3382,8 @@ export class SessionHost {
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
         const ending = entry.session.stop('SIGTERM', { graceMs });
         this.#running.delete(agentId);
+        // It was named as one that follows: it is not any more.
+        if (entry.saidDoes !== undefined) this.#movesChanged();
         // Its process is in its account's folder until the stop is over (`runningIn`).
         if (entry.launchedConfigDir !== undefined) this.#stoppingIn.set(agentId, { provider: entry.provider, dir: entry.launchedConfigDir });
         // Its last rows (a cancelled approval, the reply the exit closes) are still on their way to the thread.

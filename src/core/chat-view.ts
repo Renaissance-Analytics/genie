@@ -365,7 +365,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
                 : queued && detail.session?.turnState === 'idle' && detail.session.inTurn !== true ? { queuedForProvider: true } : {}),
             ...(queued ? { silentSince: lastOutputAt } : {}),
             // Waiting for its move (Tynn #1089): the run it waits in is on another account than the active one.
-            ...(queued && detail.session?.account?.movesTo && detail.session.account.stays === undefined ? { movingTo: detail.session.account.movesTo.label } : {}),
+            ...(queued && detail.session?.account?.movesTo && detail.session.account.movesTo.after !== 'quiet' && detail.session.account.stays === undefined ? { movingTo: detail.session.account.movesTo.label } : {}),
             ...(e.recoveredFrom ? { putBackFrom: e.recoveredFrom === 'codex' ? 'Codex' : 'Claude Code' } : {}),
             ...(e.attachments && e.attachments.length > 0 ? { attachments: e.attachments } : {}),
             ...(e.attachmentRefs && e.attachmentRefs.length > 0 ? { attachmentRefs: e.attachmentRefs } : {}), ...(waits ? { waiting: waits } : {}) });

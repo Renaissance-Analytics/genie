@@ -63,6 +63,7 @@ export interface ActiveOutInput {
     readonly known: readonly ActiveOutAccount[];
     readonly choice: ActiveOutChoice;
     readonly room: (accountId: string) => AccountRoom;
+    /** The account Genie would go back to, which has room again (Tynn #1428): taken before one with more. */
     readonly prefer?: string | null;
 }
 
@@ -83,7 +84,7 @@ export function whenActiveOut(input: ActiveOutInput): ActiveOut {
         if (r.state !== 'room' || r.leftPct <= 0) continue;
         const it = { id: a.id, label: a.label, leftPct: r.leftPct };
         if (a.signedIn === false) { if (signedOut === null || it.leftPct > signedOut.leftPct) signedOut = it; }
-        else if (best === null || it.leftPct > best.leftPct) best = it;
+        else if (best === null || (best.id !== input.prefer && (it.id === input.prefer || it.leftPct > best.leftPct))) best = it;
     }
     const perUse = apartOf(apart);
     if (best === null) return { kind: 'no-room', active, resetsAtMs: activeRoom.resetsAtMs, ...(signedOut ? { signedOut: { id: signedOut.id, label: signedOut.label } } : {}), ...(perUse ? { perUse } : {}) };
@@ -108,8 +109,11 @@ export function activeOutWords(out: ActiveOut, provider = 'claude'): string {
 export interface ActiveOutView {
     readonly words: string;
     readonly switchTo?: { readonly id: string; readonly label: string };
+    /** `switchTo` is the way back to the account that was left (Tynn #1428, core/switch-back.ts). */
     readonly back?: true;
+    /** Gone back, and agents still to follow: they can be moved now. */
     readonly moveNow?: true;
+    /** No warning: gone back, or what the way back waits for. */
     readonly calm?: true;
 }
 
@@ -124,6 +128,7 @@ export interface ActiveOutPorts {
     readonly activeId: (provider: string) => string;
     readonly room: (accountId: string) => AccountRoom;
     readonly choice: () => ActiveOutChoice;
+    readonly prefer?: (provider: string) => string | null;
     /** Whether any agent is held on the limit on this provider's ACTIVE account: a spent account nobody waits on is left alone. */
     readonly heldOnActive: (provider: string) => boolean;
     /** The normal switch, done for the person only under `switch`; it never opens a sign-in: a signed-out account is refused. */
@@ -159,7 +164,7 @@ export class ActiveOutService {
         for (const provider of this.#ports.providers()) {
             if (this.#switching.has(provider)) continue;
             const out = this.#ports.heldOnActive(provider)
-                ? whenActiveOut({ provider, activeId: this.#ports.activeId(provider), known: this.#ports.known(), choice: this.#ports.choice(), room: this.#ports.room })
+                ? whenActiveOut({ provider, activeId: this.#ports.activeId(provider), known: this.#ports.known(), choice: this.#ports.choice(), room: this.#ports.room, prefer: this.#ports.prefer?.(provider) ?? null })
                 : { kind: 'fine' as const };
             // One that refused while it still read as signed in, and reads signed out since, may be tried once it is signed in again.
             for (const a of this.#ports.known()) if (a.signedIn === false) for (const [key, was] of this.#refused) if (key.endsWith(`\u0000${a.id}`)) was.signedIn = false;
