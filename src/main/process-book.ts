@@ -60,6 +60,8 @@ export interface KeptProcess {
     readonly wanted: boolean;
     /** When `wanted` last changed (ms since epoch) — the `since` of a row that is not running. */
     readonly changedAt: number;
+    /** The agent that added it (Tynn #1439), so what it uses is known as that agent's; absent: a person, or added before this. */
+    readonly by?: string;
     /** A SCHEDULED TASK (genie#1204): its schedule; `wanted` is then whether the schedule is enabled. */
     readonly schedule?: ProcessSchedule;
 }
@@ -86,6 +88,7 @@ export interface CreateProcessInput {
     readonly schedule?: { readonly cron: string; readonly kind: ScheduleKind; readonly prompt?: string | undefined; readonly agent?: string | undefined } | undefined;
     /** A scheduled task's schedule starts enabled unless this is false. */
     readonly enabled?: boolean | undefined;
+    /** The agent that adds it. */
     readonly by?: string | undefined;
 }
 
@@ -449,7 +452,8 @@ export class ProcessBook {
         const keptTail = (id: string) => { const log = this.#deps.logs?.read(id, ROW_LOG_LINES); return log && log.lines > 0 ? { log } : {}; };
         // A row the supervisor still lists but that is not running, in a workspace not trusted now, says so too (Tynn #364).
         const heldNow = (s: ProcessStatus) => (s.state !== 'running' && s.state !== 'restarting' && this.#trust(s.workspaceId) === 'untrusted' ? { reason: UNTRUSTED_REASON } : {});
-        const rows: HostedProcess[] = live.map((s) => ({ ...s, ...heldNow(s), durable: true, command: byId.get(s.id)!.command, ...withSchedule(byId.get(s.id)!) }));
+        const byOf = (p: KeptProcess) => (p.by === undefined ? {} : { by: p.by });
+        const rows: HostedProcess[] = live.map((s) => ({ ...s, ...heldNow(s), durable: true, command: byId.get(s.id)!.command, ...byOf(byId.get(s.id)!), ...withSchedule(byId.get(s.id)!) }));
         const seen = new Set(live.map((s) => s.id));
         for (const p of this.#data.processes) {
             if (seen.has(p.id) || (workspaceId !== undefined && p.workspaceId !== workspaceId)) continue;
@@ -467,6 +471,7 @@ export class ProcessBook {
                 ...(reason === undefined ? {} : { reason }),
                 durable: true,
                 command: p.command,
+                ...byOf(p),
                 ...withSchedule(p),
                 // Not run by this Genie (stopped, or stopped by a restart): the output earlier Genies kept (Tynn #860).
                 ...keptTail(p.id),
@@ -571,13 +576,13 @@ export class ProcessBook {
         if (input.schedule) {
             const s = input.schedule;
             const schedule: ProcessSchedule = { cron: s.cron.trim(), kind: s.kind, ...(s.kind === 'agent-nudge' ? { prompt: s.prompt!.trim(), agent: s.agent!.trim() } : {}) };
-            const kept: KeptProcess = { id: `proc_${randomUUID()}`, workspaceId: input.workspaceId, name, command, cwd, restart: 'never', wanted: input.enabled !== false, changedAt: this.#now(), schedule };
+            const kept: KeptProcess = { id: `proc_${randomUUID()}`, workspaceId: input.workspaceId, name, command, cwd, restart: 'never', wanted: input.enabled !== false, changedAt: this.#now(), schedule, ...(input.by === undefined ? {} : { by: input.by }) };
             this.#data = { ...this.#data, processes: [...this.#data.processes, kept] };
             await this.#flush();
             // Kept, not started: its schedule fires it.
             return { id: kept.id, workspaceId: kept.workspaceId, name, state: 'stopped', pid: null, exitCode: null, restarts: 0, since: kept.changedAt };
         }
-        const kept: KeptProcess = { id: `proc_${randomUUID()}`, workspaceId: input.workspaceId, name, command, cwd, restart: input.restart, wanted: true, changedAt: this.#now() };
+        const kept: KeptProcess = { id: `proc_${randomUUID()}`, workspaceId: input.workspaceId, name, command, cwd, restart: input.restart, wanted: true, changedAt: this.#now(), ...(input.by === undefined ? {} : { by: input.by }) };
         this.#data = { ...this.#data, processes: [...this.#data.processes, kept] };
         await this.#flush();
         return this.#run(kept);

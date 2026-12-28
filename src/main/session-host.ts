@@ -98,6 +98,8 @@ export const STOP_GRACE_MS = 3_000;
  */
 export interface SessionLifecycle {
     spawned(agentId: AgentId, run: number, processes: readonly ProcessInfo[]): void;
+    /** Its process was created this moment (Tynn #1439), before anything is read of the machine. */
+    launched?(agentId: AgentId, run: number, pids: readonly number[]): void;
     ended(agentId: AgentId, run: number, verdict: StopVerdict): void;
     straggler(agentId: AgentId, run: number): void;
     /** The machine could not be read after this run's spawn: its pids are recorded with no start time. */
@@ -1635,6 +1637,7 @@ export class SessionHost {
             ...(record.redockAt ? { redockAt: record.redockAt, onRedockSent: (at: string) => this.#onRedockSent?.(record.id, at) } : {}),
             ...(this.#processTree ? { processTree: this.#processTree } : {}),
             onSpawned: (processes) => this.#lifecycle?.spawned(record.id, entry.run, processes),
+            onLaunched: (pids) => this.#lifecycle?.launched?.(record.id, entry.run, pids),
             onStartSettled: (ok) => {
                 if (startReport !== null) clearTimeout(startReport);
                 if (this.#running.get(record.id)?.session === session) startPhase(ok ? 'ready' : 'failed');

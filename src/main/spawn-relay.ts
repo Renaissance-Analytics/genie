@@ -42,6 +42,7 @@ export interface SpawnRelayOptions {
     readonly pidAlive?: (pid: number) => boolean;
     readonly schedule?: (fn: () => void, ms: number) => () => void;
     readonly log?: (line: string) => void;
+    /** A child was forked and has started nothing yet: it is asked for its first process only once it says it is ready (Tynn #1439). */
     readonly onChildStart?: (profile: SpawnProfile, pid: number) => void;
     /** A child exited (it is started again): whoever drives it stops sending into a child between lives (P3.3b). */
     readonly onChildExit?: (profile: SpawnProfile) => void;
@@ -94,6 +95,7 @@ export function startSpawnRelay(options: SpawnRelayOptions): SpawnRelay {
             return;
         }
         slot.child = child;
+        if (child.pid !== undefined) options.onChildStart?.(profile, child.pid);
         child.on('message', (message: unknown) => {
             const frame = parseSpawnFrame(message);
             if (!frame) return;

@@ -76,6 +76,7 @@ Genie's MCP server (\`genie\`) comes with your session. Each tool describes itse
 - \`playwright\` for the Playwright browsers Genie installs and keeps: what it has, and asking it for a version. Never install them yourself.
 - \`workspaceTabs\` (the workspace's tabs and their panels) and \`pages\` (the Genie site pages the person has open) are in your tool list only if you are the workspace's default agent or the person switched them on for you.
 - \`compliance\` for the laws, standards and controls that concern your workspace, how to go about them, and what reviews found. Its description has the rules; the first is that you never say anything is compliant.
+- \`computerLoad\` when the computer is slow or loud: what uses its CPU and memory and who started it, programs of less than a second too. You see your own programs; the genie agent sees everybody’s.
 - \`council\` for the councils you are a member of: what waits for your vote, and proposing a change to something you share with other agents.
 - \`thumbsUp\` to say you are ready.
 - The Fancy Dev Kit's tools, when a \`fancy-ui\` server is in your tool list: its registry of components, install steps and design blueprints. Look there before you build a component of your own.

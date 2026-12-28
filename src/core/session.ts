@@ -522,6 +522,7 @@ export interface AgentSessionOptions {
      * (hosting plan 1.2). What the host writes into its spawn ledger, so a crash cannot orphan them unrecorded.
      */
     onSpawned?: (processes: readonly ProcessInfo[]) => void;
+    /** The provider's process was created this moment, and has started nothing itself yet (Tynn #1439): what is said here costs no reading of the machine. */
     onLaunched?: (pids: readonly number[]) => void;
     /** The driver's declared `ready` settled: `true` up, `false` failed (Tynn #558). Never called for a driver with no `ready`. */
     onStartSettled?: (ok: boolean) => void;
@@ -1883,6 +1884,7 @@ export class AgentSession {
                 });
                 this.#rootsReading = reading;
                 tree.capture(spawn, pids);
+                if (pids.length > 0) this.#options.onLaunched?.(pids);
                 return;
             }
             const before = tree.snapshot();
