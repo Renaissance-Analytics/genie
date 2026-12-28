@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GenieMailItem, GenieMailList } from '../src/core/genie-mail-inbox.js';
-import { GenieMailPage } from '../src/renderer/components/PersonInbox.js';
+import { GenieMailPage, type MailCame } from '../src/renderer/components/PersonInbox.js';
 import { settle } from './inbox-genie-mail-1135.fixtures.js';
 
 /**
@@ -45,8 +45,12 @@ describe('the chosen one of the buttons that say whose mail is shown', () => {
     const item: GenieMailItem = { id: 'm1', from: 'app@example.test', fromName: null, to: [], subject: 's', snippet: '', at: 0, unread: false, attachments: 0, inboxes: [], workspaces: [] };
     const list: GenieMailList = { items: [item], total: 3, unread: 0, show: null, groups: [{ id: 'ws-s', name: 'storefront', count: 2, unread: 0 }, { id: 'ws-b', name: 'billing', count: 1, unread: 0 }] };
 
+    /** The buttons are there for who may also delete and mark as read. */
+    const never = (): Promise<MailCame> => new Promise(() => {});
+
     it.each([['light', false], ['light', true], ['dark', false], ['dark', true]] as const)('%s, the mouse on it: %s', async (theme, hover) => {
-        await act(async () => { root.render(<GenieMailPage changed={1} openId={null} now={0} onOpen={() => {}} list={async () => list} read={() => new Promise(() => {})} />); await settle(); });
+        await act(async () => { root.render(<GenieMailPage changed={1} openId={null} now={0} onOpen={() => {}} list={async () => list} read={() => new Promise(() => {})} whose={async () => ({ all: [], none: [], workspaces: [] })} remove={never} readAll={never} />); });
+        await act(settle);
         const pill = document.querySelector('[data-mail-show="all"]')!, dark = theme === 'dark';
         expect(pill.getAttribute('aria-pressed')).toBe('true');
         const classes = pill.className.split(/\s+/);
