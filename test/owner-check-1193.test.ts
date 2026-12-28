@@ -6,7 +6,7 @@ import { elevationPromptEvent, type ElevationPromptEvent } from '../src/core/ele
 import { classifyDataPath } from '../src/main/data-root.js';
 import { ElevationBroker } from '../src/main/elevation-broker.js';
 import type { PasswordAnswer, PasswordQuestion } from '../src/main/linux-elevation.js';
-import { HELLO_AVAILABLE, HELLO_VERIFY, OwnerTries, TRIES, WAIT_MS, helloCheck, ownerCheckHere, passwordCheck, passwordHelper, runHelper, runHello, type HelloPorts } from '../src/main/owner-check.js';
+import { OwnerTries, TRIES, WAIT_MS, helloCheck, ownerCheckHere, passwordCheck, passwordHelper, runHelper, runHello, type HelloPorts } from '../src/main/owner-check.js';
 import { setExecRoute } from '../src/main/toolchain-runner.js';
 import type { RunOptions } from '../src/main/spawn-exec.js';
 import { NO_OWNER_CHECK, OwnerProofs, type AskedFrom, type OwnerAct, type OwnerCheck } from '../src/main/owner-proof.js';
@@ -221,56 +221,98 @@ describe('the process is Genie’s own runner’s to start', () => {
         expect(await runHelper('/usr/bin/unix_chkpwd', ['sample', 'nonull'], RIGHT)).toBeNull();
     });
 
-    it('Hello: what the person reads is the input; an answer without an exit code is none', async () => {
-        answer = () => ({ stdout: 'Verified', exitCode: 0 });
-        expect(await runHello(HELLO_VERIFY, 'Approve ui-kit-0001', 1_000)).toEqual({ code: 0, out: 'Verified' });
-        expect(seen[0]!.options).toEqual({ input: 'Approve ui-kit-0001', timeoutMs: 1_000 });
-        expect(seen[0]!.args.join(' ')).not.toContain('ui-kit-0001');
+    it('Hello: GENIE’S OWN PROGRAM IS WHAT IS STARTED, and nothing else; what the person reads is its input alone', async () => {
+        answer = () => ({ stdout: 'Verified\n', exitCode: 0 });
+        expect(await runHello(PART, ['owner-check', 'verify', '66324'], 'Approve ui-kit-0001', 1_000)).toEqual({ code: 0, out: 'Verified' });
+        expect(seen).toEqual([{ binary: PART, args: ['owner-check', 'verify', '66324'], options: { input: 'Approve ui-kit-0001', timeoutMs: 1_000 } }]);
+        // Without an exit code it said nothing.
         answer = () => { throw Object.assign(new Error('late'), { code: 'ETIMEDOUT' }); };
-        expect(await runHello(HELLO_VERIFY, 'x', 1_000)).toEqual({ code: null, out: '' });
+        expect(await runHello(PART, ['owner-check', 'available'], '', 1_000)).toEqual({ code: null, out: '' });
     });
 });
 
+/** Genie's own program, as win-launcher.ts finds it. */
+const PART = 'C:/Genie/resources/bin/genie-launch.exe', WINDOW = '66324';
 describe('Windows: Hello', () => {
-    const said = (availability: { code: number | null; out: string }, verified: { code: number | null; out: string } = availability, answer: PasswordAnswer = { password: '' }) => {
-        const ran: { script: string; message: string }[] = [], asked: { by: AskedFrom; question: PasswordQuestion; ran: number }[] = [];
-        const at = { now: 1_000_000 };
+    type Said = { code: number | null; out: string };
+    const said = (availability: Said, verified: Said = availability, over: { answer?: PasswordAnswer; part?: string | null; system?: string } = {}) => {
+        const ran: { helper: string; args: readonly string[]; message: string }[] = [], asked: { by: AskedFrom; question: PasswordQuestion; ran: number }[] = [];
+        const at = { now: 1_000_000, part: over.part === undefined ? PART : over.part };
         let changed = 0;
-        const ports: HelloPorts = { ask: async (by, question) => { asked.push({ by, question, ran: ran.length }); return answer; }, run: async (script, message) => { ran.push({ script, message }); return script === HELLO_VERIFY ? verified : availability; }, now: () => at.now, changed: () => { changed += 1; } };
+        const ports: HelloPorts = {
+            ask: async (by, question) => { asked.push({ by, question, ran: ran.length }); return over.answer ?? { password: WINDOW }; },
+            helper: () => at.part, system: () => over.system ?? '10.0.26100',
+            run: async (helper, args, message) => { ran.push({ helper, args: [...args], message }); return args[1] === 'verify' ? verified : availability; },
+            now: () => at.now, changed: () => { changed += 1; },
+        };
         return { ran, asked, at, check: helloCheck(ports), changed: () => changed };
     };
+    const YES: Said = { code: 0, out: 'Available' }, IT_IS: Said = { code: 0, out: 'Verified' };
     const settle = async (check: OwnerCheck) => { await check.cannot(); await new Promise((r) => setTimeout(r, 0)); return check.cannot(); };
 
-    it('ONLY “Verified” COUNTS', async () => {
-        const s = said({ code: 0, out: 'Available' }, { code: 0, out: 'Verified' });
-        expect(await s.check.ask(ASK)).toEqual({ method: 'windows-hello', evidence: { answer: 'Verified' } });
-        expect(s.ran).toEqual([{ script: HELLO_VERIFY, message: ASK.says }]);
+    it('ONLY “Verified” COUNTS; what is kept says which Windows answered, and that Genie’s window was named to it', async () => {
+        const s = said(YES, IT_IS);
+        expect(await s.check.ask(ASK)).toEqual({ method: 'windows-hello', evidence: { answer: 'Verified', window: 'named', system: '10.0.26100' } });
+        expect(s.ran).toEqual([{ helper: PART, args: ['owner-check', 'verify', WINDOW], message: ASK.says }]);
         expect(await settle(s.check)).toBeNull();
     });
 
     it('WHAT IS CONFIRMED IS READ FIRST, in Genie’s own window with nothing to type; Windows is asked after that', async () => {
-        const s = said({ code: 0, out: 'Available' }, { code: 0, out: 'Verified' });
+        const s = said(YES, IT_IS);
         await s.check.ask(ASK);
         expect(s.asked).toEqual([{ by: HERE, ran: 0, question: { purpose: 'identity', confirm: true, title: ASK.says, shows: ASK.shows, items: [], commands: [], attempt: 1, retry: null } }]);
         // Cancelled there, Windows is not asked at all.
-        const no = said({ code: 0, out: 'Available' }, { code: 0, out: 'Verified' }, { refused: 'you cancelled, so nothing was decided' });
+        const no = said(YES, IT_IS, { answer: { refused: 'you cancelled, so nothing was decided' } });
         expect(await why(no.check.ask(ASK))).toBe('you cancelled, so nothing was decided');
         expect(no.ran).toEqual([]);
+    });
+
+    it.each(['', '0', '-1', '0x10', '1 2', ' 66324', '66324\n', '1e3', 'verify', '9'.repeat(21)])('A WINDOW THAT DOES NOT SAY WHICH IT IS (%j): Windows is not asked', async (password) => {
+        const s = said(YES, IT_IS, { answer: { password } });
+        expect(await why(s.check.ask(ASK))).toMatch(/which window/);
+        expect(s.ran).toEqual([]);
     });
 
     it.each<[string, number | null, string, RegExp]>([
         ['Available', 0, 'Available', /did not say/], ['cancelled', 0, 'Canceled', /cancelled/], ['busy', 0, 'DeviceBusy', /busy/], ['no device', 0, 'DeviceNotPresent', /not set up/], ['not set up', 0, 'NotConfiguredForUser', /not set up/],
         ['switched off by a rule', 0, 'DisabledByPolicy', /switched off/], ['too many tries', 0, 'RetriesExhausted', /too many/i], ['a timeout', null, '', /in time/], ['a timeout that said it', null, 'Verified', /in time/],
         ['an error', 1, '', /did not say/], ['an error that said it', 1, 'Verified', /did not say/], ['nothing', 0, '', /did not say/], ['more than it', 0, 'Verified Verified', /did not say/], ['another case', 0, 'verified', /did not say/], ['a name of every object', 0, 'constructor', /did not say/],
+        ['an older launcher', 125, '', /Update Genie/], ['an older launcher that said it', 125, 'Verified', /Update Genie/],
     ])('%s refuses, in words', async (_name, code, out, words) => {
-        expect(await why(said({ code: 0, out: 'Available' }, { code, out }).check.ask(ASK))).toMatch(words);
+        expect(await why(said(YES, { code, out }).check.ask(ASK))).toMatch(words);
+    });
+
+    it('NOT SET UP: one line that says what to do, before anything can be switched on', async () => {
+        for (const out of ['DeviceNotPresent', 'NotConfiguredForUser']) expect(await settle(said({ code: 0, out }).check)).toBe('Windows Hello is not set up on this computer. Set up a PIN in Windows Settings first');
+        expect(await settle(said({ code: 125, out: '' }).check)).toMatch(/Update Genie/);
+    });
+
+    it.each(['10.0.19045', '10.0.20348', '10.0.21999', '6.3.9600', '', 'x'])('WINDOWS 10 AND OLDER (%j) are refused in one line, and nothing is started', async (system) => {
+        const s = said(YES, IT_IS, { system });
+        expect(await settle(s.check)).toBe('This check needs Windows 11');
+        expect(await why(s.check.ask(ASK))).toBe('This check needs Windows 11');
+        expect([s.ran, s.asked]).toEqual([[], []]);
+        // CONTROL: the first Windows 11.
+        expect(await settle(said(YES, IT_IS, { system: '10.0.22000' }).check)).toBeNull();
+    });
+
+    it('GENIE’S OWN PROGRAM IS NOT THERE: refused in one line, nobody is asked, and nothing else is tried', async () => {
+        const s = said(YES, IT_IS, { part: null });
+        expect(await settle(s.check)).toMatch(/part of Genie/);
+        expect(await why(s.check.ask(ASK))).toMatch(/part of Genie/);
+        expect([s.ran, s.asked]).toEqual([[], []]);
+        // Gone after it was looked at.
+        const gone = said(YES, IT_IS);
+        expect(await settle(gone.check)).toBeNull();
+        gone.at.part = null;
+        expect(await gone.check.cannot()).toMatch(/part of Genie/);
     });
 
     it('whether it is set up is looked at in the background: until then, and when it is not, it says so', async () => {
         const s = said({ code: 0, out: 'DeviceNotPresent' });
         expect(await s.check.cannot()).toMatch(/still asking/);
         expect(await settle(s.check)).toMatch(/not set up/);
-        expect([s.changed(), s.ran.length]).toEqual([1, 1]);
+        expect([s.changed(), s.ran]).toEqual([1, [{ helper: PART, args: ['owner-check', 'available'], message: '' }]]);
         // Looked at again later, and told only when it is another answer.
         s.at.now += 10 * 60_000;
         await settle(s.check);
@@ -278,27 +320,19 @@ describe('Windows: Hello', () => {
         for (const [code, out] of [[0, ''], [0, 'Verified'], [1, 'Available'], [null, 'Available']] as const) expect(await settle(said({ code, out }).check), `${code} ${out}`).toEqual(expect.any(String));
     });
 
-    it('two questions, two scripts: neither has the words of the person in it', () => {
-        expect(HELLO_VERIFY).toContain('RequestVerificationAsync($message)');
-        expect(HELLO_VERIFY).not.toContain('CheckAvailabilityAsync');
-        expect(HELLO_AVAILABLE).toContain('CheckAvailabilityAsync()');
-        expect(HELLO_AVAILABLE).not.toContain('RequestVerificationAsync');
+    it('GENIE’S OWN PROGRAM IS WHAT ASKS, in every part of it', () => {
+        const source = readFileSync(join(import.meta.dirname, '../src/main/owner-check.ts'), 'utf8');
+        // CONTROL: it is the file that asks.
+        expect(source).toContain("'owner-check', 'verify'");
+        expect(source).not.toMatch(/powershell|EncodedCommand|Add-Type|cmd\.exe|systemProgram/i);
     });
 
-    it('the Windows unit row says it runs on a test machine, only when it does: without that the next test is skipped there', () => {
-        const row = /^function Row-unit {$([^]*?)^}$/m.exec(readFileSync(join(import.meta.dirname, '../scripts/ci/windows.ps1'), 'utf8').replaceAll('\r', ''))?.[1] ?? '';
-        const said = row.indexOf("if ($env:USERNAME -eq 'genie') { $env:GENIE_TEST_MACHINE = '1' }");
-        expect(said).toBeGreaterThan(0);
-        expect(row.indexOf('npm test --')).toBeGreaterThan(said);
-        expect(row.match(/GENIE_TEST_MACHINE = /g)).toHaveLength(1);
+    it('the row that runs the real one says it is on a test machine, only when it is', () => {
+        const rows = readFileSync(join(import.meta.dirname, '../scripts/ci/windows.ps1'), 'utf8').replaceAll('\r', '');
+        const row = /^function Row-launcher-unit {$([^]*?)^}$/m.exec(rows)?.[1] ?? '', says = row.indexOf("if ($env:USERNAME -eq 'genie') { $env:GENIE_TEST_MACHINE = '1' }");
+        expect(says).toBeGreaterThan(0);
+        expect(row.indexOf('cargo test')).toBeGreaterThan(says);
     });
-
-    // A test machine has no Hello. On somebody's own this would ask them.
-    it.runIf(process.platform === 'win32' && process.env.GENIE_TEST_MACHINE === '1')('THE REAL SCRIPTS, where no Hello is set up: not available, and asking is refused', async () => {
-        const available = await runHello(HELLO_AVAILABLE, '', 60_000), asked = await runHello(HELLO_VERIFY, 'Approve “ui-kit-0001”', 60_000);
-        expect([available, asked]).toEqual([{ code: 0, out: 'DeviceNotPresent' }, { code: 0, out: 'DeviceNotPresent' }]);
-        expect(await why(helloCheck({ ask: async () => ({ password: '' }), run: runHello, now: Date.now, changed: () => {} }).ask(ASK))).toMatch(/not set up/);
-    }, 120_000);
 });
 
 describe('where it can be asked', () => {
@@ -349,8 +383,9 @@ describe('where it can be asked', () => {
 
     it('each system has its own; any other has none, in words', async () => {
         const ports = { home: '/nowhere', ask: async () => ({ refused: 'x' }), changed: () => {} };
-        expect(await ownerCheckHere({ ...ports, platform: 'darwin' }).cannot()).toMatch(/Linux and Windows/);
-        expect(await why(ownerCheckHere({ ...ports, platform: 'darwin' }).ask(ASK))).toMatch(/Linux and Windows/);
+        expect(await ownerCheckHere({ ...ports, platform: 'darwin' }).cannot()).toBe('Genie cannot check who you are on a Mac yet');
+        expect(await why(ownerCheckHere({ ...ports, platform: 'darwin' }).ask(ASK))).toBe('Genie cannot check who you are on a Mac yet');
+        expect(await ownerCheckHere({ ...ports, platform: 'freebsd' }).cannot()).toMatch(/Linux and Windows/);
     });
 
     it('the count of wrong tries is this machine’s own file: it goes to no other', () => {

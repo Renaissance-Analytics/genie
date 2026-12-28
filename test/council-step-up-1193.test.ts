@@ -169,6 +169,18 @@ describe('what the charter asks a second check for', () => {
         expect(p.asked).toEqual([]);
     });
 
+    it('WHAT A MEMBER ASKED FOR is not the way round it: the Deck checks nobody, so the change is refused there and nothing is written', async () => {
+        const change = { request: 'req-1', by: 'agent-a', add: [], remove: ['agent-c'], change: [] };
+        const { p, r } = await rig(step('member_change'));
+        await expect(r.store().changeMembers(r.council.id, change, () => true)).rejects.toThrow(/second check.*on the council’s page/);
+        expect(r.store().members(r.council.id).find((m) => m.member === 'agent-c')!.state).not.toBe('removed');
+        expect(p.asked).toEqual([]);
+        // CONTROL: where the charter asks for none, it is done.
+        const free = (await rig(step('override'))).r;
+        await free.store().changeMembers(free.council.id, change, () => true);
+        expect(free.store().members(free.council.id).find((m) => m.member === 'agent-c')!.state).toBe('removed');
+    });
+
     it('THE STORE ITSELF refuses each without a proof, whoever calls it', async () => {
         const { r } = await rig(EVERY);
         const ref = await r.blocked(), id = r.council.id, s = r.store(), { escalate_to, after } = s.workflow(id, 'ui', 'convention')!;

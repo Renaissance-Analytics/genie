@@ -149,7 +149,9 @@ describe('asking', () => {
 
     it('a charter that asks for a second check of the owner: refused at once, since the person could not approve it', async () => {
         const r = await rig({ charter: { owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'required' } } });
-        expect(await r.ask()).toMatchObject({ isError: true, error: expect.stringContaining('second check') });
+        const said = await r.ask();
+        expect(said).toMatchObject({ isError: true, error: expect.stringMatching(/second check.*on the council’s page/) });
+        expect(JSON.stringify(said)).not.toContain('cannot do that yet');
     });
 
     it('one at a time for each agent, whichever of the two it asked for; it waits through a restart, and is not approved unread', async () => {

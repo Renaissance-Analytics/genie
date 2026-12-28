@@ -63,9 +63,9 @@ describe('the switches in a council’s settings', () => {
     });
 
     it('WHERE IT CANNOT BE SWITCHED there is no switch, and one line says why; a Genie that has none shows neither', async () => {
-        await show(settings({ check: 'Windows Hello is not set up on this machine.' }));
+        await show(settings({ check: 'Windows Hello is not set up on this computer. Set up a PIN in Windows Settings first.' }));
         expect(has('[data-council-some^="check/"]')).toBe(false);
-        expect(at('[data-council-says="check"]').textContent).toContain('Windows Hello is not set up on this machine.');
+        expect(at('[data-council-says="check"]').textContent).toContain('Windows Hello is not set up on this computer. Set up a PIN in Windows Settings first.');
         expect(at('[data-council-part="charter"]').textContent).toContain('Second check of you');
         const { check: _c, ...older } = settings();
         await show(older);
@@ -87,11 +87,11 @@ describe('the switches in a council’s settings', () => {
 describe('the prompt', () => {
     const TYPED = ['made', 'up'].join('-');
     const ask = (id: string, over: object = {}): ElevationPromptEvent => ({ kind: 'ask', id, purpose: 'identity', title: 'Approve ui-kit-0001 in UI kit', shows: [{ label: 'atlas wrote, approach', text: 'Replace spaces with tabs.\nAll of them.' }, { label: 'Your reason', text: 'We need it.' }], items: [], commands: [], attempt: 1, retry: null, expiresAt: 0, ...over });
-    const shown = () => {
+    const shown = (windowNumber?: () => Promise<string | null>) => {
         let listener: (e: ElevationPromptEvent) => void = () => {};
         const answers: [string, string | null][] = [];
         const bridge: ElevationBridge = { onPrompt: (l) => { listener = l; return () => {}; }, answer: async (id, pw) => { answers.push([id, pw]); return true; } };
-        act(() => root.render(<ElevationPrompt elevation={bridge} />));
+        act(() => root.render(<ElevationPrompt elevation={bridge} windowNumber={windowNumber} />));
         return { answers, emit: (e: ElevationPromptEvent) => act(() => listener(e)) };
     };
 
@@ -116,18 +116,25 @@ describe('the prompt', () => {
         expect(at('[data-elevation-retry]').textContent).toBe('That password was not accepted. 4 tries left.');
     });
 
-    it('where Windows asks: the same to read, nothing to type, and a button that goes on', async () => {
-        const p = shown();
+    it('where Windows asks: the same to read, nothing to type, and a button that goes on, saying which window this is', async () => {
+        const p = shown(async () => '66324');
         p.emit(ask('p1', { confirm: true }));
         expect(at('[data-elevation-shows]').textContent).toContain('Replace spaces with tabs.');
         expect(has('[data-elevation-password]')).toBe(false);
         expect(at('[data-elevation-prompt]').textContent).toContain('Windows Hello');
         await press('[data-action="elevation-allow"]');
-        expect(p.answers).toEqual([['p1', '']]);
+        expect(p.answers).toEqual([['p1', '66324']]);
         p.emit({ kind: 'close', id: 'p1' });
         p.emit(ask('p2', { confirm: true }));
         await press('[data-action="elevation-cancel"]');
         expect(p.answers.at(-1)).toEqual(['p2', null]);
+    });
+
+    it.each([['none', undefined], ['not known', async () => null], ['a failure', async () => { throw new Error('x'); }]] as const)('A WINDOW THAT CANNOT SAY WHICH IT IS (%s) says so to the host, which refuses it: it never waits', async (_name, number) => {
+        const p = shown(number);
+        p.emit(ask('p1', { confirm: true }));
+        await press('[data-action="elevation-allow"]');
+        expect(p.answers).toEqual([['p1', '']]);
     });
 
     it('two at once: the first stays until it is over, then the other comes', () => {
