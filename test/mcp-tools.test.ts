@@ -8,6 +8,7 @@ import { HUMAN } from '../src/core/inbox.js';
 import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller, type GenieToolsDeps, type Registration, type ToolContext } from '../src/main/mcp-tools.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * GENIE'S MCP TOOLS — the handlers behind imDone, ForceTheQuestion, agentinbox, lists and
@@ -69,7 +70,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rmHome(dir, { recursive: true, force: true });
 });
 
 describe('the registrations', () => {

@@ -66,6 +66,7 @@ export class GuestMailHost {
     /** Connections that sent mail, oldest first; one that only looked is not here. */
     readonly #live = new Map<string, Live>();
     #offRead: (() => void) | null = null;
+    #offOpen: (() => void) | null = null;
 
     constructor(ports: GuestMailPorts) {
         this.#p = ports;
@@ -74,12 +75,17 @@ export class GuestMailHost {
     start(): void {
         this.#offRead ??= this.#p.inbox.onRead(() => { void this.#tellReads(); });
         // An answer that was on its way when Genie closed: its connection is gone, so it was not delivered.
-        void this.#settleLeft().catch((error: unknown) => this.#p.log(`guest mail: what was on its way could not be settled: ${words(error)}`));
+        const settle = (): void => { void this.#settleLeft().catch((error: unknown) => this.#p.log(`guest mail: what was on its way could not be settled: ${words(error)}`)); };
+        settle();
+        // The mail could not be opened when this began (Tynn #1257).
+        this.#offOpen ??= this.#p.inbox.onOpen((open) => { if (open) settle(); });
     }
 
     stop(): void {
         this.#offRead?.();
         this.#offRead = null;
+        this.#offOpen?.();
+        this.#offOpen = null;
         for (const id of [...this.#live.keys()]) this.left(id);
     }
 

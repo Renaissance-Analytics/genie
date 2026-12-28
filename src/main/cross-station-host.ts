@@ -59,7 +59,7 @@ export interface CrossStationPorts {
      * `null`. Such mail is not taken, so the sender keeps it queued and is never told it was received.
      */
     readonly cannotReceive?: (agentId: string) => string | null;
-    /** Why an address here that resolves to nobody awake cannot be mailed (a hibernated workspace), in words; else `null`. */
+    /** Why an address here that resolves to nobody awake cannot be mailed (a hibernated workspace), in words; else `null`. For the log here alone. */
     readonly recipientRefusal?: (address: string) => string | null;
     /** This workstation's Tynn id; `null` when it is not registered (then it neither sends nor is named). */
     readonly self: () => string | null;
@@ -132,6 +132,7 @@ export class CrossStationHost {
     /** Receipts owed to a station, waiting a moment for the other reads of that moment. */
     readonly #receiptTimers = new Map<string, () => void>();
     #offRead: (() => void) | null = null;
+    #offOpen: (() => void) | null = null;
     #stopped = false;
 
     constructor(ports: CrossStationPorts) {
@@ -152,13 +153,18 @@ export class CrossStationHost {
         this.#offRead = this.#p.inbox.onRead(() => {
             for (const station of this.#p.inbox.stationsOwedReceipts()) this.#receiptSoon(station);
         });
-        if (this.#p.mode() === 'queue') for (const station of this.#pendingStations()) this.kick(station);
+        const waiting = (): void => { if (this.#p.mode() === 'queue') for (const station of this.#pendingStations()) this.kick(station); };
+        waiting();
+        // The mail could not be opened when this began (Tynn #1257): what waits in it is known only now.
+        this.#offOpen = this.#p.inbox.onOpen((open) => { if (open) waiting(); });
     }
 
     stop(): void {
         this.#stopped = true;
         this.#offRead?.();
         this.#offRead = null;
+        this.#offOpen?.();
+        this.#offOpen = null;
         for (const cancel of [...this.#timers.values(), ...this.#receiptTimers.values()]) cancel();
         this.#timers.clear();
         this.#receiptTimers.clear();
@@ -448,10 +454,13 @@ export class CrossStationHost {
         // DEFINITE (finding 1): the sender settles these; anything else thrown here it keeps and retries.
         if (target.kind !== 'one') {
             const why = this.#p.recipientRefusal?.(d.to) ?? null;
-            throw new DefiniteRefusal('no-address', why ? `${d.to} on ${myWord}: ${why}` : `nobody at ${d.to} on ${myWord}`);
+            // The other workstation is not told that a workspace here is hibernated (Tynn #1372): the same words as for nobody at all.
+            if (why) this.#p.log(`cross-station: mail for ${d.to} was refused: ${why}`);
+            throw new DefiniteRefusal('no-address', `nobody at ${d.to} on ${myWord}: it was not delivered`);
         }
         const record = records.find((r) => r.id === target.id)!;
         const entry = rosterOf([record], this.#p.slugs(), asleep, this.#p.sharedIdOf)[0];
+        // While the mail cannot be opened this throws, and that is no refusal for good: the sender keeps the message.
         const answered = this.#p.inbox.hasWritten(record.id, sender);
         if (!answered && (!entry || !opensFrom(entry, d.from.shared))) throw new DefiniteRefusal('scope', `${d.to} on ${myWord} is not reachable from ${d.from.name}@${d.from.workspace}: its agent scope does not allow it (permission, not liveness)`);
         // Not capable of receiving now (the owner's rule): not taken, and NOT definite, so the sender keeps it and tries again.

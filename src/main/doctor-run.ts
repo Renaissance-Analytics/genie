@@ -66,6 +66,7 @@ interface Opened {
     readonly host: SessionHost;
     readonly server: GenieMcpServer;
     readonly knowledge: KnowledgeStore;
+    readonly inbox: InboxStore;
 }
 
 /** A workspace's name as every surface shows it: project.json's, else the folder (core/workspace-name.ts). */
@@ -97,8 +98,8 @@ export class DoctorRun {
     }
 
     /**
-     * Fresh copies of Genie's stores in `besideHome`: every runtime JSON file, the inbox's mail, and the knowledge
-     * database by `VACUUM INTO` (a consistent copy of a live WAL database, taken through a read-only connection).
+     * Fresh copies of Genie's stores in `besideHome`: every runtime JSON file, and the mail and the
+     * knowledge databases by `VACUUM INTO` (a consistent copy of a live WAL database, taken through a read-only connection).
      * Attachment bytes are not copied; the agent sees the mail, not old attachments.
      */
     #copyStores(): void {
@@ -109,9 +110,10 @@ export class DoctorRun {
         if (!existsSync(from)) return;
         for (const name of readdirSync(from)) if (name.endsWith('.json')) copyFileSync(join(from, name), join(to, name));
         if (existsSync(join(from, 'inbox', 'mail.json'))) copyFileSync(join(from, 'inbox', 'mail.json'), join(to, 'inbox', 'mail.json'));
-        if (existsSync(join(from, 'knowledge.db'))) {
-            const target = join(to, 'knowledge.db').split("'").join("''");
-            const db = new DatabaseSync(join(from, 'knowledge.db'), { readOnly: true });
+        for (const name of ['knowledge.db', join('inbox', 'mail.db')]) {
+            if (!existsSync(join(from, name))) continue;
+            const target = join(to, name).split("'").join("''");
+            const db = new DatabaseSync(join(from, name), { readOnly: true });
             try { db.exec(`VACUUM INTO '${target}'`); } finally { db.close(); }
         }
     }
@@ -203,7 +205,7 @@ export class DoctorRun {
                 onPlan: (agentId, steps) => { void registry.setPlan(agentId, steps); },
             });
             sessions = host;
-            return { beside, registry, host, server, knowledge };
+            return { beside, registry, host, server, knowledge, inbox };
         })();
         return this.#opened;
     }
@@ -316,5 +318,6 @@ export class DoctorRun {
         clearDoctorHold(this.#o.genieHome);
         await opened.server.stop();
         opened.knowledge.close?.();
+        await opened.inbox.close();
     }
 }

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import type { LiveSession } from '../src/core/roster.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * THE ESTATE SNAPSHOT COSTS ONE PROBE PER AGENT, AND MAIL IS NOT RE-FILTERED PER READ (genie#1200; the owner, beta.44:
@@ -17,7 +18,7 @@ import { Store } from '../src/main/store.js';
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-snapshot-cost-')); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 const live = (): LiveSession => ({
     running: true, startedAt: 0, turnState: 'working', lastActivityAt: 0, stopReason: null, contextUsed: null, contextLimit: null,

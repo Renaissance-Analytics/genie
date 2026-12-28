@@ -2,6 +2,7 @@ import { mkdirSync, readlinkSync, rmdirSync, symlinkSync, unlinkSync, existsSync
 import { dirname, resolve } from 'node:path';
 import { DEFAULT_LANGS, LANG_LABEL, currentLinkDir, langManagedOn, langManagedWhere, langPathEntries, versionDir, type DefaultLang, type DefaultsPlatform } from '../core/toolchain-defaults.js';
 import { pathWithFirst } from '../core/toolchain-repair.js';
+import { composerDirs } from '../core/php-composer.js';
 import type { EnvPort } from './toolchain-ops.js';
 
 /**
@@ -101,6 +102,15 @@ export function restoreDefaultsEnv(ports: Pick<DefaultsPorts, 'platform' | 'tool
     if (defaults.java !== null && ports.fs.exists(javaLink)) ports.env.set('JAVA_HOME', javaLink);
     else if (ports.env.get('JAVA_HOME') === javaLink) ports.env.set('JAVA_HOME', '');
     return entries;
+}
+
+/**
+ * GENIE'S COMPOSER'S FOLDER, FIRST ON THE SAME PATH (Tynn #1396): at every start, there yet or not, so a Composer that comes later is
+ * found by what already runs. Before the defaults, which then go in front of it.
+ */
+export function restoreComposerPath(ports: Pick<DefaultsPorts, 'platform' | 'toolchainDir'> & { readonly env: EnvPort }): void {
+    if (ports.platform === 'darwin') return;
+    ports.env.set('PATH', pathWithFirst(ports.env.get('PATH') ?? '', composerDirs(ports.toolchainDir, ports.platform).bin, ports.platform));
 }
 
 /** The real filesystem: a directory junction on Windows (removed with rmdir, which never touches its target), a symlink elsewhere. */

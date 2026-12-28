@@ -371,6 +371,7 @@ export class AttentionStore {
                 if (!record) return false;
                 // Already done: still true, nothing written, nobody mailed again.
                 if (record.item.done) return true;
+                if (by === HUMAN && record.item.askedBy !== HUMAN) this.#canTell('The item was not marked done.');
                 this.#data.lists = this.#data.lists.map((r) => (r === record ? { ...r, item: { ...r.item, done: true } } : r));
                 await this.#flush();
                 // The item is done whatever happens to the mail: it is written before anyone is told.
@@ -530,6 +531,7 @@ export class AttentionStore {
         const read = questionsAt(pending, answered);
         if (!read) throw new Error(`no version ${answered + 1} of question ${questionId} is kept`);
         const q: PendingQuestion = { ...pending, questions: read };
+        this.#canTell('Your answer was not sent. The question stays, with what you wrote.');
         this.#data.questions = this.#data.questions.filter((x) => x.id !== questionId);
         // How it left is known the moment it leaves the queue — before the write — so nothing can look in between.
         this.#keep(q, 'answered', answer.selections, answer.notes ?? [], answer.note.trim(), answer.by);
@@ -586,6 +588,7 @@ export class AttentionStore {
         // Each note is under the question it was written for: the version the person read, when that is an older one.
         const read = revision === undefined ? null : questionsAt(pending, revision);
         const q: PendingQuestion = read ? { ...pending, questions: read } : pending;
+        this.#canTell('The question was not dismissed.');
         this.#data.questions = this.#data.questions.filter((x) => x.id !== questionId);
         this.#keep(q, 'dismissed', [], notes, '');
         this.#left(questionId, { kind: 'dismissed', notes });
@@ -601,6 +604,7 @@ export class AttentionStore {
     async dismissMany(questionIds: readonly string[]): Promise<number> {
         const gone = this.#data.questions.filter((q) => questionIds.includes(q.id));
         if (gone.length === 0) return 0;
+        this.#canTell('No question was dismissed.');
         this.#data.questions = this.#data.questions.filter((q) => !gone.includes(q));
         for (const q of gone) this.#keep(q, 'dismissed', [], [], '');
         for (const q of gone) this.#left(q.id, { kind: 'dismissed', notes: [] });
@@ -618,6 +622,7 @@ export class AttentionStore {
         const cutoff = Date.parse(this.#now()) - ms;
         const old = this.#data.questions.filter((q) => Date.parse(q.askedAt) < cutoff);
         if (old.length === 0) return 0;
+        this.#canTell('No question was dismissed.');
         this.#data.questions = this.#data.questions.filter((q) => !old.includes(q));
         for (const q of old) this.#keep(q, 'dismissed', [], [], '');
         for (const q of old) this.#left(q.id, { kind: 'dismissed', notes: [] });
@@ -674,6 +679,15 @@ export class AttentionStore {
             throw new Error(`no pending question ${questionId} asked by you in this workspace`);
         }
         return q;
+    }
+
+    /**
+     * What the person decides leaves here only when its agent can be told: while the mail cannot be opened (Tynn #1257) it is refused
+     * BEFORE anything changes, with why and `kept`, what became of it.
+     */
+    #canTell(kept: string): void {
+        const closed = this.#inbox.closed?.() ?? null;
+        if (closed !== null) throw new Error(`The agents’ mail cannot be opened now: ${closed.why}. ${kept}`);
     }
 
     async #mailDismissed(q: PendingQuestion, notes: readonly string[] = []): Promise<void> {
