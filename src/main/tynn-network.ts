@@ -84,10 +84,12 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
         // No entitlement at all: Tynn still lists a machine whose share link was claimed, after its one session is over
         // (tynn.ai #394), with no source and not connectable. It is not this person's to reach, so it is not offered.
         if (typeof r.source !== 'string' || r.source === '') continue;
-        // A share LINK this person opened (Tynn #724): listed while Tynn says it can be opened, so its window can be opened again
-        // (#1299), and marked. Since Tynn #1319 that is until its end date or until it is cancelled, however often they leave. (An older Tynn that does not say is not session-only.)
-        const pass = r.session_only === true;
-        if (pass && r.connectable !== true) continue;
+        // A share LINK this person opened (Tynn #724): marked, and listed so its window can be opened again (#1299). Tynn says it by
+        // `share_origin`; since its links last (Tynn #1319), `session_only` is false for them too (Tynn #1382). A Tynn before that says
+        // `session_only`, and there one that cannot be opened is over. Now one that is over is not in the answer at all, and one
+        // that cannot be opened (its owner locked the machine) still lasts, so it stays, without Open.
+        const oneVisit = r.session_only === true, link = oneVisit || r.share_origin === 'link';
+        if (oneVisit && r.connectable !== true) continue;
         byId.set(r.id, {
             id: r.id,
             name: typeof r.name === 'string' && r.name !== '' ? r.name : r.id,
@@ -95,11 +97,11 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
             connectable: r.connectable === true,
             local: r.is_local === true,
             source: typeof r.source === 'string' ? r.source : null,
-            // Never a pass, whatever the row says: mail between a person's own machines goes by this.
-            mine: !pass && r.source === 'owner' && r.registered_by_you === true,
+            // Never a link's, whatever the row says: mail between a person's own machines goes by this.
+            mine: !link && r.source === 'owner' && r.registered_by_you === true,
             online: typeof r.online === 'boolean' ? r.online : null,
-            ...(pass ? { sessionOnly: true as const } : {}),
-            ...(pass && 'access_until' in r ? { accessUntil: typeof r.access_until === 'string' ? r.access_until : null } : {}),
+            ...(link ? { sessionOnly: true as const } : {}),
+            ...(link && 'access_until' in r ? { accessUntil: typeof r.access_until === 'string' ? r.access_until : null } : {}),
         });
     }
     return { ok: true, workstations: [...byId.values()] };

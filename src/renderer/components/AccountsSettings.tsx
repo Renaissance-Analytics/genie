@@ -1,4 +1,4 @@
-import { Avatar, Badge, Button, Input, MultiSwitch } from '@particle-academy/react-fancy';
+import { Avatar, Badge, Button, Icon, Input, MultiSwitch } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
@@ -20,7 +20,7 @@ import { HostButton, type HostAsk } from './HostButton.js';
 import { HostChoice } from './HostChoice.js';
 import { RowMenu } from './RowMenu.js';
 import type { RowAction } from './hosting-rows.js';
-import { UsageFailureNote } from './UsageFailureNote.js';
+import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
 
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). Every known account of each provider with its usage, the one
@@ -150,10 +150,7 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
     };
     // SWITCH BY ID (the review of #2139; Codex too since Tynn #1190): the host makes it active when its provider says it is signed
     // in and signs it in only when it is not. Never a login by its email: two accounts may share one.
-    const switchTo = () => {
-        if (onAct) return act({ kind: 'switch', id: account.id });
-        return onSwitch?.(account.provider, chooseWords(account));
-    };
+    const switchTo = (): unknown => (onAct ? act({ kind: 'switch', id: account.id }) : onSwitch?.(account.provider, chooseWords(account)));
     const forget = () => {
         const why = forgetRefusal(account);
         if (why) { refuse({ kind: 'forget', id: account.id }, why); return undefined; }
@@ -174,12 +171,19 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
         // agent uses; then the account and its folder go. No window, no terminal.
         ...(account.ownDirectory === true && !account.active ? [{ id: 'sign-out', label: 'Sign out and remove', icon: 'log-out', acts: [], danger: true }] : []),
     ];
+    // It takes a while: Claude Code is asked to sign out, and then whether it is. The row says so from the press.
+    const [leaving, setLeaving] = useState(false);
     const run = (id: string) => {
         if (id === 'sign-in') return act({ kind: 'sign-in', id: account.id });
         else if (id === 'rename') { setRefused(null); setRenaming(account.label); }
         else if (id === 'check-usage') return act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true });
         else if (id === 'forget') return forget();
-        else if (id === 'sign-out') return act({ kind: 'sign-out', id: account.id });
+        else if (id === 'sign-out') {
+            setLeaving(true);
+            const left = Promise.resolve(act({ kind: 'sign-out', id: account.id }));
+            void left.finally(() => setLeaving(false));
+            return left;
+        }
         return undefined;
     };
     const gone = pressOf({ kind: 'forget', id: account.id });
@@ -205,7 +209,9 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                         <HostButton action="accounts.rename" of={account.id} type="button" size="xs" data-action="account-rename-save" disabled={!renaming.trim()} run={() => act({ kind: 'rename', id: account.id, label: renaming.trim() })}>Save</HostButton>
                         <Button type="button" size="xs" variant="ghost" data-action="account-rename-cancel" onClick={() => setRenaming(null)}>Cancel</Button>
                     </span>
-                ) : signIn ? null : (
+                ) : signIn ? null : leaving ? (
+                    <span data-account-leaving="" role="status" className="ml-auto flex items-center gap-1.5 text-xs text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Signing out…</span>
+                ) : (
                     <span className="ml-auto flex items-center gap-1.5">
                         {signedOut
                             ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} run={() => run('sign-in')}>{signInWords(account)}</HostButton>
@@ -223,6 +229,7 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
                     : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
                 {usageReadPaid(account) ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
+                {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
                 {/* Signed out is why it could not be read, and the line above says that. */}
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}

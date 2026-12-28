@@ -55,7 +55,7 @@ export type DeckAnswer =
     | { kind: 'elsewhere'; host: string };
 
 /** A line said under an item's title, with its label in bold ("May not"). */
-export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined }
+export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined; /** One of the changes it asks for (Tynn #1394): nobody approves before each was on screen. */ readonly change?: true | undefined }
 
 export interface DeckItem {
     id: string;
@@ -100,8 +100,10 @@ export interface DeckItem {
     stale?: StaleReason | undefined;
     /** Why this was asked although its agent is Autonomous (Tynn #439), in words. Absent = nothing to explain. */
     why?: string | undefined;
-    /** The technical detail (an error, its paths): drawn once, folded with the rest of the item, never in its title (Tynn #693). */
+    /** The rest of what there is to know: drawn once, folded with the rest of the item, never in its title (Tynn #693). */
     detail?: string | undefined;
+    /** The detail is technical output (an error, lines for a file), drawn as it was written; absent = sentences (Tynn #1363). */
+    detailAs?: 'output' | undefined;
     /** What an approval says before its answer, a line each (Tynn #1184: what a new agent may and may not do, and why). */
     lines?: readonly DeckLine[] | undefined;
     /** Nobody would read a note with its answer, so its card offers none (Tynn #866: a council member that is gone). */

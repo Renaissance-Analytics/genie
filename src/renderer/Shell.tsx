@@ -1,3 +1,4 @@
+import type { FilesWaiting } from '../core/unsaved-files.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './components/AgentReadState.js';
 import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
@@ -8,13 +9,14 @@ import { useHostSays } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
+import { ApprovalsBehindContext, type ApprovalsBehind } from './approval-behind.js';
 import { OnPageContext, useDrawnOnPage } from './on-page.js';
 import type { TynnTabHost } from '../core/tynn-pages.js';
 import type { TynnUpdateControls } from '../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../core/tynn-issues.js';
 import { rateLimitAlert, type Headroom } from '../core/headroom.js';
 import { headerLimits, type AccountsSnapshot } from '../core/accounts-view.js';
-import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import type { AccountsAction, AccountsActResult, SwitchWay } from '../core/account-settings.js';
 import { deviceExpiryAlert } from '../core/device-expiry.js';
 import { PairPrompt } from './components/PairPrompt.js';
 import type { MailSignal } from '../core/mail-signals.js';
@@ -79,7 +81,7 @@ import { councilWaitingHere } from '../core/council-deck.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
 import { ComplianceTab, type ComplianceBodyProps } from './components/CompliancePage.js';
 import { Reading } from './components/compliance-parts.js';
-import { KeptPlace, KeptTabs } from './kept-tabs.js';
+import { KeptPlace, KeptTabs, ShownContext } from './kept-tabs.js';
 import { waitingHere } from '../core/compliance-view.js';
 import type { SiteGuest } from './components/hosting-rows.js';
 import type { SharedSitesView } from './shared-sites-view.js';
@@ -325,6 +327,8 @@ export interface ShellProps {
     onToggleFilesPin?: ((workspaceId: string) => void) | undefined;
     /** Workspaces whose file panel is in its own window (§4.3): the dock holds a bar, not the panel. */
     filesPopped?: readonly string[] | undefined;
+    /** The files windows that wait for the person, and about what (Tynn #1312). */
+    filesWaiting?: readonly FilesWaiting[] | undefined;
     onPopOutFiles?: ((workspaceId: string) => unknown) | undefined;
     onBringBackFiles?: ((workspaceId: string) => unknown) | undefined;
     /** An agent is writing a file you have dirty (§4.3): the ask, and its lifting. */
@@ -371,8 +375,6 @@ export interface ShellProps {
     onFixStart?: ((agentId: string, fix: import('../core/claude-start-failure.js').StartFix) => Promise<import('./components/StartFailureCard.js').StartFixAnswer>) | undefined;
     /** `Try again` for an agent whose account the provider paused (core/account-pause.ts). */
     onAccountRetry?: ((agentId: string) => unknown) | undefined;
-    /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
-    onDesignLogin?: ((agentId: string) => unknown) | undefined;
     /** Save now a chat that is not being saved (Tynn #1251). */
     onSaveChat?: ((agentId: string) => Promise<import('../core/not-saved.js').SaveAnswer>) | undefined;
     /** Tynn #1084: `Restart on <active> now` for an agent still on another account. */
@@ -380,7 +382,9 @@ export interface ShellProps {
     /** Tynn #1089: Send all with a result each, how far it is, and the active-out line's `Switch to`. */
     onSendAllKept?: ((items: readonly import('../core/send-all.js').SendAllItem[]) => unknown) | undefined;
     sendAll?: import('../core/send-all.js').SendAllState | null | undefined;
-    onSwitchToAccount?: ((accountId: string) => unknown) | undefined;
+    onSwitchToAccount?: ((accountId: string, way?: SwitchWay) => unknown) | undefined;
+    /** This agent follows to the account Genie went back to, now (Tynn #1428). */
+    onSwitchNow?: ((agentId: string) => Promise<AccountsActResult>) | undefined;
     /** Start an agent that is not running (the Agent view's Start). */
     onStartAgent?: ((agentId: string) => unknown) | undefined;
     /** The safe-mode banner's Start for an agent (Tynn #386): the one Restart, with its answer, so the banner says it. */
@@ -480,7 +484,7 @@ const PANEL_NAME: Record<DockPanel, string> = { chat: 'chat', files: 'file panel
 const READ_ONLY_CHAT = { kind: 'blocked' as const, reason: 'You have read-only access to this workspace: you can follow its agents, not message them.' };
 
 /** Why Compliance takes no answer here, before its own words. */
-export const COMPLIANCE_LOOKS: Readonly<Record<OnlyLook, string>> = { link: 'This link only reads.', view: 'This window only watches.', locked: 'This machine is locked.' };
+export const COMPLIANCE_LOOKS: Readonly<Record<OnlyLook, string>> = { link: 'This link only reads.', view: 'This window only watches.', locked: 'Changes to this machine are blocked.' };
 
 /** No Deck items yet: one array, so the toasts see the same list on every render until the snapshot brings one. */
 const NO_DECK_ITEMS: readonly DeckItem[] = [];
@@ -494,8 +498,8 @@ export const SHELL_WRITES = [
     'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
     'onAnswerDeckForm', 'onRestartAndSend', 'onResolveQueued', 'onAddAgent', 'onSaveToRepo', 'cloneOffers', 'onAddWorkspace', 'onWakeWorkspace', 'onAnswerCompliance',
     'onPauseAgent', 'onResumeAgent', 'onTynnRecheck', 'onTakeOver', 'onOpenScratchTerminal', 'onChooseProviderProgram', 'onRestartAgent',
-    'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onPutBackEntry', 'onAccountRetry', 'onDesignLogin', 'onSaveChat', 'onMoveNow',
-    'onSendAllKept', 'onSwitchToAccount', 'onStartAgent', 'onSafeModeStartAgent', 'onShareWorkstation', 'onAddWorkspaceFromGit', 'onAddWorkspaceFromTynn',
+    'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onPutBackEntry', 'onAccountRetry', 'onSaveChat', 'onMoveNow',
+    'onSendAllKept', 'onSwitchToAccount', 'onSwitchNow', 'onStartAgent', 'onSafeModeStartAgent', 'onShareWorkstation', 'onAddWorkspaceFromGit', 'onAddWorkspaceFromTynn',
 ] as const satisfies readonly (keyof ShellProps)[];
 
 /** What a window that may only look draws of the machine it shows. */
@@ -577,6 +581,7 @@ function ShellBody({
     onOpenSiteInYourBrowser,
     activity,
     filesPopped = [],
+    filesWaiting = [],
     readCommits,
     loadToolOutput,
     loadAttachment,
@@ -611,12 +616,12 @@ function ShellBody({
     onPutBackEntry,
     entriesOff,
     onAccountRetry,
-    onDesignLogin,
     onSaveChat,
     onMoveNow,
     onSendAllKept,
     sendAll,
     onSwitchToAccount,
+    onSwitchNow,
     onStartAgent,
     onSafeModeStartAgent,
     onOpenPalette,
@@ -727,6 +732,9 @@ function ShellBody({
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
     const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
+    // Those with no card drawn: where the chat and the page say it is answered, they say it is behind "+N more" (Tynn #1342).
+    const drawnIds = new Set(toasts.view.shown.map((i) => i.id));
+    const behind: ApprovalsBehind | null = scoped || toasts.view.more === 0 ? null : { ids: new Set(toasts.view.ids.filter((id) => !drawnIds.has(id))), more: toasts.view.more, show: () => toasts.expand(true) };
     // ONE REQUEST, ONE NOTICE (Tynn #1316): the small one is not said while the page, the request's card or the open chat has it.
     const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
@@ -971,6 +979,7 @@ function ShellBody({
     return (
         <WorkspaceColorsContext.Provider value={colorMap}>
         <TynnTooOldContext.Provider value={tynnTooOld}>
+        <ApprovalsBehindContext.Provider value={behind}>
         <div className="flex h-full flex-col bg-[var(--bg-0)] text-[var(--fg-1)]">
             <TitleBar
                 route={scoped ? route : address ?? route}
@@ -1278,7 +1287,7 @@ function ShellBody({
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface guest={siteGuest} tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
-                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId) => onAnswerDeckItem(item, optionId)} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId, note) => onAnswerDeckItem(item, optionId, note)} refusedAnswer={refusedAnswer} /></ErrorBoundary> : null}
                     {/* A link that names no workspace, before they are read (Tynn #1290): the window opens the tab once they are. */}
                     {parsed.surface === 'compliance' && !listProblem ? <div className="px-7 py-5"><Reading /></div> : null}
                     {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct }} /></ErrorBoundary> : null}
@@ -1327,6 +1336,7 @@ function ShellBody({
                                 startHeld={agentDetail.refusalHeld === true}
                                 heldRetry={mcpRetryOf(features.integrations?.mcp.problem, readOnly ? undefined : onFeature)}
                                 coming={comingOf(snapshot, agentDetail.agent.id)}
+                                waiting={snapshot.agents.find((a) => a.id === agentDetail.agent.id)?.waiting}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
                                 tynnKey={agentDetail.tynnKey}
                                 tynnSync={agentDetail.tynnSync}
@@ -1377,7 +1387,6 @@ function ShellBody({
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
                                 onFixStart={onFixStart} programsAtWork={toolsAtWork(features.toolchain)} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
-                                onDesignLogin={scoped ? undefined : onDesignLogin}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                                 onMoveNow={scoped ? undefined : onMoveNow}
                                 onStart={readOnly ? undefined : onStartAgent}
@@ -1453,6 +1462,7 @@ function ShellBody({
                             // The chat holds the side for good: a workspace's file panel shows inline (or pops out), never pinned.
                             filesPinned={false}
                             filesPopped={filesPopped.includes(parsed.workspaceId)}
+                            filesWaiting={filesWaiting.find((w) => w.workspaceId === parsed.workspaceId)?.paths}
                             onPopOutFiles={onPopOutFiles ? () => onPopOutFiles(parsed.workspaceId) : undefined}
                             onBringBackFiles={() => onBringBackFiles?.(parsed.workspaceId)}
                             onPauseAgent={readOnly ? undefined : onPauseAgent}
@@ -1584,7 +1594,7 @@ function ShellBody({
                         <ChatStrip
                             name={chatThread?.name ?? 'genie'}
                             approvals={chatApproval && !readOnly ? 1 : 0}
-                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || chatSession?.designLogin || (chatSession?.signedOut && !chatSession.failure?.start))}
+                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || (chatSession?.signedOut && !chatSession.failure?.start))}
                             unread={chatThread?.unread ?? 0}
                             working={chatSession?.running === true && chatSession.turnState === 'working' && !chatApproval}
                             hidden={chatPlace === 'over'}
@@ -1592,6 +1602,7 @@ function ShellBody({
                         />
                     )}
                     <ErrorBoundary surface="Chat" resetKeys={[chatThread?.agentId ?? null]}>
+                    <ShownContext.Provider value={chatPlace !== 'folded'}>
                     <ChatFlyout
                         // Mid-turn: a message typed now waits out the undo window first (Tynn #745).
                         busy={chatSession?.running === true && chatSession.turnState === 'working'}
@@ -1649,15 +1660,17 @@ function ShellBody({
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}
-                        onDesignLogin={chatThread && onDesignLogin && !scoped && chatSession?.designLogin ? () => onDesignLogin(chatThread.agentId) : undefined}
                         onSendAllKept={readOnly ? undefined : onSendAllKept}
                         sending={sendAll ?? null}
                         onSwitchAccount={scoped || readOnly ? undefined : onSwitchToAccount}
+                        onSwitchNow={chatThread && onSwitchNow && !scoped && !readOnly ? () => onSwitchNow(chatThread.agentId) : undefined}
                     />
+                    </ShownContext.Provider>
                     </ErrorBoundary>
                 </div>
             </div>
         </div>
+        </ApprovalsBehindContext.Provider>
         </TynnTooOldContext.Provider>
         </WorkspaceColorsContext.Provider>
     );

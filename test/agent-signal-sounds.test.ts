@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { mailAction } from '../src/core/agent-actions.js';
 import { ALERT_KINDS, alertSound } from '../src/core/alerts.js';
 import { HUMAN, type Participant } from '../src/core/inbox.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * imDone, thumbsUp AND AGENT-TO-AGENT MAIL HAVE SOUND ROWS (Tynn #766 row C2a; the owner, 2026-10-17: "make sure imDone
@@ -49,7 +50,7 @@ describe('agent-to-agent mail as an action', () => {
 
     let dir: string;
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-mail-sound-')); });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     it('the inbox tells its send listeners WHO sent it, not only who it is for', async () => {
         const inbox = await InboxStore.open(dir);

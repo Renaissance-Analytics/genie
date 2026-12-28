@@ -36,9 +36,13 @@ export interface TakeOverServicePorts {
     untrustedNow(record: AgentRecord): boolean;
     /** Why its provider's CLI may not start now (it is being replaced, Tynn #1153), or `null`. */
     heldNow?(record: AgentRecord): string | null;
+    /** Resolves once nothing of Genie's reads in its account's folder (Tynn #1378), or it waited long enough. */
+    folderFree?(record: AgentRecord): Promise<void>;
     /** Why the terminal just opened was not started, or `null` once it was (`TerminalHost.startRefusal`). */
     startRefusal?(terminalId: string): Promise<string | null>;
     onChange(view: TakeOverView): void;
+    /** A new one is being opened: a session's start that still waits does not follow it (Tynn #1277). */
+    opening?(record: AgentRecord): void;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly now?: () => number;
 }
@@ -69,9 +73,11 @@ export class TakeOverService {
         if (!asked.ok) return asked;
         // Already open: found, and nothing is made for it.
         if (this.#ports.host.probe(asked.record.id) !== null) return this.#ports.host.start(asked.record, asked.path, '', { window: false });
+        this.#ports.opening?.(asked.record);
         const caller = `takeover_${randomUUID()}`;
         const launch = await this.#ports.launchFor(asked.record, caller);
         if (!launch.ok) return launch;
+        await this.#ports.folderFree?.(asked.record);
         // Asked again: trust, the account or the workspace may have changed while the key was read.
         const now = this.#mayStart(agentId);
         let started: TakeOverStart;

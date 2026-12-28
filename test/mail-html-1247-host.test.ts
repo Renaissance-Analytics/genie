@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -22,6 +22,7 @@ import { mailpitReader, type MailpitMessage } from '../src/main/mailpit-reader.j
 import { isPublicAddress, publicLookup, refusedHost } from '../src/main/public-address.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { fakeMailpit } from './inbox-genie-mail-1135.fixtures.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * A MAIL WITH HTML IS READ AS IT LOOKS (Tynn #1247): the host's half. Measured on the real Mailpit 1.30 (queue item
@@ -250,7 +251,7 @@ describe('through the host’s feature service', () => {
     const context: CallContext = Object.freeze({ connectionId: 'mail-owner', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'fixture owner' });
     let dir: string, knowledge: KnowledgeStore, service: HostFeatures;
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-mail-1247-')); });
-    afterEach(async () => { service?.close(); knowledge?.close(); await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { service?.close(); knowledge?.close(); await rmHome(dir, { recursive: true, force: true }); });
 
     it('`mail.pictures` answers the window that asked, and nobody after', async () => {
         const url = 'https://pictures.example.test/a.png';

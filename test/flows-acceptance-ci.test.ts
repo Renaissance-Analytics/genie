@@ -130,7 +130,7 @@ describe('the Flows dependency set', () => {
         expect(graph.get('src/renderer/App.tsx')).toEqual(expect.arrayContaining(['src/core/address.ts', 'src/core/route.ts', 'src/renderer/components/FlowEditorWindow.tsx']));
         expect(graph.get('src/main/main.ts')).toEqual(expect.arrayContaining(['src/core/window-activation.ts', 'src/core/view-requests.ts']));
         const main = source('src/main/main.ts');
-        const open = main.slice(main.indexOf('function openFlowEditorWindow('), main.indexOf('function closeWindowAt('));
+        const open = main.slice(main.indexOf('function openFlowEditorWindow('), main.indexOf('function showToPerson('));
         expect(open).toContain("preload: join(here, 'preload.cjs')");
         expect(source('vite.preload.config.ts')).toContain("preload: 'src/main/preload.ts'");
         // Each one handles the flow route in code, not in a comment.

@@ -113,7 +113,7 @@ describe('who is a guest', () => {
         const whole = { ...one, workspaceId: null };
         expect(siteGuestOf(whole)).toBeUndefined();
         expect([siteGuestOf({ ...whole, readonly: true }), siteGuestOf({ ...whole, viewOnly: true }), siteGuestOf({ ...whole, locked: true })]).toEqual(['look', 'look', 'look']);
-        expect(siteGuestOf({ ...whole, isOwner: true, locked: true }), 'the lock is the owner’s own').toBeUndefined();
+        expect(siteGuestOf({ ...whole, isOwner: true, locked: true }), 'its sites still open for the owner; nothing else is offered').toBe('open');
     });
 });
 

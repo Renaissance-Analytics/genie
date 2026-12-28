@@ -51,7 +51,7 @@ describe('the row', () => {
     it('and it is the same button, in the same colour', () => {
         const as = (badge: Element) => [badge.className, badge.getAttribute('aria-expanded'), badge.tagName];
         expect(as(draw(250))).toEqual(as(draw(1_200)));
-        expect(draw(250).className).toContain('text-[var(--warning)]');
+        expect(draw(250).className).toContain('text-[var(--warning-text)]');
     });
     it('what opens under it is as wide as the board, and says nothing of how wide the columns are', () => {
         const opened = markupRoot(renderToStaticMarkup(<DeckOnDashboard items={[asks]} signals={{ flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false } as DeckOnDashboardProps['signals']} answering={null} onAnswer={() => {}} onOpenItem={() => {}} boardWidth={250} />)).querySelector('[data-waiting-items="kai"]')!;

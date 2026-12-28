@@ -28,6 +28,13 @@ export interface FoldedApproval {
     readonly size: string;
 }
 
+/** Whether the block at `at` is drawn whole. */
+export function drawnWhole(folded: FoldedApproval, blocks: readonly ApprovalBlock[], at: number): boolean {
+    const text = (parts: readonly ApprovalTextPart[]): string => parts.map((p) => p.text).join('');
+    const shown = folded.shown[at];
+    return shown != null && text(shown) === text(visibleApprovalText(blocks[at]!.text));
+}
+
 /** Up to so many lines are drawn whole; a longer one is folded to the second number. */
 export const WHOLE_LINES = 9;
 export const FOLDED_LINES = 7;

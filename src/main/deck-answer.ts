@@ -38,7 +38,7 @@ export interface DeckAnswerPorts {
     /** This caller is a guest, by the host's word. Absent: the owner. */
     readonly guest?: boolean;
     /** What a council asks its owner (Tynn #866). Absent or undefined = this caller may not decide one. */
-    readonly councilNotices?: Pick<CouncilNotices, 'answer'> | undefined;
+    readonly councilNotices?: (Pick<CouncilNotices, 'answer'> & Partial<Pick<CouncilNotices, 'changed'>>) | undefined;
     readonly inbox: Pick<InboxStore, 'unread' | 'receive'>;
     readonly deliverToAgent?: ((agentId: string, text: string) => boolean | Promise<boolean>) | undefined;
     readonly trustCertificate?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -61,12 +61,16 @@ export interface DeckAnswerPorts {
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
+    /** Open the agents' mail now, or an empty one in place of a damaged file (Tynn #1257); a refusal is thrown in words. */
+    readonly openMail?: (empty: boolean) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+    /** The person's word on what somebody else let an agent do (Tynn #1277); a refusal is thrown in words. Absent or undefined = this caller may not say it. */
+    readonly agentWider?: ((agentId: string, choice: 'allow' | 'keep', token: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | undefined;
     /** Save now a chat that is not being saved (Tynn #1251); a refusal is thrown in words. */
     readonly saveChat?: (agentId: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** A turn Genie ended as stalled (Tynn #855): Stop or Restart the agent, or Dismiss; `false` when there is no such item. */
     readonly stalledTurns?: { act(agentId: string, action: 'stop' | 'restart' | 'dismiss'): Promise<boolean> };
     /** `deckItems`: the window's own record of them, the items an answer to one is resolved against (Tynn #861). */
-    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null> };
+    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null> };
 }
 
 const NEEDS_WINDOW = (what: string): string => `${what} needs Genie’s window on this machine: open Genie there`;
@@ -98,8 +102,10 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
     // THE ANSWER ONLY (Tynn #861): the id, the option or the picks, the notes. A note over the cap is refused, never cut.
     const refusal = deckNoteRefusal(deckAnswerNotes(action));
     if (refusal) throw new Error(refusal);
-    const held = await ownItem(ports, (action.item as { id?: unknown } | null | undefined)?.id);
-    if (!held) throw new Error(DECK_ITEM_GONE);
+    const named = (action.item as { id?: unknown } | null | undefined)?.id;
+    const held = await ownItem(ports, named);
+    // Still asked, and not as the person read it: said so, rather than that it is gone (Tynn #1394).
+    if (!held) throw new Error((typeof named === 'string' ? ports.councilNotices?.changed?.(named) : null) ?? DECK_ITEM_GONE);
     const item = asRead(held, action, ports);
     const command = action.kind === 'deck.answer'
         ? resolveDeckAnswer(item, String(action.optionId), typeof action.note === 'string' ? action.note : '')
@@ -247,10 +253,22 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.attach) throw new Error('this Genie keeps no record of what it could not restore; nothing was done');
             await ports.attach.answer(command.id, command.optionId);
             break;
+        case 'agent-wider': {
+            if (!ports.agentWider) throw new Error('only someone with full control of this Genie can answer this');
+            const said = await ports.agentWider(command.agentId, command.choice, command.token);
+            if (!said.ok) throw new Error(said.reason);
+            break;
+        }
         case 'save-chat': {
             if (!ports.saveChat) throw new Error('this Genie cannot save that chat from here; nothing was done');
             const saved = await ports.saveChat(command.agentId);
             if (!saved.ok) throw new Error(saved.reason);
+            break;
+        }
+        case 'open-mail': {
+            if (!ports.openMail) throw new Error('this Genie cannot open the mail from here; nothing was done');
+            const opened = await ports.openMail(command.empty);
+            if (!opened.ok) throw new Error(opened.reason);
             break;
         }
         case 'stalled-turn':
@@ -282,6 +300,12 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.mainErrors?.openLog) throw new Error(NEEDS_WINDOW('opening the log'));
             const failed = await (command.id ? ports.mainErrors.openLog(command.id) : ports.mainErrors.openLog());
             if (failed !== null) throw new Error(`Genie could not open the log: ${failed}`);
+            break;
+        }
+        case 'open-launcher-updates': {
+            if (!ports.mainErrors?.openUpdates) throw new Error(NEEDS_WINDOW('opening the Updates window'));
+            const failed = await ports.mainErrors.openUpdates(command.id);
+            if (failed !== null) throw new Error(failed);
             break;
         }
         case 'report-main-error': {

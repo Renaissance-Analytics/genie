@@ -1,6 +1,7 @@
 import { CROSS_STATION_METHODS } from './cross-station.js';
 import { GUEST_MAIL_METHODS } from './guest-mail.js';
 import { BLOB_METHODS } from './local-blobs.js';
+import { webPage } from './machine-lock.js';
 import { LOCAL_TERMINAL_METHODS, type LocalTerminalMethod } from './local-terminals.js';
 import { LOCAL_CONTENT_METHODS } from './local-content.js';
 import { FILES_WATCH_METHODS } from './local-files-watch.js';
@@ -88,8 +89,9 @@ export const REMOTE_METHODS = [
     'stopToolCall',
     'resumeLimit',
     'providerLogin',
-    // The machine's design sign-in and a switch of account (Tynn #896): the provider's own login, like providerLogin.
+    // Only an older Genie asks for it, for a window this one no longer opens (Tynn #1381): answered in words.
     'logins.design',
+    // A switch of account (Tynn #896): the provider's own login, like providerLogin.
     'accounts.switch',
     // The tray's Log in, by provider (Tynn #896, 2b-2b): the provider's own login, like the others.
     'logins.provider',
@@ -613,8 +615,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
 };
 
 /**
- * THE SIGN-INS, NAMED ONCE (Tynn #896): an agent's provider login, the machine's design sign-in, a switch of account and
- * a login by provider (the tray's Log in, 2b-2b).
+ * THE SIGN-INS, NAMED ONCE (Tynn #896): an agent's provider login, a switch of account and a login by provider (the
+ * tray's Log in, 2b-2b); and the design sign-in, which only an older Genie asks for (Tynn #1381).
  * Each starts the PROVIDER'S OWN login on the host; Genie never reads, writes or relays a credential. They are the host
  * owner's, and RemoteHost checks them in one place (#signInRefusal), where step 3 adds a step-up check (2FA from a
  * paired device) without re-plumbing.
@@ -731,7 +733,8 @@ export type WireMessage =
      */
     | { kind: 'welcome'; connectionId: string; host: string; isOwner: boolean; workspaceId: string | null; readonly?: boolean; viewOnly?: true; token?: string; protocol?: number; build?: string; track?: string; schema?: string; minSchema?: string; capabilities?: readonly string[]; compatible?: false; code?: RefusalCode; reason?: string }
     /** `code: 'version'` (Tynn #894): refused for the protocol floor, either side's. */
-    | { kind: 'refused'; reason: string; code?: RefusalCode }
+    /** `locked` (Tynn #1351): the machine lets no paired device in until it is unlocked at `unlockAt`; the pairing stays. */
+    | { kind: 'refused'; reason: string; code?: RefusalCode; unlockAt?: string }
     /**
      * The PIN was right; the host's own screen is asking "Pair this device?" until `expiresAt` (q_8c07b142). `guest`: a
      * share-link guest waits for the person there to let it in instead (Tynn #731).
@@ -748,7 +751,7 @@ export type WireMessage =
     | { kind: 'result'; id: number; ok: false; reason: string; code?: ResultCode }
     | { kind: 'event'; channel: string; payload: unknown };
 
-export type RefusalCode = 'version';
+export type RefusalCode = 'version' | 'locked';
 export type ResultCode = 'unsupported' | 'version' | 'no-address' | 'scope';
 const RESULT_CODES: readonly ResultCode[] = ['unsupported', 'version', 'no-address', 'scope'];
 
@@ -816,7 +819,7 @@ export function parseFrame<M extends string>(text: string, isMethodOf: (m: unkno
             if (typeof raw.connectionId !== 'string' || typeof raw.host !== 'string' || typeof raw.isOwner !== 'boolean') return { ok: false, reason: 'a welcome needs connectionId, host and isOwner' };
             return { ok: true, message: raw as unknown as Frame<M> };
         case 'refused':
-            return { ok: true, message: { kind: 'refused', reason: typeof raw.reason === 'string' ? raw.reason : 'refused', ...(raw.code === 'version' ? { code: 'version' as const } : {}) } };
+            return { ok: true, message: { kind: 'refused', reason: typeof raw.reason === 'string' ? raw.reason : 'refused', ...(raw.code === 'version' ? { code: 'version' as const } : raw.code === 'locked' ? { code: 'locked' as const, ...(webPage(raw.unlockAt) === null ? {} : { unlockAt: webPage(raw.unlockAt)! }) } : {}) } };
         case 'pairing':
             if (typeof raw.host !== 'string' || typeof raw.expiresAt !== 'number') return { ok: false, reason: 'a pairing frame needs host and expiresAt' };
             return { ok: true, message: { kind: 'pairing', host: raw.host, expiresAt: raw.expiresAt, ...(raw.guest === true ? { guest: true as const } : {}) } };

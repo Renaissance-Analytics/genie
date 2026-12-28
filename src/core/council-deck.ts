@@ -15,10 +15,23 @@ import type { DeckItem, DeckLine } from './deck.js';
 
 /** Every council item's id starts so, and nothing else's does. */
 export const COUNCIL_DECK_PREFIX = 'council_';
+/** A member's request to change its council's members (Tynn #1394, council-change.ts); its id goes on with the request's and a digest of all of the card. */
+export const COUNCIL_CHANGE_PREFIX = `${COUNCIL_DECK_PREFIX}change:`;
+export const isCouncilChange = (id: string): boolean => id.startsWith(COUNCIL_CHANGE_PREFIX);
+/** Which request such a card is of, whatever it says now. */
+export const councilChangeRequest = (id: string): string | null => (isCouncilChange(id) ? id.slice(COUNCIL_CHANGE_PREFIX.length).split(':')[0]! : null);
+/** The changes such a card shows up to here are never folded away; those after them are, and then it says how many. Kept here: a window reads it. */
+export const CHANGES_ALWAYS_SHOWN = 5;
+/** Its label for what the asker wants for itself, whatever it is. */
+export const FOR_ITSELF = 'For itself';
+/** Its label for the votes that are open: what becomes of them is never folded away. */
+export const OPEN_VOTES = 'Open votes';
+/** Its label for what an answer does: never folded away. */
+export const WHAT_YOU_DECIDE = 'What you decide';
 /** The same item after an answer that did not go through: the person just pressed it, so it is not news (alert-diff.ts). */
 export const isCouncilAnswerAgain = (id: string): boolean => /^council_.+~\d+$/.test(id);
-/** The id it was first shown under: an answer that did not go through does not make it another item. */
-export const firstCouncilDeckId = (id: string): string => (isCouncilAnswerAgain(id) ? id.slice(0, id.lastIndexOf('~')) : id);
+/** The id it was first shown under: an answer that did not go through does not make it another item, nor does a council that changed under a request. */
+export const firstCouncilDeckId = (id: string): string => (isCouncilChange(id) ? `${COUNCIL_CHANGE_PREFIX}${councilChangeRequest(id)}` : isCouncilAnswerAgain(id) ? id.slice(0, id.lastIndexOf('~')) : id);
 
 export const COUNCIL_APPROVE = 'approve';
 export const COUNCIL_REJECT = 'reject';

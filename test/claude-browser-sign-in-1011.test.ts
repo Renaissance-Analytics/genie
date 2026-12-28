@@ -228,7 +228,7 @@ describe('Sign out and remove: prism-acp logout(), then the folder (its shared-h
 });
 
 describe('no terminal for Claude anywhere', () => {
-    it('the login host refuses a Claude terminal login (the default account\'s too); Claude Design keeps its own', () => {
+    it('the login host refuses a Claude terminal login (the default account\'s too)', () => {
         const opened: unknown[] = [];
         const login = new LoginHost({ terminals: { open: (o: unknown) => { opened.push(o); return { id: 't' } as never; }, onExit: () => () => {}, close: () => {} } as never,
             openWindow: () => {}, runStatus: async () => 0, onSignedIn: () => {}, scratch: () => '/tmp' });

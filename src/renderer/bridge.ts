@@ -1,3 +1,4 @@
+import type { FilesWaiting, UnsavedFile } from '../core/unsaved-files.js';
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ComplianceBridge } from '../core/compliance-view.js';
 import type { SecurityAbout } from '../core/security-notices.js';
@@ -315,6 +316,8 @@ export interface GenieBridge {
 
     /** The host asking the window to go somewhere (the tray's Settings…). Absent on a remote bridge: a remote window is not this host's tray. */
     onNavigate?(onRoute: (route: string) => void): () => void;
+    /** This separate window was asked for again (Tynn #1312): it goes to that page if nothing typed is lost. Absent on a remote bridge. */
+    onShowPage?(onRoute: (route: string) => void): () => void;
     /**
      * An agent acted in a workspace (genie#1265): the window marks the workspace and pulses its row — it never navigates
      * (core/view-requests.ts). Absent on a remote bridge for now: the host's own window shows it.
@@ -356,8 +359,6 @@ export interface GenieBridge {
     dismissSwitchOffer?(id: string): Promise<boolean>;
     /** Try again for an agent whose ACCOUNT the provider paused: every agent on that login comes back. Absent on an older host. */
     accountRetry?(agentId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
-    /** `Log in to Claude Design` (#1081): the interactive `claude` in the login window on this machine. Absent on an older host. */
-    designLogin?(agentId: string): Promise<SignInResult>;
     /**
      * `ok: false` = not sent; the renderer KEEPS the text (and its files) as an undelivered draft (§4.4). `reason` says
      * why when the host knows (a file the provider cannot take); absent = the agent is not running.
@@ -574,7 +575,7 @@ export interface GenieBridge {
         /** A new Tynn key for an agent whose key on the host no longer works (Tynn #1289); `revokeUnused`: the button that says it revokes the unused one first. Optional: an older host has none. */
         renewTynnKey?(agentId: string, revokeUnused: boolean): Promise<import('../core/tynn-key-state.js').RenewTynnKeyAnswer>;
         /** Whose value of a setting it is, the host's or Tynn's (Tynn #1005); `seen`: Tynn's as the page showed it. Optional: an older host has none. */
-        settleTynnSync?(agentId: string, choice: import('../core/agent-sync-state.js').SyncChoice | 'anew', key: import('../core/agent-sync-state.js').SyncKey | null, seen: string): Promise<import('../core/agent-sync-state.js').SyncAnswer>;
+        settleTynnSync?(agentId: string, choice: import('../core/agent-sync-state.js').SyncChoice | import('../core/agent-sync-state.js').WaitChoice | 'anew', key: import('../core/agent-sync-state.js').SyncKey | null, seen: string): Promise<import('../core/agent-sync-state.js').SyncAnswer>;
         /** What the agent hears from IssueWatch (Tynn #806). */
         setIssueWatch(agentId: string, setting: IssueWatchSetting): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** What a Claude agent may do: all tools, ask before shell commands, or edits only. Refused for a Codex agent. */
@@ -674,6 +675,21 @@ export interface GenieBridge {
             bringBack(workspaceId: string): Promise<void>;
             list(): Promise<readonly string[]>;
             onChange(listener: (popped: readonly string[]) => void): () => void;
+            /** What was typed and not saved, when a panel goes and another comes (Tynn #1312, core/unsaved-files.ts). */
+            unsaved: {
+                /** Both answer before they return: a window that closes has no time to wait. */
+                leave(workspaceId: string, files: readonly UnsavedFile[]): void;
+                take(workspaceId: string): readonly UnsavedFile[];
+                /** Something was left for the panel in this window. */
+                onLeft(listener: (workspaceId: string) => void): () => void;
+                /** The documents in this window that would be lost with it, which keep it open. */
+                hold(workspaceId: string, paths: readonly string[]): void;
+                /** This window was asked to close and stayed open for them. */
+                onAsked(listener: (workspaceId: string) => void): () => void;
+                stay(workspaceId: string): void;
+                waiting(): Promise<readonly FilesWaiting[]>;
+                onWaiting(listener: (waiting: readonly FilesWaiting[]) => void): () => void;
+            };
         };
     };
 
@@ -823,7 +839,7 @@ export const NO_TERMINALS: GenieBridge['terminals'] = {
  */
 export type SignInResult = { ok: true; terminalId?: string; route?: string; ticket?: string } | { ok: false; reason: string };
 
-export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'designLogin' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
+export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
     files: Omit<GenieBridge['files'], import('./local-files-client.js').FilesProtocolKey>;
     features: Omit<GenieBridge['features'], 'snapshot' | 'subscribe' | 'soundData' | 'act' | 'picked'>;
     tynnNetwork?: Omit<TynnNetworkBridge, keyof LocalOwnerBridge['tynnNetwork']>;
