@@ -110,15 +110,18 @@ describe('an error genie-host survived', () => {
     it('raised again and again, is one, with how often; the host goes on; Dismiss clears it', async () => {
         const w = await mainWindow();
         const pushed: DeckItem[][] = [];
-        closing.push(w.page.bridge.subscribe((s) => { pushed.push([...(s.deckItems ?? [])]); }));
+        let last = Date.now();
+        closing.push(w.page.bridge.subscribe((s) => { pushed.push([...(s.deckItems ?? [])]); last = Date.now(); }));
+        // A host that just started sends for reasons of its own, which would carry the error too: only once it is quiet is a push about it.
+        await until('the host to be quiet', () => Date.now() - last > 2_000, 40_000);
         raise('reject', `again ${MESSAGE}`, 5);
         // Pushed to an open window: it asks for nothing.
-        const five = await until('five of them pushed', () => shown(pushed.at(-1) ?? []).find((i) => i.detail?.includes('This happened 5 times.')) ?? null);
+        const five = await until('five of them pushed', () => shown(pushed.at(-1) ?? []).find((i) => i.detail?.includes('This happened 5 times.')) ?? null, 3_000);
         expect(shown(await w.deck())).toHaveLength(2);
         expect(host.exitCode).toBeNull();
         await w.page.bridge.features.act({ kind: 'deck.answer', item: five, optionId: 'dismiss' });
         expect(shown(await w.deck()).map((i) => i.id)).not.toContain(five.id);
         expect(shown(await w.deck())).toHaveLength(1);
         for (const word of PRIVATE) expect(w.everything()).not.toContain(word);
-    }, 60_000);
+    }, 90_000);
 });

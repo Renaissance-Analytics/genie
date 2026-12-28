@@ -99,7 +99,7 @@ describe('who is shown it', () => {
         const w = await connect(who);
         const [item] = only(await w.read());
         expect(item).toMatchObject({ title: 'Genie on studio recovered from an internal error.', detail: 'Genie went on, but something may not have finished. The details are in the log on studio.' });
-        expect((item!.answer as { options: { id: string }[] }).options.map((o) => o.id)).toEqual(['report', 'dismiss']);
+        expect((item!.answer as unknown as { options: { id: string }[] }).options.map((o) => o.id)).toEqual(['report', 'dismiss']);
         await say();
         expect(only(w.pushed())).toHaveLength(1);
     });
