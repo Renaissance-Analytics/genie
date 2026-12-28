@@ -7,7 +7,7 @@ import type { Kept } from './workspace-color-host.js';
  * and two processes share no turn. genie-host is the only one that writes it now; WHEN these two are written stays the window's, so a
  * host with no window open gives no workspace a colour in its file, as before.
  *
- * `projectJson.write` is a local method that only main's own client may call: `['color', workspaceId, '#rrggbb']` or
+ * It is asked by one local method (main/host-api.ts) that only main's own client may call: `['color', workspaceId, '#rrggbb']` or
  * `['agentSettings', workspaceId]`. A person's own choices have their own methods.
  */
 export interface ProjectJsonWrites {
