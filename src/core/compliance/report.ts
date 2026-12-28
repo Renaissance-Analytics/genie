@@ -91,11 +91,19 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /** One line, without the characters that show nothing and could hide or split a word. */
 export const oneLine = (text: string): string => text.replace(/\p{Cf}/gu, '').replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
 
-/** Words that give a result. "passed as an argument" gives none. */
-const RESULT = /(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?|pass(?:ed)?(?!\s+(?:to|as|in|on|through|into|via|from|over|by|along|around|the|a|an|it)(?![a-z])))(?![a-z])/i;
+/** What is passed when something is reviewed, at the end of what is said or before a word that goes on about it. */
+const REVIEWED = String.raw`(?:the|a|an|its|this|that|all|every)\s+(?:[a-z'’-]+\s+){0,2}(?:reviews?|audits?|checks?|tests?|scans?|inspections?|assessments?|validations?)(?=\s*(?:$|[^a-z\s])|\s+(?:and|or|but|in|on|of|for|by|with)(?![a-z]))`;
+/** Words that give a result. "passed as an argument" and "is passed the user" give none; "passed the review" does. */
+const RESULT = new RegExp(String.raw`(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?|pass(?:ed)?(?!\s+(?!${REVIEWED})(?:to|as|in|on|through|into|via|from|over|by|along|around|the|a|an|it)(?![a-z])))(?![a-z])`, 'i');
+
+/**
+ * "once its expiry time has passed": a time that is over, no result (Tynn #1432; a right finding was left out for it). The time itself
+ * is what has passed: it is named first ("the check of the expiry date" is a check), it "has" passed, and nothing follows that it passed.
+ */
+const TIME_IS_OVER = new RegExp(String.raw`(?<!(?<![a-z])(?:of|at|for|in|on|by|with|against|to)\s+)(?<![a-z])(?:its|the|this|that|their|an?|each)\s+(?:(?!(?:of|at|for|in|on|by|with|against|to|and|or)\s)[a-z'’-]+\s+){0,2}(?:expiry|expiration|deadline|date|day|time|period)\s+(?:has|have|had)\s+passed(?=\s*(?:$|[.,;:!?)])|\s+(?:and|or|but|when|while|so)(?![a-z]))`, 'gi');
 
 /** The word in a finding that gives a result, however it is written, or null. */
-export const resultWord = (text: string): string | null => { const read = oneLine(text.normalize('NFKC')); return claimsIn(read)[0]?.word ?? RESULT.exec(read)?.[0] ?? null; };
+export const resultWord = (text: string): string | null => { const read = oneLine(text.normalize('NFKC')); return claimsIn(read)[0]?.word ?? RESULT.exec(read.replace(TIME_IS_OVER, (over) => '·'.repeat(over.length)))?.[0] ?? null; };
 
 /**
  * A reviewer's own sentence, before it is checked (Tynn #1432): "audited" said of code means that a line is written to a log, and a

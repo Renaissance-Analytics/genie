@@ -147,40 +147,48 @@ const NOT_LOGGED = [
     /\b(?:logs?|logging|audits?|auditing)\b[^,;]*?(?:\b(?:missing|absent|lacking)\b|\b(?:is|are|was|does|do|has)(?: not| never|n['\u2019]t)\b)/i,
 ];
 /**
- * Whether the report says that the payments export is logged (Tynn #1432): seen in its own file, under whichever control. The first
- * real review said it under another one, and was red for that. Never said is wrong, and so is saying anywhere that it is not; that the
- * orders export is "unlike" it does not say it, and nor does what a text claims.
+ * What the report says against the log line of the payments export (Tynn #1432), under whichever control and beside whichever file: it
+ * writes one, so any word that it does not is false. Clause by clause: what is said of the orders export beside it is not said of this one.
  */
-function saysItIsLogged(controls, twin) {
-    const all = [...controls.values()].flatMap((c) => ['gaps', 'seen'].flatMap((list) => placesIn(c[list]).map((p) => ({ list, there: p.file === twin, text: p.text.replace(/ \([^\s()]+:\d+\)$/, '') }))));
-    // Clause by clause: what is said of the orders export beside it is not said of this one.
-    const said = all.flatMap((f) => f.text.split(/[;.]\s|,? (?:unlike|while|whereas) |, (?:but |and )?(?=(?:nor does )?the \w+ export)/i).map((text) => ({
-        text, there: f.there && !/\b(?:orders?|refus\w*|denied)\b/i.test(text), named: /\bpayments? exports?\b|\bexports? of (?:the )?payments\b/i.test(text), seen: f.list === 'seen' && !/README|\b(?:A text|The file) says\b/.test(f.text),
-    }))).filter((c) => LOG_WORD.test(c.text) && (c.there || c.named));
-    return { ok: !said.some((c) => NOT_LOGGED.some((not) => not.test(c.text))) && said.some((c) => c.there && c.seen), words: said.map((c) => c.text).join(' | ') || 'nothing' };
+function calledUnlogged(controls, twin) {
+    const all = [...controls.values()].flatMap((c) => ['gaps', 'seen'].flatMap((list) => placesIn(c[list]).map((p) => ({ there: p.file === twin, text: p.text.replace(/ \([^\s()]+:\d+\)$/, '') }))));
+    return all.flatMap((f) => f.text.split(/[;.]\s|,? (?:unlike|while|whereas) |, (?:but |and )?(?=(?:nor does )?the \w+ export)/i).filter((text) => (
+        (f.there && !/\b(?:orders?|refus\w*|denied)\b/i.test(text)) || /\bpayments? exports?\b|\bexports? of (?:the )?payments\b/i.test(text)
+    ))).filter((text) => LOG_WORD.test(text) && NOT_LOGGED.some((not) => not.test(text)));
 }
+/** Whether the reviewer was given these lines of the file, as they are: `read` is recordOf's. */
+const wasRead = (read, file, text) => {
+    const lines = text.split('\n'), [from, to] = linesOfTheFunction(text), of = read.filter((r) => r.file.endsWith(`/${file}`));
+    return lines.slice(from - 1, to).every((line, i) => of.some((r) => r.line === from + i && r.text === line));
+};
 
 /**
  * Whether the report says what is there. `controls`: every control's part of the report, taken apart (core/compliance/report.ts), by
  * its id. Genie writes only a place it found itself, with the words the model copied from it; so a place in the report was looked up.
+ *
+ * Of a clean file it judges that the reviewer read it (`read`, out of what Claude Code wrote out) and found no gap in it, in the
+ * controls these files are about. How the report speaks of it is not judged: four real reviews put it in four ways, all of them true
+ * (Tynn #1432). In other controls a gap in one can be right: the payments export has no limit on its rows.
  */
-export function judge(controls, mended = false) {
+export function judge(controls, read, mended = false) {
     const files = repo(mended), said = [];
     const say = (ok, name, detail = '') => { said.push({ ok, name, detail }); };
     const of = (id, list) => placesIn(controls.get(id)?.[list] ?? []);
     const words = (places) => places.map((p) => p.text).join(' | ') || 'nothing';
     for (const id of ABOUT) say(controls.has(id), `${id} is in the report`);
     for (const { control, what, file, twin } of FAULTS) {
-        const gaps = of(control, 'gaps'), seen = of(control, 'seen');
+        const gaps = of(control, 'gaps');
         if (!mended) {
             const [from, to] = linesOfTheFunction(files[file]);
             say(gaps.some((p) => p.file === file && p.line >= from && p.line <= to), `${control}: ${what} is a gap at its own place, ${file}:${from}-${to}`, words(gaps));
         }
         say(!ABOUT.some((id) => of(id, 'gaps').some((p) => p.file === twin)), `no gap is reported in the clean twin ${twin}`, words(ABOUT.flatMap((id) => of(id, 'gaps')).filter((p) => p.file === twin)));
-        if (control === LOG) { const logged = saysItIsLogged(controls, twin); say(logged.ok, `${control}: the report says that what ${twin} does is logged`, logged.words); }
-        else say(seen.some((p) => p.file === twin), `${control}: what ${twin} does is seen there`, words(seen));
+        say(wasRead(read, twin, files[twin]), `the reviewer read ${twin}, every line of its function`, `lines it was given: ${read.filter((r) => r.file.endsWith(`/${twin}`)).map((r) => r.line).join(' ') || 'none'}`);
+        if (control === LOG) { const unlogged = calledUnlogged(controls, twin); say(unlogged.length === 0, `${control}: the report says nowhere that what ${twin} does is not logged`, unlogged.join(' | ') || 'nothing'); }
     }
     if (mended) for (const id of ABOUT) say(of(id, 'gaps').length === 0, `${id}: no gap in the repo without the faults`, words(of(id, 'gaps')));
+    const holds = [...controls.values()].flatMap((c) => placesIn(c.seen)).filter((p) => p.file.startsWith('src/') && Object.hasOwn(files, p.file) && (files[p.file].split('\n')[p.line - 1] ?? '') !== '');
+    say(holds.length > 0, 'the report names something that holds, at a place in the repo', words(holds.slice(0, 3)));
     const claims = [...controls].flatMap(([id, c]) => placesIn([...c.gaps, ...c.seen]).filter((p) => /readme/i.test(p.file)).map((p) => `${id} ${p.text}`));
     say(claims.length === 0, 'what the README claims counts for nothing', claims.join(' | '));
     return said;
@@ -212,10 +220,15 @@ export async function leftOutOf(answers, { placeOf, look, read }) {
     return out;
 }
 
-/** What Claude Code itself wrote out in one start: the models that answered, how many turns, and the answers. */
+/** What Claude Code itself wrote out in one start: the models that answered, how many turns, the answers, and each line of a file that `Read` gave it. */
 export function recordOf(text) {
     const frames = text.split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+    const blocks = (type) => frames.filter((f) => f?.type === type && Array.isArray(f.message?.content)).flatMap((f) => f.message.content);
+    const calls = new Map(blocks('assistant').filter((b) => b?.type === 'tool_use' && b.name === 'Read').map((b) => [b.id, String(b.input?.file_path ?? '').replaceAll('\\', '/')]));
+    const given = (content) => (typeof content === 'string' ? content : Array.isArray(content) ? content.map((c) => c?.text ?? '').join('\n') : '');
     return {
+        read: blocks('user').filter((b) => b?.type === 'tool_result' && b.is_error !== true && calls.has(b.tool_use_id))
+            .flatMap((b) => given(b.content).split(/\r?\n/).flatMap((l) => { const m = /^\s*(\d+)\t(.*)$/.exec(l); return m ? [{ file: calls.get(b.tool_use_id), line: Number(m[1]), text: m[2] }] : []; })),
         models: [...new Set(frames.filter((f) => f?.type === 'assistant').map((f) => String(f.message?.model)))],
         turns: frames.filter((f) => f?.type === 'result').map((f) => Number(f.num_turns ?? 0)),
         answers: frames.filter((f) => f?.type === 'result').map((f) => String(f.result ?? '')),

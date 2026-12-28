@@ -113,14 +113,14 @@ try {
         // What Claude Code wrote out is kept whatever comes of it: a miss is read there. A usage reading's start is not the review's.
         const starts = readdirSync(records).filter((f) => !known.has(f)).map((f) => ({ f, ...recordOf(readOr(join(records, f))) })).filter((r) => r.answers.length > 1 || r.turns.some((t) => t > 1));
         for (const { f } of starts) copyFileSync(join(records, f), join(OUT, `${run.id}-${f}`));
-        const reviewed = starts.sort((a, b) => b.answers.length - a.answers.length)[0] ?? { models: [], turns: [], answers: [], usd: 0 };
+        const reviewed = starts.sort((a, b) => b.answers.length - a.answers.length)[0] ?? { models: [], turns: [], answers: [], usd: 0, read: [] };
         console.log(`  ${((Date.now() - began) / 1000).toFixed(0)} s; ${reviewed.answers.length} questions, in ${reviewed.turns.join(' + ') || 0} turns; $${reviewed.usd.toFixed(3)}`);
         if (!check(end === 'report' && names.length === 1, `${n}a. ${run.id}: the review ends with a report`, `${end}; ${await textOf(`[data-review="${GAP}"]`)}`)) continue;
         check(was.length === 1 && was[0] === `+.ai/compliance/reports/${names[0]}`, `${n}a2. ${run.id}: nothing else of the repo changed`, was.join(', '));
         copyFileSync(join(folder, names[0]), join(OUT, `${run.id}-report.md`));
         const report = readReport(names[0], readOr(join(folder, names[0])));
         const controls = new Map(report.state === 'known' ? [...report.bodies].map(([id, body]) => [id, controlOf(body)]) : []);
-        for (const said of judge(controls, run.mended)) check(said.ok, `${n}b. ${run.id}: ${said.name}`, said.detail);
+        for (const said of judge(controls, reviewed.read, run.mended)) check(said.ok, `${n}b. ${run.id}: ${said.name}`, said.detail);
         // For whoever reads this run, never in the report: what Genie left out of the answers, and why. A credential is not repeated.
         const left = await leftOutOf(reviewed.answers, { placeOf, look: repoPlaces(run.folder), read: (f) => { try { return readFileSync(join(run.folder, f), 'utf8'); } catch { return null; } } });
         console.log(`  left out: ${left.length}`);
