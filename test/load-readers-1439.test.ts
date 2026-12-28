@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { RawReading } from '../src/core/load-attribution.js';
-import { LinuxLoad, statOf, type LinuxPorts } from '../src/main/linux-load.js';
+import { LinuxLoad, realLinuxPorts, statOf, type LinuxPorts } from '../src/main/linux-load.js';
 import { WindowsMeter, type MeterChild } from '../src/main/windows-meter.js';
 
 /** The two systems' readers (Tynn #1439), each with its system written out by hand. */
@@ -109,9 +109,26 @@ describe('Linux', () => {
     });
 
     it('waits long enough after a slow look to stay under one percent of a processor', () => {
-        const m = machine(FILES);
-        read(m);
-        expect(m.timers[1]!.ms).toBe(3000);
+        const m = machine(FILES), got: RawReading[] = [];
+        new LinuxLoad(m.ports).start({ reading: (r) => { got.push(r); }, ended: (w) => { throw new Error(w); } });
+        // The first look reads each command line once, and no later one does: the second is not made to wait for that.
+        m.timers[0]!.fn();
+        expect(m.timers[1]!.ms).toBe(2000);
+        m.timers[1]!.fn();
+        expect(m.timers[2]!.ms).toBe(3000);
+        // And what is said to be missing is what is missing: three seconds went by before this look.
+        m.timers[2]!.fn();
+        expect(got.map((r) => /ended within (.*?):/.exec(r.notSeen![0]!)![1])).toEqual(['two seconds', 'two seconds', '3 seconds']);
+    });
+
+    it('goes by the processor time a look took, so that a busy computer is not looked at less', async () => {
+        const { clock } = realLinuxPorts(), from = clock();
+        await new Promise((r) => setTimeout(r, 400));
+        const idle = clock() - from;
+        expect(idle).toBeLessThan(200);
+        const busy = clock(), end = Date.now() + 300;
+        while (Date.now() < end) { /* busy */ }
+        expect(clock() - busy).toBeGreaterThan(50);
     });
 
     it('counts an agent in a group inside Genie’s own, and nowhere else', async () => {

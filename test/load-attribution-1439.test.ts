@@ -66,6 +66,13 @@ describe('the system’s own count', () => {
         expect(y.notCounted).toBe('one was there before');
     });
 
+    it('of nobody is Genie’s own, and what is in it is not added a second time from the looks', () => {
+        const a = fresh();
+        const at = (t: number, cpu: number) => a.read(raw(t, [p(10, 1, 'genie', 0), p(40, 10, 'git', cpu)], { groups: [group({ key: 'rest', cpuMs: cpu, started: 1, live: [40] })] }));
+        at(1000, 50);
+        expect(of(at(3000, 200), 'host')!.cpuMs).toBe(200);
+    });
+
     it('of nobody is Genie’s own, and one that waits for its owner is shown nowhere yet', () => {
         const r = fresh().read(raw(1000, [p(10, 1, 'genie', 0)], { groups: [group({ key: 'rest', cpuMs: 40, started: 4 }), group({ key: 'new', cpuMs: 900, started: 1, waiting: true })] }));
         expect(of(r, 'host')!.cpuMs).toBe(40);

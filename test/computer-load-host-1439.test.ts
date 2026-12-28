@@ -143,6 +143,13 @@ describe('a counter that ended by itself', () => {
         reader.read(all); reader.read(all);
         expect(owner('t1')!.notCounted).toBe(RESTARTED);
         expect(owner('a1')!.notCounted).toMatch(/4 programs/);
+        // A terminal that is opened after it, by the same spawn host, is not counted either, and says so.
+        owners.set('t2', { ...TERMINAL, id: 't2' });
+        host.ptys([{ profile: 'terminals', id: 't1', pid: 71 }, { profile: 'terminals', id: 't2', pid: 72 }]);
+        await settled();
+        reader.read([...all, row(72, 70, 'bash')]);
+        expect(reader.said).toEqual(['start', 'put agent:a1#1 50']);
+        expect(owner('t2')!.notCounted).toBe(RESTARTED);
         expect(host.now()!.notCounted.join()).toMatch(/the reader was not running/);
     });
 
