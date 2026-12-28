@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HelperEnd, HelperView } from '../src/core/helpers.js';
 import { elapsed, helperCounts, helperEndFoot, helperLine, readHelpersFolded, writeHelpersFolded } from '../src/core/helper-list.js';
@@ -94,6 +95,8 @@ describe('a helper’s own work', () => {
     it('is found by its first call when the ledger no longer holds its start, and by a later one that resumed it', () => {
         expect([...helperWork(LEDGER.slice(2), 'h1', { call: 'call-1', on: 'Said now' }).calls]).toEqual(['call-1', 'step-a', 'step-c']);
         expect(helperWork(LEDGER.slice(2), 'h1', { call: 'call-1', on: 'Said now' }).on).toBe('Said now');
+        const told = at('r12', { kind: 'notice', level: 'info', message: 'x', helper: { ...end, id: 'h1', call: 'call-1', on: 'Said at its end' } });
+        expect(helperWork([...LEDGER.slice(2, 7), told], 'h1', null)).toMatchObject({ on: 'Said at its end', report: end.report, steps: 2 });
         const again = helperWork([...LEDGER, tool('r9', 'send-1'), task('r10', { event: 'started', toolUseId: 'send-1' }), tool('r11', 'step-d', 'send-1')], 'h1', null);
         expect([...again.calls]).toEqual(['call-1', 'step-a', 'step-c', 'send-1', 'step-d']);
         // At work again: how it ended before is no longer so, and what it reported then is still there to read.
@@ -234,6 +237,14 @@ describe('its report and its steps in the Agent view', () => {
         expect(go).toHaveBeenLastCalledWith('genie://agent/a1?tab=stream');
         mount(page(null));
         expect(q('[data-helper-work]')).toBeNull();
+    });
+
+    it('draws its own steps alone, and everybody’s without it', () => {
+        const rows = (shown: string | null) => [...renderToStaticMarkup(page(shown)).matchAll(/data-stream-row="([^"]+)"/g)].map((m) => m[1]);
+        expect(rows('h1')).toEqual(['r1', 'r4', 'r6']);
+        expect(rows(null)).toEqual(['r1', 'r3', 'r4', 'r5', 'r6', 'r7']);
+        expect(rows('nobody')).toEqual([]);
+        expect(renderToStaticMarkup(page('nobody'))).toContain('Nothing of this helper is in what Genie has loaded here.');
     });
 });
 
