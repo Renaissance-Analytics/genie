@@ -5,6 +5,7 @@ import { delimiter, join, posix, win32 } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { composeServices } from './helpers/compose-alone.js';
+import { markupText } from './helpers/markup-text.js';
 import type { ComposedServices } from '../src/main/compose.js';
 import { composerDirs, type ComposerView } from '../src/core/php-composer.js';
 import type { ToolStatus } from '../src/core/toolchain.js';
@@ -25,7 +26,7 @@ const row = (over: Partial<ToolStatus> = {}): ToolStatus => ({ tool: 'composer',
 const ALIAS = { file: '/h/.bashrc', line: 12, text: 'alias composer="composer.bat"', copy: '/h/.bashrc.before-genie', removable: true };
 const view = (over: Partial<ComposerView> = {}): ComposerView => ({ version: '2.11.4', newest: '2.11.4', others: [], aliases: [], ...over });
 const render = (toolchain: FeatureData['toolchain']) => renderToStaticMarkup(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain }} onAction={() => {}} onNavigate={() => {}} selected="composer" />);
-const words = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&#x27;|&quot;/g, "'").replace(/\s+/g, ' ');
+const words = (html: string) => markupText(html, ' ').replaceAll('"', "'").replace(/\s+/g, ' ');
 
 describe('its folder is on the PATH of everything Genie starts', () => {
     it('at every start, even before there is a Composer, so one that comes later is found without a restart', () => {

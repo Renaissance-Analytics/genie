@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolStatus } from '../src/core/toolchain.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
@@ -56,6 +56,14 @@ describe('an open tool', () => {
     it('closes with a click beside it', () => {
         click(at('[data-toolchain-main]'));
         expect(open()).toBe(false);
+    });
+    it('not with a click on another part of Genie, nor with the end of a selection of its text', () => {
+        click(at('textarea'));
+        click(document.body);
+        expect(open()).toBe(true);
+        vi.stubGlobal('getSelection', () => ({ toString: () => 'some words' }));
+        try { click(at('[data-toolchain-main]')); } finally { vi.unstubAllGlobals(); }
+        expect(open()).toBe(true);
     });
     it('not with a click in it, nor with one on a button or a card', () => {
         for (const on of ['[data-toolchain-panel] h4', '[data-action="toolchain-check-updates"]', '[data-tool-card="composer"]']) {
