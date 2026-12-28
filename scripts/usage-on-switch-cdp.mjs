@@ -313,11 +313,46 @@ try {
     await sleep(1_500);
     const offered = () => document.querySelectorAll('[data-action="design-login"]').length + (/Claude Design login needed|Log in to Claude Design/.test(document.body.textContent ?? '') ? 1 : 0);
     check('U11b', await call(offered) === 0, 'nothing on the page says that a login is needed, or offers one');
-    // Both at their end: the chat's last words, and the failed call alone on the agent's page.
+    // The chat at its end, then the failed call on the agent's page.
     await click(`${CHAT} [data-chat-jump]`); await sleep(400);
     await shot('12-design-refused');
     await click('[data-chips] [data-facet="errors"]'); await sleep(600);
+    // The failed call's row, found and opened as a person does: the wheel over the list (from its end up), then a click on the row.
+    const LIST = '[data-stream="rows"] [data-react-fancy-virtual-list]', WORDS = '/design-login cannot run in this non-interactive session';
+    const mouse = (type, at, more = {}) => page.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, ...more });
+    const list = await call((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height } : null; }, LIST);
+    demand(list, 'the Stream has its list on the page');
+    const wheel = async (deltaY) => { await mouse('mouseWheel', list, { deltaX: 0, deltaY }); await sleep(200); };
+    /** The middle of the failed call's row once it is wholly in the list's view, or null. */
+    const rowAt = () => call((sel) => {
+        const box = document.querySelector(sel).getBoundingClientRect();
+        const row = [...document.querySelectorAll(`${sel} [data-stream-row][data-expandable]`)].find((el) => { const r = el.getBoundingClientRect(); return el.textContent.includes('DesignSync') && r.top >= box.top && r.bottom <= box.bottom; });
+        if (!row) return null;
+        const r = row.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, LIST);
+    /** Claude's words, every line of them in the list's view with nothing over it: 0 = so, 1 or -1 = turn the wheel down or up, null = not on the page. */
+    const wordsOff = () => call((sel, words) => {
+        const out = document.querySelector(`${sel} [data-tool-output]`), text = out?.firstChild, from = text?.nodeType === Node.TEXT_NODE ? text.data.indexOf(words) : -1;
+        if (from < 0) return null;
+        const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + words.length);
+        const box = document.querySelector(sel).getBoundingClientRect(), lines = [...range.getClientRects()];
+        if (lines.length === 0) return null;
+        if (lines.some((r) => r.top < Math.max(0, box.top))) return -1;
+        if (lines.some((r) => r.bottom > Math.min(innerHeight, box.bottom))) return 1;
+        return lines.every((r) => r.left >= 0 && r.right <= innerWidth && out.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) ? 0 : null;
+    }, LIST, WORDS);
+    await wheel(100_000);
+    let row = await rowAt();
+    for (let i = 0; !row && i < 80; i += 1) { await wheel(-Math.round(list.h / 2)); row = await rowAt(); }
+    // CONTROL: while the row is closed its words are not there, and this says so.
+    const closed = await wordsOff();
+    if (row) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await mouse(type, row, { button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    await sleep(800);
+    let off = row ? await wordsOff() : null;
+    for (let i = 0; (off === 1 || off === -1) && i < 20; i += 1) { await wheel(off * 60); off = await wordsOff(); }
     await shot('13-design-refused-row');
+    check('U11c', closed === null && off === 0, "and the failed call's row, opened, shows Claude's own words on the screen", { row: row !== null, closed, off });
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
