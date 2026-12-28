@@ -253,6 +253,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                         onLetGo={() => letAnswerGo(item.id)}
                         showHeaders={questions.length > 1}
                         wide={max.full}
+                        pinned={stacked && !max.full}
                     />
                 </div>
             ) : null}

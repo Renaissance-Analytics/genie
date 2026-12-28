@@ -4,6 +4,7 @@
  *
  *   npm ci && node node_modules/electron/install.js && npm run build
  *   GENIE_TEST_MACHINE=1 node scripts/notices-narrow-cdp.mjs [out-dir]
+ *   GENIE_TEST_MACHINE=1 node scripts/notices-narrow-cdp.mjs [out-dir] --form
  *
  * Two notices that need the person and one that only tells, then a long command an agent asks for, with the chat open:
  *   1024x768, 1050x720  one card, the others a line each, in half the page at most and never over the page's header; every
@@ -12,6 +13,8 @@
  *   the councils page and Settings under the same cards
  *   1440x900            whole cards as before (the control); 1440x560, a low window, one card again
  *   nothing that waits goes by itself, and the number beside Dashboard counts all of it; Allow answers it, and the next opens
+ * --form, a run of its own: a question with a form of two questions, whose agent is gone, beside the two notices at 1024x700.
+ *   Its Answer and what is still missing are in view before anything is scrolled; the wheel reaches its last answer.
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -23,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 
-const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/notices-narrow-1435'), PORT = 9589, INSPECT = 9590, started = Date.now(), sessions = [], checks = [];
+const WIN = process.platform === 'win32', FORM = process.argv.includes('--form'), OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'ci-out/notices-narrow-1435'), PORT = 9589, INSPECT = 9590, started = Date.now(), sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -79,6 +82,14 @@ try {
     writeFileSync(LOG, 'updater: the update was not installed');
     writeFileSync(join(runtime, 'update-failed.json'), JSON.stringify({ at: started - 60_000, reason: 'Genie was still running from its install after 30 s. Nothing was replaced; open Genie and install the update again.', log: LOG, to: '2.0.0-beta.99', from: json('package.json').version }));
     writeFileSync(join(home, 'security-notices.json'), JSON.stringify({ alerts: [{ key: 'acme/storefront:secret-scanning:3', ref: 'acme/storefront#3', title: 'Example API token in a fixture', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/secret-scanning/3', at: started - 4 * 60_000, handled: null, github: { state: 'open', reason: null } }], dismissed: [] }));
+    const ask = (header, question, options) => ({ header, question, options: options.map(([label, description]) => ({ label, description })) });
+    if (FORM) writeFileSync(join(runtime, 'attention.json'), JSON.stringify({ lists: [], questions: [{
+        id: 'q_form1435', key: 'form1435', agentId: `agent_${'e5'.repeat(16)}`, agentName: 'rowan', workspaceId: 'tynn', priority: 'normal', askedAt: new Date(started - 5 * 60_000).toISOString(),
+        questions: [
+            ask('Region', 'Where should the storefront be hosted?', [['Frankfurt', 'Nearest to most of the visitors'], ['Dublin', 'The cheaper of the two'], ['Both', 'One takes over when the other is down']]),
+            ask('Backups', 'How long should backups be kept?', [['A week', 'Enough to undo a mistake'], ['A month', 'Covers one closing of the books'], ['A year', 'The most storage']]),
+        ],
+    }] }));
     const fd = openSync(join(OUT, 'electron.log'), 'w'), electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
     if (process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
@@ -139,72 +150,133 @@ try {
     const one = (o) => o.cards.length === 1 && o.share <= 0.51 && o.belowHeader && o.lines.every((l) => l.high <= 32) && o.cards[0].answers.length > 0 && o.cards[0].answers.every((a) => a.inView);
     const fail = (what) => main.evaluate(what === 1 ? "setTimeout(() => { throw new Error('a list could not be read'); }, 0); true" : "setTimeout(() => { throw new Error('a picture could not be read'); }, 0); true");
 
-    // THREE NOTICES. The one that only tells is there for 12 s, so the sizes come right after one another.
-    await go('genie://dashboard', 'dashboard');
-    await until('the two that wait', async () => { const o = await over(); return o.cards.length + o.lines.length >= 2; }, 60_000);
-    await fail(1);
-    let now = await until('the third', async () => { const o = await over(); return o.cards.length + o.lines.length === 3 ? o : null; }, 10_000).catch(over);
-    check('three-at-1024', one(now) && now.lines.length === 2 && now.lines.every((l) => l.inView), 'one card with its buttons, two lines, half the page at most, the header free', now);
-    await shot('1-three-notices-1024');
-    await size(1050, 720); now = await over();
-    check('three-at-1050', one(now) && now.lines.length === 2 && now.lines.every((l) => l.inView), 'the same at 1050x720', now);
-    await shot('2-three-notices-1050');
-    await size(1440, 900); now = await over();
-    check('CONTROL-three-at-1440', now.lines.length === 0 && now.cards.length === 3 && now.belowHeader && now.cards.every((c) => c.whole), 'at 1440 three whole cards, no line, the header free', now);
-    await shot('3-three-notices-1440');
-    await size(1024, 768); await sleep(13_000);
-    now = await over();
-    const waiting = [...now.cards, ...now.lines].map((x) => x.id);
-    check('what-waits-stays', waiting.length === 2 && now.badge === 2, 'the one that only tells has gone, the two that wait have not, and both are counted', now);
-    let free = await covered();
-    check('dashboard-free-1024', free.of > 0 && free.lost.length === 0, 'every button of the Dashboard can be pressed', free);
-    const line = now.lines[0]?.id, card = now.cards[0]?.id;
-    await press(`[data-toast-line="${line}"]`); await sleep(400);
-    now = await over();
-    check('a-line-opens', now.cards.length === 1 && now.cards[0].id === line && now.lines.map((l) => l.id).join() === card && one(now), 'a click on the line opens it and folds the other', now);
-    await shot('4-the-other-opened-1024');
+    /** The real wheel over the page's or a card's middle. One call may stay unanswered on a test machine (plan-popover-cdp.mjs). */
+    const wheel = async (at, by) => { for (let i = 0; i < 12; i++) { await Promise.race([page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: 0, deltaY: by }).catch(() => null), sleep(2_000)]); await sleep(60); } await sleep(400); };
 
-    // A LONG COMMAND.
-    const command = ['set -euo pipefail', ...Array.from({ length: 40 }, (_, i) => `node scripts/build-page.mjs --page ${i + 1} --out build/pages/${i + 1} --check`)].join(String.fromCharCode(10));
-    writeFileSync(join(tmpdir(), 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command }));
-    await page.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), wren.id);
-    await until('the agent to run', () => page.evaluate((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), wren.id), 60_000);
-    await page.evaluate((id) => window.genieTest.prompt(id, 'build the pages').then((r) => JSON.stringify(r)), wren.id);
-    const ASK = `approval:${wren.id}`;
-    now = await until('the approval', async () => { const o = await over(); return [...o.cards, ...o.lines].some((x) => x.id === ASK) ? o : null; }, 60_000);
-    check('an-arrival-takes-nobody-s-place', now.cards.length === 1 && now.cards[0].id === line && now.lines.some((l) => l.id === ASK) && now.badge === 3, 'the open card stays open; the approval is a line, and counts', now);
-    await press(`[data-toast-line="${ASK}"]`);
-    await press('[data-approval-toast] [data-approval-show-all]'); await sleep(400);
-    now = await over();
-    const scrolls = () => page.evaluate(() => { const b = document.querySelector('[data-approval-toast] [data-approval-body]'); return { high: b.clientHeight, of: b.scrollHeight }; });
-    let body = await scrolls();
-    check('a-long-command-1024', one(now) && now.cards[0].id === ASK && now.lines.length === 2 && body.of > body.high && body.high >= 60, 'all of it scrolls in the card; its answers are in view', { ...now, body });
-    await shot('5-a-long-command-1024');
-    await size(1050, 720); now = await over(); body = await scrolls();
-    check('a-long-command-1050', one(now) && body.high >= 60, 'the same at 1050x720', { ...now, body });
-    await shot('6-a-long-command-1050');
-    await size(1440, 560); now = await over();
-    check('a-low-window', one(now), 'a low window: one card too', now);
-    await shot('7-a-low-window');
-    await size(1440, 900); now = await over();
-    check('a-long-command-1440', now.lines.length === 0 && now.cards.some((c) => c.id === ASK && c.answers.every((a) => a.inView)), 'at 1440: whole cards, and its answers in view', now);
-    await shot('8-a-long-command-1440');
+    const form = async () => {
+        await go('genie://dashboard', 'dashboard');
+        await size(1024, 700);
+        const Q = '[data-notice-toast="q_form1435"]';
+        await until('the three', async () => { const o = await over(); return o.cards.length + o.lines.length === 3 ? o : null; }, 60_000);
+        if (await page.evaluate(() => Boolean(document.querySelector('[data-toast-line="q_form1435"]')))) await press('[data-toast-line="q_form1435"]');
+        // Its agent is gone, so the form is behind one press.
+        await press(`${Q} [data-action="deck-answer-anyway"]`); await sleep(500);
+        const read = () => page.evaluate((sel) => {
+            const card = document.querySelector(sel), c = card.getBoundingClientRect(), foot = card.querySelector('[data-question-foot]').getBoundingClientRect();
+            const free = (el) => { if (!el) return false; const b = el.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return Boolean(hit) && (hit === el || el.contains(hit)); };
+            const options = [...card.querySelectorAll('[data-deck-question] [role="group"] button')];
+            const submit = card.querySelector('[data-action="deck-submit"]');
+            return { submit: free(submit), can: !submit.disabled, missing: card.querySelector('[data-question-remaining]')?.innerText ?? null, missingSeen: free(card.querySelector('[data-question-remaining]')), at: Math.round(card.scrollTop), of: card.scrollHeight - card.clientHeight,
+                foot: { left: Math.round(foot.left - c.left), right: Math.round(c.right - foot.right), bottom: Math.round(c.bottom - foot.bottom) }, seen: options.map(free), middle: { x: c.left + c.width / 2, y: c.top + c.height / 2 } };
+        }, Q);
+        let now = await over(), f = await read();
+        check('form-at-its-start', now.cards.length === 1 && now.lines.length === 2 && now.share <= 0.51 && now.belowHeader && f.of > 0 && f.at === 0 && f.submit && !f.can && f.missingSeen && f.seen[0], 'nothing scrolled: Answer, and that two are still to answer, are in view', { ...now, form: f });
+        await shot('15-a-form-1024x700');
+        await press(`${Q} [data-deck-question="0"] [role="group"] button:nth-of-type(1)`);
+        await wheel(f.middle, 60); f = await read();
+        check('form-at-its-end', f.at >= f.of - 2 && f.submit && !f.can && f.missingSeen, 'at its end: the same buttons, one still to answer', f);
+        await page.evaluate((sel) => { document.querySelector(sel).scrollIntoView({ block: 'nearest' }); return true; }, `${Q} [data-deck-question="1"] [role="group"] button:nth-of-type(3)`);
+        await press(`${Q} [data-deck-question="1"] [role="group"] button:nth-of-type(3)`); await sleep(300);
+        f = await read();
+        check('form-answered', f.submit && f.can && f.missing === null, 'its last answer can be pressed, and then Answer', f);
+        await shot('16-the-form-filled-1024x700');
+    };
 
-    // OTHER PAGES UNDER THE SAME CARDS.
-    await size(1024, 768);
-    for (const [route, surface, name] of [['genie://councils', 'councils', '9-the-councils-page-1024'], ['genie://settings', 'settings', '10-settings-1024']]) {
-        await go(route, surface); now = await over(); free = await covered();
-        check(`${surface}-free`, one(now) && free.of > 0 && free.lost.length === 0, 'every control of the page can be reached', { ...now, free });
-        await shot(name);
-    }
-    await go('genie://dashboard', 'dashboard');
+    const notices = async () => {
+        // THREE NOTICES. The one that only tells is there for 12 s, so the sizes come right after one another.
+        await go('genie://dashboard', 'dashboard');
+        await until('the two that wait', async () => { const o = await over(); return o.cards.length + o.lines.length >= 2; }, 60_000);
+        await fail(1);
+        let now = await until('the third', async () => { const o = await over(); return o.cards.length + o.lines.length === 3 ? o : null; }, 10_000).catch(over);
+        check('three-at-1024', one(now) && now.lines.length === 2 && now.lines.every((l) => l.inView), 'one card with its buttons, two lines, half the page at most, the header free', now);
+        await shot('1-three-notices-1024');
+        await size(1050, 720); now = await over();
+        check('three-at-1050', one(now) && now.lines.length === 2 && now.lines.every((l) => l.inView), 'the same at 1050x720', now);
+        await shot('2-three-notices-1050');
+        await size(1440, 900); now = await over();
+        check('CONTROL-three-at-1440', now.lines.length === 0 && now.cards.length === 3 && now.belowHeader && now.cards.every((c) => c.whole), 'at 1440 three whole cards, no line, the header free', now);
+        await shot('3-three-notices-1440');
+        await size(1024, 768); await sleep(13_000);
+        now = await over();
+        const waiting = [...now.cards, ...now.lines].map((x) => x.id);
+        check('what-waits-stays', waiting.length === 2 && now.badge === 2, 'the one that only tells has gone, the two that wait have not, and both are counted', now);
+        let free = await covered();
+        check('dashboard-free-1024', free.of > 0 && free.lost.length === 0, 'every button of the Dashboard can be pressed', free);
+        const line = now.lines[0]?.id, card = now.cards[0]?.id;
+        await press(`[data-toast-line="${line}"]`); await sleep(400);
+        now = await over();
+        check('a-line-opens', now.cards.length === 1 && now.cards[0].id === line && now.lines.map((l) => l.id).join() === card && one(now), 'a click on the line opens it and folds the other', now);
+        await shot('4-the-other-opened-1024');
 
-    // ANSWERED: by a real press.
-    await sleep(1_500);
-    await press('[data-approval-toast] [data-approval-option][data-tone="ok"]');
-    now = await until('the answer', async () => { const o = await over(); return [...o.cards, ...o.lines].every((x) => x.id !== ASK) ? o : null; }, 20_000).catch(over);
-    check('answered', one(now) && now.lines.length === 1 && waiting.every((id) => [...now.cards, ...now.lines].some((x) => x.id === id)), 'the approval is gone, the next card is open, and the two still wait', now);
-    await shot('11-answered-1024');
+        // A LONG COMMAND.
+        const command = ['set -euo pipefail', ...Array.from({ length: 40 }, (_, i) => `node scripts/build-page.mjs --page ${i + 1} --out build/pages/${i + 1} --check`)].join(String.fromCharCode(10));
+        writeFileSync(join(tmpdir(), 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command }));
+        await page.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), wren.id);
+        await until('the agent to run', () => page.evaluate((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), wren.id), 60_000);
+        await page.evaluate((id) => window.genieTest.prompt(id, 'build the pages').then((r) => JSON.stringify(r)), wren.id);
+        const ASK = `approval:${wren.id}`;
+        now = await until('the approval', async () => { const o = await over(); return [...o.cards, ...o.lines].some((x) => x.id === ASK) ? o : null; }, 60_000);
+        check('an-arrival-takes-nobody-s-place', now.cards.length === 1 && now.cards[0].id === line && now.lines.some((l) => l.id === ASK) && now.badge === 3, 'the open card stays open; the approval is a line, and counts', now);
+        // THREE THAT WAIT, the second line pressed.
+        const second = now.lines[1].id, before = now;
+        await press(`[data-toast-line="${second}"]`); await sleep(400);
+        now = await over();
+        check('the-second-line-opens', before.lines.length === 2 && now.cards[0]?.id === second && now.lines.length === 2 && one(now), 'three wait at 1024: the second line pressed opens that one, and the other two are the lines', { before: before.lines.map((l) => l.id), ...now });
+        await shot('12-three-waiting-second-pressed-1024');
+        if (second !== ASK) await press(`[data-toast-line="${ASK}"]`);
+        await press('[data-approval-toast] [data-approval-show-all]'); await sleep(400);
+        now = await over();
+        const scrolls = () => page.evaluate(() => { const b = document.querySelector('[data-approval-toast] [data-approval-body]'); return { high: b.clientHeight, of: b.scrollHeight }; });
+        let body = await scrolls();
+        check('a-long-command-1024', one(now) && now.cards[0].id === ASK && now.lines.length === 2 && body.of > body.high && body.high >= 60, 'all of it scrolls in the card; its answers are in view', { ...now, body });
+        await shot('5-a-long-command-1024');
+        await size(1024, 700); now = await over(); body = await scrolls();
+        check('a-long-command-1024x700', one(now) && now.cards[0].id === ASK && body.of > body.high && body.high >= 60, 'the same at 1024x700, Allow and Deny in view', { ...now, body });
+        await shot('13-a-long-command-1024x700');
+        await size(1050, 720); now = await over(); body = await scrolls();
+        check('a-long-command-1050', one(now) && body.high >= 60, 'the same at 1050x720', { ...now, body });
+        await shot('6-a-long-command-1050');
+        await size(1440, 560); now = await over();
+        check('a-low-window', one(now), 'a low window: one card too', now);
+        await shot('7-a-low-window');
+        await size(1440, 900); now = await over();
+        check('a-long-command-1440', now.lines.length === 0 && now.cards.some((c) => c.id === ASK && c.answers.every((a) => a.inView)), 'at 1440: whole cards, and its answers in view', now);
+        await shot('8-a-long-command-1440');
+
+        // THE CHAT BESIDE IT, and the page scrolled to its end with the wheel: its last row is not under the cards.
+        await go('genie://settings', 'settings');
+        const middle = await page.evaluate(() => { const r = document.querySelector('[data-toast-region]').getBoundingClientRect(); return { x: r.right - 40, y: r.top + 260 }; });
+        await wheel(middle, 1_500);
+        const end = await page.evaluate((at) => {
+            let scroller = document.elementFromPoint(at.x, at.y);
+            while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+            const main = document.querySelector('main'), column = document.querySelector('[data-toast-column]').getBoundingClientRect();
+            const words = [...(scroller ?? main).querySelectorAll('*')].filter((el) => el.childElementCount === 0 && el.innerText?.trim() && el.getBoundingClientRect().height > 0);
+            const last = words.reduce((a, b) => (b.getBoundingClientRect().bottom > a.getBoundingClientRect().bottom ? b : a)), l = last.getBoundingClientRect();
+            const box = document.querySelector('[data-chat-composer] [role="textbox"], [data-chat-composer] textarea'), b = box?.getBoundingClientRect();
+            const hit = b ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : null;
+            return { scrolled: scroller ? Math.round(scroller.scrollTop) : 0, toEnd: scroller ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2 : false, last: last.innerText.trim().slice(0, 60), lastBottom: Math.round(l.bottom), cardsTop: Math.round(column.top), clear: l.bottom <= column.top + 1 || l.left >= column.right, inPage: l.top >= main.getBoundingClientRect().top && l.bottom <= innerHeight, composer: Boolean(box) && Boolean(hit) && (hit === box || box.contains(hit)) };
+        }, middle);
+        check('the-last-row-at-1440', end.scrolled > 0 && end.toEnd && end.clear && end.inPage && end.composer, 'at 1440x900 with the chat open: the page scrolled to its end shows its last row beside or above the cards, and the message box is free', end);
+        await shot('14-the-end-of-the-page-1440');
+
+        // OTHER PAGES UNDER THE SAME CARDS.
+        await size(1024, 768);
+        for (const [route, surface, name] of [['genie://councils', 'councils', '9-the-councils-page-1024'], ['genie://settings', 'settings', '10-settings-1024']]) {
+            await go(route, surface); now = await over(); free = await covered();
+            check(`${surface}-free`, one(now) && free.of > 0 && free.lost.length === 0, 'every control of the page can be reached', { ...now, free });
+            await shot(name);
+        }
+        await go('genie://dashboard', 'dashboard');
+
+        // ANSWERED: by a real press.
+        await sleep(1_500);
+        await press('[data-approval-toast] [data-approval-option][data-tone="ok"]');
+        now = await until('the answer', async () => { const o = await over(); return [...o.cards, ...o.lines].every((x) => x.id !== ASK) ? o : null; }, 20_000).catch(over);
+        check('answered', one(now) && now.lines.length === 1 && waiting.every((id) => [...now.cards, ...now.lines].some((x) => x.id === id)), 'the approval is gone, the next card is open, and the two still wait', now);
+        await shot('11-answered-1024');
+    };
+    await (FORM ? form() : notices());
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
     failure = e.stack ?? String(e); console.error(failure);
