@@ -67,6 +67,14 @@ describe('a write is done once it can be read back', () => {
         expect(await k.get(NAME)).toEqual({ kind: 'value', value: 'new' });
     });
 
+    it('a rotation never says the old one is kept: not to who reads meanwhile, and not when the new one never shows', async () => {
+        const k = over(lateModule(4, { store: new Map([[NAME, 'old']]) }));
+        const [kept, meanwhile] = await Promise.all([k.set(NAME, 'new'), k.get(NAME)]);
+        expect([kept, meanwhile]).toEqual([{ ok: true }, { kind: 'value', value: 'new' }]);
+        const never = await over(lateModule(Infinity, { store: new Map([[NAME, 'old']]) })).set(NAME, 'new');
+        expect(never).toEqual({ ok: false, reason: 'it was written, but something else is there when it is read back' });
+    });
+
     it.each([
         ['never there', {}, /not there when it is read back/],
         ['something else there', { shows: 'not-this' }, /something else is there when it is read back/],
