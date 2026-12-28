@@ -357,8 +357,14 @@ describe('the installer: the launcher at Genie.exe, and the packages it installs
         expect(nsh).toMatch(/\/PROFILE=/);
         // /S (and electron-updater's silent run): the launcher installs from the packages beside it, and refuses in words.
         expect(nsh).toMatch(/\$\{if\} \$\{Silent\}[\s\S]*"\$INSTDIR\\Genie\.exe" install --profile \$GenieProfile --from "\$INSTDIR\\packages" --yes[\s\S]*RMDir \/r "\$INSTDIR\\packages"/);
-        // Genie (doctor mode) beside Genie, both the launcher.
-        expect(nsh).toContain('(doctor mode).lnk" "$appExe" "--doctor"');
+        // Genie (doctor mode) beside Genie: a program of its own, a copy of the launcher, so Windows never calls a running
+        // Genie the doctor (Tynn #1440). Where the copy could not be made there is no such shortcut, never one to Genie.exe.
+        const copy = '"$INSTDIR\\Genie Doctor.exe"';
+        const install = nsh.match(/!macro customInstall\b([\s\S]*?)!macroend/)![1]!;
+        const order = [`CopyFiles /SILENT "$INSTDIR\\Genie.exe" ${copy}`, `\${if} \${FileExists} ${copy}`, `(doctor mode).lnk" ${copy} "--doctor" ${copy}`, '${endif}'].map((line) => install.indexOf(line));
+        expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!)), JSON.stringify(order)).toBe(true);
+        expect(nsh.split('\n').filter((l) => /CreateShortCut/.test(l) && /doctor/i.test(l) && /\$appExe|Genie\.exe/.test(l))).toEqual([]);
+        expect(nsh.match(/!macro customUnInstall\b([\s\S]*?)!macroend/)![1]!).toContain(`Delete ${copy}`);
         // An upgrade runs the old uninstaller over the folder: only a real uninstall stops Genie and removes the code root.
         expect(nsh).toMatch(/\$\{ifNot\} \$\{isUpdated\}[\s\S]*Genie\.exe" uninstall --yes/);
     });

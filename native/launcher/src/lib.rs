@@ -25,6 +25,7 @@ pub mod components;
 pub mod control;
 #[cfg(unix)]
 pub mod desktop;
+pub mod doctor;
 pub mod entries;
 pub mod feed;
 pub mod folder;
