@@ -284,7 +284,7 @@ export interface AgentViewProps {
     onDiscussStep?: ((step: string) => void) | undefined;
     /** Where the index column's collapsed state is remembered; `undefined` = the browser's localStorage, `null` = nowhere (tests). */
     indexStorage?: Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
-    agent: { id: string; name: string; workspaceId?: string | undefined; provider: string; fidelity: Fidelity; cwd: string; instructions?: string | null | undefined; raisesApprovals?: boolean | null | undefined };
+    agent: { id: string; name: string; /** The name its files are still being moved to (Tynn #1277). */ renaming?: string | undefined; workspaceId?: string | undefined; provider: string; fidelity: Fidelity; cwd: string; instructions?: string | null | undefined; raisesApprovals?: boolean | null | undefined };
     session: LiveSession | null;
     rows: readonly TimedEvent[];
     tab: AgentTab;
