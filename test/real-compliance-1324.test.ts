@@ -3,7 +3,7 @@
  * through the same code that writes a real one: a right one passes, and each way to be wrong is told by itself.
  */
 import { readFileSync } from 'node:fs';
-import ts from 'typescript';
+import { transformSync } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
 import { gapReport, placeOf } from '../src/core/compliance/gap-review.js';
@@ -51,11 +51,11 @@ describe('the made-up repo', () => {
     async function logOf(file: string, mended: boolean, fails: boolean): Promise<string[]> {
         const said: string[] = [];
         const load = (path: string): Record<string, unknown> => {
-            const exports = {}, js = ts.transpileModule(files(mended)[path]!, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
+            const module = { exports: {} as Record<string, unknown> }, js = transformSync(files(mended)[path]!, { loader: 'ts', format: 'cjs', target: 'es2022' }).code;
             const need = (name: string): unknown => (name === 'pg' ? { Pool: class { async query() { if (fails) throw new Error('the database is away'); return { rows: [{ id: 'r1' }] }; } } }
                 : name === '@example/session' ? { sessionUser: async () => ({ id: 'u1', tenantId: 't1', role: 'admin' }) } : load('src/app.ts'));
-            new Function('exports', 'require', 'console', js)(exports, need, { log: (line: string) => { said.push(line); } });
-            return exports;
+            new Function('module', 'exports', 'require', 'console', js)(module, module.exports, need, { log: (line: string) => { said.push(line); } });
+            return module.exports;
         };
         const route = Object.values(load(file)).find((f) => typeof f === 'function') as (request: Request, id: string) => Promise<Response>;
         const answer = route(new Request('https://shop.example/'), 'r1');
