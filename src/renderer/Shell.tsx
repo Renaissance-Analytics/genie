@@ -41,6 +41,7 @@ import { ToastColumn } from './components/ToastColumn.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
 import { type SignalAction, earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
+import { dismissedByTime } from '../core/genie-notices.js';
 import type { RefusedAnswer } from '../core/sent-answers.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnNamed, turnStopOffered } from '../core/agent-view.js';
@@ -742,7 +743,7 @@ function ShellBody({
     const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
     const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
-        if (!readOnly && item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
+        if (!readOnly && dismissedByTime(item)) onAnswerDeckItem(item, 'dismiss');
     });
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.

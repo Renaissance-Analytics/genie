@@ -69,7 +69,9 @@ export interface HostFeaturePresentation extends Pick<FeaturePorts, 'rendererNot
 }
 
 /** Canonical Deck owners, supplied once; UI-only error effects are resolved separately for the caller. */
-export interface HostFeatureDeckPorts extends Omit<DeckAnswerPorts, 'mainErrors'> {
+export interface HostFeatureDeckPorts extends Omit<DeckAnswerPorts, 'mainErrors' | 'hostErrors'> {
+    /** What genie-host survived (Tynn #1362), as a window here or elsewhere is shown it; asked only for a caller with full control. */
+    readonly hostErrors?: { items(here: boolean): readonly DeckItem[]; dismiss(id: string): boolean };
     readonly attention: DeckAnswerPorts['attention'] & Pick<AttentionStore, 'dismiss' | 'dismissMany' | 'dismissOlderThan'>;
     deckItems(): readonly DeckItem[];
 }
@@ -312,7 +314,7 @@ export class HostFeatures {
                 || (this.#machine ? await applyMachineFeatureAction(this.#machine, action, state, next, effects) : false)
                 || (this.#hosting ? await applyToolchainCoreFeatureAction(this.#hosting, action, state, next, effects, this.#repairingCli, this.#checkControl) : false)
                 // "Open <name> in your browser" ends in the person's normal browser, from the window they clicked in (Tynn #743).
-                || (deck ? await applyDeckFeatureAction({ ...deck, ...(context.isOwner ? {} : { guest: true }), ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined, agentWider: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
+                || (deck ? await applyDeckFeatureAction({ ...deck, hostErrors: hostErrorsFor(deck, context), ...(context.isOwner ? {} : { guest: true }), ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined, agentWider: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
                 || await applyFeatureControlAction({ ...(this.#machine ? { pairing: this.#machine.pairing } : {}), routes: () => this.#hosting?.routes() ?? [] }, action, next,
                     { ...effects, ...this.ports.system, ...(ui?.rendererNotice ? { rendererNotice: ui.rendererNotice } : {}),
                         ...(ui?.browser ? { browser: ui.browser } : {}),
@@ -567,6 +569,12 @@ const TOOL = 'tool:';
 type Came = DefaultLang | 'composer' | `${typeof TOOL}${string}`;
 
 const OWN_WINDOW = 'this feature action needs its caller’s own admitted local window; open Genie there and try again';
+/** What genie-host survived, for a caller with full control of it alone (Tynn #1362): to anyone else there is none. */
+function hostErrorsFor(deck: HostFeatureDeckPorts, context: CallContext): DeckAnswerPorts['hostErrors'] {
+    const errors = deck.hostErrors;
+    if (!errors || !hasFullControl(context)) return undefined;
+    return { items: () => errors.items(context.origin === 'local-window'), dismiss: (id) => errors.dismiss(id) };
+}
 function needsPresentation(action: FeatureAction): boolean {
     // Site opening keeps the shared hosting handler's canonical no-browser refusal; it receives only this caller's port.
     return action.kind === 'flows.openEditor' || action.kind === 'flows.newFlow'

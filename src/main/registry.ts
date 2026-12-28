@@ -1028,7 +1028,10 @@ export class Registry {
 
     #emit(): void {
         const snapshot = this.snapshot();
-        for (const listener of this.#listeners) listener(snapshot);
+        // Each is told, though one before it failed (a full disk, Tynn #1362); the first failure is still the caller's to hear.
+        let failed: { error: unknown } | null = null;
+        for (const listener of this.#listeners) { try { listener(snapshot); } catch (error) { failed ??= { error }; } }
+        if (failed) throw failed.error;
     }
 
     /** One agent's record changed: the estate snapshot, then that agent's own listeners. */
