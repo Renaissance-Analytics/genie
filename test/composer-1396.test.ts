@@ -249,7 +249,7 @@ describe('keeping it new', () => {
         (r.ports.fs as { rename: ComposerFs['rename'] }).rename = (from, to) => {
             if (to !== dir) return rename(from, to);
             first += 1;
-            r.put(posix.join(dir, 'composer.phar'), r.files.get(posix.join(from, 'composer.phar'))!);
+            r.files.set(posix.join(dir, 'composer.phar'), r.files.get(posix.join(from, 'composer.phar'))!);
             throw new Error('EEXIST: file already exists');
         };
         expect(await r.composer.install(true)).toMatchObject({ kind: 'installed', version: '2.11.4' });
