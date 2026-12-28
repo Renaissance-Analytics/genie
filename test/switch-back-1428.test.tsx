@@ -187,6 +187,7 @@ describe('on "switch"', () => {
         await reads(...FRESH);
         await reads(...FRESH);
         expect([w.backs.length, words()]).toEqual([1, 'Account 1’s 5-hour limit has reset. Genie could not switch back to it: Account 1 is not signed in.']);
+        expect(s.view('claude')).toMatchObject({ back: true, failed: true });
         const signIn = (signedIn: boolean) => { w.known = w.known.map((a) => (a.id === 'a' ? { ...a, signedIn } : a)); s.check(); };
         signIn(false);
         expect([w.backs.length, words()]).toEqual([1, null]);
@@ -456,23 +457,28 @@ describe('on screen', () => {
         await act(async () => { host.querySelector<HTMLButtonElement>('[data-chat-active-out] [data-action="switch-now"]')!.click(); });
         expect(onNow).toHaveBeenCalledTimes(1);
     });
-    it('one piece of news, one colour: Switch back is no warning in the chat nor in the popover; the way out still is', async () => {
+    it('one piece of news, one colour, in the line, the chat and the popover: going back is no warning, a way back that failed is, and so is the way out', async () => {
+        const FAILED: ActiveOutView = { words: 'Account 2’s 5-hour limit has reset. Genie could not switch back to it: it did not answer.', switchTo: { id: C, label: 'Account 2' }, back: true, failed: true };
         const OUT: ActiveOutView = { words: 'Account 1 is out. Account 2 has room.', switchTo: { id: C, label: 'Account 2' } };
         const button = async (view: ActiveOutView) => {
             await act(async () => { root.render(<ChatFlyout key={view.words} thread={thread(view)} onSend={() => {}} onClose={() => {}} onSwitchAccount={() => {}} onSwitchNow={async () => ({ ok: true })} />); });
-            return host.querySelector<HTMLElement>('[data-chat-active-out] [data-action="switch-account"]')!.className;
+            const row = host.querySelector<HTMLElement>('[data-chat-active-out]')!, press = row.querySelector<HTMLElement>('[data-action="switch-account"]')!;
+            return [row, press].map((el) => el.className.includes('--warning'));
         };
-        expect(await button(OFFER)).not.toContain('--warning');
-        expect(await button(OUT)).toContain('--warning');
+        expect(await button(OFFER)).toEqual([false, false]);
+        expect(await button(FAILED)).toEqual([true, true]);
+        expect(await button(OUT)).toEqual([true, true]);
         const box = async (activeOut: ActiveOutView) => {
             const view = { ...accountsView(KNOWN, [], { claude: A }, {})[0]!, activeOut };
             await act(async () => { root.render(<AccountsChip key={activeOut.words} view={view} offer={null} now={NOW} onSwitch={() => {}} onAccountsAct={async () => ({ ok: true })} />); });
             await act(async () => { host.querySelector<HTMLElement>('[data-account-chip="claude"]')!.click(); });
+            expect(host.querySelector('[data-accounts-active-out]')!.className.includes('--warning')).toBe(activeOut.failed === true);
             return document.querySelector<HTMLElement>('[data-accounts-way-back]')!.className;
         };
         const offered = await box(OFFER);
         expect(offered).not.toMatch(/amber|warning/);
         expect(offered).toBe(await box(FOLLOW));
+        expect(await box(FAILED)).toMatch(/amber/);
     });
     it('CONTROL: a window that may do nothing has the words and no button', () => {
         const html = renderToStaticMarkup(<ChatFlyout thread={thread(FOLLOW)} onSend={() => {}} onClose={() => {}} />);

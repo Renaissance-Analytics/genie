@@ -212,8 +212,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                         <SettingsLeftBehind provider={provider} left={view.follow.left} onAct={(action) => { void onAccountsAct(action); }} onChoose={onOpenSettings ? () => { setOpen(false); onOpenSettings(); } : undefined} />
                     ) : null}
                     {wayBack ? (
-                        // Whole here (Tynn #1428): beside the chip it may be cut short. No warning in any of the three places.
-                        <Callout color="blue" icon={<Icon name="info" size="sm" />} data-accounts-way-back="">{wayBack.words}</Callout>
+                        // Whole here (Tynn #1428): beside the chip it may be cut short. A warning only when it failed, in all three places.
+                        <Callout color={wayBack.failed ? 'amber' : 'blue'} icon={<Icon name="info" size="sm" />} data-accounts-way-back="">{wayBack.words}</Callout>
                     ) : null}
                     {stillOn.length > 0 ? (
                         /*
@@ -266,8 +266,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
         </Popover>
         {view.activeOut ? (
             // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): said beside the chip, open or not; under Ask me, one click to switch. The way back to
-            // the account that was left is said in the same place (Tynn #1428), and is no warning.
-            <span data-accounts-active-out="" role="status" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${wayBack ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
+            // the account that was left is said in the same place (Tynn #1428), and is a warning only when it failed.
+            <span data-accounts-active-out="" role="status" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${wayBack && !wayBack.failed ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
                 <span className="max-w-[26rem] truncate" title={view.activeOut.words}>{view.activeOut.words}</span>
                 {view.activeOut.switchTo && onAccountsAct ? (
                     <HostButton action="accounts.switch" of={view.activeOut.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account"

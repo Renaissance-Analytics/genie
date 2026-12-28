@@ -244,7 +244,7 @@ export class SwitchBackService {
         const { label } = this.#account(entry)!, state = wayBackNow(entry, this.#p.now());
         const switchTo = { id: entry.left, label };
         if (state.kind === 'held') return { words: `${label}’s ${limitName(state.cleared)} has reset, but its ${state.by === '7d' || state.by === '1w' ? 'week' : limitName(state.by)} is nearly used.`, calm: true };
-        if (state.kind === 'refused') return { words: `${label}’s ${limitName(entry.dueWindow)} has reset. Genie could not switch back to it: ${state.reason}`, switchTo, back: true };
+        if (state.kind === 'refused') return { words: `${label}’s ${limitName(entry.dueWindow)} has reset. Genie could not switch back to it: ${state.reason}`, switchTo, back: true, failed: true };
         return state.kind === 'ready' && this.#p.choice() !== 'switch' ? { words: `${label}’s ${limitName(entry.dueWindow)} has reset.`, switchTo, back: true } : null;
     }
 

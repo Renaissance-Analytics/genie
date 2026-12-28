@@ -89,7 +89,7 @@ export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
     account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
-    activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly moveNow?: true } | undefined;
+    activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true } | undefined;
     agentId: string;
     name: string;
     fidelity: Fidelity;
@@ -919,7 +919,7 @@ function ChatFlyoutBody({
             {thread?.activeOut ? (
                 // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): a row of its own under the context line, the words whole (squeezed into
                 // that line it read "Spent is out…"), and under Ask me the one click to switch.
-                <div data-chat-active-out="row" role="status" className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-4 py-1.5 text-[12px] ${thread.activeOut.back || thread.activeOut.moveNow ? 'bg-[var(--bg-2)] text-[var(--fg-2)]' : 'bg-[var(--warning)]/10 text-[var(--warning)]'}`}>
+                <div data-chat-active-out="row" role="status" className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-4 py-1.5 text-[12px] ${(thread.activeOut.back && !thread.activeOut.failed) || thread.activeOut.moveNow ? 'bg-[var(--bg-2)] text-[var(--fg-2)]' : 'bg-[var(--warning)]/10 text-[var(--warning)]'}`}>
                     <span className="min-w-0 flex-1">{thread.activeOut.words}</span>
                     {thread.activeOut.switchTo && onSwitchAccount ? (
                         <Button size="xs"
@@ -927,7 +927,7 @@ function ChatFlyoutBody({
                             data-action="switch-account"
                             title={`Make ${thread.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
                             onClick={() => onSwitchAccount(thread.activeOut!.switchTo!.id, ...(thread.activeOut!.back ? ['back' as const] : []))}
-                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs text-[var(--fg-1)] ${thread.activeOut.back ? 'border-[var(--border-1)] hover:bg-[var(--bg-2)]' : `border-[var(--warning)] bg-[var(--warning)]/10 hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}`}
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs text-[var(--fg-1)] ${thread.activeOut.back && !thread.activeOut.failed ? 'border-[var(--border-1)] hover:bg-[var(--bg-2)]' : `border-[var(--warning)] bg-[var(--warning)]/10 hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}`}
                         >
                             {thread.activeOut.back ? 'Switch back' : `Switch to ${thread.activeOut.switchTo.label}`}
                         </Button>

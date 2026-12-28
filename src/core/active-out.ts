@@ -111,6 +111,8 @@ export interface ActiveOutView {
     readonly switchTo?: { readonly id: string; readonly label: string };
     /** `switchTo` is the way back to the account that was left (Tynn #1428, core/switch-back.ts). */
     readonly back?: true;
+    /** Going back was tried and refused: a warning, since the person may have to act. */
+    readonly failed?: true;
     /** Gone back, and agents still to follow: they can be moved now. */
     readonly moveNow?: true;
     /** No warning: gone back, or what the way back waits for. */
